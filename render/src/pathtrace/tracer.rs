@@ -119,6 +119,28 @@ pub enum GpuDenoiseMode {
     Strong,
 }
 
+/// Live preview curves do not extend the serialized recipe format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TraceDisplayProfile {
+    Recipe(RecipeDisplayProfile),
+    Filmic,
+}
+
+impl From<RecipeDisplayProfile> for TraceDisplayProfile {
+    fn from(profile: RecipeDisplayProfile) -> Self {
+        Self::Recipe(profile)
+    }
+}
+
+/// Display-only filters. Sharpening is applied only to native-size GPU
+/// denoised output, leaving raw, diagnostic and resampled views untouched.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TraceResolveFilters {
+    pub denoise: GpuDenoiseMode,
+    /// Contrast-limited detail strength in [0, 1]. Zero disables it.
+    pub sharpness: f32,
+}
+
 impl GpuDenoiseMode {
     fn steps(self) -> &'static [u32] {
         match self {
@@ -134,7 +156,7 @@ impl GpuDenoiseMode {
         match self {
             Self::Off => [0.0, 64.0, 0.25, 0.0],
             Self::Light => [1.6, 96.0, 0.20, 0.78],
-            Self::Standard => [2.6, 72.0, 0.25, 0.96],
+            Self::Standard => [2.6, 72.0, 0.25, 0.92],
             Self::Strong => [4.0, 48.0, 0.35, 1.0],
         }
     }
@@ -158,6 +180,8 @@ pub struct TraceSettings {
     pub debug_mode: u32,
     /// Camera background: 0 environment, 1 white, 2 linear 18% grey, 3 black, 4 transparent.
     pub background_mode: u32,
+    /// Exclude analytic softboxes from camera rays only. Lighting and reflections remain active.
+    pub hide_rect_lights_from_camera: bool,
     /// Secondary-bounce glossy roughness regularization (`0.0` = off, `0.0..=1.0`), matching
     /// `three-gpu-pathtracer`'s `filterGlossyFactor` to suppress specular-diffuse-specular fireflies.
     pub filter_glossy: f32,
@@ -184,6 +208,7 @@ impl Default for TraceSettings {
             environment_intensity: 1.0,
             debug_mode: 0,
             background_mode: 0,
+            hide_rect_lights_from_camera: false,
             filter_glossy: 0.5,
             clamp_direct: 0.0,
             clamp_indirect: 10.0,
@@ -462,7 +487,6 @@ fn catcher_alpha(c: [f32; 3]) -> f32 {
     }
 }
 
-
 pub struct PathTracer {
     domain: Arc<DeviceResources>,
     consumer: ConsumerLease,
@@ -515,7 +539,6 @@ pub struct PathTracer {
     presented: Option<PresentedView>,
     pending_publication: Option<(PresentedView, Arc<AtomicU8>)>,
 }
-
 
 mod encode_and_resolve;
 mod gpu_targets;

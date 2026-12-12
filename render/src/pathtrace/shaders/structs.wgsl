@@ -54,6 +54,7 @@ struct HitRecord {
     pos: vec3<f32>,
     geom_normal: vec3<f32>,
     is_catcher: bool,
+    stochastic_blend: bool,
 }
 
 struct SurfaceRecord {

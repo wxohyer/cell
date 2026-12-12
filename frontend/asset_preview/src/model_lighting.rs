@@ -3,12 +3,19 @@
 use cell_3d::render_recipe::{StudioLight, StudioPreset, StudioRecipe};
 use render::three_d::{EnvironmentPrepareLimits, PreparedEnvironment};
 use std::sync::Arc;
+mod sky;
+pub use sky::{SKY_PRESET, SkyField, SkySettings};
+
+pub fn is_builtin_panorama(index: usize) -> bool {
+    matches!(index, 3..=5 | 10..=12 | SKY_PRESET)
+}
 
 pub struct ModelEnvironment {
     width: u32,
     height: u32,
     pixels: Vec<[f32; 3]>,
     prepared: Arc<PreparedEnvironment>,
+    pub(crate) sky_settings: Option<SkySettings>,
 }
 
 impl std::fmt::Debug for ModelEnvironment {
@@ -34,6 +41,16 @@ impl ModelEnvironment {
         pixels: Vec<[f32; 3]>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Arc<Self>, String> {
+        Self::prepare_map(width, height, pixels, None, cancelled)
+    }
+
+    fn prepare_map(
+        width: u32,
+        height: u32,
+        pixels: Vec<[f32; 3]>,
+        sky_settings: Option<SkySettings>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Arc<Self>, String> {
         let limits = EnvironmentPrepareLimits::default();
         if (pixels.capacity() as u64) > limits.max_source_bytes / 12 {
             return Err("HDR 全景图像素内存超出预览上限".into());
@@ -45,6 +62,7 @@ impl ModelEnvironment {
             height,
             pixels,
             prepared: Arc::new(prepared),
+            sky_settings,
         }))
     }
 
@@ -52,7 +70,26 @@ impl ModelEnvironment {
         if !(3..=5).contains(&index) {
             return Err("未知程序化 HDR 环境".into());
         }
-        let (width, height) = (256, 128);
+        Self::panorama(256, None, |dir| panorama_radiance(index, dir), cancelled)
+    }
+
+    pub fn sky(settings: SkySettings, cancelled: &dyn Fn() -> bool) -> Result<Arc<Self>, String> {
+        const WIDTH: u32 = 512;
+        Self::panorama(
+            WIDTH,
+            Some(settings),
+            settings.sampler(std::f32::consts::TAU / WIDTH as f32),
+            cancelled,
+        )
+    }
+
+    fn panorama(
+        width: u32,
+        sky_settings: Option<SkySettings>,
+        sample: impl Fn([f32; 3]) -> [f32; 3],
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Arc<Self>, String> {
+        let height = width / 2;
         let mut pixels = Vec::with_capacity((width * height) as usize);
         for y in 0..height {
             if cancelled() {
@@ -63,10 +100,10 @@ impl ModelEnvironment {
             for x in 0..width {
                 let angle = std::f32::consts::TAU * ((x as f32 + 0.5) / width as f32 - 0.5);
                 let (z, x) = angle.sin_cos();
-                pixels.push(panorama_radiance(index, [ring * x, up, ring * z]));
+                pixels.push(sample([ring * x, up, ring * z]));
             }
         }
-        Self::prepare(width, height, pixels, cancelled)
+        Self::prepare_map(width, height, pixels, sky_settings, cancelled)
     }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
@@ -118,7 +155,8 @@ fn panorama_radiance(index: usize, [x, y, z]: [f32; 3]) -> [f32; 3] {
             } else {
                 0.
             };
-            let room = 0.11 + 0.09 * sky + 0.035 * x;
+            // Indirect wall bounce keeps vertical surfaces legible under the roof.
+            let room = 0.24 + 0.12 * sky + 0.045 * x;
             [
                 room + 5.5 * window,
                 room + 6.3 * window,
@@ -128,32 +166,108 @@ fn panorama_radiance(index: usize, [x, y, z]: [f32; 3]) -> [f32; 3] {
     }
 }
 
-/// Uses the same normalized area-light recipes in both raster and path tracing.
+/// Model-only calibration. Raster has a directional studio cube, while Trace
+/// uses a constant neutral environment. Neither changes authored recipe presets.
+#[derive(Clone, Copy)]
+pub(crate) struct StudioProfile {
+    preset: StudioPreset,
+    pub raster_gain: f32,
+    pub ambient: f32,
+}
+
+pub(crate) fn studio_profile(index: usize) -> Option<StudioProfile> {
+    use StudioPreset::*;
+    // 3..=5 remain panoramas and 6 remains the tab's imported HDR.
+    let (preset, raster_gain, ambient) = match index {
+        0 => (Softbox, 0.72, 0.16),
+        1 => (Clamshell, 0.58, 0.14),
+        2 => (Dramatic, 0.23, 0.055),
+        7 => (Product, 0.44, 0.095),
+        8 => (HighKey, 0.95, 0.28),
+        9 => (Rembrandt, 0.32, 0.075),
+        _ => return None,
+    };
+    Some(StudioProfile {
+        preset,
+        raster_gain,
+        ambient,
+    })
+}
+
 pub fn studio_recipe(index: usize, rotation: f32, intensity: f32) -> Option<StudioRecipe> {
-    let preset = *[
-        StudioPreset::Softbox,
-        StudioPreset::Clamshell,
-        StudioPreset::Dramatic,
-    ]
-    .get(index)?;
-    let mut recipe = StudioRecipe::from_preset(preset);
-    recipe.include_source_lights = false;
-    recipe.intensity = intensity;
+    studio_recipe_with_fill(index, rotation, intensity, 1.)
+}
+
+pub(crate) fn studio_recipe_with_fill(
+    index: usize,
+    rotation: f32,
+    intensity: f32,
+    fill: f32,
+) -> Option<StudioRecipe> {
+    let preset = studio_profile(index)?.preset;
+    let rectangle = |position, size, radiance| StudioLight::Rectangle {
+        position,
+        target: [0.; 3],
+        size,
+        radiance,
+    };
+    // All rigs use the second panel as fill, independent of master power.
+    let (lights, gain) = match preset {
+        StudioPreset::Softbox => (
+            vec![
+                rectangle([1.4, 1.55, 1.65], [2., 1.75], [8., 7.55, 7.]),
+                rectangle([-1.55, 0.38, 1.35], [1.55, 1.8], [3.3, 4., 5.]),
+                rectangle([0.1, 1.45, -1.7], [1.65, 0.65], [6.5, 7.2, 8.5]),
+            ],
+            1.,
+        ),
+        StudioPreset::Clamshell => (
+            vec![
+                rectangle([0., 1.5, 1.6], [1.8, 1.2], [10., 7.2, 4.8]),
+                rectangle([0., -0.36, 1.4], [1.5, 0.58], [3.6, 2.7, 2.]),
+                rectangle([0.8, 1., -1.5], [0.7, 1.2], [6., 5.4, 4.6]),
+            ],
+            1.,
+        ),
+        StudioPreset::Dramatic => (
+            vec![
+                rectangle([1.5, 1.1, -1.2], [0.46, 1.8], [22., 10., 4.]),
+                rectangle([0., 0.5, 1.8], [1.2, 1.2], [0.7, 1., 1.5]),
+                rectangle([-1.5, 0.8, -1.], [0.44, 1.7], [3., 9., 25.]),
+            ],
+            1.,
+        ),
+        StudioPreset::Product => (StudioRecipe::from_preset(preset).lights, 3.4),
+        StudioPreset::HighKey => (StudioRecipe::from_preset(preset).lights, 0.92),
+        StudioPreset::Rembrandt => (StudioRecipe::from_preset(preset).lights, 2.7),
+        _ => return None,
+    };
+    let mut recipe = StudioRecipe {
+        preset: None,
+        enabled: true,
+        include_source_lights: false,
+        intensity,
+        lights,
+    };
     let (s, c) = f64::from(rotation).sin_cos();
     let rotate = |v: &mut [f64; 3]| {
         let [x, y, z] = *v;
         *v = [c * x - s * z, y, s * x + c * z];
     };
-    for light in &mut recipe.lights {
-        match light {
-            StudioLight::Rectangle {
-                position, target, ..
-            } => {
-                rotate(position);
-                rotate(target);
-            }
-            StudioLight::Directional { direction, .. } => rotate(direction),
-        }
+    for (i, light) in recipe.lights.iter_mut().enumerate() {
+        let StudioLight::Rectangle {
+            position,
+            target,
+            radiance,
+            ..
+        } = light
+        else {
+            return None;
+        };
+        rotate(position);
+        rotate(target);
+        let scale = if i == 1 { gain * fill } else { gain };
+        *radiance = radiance.map(|v| v * scale);
     }
     Some(recipe)
 }

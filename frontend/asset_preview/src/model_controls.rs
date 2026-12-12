@@ -2,9 +2,11 @@
 mod material_images;
 mod pages;
 mod state;
+pub use crate::model_stage::StageField;
 pub use state::*;
 
 use crate::model_document::ModelDocument;
+use crate::model_lighting::{SKY_PRESET, SkyField, SkySettings};
 use eui::widgets::ScrollView;
 use eui::{
     DockItem, DockPanel, DockSize, ExternalImageId, IconRef, ImageSource, InputNumber, Label,
@@ -17,17 +19,15 @@ use pages::{Bindings, Page};
 use std::collections::BTreeMap;
 
 const SPEEDS: [f32; 4] = [0.25, 0.5, 1., 2.];
-fn camera_preset_selected(preset: usize, camera: [f32; 5]) -> bool {
-    CAMERA_PRESETS.get(preset).is_some_and(|&(_, yaw, pitch)| {
-        (f64::from(camera[1]) - yaw).abs() < 0.5 && (f64::from(camera[2]) - pitch).abs() < 0.5
-    })
-}
 
 #[derive(Clone, Copy)]
 enum Scalar {
     Exposure,
     Rotation,
     Intensity,
+    StudioFill,
+    Sky(SkyField),
+    Stage(StageField),
     Camera(CameraField),
     Bounces,
     FilterGlossy,
@@ -39,6 +39,11 @@ impl Scalar {
             Self::Exposure => d.exposure,
             Self::Rotation => d.rotation,
             Self::Intensity => d.intensity,
+            Self::StudioFill => state.studio_fill,
+            Self::Stage(field) => state
+                .stage_parameter(field)
+                .expect("applicable shape parameter"),
+            Self::Sky(field) => state.sky.get(field),
             Self::Camera(field) => d.camera[field as usize],
             Self::Bounces => state.trace_bounces.into(),
             Self::FilterGlossy => state.trace_filter_glossy,
@@ -49,6 +54,9 @@ impl Scalar {
             Self::Exposure => ModelControlAction::Exposure(value),
             Self::Rotation => ModelControlAction::Rotation(value),
             Self::Intensity => ModelControlAction::Intensity(value),
+            Self::StudioFill => ModelControlAction::StudioFill(value),
+            Self::Stage(field) => ModelControlAction::StageParameter(field, value),
+            Self::Sky(field) => ModelControlAction::Sky(field, value),
             Self::Camera(field) => ModelControlAction::Camera(field, value),
             Self::Bounces => ModelControlAction::TraceBounces(value.round().clamp(1., 32.) as u8),
             Self::FilterGlossy => ModelControlAction::TraceFilterGlossy(value.clamp(0.0, 1.0)),
@@ -59,25 +67,35 @@ impl Scalar {
 #[derive(Clone, Copy)]
 enum Binding {
     Button(ModelControlAction),
+    CameraHeading,
+    CameraCaption(usize),
     Scalar(Scalar),
     Choice(TraceField),
     TraceProgress,
     TraceSamples,
     TraceSize,
     TraceStatus,
+    ClipTransport,
+    ClipTitle,
+    ClipStatus,
+    ClipRow(usize),
     ClipProgress,
     ClipTime,
     Speed,
     Loop,
     Color,
+    StageSwatch(Color32),
     MaterialSphere,
     MaterialMap(usize),
 }
 impl Binding {
-    fn action(self, event: &UiAction) -> ModelControlAction {
+    fn action(self, event: &UiAction, active_clip: Option<usize>) -> ModelControlAction {
         use UiActionKind::*;
         match (self, event.kind, &event.value) {
             (Self::Button(a), Activated, _) => a,
+            (Self::ClipTransport, Activated, _) => {
+                active_clip.map_or(ModelControlAction::Handled, ModelControlAction::PlayClip)
+            }
             (
                 Self::Scalar(s),
                 ValueChanged | Incremented | Decremented | EditConfirmed | EditCancelled,
@@ -91,6 +109,7 @@ impl Binding {
                 .copied()
                 .map_or(ModelControlAction::Handled, ModelControlAction::Speed),
             (Self::Loop, ValueChanged, UiActionValue::Bool(b)) => ModelControlAction::Loop(*b),
+            (Self::StageSwatch(color), Activated, _) => ModelControlAction::StageColor(color),
             (
                 Self::Color,
                 ValueChanged | EditConfirmed | EditCancelled,
@@ -105,26 +124,101 @@ impl Binding {
 
 #[derive(Default)]
 struct Art {
-    presets: Vec<Option<ImageSource>>,
+    lights: BTreeMap<usize, ImageSource>,
+    cameras: [Option<ImageSource>; CAMERA_PRESETS.len()],
+    stages: [Option<ImageSource>; crate::model_stage::STAGE_COUNT],
 }
-fn atlas_cells(scene: &UiScene, png: &[u8], cols: u32, rows: u32) -> Vec<Option<ImageSource>> {
-    let Ok(sheet) = image::load_from_memory(png) else {
-        return Vec::new();
-    };
-    let (width, height) = (sheet.width() / cols, sheet.height() / rows);
-    let atlas = scene.image_atlas();
-    let mut atlas = atlas.borrow_mut();
-    (0..cols * rows)
-        .map(|i| {
-            let pixels = sheet
-                .view((i % cols) * width, (i / cols) * height, width, height)
-                .to_image();
+
+impl Art {
+    fn load(scene: &UiScene) -> Self {
+        let mut art = Self::default();
+        let atlas = scene.image_atlas();
+        let mut atlas = atlas.borrow_mut();
+        let mut insert = |pixels: image::RgbaImage| {
+            let (w, h) = pixels.dimensions();
             atlas
-                .try_insert_icon_rgba8(width, height, pixels.as_raw())
+                .try_insert_icon_rgba8(w, h, pixels.as_raw())
                 .ok()
-                .map(|handle| ImageSource::new(handle, Vec2::new(width as f32, height as f32)))
-        })
-        .collect()
+                .map(|handle| ImageSource::new(handle, Vec2::new(w as f32, h as f32)))
+        };
+        // The atlas packs rows and grows horizontally only for a wider image.
+        // Insert the wide sky strip first so two 240px cards fit on each row.
+        if let Some(source) = insert(SkySettings::default().thumbnail()) {
+            art.lights.insert(SKY_PRESET, source);
+        }
+        // Identical subjects and framing for all studio rigs.
+        for (index, png) in [
+            (
+                0,
+                include_bytes!("model_controls/studio/softbox.png").as_slice(),
+            ),
+            (
+                1,
+                include_bytes!("model_controls/studio/butterfly.png").as_slice(),
+            ),
+            (
+                2,
+                include_bytes!("model_controls/studio/rim.png").as_slice(),
+            ),
+            (
+                7,
+                include_bytes!("model_controls/studio/strip.png").as_slice(),
+            ),
+            (
+                8,
+                include_bytes!("model_controls/studio/highkey.png").as_slice(),
+            ),
+            (
+                9,
+                include_bytes!("model_controls/studio/rembrandt.png").as_slice(),
+            ),
+            (
+                10,
+                include_bytes!("model_controls/hdr/forest_slope.png").as_slice(),
+            ),
+            (
+                11,
+                include_bytes!("model_controls/hdr/venice_sunset.png").as_slice(),
+            ),
+            (
+                12,
+                include_bytes!("model_controls/hdr/lebombo.png").as_slice(),
+            ),
+        ] {
+            if let Ok(image) = image::load_from_memory(png)
+                && let Some(source) = insert(image.into_rgba8())
+            {
+                art.lights.insert(index, source);
+            }
+        }
+        if let Ok(sheet) = image::load_from_memory(include_bytes!("model_controls/presets.png")) {
+            let (w, h) = (sheet.width() / 3, sheet.height() / 3);
+            for i in 0..3 {
+                if let Some(source) = insert(sheet.view(i * w, h, w, h).to_image()) {
+                    art.lights.insert(3 + i as usize, source);
+                }
+            }
+        }
+        for (slot, png) in art.stages.iter_mut().chain(&mut art.cameras).zip([
+            include_bytes!("model_controls/stage/podium.png").as_slice(),
+            include_bytes!("model_controls/stage/plane.png").as_slice(),
+            include_bytes!("model_controls/stage/sweep.png").as_slice(),
+            include_bytes!("model_controls/stage/corner.png").as_slice(),
+            include_bytes!("model_controls/stage/square.png").as_slice(),
+            include_bytes!("model_controls/stage/tiered.png").as_slice(),
+            include_bytes!("model_controls/stage/stepped.png").as_slice(),
+            include_bytes!("model_controls/stage/halo.png").as_slice(),
+            include_bytes!("model_controls/stage/arch.png").as_slice(),
+            include_bytes!("model_controls/camera/front.png").as_slice(),
+            include_bytes!("model_controls/camera/three-quarter.png").as_slice(),
+            include_bytes!("model_controls/camera/right.png").as_slice(),
+        ]) {
+            if let Ok(image) = image::load_from_memory(png) {
+                *slot = insert(image.into_rgba8());
+            }
+        }
+        art
+    }
 }
 
 pub struct ModelControlsPanel {
@@ -288,11 +382,13 @@ impl ModelControlsPanel {
                 ControlTab::Animation => details.clips != self.details.clips,
             };
         if rebuild {
-            if self.art.presets.is_empty()
-                && matches!(state.tab, ControlTab::Light | ControlTab::Stage)
+            if self.art.lights.is_empty()
+                && matches!(
+                    state.tab,
+                    ControlTab::Light | ControlTab::Stage | ControlTab::Camera
+                )
             {
-                self.art.presets =
-                    atlas_cells(scene, include_bytes!("model_controls/presets.png"), 3, 3);
+                self.art = Art::load(scene);
             }
             if new_doc {
                 self.expansion = Default::default();
@@ -332,19 +428,15 @@ impl ModelControlsPanel {
                 }
             });
         } else {
+            if state.tab == ControlTab::Camera {
+                self.sync_camera_preset(scene, details.camera);
+            }
             for &(id, binding) in &self.bindings {
+                if state.tab == ControlTab::Stage && state.stage_color != self.state.stage_color {
+                    self.sync_stage_widget(scene, id, binding, state.stage_color);
+                }
                 if state.tab == ControlTab::Animation {
                     self.sync_animation_widget(scene, id, binding, &details);
-                }
-                if let Binding::Button(ModelControlAction::CameraPreset(index)) = binding {
-                    let selected = camera_preset_selected(index, details.camera);
-                    if selected != camera_preset_selected(index, self.details.camera) {
-                        scene.with_widget_mut_preserving_structure(id, |w| {
-                            if let Some(b) = w.as_any_mut().downcast_mut::<eui::Button>() {
-                                pages::set_button_selected(b, selected);
-                            }
-                        });
-                    }
                 }
                 if let Binding::Button(
                     action @ (ModelControlAction::TracePause | ModelControlAction::TraceCancel),
@@ -441,74 +533,6 @@ impl ModelControlsPanel {
         self.details = details;
     }
 
-    fn sync_animation_widget(
-        &self,
-        scene: &mut UiScene,
-        id: WidgetId,
-        binding: Binding,
-        details: &ModelControlDetails,
-    ) {
-        let old = &self.details;
-        match binding {
-            Binding::Button(ModelControlAction::SelectClip(index))
-                if (details.active_clip == Some(index)) != (old.active_clip == Some(index)) =>
-            {
-                scene.with_widget_mut_preserving_structure(id, |widget| {
-                    pages::set_button_selected(
-                        widget.as_any_mut().downcast_mut::<eui::Button>().unwrap(),
-                        details.active_clip == Some(index),
-                    );
-                });
-            }
-            Binding::Button(ModelControlAction::PlayClip(index))
-                if pages::clip_playing(details, index) != pages::clip_playing(old, index) =>
-            {
-                scene.with_widget_mut_preserving_structure(id, |widget| {
-                    pages::set_clip_play_button(
-                        widget.as_any_mut().downcast_mut::<eui::Button>().unwrap(),
-                        &details.clips[index].0,
-                        pages::clip_playing(details, index),
-                    );
-                });
-            }
-            Binding::ClipProgress | Binding::ClipTime
-                if details.active_clip != old.active_clip || details.clip_time != old.clip_time =>
-            {
-                scene.with_widget_mut_preserving_structure(id, |widget| match binding {
-                    Binding::ClipProgress => widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::ProgressBar>()
-                        .unwrap()
-                        .set_value(pages::clip_progress(details)),
-                    _ => widget
-                        .as_any_mut()
-                        .downcast_mut::<Label>()
-                        .unwrap()
-                        .set_text(pages::clip_time_label(details)),
-                });
-            }
-            Binding::Speed if details.speed != old.speed => {
-                scene.with_widget_mut_preserving_structure(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Select>()
-                        .unwrap()
-                        .set_selected(Some(pages::clip_speed_index(details)));
-                });
-            }
-            Binding::Loop if details.looping != old.looping => {
-                scene.with_widget_mut_preserving_structure(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Checkbox>()
-                        .unwrap()
-                        .set_checked(details.looping);
-                });
-            }
-            _ => {}
-        }
-    }
-
     pub fn action(&self, event: &UiAction) -> Option<ModelControlAction> {
         if event.source == self.tabs {
             return Some(match (&event.kind, &event.value) {
@@ -522,7 +546,7 @@ impl ModelControlsPanel {
         self.bindings
             .iter()
             .find(|(id, _)| *id == event.source)
-            .map(|(_, binding)| binding.action(event))
+            .map(|(_, binding)| binding.action(event, self.details.active_clip))
     }
 }
 
@@ -709,6 +733,22 @@ mod tests {
         };
         let front = control_id(0);
         let diagonal = control_id(1);
+        let heading = panel
+            .bindings
+            .iter()
+            .find_map(|&(id, b)| matches!(b, Binding::CameraHeading).then_some(id))
+            .unwrap();
+        let title = |scene: &UiScene| {
+            scene
+                .with_widget(heading, |w| {
+                    w.as_any()
+                        .downcast_ref::<Label>()
+                        .unwrap()
+                        .text()
+                        .to_owned()
+                })
+                .unwrap()
+        };
         let slider = panel
             .bindings
             .iter()
@@ -726,20 +766,24 @@ mod tests {
                         .unwrap()
                         .style()
                         .normal
-                        .background
+                        .border_color
+                        .unwrap()
                 })
                 .unwrap()
         }
         let on = color(&scene, front);
         let off = color(&scene, diagonal);
         assert_ne!(on, off);
+        assert_eq!(title(&scene), "正面机位");
         data.camera[1] = 45.;
         data.camera[2] = 18.;
         panel.sync_view(&mut scene, doc, state.clone(), data.clone());
         assert_eq!((color(&scene, front), color(&scene, diagonal)), (off, on));
+        assert_eq!(title(&scene), "四分之三机位");
         data.camera[1] = 60.;
         panel.sync_view(&mut scene, doc, state, data);
         assert_eq!((color(&scene, front), color(&scene, diagonal)), (off, off));
+        assert_eq!(title(&scene), "自由机位");
         assert_eq!(
             scene.with_widget(slider, |w| w
                 .as_any()
@@ -805,7 +849,7 @@ mod tests {
         scene.set_root_slot_layout(true);
         panel.sync(&mut scene, Some(&model), "", |_| None);
         for width in [240., 380.] {
-            scene.update(Vec2::new(width, 560.), eui::UiInput::default());
+            scene.update(Vec2::new(width, 810.), eui::UiInput::default());
             scene
                 .with_widget(panel.tabs, |widget| {
                     let tabs = widget.as_any().downcast_ref::<SegmentedControl>().unwrap();
@@ -819,6 +863,7 @@ mod tests {
                 })
                 .unwrap();
             let mut previous = 0.;
+            let mut lights = Vec::new();
             for (id, binding) in &panel.bindings {
                 if let Binding::Button(ModelControlAction::Light(index)) = binding {
                     let bounds = scene.with_widget(*id, |w| w.bounds()).unwrap();
@@ -826,9 +871,11 @@ mod tests {
                         bounds.width() > 55. && bounds.height() > 65.,
                         "card {index} {bounds:?}"
                     );
-                    if index % 3 == 0 {
+                    if lights.len() % 3 == 0 {
                         previous = 0.;
                     }
+                    lights.push(*index);
+                    assert!(panel.art.lights.contains_key(index));
                     assert!(
                         bounds.min.x >= previous && bounds.max.x <= width,
                         "card {index} {bounds:?}"
@@ -842,6 +889,7 @@ mod tests {
                     );
                 }
             }
+            assert_eq!(lights, [0, 1, 2, 7, 8, 9, 10, 11, 12, 3, 4, 5, SKY_PRESET]);
         }
     }
 }

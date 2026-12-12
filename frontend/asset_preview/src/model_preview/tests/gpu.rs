@@ -542,17 +542,18 @@ fn model_stage_changes_shape_and_color_without_reframing_or_replacing_mesh_on_ti
     let snapshot = mesh_snapshot(false);
     let source = ModelPreviewSource::Mesh(&snapshot);
     let mut preview = ModelPreview::default();
-    let neutral = math::Color32::from_rgb(115, 115, 115);
-    preview.set_stage(0, neutral);
+    let stage = |index| StageSurface {
+        index,
+        color: math::Color32::from_rgb(115, 115, 115),
+        parameters: Default::default(),
+    };
+    preview.set_stage(stage(0));
     let (_, disc) = pixels(&context, images, &mut preview, image, source, None);
     let orbit = preview.orbit;
-    preview.set_stage(1, neutral);
+    preview.set_stage(stage(1));
     let (_, plane) = pixels(&context, images, &mut preview, image, source, None);
-    preview.set_stage(2, neutral);
-    let (_, studio) = pixels(&context, images, &mut preview, image, source, None);
     assert!(changed(&disc, &plane) > 300);
-    assert!(changed(&plane, &studio) > 300);
-    let surface_id = |preview: &ModelPreview| {
+    let surface_ids = |preview: &ModelPreview| {
         preview
             .gpu
             .as_ref()
@@ -560,16 +561,54 @@ fn model_stage_changes_shape_and_color_without_reframing_or_replacing_mesh_on_ti
             .prepared
             .as_ref()
             .unwrap()
-            .floor
-            .model
-            .version
+            .stage_parts
+            .iter()
+            .map(|part| part.geometry.model.version)
+            .collect::<Vec<_>>()
     };
-    let previous_geometry = surface_id(&preview);
-    preview.set_stage(2, math::Color32::from_rgb(200, 45, 55));
-    let (_, tinted) = pixels(&context, images, &mut preview, image, source, None);
-    assert!(changed(&tinted, &studio) > 300);
-    assert_eq!(surface_id(&preview), previous_geometry);
-    preview.set_stage(0, neutral);
+    for (index, count) in [(2, 1), (3, 3)] {
+        preview.set_stage(stage(index));
+        let (_, studio) = pixels(&context, images, &mut preview, image, source, None);
+        assert!(changed(&plane, &studio) > 300);
+        let previous_geometry = surface_ids(&preview);
+        assert_eq!(previous_geometry.len(), count);
+        assert_eq!(
+            preview.gpu.as_ref().unwrap().renderer.stats().draws,
+            1 + count
+        );
+        preview.set_stage(StageSurface {
+            color: math::Color32::from_rgb(200, 45, 55),
+            ..stage(index)
+        });
+        let (_, tinted) = pixels(&context, images, &mut preview, image, source, None);
+        assert!(changed(&tinted, &studio) > 300);
+        assert_eq!(surface_ids(&preview), previous_geometry);
+        assert_eq!(
+            preview
+                .gpu
+                .as_ref()
+                .unwrap()
+                .renderer
+                .stats()
+                .geometry_upload_bytes,
+            0
+        );
+    }
+    preview.set_ground(false);
+    let (_, subject) = pixels(&context, images, &mut preview, image, source, None);
+    assert_eq!(preview.gpu.as_ref().unwrap().renderer.stats().draws, 1);
+    preview.set_ground(true);
+    for (index, count) in [(4, 1), (5, 2), (6, 3), (7, 3), (8, 3)] {
+        preview.set_stage(stage(index));
+        let (_, rendered) = pixels(&context, images, &mut preview, image, source, None);
+        assert_eq!(
+            preview.gpu.as_ref().unwrap().renderer.stats().draws,
+            1 + count
+        );
+        assert!(changed(&subject, &rendered) > 300, "stage {index}");
+        assert_eq!(preview.orbit, orbit);
+    }
+    preview.set_stage(stage(0));
     let (_, restored) = pixels(&context, images, &mut preview, image, source, None);
     assert_eq!(preview.orbit, orbit);
     assert_eq!(disc, restored);
@@ -669,6 +708,14 @@ fn model_lighting_changes_rig_environment_and_surface_without_reloading_geometry
     preview.set_view_lighting(0, None);
     let (_, studio) = pixels(&context, images, &mut preview, image, source, None);
     let generation = preview.resource_update_generation();
+    for index in [0, 1, 2, 7, 8, 9] {
+        preview.set_view_lighting(index, None);
+        preview.set_studio_fill(0.);
+        let (_, no_fill) = pixels(&context, images, &mut preview, image, source, None);
+        preview.set_studio_fill(1.);
+        let (_, with_fill) = pixels(&context, images, &mut preview, image, source, None);
+        assert!(changed(&no_fill, &with_fill) > 200, "rig {index} fill");
+    }
     preview.set_view_lighting(2, None);
     let (_, rim) = pixels(&context, images, &mut preview, image, source, None);
     assert!(

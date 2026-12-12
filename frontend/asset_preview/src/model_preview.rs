@@ -23,6 +23,8 @@ use std::sync::Arc;
 
 const MAX_EDGE: u32 = 2048;
 const MAX_DRAWS: usize = 4096;
+// The largest built-in stage has three parts, each with one primitive.
+const MAX_STAGE_DRAWS: usize = 3;
 
 #[derive(Clone, Copy)]
 pub enum ModelPreviewSource<'a> {
@@ -61,6 +63,7 @@ pub struct ModelPreview {
     light_intensity: f32,
     environment: Option<StudioEnvironment>,
     lighting_index: Option<usize>,
+    studio_fill: f32,
     lighting_image: Option<Arc<ModelEnvironment>>,
     gpu: Option<PreviewGpu>,
     deferred: bool,
@@ -84,6 +87,7 @@ impl Default for ModelPreview {
                 background: true,
             }),
             lighting_index: None,
+            studio_fill: 1.,
             lighting_image: None,
             gpu: None,
             deferred: false,
@@ -114,12 +118,15 @@ enum Subject {
     },
     Gaussian(Arc<GaussianPreviewResource>),
 }
+struct ProjectedStagePart {
+    geometry: geometry::PreviewGeometry,
+    projection: ModelProjection,
+}
 /// 模型展示台准备结果，组合主体、地面、当前姿态包围盒和资源投影。
 struct PreparedSource {
     subject: Subject,
-    floor: geometry::PreviewGeometry,
+    stage_parts: Vec<ProjectedStagePart>,
     neutral: Versioned<MaterialAsset>,
-    floor_projection: ModelProjection,
     subject_bounds: Option<WorldBounds>,
     // 当前已接受姿态的包围盒，不含展示台地面。规范模型投影处理节点变换，
     // 不计算逐顶点蒙皮变形后的包围盒。
@@ -133,11 +140,10 @@ impl ModelPreview {
         self.fit_selection = selected;
     }
 
-    pub(crate) fn set_stage(&mut self, index: usize, color: math::Color32) {
-        self.stage = Some(StageSurface { index, color });
+    pub(crate) fn set_stage(&mut self, surface: StageSurface) {
+        self.stage = Some(surface);
     }
 
-    #[cfg(feature = "pathtrace")]
     pub(crate) fn rest_bounds(&self) -> Option<WorldBounds> {
         self.gpu
             .as_ref()
@@ -185,6 +191,9 @@ impl ModelPreview {
     }
     pub fn set_environment(&mut self, value: Option<StudioEnvironment>) {
         self.environment = value;
+    }
+    pub(crate) fn set_studio_fill(&mut self, fill: f32) {
+        self.studio_fill = fill;
     }
     pub fn set_view_lighting(&mut self, index: usize, image: Option<Arc<ModelEnvironment>>) {
         self.lighting_index = Some(index);
@@ -323,8 +332,8 @@ impl ModelPreview {
             let Some(renderer) = StaticSceneRenderer::with_consumer_and_frame_budget(
                 frame.context,
                 StaticSceneLimits {
-                    max_draws: MAX_DRAWS + 1,
-                    max_geometries: MAX_DRAWS + 1,
+                    max_draws: MAX_DRAWS + MAX_STAGE_DRAWS,
+                    max_geometries: MAX_DRAWS + MAX_STAGE_DRAWS,
                     max_materials: 1025,
                     max_textures: 1024,
                     max_geometry_bytes: 128 * 1024 * 1024,
@@ -410,7 +419,7 @@ impl ModelPreview {
             || gpu.wireframe_model != wireframe_model
             || gpu.needs_resource_update
         {
-            let mut projections = Vec::with_capacity(2);
+            let mut projections = Vec::with_capacity(1 + prepared.stage_parts.len());
             match &prepared.subject {
                 Subject::Mesh { model, rest, .. } => projections.push(match animation {
                     Some((clip, time)) => {
@@ -431,7 +440,12 @@ impl ModelPreview {
                 Subject::Gaussian(_) => prepared.subject_bounds,
             };
             if prepared.ground {
-                projections.push(prepared.floor_projection.clone());
+                projections.extend(
+                    prepared
+                        .stage_parts
+                        .iter()
+                        .map(|part| part.projection.clone()),
+                );
             }
             gpu.renderer
                 .begin_streamed_models_with_wireframe(&projections, prepared, wireframe_model)
@@ -499,18 +513,19 @@ impl ModelPreview {
                 .map_err(|e| e.to_string())?;
             let mut environment = self.environment;
             let mode = if let Some(index) = self.lighting_index {
-                let rig = match (index, prepared.subject_bounds, environment) {
-                    (0..=2, Some(bounds), Some(settings)) => {
-                        Some(lighting::RigKey::new(index, bounds, settings))
-                    }
+                let studio = crate::model_lighting::studio_profile(index);
+                let rig = match (studio, prepared.subject_bounds, environment) {
+                    (Some(_), Some(bounds), Some(settings)) => Some(lighting::RigKey::new(
+                        index,
+                        bounds,
+                        settings,
+                        self.studio_fill,
+                    )),
                     _ => None,
                 };
                 lighting::update_lights(&mut gpu.rig, &mut gpu.view, rig)?;
-                if index < 3 {
-                    // Leave room for the explicit key, fill and rim lights in the studio.
-                    if let Some(settings) = &mut environment {
-                        settings.intensity *= 0.30;
-                    }
+                if let (Some(profile), Some(settings)) = (studio, &mut environment) {
+                    settings.intensity *= profile.raster_gain;
                 }
                 ShadingMode::Scene
             } else {
@@ -808,19 +823,19 @@ impl PreparedSource {
                 textures: Vec::new(),
             },
         };
-        let floor = match stage {
+        let geometry = match stage {
             Some(surface) => surface.geometry(bounds)?,
-            None => geometry::floor(bounds, &format!("model-floor-{}", neutral.version.asset))?,
+            None => vec![geometry::floor(
+                bounds,
+                &format!("model-floor-{}", neutral.version.asset),
+            )?],
         };
-        let mut floor_projection =
-            project_static_model(&floor.model, projection_limits(), &|| false)
-                .map_err(|error| error.to_string())?;
-        Self::bind_surface(&mut floor_projection, neutral.version);
+        let mut parts = Self::project_stage(geometry)?;
+        Self::bind_surface(&mut parts, neutral.version);
         Ok(Self {
             subject,
-            floor,
+            stage_parts: parts,
             neutral,
-            floor_projection,
             subject_bounds: Some(bounds),
             current_subject_bounds: Some(bounds),
             ground,
@@ -828,8 +843,25 @@ impl PreparedSource {
         })
     }
 
-    fn bind_surface(projection: &mut ModelProjection, material: ResourceVersion) {
-        for draw in &mut projection.draws {
+    fn project_stage(
+        geometry: Vec<geometry::PreviewGeometry>,
+    ) -> Result<Vec<ProjectedStagePart>, String> {
+        geometry
+            .into_iter()
+            .map(|geometry| {
+                let projection =
+                    project_static_model(&geometry.model, projection_limits(), &|| false)
+                        .map_err(|error| error.to_string())?;
+                Ok(ProjectedStagePart {
+                    geometry,
+                    projection,
+                })
+            })
+            .collect()
+    }
+
+    fn bind_surface(parts: &mut [ProjectedStagePart], material: ResourceVersion) {
+        for draw in parts.iter_mut().flat_map(|part| &mut part.projection.draws) {
             draw.material = Some(AssetRef {
                 asset: material.asset,
                 revision: Some(material.revision),
@@ -838,12 +870,12 @@ impl PreparedSource {
     }
 
     fn update_stage(&mut self, surface: StageSurface) -> Result<(), String> {
-        if self.stage.is_none_or(|old| old.index != surface.index) {
-            let floor = surface.geometry(self.subject_bounds.ok_or("缺少模型展台包围盒")?)?;
-            self.floor_projection =
-                project_static_model(&floor.model, projection_limits(), &|| false)
-                    .map_err(|e| e.to_string())?;
-            self.floor = floor;
+        if self
+            .stage
+            .is_none_or(|old| old.index != surface.index || old.parameters != surface.parameters)
+        {
+            let geometry = surface.geometry(self.subject_bounds.ok_or("缺少模型展台包围盒")?)?;
+            self.stage_parts = Self::project_stage(geometry)?;
         }
         if self.stage.is_none_or(|old| old.color != surface.color) {
             let [r, g, b] = linear_surface_color(surface.color).map(f64::from);
@@ -858,7 +890,7 @@ impl PreparedSource {
             }
             self.neutral.version = geometry::version();
         }
-        Self::bind_surface(&mut self.floor_projection, self.neutral.version);
+        Self::bind_surface(&mut self.stage_parts, self.neutral.version);
         self.stage = Some(surface);
         Ok(())
     }
@@ -890,10 +922,16 @@ impl PreparedSource {
             _ => None,
         }
     }
+    fn stage_geometry(&self, version: ResourceVersion) -> Option<&geometry::PreviewGeometry> {
+        self.stage_parts
+            .iter()
+            .map(|part| &part.geometry)
+            .find(|geometry| geometry.model.version == version)
+    }
 }
 impl SceneRenderSource for PreparedSource {
     fn model_owner(&self, version: ResourceVersion) -> Option<SourceModelOwner> {
-        if version == self.floor.model.version {
+        if self.stage_geometry(version).is_some() {
             return None;
         }
         self.snapshot()?
@@ -906,8 +944,8 @@ impl SceneRenderSource for PreparedSource {
         &self,
         key: &cell_3d::projection::PrimitiveKey,
     ) -> Option<Arc<VerifiedPrimitive>> {
-        if key.model == self.floor.model.version {
-            return self.floor.verified.get(&key.primitive).cloned();
+        if let Some(geometry) = self.stage_geometry(key.model) {
+            return geometry.verified.get(&key.primitive).cloned();
         }
         self.snapshot()?
             .prepared
@@ -941,8 +979,8 @@ impl SceneRenderSource for PreparedSource {
         .then_some(version)
     }
     fn model(&self, version: ResourceVersion) -> Option<&ModelAsset> {
-        if version == self.floor.model.version {
-            Some(&self.floor.model.document)
+        if let Some(geometry) = self.stage_geometry(version) {
+            Some(&geometry.model.document)
         } else {
             self.snapshot()?.models.get(&version).map(AsRef::as_ref)
         }
@@ -958,8 +996,12 @@ impl SceneRenderSource for PreparedSource {
         self.snapshot()?.textures.get(&version).map(AsRef::as_ref)
     }
     fn block(&self, block: &DataBlock) -> Option<&[u8]> {
-        if self.floor.model.document.blocks.contains(block) {
-            Some(&self.floor.bytes)
+        if let Some(part) = self
+            .stage_parts
+            .iter()
+            .find(|part| part.geometry.model.document.blocks.contains(block))
+        {
+            Some(&part.geometry.bytes)
         } else {
             self.snapshot()?
                 .blocks

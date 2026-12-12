@@ -1,9 +1,23 @@
 //! 可丢弃的模型视图光追状态；任务、预算与 GPU 调度复用配方生产者。
 use super::*;
+use crate::trace_recipe_preview::ModelViewport;
 use crate::{
     model_controls::TraceField, model_data::ModelTracePose, render_recipe_document::RecipeTraceView,
 };
 use cell_3d::render_recipe::*;
+use render::pathtrace::GpuDenoiseMode;
+use web_time::{Duration, Instant};
+
+const SETTLE_DELAY: Duration = Duration::from_millis(180);
+
+// Use the same motion window for sampling and filtering. Never enable a
+// filter the user explicitly switched off, or change the stored selection.
+fn viewport_denoise(selected: GpuDenoiseMode, moving: bool) -> GpuDenoiseMode {
+    match selected {
+        GpuDenoiseMode::Standard | GpuDenoiseMode::Strong if moving => GpuDenoiseMode::Light,
+        _ => selected,
+    }
+}
 
 /// 模型视图的临时光追开关、姿态与相机候选，复用配方任务和预算路径。
 pub(super) struct ModelTrace {
@@ -19,6 +33,7 @@ pub(super) struct ModelTrace {
     discard_image: bool,
     pub(super) showing_trace: bool,
     view_size: Option<Vec2>,
+    last_motion: Option<Instant>,
     issue: Option<String>,
     gpu_failed: bool,
     pub resync_after_fit: bool,
@@ -40,6 +55,7 @@ impl ModelTrace {
             discard_image: false,
             showing_trace: false,
             view_size: None,
+            last_motion: None,
             issue: None,
             gpu_failed: false,
             resync_after_fit: false,
@@ -47,6 +63,17 @@ impl ModelTrace {
             budget_resync_pending: false,
         }
     }
+    fn moving_at(&mut self, now: Instant) -> bool {
+        if self.view.paused
+            || self
+                .last_motion
+                .is_some_and(|t| now.saturating_duration_since(t) >= SETTLE_DELAY)
+        {
+            self.last_motion = None;
+        }
+        self.last_motion.is_some()
+    }
+
     pub fn select_mode_explicitly(&mut self) {
         self.follow_preference = false;
         self.resume_after_playback = false;
@@ -55,6 +82,7 @@ impl ModelTrace {
     pub fn invalidate_view(&mut self) {
         self.discard_image |= self.view.enabled;
         self.parameters = None;
+        self.last_motion = None;
         self.issue = None;
         self.gpu_failed = false;
         self.view.invalidate("模型视图已变化，等待当前相机重新采样");
@@ -95,7 +123,7 @@ impl ModelDocument {
         } else if self.trace.view.enabled && self.trace.view.qualified {
             let state = self.trace.view.producer.status();
             progress = (state.completed_spp, state.target_spp);
-            size = self.trace.parameters.as_ref().map(|p| p.output.size);
+            size = self.trace.view.producer.model_sample_size();
             if self.trace.view.paused {
                 "已暂停".into()
             } else if let Some(error) = state.error {
@@ -230,7 +258,8 @@ impl ModelDocument {
         let (near, far) = orbit.clip_range(self.preview.minimum_far());
         p.camera.near = near as f32;
         p.camera.far = Some(far as f32);
-        // 以逻辑视口为基准，限制长边后按同一比例缩放两个方向。
+        // The authorized scene input uses a bounded logical size for Host
+        // qualification only. DPR and motion belong to the live GPU viewport.
         let choice = |field| self.controls.trace_choice(field);
         let scale = (1024. / size.x.max(size.y)).min(1.) * self.controls.trace_scale();
         p.output.size = [
@@ -245,18 +274,17 @@ impl ModelDocument {
         p.trace.roulette_start = p.trace.max_bounces;
         p.output.samples_per_pixel = self.controls.trace_samples();
         p.output.batch_pixels = [4_096, 65_536, 262_144, 1_048_576][choice(TraceField::Batch)];
-        p.output.display_profile = RecipeDisplayProfile::ALL[choice(TraceField::Display)];
         p.stage = RecipeStage::Parts {
-            recipe: crate::model_stage::stage_recipe(
-                self.controls.stage,
-                self.controls.stage_color,
-                self.preview.rest_bounds(),
-            ),
+            recipe: self
+                .controls
+                .stage_surface()
+                .recipe(self.preview.rest_bounds()),
         };
-        p.lighting = crate::model_lighting::studio_recipe(
+        p.lighting = crate::model_lighting::studio_recipe_with_fill(
             self.controls.light,
             self.environment_rotation,
             self.environment_intensity,
+            self.controls.studio_fill,
         )
         .map_or(RecipeLighting::None, |recipe| RecipeLighting::Lights {
             recipe,
@@ -270,6 +298,11 @@ impl ModelDocument {
             RecipeDiagnostic::Depth,
         ][choice(TraceField::Diagnostic)];
         p.trace.environment_intensity = self.environment_intensity;
+        if let Some(profile) = crate::model_lighting::studio_profile(self.controls.light) {
+            let neutral =
+                cell_3d::render_recipe::RecipeBuiltinEnvironment::NeutralStudio.constant_radiance();
+            p.trace.environment_intensity *= profile.ambient / neutral[0];
+        }
         // Raster samples its cube with R(-angle); the trace shader's world-to-environment
         // lookup uses R(+angle). Preserve the same highlight and horizon direction.
         p.trace.environment_rotation_radians = -self.environment_rotation;
@@ -454,16 +487,9 @@ impl ModelDocument {
         let mut ready = port.model_trace_preview_data(asset);
         let mut parameters = current.clone();
         if !phase_changed && let Some(submitted) = &self.trace.parameters {
-            // Camera and display-only edits do not supersede an in-flight or qualified scene
-            // input; convert the current camera and resolve profile directly on the GPU job.
+            // Camera edits do not supersede an in-flight or qualified scene.
+            // Exposure and the live display profile never enter the request.
             parameters.camera.clone_from(&submitted.camera);
-            if self.trace.view.qualified {
-                let mut display_probe = parameters.clone();
-                display_probe.output.display_profile = submitted.output.display_profile;
-                if &display_probe == submitted {
-                    parameters = display_probe;
-                }
-            }
         }
         if self.trace.parameters.as_ref() != Some(&parameters) {
             self.trace.generation = self
@@ -514,7 +540,11 @@ impl ModelDocument {
                 let installed = self.trace.view.producer.set_data(Some(data));
                 match installed {
                     Ok(()) => {
-                        self.trace.view.producer.set_model_camera(camera);
+                        if self.trace.view.producer.set_model_camera(camera)
+                            && !self.trace.view.paused
+                        {
+                            self.trace.last_motion = Some(Instant::now());
+                        }
                         self.trace
                             .view
                             .producer
@@ -585,14 +615,31 @@ impl ModelDocument {
         if !self.trace.view.qualified {
             return true;
         }
+        let moving = self.trace.moving_at(Instant::now());
+        let Some(viewport) = ModelViewport::new(
+            bounds.size(),
+            frame.scale_factor,
+            frame.context.device().limits().max_texture_dimension_2d,
+            self.controls.trace_scale(),
+            moving,
+        ) else {
+            return true;
+        };
+        // Keep Host feedback active until the settle deadline even if the
+        // reduced job completes early, without waiting for another input event.
+        if moving || self.trace.view.producer.model_sample_size() != Some(viewport.sample) {
+            self.feedback_pending = true;
+        }
+        self.trace.view.producer.set_model_viewport(viewport);
         self.trace.view.producer.set_model_exposure(self.exposure);
-        self.trace.view.producer.set_model_display_profile(Some(
-            RecipeDisplayProfile::ALL[self.controls.trace_choice(TraceField::Display)],
-        ));
         self.trace
             .view
             .producer
-            .set_model_denoise(self.controls.trace_denoise_mode());
+            .set_model_display_profile(Some(self.controls.trace_display_profile()));
+        self.trace
+            .view
+            .producer
+            .set_model_denoise(viewport_denoise(self.controls.trace_denoise_mode(), moving));
         self.trace.view.producer.set_model_anti_noise(
             self.controls.trace_filter_glossy,
             self.controls.trace_clamp_indirect(),

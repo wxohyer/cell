@@ -1,4 +1,6 @@
 //! Session-local model preview controls. None of these values author project data.
+use crate::model_lighting::{SkyField, SkySettings, is_builtin_panorama};
+use crate::model_stage::{self, STAGE_COUNT, StageField, StageParameters, StageSurface};
 use cell_3d::{
     asset::{TextureChannels, TextureUsage},
     projection::ResourceVersion,
@@ -7,6 +9,7 @@ use eui::ExternalImageId;
 use math::Color32;
 
 pub(crate) const MATERIAL_MAP_COUNT: usize = 14;
+pub(super) const DEFAULT_STAGE_COLOR: Color32 = Color32::from_rgb(80, 88, 84);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ControlTab {
@@ -71,7 +74,12 @@ impl CameraField {
 pub enum ModelControlAction {
     Tab(ControlTab),
     Light(usize),
+    StudioFill(f32),
+    Sky(SkyField, f32),
+    ResetLighting,
     Stage(usize),
+    StageParameter(StageField, f32),
+    ResetStage,
     StageColor(Color32),
     Slot(usize),
     CameraPreset(usize),
@@ -122,7 +130,7 @@ impl TraceField {
                     "1,048,576 · 吞吐优先",
                 ],
             ),
-            Self::Display => ("输出曲线", &["高光压缩", "线性检查"]),
+            Self::Display => ("输出曲线", &["高光压缩", "线性检查", "电影感 · ACES"]),
             Self::Sampling => ("采样方式", &["独立随机 · PCG", "蓝噪低差异 · Sobol"]),
             Self::Normal => ("法线高光滤波", &["原有滤波", "高光抗锯齿 · 实验"]),
             Self::Mask => ("Mask 滤波", &["原有 mip", "基底超采样 · 实验"]),
@@ -141,8 +149,12 @@ impl TraceField {
 pub struct ModelControlState {
     pub tab: ControlTab,
     pub light: usize,
+    pub studio_fill: f32,
+    pub sky: SkySettings,
     pub hdr_name: Option<String>,
     pub stage: usize,
+    pub(crate) round_footprint: f32,
+    pub(super) stage_parameters: [StageParameters; STAGE_COUNT],
     pub stage_color: Color32,
     pub material_slot: usize,
     pub(super) trace_choices: [usize; 11],
@@ -155,19 +167,57 @@ impl Default for ModelControlState {
         Self {
             tab: ControlTab::Light,
             light: 0,
+            studio_fill: 1.,
+            sky: SkySettings::default(),
             hdr_name: None,
             stage: 0,
-            stage_color: Color32::from_rgb(80, 88, 84),
+            round_footprint: model_stage::round_footprint(None),
+            stage_parameters: Default::default(),
+            stage_color: DEFAULT_STAGE_COLOR,
             material_slot: 0,
-            // Samples=64, Scale=65%, Batch=262k, Display=Narkowicz, Sampling=Sobol+BlueNoise,
+            // Samples=64, Scale=100%, Batch=262k, Display=Filmic, Sampling=Sobol+BlueNoise,
             // Normal=0, Mask=0, Diagnostic=Beauty, Denoise=Standard, Background=Env, ClampIndirect=10.0
-            trace_choices: [1, 2, 2, 0, 1, 0, 0, 0, 2, 1, 2],
+            trace_choices: [1, 3, 2, 2, 1, 0, 0, 0, 2, 1, 2],
             trace_bounces: 6,
             trace_filter_glossy: 0.5,
         }
     }
 }
 impl ModelControlState {
+    pub fn stage_parameter(&self, field: StageField) -> Option<f32> {
+        model_stage::fields(self.stage)
+            .contains(&field)
+            .then(|| self.stage_parameters[self.stage].get(self.stage, field, self.round_footprint))
+    }
+
+    pub(crate) fn stage_surface(&self) -> StageSurface {
+        StageSurface {
+            index: self.stage,
+            color: self.stage_color,
+            parameters: self.stage_parameters[self.stage],
+        }
+    }
+
+    pub(crate) fn apply_stage(&mut self, action: ModelControlAction) -> bool {
+        match action {
+            ModelControlAction::Stage(i) if i < STAGE_COUNT => self.stage = i,
+            ModelControlAction::StageParameter(field, value) => {
+                let (_, (lo, hi), _) = field.spec();
+                if !(lo..=hi).contains(&value) || self.stage_parameter(field).is_none() {
+                    return false;
+                }
+                let current = &mut self.stage_parameters[self.stage];
+                *current = current.with(field, value);
+            }
+            ModelControlAction::StageColor(color) => self.stage_color = color,
+            ModelControlAction::ResetStage => {
+                self.stage_parameters[self.stage] = Default::default()
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub fn trace_choice(&self, field: TraceField) -> usize {
         self.trace_choices[field as usize]
     }
@@ -182,6 +232,17 @@ impl ModelControlState {
 
     pub fn trace_batch_pixels(&self) -> u32 {
         [4_096, 65_536, 262_144, 1_048_576][self.trace_choice(TraceField::Batch)]
+    }
+
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn trace_display_profile(&self) -> render::pathtrace::tracer::TraceDisplayProfile {
+        use cell_3d::render_recipe::RecipeDisplayProfile;
+        use render::pathtrace::tracer::TraceDisplayProfile;
+        [
+            RecipeDisplayProfile::NarkowiczFit.into(),
+            RecipeDisplayProfile::LinearClamp.into(),
+            TraceDisplayProfile::Filmic,
+        ][self.trace_choice(TraceField::Display)]
     }
 
     #[cfg(feature = "pathtrace")]
@@ -202,11 +263,19 @@ impl ModelControlState {
     pub fn apply(&mut self, action: &ModelControlAction) {
         match *action {
             ModelControlAction::Tab(tab) => self.tab = tab,
-            ModelControlAction::Light(i) if i < 6 || (i == 6 && self.hdr_name.is_some()) => {
+            ModelControlAction::Light(i)
+                if crate::model_lighting::studio_profile(i).is_some()
+                    || is_builtin_panorama(i)
+                    || (i == 6 && self.hdr_name.is_some()) =>
+            {
                 self.light = i
             }
-            ModelControlAction::Stage(i) if i < 3 => self.stage = i,
-            ModelControlAction::StageColor(color) => self.stage_color = color,
+            ModelControlAction::Stage(_)
+            | ModelControlAction::StageColor(_)
+            | ModelControlAction::StageParameter(..)
+            | ModelControlAction::ResetStage => {
+                self.apply_stage(*action);
+            }
             ModelControlAction::Slot(i) => self.material_slot = i,
             ModelControlAction::TraceChoice(field, index) if index < field.choices().1.len() => {
                 self.trace_choices[field as usize] = index

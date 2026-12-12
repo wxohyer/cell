@@ -104,6 +104,7 @@ pub fn map_trace_settings(t: &RecipeTrace) -> TraceSettings {
             RecipeDiagnostic::Normals => 1,
             RecipeDiagnostic::Depth => 2,
         },
+        hide_rect_lights_from_camera: false,
         background_mode: match t.background {
             RecipeBackground::Environment => 0,
             RecipeBackground::White => 1,

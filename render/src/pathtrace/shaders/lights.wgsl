@@ -146,7 +146,7 @@ fn sample_analytic_light(origin: vec3<f32>, u_sel: f32, ruv: vec2<f32>) -> Light
     for (var i = 0u; i < count; i++) {
         let lw = bitcast<vec4<f32>>(scene_mat_light[base_off + i * 4u + 1u]).w;
         accum += lw;
-        if target_w <= accum {
+        if target_w < accum {
             chosen = i;
             break;
         }
@@ -487,8 +487,9 @@ fn sample_direct_light(origin: vec3<f32>) -> LightSample {
         return ls;
     }
 
-    let u = rand1(RNG_DIM_NEE_SELECT);
-    let ruv = rand2(RNG_DIM_NEE_UV);
+    let draw = rand_light();
+    let u = draw.z;
+    let ruv = draw.xy;
 
     if u < probs.x && probs.x > 0.0 {
         let sub_u = u / probs.x;

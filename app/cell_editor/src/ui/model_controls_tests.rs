@@ -289,13 +289,8 @@ fn petrol_animation_controls_select_play_pause_loop_and_change_speed() {
     );
     assert_eq!(details(&mut app).clip_time, stopped);
 
-    let root = app.declarative.runtime().scene().semantics_tree().unwrap();
-    let speed = find_model_control(&root, &|node| {
-        node.semantics.role == SemanticsRole::ComboBox
-            && node.semantics.value.as_deref() == Some("1×")
-    })
-    .unwrap();
-    perform(&mut app, speed.id, SemanticsAction::SetValue("2×".into()));
+    assert_eq!(details(&mut app).speed, 1.);
+    activate(&mut app, "2×");
     assert_eq!(details(&mut app).speed, 2.);
     activate(&mut app, "播放 Exhaust");
     advance(&mut app, 1);

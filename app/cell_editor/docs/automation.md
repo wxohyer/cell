@@ -110,8 +110,8 @@ GUI 发现只返回 GUI，独立 `session list` 只返回 headless；headless at
 | `view` | `editor.view_intent` | 明确 asset 的激活、Layout/Logic 导航、UI 布局预览、fit、实际倍率 |
 | `observe` | `preview.observe` | 可选 `expected_generation`；运行态敏感内容脱敏 |
 | `perform` | `preview.perform` | 固定 `asset, expected_generation, target, action`；Focus / Activate / SetValue / UTF-8 selection / scroll |
-| `model-preview-observe` | `model.preview.observe` | 可选 `asset`；只读观察当前模型浏览器视口模式、光追状态/进度与实时降噪/抗噪参数 |
-| `model-preview-control` | `model.preview.control` | 固定 `asset, action`；纯视图控制模型视口、光追开关、À-Trous 实时降噪与抗噪/灯光/展台/相机参数 |
+| — | `model.preview.observe` | 可选 `asset`，观察当前模型视口、光追进度、降噪、灯光、展台形状参数与相机 |
+| — | `model.preview.control` | 固定 `asset, action`，纯视图控制模型视口、光追开关、À-Trous 实时降噪与抗噪/灯光/展台/相机参数 |
 | `cancel-prepared` | `command.cancel` | `prepared`；释放尚未消费的普通作者候选计划，不撤销已提交命令 |
 | `project-settings` | `project.settings` | `query: { project, expected_revision }`；正式只读 SettingsView |
 | `run-diagnostics-revoke` | `run.diagnostics.revoke` | `run, expected_grant_generation`，撤销确切当前运行的诊断能力；需要写 grant，不改作者历史 |
@@ -838,8 +838,8 @@ owning UI asset/Definition/graph 和原 PR/doc revision；切到 Layout 会退�
 
 ## 模型浏览器与光追预览自动化
 
-`model.preview.observe` 与 `model.preview.control`（CLI 对应 `model-preview-observe` / `model-preview-control`）
-面向当前已打开的模型浏览器（`EditorKind::Model`），全部属于纯视图临时状态操作：
+通过 `cell_editor_cli --instance ID mcp` 连接 GUI 后，可调用 `model.preview.observe` 与 `model.preview.control`。
+两者面向当前已打开的模型浏览器（`EditorKind::Model`），只操作临时视图状态。
 
 - **授权与边界**：经 `start_view` 后台通过 `read_asset_metadata` 按确切 `ProjectRevision` 校验 `asset.view`，
   回到 GUI 安全点复核后执行；不写入任何 Project 作者文档、不推进 `ProjectRevision`、不进入 Undo 历史，也不要求作者写租约。
@@ -851,8 +851,60 @@ owning UI asset/Definition/graph 和原 PR/doc revision；切到 Layout 会退�
   - `set_trace_denoise`（`off` / `light` / `standard` / `strong`，实时 GPU À-Trous 引导降噪，不重置已累积 SPP）
   - `set_trace_filter_glossy`（`0.0..=1.0`）、`set_trace_clamp_indirect`（`off` / `strong` / `standard` / `relaxed`）
   - `set_trace_sampling`（`pcg` / `sobol`）、`set_trace_samples`（`16 | 64 | 256 | 1024`）、`set_trace_bounces`（`1..=32`）
-  - `set_trace_scale` / `set_trace_batch` / `set_trace_display` / `set_trace_diagnostic` / `set_trace_background`、`trace_pause_toggle` / `trace_cancel`
-  - `set_control_tab`、`set_exposure` / `set_environment_rotation` / `set_environment_intensity` / `set_light_preset` / `set_stage_preset` / `set_camera_preset` / `reset_camera`
+  - `set_trace_display` 的 `mode` 可选 `filmic`（模型预览默认值）、`highlight_compress`、`linear_inspect`。切换输出曲线不重置已累积的 SPP。
+  - `set_trace_scale` / `set_trace_batch` / `set_trace_diagnostic` / `set_trace_background`、`trace_pause_toggle` / `trace_cancel`
+  - `set_control_tab`、`set_exposure` / `set_environment_rotation` / `set_environment_intensity` / `set_light_preset` / `set_camera_preset` / `reset_camera`
+  - `set_light_preset` 的索引 0、1、2 分别为柔光三点、蝴蝶光、冷暖轮廓，3、4、5 为阴天柔光、日出、天窗，7、8、9 为金属条光、高调白棚、伦勃朗，10、11、12 为实拍 HDR 林间晨光、水城暮色、纱帘日光，13 为程序化天空。索引 6 保留给页签内本地导入的全景。异步加载完成后，观察结果中的 `lighting.preset` 才会反映新预设。
+  - `set_procedural_sky` 接受 `field` 和 `value`。请等 `lighting.preset` 显示为 13 后再调节，其他预设下会返回 `view_blocked`。`lighting.procedural_sky` 在程序化天空生效时返回下列七项参数，其余预设返回 `null`。当 `lighting.sky_pending` 为 true，当前天空参数对应的环境图尚未应用。通过 `set_environment_rotation` 设置太阳方位，当前值见 `lighting.rotation_degrees`。
+
+    | `field` | 含义 | `value` 范围（含端点） |
+    | --- | --- | --- |
+    | `elevation` | 太阳高度角 | 0–85° |
+    | `size` | 太阳角直径 | 1–20° |
+    | `sun` | 太阳强度 | 0–4 |
+    | `sky` | 天空强度 | 0–3 |
+    | `haze` | 雾霭 | 0–1 |
+    | `warmth` | 冷暖 | −1–1 |
+    | `ground` | 地面反照率 | 0–1 |
+
+  - `set_studio_fill` 的 `value` 范围为 0 到 2，仅对影棚灯组有效。观察结果中的 `lighting.studio_fill` 返回该倍率。`reset_lighting` 保留所选预设，重置曝光、旋转、强度和辅光倍率。程序化天空生效时，天空参数也恢复默认值。
+- **展台形状与参数**
+  - `set_stage_preset` 用 `index` 选择展台。观察结果的 `stage.preset` 使用同一编号，编号与侧栏卡片的排列顺序无关。
+
+    | `index` | 形状 |
+    | --- | --- |
+    | 0 | 圆形展台 |
+    | 1 | 平面地面 |
+    | 2 | 弧形摄影棚 |
+    | 3 | 墙角影棚 |
+    | 4 | 方形展台 |
+    | 5 | 双层圆台 |
+    | 6 | 阶梯展台 |
+    | 7 | 光环展台 |
+    | 8 | 拱形壁龛 |
+
+  - `stage.parameters` 只列出当前形状支持的字段和对应值。`set_stage_parameter` 接受其中一个 `field` 和有限数值 `value`。未知字段或数值越界返回 `invalid_request`，字段不适用于当前形状时返回 `view_blocked`。长度以模型最长边为 1，旋转角度使用度数。
+
+    | `field` | 含义 | `value` 范围（含端点） |
+    | --- | --- | --- |
+    | `width` | 宽度 | 1–12 |
+    | `depth` | 深度 | 1–12 |
+    | `height` | 台高 | 0.04–0.5 |
+    | `diameter` | 直径 | 0.4–3 |
+    | `radius` | 圆角半径 | 0.01–0.4 |
+    | `wall_height` | 墙高 | 1.5–5 |
+    | `wall_distance` | 墙距 | 0.9–3 |
+    | `rotation` | 旋转角度 | −180–180° |
+    | `step_inset` | 台阶内缩 | 0.05–0.45 |
+    | `sweep_radius` | 弧形背景半径 | 0.1–1.2 |
+    | `ring_diameter` | 光环直径 | 1.2–3 |
+    | `thickness` | 厚度 | 0.03–0.22 |
+    | `arch_width` | 拱门宽度 | 1.3–3 |
+    | `arch_height` | 拱门高度 | 1.4–3 |
+
+    例如，选择展台 8 后，向 `model.preview.control` 传入当前模型的 `asset`，将 `action` 设为 `{"action":"set_stage_parameter","field":"arch_height","value":2.5}`。回执的 `stage.parameters.arch_height` 显示调整后的值。
+
+  - `reset_stage` 不带参数，只重置当前形状的参数，保留展台类型和表面颜色。
 - 完整 JSON Schema 同源发布在 `capabilities.schemas.model_preview` 与 MCP `tools/list`。
 
 ## 模块分层与工具分发结构

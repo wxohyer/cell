@@ -21,11 +21,11 @@ use render::{
         TraceAbi,
         input::{
             TraceCamera, TraceEnvironment, TraceInstance, TraceLight, TraceMaterial, TraceMesh,
-            TraceScene, TraceTexture, TraceTextureBinding,
+            TraceProjection, TraceScene, TraceTexture, TraceTextureBinding,
         },
         job::RenderJob,
         prepare::{PreparedScene, prepare},
-        tracer::{TraceResolveTarget, TraceSettings, validate_catcher_mean},
+        tracer::{TraceResolveFilters, TraceResolveTarget, TraceSettings, validate_catcher_mean},
         validate_scene_settings,
     },
 };
@@ -204,6 +204,260 @@ fn pump_job_to_completion(domain: &Arc<DeviceResources>, job: &mut RenderJob) {
         job.is_complete(),
         "Job did not complete within iteration cap"
     );
+}
+
+#[test]
+fn sobol_camera_preserves_subpixel_edge_and_corner_coverage() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        // One world unit per pixel. The lower left corner of the cube covers
+        // the upper right quarter of each axis in pixel (32, 31).
+        let scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "corner".into(),
+                geometry: make_cube_primitive(32.),
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: translation_matrix(32.75, 32.75, -32.),
+            }],
+            materials: vec![TraceMaterial::default()],
+            default_camera: TraceCamera {
+                position: [0., 0., 2.],
+                target: [0.; 3],
+                projection: TraceProjection::Orthographic { half_height: 32. },
+                far: Some(100.),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let prepared = Arc::new(prepare(&scene).unwrap());
+        let camera = prepared.default_camera();
+        let mut job = RenderJob::new_with_abi(
+            domain.clone(),
+            prepared,
+            camera,
+            64,
+            64,
+            4,
+            TraceAbi::Compact4,
+        )
+        .unwrap();
+        job.settings.sampling = RecipeSampling::Sobol4;
+        job.settings.background_mode = 4;
+        job.settings.max_bounces = 1;
+        job.tile_pixels = 1024;
+        for spp in [4, 16, 64] {
+            job.target_spp = spp;
+            pump_job_to_completion(&domain, &mut job);
+            let image = job.image.as_ref().unwrap();
+            let check = |x: usize, y: usize, expected: f32| {
+                let i = y * 64 + x;
+                assert_eq!(image.samples[i], spp);
+                let actual = image.pixels[i][3];
+                assert!(
+                    (actual - expected).abs() < 1e-5,
+                    "({x}, {y}) at {spp} SPP: coverage {actual}, expected {expected}"
+                );
+            };
+            for i in 0..31 {
+                check(32, i, 0.25);
+                check(33 + i, 31, 0.25);
+            }
+            if spp >= 16 {
+                check(32, 31, 1. / 16.);
+            }
+        }
+    });
+}
+
+#[test]
+fn sobol_blend_coverage_is_independent_across_layers_and_screen_tiles() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        // A single triangle per sheet avoids shared-edge ambiguity. The two
+        // sheets should transmit 1/4 of the background, in either traversal order.
+        let mut scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "sheet".into(),
+                geometry: DecodedPrimitive {
+                    positions: vec![[-8., -8., 0.], [8., -8., 0.], [0., 8., 0.]],
+                    normals: None,
+                    tangents: None,
+                    texcoords: vec![],
+                    colors: None,
+                    joints: None,
+                    weights: None,
+                    indices: vec![0, 1, 2],
+                },
+            }],
+            materials: vec![TraceMaterial {
+                base_color: [1., 1., 1., 0.5],
+                alpha_blend: true,
+                ..Default::default()
+            }],
+            default_camera: TraceCamera {
+                position: [0., 0., 2.],
+                target: [0.; 3],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (z, spp, expected) in [(0., 1, 0.5), (0.5, 16, 0.75)] {
+            scene.instances.push(TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: translation_matrix(0., 0., z),
+            });
+            let prepared = Arc::new(prepare(&scene).unwrap());
+            let camera = prepared.default_camera();
+            let mut job = RenderJob::new_with_abi(
+                domain.clone(),
+                prepared,
+                camera,
+                128,
+                128,
+                spp,
+                TraceAbi::Compact4,
+            )
+            .unwrap();
+            job.settings.sampling = RecipeSampling::Sobol4;
+            job.settings.background_mode = 4;
+            job.settings.max_bounces = 1;
+            pump_job_to_completion(&domain, &mut job);
+            let image = job.image.as_ref().unwrap();
+            image.validate_diagnostics().unwrap();
+            let coverage =
+                image.pixels.iter().map(|p| p[3]).sum::<f32>() / image.pixels.len() as f32;
+            assert!(
+                (coverage - expected).abs() < 0.025,
+                "coverage={coverage} expected={expected}"
+            );
+            if spp == 1 {
+                // Independent binary decisions agree about half the time.
+                for offset in [64, 64 * 128] {
+                    let mut same = 0;
+                    for y in 0..64 {
+                        for x in 0..64 {
+                            let i = y * 128 + x;
+                            same += usize::from(image.pixels[i][3] == image.pixels[i + offset][3]);
+                        }
+                    }
+                    assert!(
+                        (1800..2300).contains(&same),
+                        "offset={offset} matches={same}/4096"
+                    );
+                }
+                // A constant 50% sheet must cover exactly half the samples
+                // at each pixel after a full power-of-two Sobol block.
+                job.target_spp = 16;
+                pump_job_to_completion(&domain, &mut job);
+                let accumulated = job.image.as_ref().unwrap();
+                assert!(accumulated.samples.iter().all(|&n| n == 16));
+                assert!(accumulated.pixels.iter().all(|p| (p[3] - 0.5).abs() < 1e-5));
+            }
+        }
+    });
+}
+
+#[test]
+fn normal_map_follows_scaled_and_mirrored_surface_axes() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        let mut material = TraceMaterial {
+            double_sided: true,
+            ..Default::default()
+        };
+        material.maps[2] = Some(TraceTextureBinding {
+            texture: 0,
+            uv_set: 0,
+            transform: identity_uv(),
+            sampler: Sampler {
+                wrap_u: WrapMode::Repeat,
+                wrap_v: WrapMode::Repeat,
+                min: FilterMode::Nearest,
+                mag: FilterMode::Nearest,
+                mip: None,
+            },
+        });
+        // A diagonal +U distinguishes A*T from inverse-transpose(A)*T.
+        // Nonzero red and green perturbations exercise both T and B.
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        for (mirror, side, handedness, generated) in [
+            (1.0_f32, 1.0_f32, 1.0_f32, false),
+            (-1.0, 1.0, 1.0, false),
+            (-1.0, -1.0, -1.0, false),
+            (1.0, -1.0, 1.0, true),
+            (-1.0, 1.0, 1.0, true),
+        ] {
+            let geometry = DecodedPrimitive {
+                positions: vec![[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]],
+                normals: (!generated).then(|| vec![[0., 0., 1.]; 4]),
+                tangents: (!generated).then(|| vec![[d, d, 0., handedness]; 4]),
+                texcoords: vec![vec![[0., 0.5], [0.5, 0.], [1., 0.5], [0.5, 1.]]],
+                colors: None,
+                joints: None,
+                weights: None,
+                indices: vec![0, 1, 2, 0, 2, 3],
+            };
+            let mut world = identity_matrix();
+            world[0][0] = 3.0 * f64::from(mirror);
+            let scene = TraceScene {
+                meshes: vec![TraceMesh {
+                    name: "panel".into(),
+                    geometry,
+                }],
+                instances: vec![TraceInstance {
+                    mesh: 0,
+                    material: 0,
+                    world,
+                }],
+                materials: vec![material.clone()],
+                textures: vec![TraceTexture::Authored {
+                    mips: vec![DecodedTextureMip::new_rgba8(1, 1, vec![168, 150, 255, 255])],
+                }],
+                default_camera: TraceCamera {
+                    position: [0., 0., side * 2.],
+                    target: [0.; 3],
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let prepared = Arc::new(prepare(&scene).unwrap());
+            let camera = prepared.default_camera();
+            let mut job = RenderJob::new_with_abi(
+                domain.clone(),
+                prepared,
+                camera,
+                8,
+                8,
+                1,
+                TraceAbi::Compact4,
+            )
+            .unwrap();
+            job.settings.debug_mode = 1;
+            pump_job_to_completion(&domain, &mut job);
+            let image = job.image.as_ref().unwrap();
+            image.validate_diagnostics().unwrap();
+            let pixel = image.pixels[4 * 8 + 4];
+            // T = (3m,1,0)/sqrt(10), B = w*(-m,3,0)/sqrt(10).
+            // Only the face normal changes when viewed from the other side.
+            let length = (81.0_f32.powi(2) + 45.0_f32.powi(2) + 255.0_f32.powi(2)).sqrt();
+            let expected = [
+                mirror * (3. * 81. - handedness * 45.) / 10.0_f32.sqrt(),
+                (81. + 3. * handedness * 45.) / 10.0_f32.sqrt(),
+                side * 255.,
+            ]
+            .map(|v| v / length);
+            for i in 0..3 {
+                assert!(
+                    (pixel[i] * 2. - 1. - expected[i]).abs() < 0.002,
+                    "mirror={mirror} side={side} generated={generated} pixel={pixel:?} expected normal={expected:?}"
+                );
+            }
+        }
+    });
 }
 
 #[test]
@@ -690,7 +944,7 @@ fn camera_inside_absorbing_volume_and_instance_refit_and_zero_ms_resolve() {
 
 #[test]
 fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
-    use render::pathtrace::GpuDenoiseMode;
+    use render::pathtrace::{GpuDenoiseMode, tracer::TraceDisplayProfile};
 
     pollster::block_on(async {
         let domain = gpu_domain().await;
@@ -781,7 +1035,7 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
         pump_job_to_completion(&domain, &mut job);
         assert_eq!(job.completed_spp(), 2);
 
-        let resolve_and_read = |job: &RenderJob, mode: GpuDenoiseMode| -> Vec<[u8; 4]> {
+        let read_profile = |job: &RenderJob, mode, sharpness, w: u32, profile| {
             let scope = domain
                 .device()
                 .push_error_scope(wgpu::ErrorFilter::Validation);
@@ -813,7 +1067,7 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
                 .device()
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             job.tracer
-                .encode_resolve_profile_with_denoise(
+                .encode_resolve_filtered(
                     &mut enc,
                     &mut pins,
                     &mut budget,
@@ -823,10 +1077,13 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
                         size: (w, h),
                     },
                     0.0,
-                    RecipeDisplayProfile::NarkowiczFit,
-                    mode,
+                    profile,
+                    TraceResolveFilters {
+                        denoise: mode,
+                        sharpness,
+                    },
                 )
-                .expect("encode_resolve_profile_with_denoise");
+                .expect("encode_resolve_filtered");
             enc.copy_texture_to_buffer(
                 wgpu::TexelCopyTextureInfo {
                     texture: &tex,
@@ -882,6 +1139,16 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
             out
         };
 
+        let read_filtered = |job: &RenderJob, mode, sharpness, w| {
+            read_profile(
+                job,
+                mode,
+                sharpness,
+                w,
+                TraceDisplayProfile::Recipe(RecipeDisplayProfile::NarkowiczFit),
+            )
+        };
+        let resolve_and_read = |job: &RenderJob, mode| read_filtered(job, mode, 0., w);
         let raw_a = resolve_and_read(&job, GpuDenoiseMode::Off);
         let light = resolve_and_read(&job, GpuDenoiseMode::Light);
         let standard = resolve_and_read(&job, GpuDenoiseMode::Standard);
@@ -936,6 +1203,280 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
             std_var < raw_var * 0.65 && str_var <= std_var + 1.0 && light_var < raw_var,
             "GPU À-Trous denoiser must significantly reduce low-SPP variance (raw_var={raw_var:.2}, light_var={light_var:.2}, std_var={std_var:.2}, strong_var={str_var:.2})"
         );
+
+        // Measure the high-frequency residual on a smooth face separately
+        // from its lighting gradient. Fixed raw blending leaks grain back in.
+        let residual = |pixels: &[[u8; 4]]| {
+            let green = |i: usize| f64::from(pixels[i][1]);
+            let stride = w as usize;
+            let mut energy = 0.;
+            for y in 20..44 {
+                for x in 20..44 {
+                    let i = y * stride + x;
+                    let mean =
+                        (green(i - 1) + green(i + 1) + green(i - stride) + green(i + stride))
+                            * 0.25;
+                    energy += (green(i) - mean).powi(2);
+                }
+            }
+            (energy / (24. * 24.)).sqrt()
+        };
+        let grain = residual(&standard);
+        let original = residual(&raw_a);
+        assert!(
+            grain < original * 0.03,
+            "flat-field residual {grain}, raw {original}"
+        );
+
+        // A two-pixel softbox reflection on polished metal has no albedo
+        // or normal edge to protect it. Check the unsharpened resolve.
+        let mut metal = scene.clone();
+        metal.instances.truncate(1);
+        metal.materials[0].metallic = 1.;
+        metal.materials[0].roughness = 0.04;
+        metal.lights = vec![TraceLight::Rectangle {
+            corner: [-0.034, 1., 1.9],
+            u: [0.068, 0., 0.],
+            v: [0., -2., 0.],
+            radiance: [1.; 3],
+        }];
+        metal.environment = TraceEnvironment {
+            pixels: vec![[0.2; 3]],
+            ..Default::default()
+        };
+        let prepared = Arc::new(prepare(&metal).unwrap());
+        let mut mirror = RenderJob::new(
+            domain.clone(),
+            prepared.clone(),
+            prepared.default_camera(),
+            w,
+            h,
+            16,
+        )
+        .unwrap();
+        mirror.settings.hide_rect_lights_from_camera = true;
+        mirror.settings.sampling = RecipeSampling::Sobol4;
+        pump_job_to_completion(&domain, &mut mirror);
+        let reflection_contrast = |mode| {
+            let pixels = resolve_and_read(&mirror, mode);
+            let column = |x: usize| {
+                (20..44)
+                    .map(|y| f64::from(pixels[y * w as usize + x][1]))
+                    .sum::<f64>()
+                    / 24.
+            };
+            (column(31) + column(32) - column(30) - column(33)) * 0.5
+        };
+        let peak = reflection_contrast(GpuDenoiseMode::Off);
+        let preserved = reflection_contrast(GpuDenoiseMode::Standard);
+        assert!(
+            peak > 50. && preserved > peak * 0.88,
+            "metal reflection contrast {preserved}, raw {peak}"
+        );
+
+        // A 2:1 diagonal between opaque unlit surfaces has fractional color
+        // coverage but alpha = 1. The albedo matches the radiance, so the
+        // denoiser sees constant irradiance on both sides of the transition.
+        let mut edge = scene.clone();
+        edge.instances[1].world = identity_matrix();
+        edge.meshes[1].geometry = DecodedPrimitive {
+            positions: vec![[-1., -0.5, 1.2], [1., 0.5, 1.2], [-1., 1., 1.2]],
+            indices: vec![0, 1, 2],
+            normals: None,
+            tangents: None,
+            texcoords: vec![],
+            colors: None,
+            joints: None,
+            weights: None,
+        };
+        for (mat, gray) in edge.materials.iter_mut().zip([0.05, 0.95]) {
+            *mat = TraceMaterial {
+                unlit: true,
+                base_color: [gray, gray, gray, 1.],
+                ..Default::default()
+            };
+        }
+        let prepared = Arc::new(prepare(&edge).unwrap());
+        let mut diagonal = RenderJob::new(
+            domain.clone(),
+            prepared.clone(),
+            prepared.default_camera(),
+            w,
+            h,
+            16,
+        )
+        .unwrap();
+        diagonal.settings.sampling = RecipeSampling::Sobol4;
+        pump_job_to_completion(&domain, &mut diagonal);
+        let filmic = |mode, strength| {
+            read_profile(&diagonal, mode, strength, w, TraceDisplayProfile::Filmic)
+        };
+        let reference = filmic(GpuDenoiseMode::Off, 0.);
+        let preview = filmic(GpuDenoiseMode::Standard, 0.4);
+        let mut mixed = 0;
+        for (i, px) in diagonal.image.as_ref().unwrap().pixels.iter().enumerate() {
+            if (12..52).contains(&(i % w as usize)) && (0.06..0.94).contains(&px[0]) {
+                mixed += 1;
+                assert_eq!(preview[i][3], 255);
+                assert!(
+                    preview[i][1].abs_diff(reference[i][1]) <= 1,
+                    "sharpened subpixel transition at {i}: {:?} vs {:?}",
+                    preview[i],
+                    reference[i]
+                );
+            }
+        }
+        assert!(mixed >= 32, "only {mixed} mixed pixels on diagonal");
+
+        // Parallel unlit surfaces isolate stochastic Blend from illumination
+        // noise. Their combined coverage is one and irradiance is constant,
+        // but the sampled albedo varies between 3 and 4 front hits at 16 SPP.
+        let mut layers = edge;
+        layers.default_camera.projection = TraceProjection::Orthographic { half_height: 1. };
+        let plane = &mut layers.meshes[1].geometry;
+        plane.positions.clear();
+        plane.indices.clear();
+        let mut colors = Vec::new();
+        // Low-contrast, one-pixel stripes on the left have exactly stratified
+        // coverage. Their contrast is real even though it is less than 1/SPP.
+        for x in 0..=16u32 {
+            let left = x as f32 / 32. - 1.;
+            let (right, gray, alpha) = if x == 16 {
+                (1., 0.95, 3.5 / 16.)
+            } else {
+                (left + 1. / 32., 0.05 + 0.12 * (x % 2) as f32, 0.5)
+            };
+            plane.positions.extend([
+                [left, -1., 1.2],
+                [right, -1., 1.2],
+                [right, 1., 1.2],
+                [left, 1., 1.2],
+            ]);
+            plane.indices.extend([0, 1, 2, 0, 2, 3].map(|i| i + 4 * x));
+            colors.extend([[gray, gray, gray, alpha]; 4]);
+        }
+        plane.colors = Some(colors);
+        layers.materials[1].alpha_blend = true;
+        layers.materials[1].base_color = [1.; 4];
+        let prepared = Arc::new(prepare(&layers).unwrap());
+        let mut layered = RenderJob::new(
+            domain.clone(),
+            prepared.clone(),
+            prepared.default_camera(),
+            w,
+            h,
+            16,
+        )
+        .unwrap();
+        layered.settings.sampling = RecipeSampling::Sobol4;
+        pump_job_to_completion(&domain, &mut layered);
+        let image = layered.image.as_ref().unwrap();
+        assert!(image.samples.iter().all(|&spp| spp == 16));
+        let noisy = resolve_and_read(&layered, GpuDenoiseMode::Off);
+        let clean = resolve_and_read(&layered, GpuDenoiseMode::Standard);
+        assert_eq!(noisy, resolve_and_read(&layered, GpuDenoiseMode::Off));
+        assert!(clean.iter().all(|pixel| pixel[3] == 255));
+        let raw_grain = residual(&noisy);
+        let filtered_grain = residual(&clean);
+        assert!(
+            raw_grain > 2. && filtered_grain < raw_grain * 0.35,
+            "layered albedo residual {filtered_grain}, raw {raw_grain}"
+        );
+        assert!((center_stats(&clean).0 - center_stats(&noisy).0).abs() < 2.);
+        let stripe_contrast = |pixels: &[[u8; 4]]| {
+            let row = &pixels[32 * w as usize..];
+            f64::from(row[9][1]) - f64::from(row[8][1])
+        };
+        let stripes = stripe_contrast(&noisy);
+        let preserved = stripe_contrast(&clean);
+        assert!(
+            stripes > 10. && preserved >= stripes * 0.95,
+            "Blend stripe contrast {preserved}, raw {stripes}"
+        );
+
+        // A thin bar outside the camera frustum casts a four-pixel stripe on
+        // the uniform receiver. Normals and albedo cannot identify this edge.
+        let mut shadow = scene;
+        let mut bar = translation_matrix(0.7, 0., 1.6);
+        bar[0][0] = 0.08;
+        bar[2][2] = 0.02;
+        shadow.instances[1].world = bar;
+        shadow.instances[1].material = 0;
+        shadow.lights = vec![TraceLight::Directional {
+            direction: [-1., 0., -1.],
+            radiance: [2.5; 3],
+        }];
+        shadow.environment = TraceEnvironment {
+            pixels: vec![[0.2; 3]],
+            ..Default::default()
+        };
+        let prepared = Arc::new(prepare(&shadow).unwrap());
+        let mut job = RenderJob::new(
+            domain.clone(),
+            prepared.clone(),
+            prepared.default_camera(),
+            w,
+            h,
+            16,
+        )
+        .unwrap();
+        pump_job_to_completion(&domain, &mut job);
+        let contrast = |mode| {
+            let pixels = resolve_and_read(&job, mode);
+            let strip = |x: usize| {
+                (20..44)
+                    .flat_map(|y| &pixels[y * w as usize + x..y * w as usize + x + 2])
+                    .map(|p| f64::from(p[1]))
+                    .sum::<f64>()
+                    / 48.
+            };
+            (strip(21) + strip(41)) * 0.5 - strip(31)
+        };
+        let raw = contrast(GpuDenoiseMode::Off);
+        let filtered = contrast(GpuDenoiseMode::Standard);
+        assert!(
+            raw > 40. && filtered > 0.75 * raw,
+            "standard denoise lost the narrow shadow: raw={raw}, filtered={filtered}"
+        );
+
+        // Detail is display-only. Exercise both bypasses and re-resolve the
+        // same denoised frame after sharpening to catch cache contamination.
+        let off = GpuDenoiseMode::Off;
+        let mode = GpuDenoiseMode::Standard;
+        assert_eq!(
+            read_filtered(&job, off, 0.4, w),
+            resolve_and_read(&job, off)
+        );
+        assert_eq!(
+            read_filtered(&job, mode, 0.4, w * 2),
+            read_filtered(&job, mode, 0., w * 2)
+        );
+        let before = resolve_and_read(&job, mode);
+        let detail = read_filtered(&job, mode, 0.4, w);
+        assert_ne!(detail, before);
+        assert_eq!(resolve_and_read(&job, mode), before);
+        assert_eq!(job.completed_spp(), 16);
+        for (i, pixel) in detail.iter().enumerate() {
+            assert_eq!(pixel[3], before[i][3]);
+            let x = i % w as usize;
+            let y = i / w as usize;
+            let lum =
+                |p: [u8; 4]| 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
+            let mut lo = lum(before[i]);
+            let mut hi = lo;
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let nx = x.saturating_add_signed(dx).min(w as usize - 1);
+                let ny = y.saturating_add_signed(dy).min(h as usize - 1);
+                let value = lum(before[ny * w as usize + nx]);
+                lo = lo.min(value);
+                hi = hi.max(value);
+            }
+            // Allow one code value for the two 8-bit quantizations.
+            assert!(
+                (lo - 1.0..=hi + 1.0).contains(&lum(*pixel)),
+                "halo at ({x},{y})"
+            );
+        }
     });
 }
 
@@ -979,30 +1520,74 @@ fn direct_light_at_matched_ior_and_textured_mesh_emitters() {
             },
             diagnostics: vec![],
         };
-        let render_mean = |scene: &TraceScene| -> [f32; 3] {
+        let render_pixels = |scene: &TraceScene, spp| {
             let prepared = Arc::new(prepare(scene).unwrap());
             let camera = prepared.default_camera();
             let mut job = RenderJob::new_with_abi(
-                domain.clone(), prepared, camera, 8, 8, 16, TraceAbi::Compact4,
+                domain.clone(),
+                prepared,
+                camera,
+                8,
+                8,
+                spp,
+                TraceAbi::Compact4,
             )
             .unwrap();
+            job.settings.background_mode = 4; // Measure the sheet without an opaque backdrop.
             job.settings.max_bounces = 1;
             job.settings.sampling = RecipeSampling::Sobol4;
             pump_job_to_completion(&domain, &mut job);
             let img = job.image.as_ref().unwrap();
             img.validate_diagnostics().unwrap();
-            std::array::from_fn(|c| {
-                img.pixels.iter().map(|p| p[c]).sum::<f32>() / img.pixels.len() as f32
-            })
+            img.pixels.clone()
+        };
+        let render_mean = |scene: &TraceScene| -> [f32; 3] {
+            let pixels = render_pixels(scene, 16);
+            std::array::from_fn(|c| pixels.iter().map(|p| p[c]).sum::<f32>() / pixels.len() as f32)
         };
         scene.materials[0].extensions.ior = 1.;
         let opaque = render_mean(&scene)[0];
+        // An equally powerful back light doubles the front light's weight
+        // when selected. Each two-sample block must visit both half intervals.
+        scene.lights.push(TraceLight::Directional {
+            direction: [0., 0., 1.],
+            radiance: [1.; 3],
+        });
+        for spp in [2, 16] {
+            let pixels = render_pixels(&scene, spp);
+            let misses = pixels
+                .iter()
+                .filter(|p| (p[0] - opaque).abs() > 0.01 * opaque)
+                .count();
+            assert_eq!(misses, 0, "unbalanced light selection at {spp} spp");
+        }
+        // Keep just the front face. With 50% coverage and equal lights, the
+        // four coverage/light combinations must each occur once in four draws.
+        let mut sheet = scene.clone();
+        sheet.meshes[0].geometry.indices.truncate(6);
+        sheet.materials[0].alpha_blend = true;
+        sheet.materials[0].base_color[3] = 0.5;
+        for p in render_pixels(&sheet, 4) {
+            assert!((p[3] - 0.5).abs() < 1e-5);
+            assert!(
+                (p[0] - opaque * 0.5).abs() < 0.01 * opaque,
+                "lit sheet {p:?}, opaque {opaque}"
+            );
+        }
+        scene.lights.pop();
+
         scene.materials[0].extensions.transmission.factor = 0.5;
         let half = render_mean(&scene)[0];
         scene.materials[0].extensions.transmission.factor = 1.;
         let pure_delta = render_mean(&scene)[0];
-        assert!(opaque > 0.05 && half > 0.01 && half < opaque, "{opaque} {half}");
-        assert!(pure_delta < 1e-5, "delta interface gained diffuse light: {pure_delta}");
+        assert!(
+            opaque > 0.05 && half > 0.01 && half < opaque,
+            "{opaque} {half}"
+        );
+        assert!(
+            pure_delta < 1e-5,
+            "delta interface gained diffuse light: {pure_delta}"
+        );
 
         scene.lights.clear();
         scene.materials[0].extensions = PbrExtensions::NEUTRAL;
@@ -1037,6 +1622,91 @@ fn direct_light_at_matched_ior_and_textured_mesh_emitters() {
             mips: vec![DecodedTextureMip::new_rgba8(1, 1, vec![0, 255, 0, 255])],
         });
         let [r, g, b] = render_mean(&scene);
-        assert!(g > 0.005 && r < 1e-5 && b < 1e-5, "emitter spill RGB: {r} {g} {b}");
+        assert!(
+            g > 0.005 && r < 1e-5 && b < 1e-5,
+            "emitter spill RGB: {r} {g} {b}"
+        );
+    });
+}
+
+#[test]
+fn studio_camera_hides_panels_without_removing_their_light() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        let scene = TraceScene {
+            name: "studio_camera".into(),
+            meshes: vec![TraceMesh {
+                name: "subject".into(),
+                geometry: make_cube_primitive(0.4),
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: identity_matrix(),
+            }],
+            materials: vec![TraceMaterial {
+                name: "matte".into(),
+                metallic: 0.0,
+                roughness: 0.85,
+                ..Default::default()
+            }],
+            textures: vec![],
+            lights: vec![
+                // Back panel fills the whole background. Front panel lights the subject.
+                TraceLight::Rectangle {
+                    corner: [-2., -2., -1.],
+                    u: [4., 0., 0.],
+                    v: [0., 4., 0.],
+                    radiance: [3.; 3],
+                },
+                TraceLight::Rectangle {
+                    corner: [-1., 1., 1.5],
+                    u: [2., 0., 0.],
+                    v: [0., -2., 0.],
+                    radiance: [8.; 3],
+                },
+            ],
+            environment: TraceEnvironment {
+                width: 2,
+                height: 2,
+                pixels: vec![[0.; 3]; 4],
+                intensity: 1.,
+                rotation: 0.,
+            },
+            default_camera: TraceCamera {
+                position: [0., 0., 3.],
+                target: [0.; 3],
+                up: [0., 1., 0.],
+                fov_y: 40.,
+                ..Default::default()
+            },
+            diagnostics: vec![],
+        };
+        let prepared = Arc::new(prepare(&scene).unwrap());
+        let sample = |hide| {
+            let mut job = RenderJob::new_with_abi(
+                domain.clone(),
+                prepared.clone(),
+                prepared.default_camera(),
+                16,
+                16,
+                8,
+                TraceAbi::Compact4,
+            )
+            .unwrap();
+            if hide {
+                job.settings.hide_rect_lights_from_camera = true;
+            }
+            pump_job_to_completion(&domain, &mut job);
+            let pixels = &job.image.as_ref().unwrap().pixels;
+            (pixels[0][0], pixels[8 * 16 + 8][0])
+        };
+        let (panel, lit) = sample(false);
+        let (background, still_lit) = sample(true);
+        assert!(panel > 2.9 && background < 0.001, "{panel} vs {background}");
+        assert!(
+            lit > 0.01 && (lit - still_lit).abs() < 0.001,
+            "{lit} vs {still_lit}"
+        );
     });
 }

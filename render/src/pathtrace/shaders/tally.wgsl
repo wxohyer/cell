@@ -49,7 +49,7 @@ fn pack_snapshot_chunk(@builtin(global_invocation_id) gid: vec3<u32>) {
     let g = textureLoad(util_output_target, ipixel, 1).x;
     let b = textureLoad(util_output_target, ipixel, 2).x;
     let a = clamp(textureLoad(util_output_target, ipixel, 3).x, 0.0, 1.0);
-    let spp = textureLoad(util_sample_count, ipixel).r;
+    let spp = textureLoad(util_sample_count, ipixel).r & SAMPLE_COUNT_MASK;
 
     let has_guides = (util_params.dims.w & 1u) != 0u;
     let has_catcher = (util_params.dims.w & 2u) != 0u;

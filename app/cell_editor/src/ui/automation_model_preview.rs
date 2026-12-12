@@ -7,12 +7,15 @@ use super::{CellEditor, EditorKind};
 use crate::automation::{
     BridgeError, Reply,
     model_preview_protocol::{
-        ModelControlTab, ModelPreviewAction, ModelTraceBackground, ModelTraceClampIndirect,
-        ModelTraceDenoiseMode, ModelTraceDiagnostic, ModelTraceDisplay, ModelTraceSampling,
+        ModelControlTab, ModelPreviewAction, ModelSkyField, ModelStageField, ModelTraceBackground,
+        ModelTraceClampIndirect, ModelTraceDenoiseMode, ModelTraceDiagnostic, ModelTraceDisplay,
+        ModelTraceSampling,
     },
 };
 #[cfg(all(unix, not(target_arch = "wasm32")))]
-use asset_preview::model_controls::{ControlTab, ModelControlAction, TraceField};
+use asset_preview::model_controls::{ControlTab, ModelControlAction, StageField, TraceField};
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+use asset_preview::model_lighting::{SKY_PRESET, SkyField};
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 use serde_json::json;
 
@@ -41,6 +44,26 @@ fn model_tab_into_control(tab: ModelControlTab) -> ControlTab {
 }
 
 #[cfg(all(unix, not(target_arch = "wasm32")))]
+fn stage_field_into_control(field: ModelStageField) -> StageField {
+    match field {
+        ModelStageField::Width => StageField::Width,
+        ModelStageField::Depth => StageField::Depth,
+        ModelStageField::Height => StageField::Height,
+        ModelStageField::Diameter => StageField::Diameter,
+        ModelStageField::Radius => StageField::Radius,
+        ModelStageField::WallHeight => StageField::WallHeight,
+        ModelStageField::WallDistance => StageField::WallDistance,
+        ModelStageField::Rotation => StageField::Rotation,
+        ModelStageField::StepInset => StageField::StepInset,
+        ModelStageField::SweepRadius => StageField::SweepRadius,
+        ModelStageField::RingDiameter => StageField::RingDiameter,
+        ModelStageField::Thickness => StageField::Thickness,
+        ModelStageField::ArchWidth => StageField::ArchWidth,
+        ModelStageField::ArchHeight => StageField::ArchHeight,
+    }
+}
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
 impl CellEditor {
     pub(super) fn model_preview_observe(&mut self, expected_asset: Option<db::AssetId>) -> Reply {
         let Some((asset, EditorKind::Model)) = self.project_controller.active_document() else {
@@ -65,6 +88,25 @@ impl CellEditor {
         let viewport_mode = model.viewport_mode();
         let mesh_loaded = model.has_loaded_mesh();
         let ray_tracing_preference = model.trace_preference_enabled();
+        let stage_parameters: std::collections::BTreeMap<_, _> = ModelStageField::ALL
+            .into_iter()
+            .filter_map(|field| {
+                state
+                    .stage_parameter(stage_field_into_control(field))
+                    .map(|value| (field, value))
+            })
+            .collect();
+        let procedural_sky = (state.light == SKY_PRESET).then(|| {
+            json!({
+                "elevation": state.sky.get(SkyField::Elevation),
+                "size": state.sky.get(SkyField::Size),
+                "sun": state.sky.get(SkyField::Sun),
+                "sky": state.sky.get(SkyField::Sky),
+                "haze": state.sky.get(SkyField::Haze),
+                "warmth": state.sky.get(SkyField::Warmth),
+                "ground": state.sky.get(SkyField::Ground),
+            })
+        });
 
         Ok(json!({
             "observation_kind": "model_preview_view_state",
@@ -85,13 +127,17 @@ impl CellEditor {
             },
             "lighting": {
                 "preset": state.light,
+                "studio_fill": state.studio_fill,
                 "exposure": exposure,
                 "rotation_degrees": rotation_degrees,
                 "intensity": intensity,
                 "hdr_name": state.hdr_name,
+                "procedural_sky": procedural_sky,
+                "sky_pending": model.sky_pending(),
             },
             "stage": {
                 "preset": state.stage,
+                "parameters": stage_parameters,
             },
             "trace": {
                 "active": trace_active,
@@ -226,12 +272,32 @@ impl CellEditor {
                     ModelPreviewAction::SetEnvironmentIntensity { value } => {
                         ModelControlAction::Intensity(value)
                     }
+                    ModelPreviewAction::ResetLighting => ModelControlAction::ResetLighting,
+                    ModelPreviewAction::SetStudioFill { value } => {
+                        ModelControlAction::StudioFill(value)
+                    }
+                    ModelPreviewAction::SetProceduralSky { field, value } => {
+                        let field = match field {
+                            ModelSkyField::Elevation => SkyField::Elevation,
+                            ModelSkyField::Size => SkyField::Size,
+                            ModelSkyField::Sun => SkyField::Sun,
+                            ModelSkyField::Sky => SkyField::Sky,
+                            ModelSkyField::Haze => SkyField::Haze,
+                            ModelSkyField::Warmth => SkyField::Warmth,
+                            ModelSkyField::Ground => SkyField::Ground,
+                        };
+                        ModelControlAction::Sky(field, value)
+                    }
                     ModelPreviewAction::SetLightPreset { index } => {
                         ModelControlAction::Light(index)
                     }
                     ModelPreviewAction::SetStagePreset { index } => {
                         ModelControlAction::Stage(index)
                     }
+                    ModelPreviewAction::SetStageParameter { field, value } => {
+                        ModelControlAction::StageParameter(stage_field_into_control(field), value)
+                    }
+                    ModelPreviewAction::ResetStage {} => ModelControlAction::ResetStage,
                     ModelPreviewAction::SetCameraPreset { preset } => {
                         ModelControlAction::CameraPreset(preset.index())
                     }
@@ -257,8 +323,8 @@ mod tests {
     use super::super::*;
     use crate::automation::ViewIntent;
     use crate::automation::model_preview_protocol::{
-        ModelCameraPreset, ModelControlTab, ModelPreviewAction, ModelTraceClampIndirect,
-        ModelTraceDenoiseMode, ModelTraceSampling, ModelViewportMode,
+        ModelCameraPreset, ModelControlTab, ModelPreviewAction, ModelStageField,
+        ModelTraceClampIndirect, ModelTraceDenoiseMode, ModelTraceSampling, ModelViewportMode,
     };
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
     use eui_winit::PlatformKind;
@@ -406,6 +472,36 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         (directory, app, asset)
+    }
+
+    #[test]
+    fn stage_controls_observe_only_applicable_parameters_and_reset_without_author_writes() {
+        let (_dir, mut app, asset) = model_fixture();
+        let session = app.project_controller.automation_session().unwrap();
+        let revision = session.current_project_revision().unwrap();
+        let history = session.history_state().unwrap();
+        let cursor = session.author_cursor().unwrap();
+        let mut control =
+            |action| app.automation_view_intent(ViewIntent::ModelPreviewControl { asset, action });
+        let plane = control(ModelPreviewAction::SetStagePreset { index: 1 }).unwrap();
+        assert_eq!(plane["stage"]["preset"], 1);
+        assert!(plane["stage"]["parameters"].get("arch_height").is_none());
+        let adjust = ModelPreviewAction::SetStageParameter {
+            field: ModelStageField::ArchHeight,
+            value: 2.5,
+        };
+        assert_eq!(control(adjust.clone()).unwrap_err().code, "view_blocked");
+        let arch = control(ModelPreviewAction::SetStagePreset { index: 8 }).unwrap();
+        assert_eq!(arch["stage"]["preset"], 8);
+        assert!(arch["stage"]["parameters"]["arch_height"].is_number());
+        let updated = control(adjust).unwrap();
+        assert_eq!(updated["stage"]["parameters"]["arch_height"], 2.5);
+        let reset = control(ModelPreviewAction::ResetStage {}).unwrap();
+        assert_eq!(reset["stage"], arch["stage"]);
+        assert_eq!(reset["author_content_modified"], false);
+        assert_eq!(session.current_project_revision().unwrap(), revision);
+        assert_eq!(session.history_state().unwrap(), history);
+        assert_eq!(session.author_cursor().unwrap(), cursor);
     }
 
     #[test]

@@ -193,7 +193,12 @@ fn global_preference_automatically_enables_readonly_model_and_pending_blocks_req
     assert_eq!(port.requests.len(), 1);
     assert!(!port.external.is_empty());
     let p = &port.requests[0].0;
-    assert!(p.output.size.iter().all(|v| *v > 0 && *v <= 666));
+    assert_eq!(doc.controls.trace_scale(), 1.);
+    let viewport = doc.trace.view_size.unwrap();
+    assert_eq!(
+        p.output.size,
+        [viewport.x.round() as u32, viewport.y.round() as u32]
+    );
     assert!(matches!(p.lighting, RecipeLighting::Lights { .. }));
     p.validate().unwrap();
     port.setting = Ok(None);
@@ -289,11 +294,21 @@ fn qualified_camera_and_exposure_do_not_request_another_host_input() {
     port.trace_data = Some(data.clone());
     doc.sync(&mut ui, &mut port, asset, true);
     assert!(doc.trace.view.qualified);
+    assert!(doc.trace.last_motion.is_none());
     let request_count = port.requests.len();
     for dx in [0.5, 1., -0.2] {
         let action = ImageViewportAction::PrimaryDrag(Vec2::new(dx, 0.)).to_ui(doc.viewport);
         assert!(doc.action(&mut ui, &mut port, asset, &action));
     }
+    let last = doc
+        .trace
+        .last_motion
+        .expect("camera drag starts interactive sampling");
+    assert!(
+        doc.trace
+            .moving_at(last + SETTLE_DELAY - Duration::from_millis(1))
+    );
+    assert!(!doc.trace.moving_at(last + SETTLE_DELAY));
     assert!(doc.handle_control_action(
         &mut ui,
         ModelControlAction::Exposure(1.5),
@@ -301,6 +316,7 @@ fn qualified_camera_and_exposure_do_not_request_another_host_input() {
         asset
     ));
     assert_eq!(doc.exposure, 1.5);
+    assert!(doc.trace.last_motion.is_none());
     assert!(doc.handle_control_action(
         &mut ui,
         ModelControlAction::TraceChoice(TraceField::Display, 1),
@@ -837,7 +853,14 @@ fn selected_studio_rig_and_its_rotation_are_in_the_trace_request() {
     let (mut ui, mut doc, mut port, asset) = fixture();
     port.setting = Ok(Some(true));
     doc.sync(&mut ui, &mut port, asset, true);
-    for (index, rotation, intensity) in [(0, 0., 1.), (1, 0.6, 2.), (2, -0.25, 0.5)] {
+    for (index, rotation, intensity) in [
+        (0, 0., 1.),
+        (1, 0.6, 2.),
+        (2, -0.25, 0.5),
+        (7, 0., 1.),
+        (8, 1., 4.),
+        (9, -1., 0.7),
+    ] {
         doc.controls.light = index;
         doc.environment_rotation = rotation;
         doc.environment_intensity = intensity;
@@ -847,6 +870,44 @@ fn selected_studio_rig_and_its_rotation_are_in_the_trace_request() {
             port.requests.last().unwrap().0.lighting,
             RecipeLighting::Lights { recipe: expected }
         );
+    }
+}
+
+#[test]
+fn studio_fill_only_changes_the_second_panel_and_reset_keeps_the_rig() {
+    use crate::model_controls::ModelControlAction as A;
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    port.setting = Ok(Some(true));
+    doc.sync(&mut ui, &mut port, asset, true);
+    let defaults = port.requests.last().unwrap().0.clone();
+    assert_eq!(defaults.trace.environment_intensity, 4.);
+    assert_eq!(defaults.output.exposure_ev, 0.);
+    for index in [0, 1, 2, 7, 8, 9] {
+        assert!(doc.handle_control_action(&mut ui, A::Light(index), &mut port, asset));
+        let before = port.requests.last().unwrap().0.clone();
+        assert!(doc.handle_control_action(&mut ui, A::StudioFill(0.), &mut port, asset));
+        let mut expected = before.clone();
+        let RecipeLighting::Lights { recipe } = &mut expected.lighting else {
+            panic!()
+        };
+        let StudioLight::Rectangle { radiance, .. } = &mut recipe.lights[1] else {
+            panic!()
+        };
+        assert!(radiance.iter().all(|v| *v > 0.));
+        *radiance = [0.; 3];
+        assert_eq!(port.requests.last().unwrap().0, expected);
+        for action in [
+            A::Rotation(90.),
+            A::Intensity(2.),
+            A::Exposure(1.),
+            A::ResetLighting,
+        ] {
+            assert!(doc.handle_control_action(&mut ui, action, &mut port, asset));
+        }
+        assert_eq!(doc.controls.light, index);
+        assert_eq!(doc.controls.studio_fill, 1.);
+        assert_eq!(doc.lighting_values(), (0., 0., 1.));
+        assert_eq!(port.requests.last().unwrap().0, before);
     }
 }
 
@@ -861,6 +922,9 @@ fn stage_shape_and_color_changes_request_fresh_trace_samples() {
     for action in [
         ModelControlAction::Stage(1),
         ModelControlAction::Stage(2),
+        ModelControlAction::Stage(3),
+        ModelControlAction::StageParameter(crate::model_stage::StageField::WallDistance, 2.),
+        ModelControlAction::ResetStage,
         ModelControlAction::StageColor(color),
         ModelControlAction::Stage(0),
     ] {
@@ -872,11 +936,10 @@ fn stage_shape_and_color_changes_request_fresh_trace_samples() {
         assert_eq!(
             parameters.stage,
             RecipeStage::Parts {
-                recipe: crate::model_stage::stage_recipe(
-                    doc.controls.stage,
-                    doc.controls.stage_color,
-                    doc.preview.rest_bounds(),
-                ),
+                recipe: doc
+                    .controls
+                    .stage_surface()
+                    .recipe(doc.preview.rest_bounds()),
             }
         );
         generation = *next;
@@ -941,6 +1004,38 @@ fn replacing_the_same_named_panorama_restarts_sampling_with_the_new_linear_pixel
 }
 
 #[test]
+fn display_choice_stays_local_while_waiting_for_the_scene() {
+    use crate::model_controls::ModelControlAction;
+    use render::pathtrace::tracer::TraceDisplayProfile;
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    port.setting = Ok(Some(true));
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert!(!doc.trace.view.qualified);
+    let requests = port.requests.clone();
+    assert!(!requests.is_empty());
+    let generation = doc.trace.generation;
+    assert_eq!(
+        doc.controls.trace_display_profile(),
+        TraceDisplayProfile::Filmic
+    );
+    for (index, expected) in [
+        (0, RecipeDisplayProfile::NarkowiczFit.into()),
+        (1, RecipeDisplayProfile::LinearClamp.into()),
+        (2, TraceDisplayProfile::Filmic),
+    ] {
+        assert!(doc.handle_control_action(
+            &mut ui,
+            ModelControlAction::TraceChoice(TraceField::Display, index),
+            &mut port,
+            asset,
+        ));
+        assert_eq!(doc.controls.trace_display_profile(), expected);
+        assert_eq!(port.requests, requests);
+        assert_eq!(doc.trace.generation, generation);
+    }
+}
+
+#[test]
 fn trace_parameters_change_the_submitted_recipe() {
     let (mut ui, mut doc, mut port, asset) = fixture();
     port.setting = Ok(Some(true));
@@ -968,7 +1063,11 @@ fn trace_parameters_change_the_submitted_recipe() {
         [(size.x / 4.).round() as u32, (size.y / 4.).round() as u32]
     );
     assert_eq!(p.output.batch_pixels, 65_536);
-    assert_eq!(p.output.display_profile, RecipeDisplayProfile::LinearClamp);
+    assert_eq!(p.output.display_profile, RecipeDisplayProfile::default());
+    assert_eq!(
+        doc.controls.trace_display_profile(),
+        RecipeDisplayProfile::LinearClamp.into()
+    );
     assert_eq!(p.output.denoise, RecipeDenoise::Off);
     assert_eq!(p.trace.sampling, RecipeSampling::Sobol4);
     assert_eq!(p.trace.normal_filter, RecipeNormalFilter::UnitMeanVmfGgx);
@@ -983,7 +1082,7 @@ fn trace_parameters_change_the_submitted_recipe() {
 }
 
 #[test]
-fn trace_scale_applies_to_both_viewport_axes_with_a_bounded_base_size() {
+fn host_qualification_size_remains_bounded_at_every_scale() {
     use crate::model_controls::ModelControlAction;
     let (_, mut doc, _, _) = fixture();
     for (index, expected) in [[256, 128], [512, 256], [666, 333], [1024, 512]]
@@ -1061,6 +1160,14 @@ fn anti_noise_and_denoise_controls_update_view_without_host_rerequest() {
             &mut port,
             asset
         ));
+        let selected = doc.controls.trace_denoise_mode();
+        let moving = if idx == 0 {
+            GpuDenoiseMode::Off
+        } else {
+            GpuDenoiseMode::Light
+        };
+        assert_eq!(viewport_denoise(selected, true), moving);
+        assert_eq!(viewport_denoise(selected, false), expected);
         assert_eq!(doc.controls.trace_denoise_mode(), expected);
     }
     assert!(doc.handle_control_action(
@@ -1092,4 +1199,84 @@ fn anti_noise_and_denoise_controls_update_view_without_host_rerequest() {
     );
     assert_eq!(doc.trace.generation, generation);
     assert!(doc.trace.view.qualified);
+}
+
+#[test]
+fn sky_keeps_the_last_complete_map_until_the_latest_parameters_are_ready() {
+    use crate::model_controls::ModelControlAction as A;
+    use crate::model_lighting::{ModelEnvironment, SKY_PRESET, SkyField, SkySettings};
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    port.setting = Ok(Some(true));
+    doc.sync(&mut ui, &mut port, asset, true);
+    let change = A::Sky(SkyField::Elevation, 62.);
+    assert!(!doc.handle_control_action(&mut ui, change, &mut port, asset));
+    let default = ModelEnvironment::sky(SkySettings::default(), &|| false).unwrap();
+    doc.apply_light_environment(&mut ui, &mut port, asset, SKY_PRESET, None, default.clone());
+    let initial = port.requests.len();
+    assert!(doc.handle_control_action(&mut ui, change, &mut port, asset));
+    assert!(doc.sky_pending());
+    let next = ModelEnvironment::sky(doc.controls.sky, &|| false).unwrap();
+    assert_ne!(default.prepared().digest(), next.prepared().digest());
+    doc.apply_light_environment(&mut ui, &mut port, asset, SKY_PRESET, None, default.clone());
+    assert_eq!(port.requests.len(), initial);
+    doc.apply_light_environment(&mut ui, &mut port, asset, SKY_PRESET, None, next.clone());
+    assert!(!doc.sky_pending());
+    assert_eq!(port.panoramas.last(), Some(&Some(next.prepared().digest())));
+    assert!(doc.handle_control_action(&mut ui, A::ResetLighting, &mut port, asset));
+    assert_eq!(doc.controls.sky, SkySettings::default());
+    assert!(doc.sky_pending());
+    doc.apply_light_environment(&mut ui, &mut port, asset, SKY_PRESET, None, default.clone());
+    assert_eq!(
+        port.panoramas.last(),
+        Some(&Some(default.prepared().digest()))
+    );
+    assert!(!doc.sky_pending());
+    assert!(ModelEnvironment::sky(doc.controls.sky, &|| true).is_err());
+}
+
+#[test]
+fn model_sampling_tracks_physical_pixels_and_restores_the_selected_scale() {
+    let bounds = Vec2::new(960., 600.);
+    for (scale, expected) in [
+        (1., [1920, 1200]),
+        (0.65, [1248, 780]),
+        (0.5, [960, 600]),
+        (0.25, [480, 300]),
+    ] {
+        let viewport = |moving| ModelViewport::new(bounds, 2., 8192, scale, moving).unwrap();
+        let still = viewport(false);
+        assert_eq!(still.display, (1920, 1200));
+        assert_eq!(still.sample, expected);
+        let drag = viewport(true);
+        assert_eq!(drag.display, still.display);
+        assert!(drag.sample[0] * drag.sample[1] <= 262144);
+        assert!(drag.sample[0] <= expected[0] / 2 && drag.sample[1] <= expected[1] / 2);
+        assert_eq!(viewport(false), still);
+    }
+    assert_eq!(
+        ModelViewport::new(bounds, 1.25, 8192, 1., false)
+            .unwrap()
+            .sample,
+        [1200, 750]
+    );
+    assert_eq!(
+        ModelViewport::new(Vec2::new(1280., 720.), 2., 8192, 1., false)
+            .unwrap()
+            .sample,
+        [2560, 1440]
+    );
+    assert_eq!(
+        ModelViewport::new(Vec2::new(3840., 2160.), 2., 8192, 1., false)
+            .unwrap()
+            .sample,
+        [3840, 2160]
+    );
+    assert_eq!(
+        ModelViewport::new(bounds, 2., 1024, 1., false)
+            .unwrap()
+            .sample,
+        [1024, 640]
+    );
+    assert!(ModelViewport::new(Vec2::ZERO, 2., 8192, 1., false).is_none());
+    assert!(ModelViewport::new(bounds, f32::NAN, 8192, 1., false).is_none());
 }

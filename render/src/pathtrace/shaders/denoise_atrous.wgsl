@@ -6,7 +6,7 @@
 // for 100% Native Metal/Vulkan/DX12 and Browser WebGPU (wasm32) compatibility.
 
 struct DenoiseParams {
-    // x: width, y: height, z: step_size (1, 2, 4, 8, 16), w: flags (bit 0 = premult_bg, bit 1 = firefly_suppress)
+    // x: width, y: height, z: step_size (1, 2, 4, 8, 16), w: flags (bit 0 = premult_bg, bit 1 = firefly_suppress, bit 2 = protect_detail)
     dims_step: vec4<u32>,
     // x: sigma_luma, y: phi_normal, z: sigma_albedo, w: blend_strength
     weights: vec4<f32>,
@@ -41,6 +41,7 @@ struct GuideSample {
     albedo: vec3<f32>,
     normal: vec3<f32>,
     coverage: f32,
+    normal_length: f32,
     is_geom: bool,
 }
 
@@ -65,7 +66,7 @@ fn dn_load_guide(ip: vec2<i32>, premult: bool) -> GuideSample {
     let n_len = length(nrm);
     let is_geom = n_len > 0.1 && (!premult || cov > 1e-4);
     let unit_n = select(vec3<f32>(0.0), nrm / max(n_len, 1e-6), is_geom);
-    return GuideSample(alb, unit_n, cov, is_geom);
+    return GuideSample(alb, unit_n, cov, n_len, is_geom);
 }
 
 fn dn_fg_radiance(raw: vec4<f32>, premult: bool) -> vec3<f32> {
@@ -102,7 +103,7 @@ fn denoise_prepare(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let ip = vec2<i32>(i32(gid.x), i32(gid.y));
-    let spp = textureLoad(sample_count_src, ip, 0).r;
+    let spp = textureLoad(sample_count_src, ip, 0).r & SAMPLE_COUNT_MASK;
     if spp == 0u {
         textureStore(ping_out, ip, vec4<f32>(0.0));
         return;
@@ -169,6 +170,29 @@ fn denoise_prepare(@builtin(global_invocation_id) gid: vec3<u32>) {
     textureStore(ping_out, ip, vec4<f32>(irr, f32(spp)));
 }
 
+// A narrow reflection can run across a flat normal and albedo field. Look
+// for comparable irradiance on both sides along one axis before letting the
+// first pass preserve its contrast. A lone bright sample has no such support.
+fn dn_line_support(ip: vec2<i32>, center: vec3<f32>) -> f32 {
+    let size = vec2<i32>(denoise_params.dims_step.xy);
+    let axes = array(vec2<i32>(1, 0), vec2<i32>(0, 1), vec2<i32>(1, 1), vec2<i32>(1, -1));
+    let l = dn_luma(center);
+    var closest = l + 0.04;
+    for (var i = 0; i < 4; i++) {
+        let axis = axes[i];
+        let edge = abs(axis);
+        if any(ip < edge) || any(ip + edge >= size) {
+            continue;
+        }
+        let a = textureLoad(ping_in, ip - axis, 0);
+        let b = textureLoad(ping_in, ip + axis, 0);
+        if min(a.w, b.w) > 0.0 {
+            closest = min(closest, max(abs(dn_luma(a.rgb) - l), abs(dn_luma(b.rgb) - l)));
+        }
+    }
+    return 1.0 - smoothstep(0.08, 0.20, closest / (l + 0.04));
+}
+
 // Passes 1..N: Edge-avoiding 5x5 B3-spline À-Trous wavelet step on demodulated irradiance.
 @compute @workgroup_size(8, 8, 1)
 fn denoise_atrous_step(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -198,6 +222,15 @@ fn denoise_atrous_step(@builtin(global_invocation_id) gid: vec3<u32>) {
     let luma_p = dn_log_luma(center.rgb);
     let step_decay = 1.0 / (1.0 + 0.12 * f32(step_size - 1));
     let sigma_l = max((denoise_params.weights.x / sqrt(spp_p)) * step_decay, 0.04);
+    // After the first pass the irradiance estimate is less noisy. Wider taps
+    // can still cross a narrow contact shadow on a single, uniform surface.
+    // Tighten the relative contrast threshold as samples and tap spacing grow.
+    let contrast_limit = max(0.08, 1.15 * inverseSqrt(spp_p * f32(step_size)));
+    var contrast_scale = select(0.0, 1.0 / contrast_limit, step_size > 1);
+    if step_size == 1 && (denoise_params.dims_step.w & 4u) != 0u && spp_p > 4.0 {
+        let confidence = smoothstep(4.0, 16.0, spp_p) * dn_line_support(ip, center.rgb);
+        contrast_scale = confidence / contrast_limit;
+    }
     let phi_n = max(denoise_params.weights.y, 1.0);
     let sigma_a = max(denoise_params.weights.z, 0.02);
     let inv_sigma_a2 = 1.0 / (sigma_a * sigma_a);
@@ -244,8 +277,13 @@ fn denoise_atrous_step(@builtin(global_invocation_id) gid: vec3<u32>) {
             let da = guide_p.albedo - guide_q.albedo;
             let w_a = exp(-dot(da, da) * inv_sigma_a2);
 
-            let dl = abs(luma_p - dn_log_luma(sample_q.rgb));
-            let w_l = exp(-dl / sigma_l);
+            let luma_q = dn_log_luma(sample_q.rgb);
+            let dl = abs(luma_p - luma_q);
+            // The floor keeps near-black noise from acting as an edge. The
+            // fourth power leaves small differences on flat surfaces alone.
+            let contrast = contrast_scale * dl / (luma_p + luma_q + 0.04);
+            let contrast2 = contrast * contrast;
+            let w_l = exp(-dl / sigma_l - contrast2 * contrast2);
 
             let w = dn_kernel_weight(dx) * wy * w_n * w_a * w_l;
             sum_rgb += sample_q.rgb * w;
@@ -255,6 +293,46 @@ fn denoise_atrous_step(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let out_rgb = clamp(sum_rgb / max(sum_w, 1e-6), vec3<f32>(0.0), vec3<f32>(MAX_HALF_FLOAT));
     textureStore(ping_out, ip, vec4<f32>(out_rgb, center.w));
+}
+
+// Parallel Blend layers can have full coverage yet a noisy first-hit albedo.
+// A 3x3 binomial footprint suppresses that noise without touching irradiance.
+// Only mix fully covered, aligned guides within about one sample of albedo.
+fn dn_layer_albedo(ip: vec2<i32>, guide: GuideSample, spp: f32) -> vec3<f32> {
+    let span = textureLoad(sample_count_src, ip, 0).r >> BLEND_SHIFT;
+    if span == 0u || guide.coverage < 1.0 || guide.normal_length < 0.9999 {
+        return guide.albedo;
+    }
+    var sum = 4.0 * guide.albedo;
+    var weight = 4.0;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            let q = ip + vec2<i32>(dx, dy);
+            if any(q < vec2<i32>(0)) || any(q >= vec2<i32>(denoise_params.dims_step.xy)) {
+                continue;
+            }
+            let other_span = textureLoad(sample_count_src, q, 0).r >> BLEND_SHIFT;
+            if other_span == 0u {
+                continue;
+            }
+            // One pixel may not yet have sampled the rarer layer.
+            let contrast = f32(max(span, other_span) - 1u) / 254.0;
+            let limit = min(0.08, 1.25 * contrast / spp);
+            let neighbor = dn_load_guide(q, false);
+            if neighbor.coverage < 1.0 || neighbor.normal_length < 0.9999 ||
+                dot(guide.normal, neighbor.normal) < 0.9999 ||
+                any(abs(neighbor.albedo - guide.albedo) > vec3<f32>(limit)) {
+                continue;
+            }
+            let w = select(1.0, 2.0, dx == 0 || dy == 0);
+            sum += w * neighbor.albedo;
+            weight += w;
+        }
+    }
+    return sum / weight;
 }
 
 // Final Pass: Remodulate filtered irradiance by albedo and restore coverage/premultiplication.
@@ -283,11 +361,33 @@ fn denoise_remodulate(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    let demod = dn_demod_factor(guide.albedo);
+    let protect_detail = (denoise_params.dims_step.w & 4u) != 0u;
+    var albedo = guide.albedo;
+    if protect_detail {
+        albedo = dn_layer_albedo(ip, guide, filtered.w);
+    }
+    let demod = dn_demod_factor(albedo);
     let remod = max(filtered.rgb * demod, vec3<f32>(0.0));
     let raw_fg = dn_fg_radiance(raw, premult);
     let blend = clamp(denoise_params.weights.w, 0.0, 1.0);
-    let final_fg = mix(raw_fg, remod, blend);
+    // Keep the detail residual within the local filtered irradiance range.
+    // Flat areas have no range to reintroduce raw grain or clipped fireflies.
+    var detail = raw_fg;
+    if protect_detail {
+        var lo = filtered.rgb;
+        var hi = filtered.rgb;
+        let offsets = array(vec2<i32>(1, 0), vec2<i32>(0, 1), vec2<i32>(-1, 0), vec2<i32>(0, -1));
+        let last = vec2<i32>(denoise_params.dims_step.xy) - vec2<i32>(1);
+        for (var i = 0; i < 4; i++) {
+            let q = textureLoad(ping_in, clamp(ip + offsets[i], vec2<i32>(0), last), 0);
+            if q.w > 0.0 {
+                lo = min(lo, q.rgb);
+                hi = max(hi, q.rgb);
+            }
+        }
+        detail = clamp(raw_fg, lo * demod, hi * demod);
+    }
+    let final_fg = mix(detail, remod, blend);
     let out_rgb = select(final_fg, final_fg * raw.a, premult);
     textureStore(
         ping_out,

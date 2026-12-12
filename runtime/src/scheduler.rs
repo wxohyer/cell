@@ -765,6 +765,7 @@ impl RunSession {
         if self.state == RunState::Paused {
             return Ok(report);
         }
+        self.prune_snapshots();
         let (numeric_steps, numeric_bytes) = self.advance_numeric_slice(
             host,
             self.limits.owner_slice_steps.min(self.limits.frame_steps),

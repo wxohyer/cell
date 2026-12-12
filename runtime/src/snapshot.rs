@@ -7,15 +7,20 @@ use crate::{
 use blueprint::{EntryPort, InstanceHandle, NamedValues, ValueType};
 use blueprint_definition::EventId;
 use cell_id::{CellId, IdGenerator, SystemIdGenerator};
-use std::collections::{BTreeSet, VecDeque};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    sync::{Arc, Weak},
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct SnapshotHandle {
     instance: InstanceHandle,
     id: CellId,
+    lease: Arc<()>,
 }
 
 pub(crate) struct Snapshot {
+    lease: Weak<()>,
     state: Box<[u8]>,
     subscriptions: BTreeSet<EventId>,
     barrier: u64,
@@ -76,6 +81,7 @@ impl RunSession {
         subscriptions: BTreeSet<EventId>,
     ) -> RuntimeResult<SnapshotHandle> {
         self.snapshot_ready(instance)?;
+        self.prune_snapshots();
         if self.snapshot_count() >= self.limits.objects
             || subscriptions.len() > self.limits.bindings_per_instance
             || state.len() > self.limits.event_bytes
@@ -102,6 +108,7 @@ impl RunSession {
             return Err(budget());
         }
         let id = SystemIdGenerator.next_raw();
+        let lease = Arc::new(());
         self.instances
             .get_mut(&instance.instance)
             .unwrap()
@@ -109,6 +116,7 @@ impl RunSession {
             .insert(
                 id,
                 Snapshot {
+                    lease: Arc::downgrade(&lease),
                     state,
                     subscriptions,
                     barrier: self.events.last_sequence,
@@ -116,7 +124,20 @@ impl RunSession {
                     bytes,
                 },
             );
-        Ok(SnapshotHandle { instance, id })
+        Ok(SnapshotHandle {
+            instance,
+            id,
+            lease,
+        })
+    }
+    // Losing the only host binding also cancels queued calls. Otherwise a
+    // sealed run could wait forever for a host that can no longer service it.
+    pub(crate) fn prune_snapshots(&mut self) {
+        for instance in self.instances.values_mut() {
+            instance
+                .snapshots
+                .retain(|_, s| s.lease.strong_count() != 0);
+        }
     }
     pub(crate) fn snapshot_count(&self) -> usize {
         self.objects.len()
@@ -138,6 +159,7 @@ impl RunSession {
         self.instance(handle.instance)?
             .snapshots
             .get(&handle.id)
+            .filter(|s| s.lease.ptr_eq(&Arc::downgrade(&handle.lease)))
             .ok_or_else(stale)
     }
     pub fn snapshot_state(&self, handle: &SnapshotHandle) -> RuntimeResult<&[u8]> {

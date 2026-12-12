@@ -4686,3 +4686,24 @@ fn snapshot_routes_only_new_local_calls_and_commits_all_or_nothing() {
     session.close_owner(instance.owner, &mut host).unwrap();
     assert!(session.snapshot_state(&replacement).is_err());
 }
+
+#[test]
+fn dropped_snapshot_binding_cannot_keep_sealed_run_alive() {
+    let mut ids = SequenceIdGenerator::new(7822);
+    let (program, _, event, _) = counter(&mut ids);
+    let mut host = NullHost;
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let instance = instance(&mut session, &mut host, OwnerKind::Application, program);
+    let handle = session
+        .install_snapshot(instance, Box::new([1]), [event].into())
+        .unwrap();
+    session.emit(instance, event, Default::default()).unwrap();
+    session.seal_external_sources();
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(session.state(), RunState::Running);
+    assert!(session.snapshot_request(&handle).unwrap().is_some());
+    drop(handle);
+    session.tick(Duration::ZERO, &mut host).unwrap();
+    assert_eq!(session.observe().queued_events, 0);
+    assert_eq!(session.state(), RunState::Completed);
+}

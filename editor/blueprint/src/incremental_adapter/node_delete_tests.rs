@@ -465,6 +465,33 @@ fn records(bytes: &[u8], diff: &SemanticDiff) -> Vec<u8> {
 }
 
 #[test]
+fn local_delete_rejects_missing_candidate_indexes_without_changing_source() {
+    let (asset, doc, target, ids) = fixture(false);
+    let original = encode_program(&doc).unwrap();
+    let body = open_program(asset, &original).unwrap().unwrap();
+    let current = body.as_any().unwrap().downcast_ref::<Working>().unwrap();
+    let delta = current
+        .plan_node_delete(&request(asset, target, &[ids[2]]))
+        .unwrap();
+    let next = current.apply_node_delete(&delta, false).unwrap();
+    let mut missing_nodes = next.clone();
+    missing_nodes.node_tables = Default::default();
+    assert!(
+        current
+            .node_delete_diffs(&delta, &missing_nodes, 0)
+            .is_err()
+    );
+    let mut missing_wires = next;
+    missing_wires.wires = None;
+    assert!(
+        current
+            .node_delete_diffs(&delta, &missing_wires, 0)
+            .is_err()
+    );
+    assert_eq!(body.encode(), original);
+}
+
+#[test]
 fn local_delete_complete_closure_records_multirun_inverse_and_cold_restore() {
     for parameterized in [false, true] {
         let (asset, doc, target, ids) = fixture(parameterized);

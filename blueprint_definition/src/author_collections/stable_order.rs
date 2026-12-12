@@ -71,6 +71,13 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
     pub fn previous(&self, key: &K) -> Option<&Option<K>> {
         self.slots.get(key).map(|s| &s.previous)
     }
+    /// Read both links from one slot. Retired rows retain their links for
+    /// replay, but are absent from the current order just like missing rows.
+    pub fn live_neighbors(&self, key: &K) -> Option<(Option<K>, Option<K>)> {
+        let slot = self.slots.get(key)?;
+        slot.value.as_ref()?;
+        Some((slot.previous, slot.next))
+    }
     pub fn status(&self, key: &K) -> MemberStatus {
         match self.slots.get(key) {
             None => MemberStatus::Missing,
@@ -471,6 +478,11 @@ mod tests {
         let right = root.get_arc(&10).unwrap().clone();
         let retired = root.retire_exact(&55, &550, B).unwrap().0;
         assert_eq!(rows(&retired), vec![(80, 800), (10, 100)]);
+        assert_eq!(root.live_neighbors(&55), Some((Some(80), Some(10))));
+        assert_eq!(retired.live_neighbors(&55), None);
+        assert_eq!(retired.live_neighbors(&99), None);
+        assert_eq!(retired.live_neighbors(&80), Some((None, Some(10))));
+        assert_eq!(retired.live_neighbors(&10), Some((Some(80), None)));
         assert_eq!(retired.status(&55), MemberStatus::Retired);
         assert_eq!(retired.status(&99), MemberStatus::Missing);
         assert_eq!(retired.get_retired(&55), Some(&550));

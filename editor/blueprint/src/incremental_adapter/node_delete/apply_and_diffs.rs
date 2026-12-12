@@ -2,6 +2,26 @@
 
 use super::*;
 
+fn record_json<T: Serialize>(value: &T) -> Result<String, ProjectCommandError> {
+    serde_json::to_string(value).map_err(|e| invalid(e.to_string()))
+}
+
+fn order_anchor<K: Copy + Ord + Serialize, V: Clone>(
+    members: &ordered_members::OrderedMembers<K, V>,
+    id: &K,
+) -> Result<Option<String>, ProjectCommandError> {
+    #[derive(Serialize)]
+    struct Anchor<K> {
+        previous: Option<K>,
+        next: Option<K>,
+    }
+    // Keep the same JSON object ordering as the existing semantic records.
+    members
+        .live_neighbors(id)
+        .map(|(previous, next)| json(&Anchor { previous, next }).map(|value| value.to_string()))
+        .transpose()
+}
+
 impl Working {
     pub(in super::super) fn apply_node_delete(
         &self,
@@ -296,7 +316,11 @@ impl Working {
                         .node_compact_bytes((graph, image.node.id))
                         .ok_or_else(|| invalid("delete restored record metric absent"))?
                         as u64,
-                    next.base.environment.as_ref().unwrap().row_schema(),
+                    next.base
+                        .environment
+                        .as_ref()
+                        .ok_or_else(|| invalid("delete restore environment absent"))?
+                        .row_schema(),
                     lookup.row_lookup(&image.node.property)?,
                     |_| Ok(()),
                 )?;
@@ -349,7 +373,12 @@ impl Working {
                     .comments(graph)
                     .get(&route.id)
                     .is_some()
-                    || next.groups.get(&graph).unwrap().get(&route.id).is_some()
+                    || next
+                        .groups
+                        .get(&graph)
+                        .ok_or_else(|| invalid("delete group root absent"))?
+                        .get(&route.id)
+                        .is_some()
                 {
                     return Err(invalid("delete restored route identity collides"));
                 }
@@ -628,7 +657,7 @@ impl Working {
             count -= 1;
             if let Some(pres) = &image.presentation {
                 bytes -= pretty_record_contribution(pres, 18) as i128
-                    + serde_json::to_string(&image.node.id).unwrap().len() as i128
+                    + i128::from(node_budget::compact_count(&image.node.id)?)
                     + if presentations == 1 { 38 } else { 22 };
                 presentations -= 1;
             }
@@ -637,14 +666,18 @@ impl Working {
             bytes += pretty_record_contribution(&row.after, 18) as i128
                 - pretty_record_contribution(&row.before, 18) as i128;
         }
-        let mut groups = self.groups.get(&graph).unwrap().len()
+        let mut groups = self
+            .groups
+            .get(&graph)
+            .ok_or_else(|| invalid("delete group root absent"))?
+            .len()
             + if reverse {
                 p.groups.iter().filter(|r| r.after.is_none()).count()
             } else {
                 0
             };
         for row in &p.groups {
-            bytes += delete_map_bytes(row.id, Some(&row.before), row.after.as_ref(), groups);
+            bytes += delete_map_bytes(row.id, Some(&row.before), row.after.as_ref(), groups)?;
             if row.after.is_none() {
                 groups -= 1;
             }
@@ -656,7 +689,7 @@ impl Working {
                 0
             };
         for row in &p.group_pins {
-            bytes += delete_map_bytes(row.group, row.before.as_ref(), row.after.as_ref(), pins);
+            bytes += delete_map_bytes(row.group, row.before.as_ref(), row.after.as_ref(), pins)?;
             if row.after.is_none() {
                 pins -= 1;
             }
@@ -750,28 +783,31 @@ impl Working {
                 record(
                     reference.clone(),
                     "behavior.node_record",
-                    Some(serde_json::to_string(&image.node).unwrap()),
+                    Some(record_json(&image.node)?),
                     None,
                 );
                 record(
                     reference,
                     "behavior.node_presentation",
-                    Some(serde_json::to_string(&image.presentation).unwrap()),
+                    Some(record_json(&image.presentation)?),
                     None,
                 );
             }
         }
-        let nm = self.node_tables.get(&graph).unwrap();
-        let na = next.node_tables.get(&graph).unwrap();
+        let nm = self
+            .node_tables
+            .get(&graph)
+            .ok_or_else(|| invalid("delete Diff node root absent"))?;
+        let na = next
+            .node_tables
+            .get(&graph)
+            .ok_or_else(|| invalid("delete Diff node root absent"))?;
         for id in node_anchors {
-            let anchor = |m: &NodeMembers| {
-                m.get(&id).map(|_|serde_json::json!({"previous":m.previous(&id).unwrap(),"next":m.next(&id).unwrap()}).to_string())
-            };
             record(
                 node_semantic_ref(delta.asset.into_raw(), target, id),
                 "behavior.node_order_anchor",
-                anchor(nm),
-                anchor(na),
+                order_anchor(nm, &id)?,
+                order_anchor(na, &id)?,
             );
         }
         for row in &p.comments {
@@ -782,8 +818,8 @@ impl Working {
                     row.id,
                 ),
                 "behavior.comment_record",
-                Some(serde_json::to_string(&row.before).unwrap()),
-                Some(serde_json::to_string(&row.after).unwrap()),
+                Some(record_json(&row.before)?),
+                Some(record_json(&row.after)?),
             );
         }
         for row in &p.groups {
@@ -794,10 +830,8 @@ impl Working {
                     row.id,
                 ),
                 "behavior.group_record",
-                Some(serde_json::to_string(&row.before).unwrap()),
-                row.after
-                    .as_ref()
-                    .map(|v| serde_json::to_string(v).unwrap()),
+                Some(record_json(&row.before)?),
+                row.after.as_ref().map(record_json).transpose()?,
             );
         }
         for row in &p.group_pins {
@@ -808,29 +842,22 @@ impl Working {
                     row.group,
                 ),
                 "behavior.group_pins_record",
-                row.before
-                    .as_ref()
-                    .map(|v| serde_json::to_string(v).unwrap()),
-                row.after
-                    .as_ref()
-                    .map(|v| serde_json::to_string(v).unwrap()),
+                row.before.as_ref().map(record_json).transpose()?,
+                row.after.as_ref().map(record_json).transpose()?,
             );
         }
         for row in &p.events {
             let reference =
                 behavior::member_ref(delta.asset.into_raw(), definition, "events", row.id);
+            let before = Some(record_json(&row.before)?);
+            let after = Some(record_json(&row.after)?);
             record(
                 reference.clone(),
                 "behavior.declaration",
-                Some(serde_json::to_string(&row.before).unwrap()),
-                Some(serde_json::to_string(&row.after).unwrap()),
+                before.clone(),
+                after.clone(),
             );
-            record(
-                reference,
-                "behavior.event_record",
-                Some(serde_json::to_string(&row.before).unwrap()),
-                Some(serde_json::to_string(&row.after).unwrap()),
-            );
+            record(reference, "behavior.event_record", before, after);
         }
         let mut handler_anchors = BTreeSet::new();
         for run in &p.handler_runs {
@@ -846,7 +873,7 @@ impl Working {
                         handler.id,
                     ),
                     "behavior.handler_record",
-                    Some(serde_json::to_string(handler).unwrap()),
+                    Some(record_json(handler)?),
                     None,
                 );
             }
@@ -854,23 +881,25 @@ impl Working {
         let hm = self.current_members.handler_members();
         let ha = next.current_members.handler_members();
         for id in handler_anchors {
-            let anchor = |m: &ordered_members::OrderedMembers<
-                HandlerId,
-                EventHandlerDeclaration,
-            >| {
-                m.get(&id).map(|_|serde_json::json!({"previous":m.previous(&id).unwrap(),"next":m.next(&id).unwrap()}).to_string())
-            };
             record(
                 behavior::member_ref(delta.asset.into_raw(), definition, "handlers", id),
                 "behavior.handler_order_anchor",
-                anchor(hm),
-                anchor(ha),
+                order_anchor(hm, &id)?,
+                order_anchor(ha, &id)?,
             );
         }
         drop(record);
         let keys = wire_kernel::affected_keys(&p.wires.runs);
-        let bw = self.wires.as_ref().unwrap().graph(graph);
-        let aw = next.wires.as_ref().unwrap().graph(graph);
+        let bw = self
+            .wires
+            .as_ref()
+            .ok_or_else(|| invalid("delete Diff wire root absent"))?
+            .graph(graph);
+        let aw = next
+            .wires
+            .as_ref()
+            .ok_or_else(|| invalid("delete Diff wire root absent"))?
+            .graph(graph);
         forward.changes.extend(
             wire_kernel::records_diff(delta.asset, target, &keys, &p.wires.routes, bw, aw, false)?
                 .changes,
@@ -880,11 +909,7 @@ impl Working {
                 .changes,
         );
         for (out, a, b) in [
-            (
-                &mut forward,
-                p.before_graph_nodes,
-                nm.len() - p.node_runs.iter().map(|r| r.nodes.len()).sum::<usize>(),
-            ),
+            (&mut forward, p.before_graph_nodes, na.len()),
             (&mut backward, na.len(), p.before_graph_nodes),
         ] {
             out.changes.push(SemanticChange::PropertyChanged {
@@ -901,4 +926,3 @@ impl Working {
         Ok((forward, backward))
     }
 }
-

@@ -229,6 +229,7 @@ impl Dissolves {
             return;
         }
         let count = (c.particles as usize).min(MAX_PARTICLES / self.ghosts.len());
+        let canvas_bg = crate::blueprint_paint::grid_style().background;
         for g in &self.ghosts {
             let t = (g.elapsed / c.duration).max(0.);
             if t >= 1. {
@@ -239,21 +240,44 @@ impl Dissolves {
                 let rect = BlueprintPaint::get_rect(&g.node, g.title.as_deref(), p, scale);
                 (rect.min, rect.size())
             } else {
-                (p, BlueprintPaint::compact_size(&g.node).unwrap_or(g.node.size) * scale)
+                (
+                    p,
+                    BlueprintPaint::compact_size(&g.node).unwrap_or(g.node.size) * scale,
+                )
             };
+            if size.x <= 1.0 || size.y <= 1.0 {
+                continue;
+            }
+            let header_tint =
+                crate::blueprint_paint::template_color(g.node.template, g.node.enabled);
+            let accent_bright = blend_rgb(header_tint, Color32::from_rgb(205, 248, 255), 0.58);
+            let header_ratio = if BlueprintPaint::is_method_boundary(g.node.template) {
+                (BlueprintPaint::interface_header_height(g.node.size.y) * scale / size.y)
+                    .clamp(0.15, 0.55)
+            } else {
+                (crate::blueprint_theme::BlueprintCanvasTheme::DEFAULT.node_header_height * scale
+                    / size.y)
+                    .clamp(0.12, 0.45)
+            };
+
             let reverse = c.drift < 0.;
             let sign = if reverse { -1. } else { 1. };
+            // 顺风向（默认从右向左扫过节点，粒子向右侧飘散；反向漂移时从左向右扫过）。
             let edge = |u: f32| p.x + size.x * (if reverse { u } else { 1. - u });
-            const SWEEP: f32 = 0.57;
-            let sweep = (t / SWEEP).min(1.);
+            const SWEEP: f32 = 0.52;
+            let raw_sweep = (t / SWEEP).clamp(0., 1.);
+            // 柔和缓入缓出扫频，避免机械匀速刀切感。
+            let sweep = raw_sweep * raw_sweep * (3. - 2. * raw_sweep);
             let cut = edge(sweep);
+
+            // 1. 绘制尚存的节点本体，并在裁切边缘用多层有机噪点蚀刻打破硬直线。
             if sweep < 1. {
                 let mut clip = viewport;
                 if sweep > 0. {
                     if reverse {
-                        clip.min.x = clip.min.x.max(cut)
+                        clip.min.x = clip.min.x.max(cut);
                     } else {
-                        clip.max.x = clip.max.x.min(cut)
+                        clip.max.x = clip.max.x.min(cut);
                     }
                 }
                 if clip.max.x > clip.min.x {
@@ -273,97 +297,262 @@ impl Dissolves {
                     );
                     r.pop_clip();
                 }
+
+                // 在尚未裁切的一侧沿前沿做有机锯齿侵蚀 + 纤细节点同色光丝边缘。
+                if t > 0.005 {
+                    let edge_fade = (raw_sweep * 6.0).min(1.0) * ((1.0 - raw_sweep) * 5.0).min(1.0);
+                    let bands = ((size.y / (3.2 * scale).max(2.0)).round() as usize).clamp(18, 56);
+                    let band_h = size.y / bands as f32;
+                    for i in 0..bands {
+                        let v = (i as f32 + 0.5) / bands as f32;
+                        let y = p.y + v * size.y;
+                        let n = fbm2(v * 6.5 + sweep * 2.2, sweep * 3.8 + 1.7);
+                        let bite = (n - 0.35).max(0.0) * (14.0 * scale).min(size.x * 0.22);
+                        if bite > 0.5 {
+                            // 用背景底色轻咬合节点边缘，形成自然崩解锯齿。
+                            let cx = cut - sign * bite * 0.5;
+                            let nibble = Rect::from_center_size(
+                                Vec2::new(cx, y),
+                                Vec2::new(bite + 1.0, band_h * 1.15),
+                            );
+                            r.draw_rounded_rect(
+                                nibble,
+                                (band_h * 0.45).min(bite * 0.5),
+                                Some(canvas_bg.with_alpha((225. * edge_fade) as u8)),
+                                None,
+                            );
+                        }
+                        if c.glow > 0.02 && n > 0.42 {
+                            let seam_x = cut - sign * bite;
+                            let energy = ((n - 0.42) / 0.58).clamp(0.0, 1.0) * edge_fade * c.glow;
+                            let seam_col = if v <= header_ratio {
+                                blend_rgb(header_tint, Color32::from_rgb(240, 252, 255), 0.72)
+                            } else {
+                                accent_bright
+                            };
+                            let core_r = (1.15 * scale * (0.7 + 0.8 * energy)).clamp(0.8, 3.2);
+                            r.draw_circle(
+                                Vec2::new(seam_x, y),
+                                core_r,
+                                Some(seam_col.with_alpha((175. * energy).round() as u8)),
+                                None,
+                            );
+                            if energy > 0.48 {
+                                r.draw_circle(
+                                    Vec2::new(seam_x, y),
+                                    core_r * 2.3,
+                                    Some(seam_col.with_alpha((42. * energy).round() as u8)),
+                                    None,
+                                );
+                            }
+                        }
+                    }
+                }
             }
+
             if t <= 0. {
                 continue;
             }
-            // A broken incandescent seam followed by violet embers and cold ash.
-            if sweep < 1. {
-                for i in 0..40 {
-                    let h = size.y / 40.;
-                    let y = p.y + (i as f32 + 0.5) * h;
-                    let width = scale * (2. + noise(i * 29) * 9.);
-                    let center = Vec2::new(cut - sign * width * 0.3, y);
-                    for (w, col) in [
-                        (
-                            width * 2.,
-                            Color32::from_rgb(164, 76, 255).with_alpha((65. * c.glow) as u8),
-                        ),
-                        (
-                            width * 0.45,
-                            Color32::from_rgb(255, 201, 128).with_alpha((210. * c.glow) as u8),
-                        ),
-                    ] {
-                        r.draw_rect(
-                            Rect::from_center_size(center, Vec2::new(w, h + 0.4)),
-                            Some(col),
-                            None,
-                        );
-                    }
+
+            // 预收集引脚在归一化高度上的颜色，供边缘粒子采样真实引脚色。
+            let mut pin_samples: Vec<(bool, f32, Color32)> = Vec::new();
+            for pin_index in 0..g.node.pin_count() {
+                if let (Some(pin), Some(off)) =
+                    (g.node.pin(pin_index), BlueprintPaint::pin_offset(&g.node, pin_index))
+                {
+                    let py = (off.y * scale / size.y).clamp(0.0, 1.0);
+                    let is_output = pin.direction == blueprint_editor::PinDirection::Output;
+                    pin_samples.push((is_output, py, crate::blueprint_paint::pin_color(pin.data_type)));
                 }
             }
-            let tint = crate::blueprint_paint::template_color(g.node.template, g.node.enabled);
+
+            // 2. 连贯二维涡流风场驱动的多尺度微粒化散。
             for i in 0..count {
-                let random = |channel: u32| noise(i as u32 * 13 + channel);
-                let u = random(1);
-                let v = random(2);
-                let age = t - u * SWEEP;
-                let life = (1. - SWEEP) * (0.54 + random(3) * 0.46);
-                if age < 0. || age >= life {
+                let seed = i as u32;
+                let rnd = |ch: u32| noise(seed.wrapping_mul(17).wrapping_add(ch));
+                let u = rnd(1);
+                let v = rnd(2);
+
+                // 用空间相干 fbm2 扰动释放时机，让粒子成缕、成团地从节点表面剥离。
+                let spatial = fbm2(u * 5.2 + 0.7, v * 4.4 + 1.3);
+                let release_u = (u + (spatial - 0.5) * 0.24).clamp(0.0, 1.0);
+                let release_t = release_u * SWEEP;
+                let life = (1.0 - release_t).max(0.24) * (0.52 + rnd(3) * 0.48);
+                let age = t - release_t;
+                if age < 0.0 || age >= life {
                     continue;
                 }
-                let a = age / life;
-                let wind = a * (1.7 - 0.7 * a);
-                let curl = c.turbulence * a * (1. - 0.55 * a);
-                let phase = random(4) * std::f32::consts::TAU + a * 5.;
-                let (sin, cos) = phase.sin_cos();
+                let a = (age / life).clamp(0.0, 1.0);
+
+                // 起步零速平滑加速剥离，避免粒子凭空跳出。
+                let accel = a.powf(1.38);
+                let speed_var = 0.45 + 0.85 * spatial + 0.30 * rnd(4);
+                let swirl_x = (fbm2(u * 3.6 + a * 1.4, v * 3.6 + 4.1) - 0.5) * 2.0;
+                let swirl_y = (fbm2(u * 3.6 + 9.2, v * 3.6 - a * 1.6) - 0.5) * 2.0;
+                let turb_amp = c.turbulence * a.powf(1.15) * (1.0 - 0.35 * a);
                 let offset = Vec2::new(
-                    c.drift * wind * (0.34 + random(5) * 0.95) + sin * curl,
-                    -c.lift * a * (0.25 + random(6)) + curl * (cos + random(7) * 3. - 1.5),
+                    c.drift * accel * speed_var + swirl_x * turb_amp,
+                    -c.lift * accel * (0.35 + 0.90 * rnd(5)) + swirl_y * turb_amp,
                 );
                 let pos = Vec2::new(edge(u), p.y + size.y * v) + offset * scale;
-                let radius = scale * c.size * (0.24 + random(8)) * (1. - a * a);
-                let alpha = (255. * (1. - a * a)) as u8;
-                let hot = random(9);
-                let color = if hot > 0.87 {
-                    Color32::from_rgb(255, 197, 103)
-                } else if hot > 0.67 {
-                    Color32::from_rgb(214, 172, 255)
-                } else if hot > 0.41 {
-                    Color32::from_rgb(145, 96, 221)
-                } else {
-                    tint
-                };
-                if hot > 0.87 && c.glow > 0. {
-                    BlueprintPaint::draw_pin_glow(
-                        r,
-                        Rect::from_center_size(pos, Vec2::splat(radius * 1.6)),
-                        radius * 0.8,
-                        color,
-                        radius * 0.4,
-                        c.glow * (1. - a),
-                    );
-                    let trail = offset * (scale * 0.065);
-                    if trail.length_squared() > 0.25 {
-                        let normal =
-                            Vec2::new(-trail.y, trail.x) * (radius * 0.28 / trail.length());
-                        r.draw_polygon(
-                            &[pos + normal, pos - normal, pos - trail],
-                            Some(color.with_alpha((alpha as f32 * c.glow * 0.55) as u8)),
-                            None,
-                        );
-                    }
+
+                // 平滑淡入（前 10%）与柔和三次方淡出，边缘不突兀。
+                let fade_in = (a / 0.10).clamp(0.0, 1.0);
+                let fade_out = (1.0 - a).powf(2.1);
+                let alpha_f = fade_in * fade_out;
+                if alpha_f <= 0.015 {
+                    continue;
                 }
-                let x = Vec2::new(cos, sin) * radius;
-                let y = Vec2::new(-sin, cos) * radius * (0.35 + random(10) * 0.6);
-                r.draw_polygon(
-                    &[pos + x, pos + y, pos - x * 0.62, pos - y],
-                    Some(color.with_alpha(alpha)),
-                    None,
+
+                // 按节点表面真实位置采样材质颜色（标题栏 / 边框 / 深色主体 / 引脚 / 文本高光）。
+                let base_color = sample_node_surface_color(
+                    u,
+                    v,
+                    reverse,
+                    header_ratio,
+                    header_tint,
+                    &pin_samples,
+                    rnd(6),
                 );
+                let kind = rnd(7);
+                let is_spark = kind > 0.92;
+                let is_flake = !is_spark && kind > 0.70;
+
+                // 释放瞬间带极短暂的电离提亮，随后回归节点本色尘埃。
+                let flash = ((1.0 - a * 5.0).clamp(0.0, 1.0)) * c.glow * 0.45;
+                let color = if is_spark {
+                    blend_rgb(accent_bright, Color32::from_rgb(242, 252, 255), 0.55)
+                } else if flash > 0.01 {
+                    blend_rgb(base_color, accent_bright, flash)
+                } else {
+                    base_color
+                };
+
+                let size_scale = (1.0 - 0.68 * a * a).max(0.18);
+                if is_spark {
+                    let r_core = (scale * c.size * (0.32 + 0.38 * rnd(8)) * size_scale)
+                        .clamp(0.7, 3.2);
+                    let a_u8 = (235.0 * alpha_f).round() as u8;
+                    if c.glow > 0.05 {
+                        let halo_alpha = (72.0 * c.glow * alpha_f).round() as u8;
+                        if halo_alpha > 0 {
+                            r.draw_circle(
+                                pos,
+                                r_core * 2.4,
+                                Some(accent_bright.with_alpha(halo_alpha)),
+                                None,
+                            );
+                        }
+                    }
+                    r.draw_circle(pos, r_core, Some(color.with_alpha(a_u8)), None);
+                } else if is_flake {
+                    // 细小翻滚碎屑（非巨大菱形，收敛在精致微粒尺度）。
+                    let half = (scale * c.size * (0.48 + 0.52 * rnd(8)) * size_scale)
+                        .clamp(0.8, 4.2);
+                    let angle = rnd(9) * std::f32::consts::TAU + a * (2.6 + rnd(10) * 3.4) * sign;
+                    let (sin, cos) = angle.sin_cos();
+                    let ax = Vec2::new(cos, sin) * half;
+                    let ay = Vec2::new(-sin, cos) * (half * (0.45 + 0.45 * rnd(11)));
+                    let a_u8 = (215.0 * alpha_f).round() as u8;
+                    r.draw_polygon(
+                        &[pos + ax + ay, pos - ax + ay, pos - ax - ay, pos + ax - ay],
+                        Some(color.with_alpha(a_u8)),
+                        None,
+                    );
+                } else {
+                    // 主体为极细密的柔和尘埃微粒（Telegram / Mirage 质感）。
+                    let r_dust = (scale * c.size * (0.26 + 0.48 * rnd(8)) * size_scale)
+                        .clamp(0.65, 3.0);
+                    let a_u8 = (205.0 * alpha_f).round() as u8;
+                    r.draw_circle(pos, r_dust, Some(color.with_alpha(a_u8)), None);
+                }
             }
         }
     }
+}
+
+/// 根据粒子在节点上的归一化坐标 `(u, v)` 采样对应区域的真实节点材质色。
+fn sample_node_surface_color(
+    u: f32,
+    v: f32,
+    reverse: bool,
+    header_ratio: f32,
+    header_tint: Color32,
+    pin_samples: &[(bool, f32, Color32)],
+    jitter: f32,
+) -> Color32 {
+    let x_norm = if reverse { u } else { 1.0 - u };
+    // 左右边缘引脚色采样
+    if x_norm < 0.08 || x_norm > 0.92 {
+        let on_right = x_norm > 0.5;
+        for &(is_output, py, pcol) in pin_samples {
+            if is_output == on_right && (v - py).abs() < 0.08 {
+                return pcol;
+            }
+        }
+    }
+    // 节点外边框微亮轮廓
+    if x_norm < 0.035 || x_norm > 0.965 || v < 0.03 || v > 0.97 {
+        return blend_rgb(
+            Color32::from_rgb(76, 86, 102),
+            header_tint,
+            if v <= header_ratio { 0.55 } else { 0.22 },
+        );
+    }
+    // 标题栏区域（含浅色标题字微粒）
+    if v <= header_ratio {
+        if jitter > 0.78 && x_norm > 0.08 && x_norm < 0.68 && v > header_ratio * 0.24 && v < header_ratio * 0.76 {
+            return Color32::from_rgb(224, 232, 244);
+        }
+        return if jitter > 0.5 {
+            blend_rgb(header_tint, Color32::from_rgb(235, 242, 250), (jitter - 0.5) * 0.24)
+        } else {
+            blend_rgb(header_tint, Color32::from_rgb(16, 20, 26), (0.5 - jitter) * 0.30)
+        };
+    }
+    // 主体深色面板（混入少量引脚文字浅灰尘粒）
+    if jitter > 0.86 && (x_norm < 0.42 || x_norm > 0.58) {
+        return Color32::from_rgb(176, 186, 200);
+    }
+    blend_rgb(
+        Color32::from_rgb(28, 32, 40),
+        Color32::from_rgb(56, 64, 78),
+        jitter,
+    )
+}
+
+fn blend_rgb(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
+}
+
+/// 连续二维值噪声，用于驱动成缕涡流风场与有机锯齿侵蚀边。
+fn value_noise2(x: f32, y: f32) -> f32 {
+    let ix = x.floor() as i32;
+    let iy = y.floor() as i32;
+    let fx = x - x.floor();
+    let fy = y - y.floor();
+    let ux = fx * fx * (3.0 - 2.0 * fx);
+    let uy = fy * fy * (3.0 - 2.0 * fy);
+    let hash = |cx: i32, cy: i32| -> f32 {
+        noise(
+            (cx as u32).wrapping_mul(374_761_393)
+                ^ (cy as u32).wrapping_mul(668_265_263),
+        )
+    };
+    let a = hash(ix, iy);
+    let b = hash(ix + 1, iy);
+    let c = hash(ix, iy + 1);
+    let d = hash(ix + 1, iy + 1);
+    let top = a + (b - a) * ux;
+    let bottom = c + (d - c) * ux;
+    top + (bottom - top) * uy
+}
+
+/// 双八度分形噪声（`[0.0, 1.0]`）。
+fn fbm2(x: f32, y: f32) -> f32 {
+    0.65 * value_noise2(x, y) + 0.35 * value_noise2(x * 2.1 + 13.7, y * 2.1 + 7.3)
 }
 
 // Stable seeds keep trajectories continuous across repaint, zoom and scrubbing.

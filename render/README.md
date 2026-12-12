@@ -26,6 +26,7 @@ CLI 参数见[无窗口配方命令](../app/cell_editor/docs/render-recipe-cli.m
 - [厚玻璃与粗糙玻璃](docs/solid-glass.md)：正式路径追踪的闭合几何、介质边界与有限能力。
 - `effects`：课件粒子和 UV 代理表面；见[特效绘制合同](docs/courseware-effects.md)。`fire_preview`：供宿主组合的 [Fire](../fire/README.md) 烟火 GPU 预览。
 - `pathtrace`：默认关闭的[统一 PBR 路径追踪核心](docs/path-tracing.md)，由宿主驱动离屏准备、编码与完成（SAH BVH、Skyline 贴图图集、空间功率 LightTree、GPU 实时 3D Turquin 多散射 LUT、模块化特化 Megakernel 与零延迟 HDR Resolve）。
+- [毅力号同场景光追对照](docs/pathtrace-rover-comparison.md)记录与 three-gpu-pathtracer 的画质、采样及降噪耗时。
 - [各向异性金属](docs/anisotropic-metal.md)：标量参数、匹配方向能量、切线坐标与光栅近似。
 - [固定配方的 Trace 参数转换](docs/recipe-trace-input.md)：共用相机与追踪字段映射，在 f64 中合并来源和准备原点。
 - [光追输入布局与复制](docs/pathtrace-input-layout.md)：正式与实验 Host 共用有界布局估算及可取消深复制。

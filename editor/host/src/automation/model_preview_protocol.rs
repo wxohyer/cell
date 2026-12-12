@@ -254,6 +254,43 @@ impl ModelCameraPreset {
     }
 }
 
+const SELECTABLE_LIGHT_PRESETS: [usize; 13] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelSkyField {
+    Elevation,
+    Size,
+    Sun,
+    Sky,
+    Haze,
+    Warmth,
+    Ground,
+}
+
+impl ModelSkyField {
+    const ALL: [Self; 7] = [
+        Self::Elevation,
+        Self::Size,
+        Self::Sun,
+        Self::Sky,
+        Self::Haze,
+        Self::Warmth,
+        Self::Ground,
+    ];
+
+    fn bounds(self) -> (f32, f32) {
+        match self {
+            Self::Elevation => (0.0, 85.0),
+            Self::Size => (1.0, 20.0),
+            Self::Sun => (0.0, 4.0),
+            Self::Sky => (0.0, 3.0),
+            Self::Haze | Self::Ground => (0.0, 1.0),
+            Self::Warmth => (-1.0, 1.0),
+        }
+    }
+}
+
 /// View-only control action for the open Model Browser & Path Tracing viewport.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -279,6 +316,7 @@ pub enum ModelPreviewAction {
     SetEnvironmentIntensity { value: f32 },
     SetLightPreset { index: usize },
     SetStudioFill { value: f32 },
+    SetProceduralSky { field: ModelSkyField, value: f32 },
     ResetLighting,
     SetStagePreset { index: usize },
     SetCameraPreset { preset: ModelCameraPreset },
@@ -345,10 +383,21 @@ impl ModelPreviewAction {
                 }
             }
             Self::SetLightPreset { index } => {
-                if !matches!(index, 0..=5 | 7..=9) {
+                if !SELECTABLE_LIGHT_PRESETS.contains(&index) {
                     return Err(BridgeError::new(
                         "invalid_request",
-                        "light preset index must be in 0..=5 or 7..=9",
+                        "light preset index must be in 0..=5 or 7..=13",
+                    ));
+                }
+            }
+            Self::SetProceduralSky { field, value } => {
+                let (min, max) = field.bounds();
+                if !(min..=max).contains(&value) {
+                    return Err(BridgeError::new(
+                        "invalid_request",
+                        format!(
+                            "procedural sky {field:?} must be a finite number in {min}..={max}"
+                        ),
                     ));
                 }
             }
@@ -377,6 +426,17 @@ impl ModelPreviewAction {
 }
 
 pub fn action_schema() -> Value {
+    let sky_fields = ModelSkyField::ALL.map(|field| {
+        let (min, max) = field.bounds();
+        object(
+            json!({
+                "action": {"const": "set_procedural_sky"},
+                "field": {"const": field},
+                "value": {"type": "number", "minimum": min, "maximum": max}
+            }),
+            &["action", "field", "value"],
+        )
+    });
     json!({
         "oneOf": [
             object(json!({"action":{"const":"set_viewport_mode"},"mode":{"enum":["wire","clay","material","trace"]}}), &["action","mode"]),
@@ -399,8 +459,9 @@ pub fn action_schema() -> Value {
             object(json!({"action":{"const":"set_environment_rotation"},"degrees":{"type":"number","minimum":-180.0,"maximum":180.0}}), &["action","degrees"]),
             object(json!({"action":{"const":"set_environment_intensity"},"value":{"type":"number","minimum":0.0,"maximum":4.0}}), &["action","value"]),
             object(json!({"action":{"const":"set_studio_fill"},"value":{"type":"number","minimum":0.0,"maximum":2.0}}), &["action","value"]),
+            {"description": "Adjust the active procedural sky (light preset 13). Elevation and solar angular diameter (size) are in degrees. Use set_environment_rotation for solar azimuth.", "oneOf": sky_fields},
             object(json!({"action":{"const":"reset_lighting"}}), &["action"]),
-            object(json!({"action":{"const":"set_light_preset"},"index":{"type":"integer","enum":[0,1,2,3,4,5,7,8,9]}}), &["action","index"]),
+            object(json!({"action":{"const":"set_light_preset"},"index":{"type":"integer","enum":SELECTABLE_LIGHT_PRESETS}}), &["action","index"]),
             object(json!({"action":{"const":"set_stage_preset"},"index":{"type":"integer","minimum":0,"maximum":2}}), &["action","index"]),
             object(json!({"action":{"const":"set_camera_preset"},"preset":{"enum":["front","three_quarter","right"]}}), &["action","preset"]),
             object(json!({"action":{"const":"reset_camera"}}), &["action"])
@@ -413,7 +474,7 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
     vec![
         (
             "model.preview.observe",
-            "Observe the active Model Browser viewport mode, Path Tracing status/progress, real-time GPU À-Trous denoiser and anti-noise parameters (denoise, filter_glossy, clamp_indirect, sampling), lighting, stage, and camera. View-only; never reads unapproved assets or mutates project data.",
+            "Observe the active Model Browser viewport mode, Path Tracing status/progress, real-time GPU À-Trous denoiser and anti-noise parameters (denoise, filter_glossy, clamp_indirect, sampling), lighting (including the active procedural sky), stage, and camera. View-only; never reads unapproved assets or mutates project data.",
             object(
                 json!({"asset":{"oneOf":[asset.clone(),{"type":"null"}]}}),
                 &[],
@@ -422,7 +483,7 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
         ),
         (
             "model.preview.control",
-            "Control transient Model Browser viewport and Path Tracing preview settings (viewport mode, ray tracing preference, GPU denoiser mode, filter_glossy, clamp_indirect, sampling, samples, bounces, scale, batch, display, diagnostic, background, pause/cancel, lighting, stage, camera) on the active open Model document. View-only; never modifies Project author data or Undo history.",
+            "Control transient Model Browser viewport and Path Tracing preview settings (viewport mode, ray tracing preference, GPU denoiser mode, filter_glossy, clamp_indirect, sampling, samples, bounces, scale, batch, display, diagnostic, background, pause/cancel, lighting, procedural sky, stage, camera) on the active open Model document. View-only; never modifies Project author data or Undo history.",
             object(
                 json!({"asset":asset,"action":action_schema()}),
                 &["asset", "action"],
@@ -474,13 +535,25 @@ mod tests {
 
     #[test]
     fn lighting_controls_keep_the_local_hdr_slot_reserved() {
-        for index in 0..=10 {
+        let schema = action_schema();
+        let light_presets = schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|variant| variant["properties"]["action"]["const"] == "set_light_preset")
+            .unwrap();
+        let indexes = light_presets["properties"]["index"]["enum"]
+            .as_array()
+            .unwrap();
+        for index in 0..=14 {
+            let selectable = matches!(index, 0..=5 | 7..=13);
             assert_eq!(
                 ModelPreviewAction::SetLightPreset { index }
                     .validate()
                     .is_ok(),
-                matches!(index, 0..=5 | 7..=9)
+                selectable
             );
+            assert_eq!(indexes.contains(&json!(index)), selectable);
         }
         for value in [0., 1., 2., 2.1, -0.1, f32::NAN] {
             assert_eq!(
@@ -489,6 +562,76 @@ mod tests {
                     .is_ok(),
                 (0.0..=2.0).contains(&value)
             );
+        }
+    }
+
+    #[test]
+    fn procedural_sky_schema_and_requests_agree_on_field_bounds() {
+        let asset: db::AssetId = SystemIdGenerator.generate();
+        let schema = action_schema();
+        let sky_variants = schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|variant| variant["oneOf"].as_array())
+            .unwrap();
+        assert_eq!(sky_variants.len(), 7);
+
+        for (name, field, min, max) in [
+            ("elevation", ModelSkyField::Elevation, 0.0, 85.0),
+            ("size", ModelSkyField::Size, 1.0, 20.0),
+            ("sun", ModelSkyField::Sun, 0.0, 4.0),
+            ("sky", ModelSkyField::Sky, 0.0, 3.0),
+            ("haze", ModelSkyField::Haze, 0.0, 1.0),
+            ("warmth", ModelSkyField::Warmth, -1.0, 1.0),
+            ("ground", ModelSkyField::Ground, 0.0, 1.0),
+        ] {
+            let properties = &sky_variants
+                .iter()
+                .find(|variant| variant["properties"]["field"]["const"] == name)
+                .unwrap()["properties"];
+            assert_eq!(properties["value"]["minimum"], json!(min));
+            assert_eq!(properties["value"]["maximum"], json!(max));
+
+            for value in [min, max, min - 0.01, max + 0.01] {
+                let request = tool_request(
+                    "model.preview.control",
+                    json!({"asset": asset, "action": {
+                        "action": "set_procedural_sky", "field": name, "value": value
+                    }}),
+                );
+                if (min..=max).contains(&value) {
+                    assert!(matches!(
+                        request.unwrap(),
+                        Request::ModelPreviewControl {
+                            action: ModelPreviewAction::SetProceduralSky {
+                                field: request_field, value: request_value
+                            },
+                            ..
+                        } if request_field == field && request_value == value
+                    ));
+                } else {
+                    assert_eq!(request.unwrap_err().code, "invalid_request");
+                }
+            }
+            for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                let error = ModelPreviewAction::SetProceduralSky { field, value }
+                    .validate()
+                    .unwrap_err();
+                assert_eq!(error.code, "invalid_request");
+            }
+        }
+
+        for action in [
+            json!({"action": "set_procedural_sky", "field": "azimuth", "value": 1.0}),
+            json!({"action": "set_procedural_sky", "field": "haze", "value": 0.5, "extra": true}),
+        ] {
+            let error = tool_request(
+                "model.preview.control",
+                json!({"asset": asset, "action": action}),
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "invalid_request");
         }
     }
 

@@ -1138,3 +1138,36 @@ fn anti_noise_and_denoise_controls_update_view_without_host_rerequest() {
     assert_eq!(doc.trace.generation, generation);
     assert!(doc.trace.view.qualified);
 }
+
+#[test]
+fn sky_keeps_the_last_complete_map_until_the_latest_parameters_are_ready() {
+    use crate::model_controls::ModelControlAction as A;
+    use crate::model_lighting::{ModelEnvironment, SKY_PRESET, SkyField, SkySettings};
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    port.setting = Ok(Some(true));
+    doc.sync(&mut ui, &mut port, asset, true);
+    let change = A::Sky(SkyField::Elevation, 62.);
+    assert!(!doc.handle_control_action(&mut ui, change, &mut port, asset));
+    let default = ModelEnvironment::sky(SkySettings::default(), &|| false).unwrap();
+    doc.apply_light_environment(&mut ui, &mut port, asset, SKY_PRESET, None, default.clone());
+    let initial = port.requests.len();
+    assert!(doc.handle_control_action(&mut ui, change, &mut port, asset));
+    assert!(doc.sky_pending());
+    let next = ModelEnvironment::sky(doc.controls.sky, &|| false).unwrap();
+    assert_ne!(default.prepared().digest(), next.prepared().digest());
+    doc.apply_light_environment(&mut ui, &mut port, asset, SKY_PRESET, None, default.clone());
+    assert_eq!(port.requests.len(), initial);
+    doc.apply_light_environment(&mut ui, &mut port, asset, SKY_PRESET, None, next.clone());
+    assert!(!doc.sky_pending());
+    assert_eq!(port.panoramas.last(), Some(&Some(next.prepared().digest())));
+    assert!(doc.handle_control_action(&mut ui, A::ResetLighting, &mut port, asset));
+    assert_eq!(doc.controls.sky, SkySettings::default());
+    assert!(doc.sky_pending());
+    doc.apply_light_environment(&mut ui, &mut port, asset, SKY_PRESET, None, default.clone());
+    assert_eq!(
+        port.panoramas.last(),
+        Some(&Some(default.prepared().digest()))
+    );
+    assert!(!doc.sky_pending());
+    assert!(ModelEnvironment::sky(doc.controls.sky, &|| true).is_err());
+}

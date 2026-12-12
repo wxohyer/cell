@@ -7,12 +7,15 @@ use super::{CellEditor, EditorKind};
 use crate::automation::{
     BridgeError, Reply,
     model_preview_protocol::{
-        ModelControlTab, ModelPreviewAction, ModelTraceBackground, ModelTraceClampIndirect,
-        ModelTraceDenoiseMode, ModelTraceDiagnostic, ModelTraceDisplay, ModelTraceSampling,
+        ModelControlTab, ModelPreviewAction, ModelSkyField, ModelTraceBackground,
+        ModelTraceClampIndirect, ModelTraceDenoiseMode, ModelTraceDiagnostic, ModelTraceDisplay,
+        ModelTraceSampling,
     },
 };
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 use asset_preview::model_controls::{ControlTab, ModelControlAction, TraceField};
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+use asset_preview::model_lighting::{SKY_PRESET, SkyField};
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 use serde_json::json;
 
@@ -65,6 +68,17 @@ impl CellEditor {
         let viewport_mode = model.viewport_mode();
         let mesh_loaded = model.has_loaded_mesh();
         let ray_tracing_preference = model.trace_preference_enabled();
+        let procedural_sky = (state.light == SKY_PRESET).then(|| {
+            json!({
+                "elevation": state.sky.get(SkyField::Elevation),
+                "size": state.sky.get(SkyField::Size),
+                "sun": state.sky.get(SkyField::Sun),
+                "sky": state.sky.get(SkyField::Sky),
+                "haze": state.sky.get(SkyField::Haze),
+                "warmth": state.sky.get(SkyField::Warmth),
+                "ground": state.sky.get(SkyField::Ground),
+            })
+        });
 
         Ok(json!({
             "observation_kind": "model_preview_view_state",
@@ -90,6 +104,8 @@ impl CellEditor {
                 "rotation_degrees": rotation_degrees,
                 "intensity": intensity,
                 "hdr_name": state.hdr_name,
+                "procedural_sky": procedural_sky,
+                "sky_pending": model.sky_pending(),
             },
             "stage": {
                 "preset": state.stage,
@@ -230,6 +246,18 @@ impl CellEditor {
                     ModelPreviewAction::ResetLighting => ModelControlAction::ResetLighting,
                     ModelPreviewAction::SetStudioFill { value } => {
                         ModelControlAction::StudioFill(value)
+                    }
+                    ModelPreviewAction::SetProceduralSky { field, value } => {
+                        let field = match field {
+                            ModelSkyField::Elevation => SkyField::Elevation,
+                            ModelSkyField::Size => SkyField::Size,
+                            ModelSkyField::Sun => SkyField::Sun,
+                            ModelSkyField::Sky => SkyField::Sky,
+                            ModelSkyField::Haze => SkyField::Haze,
+                            ModelSkyField::Warmth => SkyField::Warmth,
+                            ModelSkyField::Ground => SkyField::Ground,
+                        };
+                        ModelControlAction::Sky(field, value)
                     }
                     ModelPreviewAction::SetLightPreset { index } => {
                         ModelControlAction::Light(index)

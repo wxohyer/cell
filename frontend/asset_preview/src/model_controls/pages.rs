@@ -11,7 +11,7 @@ use eui::{
 };
 
 // Stable preview IDs are shared with model.preview.control. Slot 6 is local HDR.
-const LIGHTS: [(&str, &str); 10] = [
+const LIGHTS: [(&str, &str); 14] = [
     ("柔光三点", "宽幅主光与冷色补光，显出结构层次"),
     ("蝴蝶光", "上下柔光包围，适合陶瓷与柔和曲面"),
     ("冷暖轮廓", "琥珀与蓝色逆光，勾勒剪影"),
@@ -22,6 +22,10 @@ const LIGHTS: [(&str, &str); 10] = [
     ("金属条光", "窄长高光，适合拉丝金属与倒角"),
     ("高调白棚", "四面柔光，适合浅色产品展示"),
     ("伦勃朗", "斜上方暖光，保留深色阴影"),
+    ("林间晨光", "松林漫射与斑驳日光，适合自然材质"),
+    ("水城暮色", "暖色夕阳与冷色水面，拉开金属明暗"),
+    ("纱帘日光", "室内侧窗与柔和反射，适合家具和瓷器"),
+    ("程序化天空", "调节太阳与大气，旋转环境改变光线方位"),
 ];
 
 pub(super) type Bindings = Vec<(WidgetId, Binding)>;
@@ -341,7 +345,7 @@ impl<'a> Page<'a> {
         block(&mut self.body, row, 28.);
     }
 
-    fn preset_row(&mut self, labels: [&str; 3], start: usize, stage: bool) {
+    fn preset_row<const N: usize>(&mut self, labels: [&str; N], start: usize, stage: bool) {
         let mut row = HBox::new();
         row.set_padding(Vec2::ZERO);
         row.set_spacing(5.);
@@ -450,13 +454,15 @@ impl<'a> Page<'a> {
         note.style_mut().padding.x = 12.;
         note.style_mut().text_color = eui::Theme::default().palette.muted;
         block(&mut self.body, note, 23.);
-        let names = |start: usize| std::array::from_fn(|i| LIGHTS[start + i].0);
+        let names = |start: usize| -> [&str; 3] { std::array::from_fn(|i| LIGHTS[start + i].0) };
         self.group("影棚布光", true, |page| {
             page.preset_row(names(0), 0, false);
             page.preset_row(names(7), 7, false);
         });
         self.group("HDR 全景环境", true, |page| {
+            page.preset_row(names(10), 10, false);
             page.preset_row(names(3), 3, false);
+            page.preset_row([LIGHTS[SKY_PRESET].0], SKY_PRESET, false);
             let import = page.command(
                 "导入 HDR / EXR",
                 Some("cell/actions/add"),
@@ -477,6 +483,22 @@ impl<'a> Page<'a> {
                 page.note(page.data.lighting_status.clone());
             }
         });
+        if self.state.light == SKY_PRESET {
+            self.group("太阳与大气", true, |page| {
+                for field in SkyField::ALL {
+                    let (label, step, format) = match field {
+                        SkyField::Elevation => ("太阳高度（°）", 1., "0"),
+                        SkyField::Size => ("太阳直径（°）", 0.5, "0.0"),
+                        SkyField::Sun => ("太阳强度", 0.05, "0.00"),
+                        SkyField::Sky => ("天空亮度", 0.05, "0.00"),
+                        SkyField::Haze => ("雾霭", 0.01, "0.00"),
+                        SkyField::Warmth => ("冷暖", 0.01, "0.00"),
+                        SkyField::Ground => ("地面反射率", 0.01, "0.00"),
+                    };
+                    page.scalar(label, Scalar::Sky(field), field.range(), step, format, true);
+                }
+            });
+        }
         self.group("光照调整", true, |page| {
             let studio = crate::model_lighting::studio_profile(page.state.light).is_some();
             page.scalar("曝光（EV）", Scalar::Exposure, (-4., 4.), 0.1, "0.0", true);

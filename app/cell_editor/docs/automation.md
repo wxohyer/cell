@@ -853,8 +853,20 @@ owning UI asset/Definition/graph 和原 PR/doc revision；切到 Layout 会退�
   - `set_trace_sampling`（`pcg` / `sobol`）、`set_trace_samples`（`16 | 64 | 256 | 1024`）、`set_trace_bounces`（`1..=32`）
   - `set_trace_scale` / `set_trace_batch` / `set_trace_display` / `set_trace_diagnostic` / `set_trace_background`、`trace_pause_toggle` / `trace_cancel`
   - `set_control_tab`、`set_exposure` / `set_environment_rotation` / `set_environment_intensity` / `set_light_preset` / `set_stage_preset` / `set_camera_preset` / `reset_camera`
-  - `set_light_preset` 的索引 0、1、2 分别为柔光三点、蝴蝶光、冷暖轮廓，3、4、5 为阴天柔光、日出、天窗，7、8、9 为金属条光、高调白棚、伦勃朗。索引 6 保留给页签内本地导入的全景，不能从该命令选择。
-  - `set_studio_fill` 的 `value` 范围为 0 到 2，仅对影棚灯组有效。观察结果中的 `lighting.studio_fill` 返回该倍率。`reset_lighting` 保留所选预设，重置曝光、旋转、强度和辅光倍率。
+  - `set_light_preset` 的索引 0、1、2 分别为柔光三点、蝴蝶光、冷暖轮廓，3、4、5 为阴天柔光、日出、天窗，7、8、9 为金属条光、高调白棚、伦勃朗，10、11、12 为实拍 HDR 林间晨光、水城暮色、纱帘日光，13 为程序化天空。索引 6 保留给页签内本地导入的全景。异步加载完成后，观察结果中的 `lighting.preset` 才会反映新预设。
+  - `set_procedural_sky` 接受 `field` 和 `value`。请等 `lighting.preset` 显示为 13 后再调节，其他预设下会返回 `view_blocked`。`lighting.procedural_sky` 在程序化天空生效时返回下列七项参数，其余预设返回 `null`。当 `lighting.sky_pending` 为 true，当前天空参数对应的环境图尚未应用。通过 `set_environment_rotation` 设置太阳方位，当前值见 `lighting.rotation_degrees`。
+
+    | `field` | 含义 | `value` 范围（含端点） |
+    | --- | --- | --- |
+    | `elevation` | 太阳高度角 | 0–85° |
+    | `size` | 太阳角直径 | 1–20° |
+    | `sun` | 太阳强度 | 0–4 |
+    | `sky` | 天空强度 | 0–3 |
+    | `haze` | 雾霭 | 0–1 |
+    | `warmth` | 冷暖 | −1–1 |
+    | `ground` | 地面反照率 | 0–1 |
+
+  - `set_studio_fill` 的 `value` 范围为 0 到 2，仅对影棚灯组有效。观察结果中的 `lighting.studio_fill` 返回该倍率。`reset_lighting` 保留所选预设，重置曝光、旋转、强度和辅光倍率。程序化天空生效时，天空参数也恢复默认值。
 - 完整 JSON Schema 同源发布在 `capabilities.schemas.model_preview` 与 MCP `tools/list`。
 
 ## 模块分层与工具分发结构

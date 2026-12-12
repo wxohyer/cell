@@ -1,4 +1,5 @@
 //! Session-local model preview controls. None of these values author project data.
+use crate::model_lighting::{SkyField, SkySettings, is_builtin_panorama};
 use cell_3d::{
     asset::{TextureChannels, TextureUsage},
     projection::ResourceVersion,
@@ -72,6 +73,7 @@ pub enum ModelControlAction {
     Tab(ControlTab),
     Light(usize),
     StudioFill(f32),
+    Sky(SkyField, f32),
     ResetLighting,
     Stage(usize),
     StageColor(Color32),
@@ -144,6 +146,7 @@ pub struct ModelControlState {
     pub tab: ControlTab,
     pub light: usize,
     pub studio_fill: f32,
+    pub sky: SkySettings,
     pub hdr_name: Option<String>,
     pub stage: usize,
     pub stage_color: Color32,
@@ -159,6 +162,7 @@ impl Default for ModelControlState {
             tab: ControlTab::Light,
             light: 0,
             studio_fill: 1.,
+            sky: SkySettings::default(),
             hdr_name: None,
             stage: 0,
             stage_color: Color32::from_rgb(80, 88, 84),
@@ -208,7 +212,7 @@ impl ModelControlState {
             ModelControlAction::Tab(tab) => self.tab = tab,
             ModelControlAction::Light(i)
                 if crate::model_lighting::studio_profile(i).is_some()
-                    || (3..=5).contains(&i)
+                    || is_builtin_panorama(i)
                     || (i == 6 && self.hdr_name.is_some()) =>
             {
                 self.light = i

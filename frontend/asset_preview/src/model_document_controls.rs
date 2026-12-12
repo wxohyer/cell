@@ -5,6 +5,7 @@ use crate::model_controls::{
     ControlMaterialMap, ControlTextureBinding, MATERIAL_MAP_COUNT, ModelControlAction,
     ModelControlDetails, TraceField,
 };
+use crate::model_lighting::{SKY_PRESET, is_builtin_panorama};
 use crate::model_preview::ModelPreviewShading;
 use cell_3d::asset::{
     AssetRef, DecodedTextureMip, MaterialAsset, MaterialModel, PixelFormat, TextureChannels,
@@ -196,11 +197,20 @@ impl ModelDocument {
         Ok(())
     }
 
+    pub fn sky_pending(&self) -> bool {
+        self.controls.light == SKY_PRESET
+            && self
+                .builtin_environment
+                .as_ref()
+                .and_then(|e| e.sky_settings)
+                != Some(self.controls.sky)
+    }
+
     pub(super) fn active_light_environment(
         &self,
     ) -> Option<&Arc<crate::model_lighting::ModelEnvironment>> {
         match self.controls.light {
-            3..=5 => self.procedural_environment.as_ref(),
+            index if is_builtin_panorama(index) => self.builtin_environment.as_ref(),
             6 => self.custom_environment.as_ref(),
             _ => None,
         }
@@ -216,8 +226,13 @@ impl ModelDocument {
         name: Option<String>,
         environment: Arc<crate::model_lighting::ModelEnvironment>,
     ) {
+        if index == SKY_PRESET && environment.sky_settings != Some(self.controls.sky) {
+            return;
+        }
         match (index, name) {
-            (3..=5, None) => self.procedural_environment = Some(environment),
+            (index, None) if is_builtin_panorama(index) => {
+                self.builtin_environment = Some(environment)
+            }
             (6, Some(name)) => {
                 self.controls.hdr_name = Some(name);
                 self.custom_environment = Some(environment);
@@ -235,8 +250,8 @@ impl ModelDocument {
         index: usize,
     ) {
         self.controls.apply(&ModelControlAction::Light(index));
-        if !(3..=5).contains(&index) {
-            self.procedural_environment = None;
+        if !is_builtin_panorama(index) {
+            self.builtin_environment = None;
         }
         self.render_error = None;
         self.apply_settings();
@@ -499,7 +514,13 @@ impl ModelDocument {
                 self.preview.orbit = Default::default();
                 self.preview.fit_requested = true;
             }
+            A::Sky(field, value) => {
+                return self.controls.light == SKY_PRESET && self.controls.sky.set(field, value);
+            }
             A::ResetLighting => {
+                if self.controls.light == SKY_PRESET {
+                    self.controls.sky = Default::default();
+                }
                 self.exposure = 0.;
                 self.environment_rotation = 0.;
                 self.environment_intensity = 1.;

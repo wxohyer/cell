@@ -3,12 +3,19 @@
 use cell_3d::render_recipe::{StudioLight, StudioPreset, StudioRecipe};
 use render::three_d::{EnvironmentPrepareLimits, PreparedEnvironment};
 use std::sync::Arc;
+mod sky;
+pub use sky::{SKY_PRESET, SkyField, SkySettings};
+
+pub fn is_builtin_panorama(index: usize) -> bool {
+    matches!(index, 3..=5 | 10..=12 | SKY_PRESET)
+}
 
 pub struct ModelEnvironment {
     width: u32,
     height: u32,
     pixels: Vec<[f32; 3]>,
     prepared: Arc<PreparedEnvironment>,
+    pub(crate) sky_settings: Option<SkySettings>,
 }
 
 impl std::fmt::Debug for ModelEnvironment {
@@ -34,6 +41,16 @@ impl ModelEnvironment {
         pixels: Vec<[f32; 3]>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Arc<Self>, String> {
+        Self::prepare_map(width, height, pixels, None, cancelled)
+    }
+
+    fn prepare_map(
+        width: u32,
+        height: u32,
+        pixels: Vec<[f32; 3]>,
+        sky_settings: Option<SkySettings>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Arc<Self>, String> {
         let limits = EnvironmentPrepareLimits::default();
         if (pixels.capacity() as u64) > limits.max_source_bytes / 12 {
             return Err("HDR 全景图像素内存超出预览上限".into());
@@ -45,6 +62,7 @@ impl ModelEnvironment {
             height,
             pixels,
             prepared: Arc::new(prepared),
+            sky_settings,
         }))
     }
 
@@ -52,7 +70,26 @@ impl ModelEnvironment {
         if !(3..=5).contains(&index) {
             return Err("未知程序化 HDR 环境".into());
         }
-        let (width, height) = (256, 128);
+        Self::panorama(256, None, |dir| panorama_radiance(index, dir), cancelled)
+    }
+
+    pub fn sky(settings: SkySettings, cancelled: &dyn Fn() -> bool) -> Result<Arc<Self>, String> {
+        const WIDTH: u32 = 512;
+        Self::panorama(
+            WIDTH,
+            Some(settings),
+            settings.sampler(std::f32::consts::TAU / WIDTH as f32),
+            cancelled,
+        )
+    }
+
+    fn panorama(
+        width: u32,
+        sky_settings: Option<SkySettings>,
+        sample: impl Fn([f32; 3]) -> [f32; 3],
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Arc<Self>, String> {
+        let height = width / 2;
         let mut pixels = Vec::with_capacity((width * height) as usize);
         for y in 0..height {
             if cancelled() {
@@ -63,10 +100,10 @@ impl ModelEnvironment {
             for x in 0..width {
                 let angle = std::f32::consts::TAU * ((x as f32 + 0.5) / width as f32 - 0.5);
                 let (z, x) = angle.sin_cos();
-                pixels.push(panorama_radiance(index, [ring * x, up, ring * z]));
+                pixels.push(sample([ring * x, up, ring * z]));
             }
         }
-        Self::prepare(width, height, pixels, cancelled)
+        Self::prepare_map(width, height, pixels, sky_settings, cancelled)
     }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()

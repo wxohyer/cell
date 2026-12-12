@@ -5,6 +5,7 @@ mod state;
 pub use state::*;
 
 use crate::model_document::ModelDocument;
+use crate::model_lighting::{SKY_PRESET, SkyField, SkySettings};
 use eui::widgets::ScrollView;
 use eui::{
     DockItem, DockPanel, DockSize, ExternalImageId, IconRef, ImageSource, InputNumber, Label,
@@ -29,6 +30,7 @@ enum Scalar {
     Rotation,
     Intensity,
     StudioFill,
+    Sky(SkyField),
     Camera(CameraField),
     Bounces,
     FilterGlossy,
@@ -41,6 +43,7 @@ impl Scalar {
             Self::Rotation => d.rotation,
             Self::Intensity => d.intensity,
             Self::StudioFill => state.studio_fill,
+            Self::Sky(field) => state.sky.get(field),
             Self::Camera(field) => d.camera[field as usize],
             Self::Bounces => state.trace_bounces.into(),
             Self::FilterGlossy => state.trace_filter_glossy,
@@ -52,6 +55,7 @@ impl Scalar {
             Self::Rotation => ModelControlAction::Rotation(value),
             Self::Intensity => ModelControlAction::Intensity(value),
             Self::StudioFill => ModelControlAction::StudioFill(value),
+            Self::Sky(field) => ModelControlAction::Sky(field, value),
             Self::Camera(field) => ModelControlAction::Camera(field, value),
             Self::Bounces => ModelControlAction::TraceBounces(value.round().clamp(1., 32.) as u8),
             Self::FilterGlossy => ModelControlAction::TraceFilterGlossy(value.clamp(0.0, 1.0)),
@@ -150,12 +154,27 @@ impl Art {
                 9,
                 include_bytes!("model_controls/studio/rembrandt.png").as_slice(),
             ),
+            (
+                10,
+                include_bytes!("model_controls/hdr/forest_slope.png").as_slice(),
+            ),
+            (
+                11,
+                include_bytes!("model_controls/hdr/venice_sunset.png").as_slice(),
+            ),
+            (
+                12,
+                include_bytes!("model_controls/hdr/lebombo.png").as_slice(),
+            ),
         ] {
             if let Ok(image) = image::load_from_memory(png)
                 && let Some(source) = insert(image.into_rgba8())
             {
                 art.lights.insert(index, source);
             }
+        }
+        if let Some(source) = insert(SkySettings::default().thumbnail()) {
+            art.lights.insert(SKY_PRESET, source);
         }
         if let Ok(sheet) = image::load_from_memory(include_bytes!("model_controls/presets.png")) {
             let (w, h) = (sheet.width() / 3, sheet.height() / 3);
@@ -847,7 +866,7 @@ mod tests {
         scene.set_root_slot_layout(true);
         panel.sync(&mut scene, Some(&model), "", |_| None);
         for width in [240., 380.] {
-            scene.update(Vec2::new(width, 560.), eui::UiInput::default());
+            scene.update(Vec2::new(width, 810.), eui::UiInput::default());
             scene
                 .with_widget(panel.tabs, |widget| {
                     let tabs = widget.as_any().downcast_ref::<SegmentedControl>().unwrap();
@@ -887,7 +906,7 @@ mod tests {
                     );
                 }
             }
-            assert_eq!(lights, [0, 1, 2, 7, 8, 9, 3, 4, 5]);
+            assert_eq!(lights, [0, 1, 2, 7, 8, 9, 10, 11, 12, 3, 4, 5, SKY_PRESET]);
         }
     }
 }

@@ -3,6 +3,8 @@ import { HOST_TASK_PROFILE, HOST_TASK_LIMITS, progress, validateReply } from "./
 // Each worker handles one preparation OR one invocation and is then terminated.
 const MAX_MODULE_BYTES = 8 * 1024 * 1024;
 const MAX_MESSAGE_BYTES = 64 * 1024;
+const NODE_PROFILE = "cell.node.v2";
+const MAX_NODE_FRAME_BYTES = 16 * 1024 * 1024;
 const MAX_MEMORY_BYTES = 32 * 1024 * 1024;
 // All Worker timestamps are local telemetry. The supervisor owns deadlines on
 // its own monotonic clock; no comparison assumes aligned Window/Worker epochs.
@@ -32,7 +34,7 @@ function memoryView(memory) {
   if (!(memory instanceof WebAssembly.Memory) ||
       !(memory.buffer instanceof ArrayBuffer) ||
       memory.buffer.byteLength > MAX_MEMORY_BYTES) {
-    throw new AbiError("guest memory exceeds cell.scalar.v1", "budget");
+    throw new AbiError("guest memory exceeds 32 MiB", "budget");
   }
   return new Uint8Array(memory.buffer);
 }
@@ -50,32 +52,37 @@ function range(pointer, length, memoryLength, label) {
 const overlap = (a, b) => a[0] < b[1] && b[0] < a[1];
 
 function prepareInvocation(module, entryKey, request, profile) {
-  if (profile !== "cell.scalar.v1" && profile !== "cell.typed.v1") throw new AbiError("unsupported trusted data profile");
-  const messageBytes = profile === "cell.typed.v1" ? 1024 * 1024 : MAX_MESSAGE_BYTES;
+  const node = profile === NODE_PROFILE;
+  if (!node && profile !== "cell.scalar.v1" && profile !== "cell.typed.v1") throw new AbiError("unsupported trusted data profile");
+  const messageBytes = node ? MAX_NODE_FRAME_BYTES : profile === "cell.typed.v1" ? 1024 * 1024 : MAX_MESSAGE_BYTES;
   if (!(module instanceof WebAssembly.Module) ||
       !Number.isInteger(entryKey) || entryKey < 0 || entryKey > 0xffffffff ||
       !(request instanceof ArrayBuffer) || !request.byteLength ||
       request.byteLength > messageBytes) {
     throw new AbiError("invalid trusted invocation envelope");
   }
+  if (node && WebAssembly.Module.imports(module).length) throw new AbiError("node Worker forbids imports");
   const instantiateStarted = now();
   const instance = guestBoundary(() => new WebAssembly.Instance(module, {}));
   const exports = instance.exports;
   const instantiated = now();
-  for (const name of ["cell_abi_version", "cell_alloc", "cell_invoke"]) {
+  const prefix = node ? "cell_node_v2_" : "cell_";
+  const [version, alloc, call] = ["abi_version", "alloc", "invoke"].map(suffix => {
+    const name = prefix + suffix;
     if (typeof exports[name] !== "function") throw new AbiError(`missing ABI export ${name}`);
-  }
+    return exports[name];
+  });
   memoryView(exports.memory);
-  return { exports, entryKey, request, messageBytes, instantiateMs: instantiated - instantiateStarted };
+  return { exports, version, alloc, call, node, entryKey, request, messageBytes, instantiateMs: instantiated - instantiateStarted };
 }
 
-function invoke({ exports, entryKey, request, messageBytes, instantiateMs }) {
+function invoke({ exports, version, alloc, call, node, entryKey, request, messageBytes, instantiateMs }) {
   const started = now();
   // This notification precedes every guest function, including version/alloc.
   self.postMessage({ type: "started", id: currentId, started });
-  if (guestBoundary(() => exports.cell_abi_version()) !== 1) throw new AbiError("guest ABI version is not 1");
-  const requestPointer = guestBoundary(() => exports.cell_alloc(request.byteLength)) >>> 0;
-  const descriptorPointer = guestBoundary(() => exports.cell_alloc(8)) >>> 0;
+  if (guestBoundary(version) !== (node ? 2 : 1)) throw new AbiError("guest ABI version mismatch");
+  const requestPointer = guestBoundary(() => alloc(request.byteLength)) >>> 0;
+  const descriptorPointer = guestBoundary(() => alloc(8)) >>> 0;
   if (!requestPointer || !descriptorPointer) throw new AbiError("guest allocation failed", "budget");
   // Either allocation may grow memory: never reuse a detached view.
   let memory = memoryView(exports.memory);
@@ -85,10 +92,11 @@ function invoke({ exports, entryKey, request, messageBytes, instantiateMs }) {
   memory.set(new Uint8Array(request), requestRange[0]);
   memory.fill(0, descriptorRange[0], descriptorRange[1]);
   const invokeStarted = now();
-  const status = guestBoundary(() => exports.cell_invoke(entryKey | 0, requestPointer | 0,
+  const status = guestBoundary(() => call(entryKey | 0, requestPointer | 0,
     request.byteLength | 0, descriptorPointer | 0));
   const invokeFinished = now();
-  if (status !== 0 && status !== 1) throw new AbiError("guest returned an unsupported ABI status");
+  // v2 business errors are encoded inside a successful binary response.
+  if (status !== 0 && (node || status !== 1)) throw new AbiError("guest returned an unsupported ABI status");
   memory = memoryView(exports.memory);
   range(descriptorPointer, 8, memory.length, "response descriptor");
   const descriptor = new DataView(memory.buffer, descriptorPointer, 8);
@@ -367,6 +375,13 @@ self.onmessage = async ({ data }) => {
       phase = "complete";
       self.postMessage({ type: "compiled", id: currentId, module, compile_ms: now() - started });
     } else if (data.type === "invoke") {
+      if (data.profile === NODE_PROFILE) {
+        if (!(data.bytes instanceof ArrayBuffer) || !data.bytes.byteLength ||
+            data.bytes.byteLength > MAX_MODULE_BYTES || data.module !== undefined) {
+          throw new AbiError("invalid node module bytes", "budget");
+        }
+        data.module = await WebAssembly.compile(data.bytes);
+      }
       // The profile forbids start sections. Instantiating and checking exports
       // here runs no guest export; wait for the supervisor's timed permit.
       pendingInvocation = data.profile === HOST_TASK_PROFILE ?

@@ -15,6 +15,7 @@ const reply = new TextEncoder().encode('{"wire_version":1,"outputs":{}}');
 async function run(options = {}) {
   const { version = 1, allocation, invocation, grow = false, hostMemoryFailure = false, autoGo = true } = options;
   const profile = Object.hasOwn(options, "profile") ? options.profile : "cell.scalar.v1";
+  const node = profile === "cell.node.v2";
   const memory = new WebAssembly.Memory({ initial: 1, maximum: 512 });
   let calls = 0;
   let exportCalls = 0;
@@ -39,22 +40,53 @@ async function run(options = {}) {
       return 0;
     },
   };
+  if (node) {
+    for (const op of ["abi_version", "alloc", "invoke"]) {
+      exports["cell_node_v2_" + op] = exports["cell_" + op];
+      delete exports["cell_" + op];
+    }
+  }
   if (hostMemoryFailure) Object.defineProperty(exports, "memory", {
     get() { throw new RangeError("host memory projection failed"); },
   });
   const self = { postMessage: message => messages.push(message) };
   const realm = vm.createContext({...hostApiBindings, self, performance, ArrayBuffer, Uint8Array, DataView, RangeError,
-    WebAssembly: { ...WebAssembly, Module: WebAssembly.Module, Memory: WebAssembly.Memory,
+    WebAssembly: { ...WebAssembly, Module: WebAssembly.Module, Memory: WebAssembly.Memory, compile: WebAssembly.compile,
       RuntimeError: WebAssembly.RuntimeError, CompileError: WebAssembly.CompileError,
       Instance: class { constructor() { this.exports = exports; } },
     },
   });
   vm.runInContext(source, realm, { filename: "worker.js" });
-  await self.onmessage({ data: { id: 1, type: "invoke", module, entry_key: 0, profile,
+  const sourceModule = node ? {bytes: new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]).buffer} : {module};
+  await self.onmessage({ data: { id: 1, type: "invoke", ...sourceModule, entry_key: 0, profile,
     request: new TextEncoder().encode('{"wire_version":1,"inputs":{},"parameters":{}}').buffer } });
   if (autoGo && messages.at(-1)?.type === "ready") await self.onmessage({ data: { type: "go", id: 1 } });
   return { messages, memory, self, exportCalls: () => exportCalls };
 }
+
+test("node v2 requires ABI 2, status 0, a permit and disjoint binary frames", async () => {
+  const options = { profile: "cell.node.v2", version: 2 };
+  const task = await run({ ...options, autoGo: false, grow: true });
+  assert.deepEqual(task.messages.map(m => m.type), ["ready"]);
+  assert.equal(task.exportCalls(), 0);
+  await task.self.onmessage({ data: { type: "go", id: 1 } });
+  assert.deepEqual(task.messages.map(m => m.type), ["ready", "started", "result"]);
+  for (const fault of [
+    { version: 1 },
+    { allocation: () => 128 },
+    { invocation: () => 1 },
+    { invocation: (memory, descriptor) => {
+      const view = new DataView(memory.buffer);
+      view.setUint32(descriptor, 128, true);
+      view.setUint32(descriptor + 4, 1, true);
+      return 0;
+    } },
+  ]) {
+    const { messages } = await run({ ...options, ...fault });
+    assert.equal(messages.at(-1).kind, "protocol");
+    assert.ok(messages.every(message => message.type !== "result"));
+  }
+});
 
 test("memory.grow during both alloc and invoke refreshes every view before copy", async () => {
   const { messages, memory } = await run({ grow: true });

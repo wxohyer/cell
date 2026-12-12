@@ -461,5 +461,8 @@ impl ValidatedNodeV2Module {
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]
 pub mod native_executor;
 
+#[cfg(all(target_arch = "wasm32", feature = "web-backend"))]
+pub mod web_executor;
+
 #[cfg(test)]
 mod tests;

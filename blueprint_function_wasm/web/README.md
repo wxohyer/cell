@@ -10,9 +10,31 @@ The standalone `instance-baseline.html?plan=fixtures/scalar/plan.json` harness o
 checks exact oracle bytes and preserves actual timing limits; it does not enable a pool. See the
 [baseline contract](../docs/instance-baseline-e1.md) for staging and Native cross-checks.
 
-The Worker accepts exactly four Task profiles. The parent checks the validated descriptor before
+The v1 runner accepts four Task profiles. The parent checks the validated descriptor before
 compilation and sends its explicit profile on each invocation. The Worker rejects missing and
 unknown profiles before instantiating a guest. The only cooperative Host operation is progress.
+
+## Binary nodes and snapshot objects
+
+On wasm32 with `web-backend`, [WebNodeTask](../src/unified_v2/web_executor.rs) accepts a
+`ValidatedNodeV2Module`, entry index and `FrameValue` inputs. Call `WebNodeTask::start` after
+checking the Run grant, await `task.result()` once, then recheck the grant before accepting the
+`NodeCallOutcome`. Cancellation and Drop terminate the Worker and discard pending replies.
+The [supervisor](node-task.js) uses the same-origin `cell-function-wasm/worker.js` deployed
+by both applications. Each call compiles the validated bytes in a fresh Worker and instance.
+Two calls may be outstanding per supervisor module, including replies awaiting acceptance.
+Admission at capacity fails immediately. Preparation has 10 seconds. The 2-second execution
+deadline starts before the execution permit and includes Rust response validation.
+
+`cell.node.v2` uses ABI 2. Status zero carries either a complete tuple or a declared business
+error. The Worker accepts no imports. The browser requires at most one table with an explicit
+maximum of 4096 entries, up to 32 MiB of linear memory and 16 MiB per binary frame. Rust validates
+the node contract, snapshot fields and event indices with the same SDK checks as Native.
+
+For [real browser tests](../tests/unified_v2_web.rs), serve `worker.js` and `host-task.js` under
+`cell-function-wasm/` and the sealed [Rust and C fixtures](../../examples/blueprint/object/)
+as `rust.sealed.wasm` and `c.sealed.wasm` beside the test page. Run `unified_v2_web` with
+ignored tests enabled. Use the browser's native Worker constructor for module scripts.
 
 ## Invocation contract
 

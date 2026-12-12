@@ -207,6 +207,105 @@ fn pump_job_to_completion(domain: &Arc<DeviceResources>, job: &mut RenderJob) {
 }
 
 #[test]
+fn normal_map_follows_scaled_and_mirrored_surface_axes() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        let mut material = TraceMaterial {
+            double_sided: true,
+            ..Default::default()
+        };
+        material.maps[2] = Some(TraceTextureBinding {
+            texture: 0,
+            uv_set: 0,
+            transform: identity_uv(),
+            sampler: Sampler {
+                wrap_u: WrapMode::Repeat,
+                wrap_v: WrapMode::Repeat,
+                min: FilterMode::Nearest,
+                mag: FilterMode::Nearest,
+                mip: None,
+            },
+        });
+        // A diagonal +U distinguishes A*T from inverse-transpose(A)*T.
+        // Nonzero red and green perturbations exercise both T and B.
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        for (mirror, side, handedness, generated) in [
+            (1.0_f32, 1.0_f32, 1.0_f32, false),
+            (-1.0, 1.0, 1.0, false),
+            (-1.0, -1.0, -1.0, false),
+            (1.0, -1.0, 1.0, true),
+            (-1.0, 1.0, 1.0, true),
+        ] {
+            let geometry = DecodedPrimitive {
+                positions: vec![[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]],
+                normals: (!generated).then(|| vec![[0., 0., 1.]; 4]),
+                tangents: (!generated).then(|| vec![[d, d, 0., handedness]; 4]),
+                texcoords: vec![vec![[0., 0.5], [0.5, 0.], [1., 0.5], [0.5, 1.]]],
+                colors: None,
+                joints: None,
+                weights: None,
+                indices: vec![0, 1, 2, 0, 2, 3],
+            };
+            let mut world = identity_matrix();
+            world[0][0] = 3.0 * f64::from(mirror);
+            let scene = TraceScene {
+                meshes: vec![TraceMesh {
+                    name: "panel".into(),
+                    geometry,
+                }],
+                instances: vec![TraceInstance {
+                    mesh: 0,
+                    material: 0,
+                    world,
+                }],
+                materials: vec![material.clone()],
+                textures: vec![TraceTexture::Authored {
+                    mips: vec![DecodedTextureMip::new_rgba8(1, 1, vec![168, 150, 255, 255])],
+                }],
+                default_camera: TraceCamera {
+                    position: [0., 0., side * 2.],
+                    target: [0.; 3],
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let prepared = Arc::new(prepare(&scene).unwrap());
+            let camera = prepared.default_camera();
+            let mut job = RenderJob::new_with_abi(
+                domain.clone(),
+                prepared,
+                camera,
+                8,
+                8,
+                1,
+                TraceAbi::Compact4,
+            )
+            .unwrap();
+            job.settings.debug_mode = 1;
+            pump_job_to_completion(&domain, &mut job);
+            let image = job.image.as_ref().unwrap();
+            image.validate_diagnostics().unwrap();
+            let pixel = image.pixels[4 * 8 + 4];
+            // T = (3m,1,0)/sqrt(10), B = w*(-m,3,0)/sqrt(10).
+            // Only the face normal changes when viewed from the other side.
+            let length = (81.0_f32.powi(2) + 45.0_f32.powi(2) + 255.0_f32.powi(2)).sqrt();
+            let expected = [
+                mirror * (3. * 81. - handedness * 45.) / 10.0_f32.sqrt(),
+                (81. + 3. * handedness * 45.) / 10.0_f32.sqrt(),
+                side * 255.,
+            ]
+            .map(|v| v / length);
+            for i in 0..3 {
+                assert!(
+                    (pixel[i] * 2. - 1. - expected[i]).abs() < 0.002,
+                    "mirror={mirror} side={side} generated={generated} pixel={pixel:?} expected normal={expected:?}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
 fn furnace_and_turquin_multiscatter_energy_conservation() {
     pollster::block_on(async {
         let domain = gpu_domain().await;

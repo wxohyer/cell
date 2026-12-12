@@ -72,9 +72,6 @@ fn evaluate_surface_record(hit: HitRecord, ray_dir: vec3<f32>, max_roughness_see
     let world_wo = -ray_dir;
 
     let ibase = hit.inst_idx * GPU_INST_STRIDE;
-    let nr0 = bitcast<vec4<f32>>(scene_geo[ibase + 6u]);
-    let nr1 = bitcast<vec4<f32>>(scene_geo[ibase + 7u]);
-    let nr2 = bitcast<vec4<f32>>(scene_geo[ibase + 8u]);
     let inst_meta = scene_geo[ibase + 9u];
     let tri = scene_geo[inst_meta.y + hit.tri_idx];
     let vert_offset = inst_meta.z;
@@ -95,12 +92,17 @@ fn evaluate_surface_record(hit: HitRecord, ray_dir: vec3<f32>, max_roughness_see
     let flat_shading = (tri.w & 1u) != 0u;
     var shading_n = hit.geom_normal;
     if !flat_shading {
+        let nr0 = bitcast<vec4<f32>>(scene_geo[ibase + 6u]);
+        let nr1 = bitcast<vec4<f32>>(scene_geo[ibase + 7u]);
+        let nr2 = bitcast<vec4<f32>>(scene_geo[ibase + 8u]);
         let ln0 = oct_decode_snorm16x2(scene_geo[b0].w);
         let ln1 = oct_decode_snorm16x2(scene_geo[b1].w);
         let ln2 = oct_decode_snorm16x2(scene_geo[b2].w);
         let ln = ln0 * w + ln1 * hit.bary.x + ln2 * hit.bary.y;
         var wn = normalize(transform_dir3x4(nr0, nr1, nr2, ln));
-        if !hit.front_face {
+        // Match the geometric normal: front_face already uses world winding.
+        let mirrored = (scene_geo[ibase + 10u].x & 1u) != 0u;
+        if hit.front_face == mirrored {
             wn = -wn;
         }
         shading_n = wn;
@@ -110,11 +112,17 @@ fn evaluate_surface_record(hit: HitRecord, ray_dir: vec3<f32>, max_roughness_see
     let lt1 = oct_decode_snorm16x2(scene_geo[b1 + 3u].x);
     let lt2 = oct_decode_snorm16x2(scene_geo[b2 + 3u].x);
     let lt = lt0 * w + lt1 * hit.bary.x + lt2 * hit.bary.y;
+    // The oriented normal already accounts for reflection. Keep both UV axes
+    // fixed on the back face by undoing only the face flip in the cross product.
     let t_sign = select(-1.0, 1.0, bitcast<f32>(scene_geo[b0 + 3u].y) >= 0.0)
         * select(-1.0, 1.0, hit.front_face);
-    var world_t = transform_dir3x4(nr0, nr1, nr2, lt);
-    world_t = world_t - shading_n * dot(shading_n, world_t);
-    if dot(world_t, world_t) > 1e-12 {
+    // Tangents follow surface displacements (A), not normals (inverse transpose).
+    let wr0 = bitcast<vec4<f32>>(scene_geo[ibase]);
+    let wr1 = bitcast<vec4<f32>>(scene_geo[ibase + 1u]);
+    let wr2 = bitcast<vec4<f32>>(scene_geo[ibase + 2u]);
+    let transformed_t = transform_dir3x4(wr0, wr1, wr2, lt);
+    var world_t = transformed_t - shading_n * dot(shading_n, transformed_t);
+    if dot(world_t, world_t) > 1e-12 * dot(transformed_t, transformed_t) {
         world_t = normalize(world_t);
     } else {
         world_t = build_orthonormal_basis(shading_n)[0];

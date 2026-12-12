@@ -1,5 +1,7 @@
 # 公开 Number 外部 Host Task（M6C3c）
 
+> 历史设计。该独立业务 Task 已退役，文中的 Web 脚本、探针与部署步骤已失效。当前可用接口见 [WASM 函数包](../../../blueprint_function_wasm/README.md)。
+
 本切片将 [B2c 真实公开 Number](ui-public-property-library.md) 端点接到显式外部 profile
 `cell.host.public_number.task.v1`。Child/Worker只发送一次 read 或 write Number intent；
 不接收 Runtime handle、ImportId、目标地址、代码来源或授权声明。唯一 metadata/raw/SDK

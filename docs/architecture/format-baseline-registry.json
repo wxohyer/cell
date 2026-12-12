@@ -6853,22 +6853,6 @@
       "families": []
     },
     {
-      "owner": "player/src/application_runtime_host/function_tasks/web.rs",
-      "function": "number_request",
-      "serde_call": "serde_json::from_str",
-      "count": 1,
-      "review": "internal_task_only_transport; 128-byte deny_unknown_fields nested Worker request receipt; exact shared public Number SDK decode; existing C3 task-only callback, no author publication or new persistent format family; exact live Run/Owner/grant authority remains in the original dispatcher",
-      "families": []
-    },
-    {
-      "owner": "player/src/application_runtime_host/function_tasks/web.rs",
-      "function": "animator_request",
-      "serde_call": "serde_json::from_str",
-      "count": 1,
-      "review": "internal_task_only_transport; 128-byte deny_unknown_fields nested Worker request receipt; exact shared Animator SDK decode; existing C3 task-only callback, no author publication or new persistent format family; exact live Run/Owner/grant authority remains in the original dispatcher",
-      "families": []
-    },
-    {
       "owner": "project/src/store.rs",
       "function": "remember_recent_project",
       "serde_call": "serde_json::to_vec",

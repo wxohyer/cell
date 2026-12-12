@@ -1,5 +1,3 @@
-import {ANIMATOR_TASK_PROFILE,animatorRequest,validateAnimatorReply} from "./animator-task.js";
-import {PUBLIC_NUMBER_TASK_PROFILE, numberRequest, validateNumberReply} from "./number-task.js";
 import { HOST_TASK_PROFILE, HOST_TASK_LIMITS, progress, validateReply } from "./host-task.js";
 // Trusted Cell host script. Guest bytes contain only statically checked Core WASM.
 // Each worker handles one preparation OR one invocation and is then terminated.
@@ -52,7 +50,7 @@ function range(pointer, length, memoryLength, label) {
 const overlap = (a, b) => a[0] < b[1] && b[0] < a[1];
 
 function prepareInvocation(module, entryKey, request, profile) {
-  if (profile !== undefined && profile !== "cell.scalar.v1" && profile !== "cell.typed.v1") throw new AbiError("unsupported trusted data profile");
+  if (profile !== "cell.scalar.v1" && profile !== "cell.typed.v1") throw new AbiError("unsupported trusted data profile");
   const messageBytes = profile === "cell.typed.v1" ? 1024 * 1024 : MAX_MESSAGE_BYTES;
   if (!(module instanceof WebAssembly.Module) ||
       !Number.isInteger(entryKey) || entryKey < 0 || entryKey > 0xffffffff ||
@@ -116,7 +114,7 @@ function invoke({ exports, entryKey, request, messageBytes, instantiateMs }) {
 }
 
 // The same guest instance remains suspended between real parent replies.
-function prepareHostInvocation(module, entryKey, request, context, numberOp = null, animator = false) {
+function prepareHostInvocation(module, entryKey, request, context) {
   if (!(module instanceof WebAssembly.Module) || !Number.isInteger(entryKey) || entryKey < 0 || entryKey > 0xffffffff ||
       !(request instanceof ArrayBuffer) || !request.byteLength || request.byteLength > MAX_MESSAGE_BYTES ||
       !(context instanceof ArrayBuffer) || context.byteLength !== HOST_TASK_LIMITS.tokenBytes || !new Uint8Array(context).some(Boolean)) throw new AbiError("invalid Host Task envelope");
@@ -142,7 +140,7 @@ function prepareHostInvocation(module, entryKey, request, context, numberOp = nu
       if (overlap(requestRange, descriptorRange) || overlap(requestRange, replyRange) || overlap(descriptorRange, replyRange)) throw new AbiError("Host Task allocator overlaps");
       memory.set(new Uint8Array(request), requestPointer);
     } else {
-      try { if(numberOp!==null)(animator?validateAnimatorReply:validateNumberReply)(new Uint8Array(reply),outstanding);else validateReply(new Uint8Array(reply), outstanding); } catch (e) { throw new AbiError(e.message); }
+      try { validateReply(new Uint8Array(reply), outstanding); } catch (e) { throw new AbiError(e.message); }
       memoryView(exports.memory).set(new Uint8Array(reply), replyPointer);
     }
     memoryView(exports.memory).fill(0, descriptorRange[0], descriptorRange[1]);
@@ -156,13 +154,13 @@ function prepareHostInvocation(module, entryKey, request, context, numberOp = nu
     if (status === 2) {
       if (length !== 24) throw new AbiError("Host Task progress length differs");
       let next;
-      try { next = numberOp!==null ? (animator?animatorRequest:numberRequest)(memory.slice(pointer,pointer+length),numberOp) : progress(memory.slice(pointer, pointer+length)); } catch (e) { throw new AbiError(e.message); }
-      if (next.seq !== sequence+1 || (numberOp!==null&&sequence!==0) || (numberOp===null&&(next.completed < completed || (total !== null && next.total !== total))) ||
+      try { next = progress(memory.slice(pointer, pointer+length)); } catch (e) { throw new AbiError(e.message); }
+      if (next.seq !== sequence+1 || next.completed < completed || (total !== null && next.total !== total) ||
           (processed += HOST_TASK_LIMITS.requestBytes+HOST_TASK_LIMITS.replyBytes) > HOST_TASK_LIMITS.bytes) throw new AbiError("Host Task progress order/budget differs");
       sequence = next.seq; completed = next.completed; total = next.total; outstanding = next;
       const wire = new Uint8Array(HOST_TASK_LIMITS.requestBytes);
       wire.set(new Uint8Array(context)); wire.set(memory.subarray(pointer,pointer+length), HOST_TASK_LIMITS.tokenBytes);
-      return {yield: wire, number:numberOp!==null, animator};
+      return {yield: wire};
     }
     if (status !== 0 && status !== 1) throw new AbiError("invalid Host Task terminal status");
     return { status, response: memory.slice(pointer,pointer+length), started, finished: now(), metrics: {
@@ -175,7 +173,7 @@ function runPendingHost(reply) {
   const result = pendingInvocation.run(reply);
   if (result.yield) {
     phase = "awaiting_host";
-    self.postMessage({type:result.animator?"animator_request":result.number?"number_request":"host_request",id:currentId,request:result.yield.buffer}, [result.yield.buffer]);
+    self.postMessage({type:"host_request",id:currentId,request:result.yield.buffer}, [result.yield.buffer]);
   } else {
     phase = "complete"; pendingInvocation = null;
     self.postMessage({type:"result",id:currentId,status:result.status,response:result.response.buffer,
@@ -371,14 +369,8 @@ self.onmessage = async ({ data }) => {
     } else if (data.type === "invoke") {
       // The profile forbids start sections. Instantiating and checking exports
       // here runs no guest export; wait for the supervisor's timed permit.
-      if(data.profile===ANIMATOR_TASK_PROFILE&&![4,5].includes(data.animator_op))throw new AbiError("exact Animator operation required");
-      if(data.profile===PUBLIC_NUMBER_TASK_PROFILE&&![2,3].includes(data.number_op))throw new AbiError("exact Number operation required");
       pendingInvocation = data.profile === HOST_TASK_PROFILE ?
         Object.assign(prepareHostInvocation(data.module,data.entry_key,data.request,data.host_context), {hostTask:true}) :
-        data.profile === ANIMATOR_TASK_PROFILE ?
-        Object.assign(prepareHostInvocation(data.module,data.entry_key,data.request,data.host_context,data.animator_op,true),{hostTask:true}) :
-        data.profile === PUBLIC_NUMBER_TASK_PROFILE ?
-        Object.assign(prepareHostInvocation(data.module,data.entry_key,data.request,data.host_context,data.number_op),{hostTask:true}) :
         data.profile === "cell.buffer.v1" ?
         prepareBufferInvocation(data.module, data.entry_key, data.request, data.inputs, data.output_capacity) :
         prepareInvocation(data.module, data.entry_key, data.request, data.profile);

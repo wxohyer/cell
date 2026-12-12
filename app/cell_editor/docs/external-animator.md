@@ -1,5 +1,7 @@
 # Scene Animator 外部 Task（M6C3d）
 
+> 历史设计。该独立业务 Task 已退役，文中的 Web 脚本、探针与部署步骤已失效。当前可用接口见 [WASM 函数包](../../../blueprint_function_wasm/README.md)。
+
 独立 `cell.host.animator.task.v1` 将原 BoundObject Animator/BindingId 接到真实外部read/seek
 Task。SDK/raw/cap/24字节请求与16字节typed回执的唯一规范见
 [Animator Task合同](../../../blueprint_function/docs-animator-host-task.md)。真实 SDK guest 与

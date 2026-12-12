@@ -1,5 +1,7 @@
 # 外部 Scene Animator Task 平台（M6C3d）
 
+> 历史设计。该独立业务 Task 已退役，文中的 Web 脚本、探针与部署步骤已失效。当前可用接口见 [WASM 函数包](../README.md)。
+
 日期：2026-10-16。平台基线 `a49fe994`，依赖 Definition/SDK `549f9e16`。
 本页记录源码合同和中心配方；尚未运行 Cargo、实际 helper、浏览器或正式 App 验收。
 

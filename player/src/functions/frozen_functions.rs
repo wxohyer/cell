@@ -62,6 +62,26 @@ impl PreparedFunctionLibraries {
                 "external implementation requires Task dispatch",
             ));
         }
+        // Match the actual sealed contract as well as the package catalog.
+        // The module has already verified this digest. No per-call hashing.
+        let module = &implementation.module;
+        let identity = &binding.reference().identity;
+        if module.entry(&identity.function_id).is_none_or(|entry| {
+            entry.contract_version != identity.contract_version
+                || entry.contract_digest != identity.contract_digest
+        }) || !module
+            .section()
+            .library
+            .functions
+            .iter()
+            .any(|spec| spec == binding.spec())
+        {
+            return Err(LibraryCallError::new(
+                LibraryCallErrorKind::Protocol,
+                "cell.library.module_contract",
+                "Task contract differs from the verified module",
+            ));
+        }
         if !implementation.grant.is_active() {
             return Err(LibraryCallError::new(
                 LibraryCallErrorKind::Permission,

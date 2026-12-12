@@ -37,6 +37,11 @@ UI 子资源构造值在制作侧由 `compile::constructor_overrides` 编译一�
 内置实现目录、builtin 精确检查及外部函数 profile 支持同样由实际组合根只读注入。
 Host 与函数实现摘要通过 Blueprint 领域 codec 的同一显式编码计算，运行加载复用该入口复核。
 
+外部调用按项目、资源和固定修订归组。构建时使用已核验的归档重新解析每个已编译入口，
+核对库、合同、包摘要、模块摘要、入口编号、ABI 和 profile。即使直接传入编译结果，缺少归档、
+同一来源下的入口冲突或实际实现不符也会拒绝发布。`cell.node.v2` 对象的构造与方法沿用此路径，
+原始 `.cellfn` 随包发布，运行中的实例状态和本地授权不进入发行文件。
+
 `RunReadPolicy::SavedPublished` 通过同一 ProjectSession 的 `saved_publication_snapshot` 读取
 最后发布的 Catalog 和入口；存在 Accepted 作者改动时，Session 使用自己保留的
 `published_state`，没有未保存改动时使用当前状态。main、资源路径/类型、浮动引用选择、

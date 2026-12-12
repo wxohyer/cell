@@ -40,6 +40,15 @@ impl UnifiedV2Executor {
         })
     }
 
+    /// Compile inside the supervised preparation window, before the execution deadline.
+    #[cfg(all(unix, feature = "native-process-profiles"))]
+    pub(crate) fn prepare_object(
+        &self,
+        module: &ValidatedNodeV2Module,
+    ) -> Result<(), UnifiedExecError> {
+        self.compiled_module(module).map(drop)
+    }
+
     fn compiled_module(&self, module: &ValidatedNodeV2Module) -> Result<Module, UnifiedExecError> {
         {
             let cache = self

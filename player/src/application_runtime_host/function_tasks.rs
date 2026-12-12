@@ -25,6 +25,7 @@ use backend_policy::BackendPolicy;
 pub mod buffer;
 pub mod builtin;
 pub mod host_progress;
+mod object;
 pub mod public_number;
 pub mod typed;
 #[cfg(target_arch = "wasm32")]
@@ -73,6 +74,7 @@ pub(crate) struct Pending {
     task: Option<platform::Task>,
     buffer: Option<buffer::BufferPending>,
     typed: Option<typed::TypedPending>,
+    object: Option<object::Work>,
     completed: Option<Completion>,
     progress: Option<host_progress::ProgressPending>,
     // Keeps NativeOutput's staging permit alive through admission/cancellation.
@@ -85,6 +87,7 @@ pub(crate) struct FunctionTaskHost {
     libraries: Arc<PreparedFunctionLibraries>,
     backend: Option<platform::Backend>,
     pending: BTreeMap<HostTaskHandle, Pending>,
+    objects: object::Objects,
     builtin: builtin::BuiltinTasks,
     pub(crate) public_number: public_number::PublicNumberTasks,
     retained: usize,
@@ -110,6 +113,7 @@ impl FunctionTaskHost {
             libraries,
             backend: None,
             pending: BTreeMap::new(),
+            objects: Default::default(),
             builtin: Default::default(),
             public_number: Default::default(),
             retained: 0,
@@ -127,6 +131,9 @@ impl FunctionTaskHost {
             }
             if let Some(work) = &mut pending.buffer {
                 work.set_completion_waker(wake.clone());
+            }
+            if let Some(work) = &mut pending.object {
+                work.set_wake(wake.clone());
             }
             if let Some(work) = &mut pending.typed {
                 work.set_completion_waker(wake.clone());
@@ -165,7 +172,10 @@ impl FunctionTaskHost {
             && state == RunState::Running
             && (self.builtin.len() > 0
                 || self.public_number.len() > 0
-                || self.pending.values().any(|p| p.progress.is_some()))
+                || self
+                    .pending
+                    .values()
+                    .any(|p| p.progress.is_some() || p.object.is_some()))
         {
             self.notify_progress();
         }
@@ -291,7 +301,27 @@ impl FunctionTaskHost {
                 "frozen module/entry differs",
             ));
         }
-        if profile == cell_blueprint_function::TYPED_WASM_PROFILE {
+        if module.object_module().is_some()
+            || profile == cell_blueprint_function::TYPED_WASM_PROFILE
+        {
+            let (object, typed) = if module.object_module().is_some() {
+                (
+                    Some(
+                        self.objects
+                            .queue(scope.instance, binding, module, arguments)?,
+                    ),
+                    None,
+                )
+            } else {
+                (
+                    None,
+                    Some(typed::TypedPending::queued(
+                        module,
+                        *entry_key,
+                        self.debug_scope == Some(*scope),
+                    )),
+                )
+            };
             let ticket = HostTaskHandle {
                 instance: scope.instance,
                 task: SystemIdGenerator.generate(),
@@ -314,11 +344,8 @@ impl FunctionTaskHost {
                     grant,
                     task: None,
                     buffer: None,
-                    typed: Some(typed::TypedPending::queued(
-                        module,
-                        *entry_key,
-                        self.debug_scope == Some(*scope),
-                    )),
+                    object,
+                    typed,
                     completed: None,
                     progress: None,
                     output: None,
@@ -369,6 +396,7 @@ impl FunctionTaskHost {
                     grant,
                     task: None,
                     typed: None,
+                    object: None,
                     buffer: Some({
                         let mut work = buffer::BufferPending::queued(module, *entry_key, scalars);
                         work.accept_debug(self.debug_scope == Some(*scope));
@@ -420,6 +448,7 @@ impl FunctionTaskHost {
                 task: Some(task),
                 buffer: None,
                 typed: None,
+                object: None,
                 completed: None,
                 progress: (profile == cell_blueprint_function::HOST_TASK_WASM_PROFILE)
                     .then(host_progress::ProgressPending::default),
@@ -436,7 +465,31 @@ impl FunctionTaskHost {
         let mut removed = Vec::new();
         let mut fatal = None;
         let backend_policy = self.backend_policy();
+        let heads = self.objects.heads(&self.pending, session);
         for (ticket, pending) in &mut self.pending {
+            if pending.object.is_some() {
+                if heads.contains(ticket)
+                    && self.state == RunState::Running
+                    && session.state() == RunState::Running
+                {
+                    match object::drain(
+                        *ticket,
+                        pending,
+                        &mut self.objects,
+                        &mut self.backend,
+                        &backend_policy,
+                        session,
+                    ) {
+                        Ok(true) => removed.push(*ticket),
+                        Ok(false) => {}
+                        Err(e) => {
+                            fatal = Some(e);
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
             if pending.typed.is_some() {
                 match typed::drain(
                     *ticket,
@@ -479,12 +532,16 @@ impl FunctionTaskHost {
                     .validate_handle(RuntimeHandle::Instance(ticket.instance))
                     .is_err()
             {
-                pending.task.as_ref().unwrap().cancel();
+                if let Some(task) = &pending.task {
+                    task.cancel();
+                }
                 removed.push(*ticket);
                 continue;
             }
             if !pending.grant.is_active() {
-                pending.task.as_ref().unwrap().cancel();
+                if let Some(task) = &pending.task {
+                    task.cancel();
+                }
                 pending.output = None;
                 let first = pending
                     .completed
@@ -569,8 +626,11 @@ impl FunctionTaskHost {
         Ok(())
     }
     pub fn remove(&mut self, ticket: HostTaskHandle) {
-        if self.pending.remove(&ticket).is_some() {
+        if let Some(removed) = self.pending.remove(&ticket) {
             self.retained -= RESULT_RESERVATION;
+            if removed.object.is_some() && self.pending.values().any(|p| p.object.is_some()) {
+                self.notify_progress();
+            }
         }
     }
     pub fn cancel(
@@ -602,12 +662,15 @@ impl FunctionTaskHost {
                     buffer.cancel();
                     return;
                 }
-                pending.task.as_ref().unwrap().cancel();
+                if let Some(task) = &pending.task {
+                    task.cancel();
+                }
             }
             self.remove(ticket);
         }
     }
     pub fn retire_owner(&mut self, owner: OwnerHandle) {
+        self.objects.retire(owner);
         self.retained -= self.builtin.retire_owner(owner) * RESULT_RESERVATION;
         self.retained -= self.public_number.retire_owner(owner) * RESULT_RESERVATION;
         let tickets = self
@@ -625,7 +688,9 @@ impl FunctionTaskHost {
                     buffer.cancel();
                     continue;
                 }
-                pending.task.as_ref().unwrap().cancel();
+                if let Some(task) = &pending.task {
+                    task.cancel();
+                }
             }
             self.remove(ticket);
         }
@@ -639,10 +704,13 @@ impl FunctionTaskHost {
             } else if let Some(buffer) = &mut pending.buffer {
                 buffer.cancel();
             } else {
-                pending.task.as_ref().unwrap().cancel();
+                if let Some(task) = &pending.task {
+                    task.cancel();
+                }
             }
         }
         self.pending.clear();
+        self.objects = Default::default();
         self.progress_finished.clear();
         self.retained = 0;
         self.backend.take();
@@ -752,6 +820,8 @@ pub fn completion_bytes(result: &Completion) -> usize {
 mod buffer_tests;
 #[cfg(test)]
 mod capture_runtime_tests;
+#[cfg(test)]
+mod test_host;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 #[cfg(test)]

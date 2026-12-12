@@ -277,6 +277,10 @@ pub(crate) async fn build_from_compiled_with_dynamic(
     let mut codecs = BTreeSet::new();
     let mut hosts = BTreeMap::new();
     let mut functions = BTreeSet::new();
+    // build_from_compiled also accepts caller-provided inputs. The program codec
+    // checks the static catalog, but only the retained archive proves which
+    // executable, ABI and entry actually implement a call at its pinned source.
+    let mut external_calls = BTreeMap::<FrozenAssetKey, BTreeMap<_, _>>::new();
     let mut capabilities = BTreeSet::new();
     let mut licenses = Vec::new();
     let program_limits = codec_limits(&options.limits);
@@ -337,6 +341,24 @@ pub(crate) async fn build_from_compiled_with_dynamic(
                 } => {
                     if !(options.contracts.supports_function_profile)(options.target, profile) {
                         return Err("external function profile unsupported on target".into());
+                    }
+                    let source = call
+                        .package_source()
+                        .ok_or("external call lacks exact source")?;
+                    let key = FrozenAssetKey {
+                        asset: db::AssetId::from_raw(source.asset),
+                        pinned: Some(db::AssetRevisionId::from_raw(source.revision)),
+                    };
+                    if source.project != input.project.into_raw()
+                        || external_calls
+                            .entry(key)
+                            .or_default()
+                            .insert(reference.identity.function_id.as_str(), reference)
+                            .is_some_and(|previous| previous != reference)
+                    {
+                        return Err(
+                            "inconsistent external callable source or implementation".into()
+                        );
                     }
                     (digest(module_digest)?, profile.clone())
                 }
@@ -623,6 +645,13 @@ pub(crate) async fn build_from_compiled_with_dynamic(
             AssetKind::Custom(name) if name == "blueprint_function_package" => {
                 let (archive, package) =
                     read_function_archive(input, session, *key, asset, &context).await?;
+                if let Some(required) = external_calls.remove(key) {
+                    for (function, reference) in required {
+                        if package.callable_ref(function).as_ref() != Some(reference) {
+                            return Err("external call differs from its exact saved archive".into());
+                        }
+                    }
+                }
                 for module in package.modules().values() {
                     if !(options.contracts.supports_function_profile)(
                         options.target,
@@ -764,6 +793,9 @@ pub(crate) async fn build_from_compiled_with_dynamic(
                 }]
             },
         });
+    }
+    if !external_calls.is_empty() {
+        return Err("external call has no saved function archive in the release".into());
     }
     // Recheck the exact immutable baseline after every lazy data read. Unknown or
     // changed baselines reject the candidate without publishing or saving anything.

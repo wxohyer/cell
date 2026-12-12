@@ -5,43 +5,14 @@ use blueprint_compiler::PortId;
 use cell_blueprint_function::{CallableIdentity, ExactCallableRef};
 use cell_blueprint_function_wasm::{ModuleEntry, ModuleSection, ValidatedModule};
 use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
-use cell_runtime::{HostDispatcher, OwnerKind, RunLimits};
+use cell_runtime::{OwnerKind, RunLimits};
 use std::time::{Duration, Instant};
 // Reuse the sealed ABI vectors used by both M2 platform backends. Test-only.
 #[allow(dead_code)]
 #[path = "../../../../blueprint_function_wasm/tests/support/native_faults.rs"]
 mod faults;
 
-struct Host {
-    tasks: FunctionTaskHost,
-    calls: usize,
-}
-impl HostDispatcher for Host {
-    fn authorize_library_call(
-        &self,
-        _: &InvocationScope,
-        binding: &CompiledLibraryCall,
-    ) -> Result<(), LibraryCallError> {
-        self.tasks.authorize(binding)
-    }
-    fn begin_library_task(
-        &mut self,
-        scope: &InvocationScope,
-        call: &EffectCallId,
-        binding: &CompiledLibraryCall,
-        args: NamedValues,
-    ) -> Result<HostTaskHandle, LibraryCallError> {
-        self.calls += 1;
-        self.tasks.begin(scope, call, binding, args)
-    }
-    fn cancel_task(&mut self, scope: &InvocationScope, ticket: HostTaskHandle) {
-        self.tasks
-            .cancel(scope, ticket, CancelDisposition::CancelWork);
-    }
-    fn retire_owner(&mut self, owner: OwnerHandle) {
-        self.tasks.retire_owner(owner);
-    }
-}
+use super::test_host::Host;
 fn fixture(
     fault: faults::Fault,
     limits: RunLimits,

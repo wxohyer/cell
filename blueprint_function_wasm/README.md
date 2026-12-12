@@ -25,7 +25,7 @@
 Core Wasm。输入模块和成品各限 8 MiB，清单限 512 KiB。输出必须是新文件。
 `cell-function-pack inspect OUTPUT.wasm` 按自定义段选择协议。两条命令对统一节点都返回
 包含 `digest` 和完整 `manifest` 的 JSON，不实例化模块，不授予执行权限。
-成品是独立 Wasm，项目的 `.cellfn` 导入入口仍要求完整函数包。
+单独的节点清单可用于执行器测试。项目导入要求完整的 `.cellfn`，其中的 ABI 2 模块必须同时包含下述对象契约。
 
 快照对象使用 `cell-function-pack seal-object INPUT.wasm API.json OUTPUT.wasm`。
 [ObjectApi](../blueprint_function/src/object.rs) 描述一个库中的一个对象类型、公开字段、构造器、
@@ -55,19 +55,24 @@ Core Wasm。输入模块和成品各限 8 MiB，清单限 512 KiB。输出必须
 
 ## Profile 注册与 ABI 边界
 
-作者引用、静态包和发布注册共用 [v1 名称分类](../blueprint_definition/src/function_library.rs)。
+作者引用、静态包和发布注册共用 [ABI 与 profile 分类](../blueprint_definition/src/function_library.rs)。
 只做静态校验的构建无需创建执行器的取消令牌占用状态或进度会话。
 
 | 入口 | Native 与 Web 的判定范围 |
 | --- | --- |
-| [ModuleSection](src/section.rs) 与 [ValidatedPackage](src/package.rs) | `cell.blueprint.functions.v1` 只接收 ABI 1，允许表中四种 v1 Task 和两种同步 Number。 |
+| [ModuleSection](src/section.rs) 与 [ValidatedPackage](src/package.rs) | `cell.blueprint.functions.v1` 只接收 ABI 1，允许表中四种 v1 Task 和两种同步 Number。ABI 2 仅从已验证的双段对象生成 [项目目录](src/section/object.rs)。 |
 | [Editor 发布](../editor/host/src/publication_service.rs) 与 [Player Task](../player/src/application_runtime_host/function_tasks.rs) | 共用 [supports_task_or_node_release_profile](src/release_profile.rs)，注册四种 v1 Task 和 `cell.node.v2`。[发布构建](../publish/src/build.rs) 对程序调用和包内模块分别检查。 |
 | [Player 外层](../player/src/application_runtime_host.rs) | `supports_function_release_profile` 额外注册两种同步 Number，供[独立运行器准备](../app/cell/src/prepare.rs)核对实际调用。 |
 
 注册仅检查目标与名称。v2 节点经 [ValidatedNodeV2Module](src/unified_v2.rs) 校验，
-由 [PreparedNodeV2Libraries](../player/src/functions/unified_v2.rs) 单独登记。
-Native 执行器在调用时要求 ABI 2。v2 名称登记不使 v1 包接受 v2 模块，也不保证当前
-构建具备执行后端或运行授权。
+普通 `seal-node` 的产物可用 [PreparedNodeV2Libraries](../player/src/functions/unified_v2.rs) 显式登记。
+`seal-object` 的产物可以用 `cell-function-pack pack OUT.cellfn --license license.txt=LICENSE_FILE --module code/engine.wasm=SEALED_WASM`
+打包。归档保留原始模块字节，读取时重建并核对目录与物理入口。模块在项目中的可见性和执行授权分开管理。
+
+[对象任务](../player/src/application_runtime_host/function_tasks/object.rs) 使用相同的二进制帧。
+Native 走固定摘要的 [独立助手](src/real_profiles.rs)，Web 走 [同源 Worker](src/unified_v2/web_executor.rs)。
+项目调用的单帧上限为 64 KiB。Worker 不接收宿主导入，只接受至多一张显式限长到 4096 项的表。
+当前页面最多同时持有两次 Worker 调用，准备限时 10 秒，执行和回执校验限时 2 秒。
 
 [公开 UI Number](docs/public-number-host-task.md) 与 [Scene Animator](docs/animator-host-task.md)
 记录旧版独立业务 profile。当前 v1 静态入口和上述产品注册均拒绝这两个旧名称。

@@ -19,7 +19,7 @@ cargo test --locked --offline -p cell_player --features native-wasm-runtime --te
 接收第三方成品时，直接用 `cell-function-pack inspect FILE.wasm` 静态读取两个段。
 不要在本机执行第三方描述程序。裸 Core Wasm 无法从指针和整数签名推断对象关系。
 
-## 接入应用
+## 直接绑定本机应用事件
 
 [Player 端测试](../../../player/tests/object_wasm.rs) 包含完整的运行图和订阅示例。
 
@@ -39,5 +39,25 @@ cargo test --locked --offline -p cell_player --features native-wasm-runtime --te
 处理器把循环数写进蓝图变量。循环计数从 9007199254740993 起算以检查 i64 精度。
 另一个行为实例保持初态。非法输入、权限撤销、Owner 关闭均包含在验收中。
 
-当前入口针对本地受信任的组合根和独立密封 Wasm。对象模块尚未接入 Editor 的项目函数包导入、
-可视化对象节点、发行安装许可和 Web Worker。两种语言之间共享契约，各自持有隔离的对象状态。
+## 在 Editor 和发布作品中使用
+
+上面的构建命令同时生成 `rust.cellfn` 和 `c.cellfn`。两个实现共用同一个库身份，分别在两个项目里验证。
+通过“导入函数包”选择其中一个文件，打开蓝图，在节点库中搜索 `engine`。导入和搜索只读契约，
+执行需要本次运行的信任许可。以下节点都使用可编辑的字符串参数“对象槽”，默认值为 `default`。
+
+1. 将入口执行线接到 `engine.create`，输入 `angle = 710`、`cycles = 7`。
+2. 将完成引脚连接到 `engine.advance`，输入 `delta = 25`。成功后状态角度为 15，循环数为 8。
+   `event_cycle_completed` 输出 1。可以用“大于 0”接分支，再接蓝图的发送事件节点。
+3. 接上 `engine.read_angle`，读取的 `result` 为 15。需要第二个独立对象时，为另一组节点指定不同的槽名。
+   重复成功构造会替换该槽的状态。业务失败、取消和未被接纳的回执都不更新槽。
+4. 保存蓝图并设置入口，选择 Native 或 Web 发布。运行器核对实际包、模块与所用方法，
+   只为本次安装和实际引用的入口授予许可。同一 API 的另一个实现也需要独立授权。
+
+状态与业务输出是数据引脚，事件按方法的 `emits` 声明逐项输出本次次数。
+同次调用中不同事件的先后顺序不会编码到计数引脚。需要逐次订阅通知时，使用上面的本机事件绑定。
+蓝图不会持久化运行中的快照。重新运行需从构造器开始。
+
+[完整图回归](../../../player/src/application_runtime_host/function_tasks/object_tests.rs) 使用初始循环数
+9007199254740993，推进 20° 后校验结果 10°、循环数 9007199254740994 和一次事件。
+Native 测试 `real_object_graph` 需要按[运行器约定](../../../app/cell/README.md)安装并固定助手摘要。
+浏览器测试 `real_object_worker_graph` 需要同源提供两个函数包和 `cell-function-wasm/worker.js`、`host-task.js`。

@@ -161,6 +161,8 @@ impl Widget for View {
                         && release.is_none()
                         && !has_retracting_wires
                         && self.inline_editor.field.is_none()
+                        && !s.pin_effects.manual
+                        && s.pin_effects.preview.is_none()
                         && self
                             .render_caches
                             .pan_cache
@@ -355,6 +357,9 @@ impl Widget for View {
                             if let Some(connected) = connected_for_paused.as_ref() {
                                 let pos = self.node_position(node);
                                 for pin_index in 0..node.pin_count() {
+                                    if self.hidden_pin(node, pin_index) {
+                                        continue;
+                                    }
                                     BlueprintPaint::draw_pin_with_pin_state(
                                         r,
                                         connected,
@@ -1471,14 +1476,29 @@ impl Widget for View {
         if matches!(self.kind, Kind::Canvas) {
             let (origin, scale) = self.transform(&document);
             let scope = self.state.borrow().org.group_scope;
-            if let Some(node) = document
+            let hit = document
                 .nodes
                 .iter()
                 .rev()
                 .find(|node| {
                     crate::organization_view::node_visible(&document, scope, node.id)
                         && contains(self.node_rect(node, origin, scale), pointer.position)
+                });
+            if let Some(node) = hit
+                && node.template == blueprint_editor::NodeTemplate::PrintString
+                && contains(BlueprintPaint::print_toggle(self.node_rect(node, origin, scale), scale), pointer.position)
+                && !document.connections.iter().any(|edge| {
+                    edge.to_node == node.id && BlueprintPaint::PRINT_ADVANCED.contains(&edge.to_pin)
                 })
+            {
+                self.render_caches.pan_cache.get_mut().toggle_print(node.id);
+                self.dirty = true;
+                ctx.request_focus();
+                ctx.request_paint();
+                ctx.stop_propagation();
+                return;
+            }
+            if let Some(node) = hit
                 .filter(|node| {
                     let painted = {
                         let state = self.state.borrow();

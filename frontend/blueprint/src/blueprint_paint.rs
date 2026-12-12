@@ -10,6 +10,7 @@ use crate::blueprint_theme::BlueprintCanvasTheme;
 use crate::pin_effects::{PinEffectsTuning, PinFusionConfig, PinRepulsionConfig};
 
 mod compact;
+mod print;
 mod repulsion;
 pub(crate) use repulsion::{Contact, Repulsion};
 
@@ -512,7 +513,7 @@ impl BlueprintPaint {
         let min_y = if node.template == NodeTemplate::PrintString {
             let key = (0..node.pin_count())
                 .find(|&index| node.pin(index).is_some_and(|pin| pin.id == "key"))?;
-            Self::pin_offset(node, key)?.y + 17.0
+            (Self::pin_offset(node, key)?.y + 17.0).min(node.size.y - 34.0)
         } else {
             node.size.y - 34.0
         };
@@ -1516,6 +1517,11 @@ impl BlueprintPaint {
             Some((rect.width() - 26.0 * scale - icon_slot).max(0.0)),
         );
 
+        if node.template == NodeTemplate::PrintString
+            && !Self::PRINT_ADVANCED.clone().any(&is_connected)
+        {
+            Self::draw_print_toggle(renderer, rect, scale, node);
+        }
         Self::draw_value_label(
             renderer,
             node,
@@ -1601,6 +1607,9 @@ impl BlueprintPaint {
         }
 
         for pin_index in 0..node.pin_count() {
+            if Self::hidden_print_pin(node, pin_index) {
+                continue;
+            }
             let skip_marker = skip_pins.is_some_and(|set| set.contains(&(node.id, pin_index)));
             Self::draw_pin_with_connectivity(
                 renderer,

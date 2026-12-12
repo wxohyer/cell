@@ -137,6 +137,20 @@ impl View {
         position
     }
 
+    pub(super) fn print_folded(&self, node: &BlueprintNode, state: &State) -> bool {
+        node.template == blueprint_editor::NodeTemplate::PrintString
+            && !state.pin_effects.manual
+            && state.pin_effects.preview.is_none()
+            && state.author.document.as_ref().is_some_and(|doc| {
+                self.render_caches.pan_cache.borrow().print_folded(node.id, doc)
+            })
+    }
+
+    pub(super) fn hidden_pin(&self, node: &BlueprintNode, pin: usize) -> bool {
+        BlueprintPaint::PRINT_ADVANCED.contains(&pin)
+            && self.print_folded(node, &self.state.borrow())
+    }
+
     pub(super) fn node_size(&self, node: &BlueprintNode) -> Vec2 {
         let state = self.state.borrow();
         let mut size = state
@@ -156,6 +170,9 @@ impl View {
                 Field::Height => size.y = preview.value as f32,
                 _ => {}
             }
+        }
+        if node.template == blueprint_editor::NodeTemplate::PrintString {
+            size.y = BlueprintPaint::print_height(self.print_folded(node, &state), size.y);
         }
         BlueprintPaint::compact_size(node).unwrap_or(size)
     }
@@ -184,6 +201,10 @@ impl View {
                 Field::Height => target.size.y = preview.value as f32,
                 _ => {}
             }
+        }
+        if node.template == blueprint_editor::NodeTemplate::PrintString {
+            let target = painted.get_or_insert_with(|| node.clone());
+            target.size.y = BlueprintPaint::print_height(self.print_folded(node, state), target.size.y);
         }
         painted
     }
@@ -446,7 +467,7 @@ impl View {
             };
             let drawn = painted.as_ref().unwrap_or(node);
             for pin_index in 0..drawn.pin_count() {
-                if fused_pin == Some((node.id, pin_index)) {
+                if BlueprintPaint::hidden_print_pin(drawn, pin_index) || fused_pin == Some((node.id, pin_index)) {
                     continue;
                 }
                 if let Some(pin_bounds) =
@@ -542,7 +563,7 @@ impl View {
         let Some(index) = node.pin_index(pin_id) else {
             return;
         };
-        if fused_pin == Some((id, index)) {
+        if self.hidden_pin(node, index) || fused_pin == Some((id, index)) {
             return;
         }
         let Some(pin) = node.pin(index) else { return };
@@ -633,6 +654,9 @@ impl View {
             }
             (0..node.pin_count())
                 .filter_map(|pin| {
+                    if node_visible && self.hidden_pin(node, pin) {
+                        return None;
+                    }
                     if !node_visible
                         && crate::organization_view::projected_pin(
                             document, scope, node.id, pin, origin, scale,
@@ -713,6 +737,9 @@ impl View {
                 (0..node.pin_count()).filter_map(move |pin| {
                     let scope = self.state.borrow().org.group_scope;
                     let node_visible = crate::organization_view::node_visible(document, scope, node.id);
+                    if node_visible && self.hidden_pin(node, pin) {
+                        return None;
+                    }
                     if !node_visible
                         && crate::organization_view::projected_pin(
                             document, scope, node.id, pin, origin, scale,

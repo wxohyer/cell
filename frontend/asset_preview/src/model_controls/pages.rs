@@ -3,13 +3,14 @@ use super::*;
 use cell_3d::asset::TextureUsage;
 use eui::BoundedSemanticsWidget;
 use eui::{
-    Align, Button, Checkbox, Collapse, CollapseItem, ColorPicker, ExternalImage, FontWeight, HBox,
-    Image, ImageDrawType, ImageFit, LinearSlot, OverlayPanel, OverlaySlot, ProgressBar, Select,
-    SizeBox, VBox,
+    Align, Button, Collapse, CollapseItem, ColorPicker, ExternalImage, FontWeight, HBox, Image,
+    ImageDrawType, ImageFit, LinearSlot, OverlayPanel, OverlaySlot, ProgressBar, Select, SizeBox,
+    VBox,
     layout::LinearDistribution,
     widgets::{Typography, TypographyEllipsis},
 };
 
+mod animation;
 mod camera;
 mod stage;
 
@@ -164,20 +165,6 @@ fn set_card_caption(caption: &mut Label, selected: bool) {
     };
 }
 
-pub(super) fn clip_playing(details: &ModelControlDetails, index: usize) -> bool {
-    details.active_clip == Some(index) && details.playing
-}
-
-pub(super) fn set_clip_play_button(button: &mut Button, name: &str, playing: bool) {
-    let (verb, icon) = if playing {
-        ("暂停", "cell/actions/pause")
-    } else {
-        ("播放", "cell/actions/play")
-    };
-    button.set_icon_ref(Some(IconRef::from_static(icon)));
-    button.set_semantics_label(Some(format!("{verb} {name}")));
-}
-
 pub(super) fn sync_trace_button(
     button: &mut Button,
     action: ModelControlAction,
@@ -204,26 +191,6 @@ pub(super) fn sync_trace_button(
     }
 }
 
-fn clip_duration(details: &ModelControlDetails) -> f64 {
-    details
-        .active_clip
-        .and_then(|index| details.clips.get(index))
-        .map_or(0., |clip| clip.1)
-}
-
-pub(super) fn clip_progress(details: &ModelControlDetails) -> f32 {
-    let duration = clip_duration(details);
-    if duration > 0. {
-        (details.clip_time / duration).clamp(0., 1.) as f32
-    } else {
-        0.
-    }
-}
-
-pub(super) fn clip_time_label(details: &ModelControlDetails) -> String {
-    format!("{:.2} / {:.2} s", details.clip_time, clip_duration(details))
-}
-
 pub(super) fn trace_samples_label((completed, target): (u32, u32)) -> String {
     format!("{completed} / {target} SPP")
 }
@@ -233,13 +200,6 @@ pub(super) fn trace_size_label(size: Option<[u32; 2]>) -> String {
         Some([width, height]) => format!("{width} × {height} px"),
         None => "—".into(),
     }
-}
-
-pub(super) fn clip_speed_index(details: &ModelControlDetails) -> usize {
-    SPEEDS
-        .iter()
-        .position(|&speed| speed == details.speed)
-        .unwrap_or(2)
 }
 
 fn inspector_groups() -> Collapse {
@@ -274,10 +234,7 @@ impl<'a> Page<'a> {
         let mut body = VBox::new();
         body.set_padding(Vec2::ZERO);
         body.set_spacing(0.);
-        if matches!(
-            state.tab,
-            ControlTab::Ray | ControlTab::Material | ControlTab::Animation
-        ) {
+        if matches!(state.tab, ControlTab::Ray | ControlTab::Material) {
             let mut title = label(state.tab.labels().1, 12., false);
             title.style_mut().padding.x = 12.;
             title.style_mut().text_color = eui::Theme::default().palette.muted;
@@ -659,59 +616,6 @@ impl<'a> Page<'a> {
         self.groups
             .add_item(CollapseItem::new(title, title, content).with_expanded(expanded))
             .expect("unique model inspector section");
-    }
-
-    fn animation(&mut self) {
-        self.group("模型自带片段", true, |page| {
-            if page.data.clips.is_empty() {
-                page.note("这个模型没有动画片段。");
-                return;
-            }
-            for (i, (name, duration)) in page.data.clips.iter().enumerate() {
-                let mut select = page.command(
-                    &format!("{name}    {duration:.2} s"),
-                    None,
-                    page.data.active_clip == Some(i),
-                    ModelControlAction::SelectClip(i),
-                );
-                select.set_semantics_label(Some(format!("选择 {name}")));
-                let mut play = page.command("", None, false, ModelControlAction::PlayClip(i));
-                set_clip_play_button(&mut play, name, clip_playing(page.data, i));
-                play.set_enabled(*duration > 0.);
-                let mut row = HBox::new();
-                row.set_padding(Vec2::ZERO);
-                row.set_spacing(5.);
-                flexible(&mut row, select, 34.);
-                row.push(sized(play, Some(36.), 34.));
-                block(&mut page.body, row, 34.);
-            }
-        });
-        if self.data.clips.is_empty() {
-            return;
-        }
-        self.group("播放设置", true, |page| {
-            let mut time = field_label("播放进度");
-            let value = label(clip_time_label(page.data), 12., false);
-            page.bindings.push((value.id(), Binding::ClipTime));
-            flexible(&mut time, value, 24.);
-            block(&mut page.body, time, 24.);
-            let mut bar = ProgressBar::new(0., 1.);
-            bar.set_show_info(false);
-            bar.set_animate(false);
-            bar.set_value(clip_progress(page.data));
-            page.bindings.push((bar.id(), Binding::ClipProgress));
-            block(&mut page.body, bar, 10.);
-            page.select(
-                "速度",
-                &["0.25×", "0.5×", "1×", "2×"],
-                clip_speed_index(page.data),
-                Binding::Speed,
-            );
-            let mut looping = Checkbox::new("循环当前片段");
-            looping.set_checked(page.data.looping);
-            page.bindings.push((looping.id(), Binding::Loop));
-            block(&mut page.body, looping, 28.);
-        });
     }
 
     fn trace_select(&mut self, field: TraceField) {

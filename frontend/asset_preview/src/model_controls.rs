@@ -69,6 +69,10 @@ enum Binding {
     TraceSamples,
     TraceSize,
     TraceStatus,
+    ClipTransport,
+    ClipTitle,
+    ClipStatus,
+    ClipRow(usize),
     ClipProgress,
     ClipTime,
     Speed,
@@ -79,10 +83,13 @@ enum Binding {
     MaterialMap(usize),
 }
 impl Binding {
-    fn action(self, event: &UiAction) -> ModelControlAction {
+    fn action(self, event: &UiAction, active_clip: Option<usize>) -> ModelControlAction {
         use UiActionKind::*;
         match (self, event.kind, &event.value) {
             (Self::Button(a), Activated, _) => a,
+            (Self::ClipTransport, Activated, _) => {
+                active_clip.map_or(ModelControlAction::Handled, ModelControlAction::PlayClip)
+            }
             (
                 Self::Scalar(s),
                 ValueChanged | Incremented | Decremented | EditConfirmed | EditCancelled,
@@ -512,74 +519,6 @@ impl ModelControlsPanel {
         self.details = details;
     }
 
-    fn sync_animation_widget(
-        &self,
-        scene: &mut UiScene,
-        id: WidgetId,
-        binding: Binding,
-        details: &ModelControlDetails,
-    ) {
-        let old = &self.details;
-        match binding {
-            Binding::Button(ModelControlAction::SelectClip(index))
-                if (details.active_clip == Some(index)) != (old.active_clip == Some(index)) =>
-            {
-                scene.with_widget_mut_preserving_structure(id, |widget| {
-                    pages::set_button_selected(
-                        widget.as_any_mut().downcast_mut::<eui::Button>().unwrap(),
-                        details.active_clip == Some(index),
-                    );
-                });
-            }
-            Binding::Button(ModelControlAction::PlayClip(index))
-                if pages::clip_playing(details, index) != pages::clip_playing(old, index) =>
-            {
-                scene.with_widget_mut_preserving_structure(id, |widget| {
-                    pages::set_clip_play_button(
-                        widget.as_any_mut().downcast_mut::<eui::Button>().unwrap(),
-                        &details.clips[index].0,
-                        pages::clip_playing(details, index),
-                    );
-                });
-            }
-            Binding::ClipProgress | Binding::ClipTime
-                if details.active_clip != old.active_clip || details.clip_time != old.clip_time =>
-            {
-                scene.with_widget_mut_preserving_structure(id, |widget| match binding {
-                    Binding::ClipProgress => widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::ProgressBar>()
-                        .unwrap()
-                        .set_value(pages::clip_progress(details)),
-                    _ => widget
-                        .as_any_mut()
-                        .downcast_mut::<Label>()
-                        .unwrap()
-                        .set_text(pages::clip_time_label(details)),
-                });
-            }
-            Binding::Speed if details.speed != old.speed => {
-                scene.with_widget_mut_preserving_structure(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Select>()
-                        .unwrap()
-                        .set_selected(Some(pages::clip_speed_index(details)));
-                });
-            }
-            Binding::Loop if details.looping != old.looping => {
-                scene.with_widget_mut_preserving_structure(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Checkbox>()
-                        .unwrap()
-                        .set_checked(details.looping);
-                });
-            }
-            _ => {}
-        }
-    }
-
     pub fn action(&self, event: &UiAction) -> Option<ModelControlAction> {
         if event.source == self.tabs {
             return Some(match (&event.kind, &event.value) {
@@ -593,7 +532,7 @@ impl ModelControlsPanel {
         self.bindings
             .iter()
             .find(|(id, _)| *id == event.source)
-            .map(|(_, binding)| binding.action(event))
+            .map(|(_, binding)| binding.action(event, self.details.active_clip))
     }
 }
 

@@ -49,6 +49,9 @@ const OPERATIONS: &[&str] = &[
     "behavior.variable_create",
     "behavior.variable_set",
     "behavior.variable_delete",
+    "behavior.local_create",
+    "behavior.local_set",
+    "behavior.local_delete",
     "blueprint.node_create",
     INPUT_EVENT_CREATE_ACTION,
     "blueprint.key_event_create",
@@ -103,9 +106,9 @@ fn describe_variable_access(action: &mut SemanticActionDescriptor) {
     if action.operation.as_str() == "blueprint.node_create" {
         action.parameters.push(SemanticParameter {
             name: NODE_CREATE_VARIABLE_ARGUMENT.parse().expect("static parameter"),
-            label: "实例变量".into(),
+            label: "变量".into(),
             description: Some(
-                "Bind a GetVariable or SetVariable node at creation to a variable in the target definition. Supply its complete blueprint.variable reference."
+                "Bind GetVariable or SetVariable to a complete blueprint.variable reference in the current definition, or GetLocal or SetLocal to a complete blueprint.local reference in the target graph."
                     .into(),
             ),
             schema: SemanticValueSchema::of_kind(SemanticValueKind::Reference),
@@ -565,6 +568,9 @@ pub(crate) fn prepare(
         "behavior.variable_create"
             | "behavior.variable_set"
             | "behavior.variable_delete"
+            | "behavior.local_create"
+            | "behavior.local_set"
+            | "behavior.local_delete"
             | "behavior.interface_set"
     );
     let (result, attachment) = if member_edit {
@@ -830,8 +836,28 @@ fn effect(
     let interface = (request.operation.as_str() == "behavior.interface_set")
         .then(|| crate::behavior::member_id(&request.target, owner, definition, "interfaces"))
         .transpose()?;
-    let variable_edit = member_edit && interface.is_none();
-    let scope = if member_edit {
+    let variable_edit = matches!(
+        request.operation.as_str(),
+        "behavior.variable_create" | "behavior.variable_set" | "behavior.variable_delete"
+    );
+    let local = match request.operation.as_str() {
+        "behavior.local_create" => {
+            let (_, target) = parse_graph_target(&request.target)
+                .filter(|(candidate, _)| *candidate == owner)
+                .ok_or_else(|| invalid("Program local creation needs a complete graph identity"))?;
+            Some((target, None))
+        }
+        "behavior.local_set" | "behavior.local_delete" => {
+            let (graph, id) =
+                crate::local_authoring::local_target(owner, definition, &request.target)?;
+            Some((GraphTarget::Definition { definition, graph }, Some(id)))
+        }
+        _ => None,
+    };
+    let mut local_effect = None;
+    let scope = if let Some((target, _)) = local {
+        Some(target)
+    } else if member_edit {
         None
     } else {
         let (_, target) = parse_graph_target(&request.target)
@@ -886,6 +912,18 @@ fn effect(
             }
             effect.interface = Some(id);
         }
+        if reference.kind.as_str() == "blueprint.local" {
+            let (graph, id) = crate::local_authoring::local_target(owner, definition, reference)?;
+            let target = GraphTarget::Definition { definition, graph };
+            if !local.is_some_and(|(graph, expected)| {
+                graph == target && expected.is_none_or(|expected| expected == id)
+            }) || local_effect.is_some_and(|previous| previous != id)
+            {
+                return Err(invalid("Program local effect differs from request scope"));
+            }
+            local_effect = Some(id);
+            effect.graphs.entry(target).or_default().topology = true;
+        }
     }
     if variable_edit && effect.variable.is_none() {
         return Err(invalid(
@@ -895,6 +933,11 @@ fn effect(
     if effect.interface != interface {
         return Err(invalid(
             "Program function edit is missing its declaration effect",
+        ));
+    }
+    if local.is_some() && local_effect.is_none() {
+        return Err(invalid(
+            "Program local edit is missing its declaration effect",
         ));
     }
     Ok(effect)

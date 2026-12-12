@@ -3,22 +3,42 @@
 use super::*;
 use crate::blueprint_actions::{BlueprintVariableDrop, BlueprintVariableDropMode};
 use blueprint_editor::{
-    BlueprintDefinition, NodeProperty, NodeTemplate, PresentationId, VariableId,
+    BlueprintDefinition, GraphId, LocalVariableId, NodeProperty, NodeTemplate, PresentationId,
+    VariableId,
 };
 use cell_semantics::SemanticRef;
 use eui::{ContextMenu, MenuItem, MenuItemId, UiScene};
 
-pub(crate) type VariableAccessTitles = BTreeMap<VariableId, (String, String)>;
+#[derive(Default, PartialEq, Eq)]
+pub(crate) struct VariableAccessTitles {
+    instances: BTreeMap<VariableId, (String, String)>,
+    locals: BTreeMap<LocalVariableId, (String, String)>,
+}
 
-pub(crate) fn variable_access_titles(definition: &BlueprintDefinition) -> VariableAccessTitles {
-    definition
-        .variables
-        .iter()
-        .map(|variable| {
-            let name = &variable.name;
-            (variable.id, (format!("Get {name}"), format!("Set {name}")))
-        })
-        .collect()
+impl VariableAccessTitles {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.instances.is_empty() && self.locals.is_empty()
+    }
+}
+
+pub(crate) fn variable_access_titles(
+    definition: &BlueprintDefinition,
+    graph: Option<GraphId>,
+) -> VariableAccessTitles {
+    let title = |name: &str| (format!("Get {name}"), format!("Set {name}"));
+    VariableAccessTitles {
+        instances: definition
+            .variables
+            .iter()
+            .map(|v| (v.id, title(&v.name)))
+            .collect(),
+        locals: graph
+            .and_then(|id| definition.graphs.iter().find(|g| g.id == id))
+            .into_iter()
+            .flat_map(|g| &g.locals)
+            .map(|v| (v.id, title(&v.name)))
+            .collect(),
+    }
 }
 
 /// The bound member can be renamed independently of a node's authored title.
@@ -29,13 +49,14 @@ pub(crate) fn variable_access_title<'a>(
     if node.title != node.template.title() {
         return None;
     }
-    let NodeProperty::Variable(Some(variable)) = node.property else {
-        return None;
+    let (get, set) = match node.property {
+        NodeProperty::Variable(Some(id)) => titles.instances.get(&id)?,
+        NodeProperty::Local(Some(id)) => titles.locals.get(&id)?,
+        _ => return None,
     };
-    let (get, set) = titles.get(&variable)?;
     match node.template {
-        NodeTemplate::GetVariable => Some(get),
-        NodeTemplate::SetVariable => Some(set),
+        NodeTemplate::GetVariable | NodeTemplate::GetLocal => Some(get),
+        NodeTemplate::SetVariable | NodeTemplate::SetLocal => Some(set),
         _ => None,
     }
 }
@@ -81,6 +102,11 @@ impl State {
         variable: SemanticRef,
         position: Vec2,
     ) {
+        let template = match (variable.kind.as_str(), template) {
+            ("blueprint.local", NodeTemplate::GetVariable) => NodeTemplate::GetLocal,
+            ("blueprint.local", NodeTemplate::SetVariable) => NodeTemplate::SetLocal,
+            _ => template,
+        };
         self.edits.push(BlueprintEditAction {
             context,
             kind: BlueprintEditKind::CreateVariableAccess {

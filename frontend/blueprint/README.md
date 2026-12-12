@@ -5,7 +5,7 @@
 
 ## 节点操作
 
-- `Timeline` 双击打开 Float 曲线面板；以外部时间取样，不自行播放。参见 [Timeline](../../docs/architecture/blueprint-timeline.md)。
+- `Timeline` 双击打开曲线面板。播放、循环、事件和等待由 VM 驱动。自动播放和忽略时间膨胀仅保留文件字段，面板不提供无效开关。参见 [Timeline](../../docs/architecture/blueprint-timeline.md)。
 - 支持动态执行输出的 Switch、Sequence 与 MultiGate 可以在节点上添加引脚、右键移除动态引脚，沿用正式属性命令路径；固定引脚不走这条移除路径。
 
 ## 职责、范围与边界
@@ -27,7 +27,7 @@
 | [`inspector`](src/inspector.rs) | `BlueprintNodeInspector` | 按工作台、项目、资产、图、节点和字段身份挂载属性行，管理输入草稿、租约和确认反馈 |
 | [`node_inspector_domain`](src/node_inspector_domain.rs) | `NodeInspectorFrame`、`NodeInspectorCursor` | 从已交付作者投影定位选中节点，按来源、代次和字段分发变化 |
 | [`author_members`](src/author_members.rs) | `BlueprintAuthorForm`、`DeclarationContext`、`LibrarySourceView` | 变量、类型、函数/任务、库引用和复用声明表单 |
-| [`member_variables`](src/member_variables.rs) | `MemberVariablesPanel` | 可独立挂载的蓝图成员变量树表。使用宿主投影的能力及版本，复用声明表单并提交一次作者意图 |
+| [`member_variables`](src/member_variables.rs) | `MemberVariablesPanel` | 按实例与当前图分组的变量树表。创建、修改、删除以及拖入画布创建 Get / Set 均按来源图和声明身份提交一次命令。切图会丢弃旧图草稿与局部选择 |
 | [`member_functions`](src/member_functions.rs) | `MemberFunctionsPanel` | 可独立挂载的函数树表、签名草稿、精确图导航与删除确认 |
 | [`slot_inspector`](src/slot_inspector.rs) | `SlotInspector`、`SlotTypes`、`SlotRequest` | 有界嵌套值表单，保留真实字段/变体及库类型身份，整体确认候选 |
 | [`debugger`](src/debugger.rs)、[`debugger_inspection`](src/debugger_inspection.rs) | `DebuggerView`、`DebuggerModel`、`DebugInspectionModel` | 按变量、监视 (Watch)、断点和调用堆栈分区，折叠展示轨迹和故障，输出 `DebuggerIntent` |

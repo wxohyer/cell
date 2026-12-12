@@ -1,5 +1,5 @@
 use super::*;
-use blueprint_editor::{GraphData, GraphDefinition, NodeData, NodeTemplate};
+use blueprint_editor::{GraphData, GraphDefinition, NodeData, NodeTemplate, VariableDeclaration};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use eui::{FontAtlas, Typography, UiInput, widgets::ScrollView};
 use math::Vec2;
@@ -38,8 +38,8 @@ fn author() -> MemberVariablesAuthor {
     author.availability.context = author.context.graph_context();
     for operation in [
         Operation::Create,
-        Operation::Edit(author.definition.variables[0].id),
-        Operation::Delete(author.definition.variables[0].id),
+        Operation::Edit(MemberKey::Instance(author.definition.variables[0].id)),
+        Operation::Delete(MemberKey::Instance(author.definition.variables[0].id)),
     ] {
         author.availability.operations.insert(
             operation.name().into(),
@@ -186,7 +186,7 @@ fn first_confirmation_is_one_request_and_matching_acceptance_selects_author_row(
         });
     advance(&mut author);
     panel.set_author(&mut ui, Some(author)).unwrap();
-    assert_eq!(panel.selected, Some(id));
+    assert_eq!(panel.selected, Some(MemberKey::Instance(id)));
 }
 
 #[test]
@@ -272,7 +272,7 @@ fn availability_and_identity_are_rechecked_and_escape_cancels_the_draft() {
 fn an_unchanged_receipt_releases_buttons_at_the_same_revision() {
     let (mut panel, mut ui, author) = fixture();
     let variable = author.definition.variables[0].id;
-    panel.selected = Some(variable);
+    panel.selected = Some(MemberKey::Instance(variable));
     click(&mut panel, &mut ui, "member-edit");
     assert!(matches!(
         click(&mut panel, &mut ui, "member-apply"),
@@ -289,7 +289,7 @@ fn an_unchanged_receipt_releases_buttons_at_the_same_revision() {
     panel.set_author(&mut ui, Some(author)).unwrap();
     click(&mut panel, &mut ui, "member-edit");
     assert!(panel.control_id("member-apply").is_some());
-    assert_eq!(panel.selected, Some(variable));
+    assert_eq!(panel.selected, Some(MemberKey::Instance(variable)));
 }
 
 #[test]
@@ -309,7 +309,7 @@ fn delete_dialog_keeps_both_actions_reachable_with_many_long_reference_names() {
         graph.data.push_node(node, [0.0, 0.0]);
     }
     panel.set_author(&mut ui, Some(author.clone())).unwrap();
-    panel.selected = Some(variable);
+    panel.selected = Some(MemberKey::Instance(variable));
 
     for viewport in [Vec2::new(760.0, 640.0), Vec2::new(530.0, 430.0)] {
         click(&mut panel, &mut ui, "member-remove");
@@ -490,7 +490,11 @@ fn graph_read_gap_preserves_variable_navigation_but_retires_the_old_form() {
     let apply = panel.control_id("member-apply").unwrap();
     panel.suspend_for_graph_change(&mut ui).unwrap();
     assert!(panel.control_id("member-name").is_none());
-    assert!(panel.operation_reason(Operation::Edit(id)).is_some());
+    assert!(
+        panel
+            .operation_reason(Operation::Edit(MemberKey::Instance(id)))
+            .is_some()
+    );
     author.context.graph = Some(graph);
     author.availability.context = author.context.graph_context();
     panel.set_author(&mut ui, Some(author.clone())).unwrap();
@@ -500,7 +504,7 @@ fn graph_read_gap_preserves_variable_navigation_but_retires_the_old_form() {
     ));
     assert!(panel.searching);
     assert_eq!(panel.query, "vector3");
-    assert_eq!(panel.selected, Some(id));
+    assert_eq!(panel.selected, Some(MemberKey::Instance(id)));
     ui.runtime()
         .scene()
         .with_widget(grid, |widget| {
@@ -592,7 +596,7 @@ fn object_defaults_show_the_binding_and_rename_preserves_its_identity() {
     });
     advance(&mut author);
     panel.set_author(&mut ui, Some(author)).unwrap();
-    panel.selected = Some(id);
+    panel.selected = Some(MemberKey::Instance(id));
     click(&mut panel, &mut ui, "member-edit");
     let label = panel.control_id("member-object").unwrap();
     ui.runtime()
@@ -676,7 +680,7 @@ fn named_struct_uses_declared_field_order_and_edits_the_original_field_ids() {
         })
         .unwrap();
 
-    panel.selected = Some(id);
+    panel.selected = Some(MemberKey::Instance(id));
     click(&mut panel, &mut ui, "member-edit");
     let path = panel
         .outputs_mut()
@@ -758,9 +762,62 @@ fn read_gap_restores_only_a_visible_selection_until_session_reset() {
     std::sync::Arc::make_mut(&mut author.definition).variables[0].name = "Offset".into();
     advance(&mut author);
     panel.set_author(&mut ui, Some(author.clone())).unwrap();
-    assert_eq!(panel.selected, Some(id));
+    assert_eq!(panel.selected, Some(MemberKey::Instance(id)));
     panel.clear_for_read_gap(&mut ui).unwrap();
     panel.set_author(&mut ui, None).unwrap();
     panel.set_author(&mut ui, Some(author)).unwrap();
     assert!(panel.selected.is_none());
+}
+
+#[test]
+fn local_rows_are_scoped_and_old_dialog_cannot_follow_a_graph_switch() {
+    let (mut panel, mut ui, mut author) = fixture();
+    let mut ids = SystemIdGenerator;
+    let graph = author.context.graph.unwrap();
+    let other = ids.generate();
+    let local = ids.generate();
+    let definition = Arc::make_mut(&mut author.definition);
+    definition.graphs[0].locals.push(LocalVariableDeclaration {
+        id: local,
+        name: "Speed".into(),
+        data_type: PinType::Integer,
+        default: AuthorValue::Integer(3),
+    });
+    definition.graphs.push(GraphDefinition {
+        id: other,
+        name: "Other".into(),
+        locals: Vec::new(),
+        data: GraphData::default(),
+    });
+    let key = MemberKey::Local(graph, local);
+    let row = key.row(author.context);
+    author.availability.operations.insert(
+        LOCAL_SET.into(),
+        crate::blueprint_availability::BlueprintOperationState {
+            enabled: true,
+            reason: None,
+        },
+    );
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    assert_eq!(panel.visible.len(), 2);
+    assert_eq!(panel.visible[&row], key);
+    panel.selected = Some(key);
+    panel.clear_for_read_gap(&mut ui).unwrap();
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    assert_eq!(panel.selected, Some(key));
+    click(&mut panel, &mut ui, "member-edit");
+    edit_text(&mut panel, &mut ui, "member-name", "DiscardMe");
+    let apply = panel.control_id("member-apply").unwrap();
+    author.context.graph = Some(other);
+    author.availability.context = author.context.graph_context();
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    assert!(panel.dialog.is_none() && panel.selected.is_none());
+    assert_eq!(panel.visible.len(), 1);
+    assert!(!panel.visible.contains_key(&row));
+    assert!(panel.row_id(author.definition.variables[0].id).is_some());
+    assert!(matches!(
+        panel.action(&mut ui, &UiAction::new(apply, UiActionKind::Activated)),
+        MemberVariablesEvent::Ignored
+    ));
+    assert!(panel.operation_reason(Operation::Edit(key)).is_some());
 }

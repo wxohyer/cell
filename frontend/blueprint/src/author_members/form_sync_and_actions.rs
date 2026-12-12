@@ -991,11 +991,11 @@ impl BlueprintAuthorForm {
             }
             MemberCategory::Local => {
                 if delete {
-                    "behavior.local_delete"
+                    LOCAL_DELETE
                 } else if exists {
-                    "behavior.local_set"
+                    LOCAL_SET
                 } else {
-                    "behavior.local_create"
+                    LOCAL_CREATE
                 }
             }
             _ => {

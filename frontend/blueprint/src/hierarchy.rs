@@ -209,7 +209,7 @@ pub fn roots_with_members(
 ) -> Vec<TreeNode> {
     let mut result = member_roots(context, definition);
     let mut canvas = TreeNode::new("当前画布节点").with_key("blueprint.canvas.nodes");
-    for node in canvas_roots(document, Some(definition)) {
+    for node in canvas_roots_for_graph(document, Some(definition), context.graph) {
         canvas.add_child(node);
     }
     result.push(canvas);
@@ -225,7 +225,15 @@ pub fn canvas_roots(
     document: &BlueprintEditor,
     definition: Option<&BlueprintDefinition>,
 ) -> Vec<TreeNode> {
-    let names = definition.map(variable_access_titles);
+    canvas_roots_for_graph(document, definition, None)
+}
+
+pub fn canvas_roots_for_graph(
+    document: &BlueprintEditor,
+    definition: Option<&BlueprintDefinition>,
+    graph: Option<blueprint_editor::GraphId>,
+) -> Vec<TreeNode> {
+    let names = definition.map(|def| variable_access_titles(def, graph));
     document
         .nodes
         .iter()

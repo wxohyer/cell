@@ -1,7 +1,7 @@
 <OverlayPanel>
   <VBox padding="0" spacing="0" slot-align-x="stretch" slot-align-y="stretch">
     <HBox class="member-tools" spacing="2" slot-cross-align="stretch">
-      <Label id="member-count" text="实例变量  0" font-size="12" font-weight="semibold" slot-grow="1" slot-min-width="0px" slot-cross-align="center"/>
+      <Label id="member-count" text="变量  0" font-size="12" font-weight="semibold" slot-grow="1" slot-min-width="0px" slot-cross-align="center"/>
       <Tooltip title="搜索变量" slot-cross-align="center">
         <Button id="member-toggle-search" class="member-tool" icon-ref="cell/navigation/search" semantics-label="搜索变量"/>
       </Tooltip>
@@ -9,8 +9,11 @@
       <Tooltip title="删除选中变量" slot-cross-align="center">
         <Button id="member-remove" class="member-tool" icon-ref="cell/actions/trash" semantics-label="删除选中变量" disabled="true"/>
       </Tooltip>
-      <Tooltip title="新建变量" slot-cross-align="center">
-        <Button id="member-add" class="member-tool member-add" icon-ref="cell/actions/add" semantics-label="新建变量" disabled="true"/>
+      <Tooltip title="新建实例变量" slot-cross-align="center">
+        <Button id="member-add" class="member-tool member-add member-port" text="+ 实例" semantics-label="新建变量" disabled="true"/>
+      </Tooltip>
+      <Tooltip title="新建当前图的局部变量" slot-cross-align="center">
+        <Button id="member-add-local" class="member-tool member-add member-port" text="+ 局部" semantics-label="新建局部变量" disabled="true"/>
       </Tooltip>
     </HBox>
     <Visibility id="member-search-visible" state="collapsed" slot-cross-align="stretch">
@@ -18,7 +21,7 @@
     </Visibility>
     <MemberVariablesGrid id="member-grid" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch"/>
     <Visibility id="member-panel-status-visible" slot-cross-align="stretch">
-      <Label id="member-panel-status" text="打开蓝图后查看其实例变量" font-size="12" color="token(color.muted)" padding="6"/>
+      <Label id="member-panel-status" text="打开蓝图后查看变量" font-size="12" color="token(color.muted)" padding="6"/>
     </Visibility>
   </VBox>
   <Modal id="member-modal" open="false" dismiss-on-background="false" padding="2">

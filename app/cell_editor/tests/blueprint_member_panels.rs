@@ -202,7 +202,7 @@ fn check_workbench() {
 
     check_variable_tree(&mut app, &mut input);
     check_function_tree(&mut app, &mut input);
-    check_variable_drop(&mut app, &mut input);
+    check_variable_drop(&mut app, &mut input, "Rotation");
 
     for (command, key) in [
         ("view.blueprint-variables", "variable-declarations"),
@@ -451,66 +451,74 @@ fn check_variable_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
                     .is_some_and(|value| value.contains("类型: Vector3"))
         })
     }
-    let ready = |app: &CellEditor| control(app, "新建变量").is_some_and(|node| node.enabled);
-    wait_for(app, input, "variable commands ready", ready);
-    click(app, input, "新建变量");
-    set(app, input, "名称", "Position");
-    set(app, input, "类型", "Vector3");
-    set(app, input, "默认值", "1, 2, 3");
-    click(app, input, "创建");
-    wait_for(app, input, "accepted Vector3 default", |app| {
-        ready(app)
-            && row(app, "Position").is_some_and(|node| {
-                node.semantics
-                    .value
-                    .unwrap_or_default()
-                    .contains("默认值: (1, 2, 3)")
-            })
-    });
-    let target = row(app, "Position").unwrap().id;
-    app.perform_accessibility_action_after_input(
-        SemanticsActionRequest {
-            target,
-            action: SemanticsAction::Activate,
-        },
-        0,
-    );
-    set(app, input, "名称", "Offset");
-    set(app, input, "默认值", "4, 5, 6");
-    click(app, input, "确认修改");
-    wait_for(app, input, "rename preserved variable identity", |app| {
-        row(app, "Position").is_none()
-            && row(app, "Offset").is_some_and(|node| {
-                node.id == target
-                    && node
-                        .semantics
+    for create in ["新建变量", "新建局部变量"] {
+        let ready = |app: &CellEditor| control(app, create).is_some_and(|node| node.enabled);
+        wait_for(app, input, "variable commands ready", ready);
+        click(app, input, create);
+        set(app, input, "名称", "Position");
+        set(app, input, "类型", "Vector3");
+        set(app, input, "默认值", "1, 2, 3");
+        click(app, input, "创建");
+        wait_for(app, input, "accepted Vector3 default", |app| {
+            ready(app)
+                && row(app, "Position").is_some_and(|node| {
+                    node.semantics
                         .value
                         .unwrap_or_default()
-                        .contains("默认值: (4, 5, 6)")
-            })
-            && control(app, "删除选中变量").is_some_and(|node| node.enabled)
-    });
-    click(app, input, "删除选中变量");
-    wait_for(app, input, "delete confirmation", |app| {
-        control(app, "确认删除").is_some_and(|node| node.enabled)
-    });
-    click(app, input, "取消");
-    wait_for(app, input, "cancel kept variable", |app| {
-        row(app, "Offset").is_some_and(|node| node.id == target)
-            && control(app, "确认删除").is_none()
-    });
-    click(app, input, "删除选中变量");
-    wait_for(app, input, "delete re-confirmation", |app| {
-        control(app, "确认删除").is_some_and(|node| node.enabled)
-    });
-    click(app, input, "确认删除");
-    wait_for(app, input, "accepted variable deletion", |app| {
-        ready(app)
-            && row(app, "Offset").is_none()
-            && control(app, "确认删除").is_none()
-            && control(app, "删除选中变量").is_some_and(|node| !node.enabled)
-    });
-
+                        .contains("默认值: (1, 2, 3)")
+                })
+        });
+        let target = row(app, "Position").unwrap().id;
+        app.perform_accessibility_action_after_input(
+            SemanticsActionRequest {
+                target,
+                action: SemanticsAction::Activate,
+            },
+            0,
+        );
+        set(app, input, "名称", "Offset");
+        set(app, input, "默认值", "4, 5, 6");
+        click(app, input, "确认修改");
+        wait_for(app, input, "rename preserved variable identity", |app| {
+            row(app, "Position").is_none()
+                && row(app, "Offset").is_some_and(|node| {
+                    node.id == target
+                        && node
+                            .semantics
+                            .value
+                            .unwrap_or_default()
+                            .contains("默认值: (4, 5, 6)")
+                })
+                && control(app, "删除选中变量").is_some_and(|node| node.enabled)
+        });
+        if create == "新建局部变量" {
+            check_variable_drop(app, input, "Offset");
+            wait_for(app, input, "local row is editable after undo", |app| {
+                control(app, "删除选中变量").is_some_and(|node| node.enabled)
+            });
+        }
+        click(app, input, "删除选中变量");
+        wait_for(app, input, "delete confirmation", |app| {
+            control(app, "确认删除").is_some_and(|node| node.enabled)
+        });
+        click(app, input, "取消");
+        wait_for(app, input, "cancel kept variable", |app| {
+            row(app, "Offset").is_some_and(|node| node.id == target)
+                && control(app, "确认删除").is_none()
+        });
+        click(app, input, "删除选中变量");
+        wait_for(app, input, "delete re-confirmation", |app| {
+            control(app, "确认删除").is_some_and(|node| node.enabled)
+        });
+        click(app, input, "确认删除");
+        wait_for(app, input, "accepted variable deletion", |app| {
+            ready(app)
+                && row(app, "Offset").is_none()
+                && control(app, "确认删除").is_none()
+                && control(app, "删除选中变量").is_some_and(|node| !node.enabled)
+        });
+    }
+    let ready = |app: &CellEditor| control(app, "新建变量").is_some_and(|node| node.enabled);
     // The document template supplies this nominal structure. Exercise the real
     // type picker and verify the accepted default uses the W component.
     click(app, input, "新建变量");
@@ -530,7 +538,7 @@ fn check_variable_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
     });
 }
 
-fn check_variable_drop(app: &mut CellEditor, input: &mut UiInputCollector) {
+fn check_variable_drop(app: &mut CellEditor, input: &mut UiInputCollector, variable: &str) {
     fn row(app: &CellEditor, name: &str) -> Option<SemanticsNode> {
         find_semantic(app, |node| {
             node.semantics.role == SemanticsRole::TreeItem
@@ -540,10 +548,11 @@ fn check_variable_drop(app: &mut CellEditor, input: &mut UiInputCollector) {
     fn drag(
         app: &mut CellEditor,
         input: &mut UiInputCollector,
+        variable: &str,
         target: Vec2,
         modifiers: UiModifiers,
     ) {
-        let bounds = row(app, "Rotation").expect("instance variable row").bounds;
+        let bounds = row(app, variable).expect("variable row").bounds;
         let from = Vec2::new(bounds.min.x + 52., (bounds.min.y + bounds.max.y) * 0.5);
         input.modifiers_input(modifiers);
         input.pointer_moved(from);
@@ -558,22 +567,30 @@ fn check_variable_drop(app: &mut CellEditor, input: &mut UiInputCollector) {
         input.modifiers_input(Default::default());
         frame(app, input);
     }
+    let get = format!("Get {variable}");
+    let set = format!("Set {variable}");
     let ready = |app: &CellEditor| control(app, "新建变量").is_some_and(|node| node.enabled);
     let clear = |app: &CellEditor| {
         ready(app)
-            && control(app, "Get Rotation").is_none()
-            && row(app, "Get Rotation").is_none()
-            && row(app, "Set Rotation").is_none()
-            && row(app, "Rotation").is_some()
+            && control(app, get.as_str()).is_none()
+            && row(app, get.as_str()).is_none()
+            && row(app, set.as_str()).is_none()
+            && row(app, variable).is_some()
     };
     wait_for(app, input, "ready to drag", clear);
-    drag(app, input, Vec2::new(180., 315.), UiModifiers::default());
+    drag(
+        app,
+        input,
+        variable,
+        Vec2::new(180., 315.),
+        UiModifiers::default(),
+    );
     assert!(clear(app), "drop outside the canvas must cancel");
     let canvas = Vec2::new(695., 315.);
-    drag(app, input, canvas, UiModifiers::default());
+    drag(app, input, variable, canvas, UiModifiers::default());
     let menu = |app: &CellEditor| {
-        control(app, "Get Rotation").is_some_and(|node| node.enabled)
-            && control(app, "Set Rotation").is_some_and(|node| node.enabled)
+        control(app, get.as_str()).is_some_and(|node| node.enabled)
+            && control(app, set.as_str()).is_some_and(|node| node.enabled)
     };
     wait_for(app, input, "variable access menu", menu);
     input.key_input(UiInputKey::Escape, true, false);
@@ -581,23 +598,23 @@ fn check_variable_drop(app: &mut CellEditor, input: &mut UiInputCollector) {
     wait_for(app, input, "dismiss variable access menu", clear);
 
     for (name, modifiers) in [
-        ("Get Rotation", UiModifiers::default()),
+        (get.as_str(), UiModifiers::default()),
         (
-            "Set Rotation",
+            set.as_str(),
             UiModifiers {
                 alt: true,
                 ..Default::default()
             },
         ),
         (
-            "Get Rotation",
+            get.as_str(),
             UiModifiers {
                 control: true,
                 ..Default::default()
             },
         ),
     ] {
-        drag(app, input, canvas, modifiers);
+        drag(app, input, variable, canvas, modifiers);
         if modifiers == UiModifiers::default() {
             wait_for(app, input, "reopen variable access menu", menu);
             click(app, input, name);

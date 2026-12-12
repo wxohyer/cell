@@ -244,32 +244,6 @@ impl Builder<'_> {
         self.remove_graph(graph)
     }
 }
-fn local_target(
-    document: cell_id::CellId,
-    definition: DefinitionId,
-    r: &SemanticRef,
-) -> Result<(GraphId, LocalVariableId), ProjectCommandError> {
-    let cell_semantics::SemanticIdentity::DocumentPath { path, .. } = &r.identity else {
-        return Err(invalid("complete graph/local identity required"));
-    };
-    let (prefix, local) = path
-        .as_str()
-        .rsplit_once("/locals/")
-        .ok_or_else(|| invalid("graph/local path missing"))?;
-    let (_, graph) = prefix
-        .rsplit_once("/graphs/")
-        .ok_or_else(|| invalid("graph/local owner missing"))?;
-    let g = graph
-        .parse()
-        .map_err(|_| invalid("invalid graph identity"))?;
-    let id = local
-        .parse()
-        .map_err(|_| invalid("invalid local identity"))?;
-    if crate::local_authoring::local_ref(document, definition, g, id) != *r {
-        return Err(invalid("foreign graph/local"));
-    }
-    Ok((g, id))
-}
 impl BlueprintWorkingDefinition {
     fn actual_variable_type(
         &self,
@@ -420,7 +394,7 @@ impl BlueprintWorkingDefinition {
                         crate::local_authoring::local_value(self.state.schema_source(), r, None)?;
                     b.append(DeclKey::Local(g, row.id), DeclValue::Local(row))?;
                 } else {
-                    let (g, id) = local_target(owner, did, &r.target)?;
+                    let (g, id) = crate::local_authoring::local_target(owner, did, &r.target)?;
                     let k = DeclKey::Local(g, id);
                     let Some(DeclValue::Local(old)) = b.working.declaration(&k)? else {
                         return Err(invalid("current local missing"));

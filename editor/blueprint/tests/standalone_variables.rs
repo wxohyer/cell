@@ -2,18 +2,19 @@
 
 use blueprint_editor::{
     AuthorValue, BehaviorAttachment, BlueprintEditor, BlueprintProgramDocument,
-    BlueprintProjectAdapter, GraphData, GraphDefinition, GraphTarget, NodeData, NodeProperty,
-    NodeTemplate, PinDirection, PinType, VariableDeclaration,
+    BlueprintProjectAdapter, GraphData, GraphDefinition, GraphTarget, LocalVariableDeclaration,
+    NodeData, NodeProperty, NodeTemplate, PinDirection, PinType, VariableDeclaration,
     author_commands::{BlueprintAuthorPlan, BlueprintEditKind},
     author_signature, behavior, decode_program, encode_program, graph_semantic_ref,
-    pin_semantic_ref,
+    local_authoring, node_semantic_ref, pin_semantic_ref,
 };
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
     DesktopProjectStoreProvider, ProjectAccessMode, ProjectChange, ProjectCommand,
     ProjectCommandStatus, ProjectCreateRequest, ProjectDocumentCommandReceipt,
     ProjectDocumentInitialState, ProjectDocumentProjectHandle, ProjectDocumentSnapshot,
-    ProjectLifecycleCommands, ProjectLocator, ProjectSessionErrorCode, ProjectStoreProvider,
+    ProjectDomainQuery, ProjectLifecycleCommands, ProjectLocator, ProjectSessionErrorCode,
+    ProjectStoreProvider,
 };
 use cell_semantics::{SemanticActionRequest, SemanticChange, SemanticRef, SemanticValue};
 use db::{AssetId, AssetImport, AssetKind, AssetPath};
@@ -792,6 +793,348 @@ fn variable_access_creation_binds_current_declaration_in_one_v3_edit() {
         assert_eq!(saved_document.working.encode(), wired.working.encode());
         let current = reopened.open_document(asset).await.unwrap();
         assert_eq!(current.working.encode(), wired.working.encode());
+        assert_eq!(
+            reopened
+                .document_history(current.baseline)
+                .unwrap()
+                .undo_len,
+            0
+        );
+        drop(reopened);
+        std::fs::remove_dir_all(location).unwrap();
+    });
+}
+
+#[test]
+fn standalone_graph_locals_preserve_scope_bindings_history_and_saved_document() {
+    pollster::block_on(async {
+        let asset: AssetId = SystemIdGenerator.generate();
+        let artifacts = Path::new("/Volumes/App/codex");
+        let root = if artifacts.is_dir() {
+            artifacts.join("blueprint-variable-viewer/tree-grid/integration")
+        } else {
+            std::env::temp_dir()
+        };
+        let location = root.join(format!("standalone-locals-{asset}"));
+        std::fs::create_dir_all(&location).unwrap();
+
+        let mut behavior = behavior::deterministic_initial_behavior(asset.into_raw());
+        let definition = behavior.definition.id;
+        let graph = behavior.definition.graphs[0].id;
+        let other_graph = SystemIdGenerator.generate();
+        let other_local = SystemIdGenerator.generate();
+        let other_body = GraphDefinition {
+            id: other_graph,
+            name: "Other graph".into(),
+            locals: vec![LocalVariableDeclaration {
+                id: other_local,
+                name: "Scratch".into(),
+                data_type: PinType::Boolean,
+                default: AuthorValue::Boolean(false),
+            }],
+            data: GraphData::default(),
+        };
+        behavior.definition.graphs.push(other_body.clone());
+        let program = BlueprintProgramDocument::new(
+            BehaviorAttachment::from_inline(SystemIdGenerator.generate(), behavior),
+            graph,
+        );
+        let store = provider(&location);
+        let session = ProjectLifecycleCommands::trusted_local(&store)
+            .create_document_project(
+                ProjectCreateRequest {
+                    name: "Locals".into(),
+                    locator: Some(locator(&location)),
+                },
+                ProjectDocumentInitialState {
+                    main: Some(asset),
+                    assets: vec![AssetImport {
+                        id: asset,
+                        kind: AssetKind::Blueprint,
+                        path: AssetPath::new("Locals.bp").unwrap(),
+                        display_name: "Locals".into(),
+                        tags: Default::default(),
+                        message: "standalone graph locals fixture".into(),
+                        bytes: encode_program(&program).unwrap(),
+                    }],
+                },
+            )
+            .await
+            .unwrap();
+        let initial = session.open_document(asset).await.unwrap();
+        let graph_target = GraphTarget::Definition { definition, graph };
+        let graph_ref = graph_semantic_ref(asset.into_raw(), graph_target);
+        let other_ref =
+            local_authoring::local_ref(asset.into_raw(), definition, other_graph, other_local);
+        let create = |snapshot: &ProjectDocumentSnapshot, label| {
+            edit(
+                snapshot,
+                asset,
+                "behavior.local_create",
+                graph_ref.clone(),
+                [
+                    ("behavior.name", text(label)),
+                    ("behavior.type", text("integer")),
+                    (
+                        "behavior.value",
+                        behavior::author_value_semantic(&AuthorValue::Integer(7)),
+                    ),
+                ],
+            )
+        };
+        let cancelled = session
+            .prepare_document_command(
+                initial.baseline,
+                SystemIdGenerator.generate(),
+                create(&initial, "Cancelled"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cancelled.preview().affected_assets, vec![asset]);
+        drop(cancelled);
+        assert_eq!(
+            session.current_open_document(asset).unwrap().baseline,
+            initial.baseline
+        );
+        assert_eq!(
+            session.document_history(initial.baseline).unwrap().undo_len,
+            0
+        );
+        let creation = accept(&session, &initial, create(&initial, "Scratch"), 1, 0).await;
+        let created = session.current_open_document(asset).unwrap();
+        let snapshot = session
+            .query_document(created.baseline, ProjectDomainQuery::new(asset))
+            .await
+            .unwrap()
+            .snapshot;
+        assert!(snapshot.nodes.iter().any(|node| {
+            node.reference == graph_ref
+                && node
+                    .affordances
+                    .iter()
+                    .any(|operation| operation.operation.as_str() == "behavior.local_create")
+        }));
+        let local = snapshot
+            .nodes
+            .iter()
+            .find(|node| node.kind.as_str() == "blueprint.local" && node.reference != other_ref)
+            .unwrap();
+        let reference = local.reference.clone();
+        assert_eq!(local.label, "Scratch");
+        assert!(
+            local
+                .relations
+                .iter()
+                .any(|relation| relation.target == graph_ref)
+        );
+        for operation in ["behavior.local_set", "behavior.local_delete"] {
+            assert!(
+                local
+                    .affordances
+                    .iter()
+                    .any(|action| action.operation.as_str() == operation)
+            );
+        }
+        let changes = semantic_changes(&creation, asset);
+        assert!(changes.iter().any(|change| matches!(change, SemanticChange::NodeAdded { node } if node.reference == reference)));
+        assert!(changes.iter().any(|change| matches!(change, SemanticChange::PropertyChanged { target, property, .. } if *target == reference && property.as_str() == "behavior.local_order_anchor")));
+
+        let bind = |snapshot: &ProjectDocumentSnapshot, kind, target| {
+            edit(
+                snapshot,
+                asset,
+                "blueprint.node_create",
+                graph_ref.clone(),
+                [
+                    ("blueprint.node_kind", text(kind)),
+                    (
+                        "blueprint.variable",
+                        SemanticValue::Reference(Box::new(target)),
+                    ),
+                ],
+            )
+        };
+        assert!(
+            session
+                .execute_document_command(
+                    created.baseline,
+                    bind(&created, "blueprint.program.get_local", other_ref)
+                )
+                .await
+                .is_err()
+        );
+        accept(
+            &session,
+            &created,
+            bind(&created, "blueprint.program.get_local", reference.clone()),
+            2,
+            0,
+        )
+        .await;
+        let with_getter = session.current_open_document(asset).unwrap();
+        accept(
+            &session,
+            &with_getter,
+            bind(
+                &with_getter,
+                "blueprint.program.set_local",
+                reference.clone(),
+            ),
+            3,
+            0,
+        )
+        .await;
+        let with_nodes = session.current_open_document(asset).unwrap();
+        let encoded = decode_program(&with_nodes.working.encode()).unwrap();
+        let body = &encoded.attachment.inline_definition().unwrap().graphs[0];
+        let declaration = &body.locals[0];
+        assert_eq!(declaration.default, AuthorValue::Integer(7));
+        assert_eq!(
+            reference,
+            local_authoring::local_ref(asset.into_raw(), definition, graph, declaration.id)
+        );
+        let getter = body
+            .data
+            .nodes
+            .iter()
+            .find(|node| node.template == NodeTemplate::GetLocal)
+            .unwrap();
+        let setter = body
+            .data
+            .nodes
+            .iter()
+            .find(|node| node.template == NodeTemplate::SetLocal)
+            .unwrap();
+        let setter_value = setter
+            .dynamic_pins
+            .iter()
+            .position(|pin| pin.id.as_ref() == "value")
+            .unwrap();
+        for node in [getter, setter] {
+            assert_eq!(node.property, NodeProperty::Local(Some(declaration.id)));
+        }
+        let connect = edit(
+            &with_nodes,
+            asset,
+            "blueprint.pin_connect",
+            pin_semantic_ref(asset.into_raw(), graph_target, getter.id, getter.pins[0]),
+            [(
+                "blueprint.target_pin",
+                SemanticValue::Reference(Box::new(pin_semantic_ref(
+                    asset.into_raw(),
+                    graph_target,
+                    setter.id,
+                    setter.pins[setter_value],
+                ))),
+            )],
+        );
+        accept(&session, &with_nodes, connect, 4, 0).await;
+        let wired = session.current_open_document(asset).unwrap();
+        let set = |snapshot: &ProjectDocumentSnapshot| {
+            edit(
+                snapshot,
+                asset,
+                "behavior.local_set",
+                reference.clone(),
+                [
+                    ("behavior.name", text("Step")),
+                    ("behavior.type", text("number")),
+                ],
+            )
+        };
+        let retype = accept(&session, &wired, set(&wired), 5, 0).await;
+        let retyped = session.current_open_document(asset).unwrap();
+        let current = decode_program(&retyped.working.encode()).unwrap();
+        let graphs = &current.attachment.inline_definition().unwrap().graphs;
+        assert_eq!(graphs[1], other_body);
+        assert_eq!(graphs[0].locals[0].id, declaration.id);
+        assert_eq!(graphs[0].locals[0].name, "Step");
+        assert_eq!(graphs[0].locals[0].default, AuthorValue::Number(7.));
+        assert!(graphs[0].data.connections.iter().any(
+            |edge| edge.from_pin == getter.pins[0] && edge.to_pin == setter.pins[setter_value]
+        ));
+        for (old, value) in [(getter, 0), (setter, setter_value)] {
+            let updated = graphs[0]
+                .data
+                .nodes
+                .iter()
+                .find(|node| node.id == old.id)
+                .unwrap();
+            assert_eq!(old.pins, updated.pins);
+            assert_eq!(updated.dynamic_pins[value].data_type, PinType::Number);
+            let target = node_semantic_ref(asset.into_raw(), graph_target, old.id);
+            assert!(semantic_changes(&retype, asset).iter().any(|change| matches!(change, SemanticChange::PropertyChanged { target: node, property, .. } if *node == target && property.as_str() == "behavior.node_record")));
+        }
+        let noop = session
+            .prepare_document_command(
+                retyped.baseline,
+                SystemIdGenerator.generate(),
+                set(&retyped),
+            )
+            .await
+            .unwrap();
+        assert!(noop.is_verified_domain_noop());
+        drop(noop);
+        let delete = |snapshot: &ProjectDocumentSnapshot, target| {
+            edit(snapshot, asset, "behavior.local_delete", target, [])
+        };
+        assert!(
+            session
+                .execute_document_command(retyped.baseline, delete(&retyped, reference.clone()))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            session.current_open_document(asset).unwrap().baseline,
+            retyped.baseline
+        );
+        accept(&session, &retyped, ProjectCommand::Undo, 4, 1).await;
+        let undone = session.current_open_document(asset).unwrap();
+        assert_eq!(undone.working.encode(), wired.working.encode());
+        accept(&session, &undone, ProjectCommand::Redo, 5, 0).await;
+        let redone = session.current_open_document(asset).unwrap();
+        assert_eq!(redone.working.encode(), retyped.working.encode());
+
+        let saved = session
+            .save_document_project(redone.baseline, SystemIdGenerator.generate())
+            .await
+            .unwrap();
+        assert_eq!(saved.result.status, ProjectCommandStatus::Applied);
+        let after_save = session.current_open_document(asset).unwrap();
+        let unrelated_local =
+            local_authoring::local_ref(asset.into_raw(), definition, other_graph, other_local);
+        let deletion = accept(
+            &session,
+            &after_save,
+            delete(&after_save, unrelated_local.clone()),
+            6,
+            0,
+        )
+        .await;
+        assert!(semantic_changes(&deletion, asset).iter().any(|change| matches!(change, SemanticChange::NodeRemoved { target } if *target == unrelated_local)));
+        let recovery = session.current_open_document(asset).unwrap();
+        drop(session);
+        drop(store);
+        let reopened = provider(&location)
+            .open_document_project(locator(&location), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let saved_document = reopened.open_saved_document(asset).await.unwrap();
+        assert_eq!(saved_document.working.encode(), redone.working.encode());
+        let saved_view = reopened
+            .query_document(saved_document.baseline, ProjectDomainQuery::new(asset))
+            .await
+            .unwrap();
+        assert!(saved_view.read_only);
+        assert!(
+            reopened
+                .execute_document_command(saved_document.baseline, set(&saved_document))
+                .await
+                .is_err()
+        );
+        let current = reopened.open_document(asset).await.unwrap();
+        assert!(current.dirty);
+        assert_eq!(current.working.encode(), recovery.working.encode());
         assert_eq!(
             reopened
                 .document_history(current.baseline)

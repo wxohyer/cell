@@ -263,11 +263,11 @@ fn bound_titles_follow_declaration_names_and_keep_custom_titles() {
     get.property = NodeProperty::Variable(Some(variable));
     let mut set = BlueprintNode::new(ids.generate(), NodeTemplate::SetVariable, Vec2::ZERO);
     set.property = NodeProperty::Variable(Some(variable));
-    let titles = variable_access_titles(&definition);
+    let titles = variable_access_titles(&definition, None);
     assert_eq!(variable_access_title(&get, &titles), Some("Get Health"));
     assert_eq!(variable_access_title(&set, &titles), Some("Set Health"));
     definition.variables[0].name = "MaxHealth".into();
-    let renamed = variable_access_titles(&definition);
+    let renamed = variable_access_titles(&definition, None);
     assert_eq!(variable_access_title(&get, &renamed), Some("Get MaxHealth"));
     assert_eq!(get.title, get.template.title());
     set.title = "Restore Health".into();

@@ -377,7 +377,11 @@ impl BlueprintViews {
             .unwrap_or_default();
         let variable_titles = metadata
             .as_ref()
-            .map(|metadata| variable_access::variable_access_titles(&metadata.definition))
+            .map(|metadata| {
+                let blueprint_editor::GraphTarget::Definition { graph, .. } =
+                    metadata.context.graph;
+                variable_access::variable_access_titles(&metadata.definition, Some(graph))
+            })
             .filter(|titles| !titles.is_empty());
         if state.inspector.variable_access_titles.as_deref() != variable_titles.as_ref() {
             state.inspector.variable_access_titles = variable_titles.map(Arc::new);

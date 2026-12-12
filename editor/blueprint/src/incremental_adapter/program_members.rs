@@ -158,6 +158,17 @@ fn member_diffs(
                     }
                     result.nodes.extend(nodes);
                 }
+                Some(DeclValue::Local(row)) => {
+                    let DeclKey::Local(graph, _) = edit.key else {
+                        unreachable!()
+                    };
+                    result.nodes.push(crate::local_authoring::snapshot_node(
+                        owner,
+                        payload.definition,
+                        graph,
+                        row,
+                    )?);
+                }
                 Some(DeclValue::Node { node, presentation }) => {
                     let DeclKey::Node(graph, _) = edit.key else {
                         unreachable!()
@@ -202,28 +213,40 @@ fn member_diffs(
     let mut pin_groups = BTreeSet::new();
     for edit in &payload.edits {
         match edit.key {
-            DeclKey::Variable(id) => {
-                let reference = behavior::member_ref(owner, payload.definition, "variables", id);
-                if edit.before.is_none() || edit.after.is_none() {
-                    let neighbor = |key| match key {
-                        Some(DeclKey::Variable(id)) => Some(id),
-                        _ => None,
-                    };
-                    let anchor = Some(SemanticValue::Text(
-                        serde_json::json!({
-                            "previous": neighbor(edit.previous), "next": neighbor(edit.next)
-                        })
-                        .to_string(),
-                    ));
-                    append_property(
-                        &mut forward,
-                        &mut reverse,
-                        reference,
-                        "behavior.variable_order_anchor",
-                        edit.before.as_ref().and(anchor.clone()),
-                        edit.after.as_ref().and(anchor),
-                    );
+            DeclKey::Variable(_) | DeclKey::Local(..) => {
+                if edit.before.is_some() && edit.after.is_some() {
+                    continue;
                 }
+                let (reference, property) = match edit.key {
+                    DeclKey::Variable(id) => (
+                        behavior::member_ref(owner, payload.definition, "variables", id),
+                        "behavior.variable_order_anchor",
+                    ),
+                    DeclKey::Local(graph, id) => (
+                        crate::local_authoring::local_ref(owner, payload.definition, graph, id),
+                        "behavior.local_order_anchor",
+                    ),
+                    _ => unreachable!(),
+                };
+                let neighbor = |key| match key {
+                    Some(DeclKey::Variable(id)) => Some(id.into_raw()),
+                    Some(DeclKey::Local(_, id)) => Some(id.into_raw()),
+                    _ => None,
+                };
+                let anchor = Some(SemanticValue::Text(
+                    serde_json::json!({
+                        "previous": neighbor(edit.previous), "next": neighbor(edit.next)
+                    })
+                    .to_string(),
+                ));
+                append_property(
+                    &mut forward,
+                    &mut reverse,
+                    reference,
+                    property,
+                    edit.before.as_ref().and(anchor.clone()),
+                    edit.after.as_ref().and(anchor),
+                );
             }
             DeclKey::Interface(_) => {}
             DeclKey::Node(graph, id) => {

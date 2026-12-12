@@ -1,8 +1,8 @@
-//! Row drag input adapter for author instance variables.
+//! Row drag input adapter for instance and graph variables.
 
 use std::{cell::RefCell, collections::BTreeMap, mem, rc::Rc, sync::Arc};
 
-use blueprint_editor::{BlueprintDefinition, VariableDeclaration, VariableId};
+use blueprint_editor::BlueprintDefinition;
 use eui::{DeclarativeUi, TreeGrid, TreeGridRowDragHandler, TreeGridRowId, UiModifiers, WidgetId};
 use math::Vec2;
 
@@ -13,7 +13,7 @@ use crate::{
     blueprint_surface::CanvasGeometry,
 };
 
-use super::{MemberVariablesAuthor, variable_ref};
+use super::{MemberKey, MemberVariablesAuthor};
 
 #[derive(Default)]
 pub(super) struct DragSource {
@@ -47,7 +47,7 @@ impl DragSource {
         ui: &mut DeclarativeUi,
         grid: WidgetId,
         author: Option<&MemberVariablesAuthor>,
-        visible: &Rc<BTreeMap<TreeGridRowId, VariableId>>,
+        visible: &Rc<BTreeMap<TreeGridRowId, MemberKey>>,
     ) {
         let source = author.zip(self.geometry).filter(|(author, geometry)| {
             let context = author.context.graph_context();
@@ -95,30 +95,20 @@ struct VariableRowDrag {
     context: DeclarationContext,
     geometry: CanvasGeometry,
     definition: Arc<BlueprintDefinition>,
-    rows: Rc<BTreeMap<TreeGridRowId, VariableId>>,
+    rows: Rc<BTreeMap<TreeGridRowId, MemberKey>>,
     drops: Rc<RefCell<Vec<BlueprintVariableDrop>>>,
-}
-
-impl VariableRowDrag {
-    fn member(&self, row: TreeGridRowId) -> Option<&VariableDeclaration> {
-        let id = self.rows.get(&row)?;
-        self.definition
-            .variables
-            .iter()
-            .find(|member| member.id == *id)
-    }
 }
 
 impl TreeGridRowDragHandler for VariableRowDrag {
     fn drag_label(&self, row: TreeGridRowId) -> Option<&str> {
-        Some(&self.member(row)?.name)
+        self.rows.get(&row)?.name(&self.definition, self.context)
     }
 
     fn drop_row(&mut self, row: TreeGridRowId, point: Vec2, modifiers: UiModifiers) {
         if self.geometry.screen_to_document(point).is_none() {
             return;
         }
-        let Some(member) = self.member(row) else {
+        let Some(label) = self.drag_label(row) else {
             return;
         };
         let mode = match (modifiers.control || modifiers.command, modifiers.alt) {
@@ -129,8 +119,8 @@ impl TreeGridRowDragHandler for VariableRowDrag {
         self.drops.borrow_mut().push(BlueprintVariableDrop {
             context: self.geometry.context,
             geometry: self.geometry,
-            variable: variable_ref(self.context, member.id),
-            label: member.name.clone(),
+            variable: self.rows[&row].reference(self.context),
+            label: label.to_owned(),
             point,
             mode,
         });

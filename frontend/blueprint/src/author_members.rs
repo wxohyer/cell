@@ -152,6 +152,9 @@ pub enum MemberFormEvent {
     Submit(AuthorMemberRequest),
 }
 
+pub(crate) const LOCAL_CREATE: &str = "behavior.local_create";
+pub(crate) const LOCAL_SET: &str = "behavior.local_set";
+pub(crate) const LOCAL_DELETE: &str = "behavior.local_delete";
 pub(crate) const VARIABLE_CREATE: &str = "behavior.variable_create";
 pub(crate) const VARIABLE_SET: &str = "behavior.variable_set";
 pub(crate) const VARIABLE_DELETE: &str = "behavior.variable_delete";
@@ -198,7 +201,7 @@ impl FormLayout {
                 MemberCategory::Function,
             ],
             Self::Functions => &[MemberCategory::Function, MemberCategory::Task],
-            Self::MemberVariable => &[MemberCategory::Variable],
+            Self::MemberVariable => &[MemberCategory::Variable, MemberCategory::Local],
             Self::MemberFunction => &[MemberCategory::Function],
         }
     }

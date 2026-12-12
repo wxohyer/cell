@@ -51,6 +51,13 @@ Slot 初值。已有节点或公开接口仍引用目标时，提交校验会拒
 节点类型为 `blueprint.program.get_variable` 或 `blueprint.program.set_variable`。命令从当前作者
 声明解析 Pin 类型，并一次提交节点、绑定、Pin 和位置。位置使用与普通节点创建相同的画布坐标。
 
+独立 Program 的图局部变量使用 `behavior.local_create`、`behavior.local_set` 和
+`behavior.local_delete`。创建以完整图引用为目标，修改和删除以完整 `blueprint.local` 引用为
+目标。局部变量只在所属图内可访问。类型变化在同一次文档命令中重绑该图的 GetLocal 和
+SetLocal，引脚身份及兼容连线保留。删除仍在使用的局部变量或造成连线类型冲突的修改会被拒绝。
+创建 `blueprint.program.get_local` 或 `blueprint.program.set_local` 时，向 `blueprint.node_create`
+的 `blueprint.variable` 传入目标图内的完整 `blueprint.local` 引用可在一次命令中绑定声明。
+
 独立 Program 使用 `behavior.function_create` 创建带类型化输入和输出的函数。命令同时创建
 函数声明、专属实现图、函数入口、返回节点和起始执行连线。无窗口调用可显式传入
 `behavior.visibility=private`，省略时沿用共享命令的公开可见性。`behavior.interface_set` 编辑

@@ -400,24 +400,24 @@ impl Working {
         let Some((node, presentation)) = planned else {
             return Err(invalid("variable access requires a variable node template"));
         };
-        if !matches!(
-            node.template,
-            NodeTemplate::GetVariable | NodeTemplate::SetVariable
-        ) {
-            return Err(invalid(
-                "only GetVariable and SetVariable can bind an instance variable",
-            ));
-        }
         let SemanticValue::Reference(variable) = variable else {
-            return Err(invalid("complete instance variable reference required"));
+            return Err(invalid("complete variable reference required"));
         };
-        let variable = behavior::member_id(
-            variable,
-            self.base.asset.into_raw(),
-            definition,
-            "variables",
-        )?;
-        let property = NodeProperty::Variable(Some(variable));
+        let document = self.base.asset.into_raw();
+        let property = match node.template {
+            NodeTemplate::GetVariable | NodeTemplate::SetVariable => NodeProperty::Variable(Some(
+                behavior::member_id(variable, document, definition, "variables")?,
+            )),
+            NodeTemplate::GetLocal | NodeTemplate::SetLocal => {
+                let (owner, local) =
+                    crate::local_authoring::local_target(document, definition, variable)?;
+                if owner != graph {
+                    return Err(invalid("local variable belongs to a different graph"));
+                }
+                NodeProperty::Local(Some(local))
+            }
+            _ => return Err(invalid("variable access requires a variable node template")),
+        };
         let mut view = blueprint_definition::SignatureNodeView::from(&node);
         view.property = &property;
         let expected = self.emit_signature_for(graph, view)?;

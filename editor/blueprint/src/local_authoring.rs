@@ -24,6 +24,29 @@ pub fn local_ref(
         .unwrap(),
     )
 }
+pub(crate) fn local_target(
+    document: CellId,
+    definition: DefinitionId,
+    reference: &SemanticRef,
+) -> Result<(GraphId, LocalVariableId), ProjectCommandError> {
+    let SemanticIdentity::DocumentPath { path, .. } = &reference.identity else {
+        return Err(fail("complete graph/local identity required"));
+    };
+    let (prefix, local) = path
+        .as_str()
+        .rsplit_once("/locals/")
+        .ok_or_else(|| fail("graph/local path missing"))?;
+    let (_, graph) = prefix
+        .rsplit_once("/graphs/")
+        .ok_or_else(|| fail("graph/local owner missing"))?;
+    let graph = graph.parse().map_err(|_| fail("invalid graph identity"))?;
+    let local = local.parse().map_err(|_| fail("invalid local identity"))?;
+    if local_ref(document, definition, graph, local) != *reference {
+        return Err(fail("foreign graph/local"));
+    }
+    Ok((graph, local))
+}
+
 pub fn schema() -> ProjectDomainSchema {
     schema_ref().clone()
 }
@@ -53,53 +76,65 @@ pub fn append_snapshot(
             );
         }
         for local in &graph.locals {
-            let reference = local_ref(document, definition.id, graph.id, local.id);
-            let readonly = |value| SemanticProperty {
-                value,
-                mutable: false,
-                sensitive: false,
-            };
-            snapshot.nodes.push(SemanticNode {
-                kind: reference.kind.clone(),
-                reference: reference.clone(),
-                label: local.name.clone(),
-                description: None,
-                state: SemanticState {
-                    enabled: true,
-                    ..Default::default()
-                },
-                origin: None,
-                properties: std::collections::BTreeMap::from([
-                    (
-                        name("behavior.declaration"),
-                        readonly(SemanticValue::Text(
-                            serde_json::to_string(local).map_err(|e| fail(e.to_string()))?,
-                        )),
-                    ),
-                    (
-                        name("behavior.name"),
-                        readonly(SemanticValue::Text(local.name.clone())),
-                    ),
-                    (
-                        name("behavior.type"),
-                        readonly(crate::public_interface::pin_type_semantic(local.data_type)),
-                    ),
-                ]),
-                relations: vec![SemanticRelation {
-                    kind: name("semantic.contained_by"),
-                    source: reference,
-                    target: parent.clone(),
-                    label: None,
-                }],
-                affordances: ops
-                    .iter()
-                    .filter(|o| o.action.operation.as_str() != "behavior.local_create")
-                    .map(|o| o.action.clone())
-                    .collect(),
-            });
+            snapshot
+                .nodes
+                .push(snapshot_node(document, definition.id, graph.id, local)?);
         }
     }
     Ok(())
+}
+
+pub(crate) fn snapshot_node(
+    document: CellId,
+    definition: DefinitionId,
+    graph: GraphId,
+    local: &LocalVariableDeclaration,
+) -> Result<SemanticNode, ProjectCommandError> {
+    let reference = local_ref(document, definition, graph, local.id);
+    let readonly = |value| SemanticProperty {
+        value,
+        mutable: false,
+        sensitive: false,
+    };
+    Ok(SemanticNode {
+        kind: reference.kind.clone(),
+        reference: reference.clone(),
+        label: local.name.clone(),
+        description: None,
+        state: SemanticState {
+            enabled: true,
+            ..Default::default()
+        },
+        origin: None,
+        properties: std::collections::BTreeMap::from([
+            (
+                name("behavior.declaration"),
+                readonly(SemanticValue::Text(
+                    serde_json::to_string(local).map_err(|e| fail(e.to_string()))?,
+                )),
+            ),
+            (
+                name("behavior.name"),
+                readonly(SemanticValue::Text(local.name.clone())),
+            ),
+            (
+                name("behavior.type"),
+                readonly(crate::public_interface::pin_type_semantic(local.data_type)),
+            ),
+        ]),
+        relations: vec![SemanticRelation {
+            kind: name("semantic.contained_by"),
+            source: reference,
+            target: graph_semantic_ref(document, GraphTarget::Definition { definition, graph }),
+            label: None,
+        }],
+        affordances: schema_ref()
+            .operations
+            .iter()
+            .filter(|o| o.action.operation.as_str() != "behavior.local_create")
+            .map(|o| o.action.clone())
+            .collect(),
+    })
 }
 pub fn apply(
     document: CellId,

@@ -177,7 +177,7 @@ fn real_drag_freezes_member_source_and_resolves_modifiers_only_at_release() {
     for action in tick(&mut ui, &mut input).actions {
         panel.action(&mut ui, &action);
     }
-    assert_eq!(panel.selected, Some(member));
+    assert_eq!(panel.selected, Some(MemberKey::Instance(member)));
     input.key_input(UiInputKey::Enter, true, false);
     input.key_input(UiInputKey::Enter, false, false);
     for action in tick(&mut ui, &mut input).actions {

@@ -1,10 +1,11 @@
-//! Independently mounted author view of a Blueprint's instance variables.
+//! Independently mounted author view of instance and current-graph variables.
 
 use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
 use blueprint_editor::{
-    AuthorValue, BlueprintDefinition, NodeProperty, PinType, TypeDeclaration, TypeDeclarationKind,
-    VariableDeclaration, VariableId, behavior::member_ref,
+    AuthorValue, BlueprintDefinition, GraphId, GraphTarget, LocalVariableDeclaration,
+    LocalVariableId, NodeProperty, PinType, TypeDeclaration, TypeDeclarationKind, VariableId,
+    behavior::member_ref,
 };
 use cell_semantics::SemanticValue;
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
@@ -17,8 +18,8 @@ use eui::{
 use crate::{
     author_members::{
         AuthorMemberRequest, AuthorMemberSelection, BlueprintAuthorForm, DeclarationContext,
-        MemberCategory, MemberFormEvent, PANEL_TYPES, VARIABLE_CREATE, VARIABLE_DELETE,
-        VARIABLE_SET, scalar_text,
+        LOCAL_CREATE, LOCAL_DELETE, LOCAL_SET, MemberCategory, MemberFormEvent, PANEL_TYPES,
+        VARIABLE_CREATE, VARIABLE_DELETE, VARIABLE_SET, scalar_text,
     },
     blueprint_actions::BlueprintVariableDrop,
     blueprint_availability::BlueprintAvailability,
@@ -32,7 +33,7 @@ mod tests;
 
 thread_local! {
     static PANEL: ParsedTemplate = ParsedTemplate::parse(
-        "blueprint", "member-variables", 2, include_str!("../ui/member-variables.eui.xml"),
+        "blueprint", "member-variables", 3, include_str!("../ui/member-variables.eui.xml"),
         include_str!("../ui/member-tools.eui.css"),
     ).expect("member variables panel");
     static DELETE: ParsedTemplate = ParsedTemplate::parse(
@@ -70,27 +71,90 @@ pub enum MemberVariablesOutcome {
     Unchanged,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MemberKey {
+    Instance(VariableId),
+    Local(GraphId, LocalVariableId),
+}
+
+impl MemberKey {
+    fn reference(self, context: DeclarationContext) -> cell_semantics::SemanticRef {
+        match self {
+            Self::Instance(id) => variable_ref(context, id),
+            Self::Local(graph, id) => blueprint_editor::local_authoring::local_ref(
+                context.asset.into_raw(),
+                context.definition,
+                graph,
+                id,
+            ),
+        }
+    }
+
+    fn row(self, context: DeclarationContext) -> TreeGridRowId {
+        match self {
+            Self::Instance(id) => row_id(context, id),
+            Self::Local(graph, id) => TreeGridRowId::new_v5(
+                &group_id(context),
+                format!("graphs/{graph}/locals/{id}").as_bytes(),
+            ),
+        }
+    }
+
+    fn name(self, definition: &BlueprintDefinition, context: DeclarationContext) -> Option<&str> {
+        match self {
+            Self::Instance(id) => definition
+                .variables
+                .iter()
+                .find(|item| item.id == id)
+                .map(|v| v.name.as_str()),
+            Self::Local(graph, id) if Some(graph) == context.graph => locals(definition, context)
+                .iter()
+                .find(|item| item.id == id)
+                .map(|v| v.name.as_str()),
+            _ => None,
+        }
+    }
+}
+
+fn locals(
+    definition: &BlueprintDefinition,
+    context: DeclarationContext,
+) -> &[LocalVariableDeclaration] {
+    context
+        .graph
+        .and_then(|id| definition.graphs.iter().find(|g| g.id == id))
+        .map_or(&[], |graph| graph.locals.as_slice())
+}
+
 #[derive(Clone, Copy)]
 enum Operation {
     Create,
-    Edit(VariableId),
-    Delete(VariableId),
+    CreateLocal,
+    Edit(MemberKey),
+    Delete(MemberKey),
 }
 
 impl Operation {
     fn name(self) -> &'static str {
         match self {
             Self::Create => VARIABLE_CREATE,
+            Self::CreateLocal => LOCAL_CREATE,
+            Self::Edit(MemberKey::Local(..)) => LOCAL_SET,
+            Self::Delete(MemberKey::Local(..)) => LOCAL_DELETE,
             Self::Edit(_) => VARIABLE_SET,
             Self::Delete(_) => VARIABLE_DELETE,
         }
     }
 
-    fn variable(self) -> Option<VariableId> {
+    fn variable(self) -> Option<MemberKey> {
         match self {
-            Self::Create => None,
+            Self::Create | Self::CreateLocal => None,
             Self::Edit(id) | Self::Delete(id) => Some(id),
         }
+    }
+
+    fn is_local(self) -> bool {
+        matches!(self, Self::CreateLocal) || matches!(self.variable(), Some(MemberKey::Local(..)))
     }
 }
 
@@ -122,8 +186,8 @@ struct Pending {
 pub struct MemberVariablesPanel {
     template: TemplateInstance,
     author: Option<MemberVariablesAuthor>,
-    visible: Rc<BTreeMap<TreeGridRowId, VariableId>>,
-    selected: Option<VariableId>,
+    visible: Rc<BTreeMap<TreeGridRowId, MemberKey>>,
+    selected: Option<MemberKey>,
     selection_before_gap: Option<TreeGridRowId>,
     query: String,
     searching: bool,
@@ -244,8 +308,8 @@ impl MemberVariablesPanel {
     /// An unqualified projection must not keep any editable data. Preserve only
     /// the scoped row key for the next authorized read in the same session.
     pub fn clear_for_read_gap(&mut self, ui: &mut DeclarativeUi) -> Result<(), String> {
-        if self.author.is_some() {
-            let selection = self.selected.and_then(|id| self.row_id(id));
+        if let Some(author) = &self.author {
+            let selection = self.selected.map(|id| id.row(author.context));
             self.set_author(ui, None)?;
             self.selection_before_gap = selection;
         }
@@ -278,9 +342,11 @@ impl MemberVariablesPanel {
         let same_source = pair.is_some_and(|(a, b)| same_document(a.context, b.context));
         let switched_graph = pair.is_some_and(|(a, b)| a.context.graph != b.context.graph);
         let refresh_rows = !same_source
+            || switched_graph
             || pair.is_some_and(|(a, b)| {
                 !Arc::ptr_eq(&a.definition, &b.definition)
                     && (a.definition.variables != b.definition.variables
+                        || locals(&a.definition, a.context) != locals(&b.definition, b.context)
                         || a.definition.bindings != b.definition.bindings
                         || a.definition.types != b.definition.types
                         || a.definition.imports != b.definition.imports
@@ -472,6 +538,8 @@ impl MemberVariablesPanel {
         if activated {
             let operation = if action.source == self.id("member-add") {
                 Some(Operation::Create)
+            } else if action.source == self.id("member-add-local") {
+                Some(Operation::CreateLocal)
             } else if action.source == self.id("member-edit") {
                 self.selected.map(Operation::Edit)
             } else if action.source == self.id("member-remove") {
@@ -505,46 +573,69 @@ impl MemberVariablesPanel {
         let mut rows = Vec::new();
         let mut visible = BTreeMap::new();
         if let Some(author) = self.author.as_ref() {
-            for variable in &author.definition.variables {
-                let declaration = nominal_type(&author.definition, variable.data_type);
-                let ty = declaration
-                    .map(|item| item.name.as_str())
-                    .unwrap_or_else(|| type_name(variable.data_type));
+            let graph_locals = locals(&author.definition, author.context);
+            let instances = author.definition.variables.iter().map(|v| {
+                (
+                    MemberKey::Instance(v.id),
+                    v.name.as_str(),
+                    v.data_type,
+                    &v.default,
+                )
+            });
+            let scoped = graph_locals.iter().map(|v| {
+                (
+                    MemberKey::Local(author.context.graph.expect("local owner"), v.id),
+                    v.name.as_str(),
+                    v.data_type,
+                    &v.default,
+                )
+            });
+            let groups = author
+                .context
+                .graph
+                .filter(|_| !graph_locals.is_empty())
+                .map(|graph| {
+                    let root = group_id(author.context);
+                    (
+                        root,
+                        TreeGridRowId::new_v5(&root, graph.to_string().as_bytes()),
+                    )
+                });
+            let mut group = None;
+            for (key, name, data_type, value) in instances.chain(scoped) {
+                let declaration = nominal_type(&author.definition, data_type);
+                let ty =
+                    declaration.map_or_else(|| type_name(data_type), |item| item.name.as_str());
                 if !self.query.is_empty()
-                    && !variable.name.to_lowercase().contains(&self.query)
+                    && !name.to_lowercase().contains(&self.query)
                     && !ty.to_lowercase().contains(&self.query)
-                    && !variable
-                        .data_type
-                        .label()
-                        .to_lowercase()
-                        .contains(&self.query)
+                    && !data_type.label().to_lowercase().contains(&self.query)
                 {
                     continue;
                 }
-                let summary = default_caption(&variable.default, declaration, &author.definition);
-                let id = row_id(author.context, variable.id);
-                visible.insert(id, variable.id);
-                rows.push(TreeGridRow::new(id, [variable.name.as_str(), ty, &summary]));
-                // Bounded preview only. The declaration editor still receives the
-                // complete validated value and its original field identities.
+                let summary = default_caption(value, declaration, &author.definition);
+                let id = key.row(author.context);
+                visible.insert(id, key);
+                let mut row = TreeGridRow::new(id, [name, ty, &summary]);
+                if let Some((instances, scoped)) = groups {
+                    let (parent, label) = match key {
+                        MemberKey::Instance(_) => (instances, "实例变量"),
+                        MemberKey::Local(..) => (scoped, "局部变量"),
+                    };
+                    if group != Some(parent) {
+                        rows.push(TreeGridRow::new(parent, [label, "", ""]).with_expanded(true));
+                        group = Some(parent);
+                    }
+                    row = row.with_parent(parent);
+                }
+                rows.push(row);
                 let limit = rows.len().saturating_add(64);
-                append_components(
-                    &mut rows,
-                    id,
-                    &variable.default,
-                    &author.definition,
-                    0,
-                    limit,
-                );
+                append_components(&mut rows, id, value, &author.definition, 0, limit);
             }
         }
         let selected = self
             .selected
-            .and_then(|id| {
-                self.author
-                    .as_ref()
-                    .map(|author| row_id(author.context, id))
-            })
+            .and_then(|id| self.author.as_ref().map(|author| id.row(author.context)))
             .or_else(|| self.selection_before_gap.take())
             .filter(|id| visible.contains_key(id));
         self.selected = selected.and_then(|id| visible.get(&id).copied());
@@ -575,9 +666,12 @@ impl MemberVariablesPanel {
         if self.pending.is_some() {
             return Some("正在等待声明命令的结果".into());
         }
+        if operation.is_local() && author.context.graph.is_none() {
+            return Some("请先打开局部变量所属的图".into());
+        }
         if operation
             .variable()
-            .is_some_and(|id| variable(author, id).is_none())
+            .is_some_and(|id| id.name(&author.definition, author.context).is_none())
         {
             return Some("变量已从当前蓝图移除".into());
         }
@@ -600,11 +694,17 @@ impl MemberVariablesPanel {
         }
         let author = self.author.as_ref().expect("operation requires author");
         let baseline = author.context;
-        let variable = operation.variable().and_then(|id| variable(author, id));
+        let variable = operation
+            .variable()
+            .and_then(|id| id.name(&author.definition, author.context));
         let selection = AuthorMemberSelection {
             context: baseline,
-            category: MemberCategory::Variable,
-            target: variable.map(|item| variable_ref(baseline, item.id)),
+            category: if operation.is_local() {
+                MemberCategory::Local
+            } else {
+                MemberCategory::Variable
+            },
+            target: operation.variable().map(|key| key.reference(baseline)),
             graph: None,
         };
         let (edit_root, form) = BlueprintAuthorForm::new_member_variable(
@@ -621,7 +721,7 @@ impl MemberVariablesPanel {
                 let root = template.take_root();
                 let request = form.request(true)?;
                 let member = variable.expect("delete target is current");
-                let description = format!("删除变量「{}」？", member.name);
+                let description = format!("删除变量「{member}」？");
                 let usages = reference_summary(&author.definition, id);
                 self.mount_dialog_content(ui, Some(root))?;
                 let scene = ui.runtime_mut().scene_mut();
@@ -642,11 +742,20 @@ impl MemberVariablesPanel {
                     None,
                 )
             }
-            Operation::Create | Operation::Edit(_) => {
-                let (title, original) = if matches!(operation, Operation::Create) {
+            Operation::Create | Operation::CreateLocal | Operation::Edit(_) => {
+                let (title, original) = if matches!(operation, Operation::CreateLocal) {
+                    ("添加局部变量", None)
+                } else if matches!(operation, Operation::Create) {
                     ("添加变量", None)
                 } else {
-                    ("编辑变量", form.request(false).ok())
+                    (
+                        if operation.is_local() {
+                            "编辑局部变量"
+                        } else {
+                            "编辑变量"
+                        },
+                        form.request(false).ok(),
+                    )
                 };
                 (
                     title,
@@ -737,15 +846,20 @@ impl MemberVariablesPanel {
         if let Some(reason) = self.dialog_reason() {
             return Err(reason);
         }
-        let target = operation.variable().map_or_else(
-            || {
-                blueprint_editor::behavior::definition_ref(
-                    baseline.asset.into_raw(),
-                    baseline.definition,
-                )
-            },
-            |id| variable_ref(baseline, id),
-        );
+        let target = match operation {
+            Operation::Create => blueprint_editor::behavior::definition_ref(
+                baseline.asset.into_raw(),
+                baseline.definition,
+            ),
+            Operation::CreateLocal => blueprint_editor::graph_semantic_ref(
+                baseline.asset.into_raw(),
+                GraphTarget::Definition {
+                    definition: baseline.definition,
+                    graph: baseline.graph.ok_or("局部变量所属图已关闭")?,
+                },
+            ),
+            Operation::Edit(key) | Operation::Delete(key) => key.reference(baseline),
+        };
         if request.operation.as_str() != operation.name() || request.target != target {
             return Err("变量操作或声明身份已变化".into());
         }
@@ -784,17 +898,25 @@ impl MemberVariablesPanel {
             return false;
         }
         let request = &pending.submission.request;
-        if request.operation.as_str() == Operation::Create.name() {
+        if matches!(request.operation.as_str(), VARIABLE_CREATE | LOCAL_CREATE) {
             let expected_name = request
                 .arguments
                 .iter()
                 .find(|(key, _)| key.as_str() == "behavior.name")
                 .map(|(_, value)| value);
-            if let Some(item) = author.definition.variables.iter().find(|item| {
-                matches!(expected_name, Some(SemanticValue::Text(name)) if name == &item.name)
+            let created = if request.operation.as_str() == LOCAL_CREATE {
+                locals(&author.definition, author.context).iter().find(|item| {
+                    matches!(expected_name, Some(SemanticValue::Text(name)) if name == &item.name)
+                    && !locals(&pending.before, author.context).iter().any(|old| old.id == item.id)
+                }).map(|v| MemberKey::Local(author.context.graph.expect("local owner"), v.id))
+            } else {
+                author.definition.variables.iter().find(|item| {
+                    matches!(expected_name, Some(SemanticValue::Text(name)) if name == &item.name)
                     && !pending.before.variables.iter().any(|old| old.id == item.id)
-            }) {
-                self.selected = Some(item.id);
+                }).map(|v| MemberKey::Instance(v.id))
+            };
+            if let Some(key) = created {
+                self.selected = Some(key);
                 self.clear_search(ui);
             }
         }
@@ -805,6 +927,7 @@ impl MemberVariablesPanel {
     fn sync(&mut self, ui: &mut DeclarativeUi) {
         self.sync_drag_source(ui);
         let create_reason = self.operation_reason(Operation::Create);
+        let local_reason = self.operation_reason(Operation::CreateLocal);
         let edit_reason = self
             .selected
             .map(|id| self.operation_reason(Operation::Edit(id)));
@@ -826,17 +949,17 @@ impl MemberVariablesPanel {
                     .set_columns(columns(width));
             });
         }
-        let total = self
-            .author
-            .as_ref()
-            .map_or(0, |author| author.definition.variables.len());
+        let total = self.author.as_ref().map_or(0, |author| {
+            author.definition.variables.len() + locals(&author.definition, author.context).len()
+        });
         let count = if self.query.is_empty() {
-            format!("实例变量  {total}")
+            format!("变量  {total}")
         } else {
-            format!("实例变量  {}/{total}", self.visible.len())
+            format!("变量  {}/{total}", self.visible.len())
         };
         projection::label(scene, self.id("member-count"), &count);
         projection::button(scene, self.id("member-add"), create_reason.is_none());
+        projection::button(scene, self.id("member-add-local"), local_reason.is_none());
         projection::button(scene, self.id("member-edit"), edit_reason == Some(None));
         projection::button(scene, self.id("member-remove"), delete_reason == Some(None));
         let status = if self.visible.is_empty() && !self.query.is_empty() {
@@ -846,9 +969,9 @@ impl MemberVariablesPanel {
                 .as_ref()
                 .and_then(|reason| reason.as_deref())
                 .or_else(|| delete_reason.as_ref().and_then(|reason| reason.as_deref()))
-                .or(create_reason.as_deref())
+                .or_else(|| local_reason.as_ref().and(create_reason.as_deref()))
                 .unwrap_or(if total == 0 {
-                    "暂无实例变量，点击 + 新建"
+                    "暂无变量，点击 + 新建"
                 } else {
                     ""
                 })
@@ -898,7 +1021,7 @@ impl MemberVariablesPanel {
                 }
                 form.sync(ui, reason.is_none(), reason.as_deref().unwrap_or(""));
                 let button = form.member_variable_control_id("member-apply").unwrap();
-                let label = if matches!(dialog.operation, Operation::Create) {
+                let label = if dialog.operation.variable().is_none() {
                     "创建"
                 } else {
                     "确认修改"
@@ -977,8 +1100,10 @@ impl MemberVariablesPanel {
 
 fn columns(width: f32) -> Vec<TreeGridColumn> {
     let usable = (width - 10.).max(0.);
-    let name = (usable * 0.39).round();
-    let ty = (usable * 0.27).round();
+    // Fit Quaternion in the default 300 px dock; keep both adjacent
+    // columns usable in a narrower pane.
+    let ty = (usable * 0.27).max(92.).min(usable * 0.34).round();
+    let name = ((usable - ty) * 0.53).round();
     vec![
         TreeGridColumn::new("名称", name),
         TreeGridColumn::new("类型", ty),
@@ -1061,14 +1186,6 @@ fn append_components(
 
 fn same_document(a: DeclarationContext, b: DeclarationContext) -> bool {
     a.project == b.project && a.asset == b.asset && a.definition == b.definition
-}
-
-fn variable(author: &MemberVariablesAuthor, id: VariableId) -> Option<&VariableDeclaration> {
-    author
-        .definition
-        .variables
-        .iter()
-        .find(|variable| variable.id == id)
 }
 
 fn variable_ref(context: DeclarationContext, id: VariableId) -> cell_semantics::SemanticRef {
@@ -1166,13 +1283,18 @@ fn default_caption(
     }
 }
 
-fn reference_summary(definition: &BlueprintDefinition, id: VariableId) -> String {
+fn reference_summary(definition: &BlueprintDefinition, id: MemberKey) -> String {
     const PREVIEW_LIMIT: usize = 32;
     let mut total = 0;
     let mut locations = Vec::new();
     for graph in &definition.graphs {
         for node in &graph.data.nodes {
-            if node.property == NodeProperty::Variable(Some(id)) {
+            if match id {
+                MemberKey::Instance(id) => node.property == NodeProperty::Variable(Some(id)),
+                MemberKey::Local(owner, id) => {
+                    owner == graph.id && node.property == NodeProperty::Local(Some(id))
+                }
+            } {
                 total += 1;
                 if locations.len() < PREVIEW_LIMIT {
                     locations.push(format!("{} / {}", graph.name, node.title));
@@ -1181,7 +1303,9 @@ fn reference_summary(definition: &BlueprintDefinition, id: VariableId) -> String
         }
     }
     for interface in &definition.interfaces {
-        if interface.variable == Some(id) {
+        if let MemberKey::Instance(id) = id
+            && interface.variable == Some(id)
+        {
             total += 1;
             if locations.len() < PREVIEW_LIMIT {
                 locations.push(format!("属性接口 / {}", interface.name));

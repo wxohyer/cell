@@ -141,7 +141,9 @@ fn input_device_change_refreshes_only_its_node_mesh() {
 
 #[test]
 fn variable_rename_refreshes_only_the_bound_node_meshes() {
-    use blueprint_editor::NodeProperty;
+    use blueprint_editor::{
+        AuthorValue, BlueprintDefinition, NodeProperty, PinType, VariableDeclaration,
+    };
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
     let variable = SequenceIdGenerator::new(875_000).generate();
@@ -157,10 +159,16 @@ fn variable_rename_refreshes_only_the_bound_node_meshes() {
     let mut renderer = Renderer::new(&mut font, None);
     let mut cache = PanCache::default();
     for (name, rebuilds) in [("Health", 3), ("MaxHealth", 5)] {
-        let titles = Arc::new(BTreeMap::from([(
-            variable,
-            (format!("Get {name}"), format!("Set {name}")),
-        )]));
+        let mut definition = BlueprintDefinition::new(SequenceIdGenerator::new(876_000).generate());
+        definition.variables.push(VariableDeclaration {
+            id: variable,
+            name: name.into(),
+            data_type: PinType::Integer,
+            default: AuthorValue::Integer(0),
+        });
+        let titles = Arc::new(
+            crate::blueprint_surface::variable_access::variable_access_titles(&definition, None),
+        );
         assert!(cache.prepare_selection_with_wires(
             &mut renderer,
             &graph,

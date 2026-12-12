@@ -411,6 +411,36 @@ fn reader_rejects_fabricated_result_and_wrong_operations_even_with_extra_grants(
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
+fn extra_grants_do_not_enable_diagnostics_on_number_tasks() {
+    for reader in [
+        NativeInvoker::TaskFactory(|_, ctx| {
+            let _ = ctx.log("undeclared");
+            Ok(ctx.public_number_read().into_native(&["value"]))
+        }),
+        NativeInvoker::TaskFactory(|_, ctx| {
+            Ok(ctx
+                .public_number_read()
+                .with_progress("undeclared")
+                .into_native(&["value"]))
+        }),
+    ] {
+        let error = start_reader(
+            reader,
+            &[
+                "ui.public_property.read",
+                task::LOG_CAPABILITY,
+                task::PROGRESS_CAPABILITY,
+                HOST_PROGRESS_CAPABILITY,
+            ],
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error.kind(), NodeErrorKind::PermissionDenied);
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn legacy_animator_task_stays_unavailable_even_with_matching_number_signature() {
     let mut spec = read_task_spec();
     spec.host_context = Some(HostContextSpec::BoundObject {

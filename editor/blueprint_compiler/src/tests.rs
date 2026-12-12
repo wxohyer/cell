@@ -482,7 +482,10 @@ fn disabled_legacy_input_keeps_ready_executable_in_full_and_trial_compiles() {
         assert_eq!(program.handlers.len(), 1);
         assert_eq!(program.handlers[0].host_event, "blueprint.ready");
         let (result, host) = run_startup_vm(program);
-        assert!(matches!(result.state, blueprint::InvocationState::Completed(_)));
+        assert!(matches!(
+            result.state,
+            blueprint::InvocationState::Completed(_)
+        ));
         assert_eq!(host.console_messages, ["pure compiler output"]);
     }
     assert!(trial_definition(&definition, graph, Some(entry)).is_err());
@@ -818,7 +821,10 @@ fn a_task_result_requires_the_completed_path_before_reading() {
     }
     definition.graphs[0].data.connections = vec![call, completed, read];
     let (step, host) = run_startup_vm(compile(&definition, owner, source).unwrap());
-    assert!(matches!(step.state, blueprint::InvocationState::Completed(_)));
+    assert!(matches!(
+        step.state,
+        blueprint::InvocationState::Completed(_)
+    ));
     assert_eq!(host.console_messages, ["42"]);
 }
 
@@ -1261,15 +1267,23 @@ fn flow_nodes_compile_through_the_authored_graph_and_preserve_control_inputs() {
     let program = compile(&definition, owner, source).unwrap();
     let compiled = &program.graphs[&definition.main_event_graph.unwrap()];
     assert_eq!(
-        compiled.nodes.values()
+        compiled
+            .nodes
+            .values()
             .filter(|n| matches!(n.kind, blueprint::NodeKind::FlowControl(_)))
             .count(),
         templates.len(),
     );
     let sequence_id = format!("editor_{sequence}");
-    assert_eq!(compiled.nodes[&sequence_id].execution_input_pins["out_0"], "open");
+    assert_eq!(
+        compiled.nodes[&sequence_id].execution_input_pins["out_0"],
+        "open"
+    );
     let (step, host) = run_startup_vm(program);
-    assert!(matches!(step.state, blueprint::InvocationState::Completed(_)));
+    assert!(matches!(
+        step.state,
+        blueprint::InvocationState::Completed(_)
+    ));
     assert_eq!(host.console_messages, ["pure compiler output"]);
 
     // 禁用序列后其所有出入边均不参与编译，作者图仍保留接线。
@@ -1283,7 +1297,11 @@ fn flow_nodes_compile_through_the_authored_graph_and_preserve_control_inputs() {
     let disabled = compile(&definition, owner, source).unwrap();
     let compiled = &disabled.graphs[&definition.main_event_graph.unwrap()];
     assert!(!compiled.nodes.contains_key(&sequence_id));
-    assert!(compiled.nodes[&format!("editor_{begin}")].execution_outputs.is_empty());
+    assert!(
+        compiled.nodes[&format!("editor_{begin}")]
+            .execution_outputs
+            .is_empty()
+    );
     assert!(run_startup_vm(disabled).1.console_messages.is_empty());
     assert_eq!(definition.graphs[0].data.connections.len(), 4);
 }
@@ -1456,7 +1474,10 @@ fn timeline_executes_play_update_event_and_finished_in_the_vm() {
     assert!(host.console_messages.iter().any(|m| m == "0"));
     assert!(host.console_messages.iter().any(|m| m == "mid_event"));
     assert!(host.console_messages.iter().any(|m| m == "1"));
-    assert_eq!(host.console_messages.last().map(String::as_str), Some("finished"));
+    assert_eq!(
+        host.console_messages.last().map(String::as_str),
+        Some("finished")
+    );
 }
 
 #[test]
@@ -1469,7 +1490,9 @@ fn math_expression_compiles_with_connected_and_default_inputs() {
     let expr = blueprint_definition::MathExpression::parse("(1 + x) * 2 + y").unwrap();
     math.property = NodeProperty::Text(expr.source().into());
     math.dynamic_pins = expr.pin_definitions();
-    math.pins = (0..math.dynamic_pins.len()).map(|_| ids.generate()).collect();
+    math.pins = (0..math.dynamic_pins.len())
+        .map(|_| ids.generate())
+        .collect();
     let data = &mut definition.graphs[0].data;
     let print = &data.nodes[1];
     // 仅连接 x（索引 0），y（索引 1）保持未连接由编译器补默认值 0.0，结果输出为索引 2。
@@ -1490,19 +1513,22 @@ fn math_expression_compiles_with_connected_and_default_inputs() {
     data.nodes.extend([x, math]);
 
     let (result, host) = run_startup_vm(compile(&definition, owner, source).unwrap());
-    assert!(matches!(result.state, blueprint::InvocationState::Completed(_)));
+    assert!(matches!(
+        result.state,
+        blueprint::InvocationState::Completed(_)
+    ));
     assert_eq!(host.console_messages, ["8"]);
 }
 
 #[test]
 fn embedded_hosts_compile_timeline_math_expression_and_flow_control_identically() {
     let cases = [
+        ("blueprint.ready", blueprint::ResourceKind::Blueprint, None),
         (
-            "blueprint.ready",
-            blueprint::ResourceKind::Blueprint,
-            None,
+            "ui.mount",
+            blueprint::ResourceKind::Ui,
+            Some(CompileModuleKind::Ui),
         ),
-        ("ui.mount", blueprint::ResourceKind::Ui, Some(CompileModuleKind::Ui)),
         (
             "scene.ready",
             blueprint::ResourceKind::Scene,
@@ -1530,7 +1556,9 @@ fn embedded_hosts_compile_timeline_math_expression_and_flow_control_identically(
         let expr = blueprint_definition::MathExpression::parse("a * 2 + 1").unwrap();
         math.property = NodeProperty::Text(expr.source().into());
         math.dynamic_pins = expr.pin_definitions();
-        math.pins = (0..math.dynamic_pins.len()).map(|_| ids.generate()).collect();
+        math.pins = (0..math.dynamic_pins.len())
+            .map(|_| ids.generate())
+            .collect();
 
         let data = &mut definition.graphs[0].data;
         let begin = data.nodes[0].clone();
@@ -1562,7 +1590,8 @@ fn embedded_hosts_compile_timeline_math_expression_and_flow_control_identically(
                 to_pin: print.pins[0],
             },
         ]);
-        data.nodes.extend([sequence, do_n, switch_int, timeline, math]);
+        data.nodes
+            .extend([sequence, do_n, switch_int, timeline, math]);
 
         let module = explicit_module.unwrap_or(CompileModuleKind::Blueprint {
             main_graph: definition.main_event_graph.unwrap(),
@@ -1648,4 +1677,57 @@ fn deep_function_cycle_allows_recursion_but_rejects_a_command_in_the_middle() {
     assert!(error.message.contains("Chain1023 → Chain1024"));
     def.graphs.last_mut().unwrap().data.nodes[0].enabled = false;
     validate_sync_entries(&def).unwrap();
+}
+
+#[test]
+fn unavailable_host_signature_identifies_its_author_node() {
+    let (mut definition, owner, source) = fixture();
+    let mut ids = SequenceIdGenerator::new(98_876_000);
+    let mut query = NodeData::new(ids.generate(), NodeTemplate::HostQuery);
+    query.property = NodeProperty::HostCall(HostCallProperty {
+        operation: Some(blueprint::HostOperation::UiGetText),
+        version: 1,
+    });
+    query.title = "ReadTitle".into();
+    let id = query.id;
+    definition.graphs[0].data.nodes.push(query);
+
+    let err = compile(&definition, owner, source).unwrap_err();
+    assert!(
+        err.message
+            .contains("host operation signature is unavailable"),
+        "{err}"
+    );
+    assert_eq!(err.graph, definition.main_event_graph);
+    assert_eq!(err.node, Some(id));
+    assert!(err.describe(&definition).contains("ReadTitle"));
+}
+
+#[test]
+fn missing_return_identifies_the_entry_and_recovers_when_wired() {
+    let (mut definition, owner, source) = fixture();
+    let mut ids = SequenceIdGenerator::new(98_877_000);
+    let output = PortDeclaration {
+        id: ids.generate(),
+        name: "value".into(),
+        data_type: PinType::Number,
+    };
+    let pin = output.id.to_string();
+    let (graph, _) = add_function(&mut definition, &mut ids, "ReadResult", vec![output]);
+    let body = &mut definition.graphs[1].data;
+    let entry = body.nodes[0].id;
+    let flow = wire(&body.nodes[0], "then", &body.nodes[1], "exec");
+    let value = NodeData::new(ids.generate(), NodeTemplate::Float);
+    body.connections
+        .push(wire(&value, "value", &body.nodes[1], &pin));
+    body.nodes.push(value);
+
+    let err = compile(&definition, owner, source).unwrap_err();
+    assert!(err.message.contains("without a typed Return"), "{err}");
+    assert_eq!(err.graph, Some(graph));
+    assert_eq!(err.node, Some(entry));
+    assert!(err.describe(&definition).contains("ReadResult"));
+
+    definition.graphs[1].data.connections.push(flow);
+    compile(&definition, owner, source).unwrap();
 }

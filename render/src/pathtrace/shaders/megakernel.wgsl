@@ -67,6 +67,7 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
     let bg_mode = params.sampling_flags.z & 7u;
     let debug_mode = (params.sampling_flags.z >> 3u) & 7u;
     let hide_rect_lights = (params.sampling_flags.z & 64u) != 0u;
+    let conservative_rr = (params.sampling_flags.z & 128u) != 0u;
     let write_guides = params.sampling_flags.w != 0u;
     let has_catcher = params.shadow_catcher.w > 0.0 && debug_mode == 0u && bg_mode != 0u;
 
@@ -226,7 +227,7 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
 
             if scattered_in_volume {
-                if bounce >= rr_start {
+                if !conservative_rr && bounce >= rr_start {
                     let p_survive = clamp(max(max(throughput.x, throughput.y), throughput.z), 0.05, 0.95);
                     if rand1(RNG_DIM_ROULETTE) > p_survive {
                         break;
@@ -357,9 +358,9 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
             // Capture denoiser auxiliary guides (albedo + world normal) following three-gpu-pathtracer:
             // look past pure mirrors and transmissive surfaces, while retaining a fallback if the
             // reflected/refracted ray escapes to the environment.
+            let is_mirror = surf.roughness <= 0.02 && surf.metallic >= 0.98;
+            let is_aux = !scatter.is_transmissive && !is_mirror;
             if write_guides && !guide_captured {
-                let is_mirror = surf.roughness <= 0.02 && surf.metallic >= 0.98;
-                let is_aux = !scatter.is_transmissive && !is_mirror;
                 guide_albedo = clamp(throughput * surf.color, vec3<f32>(0.0), vec3<f32>(1.0));
                 guide_normal = clamp(surf.normal, vec3<f32>(-1.0), vec3<f32>(1.0));
                 if is_aux || bounce >= 2u {
@@ -401,13 +402,20 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
             ray_orig = offset_ray_origin(hit.pos, scatter.direction, hit.geom_normal);
             ray_dir = scatter.direction;
 
-            // Russian Roulette termination after `roulette_start`.
-            if bounce >= rr_start {
-                let p_survive = clamp(max(max(throughput.x, throughput.y), throughput.z), 0.05, 0.95);
-                if rand1(RNG_DIM_ROULETTE) > p_survive {
-                    break;
+            // Only the continuation is sampled. Keep this vertex's emission, NEE and guides.
+            if bounce >= rr_start && bounce + 1u < max_bounces && (!conservative_rr || (is_aux && !med.is_active)) {
+                let peak = max(max(throughput.x, throughput.y), throughput.z);
+                var p_survive = clamp(peak, 0.05, 0.95);
+                if conservative_rr {
+                    // Limit the weight of rare survivors in dark indirect lighting.
+                    p_survive = sqrt(clamp(peak, 0.16, 1.0));
                 }
-                throughput /= p_survive;
+                if p_survive < 1.0 {
+                    if rand1(RNG_DIM_ROULETTE) > p_survive {
+                        break;
+                    }
+                    throughput /= p_survive;
+                }
             }
         }
     }

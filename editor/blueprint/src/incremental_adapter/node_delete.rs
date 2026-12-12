@@ -279,22 +279,22 @@ fn delete_map_bytes<T: Serialize>(
     before: Option<&T>,
     after: Option<&T>,
     count: usize,
-) -> i128 {
+) -> Result<i128, ProjectCommandError> {
     let value = |v: &T| pretty_record_contribution(v, 18) as i128;
-    match (before, after) {
+    Ok(match (before, after) {
         (Some(a), Some(b)) => value(b) - value(a),
         (Some(a), None) => {
             -value(a)
-                - serde_json::to_string(&id).unwrap().len() as i128
+                - i128::from(node_budget::compact_count(&id)?)
                 - if count == 1 { 38 } else { 22 }
         }
         (None, Some(b)) => {
             value(b)
-                + serde_json::to_string(&id).unwrap().len() as i128
+                + i128::from(node_budget::compact_count(&id)?)
                 + if count == 0 { 38 } else { 22 }
         }
         _ => 0,
-    }
+    })
 }
 
 fn delete_geometry(position: &[f32; 2], size: &[f32; 2]) -> bool {
@@ -305,13 +305,12 @@ fn delete_geometry(position: &[f32; 2], size: &[f32; 2]) -> bool {
         && size.iter().all(|v| *v > 0.)
 }
 
-
+#[path = "node_delete/apply_and_diffs.rs"]
+mod apply_and_diffs;
 #[path = "node_delete/patch_validation.rs"]
 mod patch_validation;
 #[path = "node_delete/plan_and_coverage.rs"]
 mod plan_and_coverage;
-#[path = "node_delete/apply_and_diffs.rs"]
-mod apply_and_diffs;
 
 pub(crate) use patch_validation::{decode, validate_persisted};
 

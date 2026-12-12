@@ -130,6 +130,51 @@ async fn command(s: &ProjectSessionHandle, c: ProjectCommand) -> ProjectSessionE
     );
     r
 }
+fn identity_inventory(
+    session: &ProjectSessionHandle,
+    asset: db::AssetId,
+    author: &ProjectAuthorDocument,
+) -> serde_json::Value {
+    let raw = bytes(author);
+    // Complete author reads return byte projections. Borrow their actual
+    // Core-owned typed root through the original qualified lease instead.
+    let lease = session
+        .session_author_root_lease(
+            session.manifest().project_id,
+            asset,
+            author.project_revision,
+            session.edit_cursor().unwrap(),
+            LIMIT as u64,
+        )
+        .unwrap();
+    assert_eq!(lease.author_revision(), author.document.revision);
+    assert_eq!(lease.materialize(session.as_ref(), LIMIT).unwrap(), raw);
+    let component = lease
+        .read_component(
+            session.as_ref(),
+            BlueprintProjectAdapter::new()
+                .working_state_schema()
+                .unwrap(),
+        )
+        .unwrap()
+        .expect("actual current Blueprint component");
+    let root = working_definition_from_component(component)
+        .expect("actual current Blueprint Working root");
+    let graphs = root
+        .graph_targets()
+        .map(|target| {
+            let graph = root.graph(target).unwrap();
+            serde_json::json!({"target":target,
+                "live_order":graph.nodes().map(|node|node.id).collect::<Vec<_>>(),
+                "known_records":graph.known_node_records().collect::<Vec<_>>()})
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({"graphs":graphs,
+            "known_nodes":root.known_node_identities().unwrap().collect::<Vec<_>>(),
+            "known_pins":root.known_pin_identities().unwrap().collect::<Vec<_>>(),
+            "known_handlers":root.known_handler_records().collect::<Vec<_>>(),
+            "accepted_insert_proofs":root.accepted_insert_proofs().unwrap().collect::<Vec<_>>()})
+}
 async fn case() {
     #[cfg(not(target_arch = "wasm32"))]
     let (directory, p, locator) = {
@@ -239,6 +284,14 @@ async fn case() {
     );
     assert_eq!(saved.saved_through, at);
     s.flush_session_recovery().await.unwrap();
+    let inventory = identity_inventory(&s, asset, &author(&s, asset).await);
+    assert!(
+        inventory["known_nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row[0] == serde_json::json!(node.id) && row[2] == false)
+    );
     let final_cursor = s.edit_cursor().unwrap();
     let final_history = s.history_state().unwrap();
     drop(initial);
@@ -263,7 +316,9 @@ async fn case() {
         .open_project(locator, ProjectAccessMode::Writable)
         .await
         .unwrap();
-    assert_eq!(bytes(&author(&reopened, asset).await), removed);
+    let restored = author(&reopened, asset).await;
+    assert_eq!(bytes(&restored), removed);
+    assert_eq!(identity_inventory(&reopened, asset, &restored), inventory);
     assert_eq!(reopened.edit_cursor().unwrap(), final_cursor);
     assert_eq!(reopened.history_state().unwrap(), final_history);
     assert_eq!(
@@ -374,39 +429,8 @@ mod new_process {
             .author_snapshot(asset, &raw, author.document.revision)
             .unwrap();
         assert!(snapshot.scope.is_none() && snapshot.next_cursor.is_none());
-        // Complete author reads return byte projections. Borrow their actual
-        // Core-owned typed root through the original qualified lease instead.
-        let lease = session
-            .session_author_root_lease(
-                session.manifest().project_id,
-                asset,
-                author.project_revision,
-                session.edit_cursor().unwrap(),
-                LIMIT as u64,
-            )
-            .unwrap();
-        assert_eq!(lease.author_revision(), author.document.revision);
-        assert_eq!(lease.materialize(session.as_ref(), LIMIT).unwrap(), raw);
-        let component = lease
-            .read_component(session.as_ref(), adapter.working_state_schema().unwrap())
-            .unwrap()
-            .expect("actual current Blueprint component");
-        let root = working_definition_from_component(component)
-            .expect("actual current Blueprint Working root");
-        let graphs = root
-            .graph_targets()
-            .map(|target| {
-                let graph = root.graph(target).unwrap();
-                serde_json::json!({"target":target,
-                "live_order":graph.nodes().map(|node|node.id).collect::<Vec<_>>(),
-                "known_records":graph.known_node_records().collect::<Vec<_>>()})
-            })
-            .collect::<Vec<_>>();
-        let value = serde_json::json!({"snapshot":snapshot,"graphs":graphs,
-            "known_nodes":root.known_node_identities().unwrap().collect::<Vec<_>>(),
-            "known_pins":root.known_pin_identities().unwrap().collect::<Vec<_>>(),
-            "known_handlers":root.known_handler_records().collect::<Vec<_>>(),
-            "accepted_insert_proofs":root.accepted_insert_proofs().unwrap().collect::<Vec<_>>()});
+        let mut value = identity_inventory(session, asset, author);
+        value["snapshot"] = serde_json::to_value(snapshot).unwrap();
         assert!(serde_json::to_vec(&value).unwrap().len() <= LIMIT);
         value
     }
@@ -652,7 +676,13 @@ mod new_process {
             saved,
             "new PID redo all seven original delete deltas"
         );
+        // The eighth step restores the logical Saved selection, separately
+        // from the seven authored deletes already checked above.
+        assert_eq!(saved_bytes(&s, asset).await, before);
+        command(&s, ProjectCommand::Redo).await;
+        assert_eq!(saved_bytes(&s, asset).await, saved);
         let current = author(&s, asset).await;
+        assert_eq!(proof(&s, asset, &current), expected);
         let document = decode_program(&bytes(&current)).unwrap();
         let node = call(&document);
         let target = GraphTarget::Definition {
@@ -685,12 +715,47 @@ mod new_process {
         )
         .await;
         assert_eq!(s.edit_cursor().unwrap().seq, previous_cursor.seq + 1);
-        let continued = bytes(&author(&s, asset).await);
+        let edited = author(&s, asset).await;
+        let continued = bytes(&edited);
+        let continued_inventory = identity_inventory(&s, asset, &edited);
         assert_eq!(
             call(&decode_program(&continued).unwrap()).title,
             "G4 new PID continued author"
         );
+        // A durable, unsaved edit extends the reanchored image through the WAL.
+        // The author must advance, while the physical Saved image stays frozen.
+        assert_eq!(
+            s.flush_session_recovery().await.unwrap(),
+            s.edit_cursor().unwrap().seq
+        );
+        drop(s);
+        drop(p);
+        let reopen = |state| async move {
+            let p = provider(directory, state);
+            let session = p
+                .open_project(
+                    ProjectLocator::DesktopPath(directory.join("seven.cell")),
+                    ProjectAccessMode::Writable,
+                )
+                .await
+                .unwrap();
+            (p, session)
+        };
+        let (p, s) = reopen("tail-state").await;
+        let tail = author(&s, asset).await;
+        assert_eq!(bytes(&tail), continued);
+        assert_eq!(identity_inventory(&s, asset, &tail), continued_inventory);
+        assert_eq!(saved_bytes(&s, asset).await, saved);
+        audit["unsaved_tail_identity_equal"] = serde_json::json!(true);
+        write_json(&directory.join("child-proof.json"), &audit);
         save(&s).await;
+        drop(s);
+        drop(p);
+        let (_provider, s) = reopen("second-save-state").await;
+        let second = author(&s, asset).await;
+        assert_eq!(bytes(&second), continued);
+        assert_eq!(identity_inventory(&s, asset, &second), continued_inventory);
+        audit["second_save_identity_equal"] = serde_json::json!(true);
         assert_eq!(
             saved_bytes(&s, asset).await,
             continued,

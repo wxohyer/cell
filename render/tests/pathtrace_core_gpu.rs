@@ -536,6 +536,87 @@ fn furnace_and_turquin_multiscatter_energy_conservation() {
 }
 
 #[test]
+fn conservative_roulette_preserves_indirect_energy_and_primary_guides() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        // Enclose the camera and light so continuation rays cannot escape after one hit.
+        let scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "room".into(),
+                geometry: make_cube_primitive(1.0),
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: identity_matrix(),
+            }],
+            materials: vec![TraceMaterial {
+                base_color: [0.55, 0.55, 0.55, 1.],
+                metallic: 0.,
+                roughness: 0.9,
+                double_sided: true,
+                ..Default::default()
+            }],
+            lights: vec![TraceLight::Point {
+                position: [0.; 3],
+                intensity: [1.; 3],
+                range: None,
+            }],
+            default_camera: TraceCamera {
+                position: [0.; 3],
+                target: [0., 0., -1.],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let prepared = Arc::new(prepare(&scene).unwrap());
+        let sample = |depth, start, conservative| {
+            let mut job = RenderJob::new_with_abi(
+                domain.clone(),
+                prepared.clone(),
+                prepared.default_camera(),
+                32,
+                32,
+                64,
+                TraceAbi::Extended8,
+            )
+            .unwrap();
+            job.settings = TraceSettings {
+                sampling: RecipeSampling::Sobol4,
+                max_bounces: depth,
+                diffuse_bounces: depth,
+                glossy_bounces: depth,
+                roulette_start: start,
+                conservative_roulette: conservative,
+                clamp_indirect: 0.,
+                ..Default::default()
+            };
+            pump_job_to_completion(&domain, &mut job);
+            let image = job.image.unwrap();
+            image.validate_diagnostics().unwrap();
+            assert_eq!(image.min_spp(), 64);
+            let mean = image.pixels.iter().map(|p| f64::from(p[0])).sum::<f64>()
+                / image.pixels.len() as f64;
+            (image, mean)
+        };
+        let (short, base) = sample(3, 3, false);
+        assert_eq!(short.pixels, sample(3, 2, true).0.pixels);
+        let (full, reference) = sample(6, 6, false);
+        let (preview, estimate) = sample(6, 2, true);
+        assert_ne!(preview.pixels, full.pixels);
+        assert_ne!(preview.pixels, sample(6, 2, false).0.pixels);
+        assert!(full.albedo.is_some() && full.normals.is_some());
+        assert_eq!(preview.albedo, full.albedo);
+        assert_eq!(preview.normals, full.normals);
+        assert!(preview.pixels.iter().all(|p| p[3] == 1.));
+        // Compare just the light after the third hit, without diluting errors with direct light.
+        assert!(reference > base * 1.05, "{reference} vs {base}");
+        let ratio = (estimate - base) / (reference - base);
+        assert!((0.95..=1.05).contains(&ratio), "indirect energy ratio {ratio}");
+    });
+}
+
+#[test]
 fn combined_all_pbr_closures_atlas_lights_and_oidn_guides_work_together() {
     pollster::block_on(async {
         let domain = gpu_domain().await;
@@ -2025,12 +2106,26 @@ fn cpu_denoised_upload_respects_frame_budget_and_retirement() {
         let start = row * size.0 as usize;
         input.pixels[start..start + 2].fill([value, value, value, 1.]);
         input.shadow_catcher.as_mut().unwrap()[start..start + 2].fill([0.; 3]);
+
+        // Row 1 contains a bright and dark line (x=4,5), a partially
+        // covered opaque edge (8), a speck (11) and a line next to
+        // transparency (14). Compare them in the same uploaded frame.
+        let speck = if row == 1 { 0.16 } else { 0.04 };
+        let pattern = [
+            0.04, 0.16, 0.04, 0.16, 0.04, 0.16, 0.81, 0.04, speck, 0.04, 0.04, 0.16,
+        ];
+        for (x, gray) in pattern.into_iter().enumerate() {
+            let i = start + 3 + x;
+            input.pixels[i] = [gray, gray, gray, 1.];
+            input.shadow_catcher.as_mut().unwrap()[i] = [0.; 3];
+        }
+        // The dark flank would otherwise qualify x=14 for the same boost as x=4.
+        input.pixels[start + 15] = [0.02, 0.02, 0.02, 0.5];
     }
 
-    // Read two pixels from the native ramp or from the two downsampled halves.
-    let sample = |job: &RenderJob, output: (u32, u32), sharpness: f32| {
+    let read_rows = |job: &RenderJob, output: (u32, u32), sharpness: f32| {
         let extent = wgpu::Extent3d {
-            width: 1,
+            width: output.0.min(16),
             height: 2,
             depth_or_array_layers: 1,
         };
@@ -2090,14 +2185,18 @@ fn cpu_denoised_upload_respects_frame_budget_and_retirement() {
         domain.submit_tracked(encoder.finish(), pins).unwrap();
         poll();
         let view = buffer.slice(..).get_mapped_range().unwrap();
-        let pixels: [[u8; 4]; 2] = [
-            view[..4].try_into().unwrap(),
-            view[256..260].try_into().unwrap(),
-        ];
+        let pixels: [Vec<[u8; 4]>; 2] = [0, 256].map(|start| {
+            view[start..start + extent.width as usize * 4]
+                .chunks_exact(4)
+                .map(|p| p.try_into().unwrap())
+                .collect()
+        });
         drop(view);
         buffer.unmap();
         pixels
     };
+    let sample =
+        |job: &RenderJob, output, strength| read_rows(job, output, strength).map(|row| row[0]);
     let raw = sample(&job, (1, 2), 0.);
     job.present_denoised(image.clone()).unwrap();
     let retained =
@@ -2155,11 +2254,22 @@ fn cpu_denoised_upload_respects_frame_budget_and_retirement() {
     assert!(top[0] > 100 && top[1] == 0 && bottom[0] == 0 && bottom[1] > 100);
     assert!(top[3].abs_diff(191) <= 1 && bottom[3].abs_diff(191) <= 1);
     assert_eq!(sample(&job, (1, 2), 1.), [top, bottom]);
-    let original = sample(&job, size, 0.);
-    let detail = sample(&job, size, 1.);
-    assert!(detail[1][0] < original[1][0]);
-    assert_eq!(detail[1][3], original[1][3]);
-    assert_eq!(sample(&job, size, 0.), original);
+    let [_, original] = read_rows(&job, size, 0.);
+    for strength in [0.4, 1.0] {
+        let [_, detail] = read_rows(&job, size, strength);
+        assert!(detail[0][0] < original[0][0]);
+        for (x, sign) in [(4, 1), (5, -1)] {
+            let change = sign * (i32::from(detail[x][0]) - i32::from(original[x][0]));
+            assert!((10..=32).contains(&change), "line {x} changed by {change}");
+        }
+        for x in [8, 11, 14, 15] {
+            assert_eq!(detail[x], original[x], "unexpected detail at {x}");
+        }
+        for (a, b) in detail.iter().zip(&original) {
+            assert_eq!(a[3], b[3]);
+        }
+    }
+    assert_eq!(read_rows(&job, size, 0.)[1], original);
     job.restore_raw_presentation();
     assert_eq!(sample(&job, (1, 2), 0.), raw);
     assert_eq!(job.completed_spp(), 1);

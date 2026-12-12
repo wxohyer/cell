@@ -28,6 +28,18 @@
 不依赖 Project、存储、EUI、Widget、具体编辑器或应用。作者命令、函数调用节点创建、导入、
 重绑定及持久化仍由 `blueprint_editor` 的 Project Adapter 拥有。
 
+## 编译阶段
+
+[编译入口](src/program_compiler.rs) 校验定义、来源和主图，解析一次冻结函数库类型和宿主签名。
+各阶段按顺序使用同一份类型上下文和编译产物。
+
+1. [声明解析](src/program_compiler/declarations.rs) 建立类型、变量、绑定与规范化的导入签名。
+2. [图转换](src/program_compiler/graphs.rs) 校验节点签名与函数库调用，生成运行节点、默认值、连线及源映射。
+3. [入口注册](src/program_compiler/entries.rs) 注册函数、事件处理器和公开接口实现。
+4. [程序校验](src/program_compiler/verify.rs) 检查调用限制、输出读取时序和返回路径。
+
+对能定位到作者节点的错误保留图和节点 ID。缺少宿主签名时指向对应调用，缺少返回路径时指向函数入口。
+
 ## 运行数据与表现
 
 当前内存运行数据沿用唯一 `CompiledProgram`，包括图、入口、变量/类型、精确函数来源、绑定

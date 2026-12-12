@@ -571,8 +571,10 @@ impl CellEditor {
             .view
             .as_ref()
             .map(|view| view.layout(self.declarative.runtime().scene()));
-        let (root, view) = DebuggerView::new(&self.declarative.theme());
-        let mut result = Ok(());
+        // Retire intent routing before replacing widgets. A failed mount must
+        // not bind events from the previous panel to a new debug lease.
+        self.debugger_ui.projection_stale = true;
+        let (root, mut view) = DebuggerView::new(&self.declarative.theme());
         self.declarative
             .runtime_mut()
             .scene_mut()
@@ -580,17 +582,17 @@ impl CellEditor {
                 let panel = w
                     .as_any_mut()
                     .downcast_mut::<eui::OverlayPanel>()
-                    .expect("debugger slot");
+                    .ok_or("调试面板挂载点类型不匹配")?;
                 let old = panel.children().map(|w| w.id()).collect::<Vec<_>>();
                 for id in old {
                     panel.remove_child(id);
                 }
-                result = panel
+                panel
                     .add_child(root, eui::OverlaySlot::default())
                     .map(|_| ())
-                    .map_err(|e| e.to_string());
-            });
-        result?;
+                    .map_err(|e| e.to_string())
+            })
+            .ok_or("调试面板挂载点不可用")??;
         if let Some(layout) = layout {
             view.restore_layout(self.declarative.runtime_mut().scene_mut(), layout);
         }
@@ -607,10 +609,10 @@ impl CellEditor {
         let scene = self.declarative.runtime().scene();
         let region_visible = scene
             .with_widget(self.ids.workbench, |widget| {
-                let workbench = widget
-                    .as_any()
-                    .downcast_ref::<eui_components::Workbench>()
-                    .unwrap();
+                let Some(workbench) = widget.as_any().downcast_ref::<eui_components::Workbench>()
+                else {
+                    return false;
+                };
                 if workbench.has_exclusive_body() {
                     return workbench.exclusive_auxiliary_region() == Some(region);
                 }
@@ -633,10 +635,12 @@ impl CellEditor {
         region_visible
             && scene
                 .with_widget(host_id, |widget| {
-                    let host = widget
+                    let Some(host) = widget
                         .as_any()
                         .downcast_ref::<eui_components::SideBarHost>()
-                        .unwrap();
+                    else {
+                        return false;
+                    };
                     host.active_key() == Some(container.as_str())
                         && (host.view_count(&container) == Some(1)
                             || host.view_expanded(&container, "debugger") == Some(true))
@@ -744,10 +748,11 @@ impl CellEditor {
             return;
         }
         if self.debugger_ui.projection_stale || self.debugger_ui.inspection.retire_widgets {
-            self.debugger_ui.inspection.retire_widgets = false;
             if let Err(error) = self.mount_runtime_debugger() {
                 self.debugger_ui.status = error;
+                return;
             }
+            self.debugger_ui.inspection.retire_widgets = false;
         }
         let inspect_current = self.authorize_debug_access(DebugAccess::Inspect).ok()
             == self.debugger_ui.proof
@@ -806,7 +811,7 @@ impl CellEditor {
                     .is_some_and(|lease| lease.core_pause_generation.is_some())
                 && self.validate_breakpoint_list().is_ok(),
         };
-        if let Some(view) = &self.debugger_ui.view {
+        if let Some(view) = &mut self.debugger_ui.view {
             view.sync(&mut self.declarative, &model);
         }
     }
@@ -819,7 +824,7 @@ impl CellEditor {
         let Some(intent) = self
             .debugger_ui
             .view
-            .as_ref()
+            .as_mut()
             .and_then(|v| v.intent(action))
         else {
             return false;

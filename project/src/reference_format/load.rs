@@ -79,6 +79,7 @@ mod future_budget_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "load_image_inventory_tests.rs"]
 mod image_inventory_tests;
+mod reanchored_identities;
 mod results_delta;
 #[path = "load_save.rs"]
 mod save;

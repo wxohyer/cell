@@ -1,17 +1,17 @@
 //! Cooperative finite Tasks for trusted builtins. A Rust step is not preempted;
 //! this API provides accounting, not a heap sandbox or a hard deadline.
 use crate::{
-    native::{ValueBudget, prepare_inputs, validate_error, validate_outputs},
+    native::{ValueBudget, validate_error, validate_outputs},
     *,
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeSet,
     rc::Rc,
 };
 
-pub const LOG_CAPABILITY: &str = "cell.diagnostic.log";
-pub const PROGRESS_CAPABILITY: &str = "cell.diagnostic.progress";
+mod contract;
+pub(crate) use contract::TaskContract;
+pub use contract::{LOG_CAPABILITY, PROGRESS_CAPABILITY};
 
 #[derive(Clone, Copy, Debug)]
 pub struct TaskLimits {
@@ -95,9 +95,14 @@ impl TaskObservation {
         self.kind
     }
 }
+#[derive(Default)]
+struct Diagnostics {
+    log: bool,
+    progress_milestones: Option<u64>,
+}
 struct State {
     budget: ValueBudget,
-    declared: BTreeSet<String>,
+    diagnostics: Diagnostics,
     limits: TaskLimits,
     cancellation: TaskCancellation,
     fatal: Option<NodeError>,
@@ -160,11 +165,15 @@ impl OwnedTaskContext {
         let mut s = self.0.borrow_mut();
         Err(s.fatal.get_or_insert(e).clone())
     }
-    fn reserve(&self, capability: &str, bytes: usize) -> NodeResult<u64> {
+    fn reserve(
+        &self,
+        bytes: usize,
+        declared: impl FnOnce(&Diagnostics) -> bool,
+    ) -> NodeResult<u64> {
         self.check()?;
         let result = (|| {
             let mut s = self.0.borrow_mut();
-            if !s.declared.contains(capability) {
+            if !declared(&s.diagnostics) {
                 return Err(NodeError::sdk(
                     NodeErrorKind::PermissionDenied,
                     "diagnostic capability was not declared",
@@ -217,7 +226,7 @@ impl OwnedTaskContext {
                 "Task log exceeds 4096 UTF-8 bytes",
             ));
         }
-        let sequence = self.reserve(LOG_CAPABILITY, message.len())?;
+        let sequence = self.reserve(message.len(), |d| d.log)?;
         self.0.borrow_mut().outbox.push(TaskObservation {
             sequence,
             kind: TaskObservationKind::Log {
@@ -234,12 +243,7 @@ impl OwnedTaskContext {
             ));
         }
         // Both counters are part of the shared transport/value budget.
-        let capability = if self.0.borrow().declared.contains(HOST_PROGRESS_CAPABILITY) {
-            HOST_PROGRESS_CAPABILITY
-        } else {
-            PROGRESS_CAPABILITY
-        };
-        let sequence = self.reserve(capability, label.len() + 16)?;
+        let sequence = self.reserve(label.len() + 16, |d| d.progress_milestones.is_some())?;
         self.0.borrow_mut().outbox.push(TaskObservation {
             sequence,
             kind: TaskObservationKind::Progress {
@@ -312,9 +316,8 @@ impl OwnedTaskContext {
         BlueprintTask {
             context: self,
             fold: Box::new(Fold {
-                state: Some(state),
+                pending: Some((state, finish)),
                 step,
-                finish: Some(finish),
                 completed: 0,
                 total,
             }),
@@ -326,12 +329,12 @@ trait Work<O> {
     fn completed(&self) -> u64;
     fn total(&self) -> u64;
     fn step(&mut self, context: &OwnedTaskContext) -> NodeResult<()>;
-    fn finish(&mut self) -> O;
+    fn finish(&mut self) -> NodeResult<O>;
 }
 struct Fold<S, F, G> {
-    state: Option<S>,
+    // The state and its FnOnce consumer always move together.
+    pending: Option<(S, G)>,
     step: F,
-    finish: Option<G>,
     completed: u64,
     total: u64,
 }
@@ -347,12 +350,18 @@ where
         self.total
     }
     fn step(&mut self, c: &OwnedTaskContext) -> NodeResult<()> {
-        (self.step)(c, self.state.as_mut().unwrap(), self.completed)?;
+        let Some((state, _)) = self.pending.as_mut() else {
+            return Err(NodeError::invalid_contract("cannot step a finished fold"));
+        };
+        (self.step)(c, state, self.completed)?;
         self.completed += 1;
         Ok(())
     }
-    fn finish(&mut self) -> O {
-        (self.finish.take().unwrap())(self.state.take().unwrap())
+    fn finish(&mut self) -> NodeResult<O> {
+        let Some((state, finish)) = self.pending.take() else {
+            return Err(NodeError::invalid_contract("fold already finished"));
+        };
+        Ok(finish(state))
     }
 }
 struct PublicNumberWriteWork {
@@ -394,7 +403,9 @@ impl Work<()> for PublicNumberWriteWork {
         s.exchange = NumberExchange::WriteQueued(if self.value == 0.0 { 0.0 } else { self.value });
         Ok(())
     }
-    fn finish(&mut self) {}
+    fn finish(&mut self) -> NodeResult<()> {
+        Ok(())
+    }
 }
 struct PublicNumberReadWork {
     value: Option<f64>,
@@ -432,9 +443,9 @@ impl Work<f64> for PublicNumberReadWork {
         s.exchange = NumberExchange::ReadQueued;
         Ok(())
     }
-    fn finish(&mut self) -> f64 {
+    fn finish(&mut self) -> NodeResult<f64> {
         self.value
-            .expect("read finishes only after actual finite Number acknowledgement")
+            .ok_or_else(|| NodeError::invalid_contract("missing Number read acknowledgement"))
     }
 }
 pub struct BlueprintTask<O: BlueprintOutputs> {
@@ -501,6 +512,7 @@ impl<O: BlueprintOutputs> Run for Runner<O> {
         c: &OwnedTaskContext,
         units: usize,
     ) -> (usize, Option<NodeResult<OwnedOutputs>>) {
+        let milestones = c.0.borrow().diagnostics.progress_milestones;
         let mut work = 0;
         while work < units && self.fold.completed() < self.fold.total() {
             if let Err(e) = c.check() {
@@ -522,13 +534,7 @@ impl<O: BlueprintOutputs> Run for Runner<O> {
             }
             let done = self.fold.completed();
             let total = self.fold.total();
-            // Host profile reserves one of 32 exchanges for the initial zero.
-            let milestones = if c.0.borrow().declared.contains(HOST_PROGRESS_CAPABILITY) {
-                31
-            } else {
-                32
-            };
-            if let Some(label) = &self.progress
+            if let (Some(label), Some(milestones)) = (&self.progress, milestones)
                 && (done == total
                     || done.saturating_mul(milestones) / total
                         > before.saturating_mul(milestones) / total)
@@ -541,7 +547,11 @@ impl<O: BlueprintOutputs> Run for Runner<O> {
             let keys: Vec<&str> = self.keys.iter().map(String::as_str).collect();
             (
                 work,
-                Some(OwnedOutputs::from_return(self.fold.finish(), &keys)),
+                Some(
+                    self.fold
+                        .finish()
+                        .and_then(|value| OwnedOutputs::from_return(value, &keys)),
+                ),
             )
         } else {
             (work, None)
@@ -780,231 +790,6 @@ impl NativeTask {
         std::mem::take(&mut self.context.0.borrow_mut().outbox)
     }
 }
-/// Keep the checked operation bound to the exact descriptor through startup.
-pub(crate) struct TaskContract<'a> {
-    spec: &'a CallableSpec,
-    exchange: NumberExchange,
-}
-
-impl<'a> TaskContract<'a> {
-    pub(crate) fn check(spec: &'a CallableSpec) -> NodeResult<Self> {
-        if spec.host_context
-            == Some(HostContextSpec::BoundObject {
-                object_kind: HostContextObjectKind::Animator,
-            })
-        {
-            return Err(NodeError::invalid_contract(
-                "legacy animator_host task profile was removed; use cell.node.v2",
-            ));
-        }
-        if spec.host_context == Some(HostContextSpec::UiPublicPropertyNumber) {
-            crate::native::require_scalar_contract(spec)?;
-            let invalid = || {
-                NodeError::invalid_contract(
-                    "public Number requires the exact restricted Task contract",
-                )
-            };
-            if spec.call_kind != CallableKind::Task
-                || spec.effect != CallableEffect::Write
-                || spec.query_epoch != QueryEpoch::None
-                || spec.state_model != CallableStateModel::Invocation
-                || !spec.parameters.is_empty()
-                || !spec.errors.is_empty()
-            {
-                return Err(invalid());
-            }
-            let operation = match (
-                spec.capabilities.as_slice(),
-                spec.inputs.as_slice(),
-                spec.outputs.as_slice(),
-            ) {
-                ([cap], [], [output])
-                    if cap == "ui.public_property.read"
-                        && output.value_type == ScalarType::Number =>
-                {
-                    NumberOperation::PublicRead
-                }
-                ([cap], [input], [])
-                    if cap == "ui.public_property.write"
-                        && input.value_type == ScalarType::Number =>
-                {
-                    NumberOperation::PublicWrite
-                }
-                _ => return Err(invalid()),
-            };
-            return Ok(Self {
-                spec,
-                exchange: NumberExchange::Required(operation),
-            });
-        }
-        crate::native::require_no_host_context(spec)?;
-        crate::native::require_scalar_contract(spec)?;
-        if spec.call_kind != CallableKind::Task
-            || spec.effect != CallableEffect::Compute
-            || spec.state_model != CallableStateModel::Invocation
-            || spec.capabilities.iter().any(|s| {
-                s != LOG_CAPABILITY && s != PROGRESS_CAPABILITY && s != HOST_PROGRESS_CAPABILITY
-            })
-        {
-            return Err(NodeError::invalid_contract(
-                "owned Task requires scalar compute/invocation and only explicit diagnostic capabilities",
-            ));
-        }
-        Ok(Self {
-            spec,
-            exchange: NumberExchange::NotRequired,
-        })
-    }
-    pub(crate) fn start(
-        self,
-        args: CallArguments,
-        limits: TaskLimits,
-        cancellation: TaskCancellation,
-        factory: fn(&PreparedInputs, OwnedTaskContext) -> NodeResult<NativeTask>,
-    ) -> NodeResult<NativeTask> {
-        let spec = self.spec.clone();
-        let limits = limits.checked()?;
-        let mut budget = ValueBudget::new(limits.invocation);
-        let inputs = prepare_inputs(&spec, args, &mut budget)?;
-        let context = OwnedTaskContext(Rc::new(RefCell::new(State {
-            budget,
-            declared: spec.capabilities.iter().cloned().collect(),
-            limits,
-            cancellation,
-            fatal: None,
-            sequence: 0,
-            observation_bytes: 0,
-            work_units: 0,
-            outbox: Vec::new(),
-            exchange: self.exchange,
-        })));
-        context.check()?;
-        let result = factory(&inputs, context.clone());
-        context.check()?;
-        let mut task = result.map_err(|e| validate_error(&spec, e, limits.invocation))?;
-        if !Rc::ptr_eq(&context.0, &task.context.0) {
-            return Err(NodeError::sdk(
-                NodeErrorKind::IdentityMismatch,
-                "factory returned a Task from another call",
-            ));
-        }
-        task.spec = Some(spec);
-        Ok(task)
-    }
-}
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn context(limits: TaskLimits) -> OwnedTaskContext {
-        OwnedTaskContext(Rc::new(RefCell::new(State {
-            budget: ValueBudget::new(limits.invocation),
-            declared: [LOG_CAPABILITY.to_owned()].into_iter().collect(),
-            limits,
-            cancellation: TaskCancellation::new(),
-            fatal: None,
-            sequence: 0,
-            observation_bytes: 0,
-            work_units: 0,
-            outbox: Vec::new(),
-            exchange: NumberExchange::NotRequired,
-        })))
-    }
-    #[test]
-    fn unaccepted_driver_runs_no_algorithm_and_poison_is_shared() {
-        let c = context(Default::default());
-        let steps = Rc::new(Cell::new(0));
-        let ran = steps.clone();
-        let mut t = c
-            .clone()
-            .finite_fold(
-                2,
-                0,
-                move |ctx, _, _| {
-                    ran.set(ran.get() + 1);
-                    ctx.log("must not run")
-                },
-                |_| 1i64,
-            )
-            .into_native(&["out"]);
-        assert!(
-            matches!(t.poll(256),NativeTaskPoll::Ready{work_units:0,result:Err(e)} if e.kind()==NodeErrorKind::ContextUnavailable)
-        );
-        assert_eq!(steps.get(), 0);
-        assert!(t.drain_observations().is_empty());
-        assert_eq!(
-            c.check().unwrap_err().kind(),
-            NodeErrorKind::ContextUnavailable
-        );
-        assert!(matches!(t.poll(1), NativeTaskPoll::Consumed));
-    }
-    #[test]
-    fn unaccepted_driver_leaves_the_shared_observation_queue_intact() {
-        let context = context(Default::default());
-        context.log("factory started").unwrap();
-        let mut other = context
-            .clone()
-            .finite_fold(1, (), |_, _, _| Ok(()), |_| 1i64)
-            .into_native(&["out"]);
-        assert!(other.drain_observations().is_empty());
-        assert_eq!(context.0.borrow().outbox.len(), 1);
-    }
-
-    #[test]
-    fn independent_folds_share_work_ledger_even_at_private_driver_boundary() {
-        let c = context(TaskLimits {
-            max_total_units: 2,
-            ..Default::default()
-        });
-        let mut a = c.clone().finite_fold(2, 0, |_, _, _| Ok(()), |_| 1i64);
-        let mut b = c.clone().finite_fold(2, 0, |_, _, _| Ok(()), |_| 1i64);
-        c.reserve_work_unit().unwrap();
-        a.fold.step(&c).unwrap();
-        c.reserve_work_unit().unwrap();
-        b.fold.step(&c).unwrap();
-        assert_eq!(
-            c.reserve_work_unit().unwrap_err().kind(),
-            NodeErrorKind::BudgetExceeded
-        );
-        assert_eq!(a.fold.completed(), 1);
-        assert_eq!(b.fold.completed(), 1);
-    }
-    #[test]
-    fn call_identity_rejects_task_from_another_factory() {
-        thread_local! { static OLD:RefCell<Option<OwnedTaskContext>>=const{RefCell::new(None)}; }
-        fn factory(_: &PreparedInputs, c: OwnedTaskContext) -> NodeResult<NativeTask> {
-            let old = OLD.with(|s| s.replace(Some(c.clone())));
-            Ok(old
-                .unwrap_or(c)
-                .finite_fold(1, 0, |_, _, _| Ok(()), |_| 1i64)
-                .into_native(&["result"]))
-        }
-        let mut library: LibrarySpec = serde_json::from_str(include_str!(
-            "../../blueprint_definition/fixtures/function_library/scalar-library.json"
-        ))
-        .unwrap();
-        let spec = &mut library.functions[0];
-        spec.call_kind = CallableKind::Task;
-        let spec = spec.clone();
-        let _ = TaskContract::check(&spec)
-            .unwrap()
-            .start(
-                Default::default(),
-                Default::default(),
-                TaskCancellation::new(),
-                factory,
-            )
-            .unwrap();
-        let error = TaskContract::check(&spec)
-            .unwrap()
-            .start(
-                Default::default(),
-                Default::default(),
-                TaskCancellation::new(),
-                factory,
-            )
-            .err()
-            .unwrap();
-        assert_eq!(error.kind(), NodeErrorKind::IdentityMismatch);
-    }
-}
+mod tests;

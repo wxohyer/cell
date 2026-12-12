@@ -97,6 +97,7 @@ pub fn map_trace_settings(t: &RecipeTrace) -> TraceSettings {
         diffuse_bounces: t.diffuse_bounces,
         glossy_bounces: t.glossy_bounces,
         roulette_start: t.roulette_start,
+        conservative_roulette: false,
         environment_rotation: t.environment_rotation_radians,
         environment_intensity: t.environment_intensity,
         debug_mode: match t.diagnostic {

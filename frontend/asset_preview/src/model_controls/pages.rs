@@ -192,7 +192,7 @@ pub(super) fn sync_trace_button(
 }
 
 pub(super) fn trace_samples_label((completed, target): (u32, u32)) -> String {
-    format!("{completed} / {target} SPP")
+    format!("{completed} / {target} 轮")
 }
 
 pub(super) fn trace_size_label(size: Option<[u32; 2]>) -> String {

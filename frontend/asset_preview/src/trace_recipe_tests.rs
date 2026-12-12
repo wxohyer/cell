@@ -192,6 +192,7 @@ fn only_deep_model_previews_use_conservative_roulette() {
         let model = TraceRecipePreviewData::new_from_host(input, Arc::new(())).unwrap();
         let mut expected = original;
         expected.hide_rect_lights_from_camera = true;
+        expected.adaptive_background = true;
         if depth > 3 {
             expected.roulette_start = 2;
             expected.conservative_roulette = true;
@@ -205,6 +206,7 @@ fn only_deep_model_previews_use_conservative_roulette() {
     let recipe = TraceRecipePreviewData::new_from_host(authored, Arc::new(())).unwrap();
     assert_eq!(preview.effective_settings(&recipe), recipe.settings());
     assert!(!recipe.settings().conservative_roulette);
+    assert!(!recipe.settings().adaptive_background);
 }
 
 #[test]

@@ -646,7 +646,7 @@ mod tests {
         panel.sync_view(&mut scene, doc, state.clone(), data.clone());
         assert_eq!(
             trace_readout(&scene),
-            (25., "16 / 64 SPP".into(), "400 × 300 px".into())
+            (25., "16 / 64 轮".into(), "400 × 300 px".into())
         );
 
         let final_denoise = panel.bindings.iter().find_map(|&(id, binding)| {
@@ -674,7 +674,7 @@ mod tests {
                         .selected()),
                     Some(Some(index))
                 );
-                assert_eq!(trace_readout(&scene).1, "16 / 64 SPP");
+                assert_eq!(trace_readout(&scene).1, "16 / 64 轮");
             }
         }
 
@@ -682,7 +682,7 @@ mod tests {
         data.trace_progress = (0, 16);
         data.trace_size = None;
         panel.sync_view(&mut scene, doc, state, data);
-        assert_eq!(trace_readout(&scene), (0., "0 / 16 SPP".into(), "—".into()));
+        assert_eq!(trace_readout(&scene), (0., "0 / 16 轮".into(), "—".into()));
         assert_eq!(
             scene.with_widget(target, |w| w
                 .as_any()

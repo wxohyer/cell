@@ -454,6 +454,7 @@ impl TraceRecipePreview {
         // Leave the authorized input and authored recipe previews unchanged.
         if data.key().version.asset == data.key().model.asset {
             settings.hide_rect_lights_from_camera = true;
+            settings.adaptive_background = true;
             if let Some(sampling) = self.model_sampling {
                 settings.max_bounces = sampling.bounces;
                 settings.diffuse_bounces = sampling.bounces;

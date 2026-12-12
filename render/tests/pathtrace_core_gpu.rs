@@ -172,7 +172,7 @@ fn pump_job_to_completion(domain: &Arc<DeviceResources>, job: &mut RenderJob) {
             })
             .expect("GPU poll failed");
         job.retire_completed().expect("retire_completed failed");
-        if job.is_complete() && !job.pending() {
+        if job.is_complete() && !job.pending() && !job.needs_encode() {
             break;
         }
         if !job.needs_encode() {
@@ -204,6 +204,68 @@ fn pump_job_to_completion(domain: &Arc<DeviceResources>, job: &mut RenderJob) {
         job.is_complete(),
         "Job did not complete within iteration cap"
     );
+}
+
+#[test]
+fn adaptive_viewport_skips_only_stable_background_and_resets_on_camera_change() {
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        let scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "center".into(),
+                geometry: make_cube_primitive(5.25),
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: identity_matrix(),
+            }],
+            materials: vec![TraceMaterial::default()],
+            default_camera: TraceCamera {
+                position: [0., 0., 20.],
+                target: [0.; 3],
+                projection: TraceProjection::Orthographic { half_height: 16. },
+                far: Some(100.),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let prepared = Arc::new(prepare(&scene).unwrap());
+        let camera = prepared.default_camera();
+        let mut job = RenderJob::new(domain.clone(), prepared, camera, 33, 32, 64).unwrap();
+        job.settings.adaptive_background = true;
+        job.settings.background_mode = 4;
+        job.settings.sampling = RecipeSampling::Sobol4;
+        job.tile_pixels = 512;
+        // Even an explicitly requested optimization cannot reduce export samples.
+        pump_job_to_completion(&domain, &mut job);
+        let full = job.image.take().unwrap();
+        assert_eq!(full.min_spp(), 64);
+        job.set_viewport_presentation(true);
+        job.reset(camera, job.settings);
+        pump_job_to_completion(&domain, &mut job);
+        let serial = job.snapshot();
+        pump_job_to_completion(&domain, &mut job);
+        assert_eq!(job.snapshot_serial, serial);
+        let adaptive = job.image.take().unwrap();
+        assert_eq!(adaptive.pixels, full.pixels);
+        assert_eq!(adaptive.samples[0], 36);
+        assert_eq!(adaptive.samples[16 * 33 + 16], 64);
+        assert!(
+            adaptive
+                .pixels
+                .iter()
+                .zip(&adaptive.samples)
+                .all(|(rgba, &n)| rgba[3] == 0. || n == 64)
+        );
+        let mut zoom = camera;
+        zoom.projection = TraceProjection::Orthographic { half_height: 3. };
+        job.reset(zoom, job.settings);
+        pump_job_to_completion(&domain, &mut job);
+        job.snapshot();
+        pump_job_to_completion(&domain, &mut job);
+        assert_eq!(job.image.as_ref().unwrap().min_spp(), 64);
+    });
 }
 
 #[test]

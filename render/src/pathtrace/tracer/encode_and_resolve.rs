@@ -12,6 +12,7 @@ impl PathTracer {
         camera: TraceCamera,
         settings: TraceSettings,
         tile: TraceTile,
+        adaptive_sweep: Option<u32>,
         write_guides: bool,
         publish_on_complete: bool,
         work: &mut super::super::job_work::EncodedJobWork,
@@ -106,7 +107,10 @@ impl PathTracer {
         let mode_bits = (settings.background_mode & 7)
             | ((settings.debug_mode & 7) << 3)
             | (u32::from(settings.hide_rect_lights_from_camera) << 6)
-            | (u32::from(settings.conservative_roulette) << 7);
+            | (u32::from(settings.conservative_roulette) << 7)
+            | (u32::from(adaptive_sweep.is_some()) << 8)
+            | (u32::from(adaptive_sweep == Some(31)) << 10)
+            | (u32::from(adaptive_sweep.is_some_and(|sweep| sweep >= 32 && sweep % 8 != 7)) << 9);
         let total_rot = self.scene.env_rotation + settings.environment_rotation;
         let (sin_rot, cos_rot) = total_rot.sin_cos();
         let env_gain = self.scene.env_intensity * settings.environment_intensity;

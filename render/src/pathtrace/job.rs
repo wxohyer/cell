@@ -952,6 +952,13 @@ impl RenderJob {
             let next_pixel = self.tile_start + count;
             let completes_sweep = next_pixel >= total_pixels;
             let write_guides = self.settings.debug_mode == 0 && self.tracer.has_guide_layers();
+            // Export and static recipe jobs require uniform sample counts.
+            // Probe every eighth sweep, using one flag for every tile in that sweep.
+            let adaptive = self.viewport_presentation
+                && self.static_profile.is_none()
+                && self.settings.adaptive_background
+                && self.settings.debug_mode == 0
+                && self.settings.shadow_catcher.is_none();
             self.tracer.encode_tile(
                 encoder,
                 pins,
@@ -959,6 +966,7 @@ impl RenderJob {
                 self.camera,
                 self.settings,
                 tile,
+                adaptive.then_some(self.completed_sweeps),
                 write_guides,
                 completes_sweep && self.presentation_enabled,
                 &mut work,

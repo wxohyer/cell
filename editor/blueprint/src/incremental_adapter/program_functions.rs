@@ -211,7 +211,8 @@ impl BlueprintWorkingDefinition {
         };
         crate::local_authoring::append_snapshot(&mut live, owner, &scope)?;
         for node in &mut live.nodes {
-            node.affordances.retain(|action| {
+            node.affordances.retain_mut(|action| {
+                crate::document_pages::scope_function_edit(action);
                 let operation = action.operation.as_str();
                 crate::document_pages::supports_operation(operation)
                     && (operation != "behavior.interface_delete"

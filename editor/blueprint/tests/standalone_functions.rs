@@ -1,11 +1,11 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use blueprint_editor::{
-    BehaviorAttachment, BlueprintProgramDocument, BlueprintProjectAdapter, FunctionPurity,
-    GraphData, GraphDefinition, GraphTarget, InterfaceDeclaration, InterfaceKind,
-    InterfaceVisibility, NodeData, NodeProperty, NodeTemplate, PinType, author_signature, behavior,
-    decode_program, encode_program, function_layout, graph_semantic_ref, node_semantic_ref,
-    pin_semantic_ref,
+    BehaviorAttachment, BlueprintProgramDocument, BlueprintProjectAdapter, CollapsedGroup,
+    ConnectionData, FunctionPurity, GraphData, GraphDefinition, GraphTarget, GroupPin,
+    InterfaceDeclaration, InterfaceKind, InterfaceVisibility, NodeData, NodeProperty, NodeTemplate,
+    PinType, PortDeclaration, PortId, WireRoute, author_signature, behavior, decode_program,
+    encode_program, function_layout, graph_semantic_ref, node_semantic_ref, pin_semantic_ref,
 };
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
@@ -122,6 +122,22 @@ fn port(name: &str, data_type: &str) -> SemanticValue {
     )])
 }
 
+fn port_edit(name: &str, data_type: &str, reference: Option<SemanticRef>) -> SemanticValue {
+    SemanticValue::Object(
+        [
+            ("behavior.name".parse().unwrap(), text(name)),
+            ("behavior.type".parse().unwrap(), text(data_type)),
+            (
+                "behavior.port".parse().unwrap(),
+                reference.map_or(SemanticValue::Null, |value| {
+                    SemanticValue::Reference(Box::new(value))
+                }),
+            ),
+        ]
+        .into(),
+    )
+}
+
 fn assert_unchanged(
     session: &ProjectDocumentProjectHandle,
     source: &ProjectDocumentSnapshot,
@@ -139,10 +155,11 @@ fn standalone_functions_use_paged_commands_history_and_cold_reopen() {
     pollster::block_on(async {
         let asset: AssetId = SystemIdGenerator.generate();
         let artifacts = Path::new("/Volumes/App/codex");
-        let root = if artifacts.is_dir() {
+        let temp = std::env::temp_dir();
+        let root = if artifacts.is_dir() && !temp.starts_with(artifacts) {
             artifacts.join("blueprint-variable-viewer/tree-grid/integration")
         } else {
-            std::env::temp_dir()
+            temp
         };
         let location = root.join(format!("standalone-functions-{asset}"));
         std::fs::create_dir_all(&location).unwrap();
@@ -158,6 +175,18 @@ fn standalone_functions_use_paged_commands_history_and_cold_reopen() {
         let referenced = SystemIdGenerator.generate();
         let referenced_graph = SystemIdGenerator.generate();
         let public = SystemIdGenerator.generate();
+        let [left, changed, obsolete, result, removed]: [PortId; 5] =
+            std::array::from_fn(|_| SystemIdGenerator.generate());
+        let declare_ports = |ports: &[(PortId, &str)]| -> Vec<PortDeclaration> {
+            ports
+                .iter()
+                .map(|(id, name)| PortDeclaration {
+                    id: *id,
+                    name: (*name).into(),
+                    data_type: PinType::Integer,
+                })
+                .collect()
+        };
         for (id, graph, name, visibility) in [
             (
                 referenced,
@@ -178,8 +207,16 @@ fn standalone_functions_use_paged_commands_history_and_cold_reopen() {
                 kind: InterfaceKind::Function,
                 purity: FunctionPurity::Pure,
                 visibility,
-                inputs: vec![],
-                outputs: vec![],
+                inputs: if id == referenced {
+                    declare_ports(&[(left, "left"), (changed, "changed"), (obsolete, "obsolete")])
+                } else {
+                    vec![]
+                },
+                outputs: if id == referenced {
+                    declare_ports(&[(result, "result"), (removed, "removed")])
+                } else {
+                    vec![]
+                },
                 graph: Some(graph),
                 variable: None,
                 event: None,
@@ -210,6 +247,78 @@ fn standalone_functions_use_paged_commands_history_and_cold_reopen() {
             &blueprint::builtin_operation_specs(),
         )
         .unwrap();
+        let old_call = definition
+            .graph(main_graph)
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|node| node.id == call)
+            .unwrap()
+            .clone();
+        let body = &mut definition
+            .graphs
+            .iter_mut()
+            .find(|graph| graph.id == referenced_graph)
+            .unwrap()
+            .data;
+        let entry = &body.nodes[0];
+        let returned = &body.nodes[1];
+        let retained_wire = ConnectionData {
+            from_node: entry.id,
+            from_pin: entry.pins[1],
+            to_node: returned.id,
+            to_pin: returned.pins[1],
+        };
+        let retired_wire = ConnectionData {
+            from_node: entry.id,
+            from_pin: entry.pins[2],
+            to_node: returned.id,
+            to_pin: returned.pins[2],
+        };
+        body.connections
+            .extend([retained_wire.clone(), retired_wire.clone()]);
+        let route = SystemIdGenerator.generate();
+        body.presentation.routes.insert(
+            route,
+            WireRoute {
+                id: route,
+                connection: retired_wire,
+                points: vec![[100., 100.]],
+                name: None,
+            },
+        );
+        let group = SystemIdGenerator.generate();
+        let exposed = GroupPin {
+            node: entry.id,
+            pin: entry.pins[1],
+        };
+        body.presentation.groups.insert(
+            group,
+            CollapsedGroup {
+                id: group,
+                title: "两端".into(),
+                members: vec![entry.id, returned.id],
+                parent: None,
+                position: [20., 20.],
+                size: [200., 200.],
+            },
+        );
+        body.presentation.group_pins.insert(
+            group,
+            vec![
+                exposed,
+                GroupPin {
+                    node: entry.id,
+                    pin: entry.pins[2],
+                },
+                GroupPin {
+                    node: returned.id,
+                    pin: returned.pins[2],
+                },
+            ],
+        );
+        body.nodes[1].title = "自定义返回".into();
+        let old_body = body.clone();
 
         let provider = provider(&location);
         let session = ProjectLifecycleCommands::trusted_local(&provider)
@@ -394,6 +503,30 @@ fn standalone_functions_use_paged_commands_history_and_cold_reopen() {
             "{public_blocked}"
         );
         assert_unchanged(&session, &created, (1, 0));
+        let public_signature_blocked = session
+            .execute_document_command(
+                created.baseline,
+                edit(
+                    &created,
+                    asset,
+                    "behavior.interface_set",
+                    member(public),
+                    [("behavior.inputs", port("external", "integer"))],
+                ),
+            )
+            .await
+            .err()
+            .expect("public function signature changes require checking other assets");
+        assert_eq!(
+            public_signature_blocked.code(),
+            ProjectSessionErrorCode::Unsupported
+        );
+        assert!(
+            public_signature_blocked
+                .provider_message()
+                .contains("跨文档调用")
+        );
+        assert_unchanged(&session, &created, (1, 0));
         assert_eq!(
             session.flush_document_recovery().await.unwrap(),
             durable_created
@@ -443,9 +576,182 @@ fn standalone_functions_use_paged_commands_history_and_cold_reopen() {
             }
         }
 
+        let source = session.current_open_document(asset).unwrap();
+        let port_ref =
+            |id| behavior::declaration_port_ref(owner, definition_id, "interfaces", referenced, id);
+        let update = |source| {
+            edit(
+                source,
+                asset,
+                "behavior.interface_set",
+                member(referenced),
+                [
+                    ("behavior.name", text("Rebound")),
+                    ("behavior.pure", SemanticValue::Bool(false)),
+                    (
+                        "behavior.inputs",
+                        SemanticValue::List(vec![
+                            port_edit("lhs", "integer", Some(port_ref(left))),
+                            port_edit("changed", "boolean", Some(port_ref(changed))),
+                            port_edit("obsolete", "integer", None),
+                        ]),
+                    ),
+                    (
+                        "behavior.outputs",
+                        SemanticValue::List(vec![
+                            port_edit("value", "integer", Some(port_ref(result))),
+                            port_edit("second", "integer", None),
+                        ]),
+                    ),
+                ],
+            )
+        };
+        let prepared = session
+            .prepare_document_command(
+                source.baseline,
+                SystemIdGenerator.generate(),
+                update(&source),
+            )
+            .await
+            .unwrap();
+        assert!(!prepared.preview().changes.is_empty());
+        drop(prepared);
+        assert_unchanged(&session, &source, (2, 0));
+
+        let edited = accept(&session, &source, update(&source), 3, 0).await;
+        let updated = session.current_open_document(asset).unwrap();
+        let updated_program = decode_program(&updated.working.encode()).unwrap();
+        let definition = updated_program.attachment.inline_definition().unwrap();
+        let function = definition
+            .interfaces
+            .iter()
+            .find(|row| row.id == referenced)
+            .unwrap();
+        assert_eq!(function.name, "Rebound");
+        assert_eq!(function.purity, FunctionPurity::Impure);
+        assert_eq!(function.graph, Some(referenced_graph));
+        assert_eq!(function.inputs[0].id, left);
+        assert_eq!(function.inputs[0].name, "lhs");
+        assert_eq!(function.inputs[1].id, changed);
+        assert_eq!(function.inputs[1].data_type, PinType::Boolean);
+        assert_ne!(function.inputs[2].id, obsolete);
+        assert_eq!(function.inputs[2].name, "obsolete");
+        assert_eq!(function.outputs[0].id, result);
+        assert_eq!(function.outputs[0].name, "value");
+        assert_ne!(function.outputs[1].id, removed);
+
+        let body = definition.graph(referenced_graph).unwrap();
+        assert_eq!(
+            body.nodes.iter().map(|n| n.id).collect::<Vec<_>>(),
+            old_body.nodes.iter().map(|n| n.id).collect::<Vec<_>>()
+        );
+        assert_eq!(body.nodes[0].title, "函数入口：Rebound");
+        assert_eq!(body.nodes[1].title, "自定义返回");
+        assert_eq!(
+            body.connections.as_slice(),
+            &[old_body.connections[0].clone(), retained_wire]
+        );
+        assert!(body.presentation.routes.is_empty());
+        assert_eq!(body.presentation.group_pins[&group], vec![exposed]);
+        let call = definition
+            .graph(main_graph)
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|n| n.id == call)
+            .unwrap();
+        let pin_for = |node: &NodeData, port| {
+            node.dynamic_pins
+                .iter()
+                .position(|pin| pin.port == Some(port))
+                .map(|index| node.pins[index])
+        };
+        assert_eq!(call.id, old_call.id);
+        assert_eq!(pin_for(call, left), pin_for(&old_call, left));
+        assert_ne!(pin_for(call, changed), pin_for(&old_call, changed));
+        assert_eq!(
+            call.dynamic_pins
+                .iter()
+                .filter(|pin| pin.data_type == PinType::Flow)
+                .count(),
+            2
+        );
+
+        let changes = semantic_changes(&edited, asset);
+        assert!(changes.iter().any(|change| matches!(change,
+            SemanticChange::NodeRemoved { target } if target == &port_ref(obsolete)
+        )));
+        assert!(changes.iter().any(|change| matches!(change,
+            SemanticChange::NodeAdded { node } if node.reference == port_ref(function.inputs[2].id)
+        )));
+        for expected in ["behavior.group_pins_record", "behavior.wire_route_record"] {
+            assert!(changes.iter().any(|change| matches!(change,
+                SemanticChange::PropertyChanged { property, .. } if property.as_str() == expected
+            )), "missing retired reference effect {expected}");
+        }
+
+        for (command, code) in [
+            (update(&source), ProjectSessionErrorCode::RevisionConflict),
+            (
+                edit(
+                    &updated,
+                    asset,
+                    "behavior.interface_set",
+                    member(referenced),
+                    [(
+                        "behavior.inputs",
+                        SemanticValue::List(vec![port_edit(
+                            "stale",
+                            "integer",
+                            Some(port_ref(obsolete)),
+                        )]),
+                    )],
+                ),
+                ProjectSessionErrorCode::InvalidRequest,
+            ),
+        ] {
+            let rejected = session
+                .execute_document_command(updated.baseline, command)
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(rejected.code(), code);
+            assert_unchanged(&session, &updated, (3, 0));
+        }
+        let no_change = session
+            .execute_document_command(
+                updated.baseline,
+                edit(
+                    &updated,
+                    asset,
+                    "behavior.interface_set",
+                    member(referenced),
+                    [],
+                ),
+            )
+            .await
+            .unwrap();
+        assert_eq!(no_change.result.status, ProjectCommandStatus::Validated);
+        assert_unchanged(&session, &updated, (3, 0));
+
+        accept(&session, &updated, ProjectCommand::Undo, 2, 1).await;
+        let reverted = session.current_open_document(asset).unwrap();
+        assert_eq!(reverted.working.encode(), source.working.encode());
+        let redone = accept(&session, &reverted, ProjectCommand::Redo, 3, 0).await;
+        assert_eq!(semantic_changes(&redone, asset), changes);
+        let current = session.current_open_document(asset).unwrap();
+        assert_eq!(current.working.encode(), updated.working.encode());
+
+        let saved = session
+            .save_document_project(current.baseline, SystemIdGenerator.generate())
+            .await
+            .unwrap();
+        assert_eq!(saved.result.status, ProjectCommandStatus::Applied);
+        let saved_current = session.current_open_document(asset).unwrap();
+        accept(&session, &saved_current, ProjectCommand::Undo, 2, 1).await;
         let recovery = session.current_open_document(asset).unwrap();
         assert!(recovery.dirty);
-        std::fs::write(location.join("saved.bp"), created.working.encode()).unwrap();
+        std::fs::write(location.join("saved.bp"), saved_current.working.encode()).unwrap();
         std::fs::write(location.join("recovery.bp"), recovery.working.encode()).unwrap();
         drop(session);
         drop(provider);

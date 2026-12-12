@@ -531,6 +531,13 @@ impl Scope {
             .and_then(|v| v.graph_if_present(g))
             .ok_or_else(|| invalid("quoted graph wires missing"))?;
         for p in &row.node.pins {
+            if let Some(groups) = s.current_members.references.pin_refs(g, n, *p) {
+                groups.try_visit_borrowed(|group, _| {
+                    self.selected(d, WKey::GroupPins(g, *group))?;
+                    self.rows = self.rows.checked_add(1).ok_or_else(fail)?;
+                    Ok::<_, ProjectCommandError>(())
+                })?;
+            }
             for index in [&w.incoming, &w.outgoing] {
                 if let Some(adj) = index.get(&(n, *p)) {
                     adj.edges.try_visit_borrowed(|e, _| {

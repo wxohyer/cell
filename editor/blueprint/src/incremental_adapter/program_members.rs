@@ -7,13 +7,39 @@ use cell_semantics::{SemanticSnapshot, diff_complete_snapshots};
 type ProgramAttachment = AttachmentWorking<NoLocalTarget>;
 
 impl BlueprintWorkingDefinition {
-    pub(crate) fn prepare_paged_variable(
+    pub(crate) fn prepare_paged_member(
         &self,
         attachment: &ProgramAttachment,
         revision: u64,
         request: &SemanticActionRequest,
         context: &ProjectDomainPrepareContext,
     ) -> Result<(ProjectDomainDeltaResult, ProgramAttachment), ProjectCommandError> {
+        let function = if request.operation.as_str() == "behavior.interface_set" {
+            let id = behavior::member_id(
+                &request.target,
+                self.asset().into_raw(),
+                self.id(),
+                "interfaces",
+            )?;
+            let function = self
+                .interface(id)
+                .filter(|function| {
+                    function.kind == InterfaceKind::Function && function.graph.is_some()
+                })
+                .ok_or_else(|| invalid("请选择独立蓝图中的函数"))?;
+            if request
+                .arguments
+                .keys()
+                .any(|key| !crate::document_pages::function_edit_parameter(key.as_str()))
+                || behavior::optional_text(request, "behavior.kind")?
+                    .is_some_and(|kind| kind != "function")
+            {
+                return Err(invalid("函数编辑的参数限于名称、可见性、纯度和输入输出"));
+            }
+            Some(function)
+        } else {
+            None
+        };
         let (delta, slot, next) = behavior::author_identity::with_confirmed_behavior_ids(
             self.asset(),
             revision,
@@ -27,10 +53,25 @@ impl BlueprintWorkingDefinition {
                     Ok((delta, attachment.slot_effect(Vec::new()), next))
                 } else {
                     self.prepare_declaration_mutation(attachment, revision, request, context)?
-                        .ok_or_else(|| invalid("variable declaration mutation missing"))
+                        .ok_or_else(|| invalid("Program member mutation missing"))
                 }
             },
         )?;
+        if let Some(before) = function {
+            let after = next
+                .interface(before.id)
+                .ok_or_else(|| invalid("prepared function declaration missing"))?;
+            if before.visibility == InterfaceVisibility::Public
+                && (after.visibility != before.visibility
+                    || after.inputs != before.inputs
+                    || after.outputs != before.outputs)
+            {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::Unsupported,
+                    "无法核实跨文档调用，当前只支持修改公开函数的名称和纯度",
+                ));
+            }
+        }
         let payload = decode(self.asset(), &delta)?;
         let next = attachment
             .with_definition(next)?
@@ -46,7 +87,7 @@ impl BlueprintWorkingDefinition {
             registry: environment.registry(),
         };
         next.validate_affected_host(&host, [], Some(&slot), Some(&delta))?;
-        let (diff, reverse_diff) = variable_diffs(attachment, &next, &payload, revision)?;
+        let (diff, reverse_diff) = member_diffs(attachment, &next, &payload, revision)?;
         Ok((
             ProjectDomainDeltaResult {
                 delta,
@@ -68,7 +109,7 @@ struct WireChanges {
     routes: Vec<WireRoute>,
 }
 
-fn variable_diffs(
+fn member_diffs(
     before: &ProgramAttachment,
     after: &ProgramAttachment,
     payload: &Payload,
@@ -105,6 +146,18 @@ fn variable_diffs(
                     });
                     result.nodes.push(node);
                 }
+                Some(DeclValue::Interface(row)) => {
+                    let mut nodes =
+                        behavior::interface_snapshot_nodes(owner, payload.definition, row)?;
+                    for node in &mut nodes {
+                        node.affordances.retain_mut(|action| {
+                            crate::document_pages::scope_function_edit(action);
+                            action.operation.as_str() != "behavior.interface_delete"
+                                || row.visibility == InterfaceVisibility::Private
+                        });
+                    }
+                    result.nodes.extend(nodes);
+                }
                 Some(DeclValue::Node { node, presentation }) => {
                     let DeclKey::Node(graph, _) = edit.key else {
                         unreachable!()
@@ -125,7 +178,7 @@ fn variable_diffs(
                         &state.base.registry,
                     )
                     .author_node_family_snapshot(state.schema_source(), node)
-                    .ok_or_else(|| invalid("changed variable consumer projection missing"))?;
+                    .ok_or_else(|| invalid("changed member consumer projection missing"))?;
                     result.nodes.extend(family.nodes);
                 }
                 _ => {}
@@ -146,6 +199,7 @@ fn variable_diffs(
         graph,
     };
     let mut wires = BTreeMap::<GraphId, WireChanges>::new();
+    let mut pin_groups = BTreeSet::new();
     for edit in &payload.edits {
         match edit.key {
             DeclKey::Variable(id) => {
@@ -171,12 +225,13 @@ fn variable_diffs(
                     );
                 }
             }
+            DeclKey::Interface(_) => {}
             DeclKey::Node(graph, id) => {
                 let project = |value: &Option<DeclValue>| match value {
                     Some(DeclValue::Node { node, presentation }) => {
                         Ok((record(node)?, record(presentation)?))
                     }
-                    _ => Err(invalid("variable consumer must retain its node")),
+                    _ => Err(invalid("member consumer must retain its node")),
                 };
                 let (old_node, old_presentation) = project(&edit.before)?;
                 let (new_node, new_presentation) = project(&edit.after)?;
@@ -224,12 +279,27 @@ fn variable_diffs(
             }
             DeclKey::Route(graph, _) => {
                 let Some(DeclValue::Route(route)) = edit.before.as_ref() else {
-                    return Err(invalid("variable consumer route record differs"));
+                    return Err(invalid("member consumer route record differs"));
                 };
                 wires.entry(graph).or_default().routes.push(route.clone());
             }
-            _ => return Err(invalid("unexpected changed variable record")),
+            DeclKey::GroupPins(graph, group) => {
+                pin_groups.insert((graph, group));
+            }
+            _ => return Err(invalid("unexpected changed Program member record")),
         }
+    }
+    for (graph, group) in pin_groups {
+        let old_pins = old.current_members.group_pins(graph).get(&group);
+        let new_pins = new.current_members.group_pins(graph).get(&group);
+        append_property(
+            &mut forward,
+            &mut reverse,
+            crate::graph_address::group_pins_record_semantic_ref(owner, target(graph), group),
+            "behavior.group_pins_record",
+            old_pins.map(record).transpose()?,
+            new_pins.map(record).transpose()?,
+        );
     }
     for (graph, changes) in wires {
         let old = old.wires.as_ref().expect("indexed Program").graph(graph);
@@ -252,7 +322,7 @@ fn variable_diffs(
     if json_len(&forward).saturating_add(json_len(&reverse)) > MAX_MOVE_DIFF_BYTES {
         return Err(ProjectCommandError::new(
             ProjectErrorCode::BudgetExceeded,
-            "variable semantic effect exceeds byte budget",
+            "Program member semantic effect exceeds byte budget",
         ));
     }
     Ok((forward, reverse))

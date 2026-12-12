@@ -17,7 +17,8 @@ use cell_project::{
     ProjectDomainSchema, ProjectDomainWorkingState, ProjectErrorCode,
 };
 use cell_semantics::{
-    SemanticActionRequest, SemanticChange, SemanticQuery, SemanticRef, SemanticSnapshot,
+    SemanticActionDescriptor, SemanticActionRequest, SemanticChange, SemanticQuery, SemanticRef,
+    SemanticSnapshot, SemanticValue,
 };
 use db::{AssetId, AssetKind, ProjectId};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -41,6 +42,7 @@ const TARGET_PAYLOAD: usize = 48 << 10;
 
 const OPERATIONS: &[&str] = &[
     "behavior.function_create",
+    "behavior.interface_set",
     "behavior.interface_delete",
     "behavior.variable_create",
     "behavior.variable_set",
@@ -62,6 +64,37 @@ const OPERATIONS: &[&str] = &[
 
 pub(crate) fn supports_operation(operation: &str) -> bool {
     OPERATIONS.contains(&operation)
+}
+
+pub(crate) fn function_edit_parameter(parameter: &str) -> bool {
+    matches!(
+        parameter,
+        "behavior.name"
+            | "behavior.kind"
+            | "behavior.visibility"
+            | "behavior.pure"
+            | "behavior.inputs"
+            | "behavior.outputs"
+    )
+}
+
+pub(crate) fn scope_function_edit(action: &mut SemanticActionDescriptor) {
+    if action.operation.as_str() == "behavior.interface_set" {
+        action.description = Some(
+            "Update an existing Program function and its local callers. Changing the ports or visibility of a public function requires a verified cross-document usage scope."
+                .into(),
+        );
+        action
+            .parameters
+            .retain(|parameter| function_edit_parameter(parameter.name.as_str()));
+        if let Some(kind) = action
+            .parameters
+            .iter_mut()
+            .find(|parameter| parameter.name.as_str() == "behavior.kind")
+        {
+            kind.schema.allowed = vec![SemanticValue::Text("function".into())];
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -160,6 +193,9 @@ pub(crate) fn schema(mut schema: ProjectDomainSchema) -> ProjectDomainSchema {
     schema
         .operations
         .retain(|op| supports_operation(op.action.operation.as_str()));
+    for operation in &mut schema.operations {
+        scope_function_edit(&mut operation.action);
+    }
     schema
 }
 
@@ -201,9 +237,14 @@ pub(crate) fn query(
         &host(environment),
     )?;
     for node in &mut snapshot.nodes {
-        node.affordances.retain(|action| {
-            if action.operation.as_str() != "behavior.interface_delete" {
-                return supports_operation(action.operation.as_str());
+        node.affordances.retain_mut(|action| {
+            scope_function_edit(action);
+            let operation = action.operation.as_str();
+            if !matches!(
+                operation,
+                "behavior.interface_set" | "behavior.interface_delete"
+            ) {
+                return supports_operation(operation);
             }
             let definition = root.definition();
             crate::behavior::member_id(
@@ -216,8 +257,9 @@ pub(crate) fn query(
             .and_then(|id| definition.interface(id))
             .is_some_and(|row| {
                 row.kind == crate::InterfaceKind::Function
-                    && row.visibility == crate::InterfaceVisibility::Private
                     && row.graph.is_some()
+                    && (operation == "behavior.interface_set"
+                        || row.visibility == crate::InterfaceVisibility::Private)
             })
         });
     }
@@ -489,13 +531,16 @@ pub(crate) fn prepare(
     ) {
         return prepare_function(root, &current, revision, pages, request, context);
     }
-    let variable_edit = matches!(
+    let member_edit = matches!(
         request.operation.as_str(),
-        "behavior.variable_create" | "behavior.variable_set" | "behavior.variable_delete"
+        "behavior.variable_create"
+            | "behavior.variable_set"
+            | "behavior.variable_delete"
+            | "behavior.interface_set"
     );
-    let (result, attachment) = if variable_edit {
+    let (result, attachment) = if member_edit {
         let (result, attachment) =
-            current.prepare_paged_variable(&root.attachment, revision, request, context)?;
+            current.prepare_paged_member(&root.attachment, revision, request, context)?;
         if result.diff.changes.is_empty() && result.reverse_diff.changes.is_empty() {
             return Ok(noop(source, result));
         }
@@ -521,9 +566,10 @@ pub(crate) fn prepare(
         (result, attachment)
     };
     let next = attachment.working_definition().expect("inline Program");
-    let footprint = effect(asset, current.id(), request, &result.diff, variable_edit)?;
+    let footprint = effect(asset, current.id(), request, &result.diff, member_edit)?;
     let mut splices = Vec::new();
-    if footprint.event_declarations || footprint.variable.is_some() {
+    if footprint.event_declarations || footprint.variable.is_some() || footprint.interface.is_some()
+    {
         edit_shell(
             asset,
             pages,
@@ -748,11 +794,15 @@ fn effect(
     definition: crate::DefinitionId,
     request: &SemanticActionRequest,
     diff: &cell_semantics::SemanticDiff,
-    variable_edit: bool,
+    member_edit: bool,
 ) -> Result<Effect> {
     let owner = asset.into_raw();
     let mut effect = Effect::default();
-    let scope = if variable_edit {
+    let interface = (request.operation.as_str() == "behavior.interface_set")
+        .then(|| crate::behavior::member_id(&request.target, owner, definition, "interfaces"))
+        .transpose()?;
+    let variable_edit = member_edit && interface.is_none();
+    let scope = if member_edit {
         None
     } else {
         let (_, target) = parse_graph_target(&request.target)
@@ -798,10 +848,24 @@ fn effect(
             }
             effect.variable = Some(id);
         }
+        if reference.kind.as_str() == "blueprint.interface" {
+            let id = crate::behavior::member_id(reference, owner, definition, "interfaces")?;
+            if interface != Some(id) {
+                return Err(invalid(
+                    "Program function effect differs from request scope",
+                ));
+            }
+            effect.interface = Some(id);
+        }
     }
     if variable_edit && effect.variable.is_none() {
         return Err(invalid(
             "Program variable edit is missing its declaration effect",
+        ));
+    }
+    if effect.interface != interface {
+        return Err(invalid(
+            "Program function edit is missing its declaration effect",
         ));
     }
     Ok(effect)
@@ -915,6 +979,7 @@ fn edit_shell(
             definition.interfaces.iter().position(|row| row.id == id),
             next.interface(id),
         ) {
+            (Some(index), Some(row)) => definition.interfaces[index] = row.clone(),
             (None, Some(row)) => definition.interfaces.push(row.clone()),
             (Some(index), None) => {
                 definition.interfaces.remove(index);

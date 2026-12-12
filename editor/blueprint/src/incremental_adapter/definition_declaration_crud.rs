@@ -103,6 +103,7 @@ impl Builder<'_> {
             &mut |_| crate::behavior::author_identity::confirmed_fresh("signature-pin"),
         )?;
         let mut edges = BTreeSet::new();
+        let mut groups = BTreeSet::new();
         for p in node.pins.iter().filter(|p| !after.pins.contains(p)) {
             for table in [&graph.incoming, &graph.outgoing] {
                 if let Some(a) = table.get(&(n, *p)) {
@@ -111,6 +112,9 @@ impl Builder<'_> {
                         Ok::<_, ProjectCommandError>(())
                     })?;
                 }
+            }
+            if let Some(refs) = self.working.current_members.references.pin_refs(g, n, *p) {
+                groups.extend(refs.iter().map(|(group, _)| *group));
             }
         }
         for edge in edges {
@@ -133,6 +137,22 @@ impl Builder<'_> {
                 edge.to_node,
                 edge.to_pin,
             ))?;
+        }
+        for group in groups {
+            let mut pins = self
+                .working
+                .current_members
+                .group_pins(g)
+                .get(&group)
+                .ok_or_else(|| invalid("exposed pin group missing"))?
+                .clone();
+            crate::author_signature::retain_group_pin_row(&mut pins, n, &after.pins);
+            let key = DeclKey::GroupPins(g, group);
+            if pins.is_empty() {
+                self.remove(key)?;
+            } else {
+                self.replace(key, DeclValue::GroupPins(pins))?;
+            }
         }
         self.replace(
             key,
@@ -507,17 +527,21 @@ impl BlueprintWorkingDefinition {
                             .get(&g)
                             .and_then(|v| v.get(&n))
                             .ok_or_else(|| invalid("stale interface consumer"))?;
-                        let title = if d.kind == InterfaceKind::Function && d.graph == Some(g) {
-                            match node.node.template {
-                                NodeTemplate::FunctionEntry => {
-                                    Some(format!("函数入口：{}", d.name))
-                                }
-                                NodeTemplate::Return => Some(format!("函数返回：{}", d.name)),
-                                _ => None,
-                            }
-                        } else {
-                            None
-                        };
+                        let title = current
+                            .filter(|old| {
+                                old.name != d.name
+                                    && d.kind == InterfaceKind::Function
+                                    && d.graph == Some(g)
+                            })
+                            .and_then(|old| {
+                                let label = match node.node.template {
+                                    NodeTemplate::FunctionEntry => "函数入口",
+                                    NodeTemplate::Return => "函数返回",
+                                    _ => return None,
+                                };
+                                (node.node.title == format!("{label}：{}", old.name))
+                                    .then(|| format!("{label}：{}", d.name))
+                            });
                         b.rebind(g, n, title)?;
                     }
                     if let Some(g) = d.graph {

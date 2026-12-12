@@ -41,7 +41,7 @@ Function/Task/Command 保持独立作用域。无事件的 Definition 可使用 
 
 类型是单一 tagged `PinType`：标量、`NamedType(TypeId)`、`ImportedType { import, type_id }`。每个受控表最多 64 类型，无递归；Array 最大容量 4096，Struct/Enum 最多 256 成员。Enum 仅有稳定 VariantId 的标签。复合作者字面量必须指定类型，禁止嵌入 Binding；不能经 Any 绕过名义类型。
 
-`behavior.type_create/set/delete` 编辑类型表；Struct 和 Enum 更新通过完整 Field/Variant Ref 保留身份。`behavior.function_create/task_create` 一次事务创建声明、图、入口与 Return。`behavior.interface_set` 端口行的 `behavior.port` 是已有完整端口 Ref，重命名保留 PortId；新端口分配新 ID。每组最多 256 端口。同步 Function 不得等待、Yield 或发起异步跨实例调用。
+`behavior.type_create/set/delete` 编辑类型表；Struct 和 Enum 更新通过完整 Field/Variant Ref 保留身份。`behavior.function_create/task_create` 一次事务创建声明、图、入口与 Return。`behavior.interface_set` 端口行可用 `behavior.port` 的完整端口 Ref 保留 PortId，或用显式 `null` 分配新 PortId。省略 `behavior.port` 时按该方向的原名匹配。每组最多 256 端口。同步 Function 不得等待、Yield 或发起异步跨实例调用。
 
 `GraphDefinition.locals` 是真实图词法声明，具有 `LocalVariableId`、名字、类型和纯字面量默认值。`behavior.local_create/set/delete` 接收完整图/局部变量身份；GetLocal/SetLocal 只访问当前图的调用帧。每次调用初始化独立局部表，不能通过局部默认值绑定宿主对象。
 

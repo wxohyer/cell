@@ -17,7 +17,8 @@
   两个分支共享绑定输入的稳定 `Name` 标识，如 `key.space` 或 `mouse.primary`。单次触发选择 Pressed。
 - 流程节点的连线编译时保留目标执行引脚，因而同一节点的 Enter、Reset、Open、Break 可由不同路径触发。
   Switch 的分支匹配和 Sequence、MultiGate 的输出顺序取自作者签名。带返回值的函数按整条序列和循环完成路径检查 Return。
-- 完整编译和试跑均忽略禁用节点的连线，输入可使用其默认值。同步调用环检查覆盖局部函数调用和 `ForEach` 的函数体。发现环时，诊断指向闭环的图和调用节点，并显示调用方与目标函数名。
+- 完整编译和试跑均忽略禁用节点的连线，输入可使用其默认值。同一 Definition 内的普通函数允许通过 `CallFunction` 直接或相互递归，包括纯函数。纯度与同步限制对每个函数仍然生效。
+  公开签名和完整编译共用 `SyncCallGraph`，拒绝包含 Command 或 `ForEach` 回调边的环，编译错误定位到受限调用节点。跨资源调用与数值绘图资格沿用各自的限制。
 
 生产依赖只有 `blueprint`、`blueprint_definition` 与 `cell_blueprint_function` 的纯合同能力；
 不依赖 Project、存储、EUI、Widget、具体编辑器或应用。作者命令、函数调用节点创建、导入、

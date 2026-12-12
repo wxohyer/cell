@@ -1127,7 +1127,7 @@ fn incomplete_program_is_saveable_but_not_executable() {
 }
 
 #[test]
-fn functions_reject_transitive_waits_and_recursive_calls() {
+fn functions_reject_transitive_waits_but_allow_local_mutual_recursion() {
     let (mut ids, mut def, owner) = fixture();
     let a = ids.generate();
     let b = ids.generate();
@@ -1178,20 +1178,6 @@ fn functions_reject_transitive_waits_and_recursive_calls() {
     let recursive = add(&mut ids, &mut def, b, T::CallFunction);
     author_signature::configure_node(&mut def, b, recursive, NodeProperty::Export(Some(ea)), &[])
         .unwrap();
-    let cycle = compile(&def, owner, CompileModuleKind::Ui).unwrap_err();
-    assert_eq!(cycle.graph, Some(b));
-    assert_eq!(cycle.node, Some(recursive));
-    assert!(cycle.message.contains(&format!("{eb} → {ea}")));
-    def.graphs
-        .iter_mut()
-        .find(|g| g.id == b)
-        .unwrap()
-        .data
-        .nodes
-        .iter_mut()
-        .find(|n| n.id == recursive)
-        .unwrap()
-        .enabled = false;
     compile(&def, owner, CompileModuleKind::Ui).unwrap();
 }
 #[test]

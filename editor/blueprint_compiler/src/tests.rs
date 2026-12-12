@@ -1049,7 +1049,7 @@ fn embedded_hosts_compile_timeline_math_expression_and_flow_control_identically(
 }
 
 #[test]
-fn deep_sync_chain_detects_the_closing_call_and_recovers_when_disabled() {
+fn deep_function_cycle_allows_recursion_but_rejects_a_command_in_the_middle() {
     use crate::program_compiler::validate_sync_entries;
     let mut ids = SequenceIdGenerator::new(99_000_000);
     let mut def = BlueprintDefinition::new(ids.generate());
@@ -1081,11 +1081,12 @@ fn deep_sync_chain_detects_the_closing_call_and_recovers_when_disabled() {
             },
         });
     }
+    validate_sync_entries(&def).unwrap();
+    def.interfaces[1024].kind = InterfaceKind::Command;
     let error = validate_sync_entries(&def).unwrap_err();
-    let last = def.graphs.last_mut().unwrap();
-    assert_eq!(error.graph, Some(last.id));
-    assert_eq!(error.node, Some(last.data.nodes[0].id));
-    assert!(error.message.contains("Chain2047 → Chain0"));
-    last.data.nodes[0].enabled = false;
+    assert_eq!(error.graph, Some(def.graphs[1023].id));
+    assert_eq!(error.node, Some(def.graphs[1023].data.nodes[0].id));
+    assert!(error.message.contains("Chain1023 → Chain1024"));
+    def.graphs.last_mut().unwrap().data.nodes[0].enabled = false;
     validate_sync_entries(&def).unwrap();
 }

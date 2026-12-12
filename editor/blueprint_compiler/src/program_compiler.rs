@@ -1889,36 +1889,21 @@ pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Pro
         .iter()
         .map(|item| (item.id, &item.data))
         .collect();
-    let frame = |id: ExportId| {
-        let export = *interfaces
-            .get(&id)
-            .ok_or_else(|| error("function is missing"))?;
+    let mut calls = blueprint_definition::SyncCallGraph::default();
+    for export in &def.interfaces {
+        if !matches!(
+            export.kind,
+            InterfaceKind::Function | InterfaceKind::Command
+        ) {
+            continue;
+        }
         let graph = export
             .graph
             .ok_or_else(|| error("function graph is missing"))?;
         let data = graphs
             .get(&graph)
             .ok_or_else(|| error("function graph missing"))?;
-        Ok::<_, ProgramCompileError>((export, data.nodes.iter()))
-    };
-    // Keep the current path on the heap even for deeply nested user graphs.
-    let mut done = BTreeSet::new();
-    for root in &def.interfaces {
-        if !matches!(root.kind, InterfaceKind::Function | InterfaceKind::Command)
-            || done.contains(&root.id)
-        {
-            continue;
-        }
-        let mut stack = vec![frame(root.id)?];
-        let mut active = BTreeSet::from([root.id]);
-        while let Some((export, nodes)) = stack.last_mut() {
-            let export = *export;
-            let Some(node) = nodes.find(|n| n.enabled) else {
-                active.remove(&export.id);
-                done.insert(export.id);
-                stack.pop();
-                continue;
-            };
+        for node in data.nodes.iter().filter(|node| node.enabled) {
             let child = match &node.property {
                 NodeProperty::Export(Some(id)) if node.template == NodeTemplate::CallFunction => {
                     Some(*id)
@@ -1987,21 +1972,23 @@ pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Pro
                     message: "synchronous function cannot suspend or start a task".into(),
                 });
             }
-            if let Some(child) = child.filter(|id| !done.contains(id)) {
-                if !active.insert(child) {
-                    let target = interfaces[&child];
-                    return Err(ProgramCompileError {
-                        graph: export.graph,
-                        node: Some(node.id),
-                        message: format!(
-                            "recursive synchronous function cycle: {} → {}",
-                            export.name, target.name
-                        ),
-                    });
-                }
-                stack.push(frame(child)?);
+            if let Some(child) = child {
+                let target = interfaces
+                    .get(&child)
+                    .ok_or_else(|| error("function is missing"))?;
+                calls.record(export, node, target);
             }
         }
+    }
+    if let Some((export, node, target)) = calls.restricted_cycle() {
+        return Err(ProgramCompileError {
+            graph: export.graph,
+            node: Some(node),
+            message: format!(
+                "recursive synchronous function cycle through command or ForEach: {} → {}",
+                export.name, target.name
+            ),
+        });
     }
     Ok(())
 }

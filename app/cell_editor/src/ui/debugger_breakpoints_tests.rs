@@ -16,7 +16,7 @@ fn fixture() -> (tempfile::TempDir, CellEditor, BreakpointRecord) {
     let mut app =
         CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
     app.project_controller
-        .set_user_state_root_for_test(directory.path().join("user-state"));
+        .set_product_user_state_provider_for_test(directory.path().join("user-state"));
     let outcome = app
         .project_controller
         .create_project(ProjectSelection::NativePath(
@@ -294,6 +294,32 @@ fn debugger_tab_intent_rejects_wrong_source_key_and_not_yet_selected_container()
     assert!(!app.handle_runtime_debugger_tab_action(&intent(source, "properties")));
     assert!(app.debugger_ui.view.is_none());
     process_first_tab_selection(&mut app, actual);
+}
+
+#[test]
+fn failed_remount_retires_previous_actions_until_a_new_panel_is_installed() {
+    let (_directory, mut app, record) = fixture();
+    app.project_controller.set_breakpoint(0, record).unwrap();
+    app.open_runtime_debugger().unwrap();
+    let old_source = app
+        .debugger_ui
+        .template_output_mut()
+        .unwrap()
+        .id("debug-breakpoint-clear")
+        .unwrap();
+    let clear = eui::UiAction::new(old_source, UiActionKind::Activated);
+    let slot = app.ids.debugger_panel;
+    for unavailable in [WidgetId::nil(), old_source] {
+        app.ids.debugger_panel = unavailable;
+        assert!(app.mount_runtime_debugger().is_err());
+        assert!(app.debugger_ui.projection_stale);
+        assert!(!app.handle_debugger_action(&clear));
+    }
+    app.ids.debugger_panel = slot;
+    app.mount_runtime_debugger().unwrap();
+    assert!(!app.debugger_ui.projection_stale);
+    assert!(!app.handle_debugger_action(&clear));
+    assert_eq!(records(&app), [record]);
 }
 
 #[test]

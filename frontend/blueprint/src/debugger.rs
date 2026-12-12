@@ -7,8 +7,8 @@ use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::widgets::ScrollView;
 use eui::{
     Button, Collapse, DeclarativeUi, ListItem, ListView, SelectOption, Theme, TreeGrid,
-    TreeGridColumn, UiAction, UiActionKind, UiActionValue, UiScene, WidgetExt, WidgetId, WidgetRef,
-    WidgetVisibility,
+    TreeGridColumn, UiAction, UiActionKind, UiActionValue, UiScene, Widget, WidgetExt, WidgetId,
+    WidgetRef, WidgetVisibility,
 };
 thread_local! {static TEMPLATE:ParsedTemplate=ParsedTemplate::parse("blueprint","runtime-debugger",3,include_str!("../ui/debugger.eui.xml"),"").expect("debugger template");}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,7 +77,7 @@ pub struct DebuggerModel {
 /// target selections and permissions always come from the new projection.
 #[derive(Debug, PartialEq)]
 pub struct DebuggerLayout {
-    groups: [Vec<String>; 2],
+    groups: [Option<Vec<String>>; 2],
     scroll: f32,
 }
 
@@ -86,9 +86,9 @@ const COLLAPSES: [&str; 2] = ["debug-sections", "debug-more"];
 /// 保留式调试模板及上次展示缓存，输出意图而不管理运行租约。
 pub struct DebuggerView {
     template: TemplateInstance,
-    presented: std::cell::RefCell<Option<DebuggerModel>>,
-    grid_width: std::cell::Cell<f32>,
-    pending_scroll: std::cell::Cell<f32>,
+    presented: Option<DebuggerModel>,
+    grid_width: f32,
+    pending_scroll: f32,
 }
 impl DebuggerView {
     pub fn new(theme: &Theme) -> (WidgetRef, Self) {
@@ -106,58 +106,47 @@ impl DebuggerView {
             Self {
                 template,
                 presented: Default::default(),
-                grid_width: std::cell::Cell::new(328.),
+                grid_width: 328.,
                 pending_scroll: Default::default(),
             },
         )
     }
     pub fn layout(&self, scene: &UiScene) -> DebuggerLayout {
         let groups = COLLAPSES.map(|name| {
-            scene
-                .with_widget(self.id(name), |w| {
-                    w.as_any()
-                        .downcast_ref::<Collapse>()
-                        .unwrap()
-                        .active_keys()
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default()
-        });
-        let scroll = scene
-            .with_widget(self.id("debug-scroll"), |w| {
-                w.as_any()
-                    .downcast_ref::<ScrollView>()
-                    .unwrap()
-                    .scroll_offset()
-                    .y
+            projection::read(scene, self.id(name), |w: &Collapse| {
+                w.active_keys().into_iter().map(str::to_owned).collect()
             })
-            .unwrap_or_default();
+        });
+        let scroll = projection::read(scene, self.id("debug-scroll"), |w: &ScrollView| {
+            w.scroll_offset().y
+        })
+        .unwrap_or_default();
         DebuggerLayout {
             groups,
-            scroll: self.pending_scroll.get().max(scroll),
+            scroll: self.pending_scroll.max(scroll),
         }
     }
 
-    pub fn restore_layout(&self, scene: &mut UiScene, layout: DebuggerLayout) {
+    pub fn restore_layout(&mut self, scene: &mut UiScene, layout: DebuggerLayout) {
         for (name, keys) in COLLAPSES.into_iter().zip(layout.groups) {
-            scene.with_widget_mut(self.id(name), |w| {
-                w.as_any_mut()
-                    .downcast_mut::<Collapse>()
-                    .unwrap()
-                    .set_active_keys(keys.iter().map(String::as_str));
-            });
+            // Missing state is different from an explicitly collapsed group.
+            if let Some(keys) = keys {
+                scene.with_widget_mut(self.id(name), |w| {
+                    if let Some(group) = w.as_any_mut().downcast_mut::<Collapse>() {
+                        group.set_active_keys(keys.iter().map(String::as_str));
+                    }
+                });
+            }
         }
         // Reapply after the new content has a measured viewport. ScrollView
         // clamps to the new range when a step has shortened the stack.
-        self.pending_scroll.set(layout.scroll);
+        self.pending_scroll = layout.scroll;
     }
 
     pub fn output_mut(&mut self) -> &mut eui::BuildOutput {
         self.template.output_mut()
     }
-    pub fn intent(&self, action: &UiAction) -> Option<DebuggerIntent> {
+    pub fn intent(&mut self, action: &UiAction) -> Option<DebuggerIntent> {
         let intent = self.decode_intent(action);
         let local_selection_changed = action.kind == UiActionKind::SelectionChanged
             && [
@@ -177,7 +166,7 @@ impl DebuggerView {
             && Some(action.source) == self.template.id("debug-variables");
         if intent.is_some() || local_selection_changed || collapsed {
             // 本地选择可能已变化；即使 Host 拒绝意图，也必须恢复当前授权投影。
-            self.presented.borrow_mut().take();
+            self.presented = None;
         }
         intent
     }
@@ -282,36 +271,49 @@ impl DebuggerView {
         projection::update::<Collapse>(
             scene,
             self.id("debug-sections"),
-            |sections| sections.item(key).unwrap().extra() != Some(&extra),
-            |sections| sections.item_mut(key).unwrap().set_extra(extra.clone()),
+            |sections| {
+                sections
+                    .item(key)
+                    .is_some_and(|item| item.extra() != Some(&extra))
+            },
+            |sections| {
+                if let Some(item) = sections.item_mut(key) {
+                    item.set_extra(extra.clone());
+                }
+            },
         );
     }
 
-    pub fn sync(&self, ui: &mut DeclarativeUi, model: &DebuggerModel) {
-        // 保持列宽跟随可拖动侧栏，尺寸不变时不使保留控件失效。
+    pub fn sync(&mut self, ui: &mut DeclarativeUi, model: &DebuggerModel) {
         let scene = ui.runtime_mut().scene_mut();
-        if self.pending_scroll.get() > 0. {
-            scene.with_widget_mut_preserving_structure(self.id("debug-scroll"), |w| {
-                let scroll = w.as_any_mut().downcast_mut::<ScrollView>().unwrap();
-                if scroll.viewport_rect().height() > 0. {
-                    scroll.set_scroll_offset(math::Vec2::new(0., self.pending_scroll.take()));
-                }
-            });
-        }
         let grid = self.id("debug-variables");
-        let width = scene
-            .with_widget(grid, |widget| widget.bounds().width().round())
-            .unwrap_or_default();
-        if width > 0. && width != self.grid_width.replace(width) {
-            scene.with_widget_mut_preserving_structure(grid, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<TreeGrid>()
-                    .unwrap()
-                    .set_columns(columns(width));
-            });
+        // No attached grid means there is no presentation to cache. In particular,
+        // the first sync after mounting must still install an identical model.
+        let Some(width) = projection::read(scene, grid, |w: &TreeGrid| w.bounds().width().round())
+        else {
+            self.presented = None;
+            return;
+        };
+        if self.pending_scroll > 0. {
+            let id = self.id("debug-scroll");
+            let offset = self.pending_scroll;
+            if projection::read(scene, id, |w: &ScrollView| w.viewport_rect().height() > 0.)
+                == Some(true)
+                && projection::edit(scene, id, |w: &mut ScrollView| {
+                    w.set_scroll_offset(math::Vec2::new(0., offset));
+                })
+                .is_some()
+            {
+                self.pending_scroll = 0.;
+            }
         }
-        if self.presented.borrow().as_ref() == Some(model) {
+        if width > 0. && width != self.grid_width {
+            projection::edit(scene, grid, |w: &mut TreeGrid| {
+                w.set_columns(columns(width))
+            });
+            self.grid_width = width;
+        }
+        if self.presented.as_ref() == Some(model) {
             return;
         }
         for (key, text) in [("debug-run", &model.run), ("debug-status", &model.status)] {
@@ -334,7 +336,7 @@ impl DebuggerView {
         self.sync_breakpoints(scene, model);
         self.sync_inspection(ui, &model.inspection);
         // 仅缓存展示。Host 仍负责校验授权、来源与租约。
-        *self.presented.borrow_mut() = Some(model.clone());
+        self.presented = Some(model.clone());
     }
 
     fn sync_breakpoints(&self, scene: &mut UiScene, model: &DebuggerModel) {
@@ -400,21 +402,25 @@ impl DebuggerView {
         let history = valid_selection(model.selected_history, model.history.len());
         let causal = valid_selection(model.selected_causal, model.causal.len());
         let id = self.id("debug-variables");
-        let selected = scene
-            .with_widget(id, |widget| {
-                widget
-                    .as_any()
-                    .downcast_ref::<TreeGrid>()
-                    .unwrap()
-                    .selected()
-            })
-            .flatten();
-        let grid = grouped_values(model, selected);
+        let selected = projection::read(scene, id, TreeGrid::selected).flatten();
+        let mut grid = grouped_values(model, selected);
+        let mut row_count = grid.rows.len();
+        if let Some(Err(error)) =
+            projection::edit(scene, id, |tree: &mut TreeGrid| tree.set_rows(grid.rows))
+        {
+            // A rejected replacement must never leave the previous frame visible.
+            log::error!("调试变量表更新失败: {error:?}");
+            projection::edit(scene, id, |tree: &mut TreeGrid| tree.set_rows(Vec::new()));
+            row_count = 0;
+            grid.count = 0;
+            grid.detail = None;
+            grid.truncated = true;
+        }
         self.section_count(scene, "variables", grid.count);
         self.section_count(scene, "watch", model.watches.len());
         self.section_count(scene, "stack", model.frames.len());
-        let empty = grid.rows.is_empty();
-        let height = (grid.rows.len().min(9) as f32 * ui.theme().metrics.control_height_compact)
+        let empty = row_count == 0;
+        let height = (row_count.min(9) as f32 * ui.theme().metrics.control_height_compact)
             + ui.theme().metrics.control_height;
         let scene = ui.runtime_mut().scene_mut();
         projection::update::<eui::SizeBox>(
@@ -423,14 +429,6 @@ impl DebuggerView {
             |size| size.height() != Some(height),
             |size| size.set_height(Some(height)),
         );
-        scene.with_widget_mut_preserving_structure(id, |widget| {
-            widget
-                .as_any_mut()
-                .downcast_mut::<TreeGrid>()
-                .unwrap()
-                .set_rows(grid.rows)
-                .expect("grouped debugger rows have unique parent-relative IDs");
-        });
         projection::label(
             scene,
             self.id("debug-value-detail"),
@@ -719,8 +717,8 @@ mod retained_tests {
     use super::*;
     #[test]
     fn rebuilding_for_a_new_lease_rejects_previous_button_and_selection_ids() {
-        let (_, old) = DebuggerView::new(&Theme::default());
-        let (_, new) = DebuggerView::new(&Theme::default());
+        let (_, mut old) = DebuggerView::new(&Theme::default());
+        let (_, mut new) = DebuggerView::new(&Theme::default());
         for name in [
             "debug-start-project",
             "debug-start-graph",
@@ -782,8 +780,8 @@ mod inspection_tests {
 
     #[test]
     fn inspection_controls_route_and_reject_every_retired_source() {
-        let (_, old) = DebuggerView::new(&Theme::default());
-        let (_, new) = DebuggerView::new(&Theme::default());
+        let (_, mut old) = DebuggerView::new(&Theme::default());
+        let (_, mut new) = DebuggerView::new(&Theme::default());
         for (name, expected) in [
             ("debug-watch-add", DebuggerIntent::AddWatch),
             ("debug-watch-remove", DebuggerIntent::RemoveWatch),
@@ -866,8 +864,33 @@ mod inspection_tests {
     }
 
     #[test]
+    fn sync_before_attachment_does_not_cache_an_unpresented_model() {
+        let (mut ui, mut view) = fixture();
+        let (mut other, _) = fixture();
+        let model = DebuggerModel {
+            run: "new run".into(),
+            status: "new status".into(),
+            ..Default::default()
+        };
+        view.sync(&mut other, &model);
+        view.sync(&mut ui, &model);
+        assert_eq!(label(&ui, &view, "debug-run"), model.run);
+        assert_eq!(label(&ui, &view, "debug-status"), model.status);
+    }
+
+    #[test]
+    fn absent_layout_does_not_collapse_the_new_templates_default_sections() {
+        let (_, old) = fixture();
+        let (mut ui, mut view) = fixture();
+        let scene = ui.runtime_mut().scene_mut();
+        let defaults = view.layout(scene);
+        view.restore_layout(scene, old.layout(scene));
+        assert_eq!(view.layout(scene), defaults);
+    }
+
+    #[test]
     fn a_new_lease_preserves_section_choices_and_scroll_without_reusing_actions() {
-        let (mut ui, view) = fixture();
+        let (mut ui, mut view) = fixture();
         let model = DebuggerModel::default();
         let size = math::Vec2::new(320., 160.);
         view.sync(&mut ui, &model);
@@ -886,9 +909,15 @@ mod inspection_tests {
                 .set_scroll_offset(math::Vec2::new(0., 24.));
         });
         let saved = view.layout(scene);
-        assert!(!saved.groups[0].iter().any(|key| key == "variables"));
+        assert!(
+            !saved.groups[0]
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|key| key == "variables")
+        );
         assert!(saved.scroll > 0.);
-        let (mut next_ui, next) = fixture();
+        let (mut next_ui, mut next) = fixture();
         next.restore_layout(next_ui.runtime_mut().scene_mut(), view.layout(scene));
         next.sync(&mut next_ui, &model);
         next_ui
@@ -897,13 +926,13 @@ mod inspection_tests {
             .update(size, Default::default());
         next.sync(&mut next_ui, &model);
         assert_eq!(next.layout(next_ui.runtime().scene()), saved);
-        assert_eq!(next.pending_scroll.get(), 0.);
+        assert_eq!(next.pending_scroll, 0.);
         assert_ne!(view.id("debug-watch-add"), next.id("debug-watch-add"));
     }
 
     #[test]
     fn four_sections_expose_live_lists_and_route_each_activation_once() {
-        let (mut ui, view) = fixture();
+        let (mut ui, mut view) = fixture();
         let mut model = DebuggerModel {
             run: "已暂停".into(),
             targets: vec!["实例 1 · 调用 1".into()],
@@ -1035,7 +1064,7 @@ mod inspection_tests {
 
     #[test]
     fn unchanged_projection_reuses_mesh_but_changes_and_rejected_intents_refresh() {
-        let (mut ui, view) = fixture();
+        let (mut ui, mut view) = fixture();
         let mut model = DebuggerModel {
             run: "run".into(),
             targets: vec!["first".into(), "second".into()],
@@ -1193,7 +1222,7 @@ mod inspection_tests {
 
     #[test]
     fn inspection_values_are_read_only_host_projection_with_visible_truncation() {
-        let (mut ui, view) = fixture();
+        let (mut ui, mut view) = fixture();
         let inspection = DebugInspectionModel {
             frames: vec!["Main".into()],
             selected_frame: Some(0),

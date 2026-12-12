@@ -5,33 +5,43 @@ use eui::{
     WidgetId,
 };
 
+/// A template may be detached while its replacement is being mounted.
+pub(crate) fn read<T: Widget + 'static, R>(
+    scene: &UiScene,
+    id: WidgetId,
+    inspect: impl FnOnce(&T) -> R,
+) -> Option<R> {
+    scene
+        .with_widget(id, |widget| {
+            widget.as_any().downcast_ref::<T>().map(inspect)
+        })
+        .flatten()
+}
+
+/// Only for state updates that preserve the widget tree.
+pub(crate) fn edit<T: Widget + 'static, R>(
+    scene: &mut UiScene,
+    id: WidgetId,
+    apply: impl FnOnce(&mut T) -> R,
+) -> Option<R> {
+    scene
+        .with_widget_mut_preserving_structure(id, |widget| {
+            widget.as_any_mut().downcast_mut::<T>().map(apply)
+        })
+        .flatten()
+}
+
 pub(crate) fn update<T: Widget + 'static>(
     scene: &mut UiScene,
     id: WidgetId,
     changed: impl FnOnce(&T) -> bool,
     apply: impl FnOnce(&mut T),
 ) {
-    if scene
-        .with_widget(id, |widget| {
-            changed(
-                widget
-                    .as_any()
-                    .downcast_ref::<T>()
-                    .expect("form control type"),
-            )
-        })
-        .unwrap_or(false)
-    {
-        scene.with_widget_mut_preserving_structure(id, |widget| {
-            apply(
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<T>()
-                    .expect("form control type"),
-            )
-        });
+    if read(scene, id, changed) == Some(true) {
+        edit(scene, id, apply);
     }
 }
+
 pub(crate) fn button(scene: &mut UiScene, id: WidgetId, enabled: bool) {
     update::<Button>(
         scene,
@@ -75,21 +85,11 @@ pub(crate) fn select(
             .get(*index)
             .is_some_and(|option| !option.is_disabled())
     });
-    let changed = scene
-        .with_widget(id, |widget| {
-            let w = widget
-                .as_any()
-                .downcast_ref::<Select>()
-                .expect("form select");
-            w.options() != options || w.selected() != selected || w.is_enabled() != enabled
-        })
-        .unwrap_or(false);
-    if changed {
-        scene.with_widget_mut_preserving_structure(id, |widget| {
-            let w = widget
-                .as_any_mut()
-                .downcast_mut::<Select>()
-                .expect("form select");
+    let changed = read(scene, id, |w: &Select| {
+        w.options() != options || w.selected() != selected || w.is_enabled() != enabled
+    });
+    if changed == Some(true) {
+        edit(scene, id, |w: &mut Select| {
             if w.options() != options {
                 w.set_option_items(options);
             }
@@ -104,6 +104,24 @@ mod tests {
     use super::*;
     use eui::{UiInput, Widget};
     use math::Vec2;
+
+    #[test]
+    fn different_control_type_does_not_take_a_mutable_lease() {
+        let widget = Select::from_options(vec![SelectOption::new("one", "One")]);
+        let id = widget.id();
+        let mut scene = UiScene::new(widget);
+        let size = Vec2::new(240., 40.);
+        scene.update(size, UiInput::default());
+        label(&mut scene, id, "wrong control");
+        assert!(read(&scene, id, |w: &Label| w.text().to_owned()).is_none());
+        assert_eq!(
+            scene
+                .update(size, UiInput::default())
+                .timings
+                .tree_nodes_visited,
+            0
+        );
+    }
 
     #[test]
     fn unavailable_selection_projection_preserves_the_idle_fast_path() {

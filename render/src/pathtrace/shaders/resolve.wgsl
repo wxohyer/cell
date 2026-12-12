@@ -135,7 +135,9 @@ fn detail_brightness(rgb: vec3<f32>) -> f32 {
 
 fn sharpen_detail(ip: vec2<i32>, rgb: vec3<f32>, composite: bool) -> vec3<f32> {
     let last = vec2<i32>(resolve_params.sizes.xy) - vec2<i32>(1);
+    let realtime = (resolve_params.modes.w & 4u) != 0u;
     let center = detail_brightness(rgb);
+    var neighbors: vec4<f32>;
     var low = center;
     var high = center;
     var sum = 0.0;
@@ -145,11 +147,12 @@ fn sharpen_detail(ip: vec2<i32>, rgb: vec3<f32>, composite: bool) -> vec3<f32> {
         // denoiser uses the packed texture. Sample the same source as center.
         var ignored: vec3<f32>;
         let sample = load_accum_texel(clamp(ip + offsets[i], vec2<i32>(0), last),
-            false, (resolve_params.modes.w & 4u) != 0u, &ignored);
+            false, realtime, &ignored);
         if composite && sample.a < 1.0 {
             return rgb;
         }
         let y = detail_brightness(resolve_display(sample.rgb * resolve_params.exposure.x, resolve_params.modes.x));
+        neighbors[i] = y;
         low = min(low, y);
         high = max(high, y);
         sum += y;
@@ -159,7 +162,23 @@ fn sharpen_detail(ip: vec2<i32>, rgb: vec3<f32>, composite: bool) -> vec3<f32> {
     let span = high - low;
     let detail = smoothstep(0.025, 0.10, span) * (1.0 - smoothstep(0.10, 0.22, span));
     let weight = resolve_params.exposure.y * detail;
-    let delta = clamp((center - 0.25 * sum) * weight, max(low - center, -0.055), min(high - center, 0.055));
+    let residual = center - 0.25 * sum;
+    var delta = clamp(residual * weight, max(low - center, -0.055), min(high - center, 0.055));
+    if !realtime {
+        // The host only enables detail on a planar source after final denoising.
+        // A thin line turns back on both sides along one axis. A step has
+        // no turn, and an isolated speck turns equally along both axes.
+        let slopes = (center - neighbors) * sign(residual);
+        let turns = max(min(slopes.xz, slopes.yw), vec2<f32>(0.0));
+        let ridge = max(turns.x, turns.y);
+        let direction = smoothstep(0.012, 0.045, abs(turns.x - turns.y));
+        let support = direction * (1.0 - smoothstep(0.30, 0.60, ridge));
+        // Allow a supported line to exceed the five-tap range, but bound
+        // the excursion by its weaker flank and keep dark lines off black.
+        let limit = min(0.10, 0.45 * center);
+        let boost = min(5.0 * abs(residual), 3.5 * ridge);
+        delta = sign(residual) * max(abs(delta), min(limit, resolve_params.exposure.y * support * boost));
+    }
     let gain = 1.0 + delta / max(center, 0.04);
     let peak = max(rgb.r, max(rgb.g, rgb.b));
     return rgb * min(gain * gain, 1.0 / max(peak, 0.001));

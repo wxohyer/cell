@@ -105,7 +105,8 @@ impl PathTracer {
         let sampling_bits = sampling_mode | (1u32 << 2);
         let mode_bits = (settings.background_mode & 7)
             | ((settings.debug_mode & 7) << 3)
-            | (u32::from(settings.hide_rect_lights_from_camera) << 6);
+            | (u32::from(settings.hide_rect_lights_from_camera) << 6)
+            | (u32::from(settings.conservative_roulette) << 7);
         let total_rot = self.scene.env_rotation + settings.environment_rotation;
         let (sin_rot, cos_rot) = total_rot.sin_cos();
         let env_gain = self.scene.env_intensity * settings.environment_intensity;

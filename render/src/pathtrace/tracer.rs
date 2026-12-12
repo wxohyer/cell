@@ -173,7 +173,11 @@ pub struct TraceSettings {
     pub max_bounces: u32,
     pub diffuse_bounces: u32,
     pub glossy_bounces: u32,
+    /// First eligible scatter (zero-based). A value >= max_bounces disables roulette.
     pub roulette_start: u32,
+    /// Use gentler surface roulette and keep mirror, transmission and medium events.
+    /// Transient viewport policy only. Authored recipes use the original estimator.
+    pub conservative_roulette: bool,
     pub environment_rotation: f32,
     pub environment_intensity: f32,
     /// 0 beauty, 1 world shading normals, 2 scene-relative depth.
@@ -205,6 +209,7 @@ impl Default for TraceSettings {
             diffuse_bounces: 4,
             glossy_bounces: 4,
             roulette_start: 3,
+            conservative_roulette: false,
             environment_rotation: 0.0,
             environment_intensity: 1.0,
             debug_mode: 0,

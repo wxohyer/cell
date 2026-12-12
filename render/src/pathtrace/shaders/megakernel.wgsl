@@ -487,6 +487,9 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
-    let next_state = next_samples | (blend_span << BLEND_SHIFT);
+    var next_state = next_samples | (blend_span << BLEND_SHIFT);
+    if blend_span != 0u {
+        next_state |= max(state & PEAK_MASK, blend_peak_bits(luminance_rgb(radiance)));
+    }
     textureStore(sample_count_target, ipixel, vec4<u32>(next_state, 0u, 0u, 0u));
 }

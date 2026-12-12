@@ -193,6 +193,15 @@ fn dn_line_support(ip: vec2<i32>, center: vec3<f32>) -> f32 {
     return 1.0 - smoothstep(0.08, 0.20, closest / (l + 0.04));
 }
 
+// A persistent highlight has a high mean. A sparse reflection is dominated
+// by a few paths, even if both look equally bright in the accumulated image.
+fn dn_peak_weight(state: u32, irr: vec3<f32>, guide: GuideSample) -> f32 {
+    let mean = max(dn_luma(irr * dn_demod_factor(guide.albedo)), 1e-5);
+    let ratio = blend_peak_luma(state) / mean;
+    let fraction = ratio / max(f32(state & SAMPLE_COUNT_MASK), 1.0);
+    return smoothstep(2.5, 5.0, ratio) * smoothstep(0.07, 0.18, fraction);
+}
+
 // Passes 1..N: Edge-avoiding 5x5 B3-spline À-Trous wavelet step on demodulated irradiance.
 @compute @workgroup_size(8, 8, 1)
 fn denoise_atrous_step(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -227,9 +236,16 @@ fn denoise_atrous_step(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Tighten the relative contrast threshold as samples and tap spacing grow.
     let contrast_limit = max(0.08, 1.15 * inverseSqrt(spp_p * f32(step_size)));
     var contrast_scale = select(0.0, 1.0 / contrast_limit, step_size > 1);
+    var layered = false;
+    var peak_p = 0.0;
     if step_size == 1 && (denoise_params.dims_step.w & 4u) != 0u && spp_p > 4.0 {
         let confidence = smoothstep(4.0, 16.0, spp_p) * dn_line_support(ip, center.rgb);
         contrast_scale = confidence / contrast_limit;
+        let state = textureLoad(sample_count_src, ip, 0).r;
+        layered = (state >> BLEND_SHIFT) != 0u && guide_p.coverage == 1.0 && guide_p.normal_length >= 0.9999;
+        if layered {
+            peak_p = dn_peak_weight(state, center.rgb, guide_p);
+        }
     }
     let phi_n = max(denoise_params.weights.y, 1.0);
     let sigma_a = max(denoise_params.weights.z, 0.02);
@@ -283,7 +299,17 @@ fn denoise_atrous_step(@builtin(global_invocation_id) gid: vec3<u32>) {
             // fourth power leaves small differences on flat surfaces alone.
             let contrast = contrast_scale * dl / (luma_p + luma_q + 0.04);
             let contrast2 = contrast * contrast;
-            let w_l = exp(-dl / sigma_l - contrast2 * contrast2);
+            var w_l = exp(-dl / sigma_l - contrast2 * contrast2);
+            // Use the brighter tap's confidence in both directions. A noisy
+            // dark neighbor must not pull down a persistent narrow reflection.
+            if layered && guide_q.coverage == 1.0 && guide_q.normal_length >= 0.9999 &&
+                ndot >= 0.9999 && dot(da, da) < 0.01 {
+                let state_q = textureLoad(sample_count_src, q, 0).r;
+                if (state_q >> BLEND_SHIFT) != 0u {
+                    let peak_q = dn_peak_weight(state_q, sample_q.rgb, guide_q);
+                    w_l = mix(w_l, 1.0, select(peak_p, peak_q, luma_q > luma_p));
+                }
+            }
 
             let w = dn_kernel_weight(dx) * wy * w_n * w_a * w_l;
             sum_rgb += sample_q.rgb * w;

@@ -1394,6 +1394,65 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
             "Blend stripe contrast {preserved}, raw {stripes}"
         );
 
+        // A rare bright hit on a smooth layer should contribute to the
+        // reflection without surviving as a collection of isolated glints.
+        // Column eight is a persistent one-pixel reflection on the same layer.
+        let mut colors = vec![[1., 1., 1., 1. / 1024.]; layers.meshes[1].geometry.positions.len()];
+        colors[8 * 4..9 * 4].fill([1., 1., 1., 0.5]);
+        layers.meshes[1].geometry.colors = Some(colors);
+        layers.materials[0].base_color = [0.15, 0.15, 0.15, 1.];
+        layers.materials[1] = TraceMaterial {
+            alpha_blend: true,
+            base_color: [0.15, 0.15, 0.15, 1.],
+            emissive: [16.; 3],
+            ..Default::default()
+        };
+        layers.environment.pixels.fill([0.; 3]);
+        let prepared = Arc::new(prepare(&layers).unwrap());
+        let mut glints = RenderJob::new(
+            domain.clone(),
+            prepared.clone(),
+            prepared.default_camera(),
+            w,
+            h,
+            64,
+        )
+        .unwrap();
+        glints.settings.sampling = RecipeSampling::Sobol4;
+        glints.settings.max_bounces = 1;
+        pump_job_to_completion(&domain, &mut glints);
+        assert!(
+            glints
+                .image
+                .as_ref()
+                .unwrap()
+                .samples
+                .iter()
+                .all(|&s| s == 64)
+        );
+        let resolve_glints =
+            |mode| read_profile(&glints, mode, 0.4, w, TraceDisplayProfile::Filmic);
+        let original = resolve_glints(GpuDenoiseMode::Off);
+        let preview = resolve_glints(GpuDenoiseMode::Standard);
+        let grain = residual(&preview);
+        let unfiltered = residual(&original);
+        assert!(
+            unfiltered > 5. && grain < 0.1 * unfiltered,
+            "sparse reflection residual {grain}, raw {unfiltered}"
+        );
+        assert!((center_stats(&preview).0 - center_stats(&original).0).abs() < 4.);
+        let line = |pixels: &[[u8; 4]]| {
+            (12..52)
+                .map(|y| {
+                    let i = y * w as usize + 8;
+                    f64::from(pixels[i][1])
+                        - 0.5 * (f64::from(pixels[i - 1][1]) + f64::from(pixels[i + 1][1]))
+                })
+                .sum::<f64>()
+                / 40.
+        };
+        assert!(line(&original) > 60. && line(&preview) > 0.9 * line(&original));
+
         // A thin bar outside the camera frustum casts a four-pixel stripe on
         // the uniform receiver. Normals and albedo cannot identify this edge.
         let mut shadow = scene;

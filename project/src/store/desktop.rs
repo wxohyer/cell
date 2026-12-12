@@ -1208,12 +1208,12 @@ fn platform_data_root() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod creation_test_storage {
-    include!("creation_recovery_test_storage.rs");
+    include!("../creation_recovery_test_storage.rs");
 }
 
 #[cfg(test)]
 mod creation_recovery_native_tests {
-    include!("creation_recovery_native_tests.rs");
+    include!("../creation_recovery_native_tests.rs");
 }
 
 

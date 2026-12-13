@@ -170,6 +170,63 @@ fn context() -> RenderContext<'static> {
         RenderContext::new(instance, device, queue, None, None)
     })
 }
+impl ModelPreview {
+    /// Opt-in native GPU fixture only. Capture real raster outputs for one
+    /// immutable pose; do not fold readback/wait cost into frame timing.
+    pub fn capture_raster_tiers_on_gpu(
+        snapshot: &Arc<AssetResourceSnapshot>,
+        clip: &AnimationClip,
+        time: f64,
+    ) -> [(StaticViewStats, Vec<u8>); 3] {
+        const SIDE: u32 = 1024;
+        let context = context();
+        let mut ui =
+            render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let mut preview = ModelPreview::default();
+        preview.orbit.set_standard_view(StandardView::Front);
+        preview.set_ground(false);
+        let image = ExternalImageId::new();
+        let mut pinned = None;
+        [
+            QualityProfile::Low,
+            QualityProfile::Balanced,
+            QualityProfile::High,
+        ]
+        .map(|quality| {
+            preview.set_raster_quality(quality);
+            let (_, rgba) = pixels_at::<SIDE>(
+                &context,
+                ui.external_images_mut(),
+                &mut preview,
+                image,
+                ModelPreviewSource::Mesh(snapshot),
+                Some((clip, time)),
+            );
+            let stats = preview
+                .last_encoded_stats()
+                .expect("no raster frame encoded");
+            let generation = preview
+                .gpu
+                .as_ref()
+                .unwrap()
+                .renderer
+                .stats()
+                .update_generation;
+            let identity = (preview.orbit, generation, stats.triangles, stats.draw_calls);
+            assert_eq!(
+                *pinned.get_or_insert(identity),
+                identity,
+                "pose or resources changed"
+            );
+            assert_eq!(stats.target_size, (SIDE, SIDE));
+            assert_eq!(stats.quality, Some(quality));
+            assert_eq!(stats.filters, RasterFilters::for_quality(quality));
+            assert!(stats.studio_ibl && stats.triangles > 0 && stats.draw_calls > 0);
+            (stats, rgba)
+        })
+    }
+}
+
 fn pixels(
     context: &RenderContext<'_>,
     images: &mut ExternalImageRegistry,
@@ -178,11 +235,25 @@ fn pixels(
     source: ModelPreviewSource<'_>,
     animation: Option<(&AnimationClip, f64)>,
 ) -> (Arc<ExternalImageTarget>, Vec<u8>) {
+    pixels_at::<EDGE>(context, images, preview, image, source, animation)
+}
+
+fn pixels_at<const SIDE: u32>(
+    context: &RenderContext<'_>,
+    images: &mut ExternalImageRegistry,
+    preview: &mut ModelPreview,
+    image: ExternalImageId,
+    source: ModelPreviewSource<'_>,
+    animation: Option<(&AnimationClip, f64)>,
+) -> (Arc<ExternalImageTarget>, Vec<u8>) {
+    assert_eq!((SIDE * 4) % wgpu::COPY_BYTES_PER_ROW_ALIGNMENT, 0);
     crate::preview_resource_frame::settle(context, images, |frame| {
+        frame.logical_size = Vec2::splat(SIDE as f32);
+        frame.physical_size = (SIDE, SIDE);
         preview.encode(
             frame,
             image,
-            Rect::from_min_max(Vec2::ZERO, Vec2::splat(EDGE as f32)),
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(SIDE as f32)),
             Some(source),
             animation,
         )?;
@@ -201,15 +272,15 @@ fn pixels(
         encoder: &mut encoder,
         pins: &mut pins,
         images,
-        logical_size: Vec2::splat(EDGE as f32),
-        physical_size: (EDGE, EDGE),
+        logical_size: Vec2::splat(SIDE as f32),
+        physical_size: (SIDE, SIDE),
         scale_factor: 1.,
     };
     preview
         .encode(
             &mut frame,
             image,
-            Rect::from_min_max(Vec2::ZERO, Vec2::splat(EDGE as f32)),
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(SIDE as f32)),
             Some(source),
             animation,
         )
@@ -217,7 +288,7 @@ fn pixels(
     let target = frame.images.get(image).unwrap().clone();
     let buffer = context.device().create_buffer(&wgpu::BufferDescriptor {
         label: Some("model-view-test-readback"),
-        size: u64::from(EDGE * EDGE * 4),
+        size: u64::from(SIDE * SIDE * 4),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -232,13 +303,13 @@ fn pixels(
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(EDGE * 4),
-                rows_per_image: Some(EDGE),
+                bytes_per_row: Some(SIDE * 4),
+                rows_per_image: Some(SIDE),
             },
         },
         wgpu::Extent3d {
-            width: EDGE,
-            height: EDGE,
+            width: SIDE,
+            height: SIDE,
             depth_or_array_layers: 1,
         },
     );

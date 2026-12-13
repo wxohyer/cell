@@ -640,6 +640,92 @@ fn model_trace_paused_skin_is_explicitly_unsupported() {
     }
     assert!(controller.model_trace_preview_data(asset).is_none());
 }
+/// Share the real import/save/controller fixture with the paused trace probe;
+/// only ModelPreview raster is encoded here. No asset or image is checked in.
+#[test]
+#[ignore = "requires the R21 cutaway GLB in CELL_MODEL_TRACE_ENGINE_GLB and a native GPU adapter"]
+fn model_raster_r21_tier_readbacks() {
+    use sha2::{Digest, Sha256};
+    let input =
+        std::env::var_os("CELL_MODEL_TRACE_ENGINE_GLB").expect("set CELL_MODEL_TRACE_ENGINE_GLB");
+    let bytes = std::fs::read(input).unwrap();
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    assert_eq!(
+        digest, "90504037581d8c8a16e0d2c5bd8e982040555adc3a57cd079c19e90a0cba9f56",
+        "use the pinned R21 cutaway, not the exterior or simplified mesh"
+    );
+    let (_dir, mut controller, asset) = imported_animation_controller(bytes, "RasterTierReadbacks");
+    controller.set_model_preview_ray_tracing_enabled(false);
+    let data = animation_model(&mut controller, asset);
+    let ModelPreviewData::Mesh {
+        snapshot,
+        animations,
+    } = data.as_ref()
+    else {
+        panic!("expected a mesh");
+    };
+    assert_eq!(animations.len(), 5);
+    for (name, duration) in [
+        ("Cycle_720", 8.),
+        ("Intake", 2.),
+        ("Compression", 2.),
+        ("Power", 2.),
+        ("Exhaust", 2.),
+    ] {
+        assert!(animations.iter().any(|a| a.clip.clip.name == name
+            && (a.clip.clip.duration - duration).abs() < 1e-5), "missing clip {name}");
+    }
+    let clip = &animations
+        .iter()
+        .find(|a| a.clip.clip.name == "Cycle_720")
+        .unwrap()
+        .clip
+        .clip;
+    let time = 3.;
+    let before = controller.image_authority_for_test();
+    let frames =
+        crate::model_preview::ModelPreview::capture_raster_tiers_on_gpu(snapshot, clip, time);
+    assert_eq!(before, controller.image_authority_for_test());
+    let output = tempfile::Builder::new()
+        .prefix("cell-r21-")
+        .tempdir()
+        .unwrap();
+    let mut shots = Vec::new();
+    for (index, (stats, rgba)) in frames.iter().enumerate() {
+        let quality = format!("{:?}", stats.quality.unwrap()).to_ascii_lowercase();
+        let file = format!("{quality}.png");
+        let path = output.path().join(&file);
+        let (width, height) = stats.target_size;
+        image::save_buffer(&path, rgba, width, height, image::ColorType::Rgba8).unwrap();
+        let changed = index.checked_sub(1).map(|previous| {
+            rgba.chunks_exact(4)
+                .zip(frames[previous].1.chunks_exact(4))
+                .filter(|(a, b)| a != b)
+                .count()
+        });
+        shots.push(serde_json::json!({
+            "quality":quality, "target_px":[width,height],
+            "png":file, "png_sha256":format!("{:x}", Sha256::digest(std::fs::read(path).unwrap())),
+            "changed_pixels_vs_previous":changed,
+            "triangles":stats.triangles, "draw_calls":stats.draw_calls,
+            "edge_aa":stats.filters.edge_antialiasing, "high_pbr":stats.filters.high_quality_pbr,
+            "studio_ibl":stats.studio_ibl, "shadow_draws":stats.shadow_draw_calls
+        }));
+    }
+    let report = serde_json::json!({
+        "scope":"ModelPreview raster readback only; no performance or PathTrace score",
+        "glb_sha256":digest, "clip":clip.name, "time_seconds":time,
+        "view":"front orthographic, auto-fit once; default studio; no ground", "shots":shots
+    });
+    let json = serde_json::to_string_pretty(&report).unwrap();
+    std::fs::write(output.path().join("readbacks.json"), &json).unwrap();
+    eprintln!("R21_RASTER {}\n{json}", output.keep().display());
+    assert!(
+        frames.windows(2).all(|pair| pair[0].1 != pair[1].1),
+        "tier toggle did not affect pixels"
+    );
+}
+
 #[test]
 #[ignore = "Actual user Engine GLB CPU input probe; run explicitly with available task source"]
 fn model_trace_paused_actual_engine_cpu_probe() {

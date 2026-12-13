@@ -15,6 +15,15 @@
 | 编辑视口 | 分别测场景相机、UI 编辑视口、蓝图画布移动/缩放；保持外层 UI 视觉状态不变 | 画布/视口本身变化可以实时画，静态 UI 不应跟着重绘。把坐标提示、迷你地图或 UI 动画确实发生变化的区间单独记录。 |
 | 空间 UI | 同一 UI 分别放在屏幕、平面和曲面世界面板，在相机移动后再修改内容 | 相机移动保持贴图复用，但深度和命中应随视角准确；修改内容必须重绘相应生产者。分开记录鼠标、手柄与 VR，未跑头显不算 VR 已通过。 |
 
+## 用原件固定姿态输出三档截图
+
+下面的 Native GPU 测试导入剖视基准，校验文件哈希与五段动画。在 `Cycle_720` 的 3 秒处，用同一正视相机和工作室环境输出三张 1024×1024 PNG。文件位置、图片哈希、实际过滤开关和不同像素数在测试输出的 `R21_RASTER` 目录下；差异像素数不是质量分数。此入口只跑模型预览光栅，不计帧耗时，也不生成 PathTrace 图。运行前使用正常 Git LFS 资源。
+
+```sh
+CELL_MODEL_TRACE_ENGINE_GLB=/path/to/FourStroke_R21_Cutaway_5Clips.glb \
+  cargo test --locked -p cell_editor --lib model_raster_r21_tier_readbacks -- --ignored --nocapture
+```
+
 ## Native 采集
 
 Scene 的「显示设置 → 高档工作室 · PBR + IBL」是一个显式预设，仅切换「质量 → 高」不会替换作者灯光。可加 `cell_scene_quality=debug` 查看实际编码的抗锯齿、PBR 过滤、IBL、阴影与纹理尺寸；这是编码证据，不是窗口呈现回执。UI 缓存通过「系统设置 → 渲染 → UI 离屏渲染」启用。

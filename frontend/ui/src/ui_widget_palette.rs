@@ -7,7 +7,7 @@ use eui::{Collapse, CollapseItem, CollapseStyle, TextInput};
 use std::cell::Cell;
 
 const PANEL_INSET: f32 = 12.;
-const MIN_CARD_WIDTH: f32 = 120.;
+const MIN_CARD_WIDTH: f32 = 112.;
 const CARD_GAP: f32 = 4.;
 
 fn rect() -> Rect {
@@ -1048,7 +1048,7 @@ mod tests {
 
         let mut palette = UiWidgetPalette::new(views.state.clone());
         // 以搜索栏和卡片共用的可用宽度决定列数。
-        for (width, columns) in [(280., 2), (260., 1), (210., 1)] {
+        for (width, columns) in [(280., 2), (260., 2), (252., 2), (251., 1), (210., 1)] {
             let origin = Vec2::new(32., 96.);
             palette.layout(origin, Vec2::new(width, 500.));
             let collapse = palette

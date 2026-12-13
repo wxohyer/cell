@@ -1,0 +1,57 @@
+# 光栅渲染：本机画质与性能验收
+
+对应 [架构设计](raster-rendering-deployment-proposal.md)。本页定义如何采集和比较，不是跑分报告。
+
+## 固定资产与画质配方
+
+- Blender 原件：作者上传的《四冲程内燃机_R21(1).blend》，SHA-256 `3be880b2c02adc5f0912f231abb2bd74c9454e7145494aebfdf44ee16e849bd0`。
+- 剖视基准：由该原件导出的 `FourStroke_R21_Cutaway_5Clips.glb`，SHA-256 `90504037581d8c8a16e0d2c5bd8e982040555adc3a57cd079c19e90a0cba9f56`。同一份导出给各组使用，不在 Git 仓库存放模型，不能用 Perf 或 R22 替换。
+- 建立一个本机保存项目作为共同输入。比较前复制同一工程，保持实际物理像素、DPI、后端、曝光、相机、灯光方向、材质和动画姿态一致。把这些值写成同一份配方记录，使用其 SHA-256。输出应记录实际生效档位与降级情况。各档分别做旧版与新版的同档 A/B，不拿低档的耗时和高档的画质拼成一个结论。
+
+| 用例 | 固定条件 | 判读重点 |
+| --- | --- | --- |
+| 模型静帧 | 同一相机、停在同一姿态；PathTrace 额外记录 SPP、色调映射、降噪状态 | 截取气缸切边、钢件高光、铸铁与凹槽阴影、细螺丝边缘。分辨抗锯齿、光源不一致与材质响应，不能以放大对比图掩盖闪烁。 |
+| 模型运动 | 同一 720° 回环或同一相机绕转，先关体积特效，再用相同特效复测 | 在连续帧检查锯齿跳动、金属高光闪烁与剖面稳定性。分别记录有特效与无特效的数据。 |
+| 编辑视口 | 分别测场景相机、UI 编辑视口、蓝图画布移动/缩放；保持外层 UI 视觉状态不变 | 画布/视口本身变化可以实时画，静态 UI 不应跟着重绘。把坐标提示、迷你地图或 UI 动画确实发生变化的区间单独记录。 |
+| 空间 UI | 同一 UI 分别放在屏幕、平面和曲面世界面板，在相机移动后再修改内容 | 相机移动保持贴图复用，但深度和命中应随视角准确；修改内容必须重绘相应生产者。分开记录鼠标、手柄与 VR，未跑头显不算 VR 已通过。 |
+
+## Native 采集
+
+对同一用例执行相同 Release 构建配置。只保留一个编辑器窗口，并避免在测量窗口内输入焦点切换、调整尺寸或打开弹窗。设 `RUST_LOG=cell_ui_surface=debug,cell_host_trace=debug`，为两次运行保存各自的日志；先预热，再截取动作持续的时间段。每组至少 120 个实际 present，建议在同一设备交替重复至少三轮。
+
+每份 JSON 清单如下，尖括号内容替换为实际数据，日志和截图路径相对清单。区间是 Unix 秒，左闭右开：
+
+```json
+{
+  "revision": "<完整 Git SHA>",
+  "log": "baseline.log",
+  "screenshot": "baseline.png",
+  "start_unix": 0,
+  "end_unix": 1,
+  "case": {
+    "asset_sha256": "90504037581d8c8a16e0d2c5bd8e982040555adc3a57cd079c19e90a0cba9f56",
+    "project_sha256": "<同一保存输入的 SHA-256>",
+    "recipe_sha256": "<画质配方记录的 SHA-256>",
+    "device": "<机器、适配器、驱动>",
+    "backend": "metal",
+    "viewport_px": [1920, 1080],
+    "dpi": 2,
+    "present_mode": "fifo",
+    "quality": "high",
+    "viewport": "scene",
+    "action": "orbit-01",
+    "effects": false,
+    "build_profile": "release"
+  }
+}
+```
+
+`viewport` 可填 `scene`、`ui_designer` 或 `blueprint`；`quality` 可填 `low`、`balanced` 或 `high`。`screenshot` 可省略。使用 [对照脚本](../../scripts/report_render_acceptance.py)：
+
+```sh
+python3 scripts/report_render_acceptance.py baseline.json candidate.json > result.json
+```
+
+报告将 CPU 帧耗时、Host present 间隔、布局/构网、上传字节及离屏计数分开。Host present 不代表屏幕完成扫描。候选没有逐帧 UI work 观测时返回 `null`，不能读成零。只有在稳定动作区间里确实有缓存合成，静态 UI 重绘和对应离屏生产者重绘才可判为零；live viewport 绘制不是 UI 重绘。若在基准窗口持续出现 UI 视觉状态变更，单列这些工作，不把它判为缓存失败或通过。
+
+这份日志没有 GPU timestamp。用目标设备的 GPU 抓帧另查 opaque、抗锯齿、UI bake/composite 与体积 pass，并记下对应场景、视口及实际配置。没有报告 GPU 时间时，不能根据 CPU 帧耗时推断 GPU 加速。PathTrace 静帧比较是画质参考，不是等成本性能对比；截图哈希只用于确认是哪张图，不自动给画质打分。

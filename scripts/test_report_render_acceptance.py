@@ -1,0 +1,96 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from report_render_acceptance import compare
+
+
+class CompareTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.case = {
+            "asset_sha256": "a" * 64, "project_sha256": "b" * 64,
+            "recipe_sha256": "c" * 64, "device": "fixture", "backend": "metal",
+            "viewport_px": [1920, 1080], "dpi": 2, "present_mode": "fifo",
+            "quality": "high", "viewport": "scene", "action": "orbit-1",
+            "effects": False, "build_profile": "release",
+        }
+
+    def make(self, name, step, work=(), stamps=None, **case_changes):
+        stamp = "2026-12-13T09:00:00.000Z"
+        host = f"[{stamp} DEBUG cell_host_trace]"
+        surface = f"[{stamp} DEBUG cell_ui_surface]"
+        lines = [
+            f"{host} window=1 update_ui layout_ms=1.5 mesh_ms=3",
+            f"{surface} capture owner=4 generation=50",
+        ]
+        for i, ms in enumerate(stamps if stamps is not None else [0, step, step * 2]):
+            lines.append(
+                f"{surface} present mono_ms={ms} interval_ms=0 cpu_ms={step}"
+                " mesh_upload=100 atlas_upload=20")
+            if i < len(work):
+                lines.append(f"{surface} present_ui_work " + work[i])
+        log = self.base / (name + ".log")
+        log.write_text("\n".join(lines), encoding="utf-8")
+        manifest = self.base / (name + ".json")
+        manifest.write_text(json.dumps({
+            "log": log.name, "start_unix": 1797152399, "end_unix": 1797152401,
+            "revision": ("a" if name == "a" else "b") * 40,
+            "case": self.case | case_changes,
+        }), encoding="utf-8")
+        return manifest
+
+    def test_measured_zero_and_missing_are_different(self):
+        a = self.make("a", 20)
+        b = self.make("b", 10, work=[
+            "repaints=0 composites=2 live_draws=1 surface_bakes=0",
+        ] * 3)
+        r = compare(a, b, 3)
+        self.assertIsNone(r["baseline"]["present_ui_work"])
+        self.assertIsNone(r["candidate"]["gpu_ms"])
+        self.assertEqual(r["candidate"]["present_ui_work"], {
+            "repaints": 0, "composites": 6, "live_draws": 3, "surface_bakes": 0,
+        })
+        self.assertEqual(r["candidate"]["mesh_upload_bytes"], 300)
+        self.assertEqual(r["candidate"]["ui_layout_samples"], 1)
+        self.assertEqual(r["candidate"]["surface_capture"], 1)
+        self.assertEqual(r["candidate_minus_baseline_p95_ms"]["present_gap_ms"], -10)
+
+    def test_rejects_mismatched_viewport_or_recipe(self):
+        a = self.make("a", 20)
+        b = self.make("b", 10, viewport_px=[1280, 720], recipe_sha256="d" * 64)
+        with self.assertRaisesRegex(ValueError, "viewport_px.*recipe_sha256"):
+            compare(a, b, 3)
+
+    def test_requires_all_ui_counters_if_any(self):
+        a = self.make("a", 20)
+        b = self.make("b", 10, work=[
+            "repaints=0 composites=2 live_draws=1 surface_bakes=0",
+        ])
+        with self.assertRaisesRegex(ValueError, "every measured present"):
+            compare(a, b, 3)
+
+    def test_rejects_nonmonotonic_presents(self):
+        a = self.make("a", 20)
+        b = self.make("b", 10, stamps=[1, 9, 8])
+        with self.assertRaisesRegex(ValueError, "must increase"):
+            compare(a, b, 3)
+
+    def test_rejects_insufficient_presents(self):
+        a = self.make("a", 20)
+        b = self.make("b", 10)
+        with self.assertRaisesRegex(ValueError, "too few presents"):
+            compare(a, b, 4)
+
+    def test_rejects_same_log_reuse(self):
+        a = self.make("a", 20)
+        b = self.make("b", 20)
+        with self.assertRaisesRegex(ValueError, "reuse one log"):
+            compare(a, b, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

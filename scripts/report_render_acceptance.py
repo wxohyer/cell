@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare one controlled Native Cell viewport trace at two revisions."""
+"""Compare controlled Native Cell viewport traces by revision or cache settings."""
 
 import argparse
 from collections import Counter
@@ -20,6 +20,7 @@ LINE = re.compile(r"^\[([^ ]+) DEBUG (cell_host_trace|cell_ui_surface)\]\s+(.*)$
 FIELD = re.compile(r"(\w+)=([^\s]+)")
 WINDOW = re.compile(r"^window=(\S+) ")
 OWNER_ROLES = ("hierarchy", "inspector", "panel", "activity", "title", "status")
+CACHE_KEYS = ("surface_cache", "retained_layer")
 
 
 def fields(message):
@@ -86,6 +87,7 @@ def load_case(manifest, base, minimum):
     uploads, surfaces = Counter(), Counter()
     windows = set()
     owners, per_owner = {}, {}
+    observed_surface_cache = set()
     work = []
     for line in raw.decode().splitlines():
         m = LINE.match(line)
@@ -99,6 +101,8 @@ def load_case(manifest, base, minimum):
         if m[2] == "cell_ui_surface" and message.startswith("enabled="):
             if stamp.timestamp() < end:
                 owners.update({f[role]: role for role in OWNER_ROLES if role in f})
+                if f.get("enabled") in ("true", "false"):
+                    observed_surface_cache.add(f["enabled"] == "true")
             continue
         if not start <= stamp.timestamp() < end:
             continue
@@ -138,6 +142,10 @@ def load_case(manifest, base, minimum):
     still = manifest.get("screenshot")
     return case, {
         "revision": manifest["revision"],
+        "cache_settings": manifest.get("cache_settings"),
+        "binary_sha256": manifest.get("binary_sha256"),
+        "surface_cache_observed": (next(iter(observed_surface_cache))
+                                   if len(observed_surface_cache) == 1 else None),
         "log_sha256": digest(raw),
         "screenshot_sha256": digest((base / still).read_bytes()) if still else None,
         "presents": len(timeline),
@@ -167,7 +175,22 @@ def load_case(manifest, base, minimum):
     }
 
 
-def compare(baseline, candidate, minimum=120):
+def static_role_results(candidate, roles):
+    result = {}
+    for role in dict.fromkeys(roles):
+        observed = candidate["static_surface_work"].get(role)
+        if observed is None:
+            result[role] = "unobserved"
+        elif any(observed[key] for key in ("capture", "submitted", "direct")):
+            result[role] = "repaint_or_fallback"
+        elif not observed["reused"]:
+            result[role] = "no_observed_reuse"
+        else:
+            result[role] = "pass"
+    return result
+
+
+def compare(baseline, candidate, minimum=120, *, cache_only=False, static_roles=()):
     if minimum < 2:
         raise ValueError("minimum must be at least two presents")
 
@@ -181,8 +204,26 @@ def compare(baseline, candidate, minimum=120):
         raise ValueError("not an A/B pair; mismatched " + ", ".join(differences))
     if left["log_sha256"] == right["log_sha256"]:
         raise ValueError("do not reuse one log for both cases")
+    if cache_only:
+        if left["revision"] != right["revision"]:
+            raise ValueError("cache-only A/B must use the same revision")
+        binary = left["binary_sha256"]
+        if (not isinstance(binary, str) or not re.fullmatch(r"[0-9a-f]{64}", binary)
+                or binary != right["binary_sha256"]):
+            raise ValueError("cache-only A/B must use the same Release binary SHA-256")
+        for run in (left, right):
+            settings = run["cache_settings"]
+            if (not isinstance(settings, dict) or set(settings) != set(CACHE_KEYS)
+                    or any(type(settings[key]) is not bool for key in CACHE_KEYS)):
+                raise ValueError("cache-only A/B requires boolean surface_cache and retained_layer")
+            if run["surface_cache_observed"] is not settings["surface_cache"]:
+                raise ValueError("surface-cache setting does not match observed startup trace")
+        if left["cache_settings"] == right["cache_settings"]:
+            raise ValueError("cache-only A/B needs different cache settings")
     return {
         "schema": 1,
+        "comparison": "same_build_cache" if cache_only else "standard",
+        "required_static_roles": static_role_results(right, static_roles),
         "case": left_case,
         "baseline": left,
         "candidate": right,
@@ -204,15 +245,24 @@ def main():
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--min-presents", type=int, default=120)
+    parser.add_argument("--cache-only", action="store_true",
+                        help="compare different cache settings on exactly the same build")
+    parser.add_argument("--require-static-role", action="append", choices=OWNER_ROLES,
+                        default=[], help="require reuse and no repaint/fallback for this visible role")
     parser.add_argument("--require-warm-ui-cache", action="store_true",
                         help="fail if any candidate present repaints UI, bakes a surface, "
                              "does not composite, or lacks evidence")
     args = parser.parse_args()
     try:
-        result = compare(args.baseline, args.candidate, args.min_presents)
+        result = compare(args.baseline, args.candidate, args.min_presents,
+                         cache_only=args.cache_only, static_roles=args.require_static_role)
     except (KeyError, OSError, TypeError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+    failed_roles = [role for role, value in result["required_static_roles"].items()
+                    if value != "pass"]
+    if failed_roles:
+        parser.exit(1, "Static cache not verified for: " + ", ".join(failed_roles) + "\n")
     if args.require_warm_ui_cache:
         warm = result["candidate"]["warm_ui_cache"]
         if (warm is None or not warm["all_presents_composited"]

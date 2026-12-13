@@ -87,6 +87,50 @@ class CompareTest(unittest.TestCase):
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertEqual(json.loads(result.stdout)["candidate"]["presents"], 3)
 
+    def test_static_role_requires_own_reuse_without_fallback(self):
+        a = self.make("a", 20)
+        b = self.make("b", 10)
+        out = compare(a, b, 3, static_roles=["panel", "hierarchy", "title"])
+        self.assertEqual(out["required_static_roles"], {
+            "panel": "pass", "hierarchy": "repaint_or_fallback", "title": "unobserved",
+        })
+        script = Path(__file__).with_name("report_render_acceptance.py")
+        result = subprocess.run(
+            [sys.executable, str(script), str(a), str(b), "--min-presents", "3",
+             "--require-static-role", "title"], text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["required_static_roles"]["title"], "unobserved")
+
+    def test_cache_only_requires_same_build_and_trace_agreement(self):
+        a = self.make("a", 20)
+        b = self.make("b", 10)
+        with self.assertRaisesRegex(ValueError, "same revision"):
+            compare(a, b, 3, cache_only=True)
+        aa, bb = (json.loads(p.read_text()) for p in (a, b))
+        aa["cache_settings"] = {"surface_cache": False, "retained_layer": False}
+        bb["cache_settings"] = {"surface_cache": True, "retained_layer": True}
+        bb["revision"] = aa["revision"]
+        aa["binary_sha256"] = bb["binary_sha256"] = "e" * 64
+        a.write_text(json.dumps(aa))
+        b.write_text(json.dumps(bb))
+        with self.assertRaisesRegex(ValueError, "startup trace"):
+            compare(a, b, 3, cache_only=True)
+        alog = self.base / aa["log"]
+        alog.write_text(alog.read_text().replace("enabled=true", "enabled=false"))
+        self.assertEqual(compare(a, b, 3, cache_only=True)["comparison"], "same_build_cache")
+        bb["binary_sha256"] = "f" * 64
+        b.write_text(json.dumps(bb))
+        with self.assertRaisesRegex(ValueError, "binary SHA-256"):
+            compare(a, b, 3, cache_only=True)
+        bb["binary_sha256"] = aa["binary_sha256"]
+        bb["cache_settings"] = aa["cache_settings"]
+        b.write_text(json.dumps(bb))
+        blog = self.base / bb["log"]
+        blog.write_text(blog.read_text().replace("enabled=true", "enabled=false"))
+        with self.assertRaisesRegex(ValueError, "different cache settings"):
+            compare(a, b, 3, cache_only=True)
+
     def test_rejects_mismatched_viewport_or_recipe(self):
         a = self.make("a", 20)
         b = self.make("b", 10, viewport_px=[1280, 720], recipe_sha256="d" * 64)

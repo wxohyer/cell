@@ -68,3 +68,11 @@ python3 scripts/report_render_acceptance.py baseline.json candidate.json > resul
 只验证无静态 UI 变化的预热后区间时，加 `--require-warm-ui-cache`。候选每帧必须报告合成，且静态 UI 重绘、离屏生产者重绘均为零；没有观测也会退出失败，仍保留 JSON 报告。当 UI 设计器网格、标尺或蓝图节点随画布改变时，正常 A/B 不使用这个开关。用 `static_surface_work` 单独对照左右侧栏、项目/输出、活动区、标题和状态区域：温热窗口内须实际观测到复用，并且没有这些静态区域的重新捕获、提交新表面或直绘回退；缺少逐区域日志不能判通过。采集两边都固定相同诊断配置，显式验证缓存打开组时使用 `CELL_UI_SURFACE_CACHE=1 CELL_UI_RETAINED_LAYER=1`。
 
 这份日志没有 GPU timestamp。用目标设备的 GPU 抓帧另查 opaque、抗锯齿、UI bake/composite 与体积 pass，并记下对应场景、视口及实际配置。没有报告 GPU 时间时，不能根据 CPU 帧耗时推断 GPU 加速。PathTrace 静帧比较是画质参考，不是等成本性能对比；截图哈希只用于确认是哪张图，不自动给画质打分。
+
+### 同一构建只比较缓存开关
+
+用同一 Release 二进制分别录制 `CELL_UI_SURFACE_CACHE=0 CELL_UI_RETAINED_LAYER=0` 与 `CELL_UI_SURFACE_CACHE=1 CELL_UI_RETAINED_LAYER=1`。在两份清单的顶层分别加 `"cache_settings": {"surface_cache": false, "retained_layer": false}` 与 `"cache_settings": {"surface_cache": true, "retained_layer": true}`，同时在两份清单顶层填相同的 `binary_sha256`（对实际启动的 Release 二进制计算），再加 `--cache-only`。报告拒绝不同提交或二进制、相同设置和启动日志里表面缓存开关不匹配的对照。整层缓存设置来自清单和本次启动命令，不由现有日志反推。
+
+对实际可见且在该区间没有变化的面板，加上对应的 `--require-static-role`，可以重复指定 `hierarchy`、`inspector`、`panel`、`activity`、`title`、`status`。每个指定面板都必须至少被观测到一次复用，且无重新捕获、表面重绘提交或直绘回退。隐藏的区域不要指定；缺少日志的区域是未观测，不是通过。热稳态测完后另改一个面板检查它确实刷新，不能把这个正向失效验证混进零重绘区间。
+
+PathTrace 成片对照必须选名为 `Cycle_720` 的同一动画和 3.000 秒时刻，并对齐相机、灯光与输出曲线。旧的 `model_trace_paused_actual_engine_cpu_probe` 不是配对截图入口，它用首个枚举到的动画的 37.1% 时间来验证 CPU 输入，未输出图片。

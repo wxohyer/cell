@@ -11,6 +11,10 @@
 Title 1–5 为 38/30/24/20/16 px，并分别使用对应行高。`FontRole` 只负责字体族与 fallback；
 Typography Token 负责字号、行高和 `strong_weight`，两者不可混为同一个概念。
 
+列表选项和树表单元格可通过 `SelectOption::with_marker`、`TreeGridRow::with_cell_marker`
+附加 [`ThemedMarker`](../src/widgets/marker.rs)。调用方提供两套颜色，控件按当前主题选色。
+色标只辅助辨认，保留文字、选项 ID 和无障碍名称。空间不足时优先显示文字。
+
 声明式 Label 可用 `font-family` 覆盖语义角色；字体族由 `FontManager` 解析，Widget 不
 接触字体路径。详见[字体系统](fonts.md)。
 

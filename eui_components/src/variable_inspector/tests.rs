@@ -187,6 +187,51 @@ fn actual_text_input_filters_loaded_names_and_types_and_restores_collapsed_ances
 }
 
 #[test]
+fn type_markers_only_attach_to_accepted_rows_in_the_current_capture() {
+    let mut inspector = VariableInspector::new();
+    let root = eui::ThemedMarker {
+        light: eui::Theme::light().palette.accent,
+        dark: eui::Theme::dark().palette.accent,
+    };
+    let child = eui::ThemedMarker {
+        light: eui::Theme::light().palette.text,
+        dark: eui::Theme::dark().palette.text,
+    };
+    inspector
+        .set_context_with_type_markers(
+            paused(10, 11, 12),
+            vec![lazy_root()],
+            BTreeMap::from([(key(1), root)]),
+        )
+        .unwrap();
+    let request = inspector.request_children(key(1)).unwrap();
+    let page = || VariableInspectorPage {
+        rows: vec![public(2, Some(1), "x", "3")],
+        next_cursor: None,
+    };
+    let markers = || BTreeMap::from([(key(1), child), (key(2), child)]);
+    assert!(
+        inspector
+            .apply_page_with_type_markers(&request, Ok(page()), markers())
+            .unwrap()
+    );
+    assert_eq!(inspector.grid().cell_marker(key(1), 2), Some(root));
+    assert_eq!(inspector.grid().cell_marker(key(2), 2), Some(child));
+    assert_eq!(inspector.grid().cell_marker(key(2), 1), None);
+
+    inspector
+        .set_context(paused(20, 21, 12), vec![lazy_root()])
+        .unwrap();
+    assert!(
+        !inspector
+            .apply_page_with_type_markers(&request, Ok(page()), markers())
+            .unwrap()
+    );
+    assert_eq!(inspector.grid().cell_marker(key(1), 2), None);
+    assert_eq!(inspector.grid().cell_marker(key(2), 2), None);
+}
+
+#[test]
 fn actual_tree_navigation_reads_once_and_late_pages_cannot_change_another_context() {
     let mut h = Harness::new(paused(10, 11, 12), vec![lazy_root()]);
     assert!(h.select_row(1).iter().any(|action| matches!(action, VariableInspectorAction::SelectionChanged(Some(id)) if *id == key(1))));

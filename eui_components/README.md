@@ -14,7 +14,8 @@
 
 - [`VariableInspector`](src/variable_inspector/mod.rs)：独立的只读变量查看器，组合
   `eui::TreeGrid`、搜索、变化筛选和暂停状态。接受宿主授权后提供的展示模型，按现场
-  身份请求延迟展开或续页。接入契约见[蓝图变量查看器](../design/products/cell-blueprint/screens/variable-inspector-v1.md)。
+  身份请求延迟展开或续页。`set_context_with_type_markers` 和 `apply_page_with_type_markers`
+  可按行 ID 附带类型色标。过期或被拒绝的页面不会改变当前色标。接入契约见[蓝图变量查看器](../design/products/cell-blueprint/screens/variable-inspector-v1.md)。
 
 - `Plot`：独立点列/标量函数绘图，分段采样、网格/轴、缩放平移、锁轴、等比例与可选受控视图；
   [使用说明](docs/plot.md)，不依赖蓝图或项目服务。

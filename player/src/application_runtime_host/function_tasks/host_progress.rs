@@ -106,14 +106,15 @@ impl crate::application_runtime_host::ApplicationRuntimeHost {
                 None => match session.prepare_library_observation_permit(ticket, self) {
                     Ok(p) => {
                         let p = Arc::new(p);
-                        self.function_tasks
+                        let Some(progress) = self
+                            .function_tasks
                             .pending
                             .get_mut(&ticket)
-                            .unwrap()
-                            .progress
-                            .as_mut()
-                            .unwrap()
-                            .permit = Some(p.clone());
+                            .and_then(|pending| pending.progress.as_mut())
+                        else {
+                            continue;
+                        };
+                        progress.permit = Some(p.clone());
                         p
                     }
                     Err(e) => {
@@ -122,16 +123,15 @@ impl crate::application_runtime_host::ApplicationRuntimeHost {
                     }
                 },
             };
-            let request = match self
+            let Some(task) = self
                 .function_tasks
                 .pending
                 .get_mut(&ticket)
-                .unwrap()
-                .task
-                .as_mut()
-                .unwrap()
-                .host_request()
-            {
+                .and_then(|pending| pending.task.as_mut())
+            else {
+                continue;
+            };
+            let request = match task.host_request() {
                 Ok(Some(r)) => r,
                 Ok(None) => continue,
                 Err(e) => {
@@ -140,14 +140,19 @@ impl crate::application_runtime_host::ApplicationRuntimeHost {
                 }
             };
             let guest = match request.guest().and_then(|g| {
-                self.function_tasks
+                let progress = self
+                    .function_tasks
                     .pending
                     .get_mut(&ticket)
-                    .unwrap()
-                    .progress
-                    .as_mut()
-                    .unwrap()
-                    .charge(g)?;
+                    .and_then(|pending| pending.progress.as_mut())
+                    .ok_or_else(|| {
+                        failure(
+                            LibraryCallErrorKind::Protocol,
+                            "host_progress",
+                            "Host progress state retired",
+                        )
+                    })?;
+                progress.charge(g)?;
                 Ok(g)
             }) {
                 Ok(g) => g,
@@ -171,15 +176,15 @@ impl crate::application_runtime_host::ApplicationRuntimeHost {
                 self.function_tasks.fail_progress(ticket, error);
                 continue;
             }
-            let reply = self
+            let Some(task) = self
                 .function_tasks
                 .pending
                 .get_mut(&ticket)
-                .unwrap()
-                .task
-                .as_mut()
-                .unwrap()
-                .reply_host(request, true);
+                .and_then(|pending| pending.task.as_mut())
+            else {
+                continue;
+            };
+            let reply = task.reply_host(request, true);
             if let Err(error) = reply {
                 self.function_tasks.fail_progress(ticket, error)
             }

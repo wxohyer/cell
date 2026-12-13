@@ -18,13 +18,13 @@ pub fn select_instance(id: Option<&str>) -> Result<Instance, BridgeError> {
                 BridgeError::new("instance_changed", "selected editor startup is unavailable")
             });
     }
-    if available.len() == 1 {
-        Ok(available.into_iter().next().unwrap())
-    } else {
-        Err(BridgeError::new(
+    let mut iter = available.into_iter();
+    match (iter.next(), iter.next()) {
+        (Some(only), None) => Ok(only),
+        _ => Err(BridgeError::new(
             "invalid_request",
             "select an instance explicitly when zero or multiple editors are running",
-        ))
+        )),
     }
 }
 fn tool(
@@ -39,9 +39,11 @@ fn tool(
 pub fn tools() -> Value {
     let revision = json!({"type":"integer","minimum":0,"description":"Exact project_revision from the authorized query; never replaced with latest."});
     let asset = json!({"type":"string","description":"Typed AssetId from project.catalog."});
-    let semantic_query = json!({"type":"object","properties":{"scope":{"type":["object","null"],"description":"Complete SemanticRef from the current snapshot; null selects the document."},"kinds":{"type":"array","items":{"type":"string"},"uniqueItems":true},"include_descendants":{"type":"boolean"},"cursor":{"type":["string","null"]},"limit":{"type":["integer","null"],"minimum":1,"maximum":4096}},"required":["scope","kinds","include_descendants","cursor","limit"],"additionalProperties":false,"default":serde_json::to_value(cell_semantics::SemanticQuery::default()).unwrap()});
+    let default_semantic_query = serde_json::to_value(cell_semantics::SemanticQuery::default())
+        .unwrap_or_else(|_| json!({}));
+    let semantic_query = json!({"type":"object","properties":{"scope":{"type":["object","null"],"description":"Complete SemanticRef from the current snapshot; null selects the document."},"kinds":{"type":"array","items":{"type":"string"},"uniqueItems":true},"include_descendants":{"type":"boolean"},"cursor":{"type":["string","null"]},"limit":{"type":["integer","null"],"minimum":1,"maximum":4096}},"required":["scope","kinds","include_descendants","cursor","limit"],"additionalProperties":false,"default":default_semantic_query});
     let domain_query = json!({"type":"object","description":"Exact current ProjectDomainQuery. Use its schema_version and the shown SemanticQuery default; no baseline is silently filled in.","properties":{"schema_version":{"type":"integer","const":cell_semantics::SEMANTIC_SCHEMA_VERSION},"asset":asset,"query":semantic_query},"required":["schema_version","asset","query"],"additionalProperties":false});
-    let mut tools = json!([
+    let mut tools: Vec<Value> = vec![
         tool(
             "editor.instances",
             "List running same-user editor instances.",
@@ -196,16 +198,16 @@ pub fn tools() -> Value {
             &[],
             true
         )
-    ]);
+    ];
     for (name, description, input, readonly) in super::editor_ui_protocol::inputs() {
         let mut entry = tool(name, description, json!({}), &[], readonly);
         entry["inputSchema"] = input;
-        tools.as_array_mut().unwrap().push(entry);
+        tools.push(entry);
     }
     for (name, description, input, readonly) in super::breakpoint_protocol::inputs() {
         let mut entry = tool(name, description, json!({}), &[], readonly);
         entry["inputSchema"] = input;
-        tools.as_array_mut().unwrap().push(entry);
+        tools.push(entry);
     }
     for (name, description, input) in super::import_protocol::inputs() {
         let mut entry = tool(
@@ -216,35 +218,32 @@ pub fn tools() -> Value {
             name == "function_package.catalog",
         );
         entry["inputSchema"] = input;
-        tools.as_array_mut().unwrap().push(entry);
+        tools.push(entry);
     }
     for (name, description, input) in super::lifecycle_protocol::inputs() {
         let mut entry = tool(name, description, json!({}), &[], false);
         entry["inputSchema"] = input;
-        tools.as_array_mut().unwrap().push(entry);
+        tools.push(entry);
     }
     for (name, description, input, readonly) in super::schema::runtime_inputs() {
         let mut entry = tool(name, description, json!({}), &[], readonly);
         entry["inputSchema"] = input;
-        tools.as_array_mut().unwrap().push(entry);
+        tools.push(entry);
     }
     for (name, description, input, readonly) in super::model_preview_protocol::inputs() {
         let mut entry = tool(name, description, json!({}), &[], readonly);
         entry["inputSchema"] = input;
-        tools.as_array_mut().unwrap().push(entry);
+        tools.push(entry);
     }
     for (name, description, input, readonly) in super::screenshot_protocol::inputs() {
         let mut entry = tool(name, description, json!({}), &[], readonly);
         entry["inputSchema"] = input;
-        tools.as_array_mut().unwrap().push(entry);
+        tools.push(entry);
     }
-    tools
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|tool| tool["name"] == "command.prepare")
-        .unwrap()["inputSchema"] = super::schema::command_input();
-    for entry in tools.as_array_mut().unwrap() {
+    if let Some(prepare_tool) = tools.iter_mut().find(|tool| tool["name"] == "command.prepare") {
+        prepare_tool["inputSchema"] = super::schema::command_input();
+    }
+    for entry in &mut tools {
         if matches!(
             entry["name"].as_str(),
             Some(
@@ -258,13 +257,14 @@ pub fn tools() -> Value {
         ) {
             let schema = &mut entry["inputSchema"];
             schema["properties"]["expected_context"] = super::schema::author_context_input();
-            let required = schema["required"].as_array_mut().expect("tool required");
-            if !required.iter().any(|field| field == "expected_context") {
-                required.push(json!("expected_context"));
+            if let Some(required) = schema["required"].as_array_mut() {
+                if !required.iter().any(|field| field == "expected_context") {
+                    required.push(json!("expected_context"));
+                }
             }
         }
     }
-    tools
+    Value::Array(tools)
 }
 pub fn wait_operation(instance: &Instance, operation: &str, timeout_ms: u64) -> Reply {
     wait_operation_with_request(operation, timeout_ms, || {
@@ -417,7 +417,10 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
         "preview.perform" => "preview_perform",
         _ => return Err(BridgeError::unsupported("unknown MCP tool")),
     };
-    let mut object = args.as_object().unwrap().clone();
+    let mut object = args
+        .as_object()
+        .ok_or_else(|| BridgeError::new("invalid_request", "tool arguments must be an object"))
+        .cloned()?;
     object.insert("method".into(), json!(method));
     if name.starts_with("history.") {
         object.insert("redo".into(), json!(name == "history.redo"));
@@ -552,13 +555,12 @@ pub fn run(
             )?;
             continue;
         }
-        if id.is_none() {
+        let Some(id) = id else {
             if method == "notifications/initialized" && initialized {
                 ready = true;
             }
             continue;
-        }
-        let id = id.unwrap();
+        };
         let response = match method {
             "initialize" if !initialized => {
                 let version = message["params"]["protocolVersion"].as_str();
@@ -612,7 +614,10 @@ pub fn run(
                                 json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
                             }
                             Err(error) => {
-                                json!({"content":[{"type":"text","text":serde_json::to_string(&error).unwrap()}],"structuredContent":{"error":error},"isError":true})
+                                let text = serde_json::to_string(&error).unwrap_or_else(|_| {
+                                    "{\"code\":\"internal\",\"message\":\"failed to serialize error\"}".into()
+                                });
+                                json!({"content":[{"type":"text","text":text}],"structuredContent":{"error":error},"isError":true})
                             }
                         })
                     }

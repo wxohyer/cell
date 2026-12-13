@@ -111,7 +111,7 @@ impl RunSession {
         let lease = Arc::new(());
         self.instances
             .get_mut(&instance.instance)
-            .unwrap()
+            .ok_or_else(stale)?
             .snapshots
             .insert(
                 id,
@@ -211,7 +211,7 @@ impl RunSession {
             }
             Some((
                 handle.id,
-                self.swap_task_snapshot(instance, handle.id, state),
+                self.swap_task_snapshot(instance, handle.id, state)?,
             ))
         } else {
             created = Some(self.install_snapshot(instance, state, BTreeSet::new())?);
@@ -220,7 +220,7 @@ impl RunSession {
         let outcome = self.complete_library_task_with_outcome(ticket, Ok(outputs));
         if !matches!(&outcome, Ok(receipt) if receipt.error_kind.is_none()) {
             if let Some((id, state)) = previous {
-                self.swap_task_snapshot(instance, id, state);
+                let _ = self.swap_task_snapshot(instance, id, state);
             }
             if let Some(handle) = created.take() {
                 self.release_snapshot(&handle)?;
@@ -234,16 +234,16 @@ impl RunSession {
         instance: InstanceHandle,
         id: CellId,
         state: Box<[u8]>,
-    ) -> Box<[u8]> {
+    ) -> RuntimeResult<Box<[u8]>> {
         let slot = self
             .instances
             .get_mut(&instance.instance)
-            .unwrap()
+            .ok_or_else(stale)?
             .snapshots
             .get_mut(&id)
-            .unwrap();
+            .ok_or_else(stale)?;
         slot.bytes = slot.bytes - slot.state.len() + state.len();
-        std::mem::replace(&mut slot.state, state)
+        Ok(std::mem::replace(&mut slot.state, state))
     }
 
     pub fn snapshot_request(
@@ -260,7 +260,7 @@ impl RunSession {
         self.instance(handle.instance)?;
         self.instances
             .get_mut(&handle.instance.instance)
-            .unwrap()
+            .ok_or_else(stale)?
             .snapshots
             .remove(&handle.id)
             .ok_or_else(stale)?;
@@ -303,10 +303,10 @@ impl RunSession {
             let record = self
                 .instances
                 .get_mut(&event.target.instance)
-                .unwrap()
+                .ok_or_else(stale)?
                 .snapshots
                 .get_mut(&id)
-                .unwrap();
+                .ok_or_else(stale)?;
             record.bytes += cost;
             record.pending.push_back(event.clone());
         }
@@ -360,8 +360,11 @@ impl RunSession {
             self.events.bytes = before.2;
             return Err(error);
         }
-        let instance = self.instances.get_mut(&handle.instance.instance).unwrap();
-        let obj = instance.snapshots.get_mut(&handle.id).unwrap();
+        let instance = self
+            .instances
+            .get_mut(&handle.instance.instance)
+            .ok_or_else(stale)?;
+        let obj = instance.snapshots.get_mut(&handle.id).ok_or_else(stale)?;
         obj.pending.pop_front();
         obj.bytes = obj.bytes - cost - old + new;
         if let Some(state) = state {

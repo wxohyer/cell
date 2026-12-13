@@ -514,9 +514,11 @@ fn check_document(scene: &SceneDocument, limits: &ProjectionLimits) -> Result<()
 /// Author metadata and each immutable generator result are checked once before traversal.
 /// Cached values are sealed private results and must still match the complete current parameters.
 fn prepare_generated_document(
+    prefab: Option<AssetId>,
     scene: &SceneDocument,
     resources: &SceneProjectionResources,
     cache: &mut BTreeMap<GeneratedGeometryKey, Arc<crate::parametric::GeneratedCurve>>,
+    component_keys: &mut BTreeMap<(Option<AssetId>, SceneComponentId), GeneratedGeometryKey>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), ProjectionError> {
     for component in scene.components.values() {
@@ -528,6 +530,7 @@ fn prepare_generated_document(
             generator_version: crate::parametric::PARAMETRIC_GENERATOR_VERSION,
             fingerprint,
         };
+        component_keys.insert((prefab, component.id), key.clone());
         if cache.contains_key(&key) {
             continue;
         }
@@ -1017,6 +1020,7 @@ pub struct PreparedRuntimeProjection {
     resources: SceneProjectionResources,
     limits: ProjectionLimits,
     generated: BTreeMap<GeneratedGeometryKey, Arc<crate::parametric::GeneratedCurve>>,
+    generated_keys: BTreeMap<(Option<AssetId>, SceneComponentId), GeneratedGeometryKey>,
     models: Mutex<BTreeMap<AssetId, Arc<PreparedModel>>>,
 }
 impl PreparedRuntimeProjection {
@@ -1051,15 +1055,25 @@ impl PreparedRuntimeProjection {
         check_document(&scene, &limits)?;
         validate_static_instances(&scene)?;
         let mut generated = BTreeMap::new();
-        prepare_generated_document(&scene, &resources, &mut generated, cancelled)?;
-        for prefab in resources.prefabs.values() {
+        let mut generated_keys = BTreeMap::new();
+        prepare_generated_document(
+            None,
+            &scene,
+            &resources,
+            &mut generated,
+            &mut generated_keys,
+            cancelled,
+        )?;
+        for (prefab_id, prefab) in &resources.prefabs {
             check_cancel(cancelled)?;
             prefab.document.validate_metadata()?;
             check_document(&prefab.document.scene, &limits)?;
             prepare_generated_document(
+                Some(*prefab_id),
                 &prefab.document.scene,
                 &resources,
                 &mut generated,
+                &mut generated_keys,
                 cancelled,
             )?;
         }
@@ -1069,6 +1083,7 @@ impl PreparedRuntimeProjection {
             resources,
             limits,
             generated,
+            generated_keys,
             models: Mutex::new(BTreeMap::new()),
         })
     }
@@ -1123,24 +1138,36 @@ fn project_static_scene_internal(
 ) -> Result<SceneProjection, ProjectionError> {
     check_cancel(cancelled)?;
     let mut generated_cache = BTreeMap::new();
-    if let Some(prepared) = prepared {
+    let mut generated_keys_owned = BTreeMap::new();
+    let generated_keys = if let Some(prepared) = prepared {
         generated_cache.clone_from(&prepared.generated);
+        &prepared.generated_keys
     } else {
         check_document(scene, &limits)?;
         validate_static_instances(scene)?;
-        prepare_generated_document(scene, resources, &mut generated_cache, cancelled)?;
-        for prefab in resources.prefabs.values() {
+        prepare_generated_document(
+            None,
+            scene,
+            resources,
+            &mut generated_cache,
+            &mut generated_keys_owned,
+            cancelled,
+        )?;
+        for (prefab_id, prefab) in &resources.prefabs {
             check_cancel(cancelled)?;
             prefab.document.validate_metadata()?;
             check_document(&prefab.document.scene, &limits)?;
             prepare_generated_document(
+                Some(*prefab_id),
                 &prefab.document.scene,
                 resources,
                 &mut generated_cache,
+                &mut generated_keys_owned,
                 cancelled,
             )?;
         }
-    }
+        &generated_keys_owned
+    };
     let mut output = SceneProjection::default();
     let mut prepared_models = BTreeMap::<AssetId, Arc<PreparedModel>>::new();
     let mut validated_prefabs = BTreeSet::new();
@@ -1540,19 +1567,16 @@ fn project_static_scene_internal(
                     if !active {
                         continue;
                     }
-                    if let Some(fingerprint) =
-                        crate::parametric::component_fingerprint(&component.kind)?
+                    if let Some(geometry) =
+                        generated_keys.get(&(instance.map(|(_, prefab)| prefab), component.id))
                     {
                         check_cancel(cancelled)?;
-                        let geometry = GeneratedGeometryKey {
-                            generator_version: crate::parametric::PARAMETRIC_GENERATOR_VERSION,
-                            fingerprint,
-                        };
+                        let geometry = geometry.clone();
                         let generated = generated_cache
                             .get(&geometry)
                             .ok_or(ProjectionError::WorldOverflow)?
                             .clone();
-                        if generated.fingerprint() != fingerprint {
+                        if generated.fingerprint() != geometry.fingerprint {
                             return Err(ProjectionError::WorldOverflow);
                         }
                         let surface =
@@ -1839,35 +1863,31 @@ fn apply_node_animation_filtered(
         }
     }
     result.bounds = projection.bounds;
+    let primitive_bounds: BTreeMap<(&LocalId, &LocalId), crate::asset::Bounds> = model
+        .document
+        .meshes
+        .iter()
+        .flat_map(|mesh| {
+            mesh.primitives
+                .iter()
+                .map(move |primitive| ((&mesh.id, &primitive.id), primitive.bounds))
+        })
+        .collect();
     for draw in &result.draws {
-        let model_node = model
-            .document
-            .nodes
-            .iter()
-            .find(|node| node.id == draw.id.node);
-        let primitive = model_node
+        let Some(primitive_key) = draw.geometry.model() else {
+            continue;
+        };
+        let bounds_opt = nodes
+            .get(&draw.id.node)
             .and_then(|node| node.mesh.as_ref())
-            .and_then(|mesh| {
-                model
-                    .document
-                    .meshes
-                    .iter()
-                    .find(|mesh_value| mesh_value.id == *mesh)
-            })
-            .and_then(|mesh| {
-                mesh.primitives.iter().find(|primitive| {
-                    draw.geometry
-                        .model()
-                        .is_some_and(|key| primitive.id == key.primitive)
-                })
-            });
-        if let Some(primitive) = primitive {
+            .and_then(|mesh_id| primitive_bounds.get(&(mesh_id, &primitive_key.primitive)));
+        if let Some(local_bounds) = bounds_opt {
             for corner in 0..8 {
                 let point = draw.world.transform_point(std::array::from_fn(|axis| {
                     if corner & (1 << axis) == 0 {
-                        primitive.bounds.min[axis]
+                        local_bounds.min[axis]
                     } else {
-                        primitive.bounds.max[axis]
+                        local_bounds.max[axis]
                     }
                 }));
                 let bounds = result.bounds.get_or_insert(WorldBounds {

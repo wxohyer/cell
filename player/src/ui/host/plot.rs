@@ -465,49 +465,76 @@ impl RuntimeUiHost {
         Ok(p.response(changed))
     }
 }
-fn decode_annotations(value: &Value) -> Result<Vec<display::Annotation>> {
+struct AnnotationSchema {
+    annotations_ty: blueprint::TypeKey,
+    annotation_ty: blueprint::TypeKey,
+    annotation_kind_ty: blueprint::TypeKey,
+    field_x: blueprint_definition::FieldId,
+    field_y: blueprint_definition::FieldId,
+    field_label: blueprint_definition::FieldId,
+    field_color: blueprint_definition::FieldId,
+    field_kind: blueprint_definition::FieldId,
+    variant_point: blueprint_definition::VariantId,
+    variant_vertical: blueprint_definition::VariantId,
+    variant_horizontal: blueprint_definition::VariantId,
+}
+
+fn annotation_schema() -> Result<&'static AnnotationSchema> {
     use blueprint_definition::function_library::{derive_type_field_id, derive_type_variant_id};
+    static SCHEMA: std::sync::OnceLock<Option<AnnotationSchema>> = std::sync::OnceLock::new();
+    SCHEMA
+        .get_or_init(|| {
+            let ns = plot_protocol::source().identity().namespace;
+            Some(AnnotationSchema {
+                annotations_ty: plot_protocol::type_key("annotations").ok()?,
+                annotation_ty: plot_protocol::type_key("annotation").ok()?,
+                annotation_kind_ty: plot_protocol::type_key("annotation_kind").ok()?,
+                field_x: derive_type_field_id(ns, "annotation", "x").ok()?,
+                field_y: derive_type_field_id(ns, "annotation", "y").ok()?,
+                field_label: derive_type_field_id(ns, "annotation", "label").ok()?,
+                field_color: derive_type_field_id(ns, "annotation", "color").ok()?,
+                field_kind: derive_type_field_id(ns, "annotation", "kind").ok()?,
+                variant_point: derive_type_variant_id(ns, "annotation_kind", "point").ok()?,
+                variant_vertical: derive_type_variant_id(ns, "annotation_kind", "vertical").ok()?,
+                variant_horizontal: derive_type_variant_id(ns, "annotation_kind", "horizontal")
+                    .ok()?,
+            })
+        })
+        .as_ref()
+        .ok_or(RuntimeUiHostError::InvalidValue)
+}
+
+fn decode_annotations(value: &Value) -> Result<Vec<display::Annotation>> {
+    let schema = annotation_schema()?;
     let Value::Array(list) = value else {
         return invalid();
     };
-    if list.ty()
-        != &plot_protocol::type_key("annotations").map_err(|_| RuntimeUiHostError::InvalidValue)?
-        || list.items().len() > 128
-    {
+    if list.ty() != &schema.annotations_ty || list.items().len() > 128 {
         return invalid();
     }
-    let ns = plot_protocol::source().identity().namespace;
     let mut bytes = 0;
-    let mut result = Vec::new();
+    let mut result = Vec::with_capacity(list.items().len());
     for item in list.items() {
         let Value::Struct(item) = item else {
             return invalid();
         };
-        if item.ty()
-            != &plot_protocol::type_key("annotation")
-                .map_err(|_| RuntimeUiHostError::InvalidValue)?
-            || item.fields().len() != 5
-        {
+        if item.ty() != &schema.annotation_ty || item.fields().len() != 5 {
             return invalid();
         }
-        let get = |key: &str| {
-            item.fields()
-                .get(&derive_type_field_id(ns, "annotation", key).unwrap())
-                .ok_or(RuntimeUiHostError::InvalidValue)
-        };
-        let Value::Float(x) = get("x")? else {
+        let fields = item.fields();
+        let Some(Value::Float(x)) = fields.get(&schema.field_x) else {
             return invalid();
         };
-        let Value::Float(y) = get("y")? else {
+        let Some(Value::Float(y)) = fields.get(&schema.field_y) else {
             return invalid();
         };
-        let Value::Str(label) = get("label")? else {
+        let Some(Value::Str(label)) = fields.get(&schema.field_label) else {
             return invalid();
         };
-        let Value::Color(c) = get("color")? else {
+        let Some(Value::Color(c)) = fields.get(&schema.field_color) else {
             return invalid();
         };
-        let Value::Enum(kind) = get("kind")? else {
+        let Some(Value::Enum(kind)) = fields.get(&schema.field_kind) else {
             return invalid();
         };
         bytes += label.len() + 128;
@@ -518,39 +545,34 @@ fn decode_annotations(value: &Value) -> Result<Vec<display::Annotation>> {
             || label.len() > 256
             || bytes > 32768
             || c.iter().any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
-            || kind.ty() != &plot_protocol::type_key("annotation_kind").unwrap()
+            || kind.ty() != &schema.annotation_kind_ty
         {
             return invalid();
         }
         let label = label.clone();
         let color = color(*c);
         let variant = kind.variant();
-        result.push(
-            if variant == derive_type_variant_id(ns, "annotation_kind", "point").unwrap() {
-                display::Annotation::Point {
-                    position: PlotPoint::new(*x, *y),
-                    label,
-                    color,
-                }
-            } else if variant == derive_type_variant_id(ns, "annotation_kind", "vertical").unwrap()
-            {
-                display::Annotation::Vertical {
-                    x: *x,
-                    label,
-                    color,
-                }
-            } else if variant
-                == derive_type_variant_id(ns, "annotation_kind", "horizontal").unwrap()
-            {
-                display::Annotation::Horizontal {
-                    y: *y,
-                    label,
-                    color,
-                }
-            } else {
-                return invalid();
-            },
-        );
+        result.push(if variant == schema.variant_point {
+            display::Annotation::Point {
+                position: PlotPoint::new(*x, *y),
+                label,
+                color,
+            }
+        } else if variant == schema.variant_vertical {
+            display::Annotation::Vertical {
+                x: *x,
+                label,
+                color,
+            }
+        } else if variant == schema.variant_horizontal {
+            display::Annotation::Horizontal {
+                y: *y,
+                label,
+                color,
+            }
+        } else {
+            return invalid();
+        });
     }
     Ok(result)
 }
@@ -875,11 +897,15 @@ impl RuntimeUiHost {
                         let mut segments: Vec<Vec<PlotPoint>> = Vec::new();
                         let mut last = None;
                         for point in &trace.points {
-                            if last != Some(point.segment) {
-                                segments.push(Vec::new());
-                                last = Some(point.segment);
+                            match segments.last_mut() {
+                                Some(segment) if last == Some(point.segment) => {
+                                    segment.push(point.point);
+                                }
+                                _ => {
+                                    last = Some(point.segment);
+                                    segments.push(vec![point.point]);
+                                }
                             }
-                            segments.last_mut().unwrap().push(point.point);
                         }
                         let curve = Arc::new(SampledCurve {
                             segments,
@@ -940,16 +966,14 @@ impl RuntimeUiHost {
             waiting.rotate_left(offset);
             self.plot_cursor = (offset + 1) % waiting.len();
             for (owner, node, id) in waiting {
-                let c = self
+                let Some(c) = self
                     .ui
                     .get_mut(&owner)
-                    .unwrap()
-                    .plots
-                    .get_mut(&node)
-                    .unwrap()
-                    .curves
-                    .get_mut(&id)
-                    .unwrap();
+                    .and_then(|record| record.plots.get_mut(&node))
+                    .and_then(|plot| plot.curves.get_mut(&id))
+                else {
+                    continue;
+                };
                 if let Some(job) = &mut c.job {
                     match job.try_start_wave(session) {
                         Ok(_) => c.retries = 0,

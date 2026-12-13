@@ -23,191 +23,24 @@ impl UiMeshRenderer {
             }
             return;
         }
-        if self.vectors.is_none()
-            && mesh
-                .paint_images
-                .iter()
-                .any(|image| !matches!(image, PaintImage::External(_)))
-        {
-            match VectorRenderer::with_consumer(
-                ctx,
-                &self.image_layout,
-                &self.image_sampler,
-                self.scope.consumer.clone(),
-            ) {
-                Ok(renderer) => self.vectors = Some(renderer),
-                Err(error) => {
-                    if let super::super::vector::VectorGpuError::Resources(reason) = &error {
-                        self.resource_error = Some(*reason);
-                    }
-                    self.vector_errors.push(error.to_string());
-                    return;
-                }
-            }
-        }
         let scale = ctx.surface_config().map_or(1.0, |c| {
             (c.width as f32 / self.logical_size.x).max(c.height as f32 / self.logical_size.y)
         });
-        let mut prepared: HashMap<(u8, usize, u32, u32), Option<Arc<PreparedVector>>> =
-            HashMap::new();
-        // queue.write_texture is ordered before this one tracked submission. A frame
-        // with dozens of thumbnails must not spend one in-flight slot per raster.
-        let mut raster_batch: Option<FramePins> = None;
-        let flush_rasters = |pins: FramePins| {
-            let encoder = ctx
-                .device()
-                .create_command_encoder(&CommandEncoderDescriptor {
-                    label: Some("render.ui.raster-batch"),
-                });
-            ctx.device_resources()
-                .submit_tracked(encoder.finish(), pins)
-                .map(|_| ())
-        };
-        for (triangle, face) in indices.as_chunks::<3>().0.iter().enumerate() {
-            let vertex = &vertices[face[0] as usize];
-            let mut image = DrawImage::Atlas;
-            if prepared_image_mode(vertex.mode) {
-                let image_index = vertex.data[0] as usize;
-                if let Some(PaintImage::External(id)) = mesh.paint_images.get(image_index) {
-                    // Keep the ID even before the producer registers its first texture.
-                    // The binding is resolved at draw time, independently of mesh uploads.
-                    image = DrawImage::External(*id);
-                } else {
-                    let a = &vertices[face[0] as usize];
-                    let b = &vertices[face[1] as usize];
-                    let c = &vertices[face[2] as usize];
-                    let uv1 = Vec2::new(b.uv[0] - a.uv[0], b.uv[1] - a.uv[1]);
-                    let uv2 = Vec2::new(c.uv[0] - a.uv[0], c.uv[1] - a.uv[1]);
-                    let p1 =
-                        Vec2::new(b.position[0] - a.position[0], b.position[1] - a.position[1]);
-                    let p2 =
-                        Vec2::new(c.position[0] - a.position[0], c.position[1] - a.position[1]);
-                    let det = uv1.x * uv2.y - uv1.y * uv2.x;
-                    if !det.is_finite() || det.abs() < 1e-6 {
-                        continue;
-                    }
-                    let width = (((p1 * uv2.y - p2 * uv1.y) / det).length() * scale - 0.001)
-                        .ceil()
-                        .max(1.0) as u32;
-                    let height = (((p2 * uv1.x - p1 * uv2.x) / det).length() * scale - 0.001)
-                        .ceil()
-                        .max(1.0) as u32;
-                    let key = match mesh.paint_images.get(image_index) {
-                        Some(PaintImage::Vector(source)) => {
-                            (1, Arc::as_ptr(source) as usize, width, height)
-                        }
-                        Some(PaintImage::Raster {
-                            pixels,
-                            width,
-                            height,
-                        }) => (
-                            2,
-                            Arc::as_ptr(pixels) as *const u8 as usize,
-                            *width,
-                            *height,
-                        ),
-                        None | Some(PaintImage::External(_)) => (0, image_index, width, height),
-                    };
-                    let prepared_image = prepared
-                        .entry(key)
-                        .or_insert_with(|| {
-                            let result = match mesh.paint_images.get(image_index) {
-                                Some(PaintImage::Vector(geometry)) => raster_batch
-                                    .take()
-                                    .map(flush_rasters)
-                                    .transpose()
-                                    .map_err(super::super::vector::VectorGpuError::Resources)
-                                    .and_then(|_| {
-                                        self.vectors.as_mut().unwrap().prepare(
-                                            ctx,
-                                            geometry.clone(),
-                                            width,
-                                            height,
-                                        )
-                                    }),
-                                Some(PaintImage::Raster {
-                                    pixels,
-                                    width,
-                                    height,
-                                }) => {
-                                    if let Some(prepared) = self
-                                        .vectors
-                                        .as_mut()
-                                        .unwrap()
-                                        .cached_raster(pixels, *width, *height)
-                                    {
-                                        return Some(prepared);
-                                    }
-                                    let admission = if raster_batch.is_none() {
-                                        ctx.device_resources()
-                                            .allocation_transaction()
-                                            .new_upload_frame()
-                                            .map(|pins| raster_batch = Some(pins))
-                                    } else {
-                                        Ok(())
-                                    };
-                                    admission
-                                        .map_err(super::super::vector::VectorGpuError::Resources)
-                                        .and_then(|_| {
-                                            self.vectors.as_mut().unwrap().upload_raster_batched(
-                                                ctx,
-                                                pixels.clone(),
-                                                *width,
-                                                *height,
-                                                raster_batch.as_mut().unwrap(),
-                                            )
-                                        })
-                                }
-                                None | Some(PaintImage::External(_)) => {
-                                    if self.vector_errors.len() < 16 {
-                                        self.vector_errors
-                                            .push("invalid frame image reference".into());
-                                    }
-                                    return None;
-                                }
-                            };
-                            match result {
-                                Ok(image) => Some(image),
-                                Err(error) => {
-                                    if let super::super::vector::VectorGpuError::Resources(reason) = &error
-                                    {
-                                        self.resource_error = Some(*reason);
-                                    }
-                                    if self.vector_errors.len() < 16 {
-                                        self.vector_errors.push(error.to_string());
-                                    }
-                                    None
-                                }
-                            }
-                        })
-                        .clone();
-                    // Failure is diagnosed, not sampled from an unrelated atlas.
-                    let Some(prepared_image) = prepared_image else {
-                        continue;
-                    };
-                    image = DrawImage::Prepared(prepared_image);
-                }
-            }
-            let start = (triangle * 3) as u32;
-            let same = self
-                .draw_images
-                .last()
-                .is_some_and(|old| old.same_binding(&image));
-            if same && self.draw_ranges.last().is_some_and(|r| r.end == start) {
-                self.draw_ranges.last_mut().unwrap().end += 3;
-            } else {
-                self.draw_ranges.push(start..start + 3);
-                self.draw_images.push(image);
-            }
-        }
-        if let Some(pins) = raster_batch.take()
-            && let Err(error) = flush_rasters(pins)
-        {
-            self.resource_error = Some(error);
-            if self.vector_errors.len() < 16 {
-                self.vector_errors.push(error.to_string());
-            }
-        }
+        let mut draw_ranges = std::mem::take(&mut self.draw_ranges);
+        let mut draw_images = std::mem::take(&mut self.draw_images);
+        let _ = self.collect_draw_image_batches(
+            ctx,
+            vertices,
+            indices,
+            &mesh.paint_images,
+            scale,
+            "render.ui.raster-batch",
+            false,
+            &mut draw_ranges,
+            &mut draw_images,
+        );
+        self.draw_ranges = draw_ranges;
+        self.draw_images = draw_images;
         for error in &self.vector_errors {
             log::warn!("vector preparation: {error}");
         }
@@ -289,6 +122,33 @@ impl UiMeshRenderer {
             }
             return Ok((draw_ranges, draw_images));
         }
+        self.collect_draw_image_batches(
+            ctx,
+            vertices,
+            indices,
+            paint_images,
+            scale,
+            "render.ui.surface.raster-batch",
+            true,
+            &mut draw_ranges,
+            &mut draw_images,
+        )?;
+        Ok((draw_ranges, draw_images))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn collect_draw_image_batches(
+        &mut self,
+        ctx: &RenderContext,
+        vertices: &[GpuVertex],
+        indices: &[u32],
+        paint_images: &[PaintImage],
+        scale: f32,
+        batch_label: &'static str,
+        fail_fast_on_resource_error: bool,
+        draw_ranges: &mut Vec<Range<u32>>,
+        draw_images: &mut Vec<DrawImage>,
+    ) -> Result<(), ResourceBudgetError> {
         if self.vectors.is_none()
             && paint_images
                 .iter()
@@ -301,23 +161,34 @@ impl UiMeshRenderer {
                 self.scope.consumer.clone(),
             ) {
                 Ok(renderer) => self.vectors = Some(renderer),
-                Err(super::super::vector::VectorGpuError::Resources(reason)) => return Err(reason),
+                Err(super::super::vector::VectorGpuError::Resources(reason)) => {
+                    if fail_fast_on_resource_error {
+                        return Err(reason);
+                    }
+                    self.resource_error = Some(reason);
+                    if self.vector_errors.len() < 16 {
+                        self.vector_errors.push(reason.to_string());
+                    }
+                    return Ok(());
+                }
                 Err(error) => {
                     if self.vector_errors.len() < 16 {
                         self.vector_errors.push(error.to_string());
                     }
-                    return Ok((draw_ranges, draw_images));
+                    return Ok(());
                 }
             }
         }
         let mut prepared: HashMap<(u8, usize, u32, u32), Option<Arc<PreparedVector>>> =
             HashMap::new();
+        // queue.write_texture is ordered before this one tracked submission. A frame
+        // with dozens of thumbnails must not spend one in-flight slot per raster.
         let mut raster_batch: Option<FramePins> = None;
         let flush_rasters = |pins: FramePins| {
             let encoder = ctx
                 .device()
                 .create_command_encoder(&CommandEncoderDescriptor {
-                    label: Some("render.ui.surface.raster-batch"),
+                    label: Some(batch_label),
                 });
             ctx.device_resources()
                 .submit_tracked(encoder.finish(), pins)
@@ -329,6 +200,8 @@ impl UiMeshRenderer {
             if prepared_image_mode(vertex.mode) {
                 let image_index = vertex.data[0] as usize;
                 if let Some(PaintImage::External(id)) = paint_images.get(image_index) {
+                    // Keep the ID even before the producer registers its first texture.
+                    // The binding is resolved at draw time, independently of mesh uploads.
                     image = DrawImage::External(*id);
                 } else {
                     let a = &vertices[face[0] as usize];
@@ -371,58 +244,72 @@ impl UiMeshRenderer {
                         .entry(key)
                         .or_insert_with(|| {
                             let result = match paint_images.get(image_index) {
-                                Some(PaintImage::Vector(geometry)) => raster_batch
-                                    .take()
-                                    .map(flush_rasters)
-                                    .transpose()
-                                    .map_err(super::super::vector::VectorGpuError::Resources)
-                                    .and_then(|_| {
-                                        self.vectors.as_mut().unwrap().prepare(
-                                            ctx,
-                                            geometry.clone(),
-                                            width,
-                                            height,
-                                        )
-                                    }),
+                                Some(PaintImage::Vector(geometry)) => {
+                                    let Some(vectors) = self.vectors.as_mut() else {
+                                        return None;
+                                    };
+                                    raster_batch
+                                        .take()
+                                        .map(flush_rasters)
+                                        .transpose()
+                                        .map_err(super::super::vector::VectorGpuError::Resources)
+                                        .and_then(|_| {
+                                            vectors.prepare(ctx, geometry.clone(), width, height)
+                                        })
+                                }
                                 Some(PaintImage::Raster {
                                     pixels,
                                     width,
                                     height,
                                 }) => {
-                                    if let Some(prepared) = self
-                                        .vectors
-                                        .as_mut()
-                                        .unwrap()
-                                        .cached_raster(pixels, *width, *height)
+                                    let Some(vectors) = self.vectors.as_mut() else {
+                                        return None;
+                                    };
+                                    if let Some(prepared) =
+                                        vectors.cached_raster(pixels, *width, *height)
                                     {
                                         return Some(prepared);
                                     }
-                                    let admission = if raster_batch.is_none() {
-                                        ctx.device_resources()
+                                    let pins_result = match raster_batch.as_mut() {
+                                        Some(pins) => Ok(pins),
+                                        None => ctx
+                                            .device_resources()
                                             .allocation_transaction()
                                             .new_upload_frame()
-                                            .map(|pins| raster_batch = Some(pins))
-                                    } else {
-                                        Ok(())
+                                            .map(|pins| raster_batch.insert(pins)),
                                     };
-                                    admission
+                                    pins_result
                                         .map_err(super::super::vector::VectorGpuError::Resources)
-                                        .and_then(|_| {
-                                            self.vectors.as_mut().unwrap().upload_raster_batched(
+                                        .and_then(|pins| {
+                                            vectors.upload_raster_batched(
                                                 ctx,
                                                 pixels.clone(),
                                                 *width,
                                                 *height,
-                                                raster_batch.as_mut().unwrap(),
+                                                pins,
                                             )
                                         })
                                 }
-                                None | Some(PaintImage::External(_)) => return None,
+                                None | Some(PaintImage::External(_)) => {
+                                    if !fail_fast_on_resource_error && self.vector_errors.len() < 16
+                                    {
+                                        self.vector_errors
+                                            .push("invalid frame image reference".into());
+                                    }
+                                    return None;
+                                }
                             };
                             match result {
                                 Ok(image) => Some(image),
                                 Err(super::super::vector::VectorGpuError::Resources(reason)) => {
-                                    resource_err = Some(reason);
+                                    if fail_fast_on_resource_error {
+                                        resource_err = Some(reason);
+                                    } else {
+                                        self.resource_error = Some(reason);
+                                        if self.vector_errors.len() < 16 {
+                                            self.vector_errors.push(reason.to_string());
+                                        }
+                                    }
                                     None
                                 }
                                 Err(error) => {
@@ -437,6 +324,7 @@ impl UiMeshRenderer {
                     if let Some(reason) = resource_err {
                         return Err(reason);
                     }
+                    // Failure is diagnosed, not sampled from an unrelated atlas.
                     let Some(prepared_image) = prepared_image else {
                         continue;
                     };
@@ -447,17 +335,27 @@ impl UiMeshRenderer {
             let same = draw_images
                 .last()
                 .is_some_and(|old| old.same_binding(&image));
-            if same && draw_ranges.last().is_some_and(|r| r.end == start) {
-                draw_ranges.last_mut().unwrap().end += 3;
+            if same
+                && let Some(last) = draw_ranges.last_mut().filter(|r| r.end == start)
+            {
+                last.end += 3;
             } else {
                 draw_ranges.push(start..start + 3);
                 draw_images.push(image);
             }
         }
-        if let Some(pins) = raster_batch.take() {
-            flush_rasters(pins)?;
+        if let Some(pins) = raster_batch.take()
+            && let Err(error) = flush_rasters(pins)
+        {
+            if fail_fast_on_resource_error {
+                return Err(error);
+            }
+            self.resource_error = Some(error);
+            if self.vector_errors.len() < 16 {
+                self.vector_errors.push(error.to_string());
+            }
         }
-        Ok((draw_ranges, draw_images))
+        Ok(())
     }
 
     /// Share the window's prepared atlas and pipeline, with an immutable viewport

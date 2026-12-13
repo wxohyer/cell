@@ -178,7 +178,8 @@ struct Dialog {
 
 struct Pending {
     submission: MemberVariablesSubmission,
-    before: Arc<BlueprintDefinition>,
+    // Keep only the matching identity, never the author document across a read gap.
+    before: Option<MemberKey>,
     accepted: bool,
 }
 
@@ -309,12 +310,20 @@ impl MemberVariablesPanel {
     }
 
     /// An unqualified projection must not keep any editable data. Preserve only
-    /// the scoped row key for the next authorized read in the same session.
+    /// the scoped row key and a frozen create receipt for the next authorized
+    /// read. No form or author projection survives, and no command is replayed.
     pub fn clear_for_read_gap(&mut self, ui: &mut DeclarativeUi) -> Result<(), String> {
         if let Some(author) = &self.author {
             let selection = self.selected.map(|id| id.row(author.context));
+            let create = self.pending.take().filter(|p| {
+                matches!(
+                    p.submission.request.operation.as_str(),
+                    VARIABLE_CREATE | LOCAL_CREATE
+                )
+            });
             self.set_author(ui, None)?;
             self.selection_before_gap = selection;
+            self.pending = create;
         }
         Ok(())
     }
@@ -335,7 +344,14 @@ impl MemberVariablesPanel {
             return Err("当前蓝图与声明来源不一致".into());
         }
         if author.is_none() {
+            // Explicit session reset also retires a receipt between reads.
             self.selection_before_gap = None;
+            self.pending = None;
+        } else if let (Some(pending), Some(next)) = (&self.pending, &author) {
+            let previous = pending.submission.context;
+            if !same_document(previous, next.context) || previous.graph != next.context.graph {
+                self.pending = None;
+            }
         }
         let current = self.author.as_ref();
         if current.is_none() && author.is_none() {
@@ -880,9 +896,10 @@ impl MemberVariablesPanel {
             request,
         };
         let author = self.author.as_ref().expect("a ready dialog has an author");
+        let before = matching_create_row(author, &submission.request);
         self.pending = Some(Pending {
             submission: submission.clone(),
-            before: author.definition.clone(),
+            before,
             accepted: false,
         });
         self.sync(ui);
@@ -901,28 +918,12 @@ impl MemberVariablesPanel {
         {
             return false;
         }
-        let request = &pending.submission.request;
-        if matches!(request.operation.as_str(), VARIABLE_CREATE | LOCAL_CREATE) {
-            let expected_name = request
-                .arguments
-                .iter()
-                .find(|(key, _)| key.as_str() == "behavior.name")
-                .map(|(_, value)| value);
-            let created = if request.operation.as_str() == LOCAL_CREATE {
-                locals(&author.definition, author.context).iter().find(|item| {
-                    matches!(expected_name, Some(SemanticValue::Text(name)) if name == &item.name)
-                    && !locals(&pending.before, author.context).iter().any(|old| old.id == item.id)
-                }).map(|v| MemberKey::Local(author.context.graph.expect("local owner"), v.id))
-            } else {
-                author.definition.variables.iter().find(|item| {
-                    matches!(expected_name, Some(SemanticValue::Text(name)) if name == &item.name)
-                    && !pending.before.variables.iter().any(|old| old.id == item.id)
-                }).map(|v| MemberKey::Instance(v.id))
-            };
-            if let Some(key) = created {
-                self.selected = Some(key);
-                self.clear_search(ui);
-            }
+        if let Some(key) = matching_create_row(author, &pending.submission.request)
+            && Some(key) != pending.before
+        {
+            self.selected = Some(key);
+            self.selection_before_gap = None;
+            self.clear_search(ui);
         }
         self.pending = None;
         true
@@ -1190,6 +1191,35 @@ fn append_components(
             }
         }
         _ => {}
+    }
+}
+
+fn matching_create_row(
+    author: &MemberVariablesAuthor,
+    request: &AuthorMemberRequest,
+) -> Option<MemberKey> {
+    let (_, SemanticValue::Text(name)) = request
+        .arguments
+        .iter()
+        .find(|(key, _)| key.as_str() == "behavior.name")?
+    else {
+        return None;
+    };
+    match request.operation.as_str() {
+        VARIABLE_CREATE => author
+            .definition
+            .variables
+            .iter()
+            .find(|item| &item.name == name)
+            .map(|v| MemberKey::Instance(v.id)),
+        LOCAL_CREATE => {
+            let graph = author.context.graph?;
+            locals(&author.definition, author.context)
+                .iter()
+                .find(|item| &item.name == name)
+                .map(|v| MemberKey::Local(graph, v.id))
+        }
+        _ => None,
     }
 }
 

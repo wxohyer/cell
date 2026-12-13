@@ -210,3 +210,71 @@ fn ui_inspector_paints_selected_widget_without_tab_switch() {
     let labels = inspector_rows(&mut app, false);
     painted(&app, right, before, &labels);
 }
+
+fn variable_control(app: &mut CellEditor, key: &str) -> WidgetId {
+    app.variable_tree
+        .as_mut()
+        .unwrap()
+        .outputs_mut()
+        .into_iter()
+        .find_map(|output| output.id(key))
+        .unwrap_or_else(|| panic!("not mounted: {key}"))
+}
+
+#[test]
+fn instance_variable_confirmation_paints_selected_grid_row_without_tab_switch() {
+    let (_temporary, mut app, _) = fixture();
+    assert_member_trees(&app);
+    let right = app.ids.secondary_side_bar;
+    let before = warm(&mut app, right);
+    let grid = variable_control(&mut app, "member-grid");
+    let add = variable_control(&mut app, "member-add");
+    let bounds = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(add, |w| w.bounds())
+        .unwrap();
+    click(&mut app, bounds);
+    for (key, value) in [("member-name", "Boost"), ("member-initial", "4")] {
+        let target = variable_control(&mut app, key);
+        app.declarative
+            .runtime_mut()
+            .perform_semantics_action_after_input(
+                eui::SemanticsActionRequest {
+                    target,
+                    action: eui::SemanticsAction::SetValue(value.into()),
+                },
+                0,
+            );
+        settle(&mut app, None);
+    }
+    let apply = variable_control(&mut app, "member-apply");
+    let bounds = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(apply, |w| w.bounds())
+        .unwrap();
+    click(&mut app, bounds);
+    await_accepted_declaration(&mut app);
+    settle(&mut app, None);
+    let definition = author_state(&app).definition.unwrap();
+    assert!(definition.variables.iter().any(|v| v.name == "Boost"));
+    assert_eq!(variable_control(&mut app, "member-grid"), grid);
+    let row = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(grid, |widget| {
+            let grid = widget.as_any().downcast_ref::<eui::TreeGrid>().unwrap();
+            assert!(
+                grid.paint_stats().visited_rows > 0,
+                "TreeGrid paint was skipped"
+            );
+            grid.row_bounds(grid.selected().expect("accepted variable selected"))
+                .unwrap()
+        })
+        .unwrap();
+    painted(&app, right, before, &[row]);
+}

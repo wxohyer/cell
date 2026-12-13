@@ -190,6 +190,58 @@ fn first_confirmation_is_one_request_and_matching_acceptance_selects_author_row(
 }
 
 #[test]
+fn create_receipt_crosses_only_a_temporary_read_gap_in_the_same_scope() {
+    for case in [
+        "before", "during", "after", "session", "project", "asset", "graph", "rejected",
+    ] {
+        let (mut panel, mut ui, mut author) = fixture();
+        click(&mut panel, &mut ui, "member-add");
+        edit_text(&mut panel, &mut ui, "member-name", "Boost");
+        edit_text(&mut panel, &mut ui, "member-initial", "4");
+        let MemberVariablesEvent::Submit(submission) = click(&mut panel, &mut ui, "member-apply")
+        else {
+            panic!("valid draft should submit");
+        };
+        if case == "before" {
+            panel.finish_submission(&mut ui, &submission, Ok(MemberVariablesOutcome::Changed));
+        }
+        panel.clear_for_read_gap(&mut ui).unwrap();
+        panel.clear_for_read_gap(&mut ui).unwrap();
+        assert!(panel.context().is_none() && panel.visible.is_empty() && panel.dialog.is_none());
+        match case {
+            "session" => panel.set_author(&mut ui, None).unwrap(),
+            "project" => author.context.project = SystemIdGenerator.generate(),
+            "asset" => author.context.asset = SystemIdGenerator.generate(),
+            "graph" => author.context.graph = None,
+            _ => (),
+        }
+        if case == "rejected" {
+            panel.finish_submission(&mut ui, &submission, Err("已拒绝".into()));
+        } else if !matches!(case, "before" | "after") {
+            panel.finish_submission(&mut ui, &submission, Ok(MemberVariablesOutcome::Changed));
+        }
+        let id = SystemIdGenerator.generate();
+        Arc::make_mut(&mut author.definition)
+            .variables
+            .push(VariableDeclaration {
+                id,
+                name: "Boost".into(),
+                data_type: PinType::Integer,
+                default: AuthorValue::Integer(4),
+            });
+        advance(&mut author);
+        panel.set_author(&mut ui, Some(author)).unwrap();
+        if case == "after" {
+            panel.finish_submission(&mut ui, &submission, Ok(MemberVariablesOutcome::Changed));
+        }
+        let expected =
+            matches!(case, "before" | "during" | "after").then_some(MemberKey::Instance(id));
+        assert_eq!(panel.selected, expected, "{case}");
+        assert!(panel.pending.is_none(), "{case}");
+    }
+}
+
+#[test]
 fn availability_and_identity_are_rechecked_and_escape_cancels_the_draft() {
     let (mut panel, mut ui, mut author) = fixture();
     let variable = author.definition.variables[0].id;

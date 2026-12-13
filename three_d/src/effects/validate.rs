@@ -326,7 +326,16 @@ impl Flipbook {
 
 // Called only after the containing profile, windows and lifetime bounds have been validated.
 fn particle_bound(e: &Emitter, duration: u32, mode: PlayMode) -> usize {
-    let rate = (e.rate_per_second as u64 * e.lifetime_ticks[1] as u64).div_ceil(120) as usize;
+    particle_bound_at_rate(e, duration, mode, e.rate_per_second)
+}
+pub(super) fn particle_bound_at_rate(
+    e: &Emitter,
+    duration: u32,
+    mode: PlayMode,
+    per_second: u32,
+) -> usize {
+    let rate = (u64::from(per_second) * u64::from(e.lifetime_ticks[1]))
+        .div_ceil(u64::from(TICK_RATE)) as usize;
     let bursts = e
         .bursts
         .iter()

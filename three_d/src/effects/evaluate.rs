@@ -110,6 +110,25 @@ impl EffectProgram {
         time: TimeSample,
         instance: &EffectInstance,
     ) -> AssetResult<EffectFrame> {
+        self.evaluate_inner(time, instance, None)
+    }
+
+    pub fn evaluate_controlled(
+        &self,
+        time: TimeSample,
+        instance: &EffectInstance,
+        controls: &EffectControls,
+    ) -> AssetResult<EffectFrame> {
+        let bound = controls.bind(&self.asset, instance)?;
+        self.evaluate_inner(time, &bound, Some(controls))
+    }
+
+    fn evaluate_inner(
+        &self,
+        time: TimeSample,
+        instance: &EffectInstance,
+        controls: Option<&EffectControls>,
+    ) -> AssetResult<EffectFrame> {
         require(
             time.fraction.is_finite()
                 && (0. ..1.).contains(&time.fraction)
@@ -168,6 +187,8 @@ impl EffectProgram {
         let seed = instance.seed_override.unwrap_or(self.asset.seed);
         for e in &self.asset.emitters {
             let matrix = matrix_mul(self.anchor(&e.anchor, instance), e.transform.matrix());
+            let first_particle = frame.particles.len();
+            let history = controls.and_then(|c| c.emitters.get(&e.id));
             for birth_cycle in if self.asset.play_mode == PlayMode::Periodic {
                 cycle - 1..=cycle
             } else {
@@ -175,7 +196,22 @@ impl EffectProgram {
             } {
                 let local_t = phase + (cycle - birth_cycle) as f64 * d;
                 let rate = e.rate_per_second;
-                if rate > 0 {
+                let cycle_start = birth_cycle * i64::from(self.asset.duration_ticks);
+                if let Some(history) = history {
+                    history.births(e, cycle_start, local_t, |index, age| {
+                        self.particle(
+                            e,
+                            seed,
+                            birth_cycle,
+                            0,
+                            index,
+                            age,
+                            matrix,
+                            instance,
+                            &mut frame,
+                        );
+                    })?;
+                } else if rate > 0 {
                     let total =
                         ((e.window[1] - e.window[0]) as u64 * rate as u64).div_ceil(120) as u32;
                     let lo = ((((local_t - e.lifetime_ticks[1] as f64 - e.window[0] as f64)
@@ -209,7 +245,8 @@ impl EffectProgram {
                 }
                 let mut index = 0;
                 for b in &e.bursts {
-                    if local_t >= b.tick as f64
+                    if history.is_none_or(|h| h.enabled_at(e, cycle_start + i64::from(b.tick)))
+                        && local_t >= b.tick as f64
                         && local_t - (b.tick as f64) < (e.lifetime_ticks[1] as f64)
                     {
                         for k in 0..b.count {
@@ -227,6 +264,20 @@ impl EffectProgram {
                         }
                     }
                     index += b.count;
+                }
+            }
+            if let Some(c) = controls {
+                let size = c.sizes.get(&e.id);
+                let tint = c.tints.get(&e.id);
+                if size.is_some() || tint.is_some() {
+                    for particle in &mut frame.particles[first_particle..] {
+                        if let Some(size) = size {
+                            particle.size *= size;
+                        }
+                        if let Some(tint) = tint {
+                            particle.color = std::array::from_fn(|i| particle.color[i] * tint[i]);
+                        }
+                    }
                 }
             }
         }

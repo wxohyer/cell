@@ -1,6 +1,8 @@
 //! 有界特效作者数据及解析层求值。
 pub mod behavior;
 mod builtin_textures;
+mod controls;
+pub use controls::EffectControls;
 mod evaluate;
 mod fire;
 pub mod history;

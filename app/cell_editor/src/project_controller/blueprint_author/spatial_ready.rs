@@ -216,7 +216,9 @@ impl ProjectController {
         }
         if session.access_mode()? != ProjectAccessMode::Writable {
             self.blueprint_author.initialize_owner_graph = None;
-            return Ok(outcome("所属资源尚未创建蓝图"));
+            let message = "当前项目只读，所属资源尚未创建蓝图";
+            self.blueprint_author.error = Some(message.into());
+            return Ok(outcome(message));
         }
 
         #[cfg(feature = "memory-authoring-test")]

@@ -604,7 +604,17 @@ impl CellEditor {
                     action(PrimaryAction::SpatialLayout, "效果", icon, visible, !logic),
                     action(
                         PrimaryAction::SpatialLogic,
-                        "逻辑",
+                        if logic && self.project_controller.blueprint_edit_context().is_none() {
+                            if self.project_controller.blueprint_author_admission_pending() {
+                                "打开中…"
+                            } else if writable {
+                                "重试蓝图"
+                            } else {
+                                "蓝图"
+                            }
+                        } else {
+                            "蓝图"
+                        },
                         "cell/resources/blueprint-scene",
                         visible,
                         logic,
@@ -615,7 +625,7 @@ impl CellEditor {
                         PrimaryAction::SpatialEnsure,
                         "就绪逻辑",
                         "cell/actions/play",
-                        writable,
+                        writable && self.project_controller.blueprint_edit_context().is_some(),
                         false,
                     ));
                     for (id, label, icon, enabled, group) in [

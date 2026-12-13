@@ -598,6 +598,40 @@ impl ProjectController {
         // pending_edit/spatial_pending/applied_receipt and submitted selection
         // retain their original completion ownership across the view invalidation.
     }
+    /// A second click may recover an exhausted discovery but must not restart
+    /// an in-flight read, a submitted write or a qualified, editable graph.
+    pub(crate) fn retry_effect_blueprint_open(&mut self) -> bool {
+        let Some((asset, EditorKind::Effect)) = self.active_document() else {
+            return false;
+        };
+        if self.blueprint_edit_context().is_some()
+            || self.blueprint_author_admission_pending()
+            || self.session_save_pending()
+        {
+            return false;
+        }
+        // A removed/restored attachment may have a different definition ID.
+        // A failed selection cannot be reused as the canonical discovery key.
+        if let Some(project) = self.current_project_id() {
+            self.blueprint_author
+                .graph_targets
+                .remove(&(project, asset));
+        }
+        self.open_owned_blueprint_graph();
+        true
+    }
+
+    /// Retire only an unsent initialization intent. Never cancel a submitted
+    /// author command or create a new one from a passive view refresh.
+    pub(crate) fn cancel_effect_blueprint_discovery(&mut self) {
+        if let Some((project, (asset, EditorKind::Effect))) =
+            self.current_project_id().zip(self.active_document())
+            && self.blueprint_author.initialize_owner_graph == Some((project, asset))
+        {
+            self.blueprint_author.initialize_owner_graph = None;
+        }
+    }
+
     /// An explicit Logic transition may initialize an owner once, after discovery.
     /// Passive projection refreshes do not grant that intent.
     pub fn open_owned_blueprint_graph(&mut self) {

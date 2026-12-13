@@ -137,20 +137,20 @@ struct MeshPayload {
 }
 
 impl MeshPayload {
-    fn new(source: &Source) -> Self {
+    fn new(source: &Source) -> Option<Self> {
         let SourceShape::Mesh {
             area, ref samples, ..
         } = source.shape
         else {
-            unreachable!("网格发射载荷需要表面样本");
+            return None;
         };
-        Self {
+        Some(Self {
             samples: Arc::downgrade(samples),
             area,
             emission: source.emission,
             velocity: source.velocity,
             response: source.velocity_response,
-        }
+        })
     }
 
     fn matches(&self, source: &Source) -> bool {

@@ -426,10 +426,11 @@ impl FireEditor {
                 source,
                 next,
             } => {
-                let key = document["id"]
-                    .as_str()
-                    .expect("已保存的预设标识")
-                    .to_owned();
+                let Some(key) = document["id"].as_str().map(str::to_owned) else {
+                    self.lab
+                        .report_preview_error(anyhow::anyhow!("已保存的预设缺少标识"));
+                    return true;
+                };
                 let name = preset_exchange::name(&document).to_owned();
                 self.personal.saved.insert(key.clone(), document);
                 let list = self.presets;
@@ -456,7 +457,11 @@ impl FireEditor {
                 self.personal_dialog(save_dialog, false);
                 if let Some((document, loaded)) = next {
                     self.personal_dialog(import_dialog, false);
-                    let key = document["id"].as_str().expect("导入的预设标识").to_owned();
+                    let Some(key) = document["id"].as_str().map(str::to_owned) else {
+                        self.lab
+                            .report_preview_error(anyhow::anyhow!("导入的预设缺少标识"));
+                        return true;
+                    };
                     let name = preset_exchange::name(&document).to_owned();
                     match self.install_preset(key, name, loaded) {
                         Ok(()) => {
@@ -499,26 +504,33 @@ fn duplicate_document(document: &Value) -> Result<Value> {
 
     // 对象也换用独立标识，力场仍指向副本中的对应发射器。
     let mut emitter_ids = BTreeMap::new();
-    for emitter in copy["emitters"].as_array_mut().expect("已校验的发射器列表") {
+    for emitter in copy["emitters"]
+        .as_array_mut()
+        .context("已校验的发射器列表缺失")?
+    {
         let id = WidgetId::new_v4().to_string();
-        emitter_ids.insert(
-            emitter["id"].as_str().expect("已校验的标识").to_owned(),
-            id.clone(),
-        );
+        let original_id = emitter["id"].as_str().context("已校验的发射器标识缺失")?;
+        emitter_ids.insert(original_id.to_owned(), id.clone());
         emitter["id"] = Value::String(id);
     }
-    for force in copy["forces"].as_array_mut().expect("已校验的力场列表") {
+    for force in copy["forces"]
+        .as_array_mut()
+        .context("已校验的力场列表缺失")?
+    {
         force["id"] = Value::String(WidgetId::new_v4().to_string());
         if let Some(targets) = force["targets"].as_array_mut() {
             for target in targets {
-                let original = target.as_str().expect("已校验的力场目标");
-                *target = Value::String(emitter_ids[original].clone());
+                let original = target.as_str().context("已校验的力场目标缺失")?;
+                let mapped = emitter_ids
+                    .get(original)
+                    .context("力场目标引用了未知发射器")?;
+                *target = Value::String(mapped.clone());
             }
         }
     }
     for collider in copy["colliders"]
         .as_array_mut()
-        .expect("已校验的碰撞体列表")
+        .context("已校验的碰撞体列表缺失")?
     {
         collider["id"] = Value::String(WidgetId::new_v4().to_string());
     }
@@ -872,8 +884,8 @@ mod platform {
                 data.len() as u64 <= preset_exchange::CONFIG_LIMIT,
                 "预设配置大于 2 MiB"
             );
-            storage()?
-                .set_item(document["id"].as_str().expect("预设标识"), &data)
+            let key = document["id"].as_str().context("预设标识缺失")?;
+            storage()?.set_item(key, &data)
                 .map_err(|_| anyhow::anyhow!("无法保存到浏览器预设库"))
         })();
         let _ = state.sender.send(Completed::Save {

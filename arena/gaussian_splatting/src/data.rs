@@ -385,12 +385,24 @@ impl ScalarType {
             Self::U8 => f64::from(bytes[offset]),
             Self::I16 => f64::from(i16::from_le_bytes([bytes[offset], bytes[offset + 1]])),
             Self::U16 => f64::from(u16_le(bytes, offset)),
-            Self::I32 => f64::from(i32::from_le_bytes(
-                bytes[offset..offset + 4].try_into().unwrap(),
-            )),
+            Self::I32 => f64::from(i32::from_le_bytes([
+                bytes[offset],
+                bytes[offset + 1],
+                bytes[offset + 2],
+                bytes[offset + 3],
+            ])),
             Self::U32 => f64::from(u32_le(bytes, offset)),
             Self::F32 => f64::from(f32_le(bytes, offset)),
-            Self::F64 => f64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()),
+            Self::F64 => f64::from_le_bytes([
+                bytes[offset],
+                bytes[offset + 1],
+                bytes[offset + 2],
+                bytes[offset + 3],
+                bytes[offset + 4],
+                bytes[offset + 5],
+                bytes[offset + 6],
+                bytes[offset + 7],
+            ]),
         }
     }
 
@@ -639,11 +651,16 @@ fn decode_ply(bytes: &[u8], limits: LoadLimits) -> LoadResult<GaussianCloud> {
 }
 
 fn u16_le(bytes: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap())
+    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
 }
 
 fn u32_le(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ])
 }
 
 fn f32_le(bytes: &[u8], offset: usize) -> f32 {

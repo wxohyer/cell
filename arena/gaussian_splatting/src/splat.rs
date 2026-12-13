@@ -80,6 +80,13 @@ pub struct PreparedSplats {
     binding: wgpu::BindGroup,
     count: u32,
 }
+#[derive(Default)]
+struct SortScratch {
+    depths: Vec<f64>,
+    counts: Vec<usize>,
+    keys: Vec<usize>,
+    order: Vec<u32>,
+}
 pub struct SplatRenderer {
     device: Arc<wgpu::Device>,
     pipeline: wgpu::RenderPipeline,
@@ -87,6 +94,7 @@ pub struct SplatRenderer {
     cloud: wgpu::Buffer,
     centers: Vec<[f32; 3]>,
     sorted: Option<([f64; 3], wgpu::Buffer)>,
+    sort_scratch: SortScratch,
     pub stats: SplatStats,
 }
 impl SplatRenderer {
@@ -216,6 +224,7 @@ impl SplatRenderer {
             cloud,
             centers: gaussians.iter().map(|g| g.position).collect(),
             sorted: None,
+            sort_scratch: SortScratch::default(),
             stats: SplatStats {
                 point_count: gaussians.len(),
                 gpu_bytes: bytes as u64,
@@ -253,25 +262,30 @@ impl SplatRenderer {
         }
         self.stats.sort_upload_bytes = 0;
         // Translation and focal-length changes do not change the ordering of center depths.
-        if self
+        let needs_sort = self
             .sorted
             .as_ref()
-            .is_none_or(|(forward, _)| *forward != camera.forward)
-        {
+            .is_none_or(|(forward, _)| *forward != camera.forward);
+        let sorted_buffer = if needs_sort {
             let start = Instant::now();
-            let indices = depth_order(&self.centers, camera.forward);
+            depth_order_into(&self.centers, camera.forward, &mut self.sort_scratch);
             self.stats.sort_ms = start.elapsed().as_secs_f64() * 1000.;
-            self.stats.sort_upload_bytes = (indices.len() * 4) as u64;
+            self.stats.sort_upload_bytes = (self.sort_scratch.order.len() * 4) as u64;
             self.stats.gpu_bytes = (self.centers.len() * 68) as u64;
             let buffer = self
                 .device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Gaussian immutable per-direction depth order"),
-                    contents: bytemuck::cast_slice(&indices),
+                    contents: bytemuck::cast_slice(&self.sort_scratch.order),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
-            self.sorted = Some((camera.forward, buffer));
-        }
+            &self.sorted.insert((camera.forward, buffer)).1
+        } else {
+            match self.sorted.as_ref() {
+                Some((_, buffer)) => buffer,
+                None => return Err("Gaussian 排序缓冲尚未初始化".into()),
+            }
+        };
         let uniform = Uniform {
             matrix: camera.view_projection,
             origin: [
@@ -314,7 +328,7 @@ impl SplatRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: self.sorted.as_ref().unwrap().1.as_entire_binding(),
+                    resource: sorted_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -332,38 +346,55 @@ impl SplatRenderer {
 
 /// Stable 16-bit counting sort. This is center-depth approximation, not per-pixel sorting.
 pub fn depth_order(centers: &[[f32; 3]], forward: [f64; 3]) -> Vec<u32> {
+    let mut scratch = SortScratch::default();
+    depth_order_into(centers, forward, &mut scratch);
+    scratch.order
+}
+
+fn depth_order_into(centers: &[[f32; 3]], forward: [f64; 3], scratch: &mut SortScratch) {
+    scratch.order.clear();
     if centers.is_empty() {
-        return vec![];
+        return;
     }
-    let depths: Vec<f64> = centers
+    scratch.depths.clear();
+    scratch.depths.extend(centers.iter().map(|p| {
+        f64::from(p[0]) * forward[0]
+            + f64::from(p[1]) * forward[1]
+            + f64::from(p[2]) * forward[2]
+    }));
+    let lo = scratch.depths.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = scratch
+        .depths
         .iter()
-        .map(|p| (0..3).map(|i| f64::from(p[i]) * forward[i]).sum())
-        .collect();
-    let lo = depths.iter().copied().fold(f64::INFINITY, f64::min);
-    let hi = depths.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max);
     if hi - lo <= f64::EPSILON {
-        return (0..centers.len() as u32).collect();
+        scratch.order.extend(0..centers.len() as u32);
+        return;
     }
-    let mut counts = vec![0usize; 65536];
-    let keys: Vec<usize> = depths
-        .iter()
-        .map(|z| (((hi - *z) / (hi - lo) * 65535.).clamp(0., 65535.)) as usize)
-        .collect();
-    for k in &keys {
-        counts[*k] += 1;
+    scratch.counts.clear();
+    scratch.counts.resize(65536, 0);
+    scratch.keys.clear();
+    scratch.keys.extend(
+        scratch
+            .depths
+            .iter()
+            .map(|z| (((hi - *z) / (hi - lo) * 65535.).clamp(0., 65535.)) as usize),
+    );
+    for &k in &scratch.keys {
+        scratch.counts[k] += 1;
     }
     let mut offset = 0;
-    for n in &mut counts {
+    for n in &mut scratch.counts {
         let size = *n;
         *n = offset;
         offset += size;
     }
-    let mut order = vec![0; centers.len()];
-    for (i, k) in keys.into_iter().enumerate() {
-        order[counts[k]] = i as u32;
-        counts[k] += 1;
+    scratch.order.resize(centers.len(), 0);
+    for (i, &k) in scratch.keys.iter().enumerate() {
+        scratch.order[scratch.counts[k]] = i as u32;
+        scratch.counts[k] += 1;
     }
-    order
 }
 
 #[cfg(test)]

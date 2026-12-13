@@ -113,6 +113,8 @@ pub struct VolumeLighting {
     directory: Option<Directory>,
     pools: Option<Pools>,
     groups: Vec<Groups>,
+    box_scratch: Vec<[f32; 4]>,
+    vacant_scratch: Vec<f32>,
     last_step: Option<u64>,
     last_lit: Option<u64>,
     last_params: Option<OpticalParameters>,
@@ -194,6 +196,8 @@ impl VolumeLighting {
             directory: None,
             pools: None,
             groups: Vec::new(),
+            box_scratch: Vec::new(),
+            vacant_scratch: Vec::new(),
             last_step: None,
             last_lit: None,
             last_params: None,
@@ -214,7 +218,9 @@ impl VolumeLighting {
             .div_ceil(BOX_COLUMNS / 2)
             .max(1);
         ensure!(rows <= limit, "渲染包围盒数超出纹理上限");
-        let mut box_data = vec![[0.0_f32; 4]; (BOX_COLUMNS * rows) as usize];
+        let box_len = (BOX_COLUMNS * rows) as usize;
+        self.box_scratch.clear();
+        self.box_scratch.resize(box_len, [0.0_f32; 4]);
         let mut entries = 0_u64;
         for (index, bounds) in source.boxes.iter().enumerate() {
             let edges: [i64; 3] = std::array::from_fn(|axis| {
@@ -222,9 +228,9 @@ impl VolumeLighting {
             });
             ensure!(edges.iter().all(|&edge| edge > 0), "稀疏渲染包围盒无效");
             let [x, y, z] = bounds.min;
-            box_data[index * 2] = [x as f32, y as f32, z as f32, entries as f32];
+            self.box_scratch[index * 2] = [x as f32, y as f32, z as f32, entries as f32];
             let [x, y, z] = edges;
-            box_data[index * 2 + 1] = [x as f32, y as f32, z as f32, 0.0];
+            self.box_scratch[index * 2 + 1] = [x as f32, y as f32, z as f32, 0.0];
             let size = (x as u64)
                 .checked_mul(y as u64)
                 .and_then(|value| value.checked_mul(z as u64))
@@ -284,19 +290,22 @@ impl VolumeLighting {
             });
             self.groups.clear();
         }
+        let vacant_len = (PAGE_COLUMNS * page_rows) as usize;
+        if self.vacant_scratch.len() < vacant_len {
+            self.vacant_scratch.resize(vacant_len, -1.0_f32);
+        }
         let directory = self.directory.as_mut().context("渲染页表尚未初始化")?;
         upload_rows(
             queue,
             &directory.boxes,
             BOX_COLUMNS * 16,
-            bytemuck::cast_slice(&box_data),
+            bytemuck::cast_slice(&self.box_scratch),
         );
-        let vacant = vec![-1.0_f32; (PAGE_COLUMNS * page_rows) as usize];
         upload_rows(
             queue,
             &directory.pages,
             PAGE_COLUMNS * 4,
-            bytemuck::cast_slice(&vacant),
+            bytemuck::cast_slice(&self.vacant_scratch[..vacant_len]),
         );
         if !tile_data.is_empty() {
             queue.write_buffer(&directory.tiles, 0, tile_data);

@@ -458,7 +458,7 @@ impl PressureSolver {
             None
         };
         if needs_plan {
-            let levels = levels.as_ref().expect("需要构建压力计划");
+            let levels = levels.as_ref().context("需要构建压力计划")?;
             let mut builder = Cycle {
                 solver: self,
                 levels,
@@ -480,11 +480,11 @@ impl PressureSolver {
             });
         }
         let topology = if self.rebuild_topology {
-            self.topology_commands(levels.as_ref().expect("需要重建压力拓扑"), false)?
+            self.topology_commands(levels.as_ref().context("需要重建压力拓扑")?, false)?
         } else {
             Vec::new()
         };
-        let plan = self.plan.as_ref().expect("压力计划已建立");
+        let plan = self.plan.as_ref().context("压力计划已建立")?;
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("压力多重网格 V 循环"),
             timestamp_writes,

@@ -192,7 +192,9 @@ impl LabScene {
                 .map_err(|e| e.to_string())?,
         };
         let occluder = self.occluder_world();
-        let gpu = self.gpu.as_mut().unwrap();
+        let Some(gpu) = self.gpu.as_mut() else {
+            return Err("GPU 场景尚未初始化".into());
+        };
         let mesh_key = (self.settings.meshes, occluder);
         if gpu.last_mesh != Some(mesh_key) {
             let projection = if self.settings.meshes {

@@ -31,7 +31,7 @@ mod packed_mesh_tests {
             outward_speed: 0.0,
             variation: None,
         };
-        let packed = MeshPayload::new(&source);
+        let packed = MeshPayload::new(&source).expect("网格发射载荷");
         assert!(packed.matches(&source.clone()));
         let mut edited = source.clone();
         edited.emission.heat = 0.5;

@@ -493,7 +493,9 @@ impl SparseFluid {
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
         };
-        let readback = self.activity_readback.take().expect("回读请求已存在");
+        let Some(readback) = self.activity_readback.take() else {
+            return;
+        };
         if !status {
             return;
         }
@@ -884,7 +886,7 @@ impl SparseFluid {
         let records = u32::try_from(mesh_records.len() - 1)?;
         self.packed_mesh = Some(PackedMesh {
             directory_version,
-            sources: sources().map(MeshPayload::new).collect(),
+            sources: sources().filter_map(MeshPayload::new).collect(),
             records,
         });
         Ok(records)

@@ -728,8 +728,9 @@ fn model_raster_r21_tier_readbacks() {
 }
 
 /// Fixed-pose paired raster+trace diagnostic, not a performance benchmark.
+#[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
 #[test]
-#[ignore = "requires original R21 cutaway GLB and a supported native GPU adapter"]
+#[ignore = "requires original R21 cutaway GLB, native adapter and an OIDN 2 library"]
 fn model_r21_matched_raster_pathtrace() {
     use asset_preview::model_lighting::ModelEnvironment;
     use asset_preview::model_preview::ModelRecipeRaster;
@@ -741,14 +742,22 @@ fn model_r21_matched_raster_pathtrace() {
             frame_resources::FrameResourceBudget,
             gpu_work::{GpuWorkPriority, GpuWorkScheduler},
         },
-        pathtrace::job::RenderJob,
+        pathtrace::{
+            denoise_oidn::{OidnBackend, OidnOptions},
+            job::RenderJob,
+        },
         three_d::{PreviewBackground, PreviewDisplay, StudioEnvironment},
     };
     use sha2::{Digest, Sha256};
 
     const SIZE: u32 = 512;
     const TIME: f64 = 3.;
-    const SPP: u32 = 24;
+    const SPP: u32 = 64;
+    let oidn = OidnBackend::load(
+        std::env::var_os("CELL_OIDN_LIBRARY").expect("set the trusted OIDN 2 library"),
+    )
+    .expect("load the trusted OIDN 2 library");
+    let denoise_backend = oidn.identity();
     let file = std::env::var_os("CELL_MODEL_TRACE_ENGINE_GLB").expect("set the pinned asset");
     let bytes = std::fs::read(file).unwrap();
     let digest = format!("{:x}", Sha256::digest(&bytes));
@@ -908,7 +917,7 @@ fn model_r21_matched_raster_pathtrace() {
     job.tile_pixels = p.output.batch_pixels;
     let scheduler = domain.shared(GpuWorkScheduler::default);
     let admission = scheduler.register(GpuWorkPriority::Interactive);
-    let deadline = Instant::now() + Duration::from_secs(240);
+    let deadline = Instant::now() + Duration::from_secs(900);
     while !job.is_complete() {
         assert!(
             Instant::now() < deadline,
@@ -954,6 +963,47 @@ fn model_r21_matched_raster_pathtrace() {
         image::ColorType::Rgba8,
     )
     .unwrap();
+    // Filter the very same completed HDR snapshot, never the encoded PNG or
+    // a second sample run. Missing guides or a failed filter is not a pass.
+    assert!(
+        frame
+            .albedo
+            .as_ref()
+            .is_some_and(|g| g.len() == frame.samples.len())
+    );
+    assert!(
+        frame
+            .normals
+            .as_ref()
+            .is_some_and(|g| g.len() == frame.samples.len())
+    );
+    let snapshot = frame.clone();
+    let denoised = std::thread::spawn(move || {
+        oidn.worker()?.denoise_with_options(
+            snapshot.as_ref(),
+            &std::sync::atomic::AtomicBool::new(false),
+            OidnOptions {
+                prefilter_auxiliary: true,
+            },
+        )
+    })
+    .join()
+    .expect("OIDN worker panicked")
+    .expect("Cell native OIDN did not produce an image");
+    assert_eq!((denoised.width, denoised.height), (SIZE, SIZE));
+    assert_eq!(denoised.samples, frame.samples);
+    let (denoised_rgba, ()) = denoised
+        .tone_mapped_rgba8_profile_admitted(0., p.output.display_profile, |_| Ok(()))
+        .unwrap();
+    assert_ne!(rgba, denoised_rgba, "OIDN produced no visible change");
+    image::save_buffer(
+        out.join("pathtrace-oidn.png"),
+        &denoised_rgba,
+        SIZE,
+        SIZE,
+        image::ColorType::Rgba8,
+    )
+    .unwrap();
     let report = serde_json::json!({
         "glb_sha256":digest,
         "clip":"Cycle_720",
@@ -964,8 +1014,18 @@ fn model_r21_matched_raster_pathtrace() {
         "camera":p.camera,
         "output":p.output,
         "trace_adapter":backend,
+        "completed_samples_per_pixel": {
+            "min": frame.samples.iter().min().unwrap(),
+            "max": frame.samples.iter().max().unwrap(),
+        },
+        "denoise": {
+            "actual_backend": denoise_backend,
+            "prefilter_auxiliary": true,
+            "same_hdr_snapshot": true,
+        },
         "raster_png_sha256":format!("{:x}", Sha256::digest(std::fs::read(out.join("high-raster.png")).unwrap())),
         "pathtrace_png_sha256":format!("{:x}", Sha256::digest(std::fs::read(out.join("pathtrace.png")).unwrap())),
+        "pathtrace_oidn_png_sha256":format!("{:x}", Sha256::digest(std::fs::read(out.join("pathtrace-oidn.png")).unwrap())),
         "scope":"same-pose diagnostic readback; no performance result"
     });
     std::fs::write(

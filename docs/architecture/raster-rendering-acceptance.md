@@ -28,10 +28,14 @@ CELL_MODEL_TRACE_ENGINE_GLB=/path/to/FourStroke_R21_Cutaway_5Clips.glb \
 
 ```sh
 CELL_MODEL_TRACE_ENGINE_GLB=/path/to/FourStroke_R21_Cutaway_5Clips.glb \
-  cargo test --locked -p cell_editor --lib model_r21_matched_raster_pathtrace -- --ignored --nocapture
+CELL_OIDN_LIBRARY=/absolute/path/to/trusted/OIDN-library \
+  cargo test --locked -p cell_editor --features pathtrace-denoise-oidn --lib \
+    model_r21_matched_raster_pathtrace -- --ignored --nocapture
 ```
 
-这个用例用正视正交相机、同一个程序化 HDR 环境、0 EV 和同一个 sRGB 输出曲线，在 `Cycle_720` 的 3 秒处输出一对 512×512 PNG。PathTrace 使用 24 SPP，不降噪；光栅先用正式采样函数把当前姿态冻结在独立测试描述符中，不修改作品。输出目录由 `R21_MATCHED_COMPLETE` 标明，`matched.json` 记录相机、光照摘要、采样和图片哈希。这是无定向灯、无展示台的画质诊断，不是模型预览默认灯组的最终艺术效果，不包含帧耗时。
+这个用例用正视正交相机、同一个程序化 HDR 环境、0 EV 和同一个 sRGB 输出曲线，在 `Cycle_720` 的 3 秒处输出三张 512×512 PNG：`high-raster.png`、Cell 原生光追原图 `pathtrace.png`、同一张 HDR 快照经 Cell 原生 CPU OIDN 处理后的 `pathtrace-oidn.png`。OIDN 读取反照率和法线导引；缺库、采样未达 64 SPP 或降噪失败都不会标记完成。光栅使用正式姿态采样函数，不修改作品。
+
+`R21_MATCHED_COMPLETE` 标明完成目录，`matched.json` 记录相机、光照摘要、实际逐像素 SPP 范围、光追适配器、降噪后端和三张图片的哈希。这是无定向灯、无展示台的画质诊断，不测帧耗时；OIDN CPU 也不等同于编辑器的 Metal 自动选择。
 
 ## Native 采集
 

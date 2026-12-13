@@ -103,9 +103,53 @@ impl Default for UiGridStyle {
 }
 
 impl UiGridStyle {
+    /// Shared five-division grid for an opaque document or a transparent artboard overlay.
+    /// Keep opacity separate: converting a translucent Color32 to Rgba premultiplies its RGB.
+    pub fn author_canvas(
+        background: Color32,
+        minor: Color32,
+        major: Color32,
+        axis: Color32,
+    ) -> Self {
+        Self {
+            background,
+            minor_line: minor.with_alpha(255),
+            major_line: major.with_alpha(255),
+            axis_x: axis.with_alpha(255),
+            axis_y: axis.with_alpha(255),
+            minor_opacity: f32::from(minor.a()) / 255.0,
+            major_opacity: f32::from(major.a()) / 255.0,
+            axis_opacity: f32::from(axis.a()) / 255.0,
+            major_interval: 5.0,
+            // Integer-aligned lines are sampled half a pixel from either side.
+            // Cores below 0.5 leave only a nearly invisible feather at that phase.
+            minor_line_width: 0.74,
+            minor_line_total_width: 1.15,
+            major_line_width: 0.86,
+            major_line_total_width: 1.45,
+            pattern: UiGridPattern::Lines,
+        }
+    }
+
     pub fn with_pattern(mut self, pattern: UiGridPattern) -> Self {
         self.pattern = pattern;
         self
+    }
+
+    fn line_widths_px(self, device_scale_factor: f32) -> [f32; 4] {
+        // Scale toward logical pixels on HiDPI, without turning hairlines into thick bands.
+        let scale = device_scale_factor.clamp(1.0, 2.0).sqrt();
+        [
+            self.minor_line_width.max(0.0),
+            self.minor_line_total_width
+                .max(self.minor_line_width)
+                .max(0.001),
+            self.major_line_width.max(0.0),
+            self.major_line_total_width
+                .max(self.major_line_width)
+                .max(0.001),
+        ]
+        .map(|width| width * scale)
     }
 
     fn cache_key(self) -> UiGridStyleKey {
@@ -376,18 +420,7 @@ impl UiGridRenderer {
             style.axis_opacity.clamp(0.0, 1.0),
             lod_blend,
         ];
-        next.params2 = [
-            style.minor_line_width.max(0.0),
-            style
-                .minor_line_total_width
-                .max(style.minor_line_width)
-                .max(0.001),
-            style.major_line_width.max(0.0),
-            style
-                .major_line_total_width
-                .max(style.major_line_width)
-                .max(0.001),
-        ];
+        next.params2 = style.line_widths_px(state.device_scale_factor);
         next.params3 = [lod.super_spacing, base_major_opacity, dot_radius_px, 0.0];
         next.background_color = color_uniform(style.background);
         next.minor_color = color_uniform(style.minor_line);
@@ -669,6 +702,31 @@ fn color_uniform(color: Color32) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn author_grid_keeps_coverage_at_half_pixel_offsets_and_on_retina() {
+        let ink = Color32::from_rgb(57, 63, 74);
+        let clear = ink.with_alpha(0);
+        let style =
+            UiGridStyle::author_canvas(clear, ink.with_alpha(64), ink.with_alpha(132), clear);
+        assert_eq!(style.background.a(), 0);
+        assert_eq!(style.minor_line, ink);
+        assert_eq!(style.major_line, ink);
+        assert_eq!(style.axis_opacity, 0.0);
+        assert_eq!(style.major_interval, 5.0);
+        let standard = style.line_widths_px(1.0);
+        let retina = style.line_widths_px(2.0);
+        // Mirrors grid_line's solid core falloff at the worst sample phase.
+        let coverage = |core: f32| 1.0 - smoothstep((0.5 - 0.55 * core) / (0.45 * core));
+        assert!(coverage(standard[0]) >= 0.7);
+        assert!(coverage(standard[2]) >= 0.9);
+        assert!(retina[0] > standard[0] && retina[2] > standard[2]);
+        assert!(retina[0] <= retina[1] && retina[2] <= retina[3]);
+
+        let stronger =
+            UiGridStyle::author_canvas(clear, ink.with_alpha(104), ink.with_alpha(168), clear);
+        assert_ne!(style.cache_key(), stronger.cache_key());
+    }
 
     #[test]
     fn major_grid_interval_is_configurable() {

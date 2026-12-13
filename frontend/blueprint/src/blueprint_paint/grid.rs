@@ -18,27 +18,14 @@ pub fn grid_style() -> render::UiGridStyle {
 }
 impl crate::blueprint_theme::CanvasColors {
     pub(crate) fn grid_style(self) -> render::UiGridStyle {
-        // 网格着色器在线性空间先叠加次线，再叠加主线。深色模式限制叠加后的亮度。
-        let (minor_line, major_line) = match self.mode {
-            eui::ThemeMode::Dark => (self.palette.surface, self.palette.elevated),
-            eui::ThemeMode::Light => (self.outline(), self.palette.muted),
-        };
-        render::UiGridStyle {
-            background: self.palette.canvas,
-            minor_line,
-            major_line,
-            axis_x: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
-            axis_y: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
-            minor_opacity: 0.24,
-            major_opacity: 0.34,
-            axis_opacity: 0.0,
-            major_interval: 4.0,
-            minor_line_width: 0.48,
-            minor_line_total_width: 0.9,
-            major_line_width: 0.68,
-            major_line_total_width: 1.4,
-            pattern: render::UiGridPattern::Lines,
-        }
+        let (minor, major) = editor_ui_shared::canvas_grid_inks(self.mode, self.palette);
+        // 蓝图还要合成节点平移缓存，保留实底且不显示设计器原点轴。
+        render::UiGridStyle::author_canvas(
+            self.palette.canvas,
+            minor,
+            major,
+            Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+        )
     }
 }
 /// 蓝图画布 GPU 编码帧上下文，使蓝图前端不依赖具体窗口宿主（如 `eui_winit`）。
@@ -108,5 +95,56 @@ impl BlueprintGrid {
             mesh_key,
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blueprint_theme::CanvasColors;
+
+    #[test]
+    fn blueprint_grid_matches_author_canvas_in_both_themes() {
+        let clear = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+        for theme in [eui::Theme::dark(), eui::Theme::light()] {
+            let (minor, major) = editor_ui_shared::canvas_grid_inks(theme.mode, theme.palette);
+            let grid = CanvasColors::from_theme(&theme).grid_style();
+            let designer =
+                render::UiGridStyle::author_canvas(clear, minor, major, theme.palette.accent);
+            assert_eq!(grid.background, theme.palette.canvas);
+            assert_eq!(grid.axis_opacity, 0.);
+            assert_eq!(
+                grid,
+                render::UiGridStyle {
+                    background: grid.background,
+                    axis_x: grid.axis_x,
+                    axis_y: grid.axis_y,
+                    axis_opacity: 0.,
+                    ..designer
+                }
+            );
+
+            // Contrast after linear compositing, not just the palette entries. Include
+            // the designer artboard as well as the shared workspace background.
+            let canvas = theme.palette.canvas;
+            let board = match theme.mode {
+                eui::ThemeMode::Dark => theme.palette.field,
+                eui::ThemeMode::Light => {
+                    eui::ThemePalette::blend(theme.palette.surface, theme.palette.field, 0.4)
+                }
+            };
+            for bg in [canvas, board] {
+                let contrast = |line: Color32, opacity: f32| {
+                    let backdrop = math::Rgba::from(bg).to_array();
+                    let ink = math::Rgba::from(line).to_array();
+                    let rgb = |i: usize| backdrop[i] + (ink[i] - backdrop[i]) * opacity;
+                    let pixel = math::Rgba::new(rgb(0), rgb(1), rgb(2), 1.).to_srgba_unmultiplied();
+                    pixel[1].abs_diff(bg.g())
+                };
+                let fine = contrast(grid.minor_line, grid.minor_opacity);
+                let strong = contrast(grid.major_line, grid.major_opacity);
+                assert!(fine >= 10 && strong >= fine + 6, "{bg:?}: {fine}/{strong}");
+            }
+        }
     }
 }

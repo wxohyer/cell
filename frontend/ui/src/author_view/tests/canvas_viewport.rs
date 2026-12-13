@@ -241,8 +241,10 @@ fn canvas_theme_switch_repaints_guides_and_tools_without_recoloring_authored_tex
         let has_text = |color| frame.mesh.glyphs.iter().any(|g| g.color == color);
         let p = theme.palette;
         assert!(has_color(p.canvas));
-        assert!(has_color(p.border.with_alpha(64)));
-        assert!(has_color(p.border.with_alpha(132)));
+        let (minor, major) = editor_ui_shared::canvas_grid_inks(theme.mode, p);
+        assert!(has_color(minor));
+        assert!(has_color(major));
+        assert!(minor.a() < major.a());
         assert!(has_color(p.field));
         assert!(has_color(p.surface));
         assert!(has_color(p.accent));

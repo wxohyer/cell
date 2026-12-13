@@ -55,6 +55,7 @@ impl CanvasStyle {
     pub fn new(theme: &eui::Theme) -> Self {
         let light = theme.mode == eui::ThemeMode::Light;
         let p = theme.palette;
+        let (minor, major) = editor_ui_shared::canvas_grid_inks(theme.mode, p);
         let blend = eui::ThemePalette::blend;
         let rgb = Color32::from_rgb;
         let choose = |dark, day| if light { day } else { dark };
@@ -66,8 +67,8 @@ impl CanvasStyle {
             title: p.text,
             row_text: p.muted,
             row_selection: p.selection_surface(),
-            minor: p.border.with_alpha(64),
-            major: p.border.with_alpha(132),
+            minor,
+            major,
             axis: p.accent.with_alpha(if light { 80 } else { 56 }),
             ruler: choose(p.surface, p.field),
             ruler_line: p.border,

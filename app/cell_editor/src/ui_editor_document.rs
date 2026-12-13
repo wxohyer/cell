@@ -85,38 +85,13 @@ impl UiEditorDocument {
         let Some(grid) = self.layout.views.painted_canvas_grid() else {
             return Ok(false);
         };
-        let style = render::UiGridStyle {
-            background: math::Color32::from_rgba_unmultiplied(0, 0, 0, 0),
-            minor_line: math::Color32::from_rgb(
-                grid.minor_color.r(),
-                grid.minor_color.g(),
-                grid.minor_color.b(),
-            ),
-            major_line: math::Color32::from_rgb(
-                grid.major_color.r(),
-                grid.major_color.g(),
-                grid.major_color.b(),
-            ),
-            axis_x: math::Color32::from_rgb(
-                grid.axis_color.r(),
-                grid.axis_color.g(),
-                grid.axis_color.b(),
-            ),
-            axis_y: math::Color32::from_rgb(
-                grid.axis_color.r(),
-                grid.axis_color.g(),
-                grid.axis_color.b(),
-            ),
-            minor_opacity: f32::from(grid.minor_color.a()) / 255.0,
-            major_opacity: f32::from(grid.major_color.a()) / 255.0,
-            axis_opacity: f32::from(grid.axis_color.a()) / 255.0,
-            major_interval: 5.0,
-            minor_line_width: 0.45,
-            minor_line_total_width: 0.85,
-            major_line_width: 0.65,
-            major_line_total_width: 1.25,
-            pattern: render::UiGridPattern::Lines,
-        };
+        // 透明叠层：不能用蓝图的实底遮挡设计器的画板。
+        let style = render::UiGridStyle::author_canvas(
+            math::Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+            grid.minor_color,
+            grid.major_color,
+            grid.axis_color,
+        );
         self.canvas_grid.encode(
             frame.context,
             frame.encoder,

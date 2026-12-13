@@ -18,6 +18,22 @@ use eui::{
     WidgetFactoryRegistry, WidgetId, WidgetRef,
 };
 
+/// 设计器和蓝图共用的次线、主线墨色。浅色主题的边框与底色更接近，
+/// 在线性空间合成时需要更高的不透明度；轴线和画板底色由各自的画布决定。
+pub fn canvas_grid_inks(
+    mode: eui::ThemeMode,
+    palette: eui::ThemePalette,
+) -> (math::Color32, math::Color32) {
+    let (minor, major) = match mode {
+        eui::ThemeMode::Dark => (64, 132),
+        eui::ThemeMode::Light => (104, 168),
+    };
+    (
+        palette.border.with_alpha(minor),
+        palette.border.with_alpha(major),
+    )
+}
+
 /// 同一前端模板各实例共用的已解析 XML/CSS。
 /// 此处版本仅表示模板结构版本，独立于项目和作者修订，不持有运行状态。
 pub struct ParsedTemplate {

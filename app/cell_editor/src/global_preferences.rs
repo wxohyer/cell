@@ -16,7 +16,7 @@ pub(crate) enum Appearance {
     Default,
     /// 明亮中性浅色工作台外观。
     Light,
-    /// 更深沉的炭黑高对比度深色外观。
+    /// 中性石墨灰工作台，浅蓝色标记选中与焦点。
     Dark,
 }
 
@@ -283,6 +283,25 @@ mod tests {
                 assert_eq!(saved.mcp_allow_write, mcp_allow_write);
             }
         }
+    }
+
+    #[test]
+    fn dark_editor_text_and_accent_labels_have_sufficient_contrast() {
+        use eui::style::contrast_ratio;
+
+        let p = Appearance::Dark.theme().palette;
+        for bg in [
+            p.canvas,
+            p.field,
+            p.surface,
+            p.elevated,
+            p.selection_surface(),
+        ] {
+            for fg in [p.text, p.muted, p.accent] {
+                assert!(contrast_ratio(fg, bg) >= 4.5, "{fg:?} on {bg:?}");
+            }
+        }
+        assert!(contrast_ratio(p.on_accent, p.accent) >= 4.5);
     }
 
     #[test]

@@ -84,6 +84,21 @@ impl PanCache {
         }
     }
 
+    /// 动态覆盖层只能复用同一份文档和相同连线草稿的连接状态。
+    pub(crate) fn connected_pins(
+        &self,
+        document: &Arc<BlueprintEditor>,
+        preview: Option<WirePreview>,
+        node: NodeId,
+    ) -> Option<&[usize]> {
+        if self.wire_preview != preview
+            || !self.document.as_ref()?.ptr_eq(&Arc::downgrade(document))
+        {
+            return None;
+        }
+        Some(&self.node_meshes.get(&node)?.connected)
+    }
+
     pub(crate) fn toggle_print(&mut self, id: NodeId) {
         if !self.expanded_print.remove(&id) {
             self.expanded_print.insert(id);
@@ -259,6 +274,16 @@ impl PanCache {
                             1.,
                             scale,
                         );
+                        if let Some(target) = to.pin(edge.to_pin) {
+                            BlueprintPaint::draw_conversion_mark(
+                                self.colors,
+                                r,
+                                b,
+                                edge.data_type,
+                                target.data_type,
+                                scale,
+                            );
+                        }
                     }
                 }));
                 self.wire_rebuilds += 1;

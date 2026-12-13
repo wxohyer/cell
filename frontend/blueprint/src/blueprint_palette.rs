@@ -12,7 +12,9 @@ use crate::{blueprint_actions::BlueprintEditContext, blueprint_surface::CanvasGe
 use blueprint_editor::function_library_contract::{
     CallableKind, CallableSpec, ImplementationRef, LibraryTarget,
 };
-use blueprint_editor::{BlueprintNodeRegistry, LibraryCatalogEntry, NodeTemplate};
+use blueprint_editor::{
+    BlueprintNodeRegistry, LibraryCatalogEntry, NodeTemplate, PinDirection, PinType,
+};
 use eui::widgets::ScrollView;
 use eui::{
     Collapse, CollapseItem, CollapseStyle, DeclarativeError, EventContext, IconRef, Renderer,
@@ -421,35 +423,42 @@ fn library_matches(entry: &LibraryCatalogEntry, query: &str) -> bool {
     let text = text.to_lowercase();
     query.split_whitespace().all(|word| text.contains(word))
 }
+/// A pure template with one declared output has an unambiguous result type.
+/// Dynamic variables, library calls and flow nodes stay untyped until bound.
+pub(crate) fn template_result_type(template: NodeTemplate) -> Option<PinType> {
+    let mut result = None;
+    for pin in template.pins() {
+        if pin.data_type == PinType::Flow {
+            return None;
+        }
+        if pin.direction == PinDirection::Output && result.replace(pin.data_type).is_some() {
+            return None;
+        }
+    }
+    result
+}
+
 fn icon(template: NodeTemplate) -> (IconRef, Color32) {
     use cell_icons::builtin::editor as i;
     match template {
         NodeTemplate::BeginPlay => (i::EVENT, Color32::from_rgb(213, 122, 135)),
         NodeTemplate::InputEvent => (i::INPUT_KEYBOARD, Color32::from_rgb(213, 122, 135)),
         NodeTemplate::PrintString => (i::FUNCTION, Color32::from_rgb(142, 201, 243)),
-        NodeTemplate::Boolean => (i::BOOLEAN, Color32::from_rgb(206, 102, 118)),
-        NodeTemplate::FormatText => (i::FUNCTION, Color32::from_rgb(216, 154, 205)),
+        NodeTemplate::Boolean => (i::BOOLEAN, muted()),
         NodeTemplate::Branch => (i::BRANCH, muted()),
         NodeTemplate::HostTask | NodeTemplate::CallTask => (i::FUNCTION_ASYNC, muted()),
         NodeTemplate::Delay | NodeTemplate::WaitEvent => (i::DELAY, muted()),
-        NodeTemplate::GetVariable | NodeTemplate::SetVariable => {
-            (i::INSTANCE_VARIABLE, Color32::from_rgb(74, 174, 42))
-        }
-        NodeTemplate::GetLocal | NodeTemplate::SetLocal => {
-            (i::VARIABLE, Color32::from_rgb(74, 174, 42))
-        }
+        NodeTemplate::GetVariable | NodeTemplate::SetVariable => (i::INSTANCE_VARIABLE, muted()),
+        NodeTemplate::GetLocal | NodeTemplate::SetLocal => (i::VARIABLE, muted()),
         NodeTemplate::EventParameter
         | NodeTemplate::EmitEvent
         | NodeTemplate::SubscribePublicSignal => (i::EVENT, Color32::from_rgb(213, 122, 135)),
         NodeTemplate::Compare | NodeTemplate::Not => (i::BRANCH, muted()),
-        NodeTemplate::GetPublicProperty | NodeTemplate::SetPublicProperty => {
-            (i::FUNCTION, Color32::from_rgb(74, 174, 42))
-        }
-        NodeTemplate::SelfValue | NodeTemplate::OwnerValue | NodeTemplate::GetBinding => {
-            (i::FUNCTION, Color32::from_rgb(166, 120, 226))
-        }
+        NodeTemplate::GetPublicProperty
+        | NodeTemplate::SetPublicProperty
+        | NodeTemplate::GetBinding => (i::FUNCTION, muted()),
         NodeTemplate::PublicCall => (i::FUNCTION, Color32::from_rgb(142, 201, 243)),
-        NodeTemplate::MathExpression => (i::MATH_EXPRESSION, Color32::from_rgb(74, 174, 42)),
+        NodeTemplate::MathExpression => (i::MATH_EXPRESSION, muted()),
         _ => (
             crate::blueprint_paint::flow_control_icon(template).unwrap_or(i::FUNCTION),
             muted(),
@@ -1158,7 +1167,9 @@ impl Widget for Row {
     fn render(&self, r: &mut Renderer) {
         r.push_clip(self.bounds);
         let (icon, tint) = icon(self.visual_template());
-        r.draw_icon(&icon, self.icon_rect(), self.colors.tint(tint));
+        let color = template_result_type(self.template)
+            .map_or_else(|| self.colors.tint(tint), |ty| self.colors.pin(ty));
+        r.draw_icon(&icon, self.icon_rect(), color);
         r.push_clip(Rect::from_min_max(
             self.bounds.min,
             Vec2::new(
@@ -1421,6 +1432,28 @@ mod tests {
         assert!(matches(NodeTemplate::PrintString, "print string"));
         assert!(!matches(NodeTemplate::Float, "print"));
     }
+    #[test]
+    fn only_unambiguous_value_templates_advertise_a_result_type() {
+        for (template, ty) in [
+            (NodeTemplate::Boolean, PinType::Boolean),
+            (NodeTemplate::Integer, PinType::Integer),
+            (NodeTemplate::Float, PinType::Number),
+            (NodeTemplate::FormatText, PinType::String),
+            (NodeTemplate::Compare, PinType::Boolean),
+        ] {
+            assert_eq!(template_result_type(template), Some(ty));
+        }
+        for template in [
+            NodeTemplate::GetVariable,
+            NodeTemplate::SetLocal,
+            NodeTemplate::LibraryCall,
+            NodeTemplate::PrintString,
+            NodeTemplate::InputEvent,
+        ] {
+            assert_eq!(template_result_type(template), None);
+        }
+    }
+
     #[test]
     fn palette_theme_preserves_search_and_groups_and_styles_filtered_rows() {
         let mut widget = Palette::new(Default::default());

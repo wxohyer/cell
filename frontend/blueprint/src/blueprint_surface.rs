@@ -607,8 +607,8 @@ impl ViewCameraState {
 /// 调试执行从一个节点流向下一个节点时，沿连线路径走动 1s 的流光脉冲。
 #[derive(Clone, Copy)]
 struct DebugWirePulse {
-    from_node: NodeId,
-    to_node: NodeId,
+    sequence: u64,
+    edge: BlueprintConnection,
     elapsed: f32,
 }
 
@@ -672,7 +672,7 @@ struct ViewHoverState {
     hovered_value: Option<NodeId>,
     hovered_flow_add: Option<NodeId>,
     hovered_pin: Option<(NodeId, usize)>,
-    hovered_wire: Option<(NodeId, usize)>,
+    hovered_wire: Option<BlueprintConnection>,
     pin_hover: PinHover,
 }
 
@@ -813,3 +813,38 @@ mod widget_impl;
 #[cfg(test)]
 #[path = "blueprint_surface_tests.rs"]
 mod blueprint_surface_tests;
+
+/// GPU 等价测试直接走无缓存的画布路径，包含折叠布局、类型标记和相机缩放。
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn paint_uncached_graph_for_test(
+    renderer: &mut Renderer,
+    document: &Arc<BlueprintEditor>,
+    viewport: Rect,
+    selected: Option<NodeId>,
+    (origin, scale): (Vec2, f32),
+    theme: &eui::Theme,
+) {
+    let views = BlueprintViews::new();
+    views.sync(Some(document.clone()), selected, String::new());
+    let mut view = View::new(Kind::Canvas, views.state.clone());
+    view.apply_theme(theme);
+    view.layout(viewport.min, viewport.max - viewport.min);
+    renderer.push_clip(viewport);
+    view.draw_connections(
+        renderer,
+        document,
+        (origin, scale),
+        None,
+        None,
+        WirePaint::Base,
+    );
+    view.draw_nodes(
+        renderer,
+        document,
+        selected.as_slice(),
+        origin,
+        scale,
+        0..document.nodes.len(),
+    );
+    renderer.pop_clip();
+}

@@ -8,6 +8,9 @@ use blueprint_editor::{NodeTemplate, PinType};
 use eui::{Theme, ThemeMode, ThemePalette};
 use math::Color32;
 
+mod type_palette;
+pub use type_palette::BlueprintTypePalette;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BlueprintCanvasTheme {
     pub node_header_height: f32,
@@ -108,24 +111,19 @@ impl CanvasColors {
         )
     }
     pub(crate) fn header(self, template: NodeTemplate, enabled: bool) -> Color32 {
-        let tint = crate::blueprint_paint::template_color(template, enabled);
-        self.0.map_or(tint, |p| {
-            if enabled {
-                ThemePalette::blend(p.surface, tint, 0.24)
-            } else {
-                p.elevated
-            }
-        })
+        match self.0 {
+            None => crate::blueprint_paint::template_color(template, enabled),
+            Some(p) if !enabled => p.elevated,
+            Some(_) => crate::blueprint_paint::template_tint(template, ThemeMode::Light),
+        }
     }
     pub(crate) fn pin(self, data_type: PinType) -> Color32 {
-        let tint = crate::blueprint_paint::pin_color(data_type);
-        self.0.map_or(tint, |p| {
-            if data_type == PinType::Flow {
-                p.muted
-            } else {
-                ThemePalette::blend(tint, p.text, 0.26)
-            }
-        })
+        let palette = if self.0.is_some() {
+            BlueprintTypePalette::light()
+        } else {
+            BlueprintTypePalette::dark()
+        };
+        palette.color(data_type)
     }
 }
 

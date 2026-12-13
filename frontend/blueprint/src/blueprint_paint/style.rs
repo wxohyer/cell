@@ -13,32 +13,14 @@ pub(super) fn blend_color(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
-/// 判定两个兼容引脚之间是否发生了具体类型的隐式转换（排除通配 `Any`）。
+/// 通配和指向同一库定义的别名不涉及值转换。
 pub(crate) fn is_implicit_conversion(from: PinType, to: PinType) -> bool {
-    from != to && !matches!(from, PinType::Any) && !matches!(to, PinType::Any)
+    from != to && from != PinType::Any && to != PinType::Any && to.accepts(from)
 }
 
+/// 不持有 Theme 的旧绘制入口默认使用深色。当前画布使用 CanvasColors::pin。
 pub fn pin_color(data_type: PinType) -> Color32 {
-    match data_type {
-        PinType::Flow => Color32::from_rgb(245, 245, 245),
-        PinType::Boolean => Color32::from_rgb(176, 0, 16),
-        PinType::Integer => Color32::from_rgb(0, 152, 170),
-        PinType::Number => Color32::from_rgb(74, 174, 42),
-        PinType::String => Color32::from_rgb(232, 0, 174),
-        PinType::Text => Color32::from_rgb(214, 67, 160),
-        PinType::Color => Color32::from_rgb(0, 111, 216),
-        PinType::Name => Color32::from_rgb(198, 113, 255),
-        PinType::Vector => Color32::from_rgb(225, 170, 41),
-        PinType::Object => Color32::from_rgb(71, 126, 219),
-        PinType::Any => Color32::from_rgb(82, 176, 230),
-        PinType::Handle => Color32::from_rgb(166, 120, 226),
-        PinType::Resource => Color32::from_rgb(220, 172, 87),
-        PinType::Bytes => Color32::from_rgb(103, 197, 196),
-        PinType::NamedType(_) | PinType::LibraryType { .. } => Color32::from_rgb(56, 184, 166),
-        PinType::ImportedType { .. } | PinType::ImportedLibraryType { .. } => {
-            Color32::from_rgb(111, 197, 185)
-        }
-    }
+    crate::blueprint_theme::BlueprintTypePalette::dark().color(data_type)
 }
 
 /// 同一节点在节点库、画布、层级和属性面板使用同一流程符号。
@@ -72,7 +54,21 @@ pub(crate) fn default_header_icon(template: NodeTemplate) -> Option<eui::IconRef
 }
 
 pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
-    let color = match template {
+    let color = template_tint(template, eui::ThemeMode::Dark);
+    if enabled {
+        color
+    } else {
+        Color32::from_rgb(
+            (color.r() as f32 * 0.48) as u8,
+            (color.g() as f32 * 0.48) as u8,
+            (color.b() as f32 * 0.48) as u8,
+        )
+    }
+}
+
+/// 标题表示节点用途。浅色标题直接指定明亮底色，避免将深色标题与白色混合后偏灰。
+pub(crate) fn template_tint(template: NodeTemplate, mode: eui::ThemeMode) -> Color32 {
+    let (dark, light) = match template {
         NodeTemplate::ArrayMake
         | NodeTemplate::ArrayGet
         | NodeTemplate::ArraySet
@@ -80,8 +76,8 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         | NodeTemplate::StructGet
         | NodeTemplate::StructSet
         | NodeTemplate::EnumConst
-        | NodeTemplate::EnumIs => Color32::from_rgb(56, 115, 127),
-        NodeTemplate::BeginPlay | NodeTemplate::InputEvent => Color32::from_rgb(121, 49, 60),
+        | NodeTemplate::EnumIs => (0x38737F, 0xDDF1F6),
+        NodeTemplate::BeginPlay | NodeTemplate::InputEvent => (0x79313C, 0xFFE0E4),
         NodeTemplate::Branch
         | NodeTemplate::ForEach
         | NodeTemplate::SwitchOnInt
@@ -94,91 +90,52 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         | NodeTemplate::Gate
         | NodeTemplate::MultiGate
         | NodeTemplate::Sequence
-        | NodeTemplate::WhileLoop => Color32::from_rgb(52, 71, 94),
-        NodeTemplate::Boolean => Color32::from_rgb(94, 54, 57),
-        NodeTemplate::Integer => Color32::from_rgb(34, 102, 111),
-        NodeTemplate::Float => Color32::from_rgb(37, 111, 101),
-        NodeTemplate::String | NodeTemplate::Text | NodeTemplate::Name => {
-            Color32::from_rgb(88, 55, 107)
-        }
-        NodeTemplate::Color => Color32::from_rgb(35, 77, 131),
-        NodeTemplate::Vector => Color32::from_rgb(117, 85, 32),
-        NodeTemplate::Object => Color32::from_rgb(47, 76, 129),
+        | NodeTemplate::WhileLoop => (0x34475E, 0xDFEAFB),
+        NodeTemplate::Boolean => (0x5E3639, 0xFBE6E9),
+        NodeTemplate::Integer => (0x22666F, 0xD6F3F7),
+        NodeTemplate::Float => (0x256F65, 0xD9F3EB),
+        NodeTemplate::String | NodeTemplate::Text | NodeTemplate::Name => (0x58376B, 0xF3E4F9),
+        NodeTemplate::Color => (0x234D83, 0xDDEBFF),
+        NodeTemplate::Vector => (0x755520, 0xFFF0CA),
+        NodeTemplate::Object => (0x2F4C81, 0xE3E8FF),
         NodeTemplate::Add | NodeTemplate::Multiply | NodeTemplate::MathExpression => {
-            Color32::from_rgb(37, 88, 95)
+            (0x25585F, 0xD9F0F2)
         }
-        NodeTemplate::PrintString => Color32::from_rgb(88, 61, 106),
-        NodeTemplate::Delay => Color32::from_rgb(118, 82, 37),
-        NodeTemplate::Timeline => Color32::from_rgb(133, 76, 30),
-        NodeTemplate::FormatText | NodeTemplate::Append => Color32::from_rgb(53, 103, 138),
+        NodeTemplate::PrintString => (0x583D6A, 0xEDE3FA),
+        NodeTemplate::Delay => (0x765225, 0xFFEDD3),
+        NodeTemplate::Timeline => (0x854C1E, 0xFFE8CD),
+        NodeTemplate::FormatText | NodeTemplate::Append => (0x35678A, 0xDCEFFE),
         NodeTemplate::GetLocal
         | NodeTemplate::SetLocal
         | NodeTemplate::GetVariable
-        | NodeTemplate::SetVariable => Color32::from_rgb(37, 111, 101),
+        | NodeTemplate::SetVariable => (0x256F65, 0xD9F3EB),
         NodeTemplate::SelfValue | NodeTemplate::OwnerValue | NodeTemplate::GetBinding => {
-            Color32::from_rgb(47, 76, 129)
+            (0x2F4C81, 0xE3E8FF)
         }
-        NodeTemplate::EventParameter | NodeTemplate::EmitEvent => Color32::from_rgb(121, 49, 60),
-        NodeTemplate::WaitEvent => Color32::from_rgb(118, 82, 37),
-        NodeTemplate::FunctionEntry | NodeTemplate::Return => Color32::from_rgb(84, 57, 116),
-        NodeTemplate::Yield => Color32::from_rgb(52, 71, 94),
+        NodeTemplate::EventParameter | NodeTemplate::EmitEvent => (0x79313C, 0xFFE0E4),
+        NodeTemplate::WaitEvent => (0x765225, 0xFFEDD3),
+        NodeTemplate::FunctionEntry | NodeTemplate::Return => (0x543974, 0xEDE3FE),
+        NodeTemplate::Yield => (0x34475E, 0xDFEAFB),
         NodeTemplate::Convert
         | NodeTemplate::Compare
         | NodeTemplate::Subtract
         | NodeTemplate::Divide
-        | NodeTemplate::Not => Color32::from_rgb(37, 88, 95),
+        | NodeTemplate::Not => (0x25585F, 0xD9F0F2),
         NodeTemplate::HostQuery | NodeTemplate::HostCommand | NodeTemplate::HostTask => {
-            Color32::from_rgb(53, 103, 138)
+            (0x35678A, 0xDCEFFE)
         }
         NodeTemplate::LibraryCall
         | NodeTemplate::CallFunction
         | NodeTemplate::CallTask
-        | NodeTemplate::PublicCall => Color32::from_rgb(88, 61, 106),
-        NodeTemplate::GetPublicProperty | NodeTemplate::SetPublicProperty => {
-            Color32::from_rgb(74, 100, 65)
-        }
-        NodeTemplate::SubscribePublicSignal => Color32::from_rgb(124, 61, 77),
+        | NodeTemplate::PublicCall => (0x583D6A, 0xEDE3FA),
+        NodeTemplate::GetPublicProperty | NodeTemplate::SetPublicProperty => (0x4A6441, 0xE2F3DA),
+        NodeTemplate::SubscribePublicSignal => (0x7C3D4D, 0xFCE3EA),
     };
-    if enabled {
-        color
-    } else {
-        Color32::from_rgb(
-            (color.r() as f32 * 0.48) as u8,
-            (color.g() as f32 * 0.48) as u8,
-            (color.b() as f32 * 0.48) as u8,
-        )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn ue_pin_palette_keeps_data_types_visually_distinct() {
-        let colors = [
-            pin_color(PinType::Flow),
-            pin_color(PinType::Boolean),
-            pin_color(PinType::Integer),
-            pin_color(PinType::Number),
-            pin_color(PinType::String),
-            pin_color(PinType::Text),
-            pin_color(PinType::Color),
-            pin_color(PinType::Name),
-            pin_color(PinType::Vector),
-            pin_color(PinType::Object),
-        ];
-        for (index, color) in colors.iter().enumerate() {
-            assert!(!colors[..index].contains(color));
-        }
-        assert_eq!(pin_color(PinType::Flow), Color32::from_rgb(245, 245, 245));
-        assert_eq!(pin_color(PinType::Boolean), Color32::from_rgb(176, 0, 16));
-        assert_eq!(pin_color(PinType::Integer), Color32::from_rgb(0, 152, 170));
-        assert_eq!(pin_color(PinType::Number), Color32::from_rgb(74, 174, 42));
-        assert_eq!(pin_color(PinType::String), Color32::from_rgb(232, 0, 174));
-        assert_eq!(pin_color(PinType::Text), Color32::from_rgb(214, 67, 160));
-        assert_eq!(pin_color(PinType::Color), Color32::from_rgb(0, 111, 216));
-        assert_eq!(pin_color(PinType::Name), Color32::from_rgb(198, 113, 255));
-        assert_eq!(pin_color(PinType::Vector), Color32::from_rgb(225, 170, 41));
-        assert_eq!(pin_color(PinType::Object), Color32::from_rgb(71, 126, 219));
-    }
+    Color32::from_argb(
+        0xff00_0000
+            | match mode {
+                eui::ThemeMode::Dark => dark,
+                eui::ThemeMode::Light => light,
+            },
+    )
 }

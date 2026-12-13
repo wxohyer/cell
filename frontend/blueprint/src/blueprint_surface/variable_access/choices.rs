@@ -8,6 +8,7 @@ pub(in super::super) struct VariableChoice {
     pub template: NodeTemplate,
     pub reference: SemanticRef,
     pub caption: String,
+    pub data_type: PinType,
 }
 
 impl State {
@@ -87,6 +88,7 @@ impl State {
                     template,
                     reference,
                     caption,
+                    data_type: ty,
                 });
                 if results.len() == limit {
                     return results;

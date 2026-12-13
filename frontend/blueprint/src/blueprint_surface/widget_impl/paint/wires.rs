@@ -1,7 +1,7 @@
 //! 本帧的融合、拖线和排斥反馈只用于绘制，不为松手确认提供命中结果。
 
 use super::*;
-use crate::blueprint_paint::Repulsion;
+use crate::blueprint_paint::{PinHint, Repulsion, WireFusion};
 use blueprint_editor::PinType;
 
 pub(super) struct WireEffects {
@@ -26,7 +26,7 @@ struct WireOverlay {
     compatible: Option<bool>,
     data_type: PinType,
     target_type: Option<PinType>,
-    conversion: Option<(PinType, PinType)>,
+    hint: Option<(PinHint, PinDirection)>,
     repulsion: Option<Repulsion>,
 }
 
@@ -115,11 +115,32 @@ impl View {
             .map(|candidate| candidate.position)
             .unwrap_or(pointer);
         let target_type = candidate.map(|candidate| candidate.data_type);
-        let conversion = candidate
-            .filter(|candidate| candidate.compatible)
-            .map(|candidate| match definition.direction {
-                PinDirection::Output => (definition.data_type, candidate.data_type),
-                PinDirection::Input => (candidate.data_type, definition.data_type),
+        let hint = candidate
+            .filter(|c| {
+                // 固定样本和只读拖动也会绘制液滴，但不能确认连接。
+                let Some(Gesture::Wire { context, .. }) = &self.interaction.gesture else {
+                    return false;
+                };
+                if !self.editable(*context) || c.distance > WireFusion::range_for_scale(scale) {
+                    return false;
+                }
+                // 两条路径都优先选最近的兼容引脚。仅当排斥效果指向不兼容引脚时，
+                // 才需复核松手范围内是否还有优先级更高的候选，避免给出相反提示。
+                c.compatible
+                    || self.wire_candidate(d, node, pin, pointer, origin, scale) == Some(*c)
+            })
+            .and_then(|candidate| {
+                let direction = d.node(candidate.node)?.pin(candidate.pin)?.direction;
+                let (from, to) = match definition.direction {
+                    PinDirection::Output => (definition.data_type, candidate.data_type),
+                    PinDirection::Input => (candidate.data_type, definition.data_type),
+                };
+                let hint = if candidate.compatible {
+                    PinHint::connection(from, to)
+                } else {
+                    PinHint::Blocked(candidate.data_type)
+                };
+                Some((hint, direction))
             });
         BlueprintPaint::draw_wire_drag_trimmed(
             self.colors(),
@@ -139,7 +160,7 @@ impl View {
             compatible: candidate.map(|c| c.compatible),
             data_type: definition.data_type,
             target_type,
-            conversion,
+            hint,
             repulsion,
         })
     }
@@ -198,7 +219,6 @@ impl View {
                 scale,
                 data_type,
                 target_type,
-                None,
                 1.,
                 tuning,
             );
@@ -213,7 +233,6 @@ impl View {
                 effect.scale,
                 effect.data_type,
                 Some(effect.target_type),
-                None,
                 effect.opacity(),
                 tuning,
             );
@@ -250,24 +269,127 @@ impl View {
         if !previewing {
             self.draw_hovered_pins(r, d, origin, scale, fused_pin);
         }
-        if let Some(WireOverlay {
-            pointer,
-            endpoint,
-            compatible: Some(true),
-            conversion: Some((from_ty, to_ty)),
-            ..
-        }) = wire_overlay
-        {
-            BlueprintPaint::draw_wire_conversion_badge(
-                self.colors(),
-                r,
-                pointer,
-                endpoint,
-                from_ty,
-                to_ty,
-                scale,
-                tuning,
-            );
+        if previewing || s.pin_effects.manual || s.pin_effects.preview.is_some() {
+            return;
         }
+        if let Some(overlay) = wire_overlay {
+            if let Some((hint, direction)) = overlay.hint {
+                hint.draw(
+                    self.colors(),
+                    r,
+                    (overlay.endpoint, direction),
+                    self.bounds,
+                    1.,
+                );
+            }
+        } else if release.is_none()
+            && self.interaction.gesture.is_none()
+            && self.interaction.marquee.is_none()
+            && self.interaction.drag.is_none()
+            && self.inline_editor.field.is_none()
+            && let Some((id, stable_pin)) = self.hover.pin_hover.target
+            && let Some(node) = d.node(id)
+            && let Some(index) = node.pin_index(stable_pin)
+            && let Some(pin) = node.pin(index)
+            && !self.hidden_pin(node, index)
+        {
+            let strength = self.hover.pin_hover.strength(node, index);
+            // 快速掠过时不弹标签。减少动效模式下直接显示。
+            if strength > 0.7 {
+                let anchor = self.pin_position(node, index, origin, scale);
+                PinHint::Port(pin.direction, pin.data_type).draw(
+                    self.colors(),
+                    r,
+                    (anchor, pin.direction),
+                    self.bounds,
+                    ((strength - 0.7) / 0.3).clamp(0., 1.),
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blueprint_editor::NodeTemplate;
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    #[test]
+    fn drag_hint_requires_an_editable_gesture_and_agrees_with_release() {
+        let mut graph = BlueprintEditor::new();
+        let node = graph.add_node(NodeTemplate::String, Vec2::new(30., 40.));
+        let print = graph.add_node(NodeTemplate::PrintString, Vec2::new(360., 40.));
+        let document = Arc::new(graph);
+        let context = BlueprintEditContext {
+            graph: crate::test_support::current_graph(&document),
+            project: SystemIdGenerator.generate(),
+            asset: SystemIdGenerator.generate(),
+            project_revision: cell_project::ProjectRevision::new(1),
+            document_revision: 1,
+        };
+        let views = BlueprintViews::new();
+        views.sync(Some(document.clone()), None, String::new());
+        views.set_edit_context(Some(context), false, false);
+        let mut view = View::new(Kind::Canvas, views.state.clone());
+        view.layout(Vec2::ZERO, Vec2::new(800., 600.));
+        let origin = Vec2::ZERO;
+        let scale = 1.;
+        let print = document.node(print).unwrap();
+        let flow = view.pin_position(print, 0, origin, scale);
+        let text = view.pin_position(print, 1, origin, scale);
+        let mut atlas = eui::FontAtlas::default();
+        let mut hint = |pointer, editing: bool| {
+            view.interaction.gesture = editing.then_some(Gesture::Wire {
+                context,
+                node,
+                pin: 0,
+                pointer,
+                origin,
+                scale,
+            });
+            let state = views.state.borrow();
+            let frame = CanvasFrame {
+                state: &state,
+                document: &document,
+                origin,
+                scale,
+            };
+            let (candidate, visual_tip, repulsion) = view.wire_visual_candidate(
+                &document,
+                (node, 0),
+                pointer,
+                (origin, scale),
+                state.pin_effects.tuning,
+                WireVisualTarget::Drag,
+            );
+            let drag = WireDrag {
+                node,
+                pin: 0,
+                pointer,
+                candidate,
+                visual_tip,
+                repulsion,
+            };
+            let overlay = view
+                .paint_wire_drag(&mut Renderer::new(&mut atlas, None), &frame, drag)
+                .unwrap();
+            (overlay.compatible, overlay.hint)
+        };
+        // 执行引脚触发排斥，但相距 24 的字符串输入仍在松手吸附半径内。
+        assert_eq!(hint(flow, true), (Some(false), None));
+        assert_eq!(
+            hint(text, true),
+            (
+                Some(true),
+                Some((PinHint::Compatible(PinType::String), PinDirection::Input))
+            )
+        );
+        assert_eq!(hint(text, false), (Some(true), None));
+        let snapped = view
+            .wire_candidate(&document, node, 0, flow, origin, scale)
+            .unwrap();
+        assert_eq!((snapped.node, snapped.pin), (print.id, 1));
+        assert!(views.take_edit_actions().is_empty());
     }
 }

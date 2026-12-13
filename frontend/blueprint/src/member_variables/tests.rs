@@ -548,6 +548,14 @@ fn components_expand_without_producing_a_deletable_member_and_filter_by_type() {
         .with_widget_mut_preserving_structure(grid, |widget| {
             let grid = widget.as_any_mut().downcast_mut::<TreeGrid>().unwrap();
             assert!(grid.set_expanded(parent, true));
+            assert_eq!(
+                grid.cell_marker(parent, 1),
+                Some(BlueprintTypePalette::marker(PinType::Vector))
+            );
+            assert_eq!(
+                grid.cell_marker(TreeGridRowId::new_v5(&parent, b"Z"), 1),
+                Some(BlueprintTypePalette::marker(PinType::Number))
+            );
             let rows = grid.semantics_children();
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].semantics.label.as_deref(), Some("Position"));

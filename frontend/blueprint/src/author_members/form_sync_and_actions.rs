@@ -1,6 +1,7 @@
 //! `BlueprintAuthorForm` 的选项刷新、复杂表单行安装、UI 同步与动作请求构造。
 
 use super::*;
+use crate::blueprint_theme::BlueprintTypePalette;
 
 impl BlueprintAuthorForm {
     pub fn context(&self) -> DeclarationContext {
@@ -465,6 +466,22 @@ impl BlueprintAuthorForm {
                     .expect("validated complex default editor");
             });
     }
+    fn type_options(&self) -> Vec<SelectOption> {
+        self.types
+            .iter()
+            .enumerate()
+            .map(|(index, (name, ty))| {
+                let option = SelectOption::new(index.to_string(), name);
+                if self.category == MemberCategory::Enum {
+                    // Enum items have a name but no typed value slot.
+                    option
+                } else {
+                    option.with_marker(BlueprintTypePalette::marker(*ty))
+                }
+            })
+            .collect()
+    }
+
     pub fn sync(&self, ui: &mut DeclarativeUi, enabled: bool, status: &str) {
         use crate::form_projection as projection;
         let signature_enabled = enabled && !self.public_function_signature();
@@ -531,6 +548,15 @@ impl BlueprintAuthorForm {
                     ),
             );
         }
+        if let Some(id) = self.template.id("member-type") {
+            projection::select(
+                scene,
+                id,
+                self.type_options(),
+                self.types.iter().position(|(_, ty)| *ty == self.draft.ty),
+                enabled,
+            );
+        }
         for (key, options, selected) in [
             (
                 "member-category",
@@ -546,11 +572,6 @@ impl BlueprintAuthorForm {
                     .chain(self.choices.iter().map(|(name, _)| name.clone()))
                     .collect(),
                 Some(self.selected),
-            ),
-            (
-                "member-type",
-                self.types.iter().map(|(name, _)| name.clone()).collect(),
-                self.types.iter().position(|(_, ty)| *ty == self.draft.ty),
             ),
         ] {
             let Some(id) = self.template.id(key) else {
@@ -641,16 +662,10 @@ impl BlueprintAuthorForm {
                 &draft.name,
                 !signature_enabled,
             );
-            let options = self
-                .types
-                .iter()
-                .enumerate()
-                .map(|(i, (n, _))| SelectOption::new(i.to_string(), n))
-                .collect();
             projection::select(
                 scene,
                 row.id("row-type").unwrap(),
-                options,
+                self.type_options(),
                 self.types.iter().position(|(_, t)| *t == draft.ty),
                 signature_enabled && self.category != MemberCategory::Enum,
             );

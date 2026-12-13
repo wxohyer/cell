@@ -2,7 +2,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
-type WireHitQuery = (Vec2, Option<WirePreview>, Option<(NodeId, usize)>);
+type WireHitQuery = (Vec2, Option<WirePreview>, Option<BlueprintConnection>);
 
 /// 一条连线的屏幕尺度采样、边身份和保守命中包围盒。
 struct HitWire {
@@ -235,7 +235,7 @@ impl WireHitCache {
         &mut self,
         point: Vec2,
         preview: Option<WirePreview>,
-    ) -> Option<(NodeId, usize)> {
+    ) -> Option<BlueprintConnection> {
         // Hover、Down、Up 常查询同一像素；同时复用查询与曲线，投影或指针变化即使其失效。
         if let Some((previous, basis, result)) = self.last_query
             && previous == point
@@ -251,7 +251,7 @@ impl WireHitCache {
         self.last_query = Some((point, preview, result));
         result
     }
-    fn query(&self, point: Vec2, preview: Option<WirePreview>) -> Option<(NodeId, usize)> {
+    fn query(&self, point: Vec2, preview: Option<WirePreview>) -> Option<BlueprintConnection> {
         if self.nodes.iter().any(|&rect| contains(rect, point)) {
             return None;
         }
@@ -272,14 +272,10 @@ impl WireHitCache {
                         (point - (s[0] + delta * t)).length_squared()
                     })
                     .fold(f32::INFINITY, f32::min);
-                (distance_squared <= 36.).then_some((
-                    distance_squared,
-                    wire.edge.to_node,
-                    wire.edge.to_pin,
-                ))
+                (distance_squared <= 36.).then_some((distance_squared, wire.edge))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, node, pin)| (node, pin))
+            .map(|(_, edge)| edge)
     }
 }
 

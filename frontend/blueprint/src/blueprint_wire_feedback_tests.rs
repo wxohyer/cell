@@ -606,12 +606,12 @@ fn warm_wire_hit_uses_retained_samples_and_pan_does_not_rebuild() {
 fn clear_hover_clears_every_overlay_even_when_node_hover_is_present() {
     let mut f = fixture(true);
     let from = f.from;
-    let to = f.to;
+    let edge = f.graph.connections[0];
     edit_view(&mut f, |v| {
         v.hover.hovered_node = Some(from);
         v.hover.hovered_value = Some(from);
         v.hover.hovered_pin = Some((from, 0));
-        v.hover.hovered_wire = Some((to, 0));
+        v.hover.hovered_wire = Some(edge);
         assert!(v.clear_hover());
         assert!(
             v.hover.hovered_node.is_none()
@@ -740,8 +740,8 @@ fn memoized_hit_cannot_survive_a_disconnect_projection_or_a_new_snapshot() {
     let point = point - origin;
     let mut cache = wire_hit_cache::WireHitCache::default();
     assert!(cache.prepare(&f.graph, scale, None));
-    assert_eq!(cache.hit(point, None), Some((f.to, 0)));
-    assert_eq!(cache.hit(point, None), Some((f.to, 0)));
+    assert_eq!(cache.hit(point, None), Some(f.graph.connections[0]));
+    assert_eq!(cache.hit(point, None), Some(f.graph.connections[0]));
     assert_eq!(cache.queries, 1);
     let preview = Some(WirePreview::Disconnect {
         node: f.to,
@@ -750,7 +750,7 @@ fn memoized_hit_cannot_survive_a_disconnect_projection_or_a_new_snapshot() {
     });
     assert!(cache.hit(point, preview).is_none());
     assert_eq!(cache.queries, 2);
-    assert_eq!(cache.hit(point, None), Some((f.to, 0)));
+    assert_eq!(cache.hit(point, None), Some(f.graph.connections[0]));
     assert_eq!(cache.queries, 3);
     let mut graph = (*f.graph).clone();
     graph.disconnect_pin(f.to, 0).unwrap();

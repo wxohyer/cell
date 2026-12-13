@@ -288,6 +288,45 @@ fn create_form_keeps_both_signature_sides_and_commands_reachable() {
 }
 
 #[test]
+fn function_and_draft_show_each_port_type_without_coloring_the_function_row() {
+    let (mut panel, mut ui, mut author) = fixture();
+    let (id, _) = add_function(&mut author, "Boost");
+    panel.set_author(&mut ui, Some(author)).unwrap();
+    let function_id = panel.row_id(id).unwrap();
+    projection::read(
+        ui.runtime().scene(),
+        panel.id("function-grid"),
+        |grid: &TreeGrid| {
+            assert_eq!(grid.cell_marker(function_id, 1), None);
+            assert_eq!(panel.ports.len(), 2);
+            for (&port, &(output, _)) in &panel.ports {
+                let ty = if output {
+                    PinType::Integer
+                } else {
+                    PinType::Number
+                };
+                assert_eq!(
+                    grid.cell_marker(port, 1),
+                    Some(BlueprintTypePalette::marker(ty))
+                );
+            }
+        },
+    )
+    .unwrap();
+    click(&mut panel, &mut ui, "function-add-input");
+    for (output, ty) in [(false, PinType::Number), (true, PinType::Integer)] {
+        let field = panel.port_control_id(output, 0, "row-type").unwrap();
+        projection::read(ui.runtime().scene(), field, |select: &eui::Select| {
+            assert_eq!(
+                select.selected_option().unwrap().marker(),
+                Some(BlueprintTypePalette::marker(ty))
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[test]
 fn editing_signature_retains_port_identity_and_freezes_the_original_context() {
     let (mut panel, mut ui, mut author) = fixture();
     let (id, _) = add_function(&mut author, "Boost");

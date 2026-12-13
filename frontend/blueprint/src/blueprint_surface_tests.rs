@@ -330,6 +330,8 @@ mod debug_projection_tests {
         let start = graph.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
         let print = graph.add_node(NodeTemplate::PrintString, Vec2::new(420., 0.));
         graph.connect(start, 0, print, 0).unwrap();
+        let value = graph.add_node(NodeTemplate::Float, Vec2::new(0., 180.));
+        graph.connect(value, 0, print, 1).unwrap();
         let graph = Arc::new(graph);
         let views = BlueprintViews::new();
         views.sync(Some(graph.clone()), Some(start), String::new());
@@ -354,11 +356,7 @@ mod debug_projection_tests {
             } else {
                 Color32::from_rgb(40, 49, 59)
             };
-            let flow = if light {
-                theme.palette.muted
-            } else {
-                Color32::from_rgb(245, 245, 245)
-            };
+            let palette = crate::blueprint_theme::BlueprintTypePalette::from_theme(&theme);
             let ink = if light {
                 theme.palette.text
             } else {
@@ -370,11 +368,17 @@ mod debug_projection_tests {
             let cache = view.render_caches.pan_cache.borrow();
             assert!(!cache.print_folded(print, &graph));
             let mesh = cache.mesh();
-            assert!(
-                mesh.vertices
-                    .iter()
-                    .any(|v| v.color == flow && v.pos.x > 250. && v.pos.x < 380.)
-            );
+            for ty in [
+                blueprint_editor::PinType::Flow,
+                blueprint_editor::PinType::Number,
+            ] {
+                let ink = palette.color(ty);
+                assert!(
+                    mesh.vertices
+                        .iter()
+                        .any(|v| v.color == ink && v.pos.x > 250. && v.pos.x < 380.)
+                );
+            }
             if let Some(old) = previous {
                 assert!(!Arc::ptr_eq(&old, mesh));
             }
@@ -2900,7 +2904,7 @@ mod tests {
                 .downcast_ref::<View>()
                 .unwrap()
                 .hover.hovered_wire,
-            Some((add, 0))
+            Some(graph.connections[0])
         );
         let wire_point = points[points.len() / 2];
         pointer_event(&mut scene, wire_point, PointerEventKind::Down, false);

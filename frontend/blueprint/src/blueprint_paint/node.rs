@@ -41,13 +41,7 @@ impl<'a> VisibleNode<'a> {
         let min = origin + position * scale;
         let size = compact.unwrap_or(node.size) * scale;
         let rect = Rect::from_min_max(min, min + size);
-        // 裁剪留出阴影和突出端口的空间，动态与保留绘制共用。
-        let margin = 24. * scale + 1.;
-        if rect.max.x + margin < viewport.min.x
-            || rect.max.y + margin < viewport.min.y
-            || rect.min.x - margin > viewport.max.x
-            || rect.min.y - margin > viewport.max.y
-        {
+        if !BlueprintPaint::node_paint_visible(rect, viewport, scale) {
             return None;
         }
         let card = if compact.is_some() {
@@ -71,6 +65,15 @@ impl<'a> VisibleNode<'a> {
 }
 
 impl BlueprintPaint {
+    /// 视口粗筛须包含卡片边界外的阴影和端口，否则平移时动态绘制会提前消失。
+    pub(crate) fn node_paint_visible(rect: Rect, viewport: Rect, scale: f32) -> bool {
+        let margin = 24. * scale + 1.;
+        rect.max.x + margin >= viewport.min.x
+            && rect.max.y + margin >= viewport.min.y
+            && rect.min.x - margin <= viewport.max.x
+            && rect.min.y - margin <= viewport.max.y
+    }
+
     pub fn draw_node(
         renderer: &mut Renderer<'_>,
         editor: &BlueprintEditor,

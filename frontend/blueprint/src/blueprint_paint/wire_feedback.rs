@@ -5,8 +5,8 @@ use eui::{Renderer, StrokeStyle, UiLiquifyBulgeBrush};
 use math::{Color32, Rect, Vec2};
 
 use super::{
-    BlueprintPaint, REPULSION_TIP_RADIUS, Repulsion, WIRE_RING_WIDTH, is_implicit_conversion,
-    pin::flow_chevron, style::blend_color,
+    BlueprintPaint, REPULSION_TIP_RADIUS, Repulsion, WIRE_RING_WIDTH, pin::flow_chevron,
+    style::blend_color,
 };
 use crate::pin_effects::{PinEffectsTuning, PinFusionConfig, PinRepulsionConfig};
 
@@ -112,60 +112,6 @@ impl BlueprintPaint {
         );
     }
 
-    /// 在所有引脚覆层之上绘制隐式类型转换提示胶囊，避免被上方引脚或连线遮挡。
-    pub(crate) fn draw_wire_conversion_badge(
-        colors: CanvasColors,
-        renderer: &mut Renderer<'_>,
-        pointer: Vec2,
-        endpoint: Vec2,
-        from_ty: PinType,
-        to_ty: PinType,
-        scale: f32,
-        tuning: PinEffectsTuning,
-    ) {
-        if !is_implicit_conversion(from_ty, to_ty) {
-            return;
-        }
-        let shape = WireFusion::at_with_config(pointer.distance(endpoint), scale, tuning.fusion);
-        draw_implicit_conversion_badge(
-            colors,
-            renderer,
-            pointer.lerp(endpoint, 0.5),
-            from_ty,
-            to_ty,
-            scale,
-            0.55 + 0.45 * shape.strength,
-        );
-    }
-
-    /// 带目标类型与隐式转换提示的拖拽融合覆盖层。
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn draw_wire_fusion_overlay_with_conversion(
-        renderer: &mut Renderer<'_>,
-        pointer: Vec2,
-        endpoint: Vec2,
-        compatible: Option<bool>,
-        scale: f32,
-        data_type: PinType,
-        target_type: Option<PinType>,
-        conversion: Option<(PinType, PinType)>,
-    ) {
-        Self::draw_wire_fusion_fade_with_tuning(
-            CanvasColors::default(),
-            renderer,
-            pointer,
-            endpoint,
-            compatible,
-            scale,
-            data_type,
-            target_type,
-            conversion,
-            1.,
-            PinEffectsTuning::DEFAULT,
-        );
-    }
-
     pub fn draw_wire_fusion_fade(
         renderer: &mut Renderer<'_>,
         pointer: Vec2,
@@ -184,7 +130,6 @@ impl BlueprintPaint {
             scale,
             data_type,
             None,
-            None,
             opacity,
             PinEffectsTuning::DEFAULT,
         );
@@ -200,7 +145,6 @@ impl BlueprintPaint {
         scale: f32,
         data_type: PinType,
         target_type: Option<PinType>,
-        conversion: Option<(PinType, PinType)>,
         opacity: f32,
         tuning: PinEffectsTuning,
     ) {
@@ -257,20 +201,6 @@ impl BlueprintPaint {
                         false,
                     );
                 }
-            }
-            if let Some((from_ty, to_ty)) = conversion
-                && is_implicit_conversion(from_ty, to_ty)
-                && clamped_opacity > 0.05
-            {
-                draw_implicit_conversion_badge(
-                    colors,
-                    renderer,
-                    pointer.lerp(endpoint, 0.5),
-                    from_ty,
-                    to_ty,
-                    scale,
-                    clamped_opacity * (0.55 + 0.45 * shape.strength),
-                );
             }
         } else if compatible == Some(false) {
             let _ = Self::draw_wire_repulsion_overlay(
@@ -388,59 +318,9 @@ impl BlueprintPaint {
     }
 }
 
-/// 在拖拽隐式转换连线时于液桥上方绘制紧凑类型转换提示胶囊（如「整数 → 字符串」）。
-fn draw_implicit_conversion_badge(
-    colors: CanvasColors,
-    renderer: &mut Renderer<'_>,
-    anchor: Vec2,
-    from: PinType,
-    to: PinType,
-    scale: f32,
-    opacity: f32,
-) {
-    let clamped = opacity.clamp(0., 1.);
-    if clamped <= 0.02 {
-        return;
-    }
-    let label = format!("{} → {}", from.label(), to.label());
-    let badge_scale = scale.clamp(0.75, 1.35);
-    let font_size = 10.5 * badge_scale;
-    let pad_x = 7.0 * badge_scale;
-    let height = 20.0 * badge_scale;
-    let approx_width = label
-        .chars()
-        .map(|ch| if ch.is_ascii() { 0.58 } else { 1.08 })
-        .sum::<f32>()
-        * font_size;
-    let width = approx_width + pad_x * 2.0 + 4.0 * badge_scale;
-    let center = anchor + Vec2::new(0., -(20.0 * badge_scale + height * 0.5));
-    let rect = Rect::from_center_size(center, Vec2::new(width, height));
-    let accent = colors.pin(to);
-    let bg = colors
-        .surface(Color32::from_rgb(19, 23, 30))
-        .with_alpha((242. * clamped).round() as u8);
-    let border = accent.with_alpha((205. * clamped).round() as u8);
-    let text_color = colors
-        .text(Color32::from_rgb(232, 238, 248))
-        .with_alpha((250. * clamped).round() as u8);
-    renderer.draw_rounded_rect(
-        rect,
-        height * 0.45,
-        Some(bg),
-        Some(StrokeStyle::new(border, 1.1 * badge_scale)),
-    );
-    renderer.draw_text(
-        Vec2::new(rect.min.x + pad_x, rect.min.y + 3.5 * badge_scale),
-        &label,
-        text_color,
-        font_size,
-        None,
-    );
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::pin_color;
+    use super::super::{is_implicit_conversion, pin_color};
     use super::*;
     #[test]
     fn fusion_and_release_keep_the_source_pin_type_color() {
@@ -526,19 +406,17 @@ mod tests {
     }
 
     #[test]
-    fn flow_fusion_preserves_chevron_and_implicit_conversion_blends_with_badge() {
+    fn flow_fusion_preserves_chevron_and_implicit_conversion_blends_colors() {
         let mut font = eui::FontAtlas::default();
         // Flow 融合除 SDF Quad 外，应叠加执行流方向折线避免圆形吞掉箭头。
         let mut flow_renderer = Renderer::new(&mut font, None);
-        BlueprintPaint::draw_wire_fusion_overlay_with_conversion(
+        BlueprintPaint::draw_wire_fusion_overlay(
             &mut flow_renderer,
             Vec2::new(20.0, 20.0),
             Vec2::new(34.0, 20.0),
             Some(true),
             1.0,
             PinType::Flow,
-            Some(PinType::Flow),
-            None,
         );
         let flow_mesh = flow_renderer.into_mesh();
         assert!(flow_mesh.vertices.iter().any(|v| v.mode < -3.5));
@@ -547,13 +425,14 @@ mod tests {
             "Flow fusion should preserve directional chevron strokes"
         );
 
-        // 隐式转换（Integer -> String）应触发颜色混合并绘制转换提示胶囊与文字。
+        // 隐式转换（Integer -> String）应触发颜色混合。
         assert!(is_implicit_conversion(PinType::Integer, PinType::String));
         assert!(!is_implicit_conversion(PinType::Integer, PinType::Integer));
         assert!(!is_implicit_conversion(PinType::Any, PinType::String));
 
         let mut conv_renderer = Renderer::new(&mut font, None);
-        BlueprintPaint::draw_wire_fusion_overlay_with_conversion(
+        BlueprintPaint::draw_wire_fusion_fade_with_tuning(
+            CanvasColors::default(),
             &mut conv_renderer,
             Vec2::new(20.0, 20.0),
             Vec2::new(34.0, 20.0),
@@ -561,7 +440,8 @@ mod tests {
             1.0,
             PinType::Integer,
             Some(PinType::String),
-            Some((PinType::Integer, PinType::String)),
+            1.,
+            PinEffectsTuning::DEFAULT,
         );
         let conv_mesh = conv_renderer.into_mesh();
         let sdf_vertex = conv_mesh
@@ -573,10 +453,6 @@ mod tests {
             sdf_vertex.color.to_rgba()[..3],
             pin_color(PinType::Integer).to_rgba()[..3],
             "implicit conversion should blend source and target pin colors"
-        );
-        assert!(
-            !conv_mesh.glyphs.is_empty(),
-            "implicit conversion should render a type conversion badge"
         );
     }
 

@@ -13,6 +13,7 @@ mod inline;
 mod interface;
 mod node;
 mod pin;
+mod pin_hint;
 mod print;
 mod repulsion;
 mod style;
@@ -21,9 +22,13 @@ mod wire_feedback;
 
 pub use grid::{BlueprintGpuFrame, BlueprintGrid, grid_style};
 pub(crate) use node::NodeHeader;
+pub(crate) use pin_hint::PinHint;
 pub(crate) use repulsion::{Contact, Repulsion};
-pub(crate) use style::{default_header_icon, flow_control_icon, is_implicit_conversion};
+pub(crate) use style::{
+    default_header_icon, flow_control_icon, is_implicit_conversion, template_tint,
+};
 pub use style::{pin_color, template_color};
+pub(crate) use wire::WireEmphasis;
 pub(crate) use wire_feedback::WireFusion;
 
 pub(crate) const REPULSION_TIP_RADIUS: f32 = 5.5;

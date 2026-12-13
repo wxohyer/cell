@@ -610,7 +610,7 @@ fn route_paint_hit_cache_and_named_tunnel_use_the_same_visible_paths() {
     let end =
         BlueprintPaint::pin_screen_position(to, to.position, edge.to_pin, Vec2::ZERO, 1.).unwrap();
     let point = Vec2::new(370., 550.);
-    assert_eq!(cache.hit(point, None), Some((edge.to_node, edge.to_pin)));
+    assert_eq!(cache.hit(point, None), Some(edge));
     let mut named = route;
     named.name = Some("signal".into());
     let paths = projection::wire_paths(start, end, Some(&named), Vec2::ZERO, 1.);
@@ -839,6 +839,107 @@ fn readonly_busy_and_stale_context_cannot_queue_author_organization() {
     assert!(views.take_edit_actions().is_empty());
 }
 
+fn emphasis_points(view: &View, document: &BlueprintEditor, origin: Vec2, scale: f32) -> Vec<Vec2> {
+    let mut font = eui::FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    view.draw_organized_wire_emphasis(&mut renderer, document, &view.state.borrow(), origin, scale);
+    renderer
+        .into_mesh()
+        .vertices
+        .iter()
+        .filter(|v| v.color.a() > 0)
+        .map(|v| v.pos)
+        .collect()
+}
+
+#[test]
+fn flow_merge_hover_follows_exact_branch_and_selection_shows_the_whole_input() {
+    let mut graph = BlueprintEditor::new();
+    let branch = graph.add_node(NodeTemplate::Branch, Vec2::new(40., 80.));
+    let print = graph.add_node(NodeTemplate::PrintString, Vec2::new(720., 160.));
+    for (index, pin) in NodeTemplate::Branch.pins().iter().enumerate() {
+        if pin.direction == PinDirection::Output && pin.data_type == blueprint_editor::PinType::Flow
+        {
+            graph.connect(branch, index, print, 0).unwrap();
+        }
+    }
+    assert_eq!(graph.connections.len(), 2);
+    let document = Arc::new(graph);
+    let views = BlueprintViews::new();
+    views.sync(Some(document.clone()), None, String::new());
+    views.set_edit_context(Some(context()), false, false);
+    let mut view = View::new(Kind::Canvas, views.state.clone());
+    view.layout(Vec2::ZERO, Vec2::new(1100., 600.));
+    let target = document.node(print).unwrap();
+    let end = view.pin_position(target, 0, Vec2::ZERO, 1.);
+    let points = [0, 1].map(|i| {
+        let edge = document.connections[i];
+        let start = view.pin_position(
+            document.node(branch).unwrap(),
+            edge.from_pin,
+            Vec2::ZERO,
+            1.,
+        );
+        let path = BlueprintPaint::wire_points(start, end);
+        path[path.len() / 4]
+    });
+    let highlighted = |view: &View| {
+        let mesh = emphasis_points(view, &document, Vec2::ZERO, 1.);
+        points.map(|p| mesh.iter().any(|v| v.distance(p) < 5.))
+    };
+    for i in [0, 1] {
+        assert!(view.update_hover(&document, points[i], Vec2::ZERO, 1.));
+        assert_eq!(view.hover.hovered_wire, Some(document.connections[i]));
+        assert_eq!(highlighted(&view), [i == 0, i == 1]);
+        assert_eq!(
+            view.hit_wire(&document, points[i], Vec2::ZERO, 1.),
+            Some((print, 0))
+        );
+    }
+    assert_eq!(view.render_caches.wire_hit_cache.borrow().queries, 2);
+    let pin = target.pin_id(0).unwrap();
+    views.state.borrow_mut().selection.selected_wire = Some((print, pin));
+    assert_eq!(highlighted(&view), [true, true]);
+    assert!(matches!(views.selected_wire_delete_action().unwrap().kind,
+        BlueprintEditKind::Disconnect { node, pin: id } if node == print && id == pin));
+    view.clear_hover();
+    views.state.borrow_mut().selection.selected_wire = None;
+    assert_eq!(highlighted(&view), [false, false]);
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn group_socket_highlight_follows_the_preview_and_returns_on_cancel() {
+    let (document, id, _, inside) = interface_fixture();
+    let document = Arc::new(document);
+    let views = BlueprintViews::new();
+    views.sync(Some(document.clone()), None, String::new());
+    let context = context();
+    views.set_edit_context(Some(context), false, false);
+    let mut view = View::new(Kind::Canvas, views.state.clone());
+    view.layout(Vec2::ZERO, Vec2::new(1100., 600.));
+    view.hover.hovered_wire = Some(document.connections[0]);
+    let origin = Vec2::new(460., 0.);
+    let old = projection::projected_pin(&document, None, inside, 0, origin, 1.).unwrap();
+    let mut group = document.presentation.groups[&id].clone();
+    group.position[1] += 110.;
+    let moved = old + Vec2::new(0., 110.);
+    let highlighted = || {
+        let mesh = emphasis_points(&view, &document, origin, 1.);
+        [old, moved].map(|p| mesh.iter().any(|v| v.distance(p) < 5.))
+    };
+    assert!(
+        views
+            .state
+            .borrow_mut()
+            .preview_organization(context, OrganizationOperation::Collapse { group },)
+    );
+    assert_eq!(highlighted(), [false, true]);
+    views.state.borrow_mut().cancel_layout_preview();
+    assert_eq!(highlighted(), [true, false]);
+    assert!(views.take_edit_actions().is_empty());
+}
+
 #[test]
 fn route_handle_drag_is_draft_cancel_is_empty_and_release_queues_one_operation() {
     let (views, mut scene, _) = fixture();
@@ -872,6 +973,21 @@ fn route_handle_drag_is_draft_cancel_is_empty_and_release_queues_one_operation()
     );
     assert!(views.has_unconfirmed_draft(&scene));
     assert!(views.take_edit_actions().is_empty());
+    {
+        let view = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<View>()
+            .unwrap();
+        view.hover.hovered_wire = Some(edge);
+        let document = views.state.borrow().author.document.clone().unwrap();
+        let points = emphasis_points(view, &document, geometry.origin, geometry.scale);
+        assert!(
+            points
+                .iter()
+                .any(|p| p.distance(point + Vec2::new(35., 20.)) < 5.)
+        );
+    }
     assert_eq!(
         views
             .state

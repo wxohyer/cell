@@ -20,6 +20,7 @@ use crate::{
         INTERFACE_DELETE, MemberCategory, MemberFormEvent, PANEL_TYPES, TASK_CREATE,
     },
     blueprint_availability::BlueprintAvailability,
+    blueprint_theme::BlueprintTypePalette,
     form_projection as projection,
 };
 
@@ -862,6 +863,7 @@ impl MemberFunctionsPanel {
                         ports.insert(port_id, (output, index));
                         rows.push(
                             TreeGridRow::new(port_id, [port.name.as_str(), ty(port)])
+                                .with_cell_marker(1, BlueprintTypePalette::marker(port.data_type))
                                 .with_parent(group),
                         );
                     }

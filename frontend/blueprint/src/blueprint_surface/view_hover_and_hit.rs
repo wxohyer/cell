@@ -317,7 +317,7 @@ impl View {
             pin.and_then(|(node, index)| Some((node, document.node(node)?.pin_id(index)?)));
         let wire = pin
             .is_none()
-            .then(|| self.hit_wire(document, point, origin, scale))
+            .then(|| self.hit_wire_edge(document, point, origin, scale))
             .flatten();
         let node = document
             .nodes
@@ -373,31 +373,7 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) {
-        if let Some((node, pin)) = state.selection.selected_wire
-            && let Some(pin_index) = document.node(node).and_then(|node| node.pin_index(pin))
-            && let Some(edge) = document.connections.iter().find(|edge| {
-                edge.to_node == node
-                    && edge.to_pin == pin_index
-                    && !self.wire_preview(document).is_some_and(|p| p.hides(edge))
-            })
-            && let (Some(from), Some(to)) =
-                (document.node(edge.from_node), document.node(edge.to_node))
-        {
-            let _ = (from, to);
-            self.draw_organized_wire_hover(renderer, document, edge, origin, scale);
-        }
-        if let Some((node, pin)) = self.hover.hovered_wire
-            && let Some(edge) = document.connections.iter().find(|edge| {
-                edge.to_node == node
-                    && edge.to_pin == pin
-                    && !self.wire_preview(document).is_some_and(|p| p.hides(edge))
-            })
-            && let (Some(from), Some(to)) =
-                (document.node(edge.from_node), document.node(edge.to_node))
-        {
-            let _ = (from, to);
-            self.draw_organized_wire_hover(renderer, document, edge, origin, scale);
-        }
+        self.draw_organized_wire_emphasis(renderer, document, state, origin, scale);
         if let Some(node) = self.hover.hovered_node.and_then(|node| document.node(node))
             && !state.selection.selected_nodes.contains(&node.id)
         {
@@ -727,6 +703,18 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) -> Option<(NodeId, usize)> {
+        // 选择和断开仍以输入 Pin 为单位，悬停单独使用精确命中边。
+        self.hit_wire_edge(document, point, origin, scale)
+            .map(|edge| (edge.to_node, edge.to_pin))
+    }
+
+    fn hit_wire_edge(
+        &self,
+        document: &Arc<BlueprintEditor>,
+        point: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<BlueprintConnection> {
         if !contains(self.bounds, point) {
             return None;
         }

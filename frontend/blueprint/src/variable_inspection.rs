@@ -5,7 +5,7 @@ use blueprint::{
     CompiledTypeDeclaration, DebugFaultSnapshot, DebugFrameSnapshot, DebugPinSnapshot,
     DebugPinState, DebugValueSnapshot, FrameId, TypeTable, Value, ValueType,
 };
-use blueprint_editor::VariableId;
+use blueprint_editor::{PinType, VariableId};
 use eui_components::variable_inspector::{
     Uuid, VariableInspectorChildren as Children, VariableInspectorContext as Context,
     VariableInspectorContextKind as ContextKind, VariableInspectorPage as Page,
@@ -16,8 +16,19 @@ use std::{collections::BTreeMap, fmt::Display};
 
 const MAX_CHILDREN_PER_PAGE: usize = 64;
 const MAX_DEPTH: usize = 8;
-const MAX_COMPOSITES: usize = 4096;
+const MAX_CAPTURED_ROWS: usize = 4096;
 const MAX_CAPTURED_VALUE_BYTES: usize = 512 * 1024;
+
+/// Use only the disclosed type. Runtime type keys have no author-side import
+/// path, so nominal values share the named-type color without inventing one.
+pub fn debug_type_marker(ty: &ValueType) -> Option<eui::ThemedMarker> {
+    let pin = match ty {
+        ValueType::None => return None,
+        ValueType::Typed(key) => PinType::NamedType(key.id),
+        _ => blueprint_editor::program_compiler::author_type(ty).ok()?,
+    };
+    Some(crate::blueprint_theme::BlueprintTypePalette::marker(pin))
+}
 
 /// One Runtime instance-variable row, with its name resolved against the frozen
 /// definition by the host. The display name is independent of the variable ID.
@@ -41,6 +52,7 @@ pub struct BlueprintVariableInspection {
     context: Context,
     types: TypeTable,
     rows: Vec<Row>,
+    type_markers: BTreeMap<Uuid, eui::ThemedMarker>,
     composites: BTreeMap<Uuid, Composite>,
     composite_bytes: usize,
     frame: Option<FrameId>,
@@ -118,6 +130,7 @@ impl BlueprintVariableInspection {
             context: context.clone(),
             types: types.clone(),
             rows: Vec::new(),
+            type_markers: BTreeMap::new(),
             composites: BTreeMap::new(),
             composite_bytes: 0,
             frame: None,
@@ -128,6 +141,11 @@ impl BlueprintVariableInspection {
 
     pub fn rows(&self) -> Vec<Row> {
         self.rows.clone()
+    }
+
+    /// Hand the viewer the markers for the initial capture or a newly projected page.
+    pub fn take_type_markers(&mut self) -> BTreeMap<Uuid, eui::ThemedMarker> {
+        std::mem::take(&mut self.type_markers)
     }
 
     /// Installs the initial member page. Pass a new inspection for a new view
@@ -438,7 +456,7 @@ impl BlueprintVariableInspection {
                     .saturating_add(bytes);
                 if depth >= MAX_DEPTH
                     || total > MAX_CAPTURED_VALUE_BYTES
-                    || (self.composites.len() >= MAX_COMPOSITES && previous.is_none())
+                    || (self.composites.len() >= MAX_CAPTURED_ROWS && previous.is_none())
                 {
                     DisplayValue::Truncated
                 } else {
@@ -466,12 +484,17 @@ impl BlueprintVariableInspection {
             (ValueType::Any, Some(value), true) => Some(value.value_type()),
             _ => None,
         };
+        let ty = actual_type.as_ref().unwrap_or(captured.ty);
+        if self.type_markers.len() < MAX_CAPTURED_ROWS
+            && let Some(marker) = debug_type_marker(ty)
+        {
+            self.type_markers.insert(id, marker);
+        }
         Row {
             id,
             parent: Some(parent),
             name: caption(captured.name),
-            type_name: type_caption(actual_type.as_ref().unwrap_or(captured.ty), &self.types)
-                .into(),
+            type_name: type_caption(ty, &self.types).into(),
             comparison_scope: comparison_scope.filter(|_| comparable),
             value,
             children,
@@ -575,7 +598,9 @@ fn type_caption(ty: &ValueType, types: &TypeTable) -> &'static str {
         ValueType::Int => "Integer",
         ValueType::Float => "Number",
         ValueType::Bool => "Boolean",
-        ValueType::Str | ValueType::Text | ValueType::Name => "Text",
+        ValueType::Str => "String",
+        ValueType::Text => "Text",
+        ValueType::Name => "Name",
         ValueType::Color => "Color",
         ValueType::Vector => "Vector",
         ValueType::None => "Null",
@@ -617,6 +642,7 @@ pub fn redacted_value(value: Option<&blueprint::Value>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blueprint_theme::BlueprintTypePalette;
     use blueprint::{
         DebugLocalSnapshot, DefinitionSourceKey, FrozenResourceRef, ResourceKind, ResourceVersion,
         TypeKey, TypedArrayValue,
@@ -633,6 +659,28 @@ mod tests {
             instance: String::new(),
             frame: None,
         }
+    }
+
+    #[test]
+    fn debug_markers_follow_the_disclosed_runtime_type_under_both_themes() {
+        for (ty, pin) in [
+            (ValueType::Int, PinType::Integer),
+            (ValueType::Float, PinType::Number),
+            (ValueType::Str, PinType::String),
+            (ValueType::Text, PinType::Text),
+            (ValueType::Name, PinType::Name),
+            (ValueType::Bytes, PinType::Bytes),
+            (ValueType::Any, PinType::Any),
+        ] {
+            let marker = debug_type_marker(&ty).unwrap();
+            for theme in [eui::Theme::light(), eui::Theme::dark()] {
+                assert_eq!(
+                    marker.color(theme.mode),
+                    BlueprintTypePalette::from_theme(&theme).color(pin)
+                );
+            }
+        }
+        assert_eq!(debug_type_marker(&ValueType::None), None);
     }
 
     #[test]
@@ -674,7 +722,19 @@ mod tests {
         };
         let types = TypeTable::new();
         let mut selected = context();
-        let rows = BlueprintVariableInspection::paused(&selected, &frame, &types).rows();
+        let mut inspector = BlueprintVariableInspection::paused(&selected, &frame, &types);
+        let rows = inspector.rows();
+        let markers = inspector.take_type_markers();
+        assert!(!markers.contains_key(&rows[0].id));
+        assert_eq!(
+            markers.get(&rows[1].id).copied(),
+            debug_type_marker(&ValueType::Int)
+        );
+        assert_eq!(
+            markers.get(&rows[2].id).copied(),
+            debug_type_marker(&ValueType::Text)
+        );
+        assert!(!markers.contains_key(&rows[4].id));
         assert_ne!(rows[1].id, rows[2].id);
         assert_eq!(rows[1].value, DisplayValue::Public("2".into()));
         assert_eq!(rows[2].value, DisplayValue::Hidden);
@@ -726,6 +786,7 @@ mod tests {
         let mut selected = context();
         selected.kind = ContextKind::Waiting;
         let mut inspector = BlueprintVariableInspection::waiting(&selected, &types);
+        let array_marker = BlueprintTypePalette::marker(PinType::NamedType(ty.id));
         {
             let array = Value::Array(
                 TypedArrayValue::new(
@@ -748,6 +809,10 @@ mod tests {
             });
         }
         let rows = inspector.rows();
+        assert_eq!(
+            inspector.take_type_markers().get(&rows[2].id),
+            Some(&array_marker)
+        );
         let members = inspector.member_group().unwrap();
         assert_eq!(rows[1].children, Children::More(1));
         assert_eq!(rows[2].children, Children::Lazy);
@@ -764,6 +829,12 @@ mod tests {
         request.context = selected.id;
         let first = inspector.page(&request).unwrap();
         assert_eq!(first.rows.len(), 64);
+        let markers = inspector.take_type_markers();
+        assert_eq!(markers.len(), 64);
+        assert_eq!(
+            markers.get(&first.rows[0].id).copied(),
+            debug_type_marker(&ValueType::Text)
+        );
         assert_eq!(first.next_cursor, Some(64));
         assert!(
             first
@@ -775,6 +846,7 @@ mod tests {
 
         request.cursor = first.next_cursor;
         let last = inspector.page(&request).unwrap();
+        assert_eq!(inspector.take_type_markers().len(), 1);
         assert_eq!(last.rows[0].name, "[64]");
         assert_ne!(last.rows[0].id, first.rows[0].id);
         assert_eq!(last.next_cursor, None);
@@ -799,6 +871,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(next.rows[0].parent, Some(members));
+        assert_eq!(
+            inspector.take_type_markers().get(&next.rows[0].id).copied(),
+            debug_type_marker(&ValueType::Int)
+        );
         assert_eq!(next.rows[0].value, DisplayValue::Public("9".into()));
     }
 }

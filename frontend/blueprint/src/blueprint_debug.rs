@@ -67,6 +67,13 @@ impl DebugProjection {
         if self.context == context {
             return;
         }
+        // 单独修改个人断点配置不改变运行来源。换图或撤销授权后不能沿用旧光标。
+        if !self.context.zip(context).is_some_and(|(mut old, next)| {
+            old.config_generation = next.config_generation;
+            old == next
+        }) {
+            self.last_executed = None;
+        }
         self.context = context;
         self.markers.clear();
         self.transitions.clear();
@@ -79,11 +86,9 @@ impl DebugProjection {
         self.nodes = nodes.into_iter().collect();
         self.markers.retain(|node, _| self.nodes.contains(node));
         self.last_executed = self.last_executed.filter(|node| self.nodes.contains(node));
-        self.last_transition_node = self
-            .last_transition_node
-            .filter(|node| self.nodes.contains(node));
-        self.transitions
-            .retain(|&(_, from, to)| self.nodes.contains(&from) && self.nodes.contains(&to));
+        // 即使节点 ID 不变，新文档中的连接也可能已被替换。
+        self.last_transition_node = None;
+        self.transitions.clear();
         // 新文档投影会退役菜单及未消费请求，即使节点集合恰好相同。
         self.requests.clear();
         self.epoch = self.epoch.wrapping_add(1);
@@ -111,6 +116,7 @@ impl DebugProjection {
                 self.record_transition(next);
             } else if !self.markers.values().any(|m| m.current) {
                 self.last_transition_node = None;
+                self.transitions.clear();
             }
             self.epoch = self.epoch.wrapping_add(1);
         }
@@ -129,6 +135,7 @@ impl DebugProjection {
                 self.record_transition(curr);
             } else if self.last_executed.is_none() {
                 self.last_transition_node = None;
+                self.transitions.clear();
             }
             self.epoch = self.epoch.wrapping_add(1);
         }
@@ -171,6 +178,31 @@ mod tests {
             config_generation: 1,
             source: None,
         }
+    }
+
+    #[test]
+    fn changing_debug_source_cannot_replay_an_old_edge_between_reused_node_ids() {
+        let a = SystemIdGenerator.generate();
+        let b = SystemIdGenerator.generate();
+        let mut projection = DebugProjection::default();
+        let mut context = context();
+        projection.sync_nodes([a, b]);
+        projection.set_context(Some(context));
+        projection.set_last_executed(Some(a));
+        projection.set_last_executed(Some(b));
+        assert_eq!(projection.transitions.len(), 1);
+
+        context.session_generation += 1;
+        projection.set_context(Some(context));
+        assert_eq!(projection.last_executed, None);
+        projection.set_last_executed(Some(a));
+        assert!(projection.transitions.is_empty());
+
+        projection.set_last_executed(Some(b));
+        assert_eq!(projection.transitions.len(), 1);
+        projection.sync_nodes([a, b]);
+        projection.set_last_executed(Some(a));
+        assert!(projection.transitions.is_empty());
     }
 
     #[test]

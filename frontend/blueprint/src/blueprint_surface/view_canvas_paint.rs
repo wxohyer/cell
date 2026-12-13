@@ -120,22 +120,7 @@ impl View {
             ) else {
                 continue;
             };
-            let route = self
-                .org.organization_point_draft
-                .as_ref()
-                .map(|draft| &draft.route)
-                .filter(|route| {
-                    crate::organization_view::connection_data(document, &connection).as_ref()
-                        == Some(&route.connection)
-                })
-                .or_else(|| crate::organization_view::route_for_edge(document, &connection));
-            let route = route.filter(|_| {
-                crate::organization_view::edge_inside_scope(
-                    document,
-                    self.state.borrow().org.group_scope,
-                    &connection,
-                )
-            });
+            let route = self.presented_wire_route(document, &connection);
             if route.is_some() || self.wire_visible(start, end) {
                 match paint {
                     WirePaint::Base => BlueprintPaint::draw_themed_routed_wire(
@@ -146,7 +131,7 @@ impl View {
                         connection.data_type,
                         route,
                         (origin, scale),
-                        false,
+                        crate::blueprint_paint::WireEmphasis::Normal,
                     ),
                     WirePaint::PinHover => BlueprintPaint::draw_pin_wire_highlight(
                         self.colors(),
@@ -157,6 +142,16 @@ impl View {
                         (origin, scale),
                         hover,
                     ),
+                }
+                if let Some(target) = to.pin(connection.to_pin) {
+                    BlueprintPaint::draw_conversion_mark(
+                        self.colors(),
+                        renderer,
+                        end,
+                        connection.data_type,
+                        target.data_type,
+                        scale,
+                    );
                 }
             }
         }
@@ -201,7 +196,11 @@ impl View {
             ) {
                 continue;
             }
-            if !rects_overlap(self.node_rect(node, origin, scale), self.bounds) {
+            if !BlueprintPaint::node_paint_visible(
+                self.node_rect(node, origin, scale),
+                self.bounds,
+                scale,
+            ) {
                 continue;
             }
             let position = self.node_position(node);
@@ -821,45 +820,42 @@ impl View {
             self.dirty = true;
         }
         if matches!(self.kind, Kind::Canvas) {
-            let pending_transitions: Vec<(u64, NodeId, NodeId)> = {
-                let s = self.state.borrow();
-                s.debug_surface
-                    .debug
-                    .transitions
-                    .iter()
-                    .copied()
-                    .filter(|&(seq, _, _)| seq > self.seen_debug_transition_seq)
-                    .collect()
-            };
-            if let Some(&(latest, _, _)) = pending_transitions.last() {
-                self.seen_debug_transition_seq = latest;
-                if theme.enabled && !theme.reduced_motion {
-                    for (_, from_node, to_node) in pending_transitions {
-                        self.interaction.debug_wire_pulses.push(DebugWirePulse {
-                            from_node,
-                            to_node,
-                            elapsed: 0.,
-                        });
-                    }
-                    self.dirty = true;
+            // Frame 的动效偏好也可能由宿主单独更新。
+            self.sync_debug_motion(theme);
+            let state = self.state.borrow();
+            let debug = &state.debug_surface.debug;
+            let pulses = &mut self.interaction.debug_wire_pulses;
+            let animate = theme.enabled && !theme.reduced_motion;
+            for &(sequence, from, to) in &debug.transitions {
+                if sequence <= self.seen_debug_transition_seq {
+                    continue;
+                }
+                self.seen_debug_transition_seq = sequence;
+                if animate
+                    && let Some(document) = &state.author.document
+                    && let Some(edge) = execution_edge(document, from, to)
+                {
+                    // 同一条边的重复跳转重新点亮一次，避免叠加出不透明辉光。
+                    pulses.retain(|pulse| pulse.edge != edge);
+                    pulses.push(DebugWirePulse {
+                        sequence,
+                        edge,
+                        elapsed: 0.,
+                    });
                 }
             }
-        }
-        if !self.interaction.debug_wire_pulses.is_empty() {
-            if !theme.enabled || theme.reduced_motion {
-                self.interaction.debug_wire_pulses.clear();
-            } else {
-                self.interaction.debug_wire_pulses.retain_mut(|pulse| {
+            if !pulses.is_empty() {
+                pulses.retain_mut(|pulse| {
                     if delta.is_finite() && delta > 0. {
                         pulse.elapsed += delta;
                     }
-                    pulse.elapsed < DebugWirePulse::DURATION
+                    animate && pulse.elapsed < DebugWirePulse::DURATION && pulse.is_current(debug)
                 });
+                self.dirty = true;
             }
-            self.dirty = true;
         }
         if self.debug_flow_active() {
-            if theme.enabled && !theme.reduced_motion && delta.is_finite() && delta > 0. {
+            if delta.is_finite() && delta > 0. {
                 // 约 2.4s 绕节点边框顺时针完整滑行一周。
                 const DEBUG_FLOW_ORBITS_PER_SEC: f32 = 0.42;
                 self.debug_flow_phase =
@@ -877,14 +873,44 @@ impl View {
         }
     }
 
+    pub(super) fn sync_debug_motion(&mut self, theme: eui::MotionTheme) {
+        let previous = self.theme.motion;
+        self.theme.motion = theme;
+        if !matches!(self.kind, Kind::Canvas)
+            || (previous.enabled && !previous.reduced_motion)
+                == (theme.enabled && !theme.reduced_motion)
+        {
+            return;
+        }
+        // 减少动效期间无需请求动画帧。恢复动效时也跳过这期间观察到的跳转。
+        let state = self.state.borrow();
+        let debug = &state.debug_surface.debug;
+        self.seen_debug_transition_seq = debug.transition_seq;
+        self.dirty |=
+            debug.last_executed.is_some() || !self.interaction.debug_wire_pulses.is_empty();
+        self.interaction.debug_wire_pulses.clear();
+        self.debug_flow_phase = 0.;
+    }
+
     pub(super) fn has_unseen_debug_transitions(&self) -> bool {
         matches!(self.kind, Kind::Canvas)
-            && self.state.borrow().debug_surface.debug.transition_seq
-                > self.seen_debug_transition_seq
+            && self.theme.motion.enabled
+            && !self.theme.motion.reduced_motion
+            && self
+                .state
+                .borrow()
+                .debug_surface
+                .debug
+                .transitions
+                .back()
+                .is_some_and(|&(sequence, _, _)| sequence > self.seen_debug_transition_seq)
     }
 
     pub(super) fn debug_flow_active(&self) -> bool {
-        if !matches!(self.kind, Kind::Canvas) {
+        if !matches!(self.kind, Kind::Canvas)
+            || !self.theme.motion.enabled
+            || self.theme.motion.reduced_motion
+        {
             return false;
         }
         let s = self.state.borrow();
@@ -912,63 +938,91 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) {
-        if self.interaction.debug_wire_pulses.is_empty() {
+        if self.interaction.debug_wire_pulses.is_empty()
+            || !self.theme.motion.enabled
+            || self.theme.motion.reduced_motion
+        {
             return;
         }
-        let group_scope = self.state.borrow().org.group_scope;
+        let state = self.state.borrow();
+        let scope = state.org.group_scope;
+        let preview = self.wire_preview(document);
         for pulse in &self.interaction.debug_wire_pulses {
-            if !crate::organization_view::node_visible(document, group_scope, pulse.from_node)
-                || !crate::organization_view::node_visible(document, group_scope, pulse.to_node)
+            let edge = &pulse.edge;
+            if !pulse.is_current(&state.debug_surface.debug)
+                || preview.is_some_and(|pending| pending.hides(edge))
+                || !crate::organization_view::node_visible(document, scope, edge.from_node)
+                || !crate::organization_view::node_visible(document, scope, edge.to_node)
             {
                 continue;
             }
-            let (Some(from_node), Some(to_node)) = (
-                document.node(pulse.from_node),
-                document.node(pulse.to_node),
-            ) else {
+            let (Some(from), Some(to)) =
+                (document.node(edge.from_node), document.node(edge.to_node))
+            else {
                 continue;
             };
-            let from_pos = self.node_position(from_node);
-            let to_pos = self.node_position(to_node);
-            let matching_edges: Vec<_> = document
-                .connections
-                .iter()
-                .filter(|edge| edge.from_node == pulse.from_node && edge.to_node == pulse.to_node)
-                .collect();
-            if matching_edges.is_empty() {
-                continue;
-            }
-            let has_flow = matching_edges.iter().any(|edge| {
-                from_node
-                    .pin(edge.from_pin)
-                    .is_some_and(|pin| pin.data_type == blueprint_editor::PinType::Flow)
-            });
-            let progress = pulse.progress();
-            for edge in matching_edges {
-                if has_flow
-                    && !from_node
-                        .pin(edge.from_pin)
-                        .is_some_and(|pin| pin.data_type == blueprint_editor::PinType::Flow)
-                {
-                    continue;
-                }
-                let (Some(start), Some(end)) = (
-                    BlueprintPaint::pin_screen_position(
-                        from_node,
-                        from_pos,
-                        edge.from_pin,
-                        origin,
+            let start = self.pin_position(from, edge.from_pin, origin, scale);
+            let end = self.pin_position(to, edge.to_pin, origin, scale);
+            let route = self.presented_wire_route(document, edge);
+            let paths = crate::organization_view::wire_paths(start, end, route, origin, scale);
+            // 命名连线分成两段等长短线，前锋依次通过两端，绝不跨空白连线。
+            for (index, path) in paths.iter().enumerate() {
+                let progress = pulse.progress() * paths.len() as f32 - index as f32;
+                if (0.0..1.0).contains(&progress) {
+                    BlueprintPaint::draw_wire_execution_pulse(
+                        renderer,
+                        path,
+                        progress,
                         scale,
-                    ),
-                    BlueprintPaint::pin_screen_position(to_node, to_pos, edge.to_pin, origin, scale),
-                ) else {
-                    continue;
-                };
-                let route = crate::organization_view::route_for_edge(document, edge);
-                for path in crate::organization_view::wire_paths(start, end, route, origin, scale) {
-                    BlueprintPaint::draw_wire_execution_pulse(renderer, &path, progress, scale);
+                        self.colors().pin(edge.data_type),
+                        self.colors(),
+                    );
+                }
+            }
+            // 流光恢复线芯时会经过端口中心，最后重绘箭头。当前节点稍后与边框一起绘制。
+            for (id, center) in [(edge.from_node, start), (edge.to_node, end)] {
+                if Some(id) != state.debug_surface.debug.last_executed {
+                    BlueprintPaint::draw_pin_marker(
+                        self.colors(),
+                        renderer,
+                        center,
+                        edge.data_type,
+                        true,
+                        scale,
+                        2.3,
+                        0.,
+                    );
                 }
             }
         }
     }
+}
+
+impl DebugWirePulse {
+    fn is_current(&self, debug: &DebugProjection) -> bool {
+        debug
+            .transitions
+            .contains(&(self.sequence, self.edge.from_node, self.edge.to_node))
+    }
+}
+
+/// 调试投影只有相邻节点，没有输出 Pin 身份。多条执行边到达同一目标时不能猜测分支。
+fn execution_edge(
+    document: &BlueprintEditor,
+    from: NodeId,
+    to: NodeId,
+) -> Option<BlueprintConnection> {
+    use blueprint_editor::PinType;
+    let mut edges = document.connections.iter().filter(|edge| {
+        edge.from_node == from && edge.to_node == to && edge.data_type == PinType::Flow
+    });
+    let edge = *edges.next()?;
+    let output = document.node(from)?.pin(edge.from_pin)?;
+    let input = document.node(to)?.pin(edge.to_pin)?;
+    (edges.next().is_none()
+        && output.direction == PinDirection::Output
+        && input.direction == PinDirection::Input
+        && output.data_type == PinType::Flow
+        && input.data_type == PinType::Flow)
+        .then_some(edge)
 }

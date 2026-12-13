@@ -728,39 +728,98 @@ impl View {
         ctx.stop_propagation();
         true
     }
-    pub(super) fn draw_organized_wire_hover(
+    /// 基础连线、选中、悬停和执行流光共用布线点草稿及当前作用域。
+    pub(super) fn presented_wire_route<'a>(
+        &'a self,
+        document: &'a BlueprintEditor,
+        edge: &BlueprintConnection,
+    ) -> Option<&'a WireRoute> {
+        if document.presentation.routes.is_empty()
+            || !projection::edge_inside_scope(document, self.state.borrow().org.group_scope, edge)
+        {
+            return None;
+        }
+        self.org
+            .organization_point_draft
+            .as_ref()
+            .map(|draft| &draft.route)
+            .filter(|route| {
+                projection::connection_data(document, edge).as_ref() == Some(&route.connection)
+            })
+            .or_else(|| projection::route_for_edge(document, edge))
+    }
+
+    pub(super) fn draw_organized_wire_emphasis(
         &self,
         renderer: &mut Renderer,
         document: &BlueprintEditor,
-        edge: &blueprint_editor::BlueprintConnection,
+        state: &State,
         origin: Vec2,
         scale: f32,
     ) {
-        let (Some(from), Some(to)) = (document.node(edge.from_node), document.node(edge.to_node))
-        else {
+        use crate::blueprint_paint::WireEmphasis;
+
+        let selected = state
+            .selection
+            .selected_wire
+            .and_then(|(node, pin)| Some((node, document.node(node)?.pin_index(pin)?)));
+        let hovered = self.hover.hovered_wire;
+        if selected.is_none() && hovered.is_none() {
             return;
-        };
-        let start = self.pin_position(from, edge.from_pin, origin, scale);
-        let end = self.pin_position(to, edge.to_pin, origin, scale);
-        if let Some((start, end)) = projection::wire_endpoints(
-            document,
-            self.state.borrow().org.group_scope,
-            edge,
-            start,
-            end,
-            origin,
-            scale,
-        ) {
+        }
+        let preview = self.wire_preview(document);
+        let positions = self.organization_group_positions(document);
+        let sizes = self.organization_group_size_preview();
+        // 多条执行分支可汇入同一输入。悬停只强调命中的边，选中则标明断开命令影响的全部边。
+        for edge in &document.connections {
+            let emphasis = if Some((edge.to_node, edge.to_pin)) == selected {
+                WireEmphasis::Selected
+            } else if Some(*edge) == hovered {
+                WireEmphasis::Hover
+            } else {
+                continue;
+            };
+            if preview.is_some_and(|p| p.hides(edge)) {
+                continue;
+            }
+            let (Some(from), Some(to)) =
+                (document.node(edge.from_node), document.node(edge.to_node))
+            else {
+                continue;
+            };
+            let start = self.pin_position(from, edge.from_pin, origin, scale);
+            let end = self.pin_position(to, edge.to_pin, origin, scale);
+            let Some((start, end)) = projection::wire_endpoints_with_geometry(
+                document,
+                state.org.group_scope,
+                edge,
+                (start, end),
+                (origin, scale),
+                &positions,
+                &sizes,
+            ) else {
+                continue;
+            };
             BlueprintPaint::draw_themed_routed_wire(
                 self.colors(),
                 renderer,
                 start,
                 end,
                 edge.data_type,
-                projection::route_for_edge(document, edge),
+                self.presented_wire_route(document, edge),
                 (origin, scale),
-                true,
+                emphasis,
             );
+            if let Some(target) = to.pin(edge.to_pin) {
+                BlueprintPaint::draw_conversion_mark(
+                    self.colors(),
+                    renderer,
+                    end,
+                    edge.data_type,
+                    target.data_type,
+                    scale,
+                );
+            }
         }
     }
     pub(super) fn organization_context_release(
@@ -1540,7 +1599,11 @@ impl View {
                                     state.stage_wire(context, &kind);
                                     state.edits.push(BlueprintEditAction { context, kind });
                                 }
-                                if self.hover.hovered_wire == Some((node, pin)) {
+                                if self
+                                    .hover
+                                    .hovered_wire
+                                    .is_some_and(|wire| (wire.to_node, wire.to_pin) == (node, pin))
+                                {
                                     self.hover.hovered_wire = None;
                                 }
                                 if !paths.is_empty() {
@@ -1870,7 +1933,7 @@ impl View {
                                 pin.data_type,
                                 None,
                                 (origin, scale),
-                                false,
+                                crate::blueprint_paint::WireEmphasis::Normal,
                             );
                         }
                         BlueprintPaint::draw_interface_pin(

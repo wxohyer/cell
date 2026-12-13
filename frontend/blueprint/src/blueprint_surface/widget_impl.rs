@@ -10,6 +10,7 @@ mod release;
 
 impl Widget for View {
     fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.sync_debug_motion(theme.motion);
         let colors = crate::blueprint_theme::CanvasColors::from_theme(theme);
         if self.colors() != colors {
             self.dirty = true;

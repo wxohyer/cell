@@ -10,7 +10,7 @@ function index(){
  $('#count').textContent='已读 '+read.length+' / 33';
  $('progress').value=read.length;
  toc.innerHTML=[[1,6,'从像素到材质'],[7,14,'噪点、轮廓与细节'],[15,20,'光照与性能'],[21,26,'让每条路径更有效'],[27,33,'多场景验证与 Metal']].map(([lo,hi,title])=>{
- const rows=chapters.filter(c=>c.id>=lo&&c.id<=hi&&(num(c.id)+JSON.stringify(c)).toLowerCase().includes(q));
+ const rows=chapters.filter(c=>c.id>=lo&&c.id<=hi&&(num(c.id)+JSON.stringify(c)+JSON.stringify(lessons[c.id])).toLowerCase().includes(q));
  return rows.length?'<h3>'+title+'</h3>'+rows.map(c=>`<a href="#s${c.id}" class="${location.hash==='#s'+c.id?'on':''}"><small>${num(c.id)}</small>${esc(c.title)}${read.includes(c.id)?'<b>✓</b>':''}</a>`).join(''):''
  }).join('')||'没有匹配章节，试试其他关键词。'
 }
@@ -53,10 +53,11 @@ page.addEventListener('pointermove',e=>{
 });
 function chapter(c){
  return `<div class="eyebrow">CELL / ${num(c.id)}　 ·　${c.id===33?'第 32 阶段后续修复':'阶段手记'}</div><h1>${esc(c.title)}</h1>
- <p class="intro">${esc(c.goal)}</p>${tags(c.terms)}
+ <p class="intro">${esc(c.goal)}</p>${tags(c.terms)}<div class="row jumps"><button data-jump="math">看数学推导 ↓</button><button data-jump="listing">读核心源码 ↓</button></div>
  ${pair(c.pics,c.split)}<div class="note gold"><strong>试着观察</strong><p>${esc(c.look)}</p></div>
  <h2>这一关怎么过</h2>${c.how.map(p=>'<p>'+esc(p)+'</p>').join('')}
  <div class="note"><strong>验证结果</strong><p>${esc(c.result)}</p></div>
+ ${walkthrough(c)}
  <p class="fine">源码追溯　<code>git show ${esc(c.commit)}</code>　 ·　<a href="#lab">打开九组对照实验</a></p>
  <div class="turn"><a href="${c.id===1?'#home':'#s'+(c.id-1)}">← 上一节</a><button id="done">${read.includes(c.id)?'✓ 已读 · 撤销标记':'标为已读'}</button><a class="btn primary" href="${c.id===33?'#review':'#s'+(c.id+1)}">${c.id===33?'复习':'下一节'} →</a></div>`
 }
@@ -67,6 +68,7 @@ function home(){
  <div class="row" id="modes">${['完整流程','只增采样','只做降噪','只加锐化'].map((t,i)=>`<button class="${i?'':'active'}">${t}</button>`).join('')}</div>
  <div id="hero">${pair([rover[0],rover[3]])}</div>
  <p id="hint"></p><div class="row"><a class="btn primary" href="#s1">从第 1 阶段开始 →</a><a class="btn" href="#lab">探索 9 组实验</a><a class="btn" href="#review">复习已读内容</a></div>
+ <p class="fine">每章配有历史源码和逐行讲解。可以搜索函数名，或在「源码精读」中暂时隐藏中文注释，试着自己读一遍。</p>
  <h2>一个像素，为什么要算很多次？</h2>
  <p>想象你用相机拍一辆车。车轮下的一小块阴影，既有来自天空的光，也有地面反射的光。要算出它的颜色，程序从相机穿过像素，反向追踪光可能经过的路径。下面点选三个步骤，看一条路径如何贡献亮度。</p>
  <svg class="graph" viewBox="0 0 680 275" role="img" aria-label="示意路径从左侧相机出发，击中球体，再经地面连接到光源">
@@ -171,3 +173,41 @@ function render(){
  index();$('#toc .on')?.scrollIntoView({block:'nearest'});window.scrollTo(0,0)
 }
 window.onhashchange=render;render();
+
+function walkthrough(c){
+ const lesson=lessons[c.id];
+ const prose=t=>t.split(/\n+/).map(p=>'<p>'+esc(p)+'</p>').join('');
+ return `<section id="math"><h2>从${c.pics.length?'画面':'数据'}读懂改动</h2>
+ ${prose(lesson.why)}
+ <div class="note calculation"><strong>数学原理 · 跟着算一遍</strong>${prose(lesson.math)}</div></section>
+ <section id="listing"><h2>源码精读</h2>
+ <details class="primer"><summary>第一次读代码？先认识这些写法和符号</summary>
+ <p>先找输入，再找改变结果的那一行，最后看结果交给了谁。Rust 常用来准备场景和安排工作，WGSL 是 GPU 执行的着色器语言。两者的 <code>fn</code> 都表示定义函数，<code>let</code> 给一个值取名，<code>return</code> 提前交回结果。</p>
+ <p><code>=</code> 把右边的值交给左边，<code>==</code> 判断是否相等。<code>&amp;&amp;</code> 要求两个条件同时成立，<code>||</code> 只需一个成立。Rust 的 <code>Some(x)</code> 表示有一个值 x，<code>None</code> 表示没有值，具体含义取决于函数约定。</p>
+ <p>RGB 可以写成三个数构成的向量。<code>vec3&lt;f32&gt;</code> 表示三个 32 位浮点数。<code>dot(a, b)</code> 把对应分量相乘再相加。当两个方向长度都为 1，结果就是夹角的余弦，同向得 1，垂直得 0，反向得 −1。</p>
+ <p>Σ 表示把一组数加起来，|x| 表示绝对值，√ 表示平方根。<code>clamp(x, 0, 1)</code> 把结果限制在 0 到 1 之间。<code>mix(a, b, t)</code> 计算 (1 − t) × a + t × b。例如从 2 向 10 走四分之一，得到 4。</p>
+ <p>对照原文件时，在仓库根目录运行 <code>git show 提交号:文件路径</code>，将两项换成下方代码块顶部的信息，再按左侧行号定位。摘录省略了周围代码，不能单独编译。</p>
+ </details>
+ <div class="row"><button id="annotations" aria-pressed="true">隐藏中文注释</button>
+ <button data-jump="math">回看推导 ↑</button><button data-jump="page">回到章首 ↑</button></div>
+ <p class="fine">左侧数字对应当时的文件行号。暖色文字是为本书添加的讲解，隐藏后只保留原文。</p>
+ ${lesson.blocks.map(({rev,path,line,code,notes},i)=>{
+ const lines=code.split('\n');
+ const margin=Math.min(...lines.filter(l=>l.trim()).map(l=>l.search(/\S/)));
+ return `<div class="listing"><div class="location"><b>${String(i+1).padStart(2,'0')}　${esc(rev)}</b>　${esc(path)} · L${line}–${line+lines.length-1}</div>
+ <div class="lines">${lines.map((s,j)=>{
+ const comments=notes.filter(n=>n[0]===j+1).map(n=>'<div class="explain">'+esc(n[1])+'</div>').join('');
+ return comments+'<div class="src"><span aria-hidden="true">'+(line+j)+'</span><code>'+esc(s.slice(margin))+'</code></div>'
+ }).join('')}</div></div>`
+ }).join('')}
+ <button data-jump="page">回到章首核对${c.pics.length?'原图':'结果'} ↑</button></section>`
+}
+page.addEventListener('click',e=>{
+ const dest=e.target.dataset.jump;
+ if(dest)document.getElementById(dest).scrollIntoView();
+ if(e.target.id==='annotations'){
+ const hidden=$('#listing').classList.toggle('plain');
+ e.target.setAttribute('aria-pressed',String(!hidden));
+ e.target.textContent=hidden?'显示中文注释':'隐藏中文注释'
+ }
+});

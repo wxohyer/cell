@@ -9,12 +9,17 @@
 <body>
 <header><button id="menu" aria-label="展开或收起目录">☰</button><a class="brand" href="#home"><svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M2 4 20 34 38 4 M4 34H36 M20 12V30"/><circle cx="20" cy="34" r="4" fill="#faad64"/></svg>CELL <span>/ 光追优化手记</span></a><nav><a href="#home">导读</a><a href="#lab">对照实验</a><a href="#terms">术语表</a><a href="#review">复习</a></nav></header>
 <aside><div class="progress"><span id="count"></span><progress max="33" value="0"></progress></div>
-<input id="search" placeholder="搜索阶段、技术或术语" type="search" aria-label="搜索阶段、技术或术语">
+<input id="search" placeholder="搜索阶段、术语或源码" type="search" aria-label="搜索阶段、术语或源码">
 <div id="toc"></div></aside>
 <main id="page"></main>
 <dialog><button id="close" aria-label="关闭">×</button><div id="detail"></div></dialog>
 <noscript>请在浏览器中启用 JavaScript，并保留同目录下的脚本和图片。</noscript>
-<script>const chapters=[];</script>
+<script>const chapters=[], lessons={};</script>
 <script src="early.js"></script><script src="middle.js"></script><script src="late.js"></script>
-<script src="measurements.js"></script><script src="terms.js"></script><script src="book.js"></script>
+<script src="measurements.js"></script><script src="terms.js"></script>
+<script src="source1.js"></script>
+<script src="source2.js"></script>
+<script src="source3.js"></script>
+<script src="source4.js"></script>
+<script src="book.js"></script>
 </body></html>

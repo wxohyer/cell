@@ -35,3 +35,15 @@ dialog{max-width:min(92vw,640px);color:inherit;background:var(--paper);border:no
 @media(max-width:960px){:root{--side:0px}aside{display:none;width:min(340px,92vw);box-shadow:3px 10px 30px #0002}body.open aside{display:block}#menu{display:block;color:white;padding:2px 9px}header{justify-content:start;gap:10px}nav{margin-left:auto;gap:14px}.brand span{display:none}}
 @media(max-width:620px){body{font-size:16px}.brand{font-size:0;gap:0}nav{gap:11px;font-size:13px}.pair span{font-size:11px;top:5px;left:5px;padding:4px}.pair span+span{right:5px}.pair i:before{font-size:15px;line-height:29px;width:29px}.metrics,.note{padding:13px}.metrics strong{font-size:19px}.intro{font-size:16px}.row{gap:6px}button,.btn,select{font-size:14px;padding:6px 9px}h2{font-size:23px}}
 @media print{aside,header,button,.turn{display:none}main{padding:0;margin:0}details{break-inside:avoid}}
+#listing,#math,#page{scroll-margin-top:calc(var(--top) + 16px)}
+.jumps{margin:14px 0}.calculation{font-variant-numeric:tabular-nums;background:#edf3eb;border-left:4px solid var(--accent)}
+.listing{margin:20px 0;background:#10282c;color:#eaf6f3;border-radius:12px;overflow:hidden}
+.location{background:#1d3a3e;color:#bdd5d3;font:13px/1.7 monospace;padding:13px 18px}
+.location b{color:#85dfc3}.lines{padding:8px 16px 20px 0}
+.src{display:grid;grid-template-columns:4.6em minmax(0,1fr);font:14px/1.7 Menlo,Consolas,monospace}
+.src span{user-select:none;text-align:right;padding-right:1.2em;color:#94b1b3}
+.src code{white-space:pre-wrap;font:inherit;color:inherit;background:none;padding:0;overflow-wrap:anywhere}
+.explain{color:#ffcf92;margin:16px 0 5px 32px;padding:4px 12px;border-left:2px solid #c18749;font:15px/1.7 system-ui}
+.plain .explain{display:none}
+@media(max-width:620px){.src{font-size:12px;grid-template-columns:3.9em minmax(0,1fr)}.src span{padding-right:.7em}.lines{padding-right:9px}.explain{margin-left:14px;font-size:14px}}
+@media print{.listing,.location,.listing b,.explain,.src span{color:black;background:white}.src,.explain{break-inside:avoid}}

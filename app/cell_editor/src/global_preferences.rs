@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Appearance {
-    /// 当前默认深灰蓝工作台外观。
+    /// 冷灰蓝工作台，天蓝色标记选中与焦点。
     #[default]
     Default,
     /// 明亮中性浅色工作台外观。
@@ -51,7 +51,23 @@ impl Appearance {
 
     pub(crate) fn theme_definition(self) -> ThemeDefinition {
         match self {
-            Self::Default => ThemeDefinition::dark(),
+            Self::Default => {
+                // 工作台有自己的层次，保留 EUI 的状态色、排版和控件尺寸。
+                let mut theme = ThemeDefinition::dark();
+                theme.palette = ThemePaletteDefinition {
+                    canvas: SrgbColor::rgb(0x11, 0x18, 0x20),
+                    field: SrgbColor::rgb(0x19, 0x23, 0x2e),
+                    surface: SrgbColor::rgb(0x22, 0x2c, 0x38),
+                    elevated: SrgbColor::rgb(0x2b, 0x35, 0x40),
+                    border: SrgbColor::rgb(0x3b, 0x4b, 0x5c),
+                    text: SrgbColor::rgb(0xe6, 0xee, 0xf7),
+                    muted: SrgbColor::rgb(0xa6, 0xb8, 0xcc),
+                    accent: SrgbColor::rgb(0x79, 0xce, 0xff),
+                    on_accent: SrgbColor::rgb(0x0b, 0x24, 0x36),
+                    ..theme.palette
+                };
+                theme
+            }
             Self::Light => ThemeDefinition::light(),
             Self::Dark => ThemeDefinition {
                 mode: ThemeMode::Dark,
@@ -286,10 +302,28 @@ mod tests {
     }
 
     #[test]
+    fn default_workbench_distinguishes_fields_hover_and_selection() {
+        let p = Appearance::Default.theme().palette;
+        for (base, raised) in [
+            (p.canvas, p.field),
+            (p.field, p.surface),
+            (p.surface, p.elevated),
+            (p.elevated, p.selection_surface()),
+        ] {
+            assert!(eui::style::contrast_ratio(base, raised) >= 1.10);
+        }
+    }
+
+    #[test]
     fn dark_editor_text_and_accent_labels_have_sufficient_contrast() {
+        for appearance in [Appearance::Default, Appearance::Dark] {
+            assert_editor_contrast(appearance.theme().palette);
+        }
+    }
+
+    fn assert_editor_contrast(p: eui::ThemePalette) {
         use eui::style::contrast_ratio;
 
-        let p = Appearance::Dark.theme().palette;
         for bg in [
             p.canvas,
             p.field,

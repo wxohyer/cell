@@ -761,7 +761,7 @@ impl Widget for StartPage {
                     renderer.draw_rounded_rect_aa(
                         badge_rect,
                         CornerRadii::same(4.0),
-                        Some(with_alpha(palette.accent, 30)),
+                        Some(palette.selection_surface()),
                         Some(StrokeStyle::new(with_alpha(palette.accent, 90), 1.0)),
                     );
                     let mut badge_text = renderer.layout_text_with_request(

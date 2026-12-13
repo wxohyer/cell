@@ -5,7 +5,7 @@ Label { font-family: system-ui, sans-serif; }
   editor-background: token(color.canvas); panel-background: token(color.surface);
   status-background: token(color.surface); border-color: token(color.border);
   color: token(color.text); muted-color: token(color.muted);
-  splitter-hover-color: token(color.accent); splitter-active-color: token(color.accent);
+  splitter-hover-color: token(color.border); splitter-active-color: token(color.accent);
   layout-control-hover-background: token(color.elevated); layout-control-icon-color: token(color.muted);
   title-bar-height: 35; activity-bar-width: 48; status-bar-height: 22;
   editor-min-width: 320; editor-min-height: 180; splitter-size: 4; splitter-hit-extend: 3;

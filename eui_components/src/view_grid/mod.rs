@@ -756,6 +756,13 @@ impl Widget for WorkbenchViewGrid {
         self.id
     }
 
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::layout::LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+
     fn preferred_size(&self) -> Vec2 {
         self.style.preferred_size
     }

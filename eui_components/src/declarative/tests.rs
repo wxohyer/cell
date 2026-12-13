@@ -554,3 +554,28 @@ fn workbench_view_grid_builds_nested_groups_and_views() {
         Some("xml")
     );
 }
+
+#[test]
+fn document_grid_fills_the_editor_overlay_slot() {
+    let mut registry = WidgetFactoryRegistry::new();
+    register_declarative_factories(&mut registry).unwrap();
+    let mut root = UiDocument::parse(
+        r#"<OverlayPanel padding="0">
+            <WorkbenchViewGrid slot-align-x="stretch" slot-align-y="stretch">
+                <ViewGroup key="main"/>
+            </WorkbenchViewGrid>
+        </OverlayPanel>"#,
+    )
+    .unwrap()
+    .build(&StyleSheet::default(), &registry)
+    .unwrap()
+    .take_root();
+    let origin = math::Vec2::new(17., 12.);
+    for size in [math::Vec2::new(600., 480.), math::Vec2::new(1320., 810.)] {
+        let rect = math::Rect::from_min_max(origin, origin + size);
+        root.arrange_in_slot(rect);
+        let mut grid = None;
+        root.visit_children(&mut |child| grid = Some(child.bounds()));
+        assert_eq!(grid, Some(rect));
+    }
+}

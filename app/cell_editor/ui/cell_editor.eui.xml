@@ -133,8 +133,8 @@
       </PrimarySideBar>
       <EditorArea>
         <OverlayPanel id="editor-area-stack" padding="0">
-          <WorkbenchViewGrid id="editor-document-grid" slot-horizontal="stretch" slot-vertical="stretch"><ViewGroup key="main"/></WorkbenchViewGrid>
-          <Visibility id="start-page-layer" state="visible" slot-horizontal="stretch" slot-vertical="stretch">
+          <WorkbenchViewGrid id="editor-document-grid" slot-align-x="stretch" slot-align-y="stretch"><ViewGroup key="main"/></WorkbenchViewGrid>
+          <Visibility id="start-page-layer" state="visible" slot-align-x="stretch" slot-align-y="stretch">
             <StartPage id="start-page"/>
           </Visibility>
         </OverlayPanel>

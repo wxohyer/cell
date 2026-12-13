@@ -1275,23 +1275,6 @@ impl UiScene {
     }
 }
 
-/// 向每个浮层拥有者提供最近的活动内容视口。
-///
-/// Popup 保持在滚动、Tab、Panel、Window 与 Modal 内容区域内，
-/// 不跨到兄弟停靠表面；Modal 和 Message 层有意保留完整场景视口。
-pub(super) fn tree_invalidation(widget: &dyn Widget) -> WidgetInvalidation {
-    let mut invalidation = widget.invalidation();
-    if invalidation == WidgetInvalidation::Layout {
-        return invalidation;
-    }
-    widget.visit_children(&mut |child| {
-        if invalidation != WidgetInvalidation::Layout {
-            invalidation = invalidation.max(tree_invalidation(child));
-        }
-    });
-    invalidation
-}
-
 pub(super) fn input_is_idle(
     input: &UiInput,
     last_pointer_position: Option<Vec2>,

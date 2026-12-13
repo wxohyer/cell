@@ -26,6 +26,7 @@ use super::widget::{
     PointerState, SemanticsNode, TextEditState, UiCommand, UiCommandEvent, UiEvent, UiEventKind,
     UiEventPhase, UiFocusEvent, UiFocusEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent,
     UiWheelEvent, Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetState, WidgetUpdate,
+    tree_invalidation,
 };
 use crate::export::UiMeshSnapshot;
 use crate::font::{FontAtlas, SharedFontAtlas};

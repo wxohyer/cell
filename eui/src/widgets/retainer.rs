@@ -7,7 +7,7 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::renderer::Renderer;
-use crate::widgets::widget::{Widget, WidgetId, WidgetRef};
+use crate::widgets::widget::{Widget, WidgetId, WidgetInvalidation, WidgetRef, tree_invalidation};
 
 /// 子树绘制网格的刷新策略；缓存保存 CPU 绘制描述，不是离屏 GPU 纹理。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,7 +40,7 @@ pub struct RetainerPanel {
     cache: RefCell<RetainerCache>,
     cached_preferred_size: Cell<Vec2>,
     manual_invalidation: Cell<bool>,
-    cache_invalidated: Cell<bool>,
+    deferred_invalidation: Cell<WidgetInvalidation>,
     rendered_since_clean: Cell<bool>,
 }
 
@@ -58,7 +58,7 @@ impl RetainerPanel {
             cache: RefCell::new(RetainerCache::default()),
             cached_preferred_size: Cell::new(Vec2::ZERO),
             manual_invalidation: Cell::new(false),
-            cache_invalidated: Cell::new(false),
+            deferred_invalidation: Cell::new(WidgetInvalidation::Clean),
             rendered_since_clean: Cell::new(false),
         }
     }
@@ -122,7 +122,19 @@ impl RetainerPanel {
     pub fn invalidate(&mut self) {
         self.dirty = true;
         self.layout_dirty = true;
+        self.cached_preferred_size.set(Vec2::ZERO);
         self.manual_invalidation.set(true);
+    }
+
+    // 刷新策略要求的帧推进不等于缓存失效；剔除时不要把 Interval 提前。
+    fn own_invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty || self.manual_invalidation.get() {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
     }
 
     /// 综合网格是否为空、内容脏状态、手动失效及刷新间隔，判断是否重捕获派生网格。
@@ -131,10 +143,9 @@ impl RetainerPanel {
             return true;
         }
 
-        if self.dirty
-            || self.content.is_dirty()
-            || self.manual_invalidation.get()
-            || self.cache_invalidated.get()
+        if self.own_invalidation().needs_paint()
+            || self.deferred_invalidation.get().needs_paint()
+            || tree_invalidation(self.content.as_ref()).needs_paint()
         {
             return true;
         }
@@ -172,7 +183,7 @@ impl Widget for RetainerPanel {
 
     fn preferred_size(&self) -> Vec2 {
         let cached = self.cached_preferred_size.get();
-        if cached != Vec2::ZERO && !self.content.is_dirty() {
+        if cached != Vec2::ZERO && !tree_invalidation(self.content.as_ref()).needs_layout() {
             return cached;
         }
         let preferred = self.content.preferred_size();
@@ -186,11 +197,17 @@ impl Widget for RetainerPanel {
             Vec2::new(origin.x + max_size.x, origin.y + max_size.y),
         );
         let bounds_changed = new_bounds.min != self.bounds.min || new_bounds.max != self.bounds.max;
-        if bounds_changed {
+        if bounds_changed
+            || self.layout_dirty
+            || self.deferred_invalidation.get().needs_layout()
+            || tree_invalidation(self.content.as_ref()).needs_layout()
+        {
+            // 即使外部尺寸未变，挂载或调整后代也必须重新排列。子布局可能就地清脏，
+            // 所以在 arrange 前记住本边界还欠一次网格重捕获。
             self.bounds = new_bounds;
             self.dirty = true;
-        }
-        if bounds_changed || self.content.is_dirty() {
+            self.cached_preferred_size.set(Vec2::ZERO);
+            self.deferred_invalidation.set(WidgetInvalidation::Paint);
             self.content
                 .arrange(Rect::from_min_max(origin, origin + max_size));
         }
@@ -226,7 +243,7 @@ impl Widget for RetainerPanel {
             cache.icon_stamp = renderer.icon_paint_stamp();
             cache.frames_since_redraw = 0;
             self.manual_invalidation.set(false);
-            self.cache_invalidated.set(false);
+            self.deferred_invalidation.set(WidgetInvalidation::Clean);
         } else {
             cache.frames_since_redraw = cache.frames_since_redraw.saturating_add(1);
         }
@@ -239,30 +256,28 @@ impl Widget for RetainerPanel {
         self.rendered_since_clean.set(true);
     }
 
-    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
-        if self.layout_dirty {
-            crate::widgets::widget::WidgetInvalidation::Layout
-        } else if self.dirty
-            || self.manual_invalidation.get()
-            || matches!(
-                self.update_mode,
-                RetainerUpdateMode::Always | RetainerUpdateMode::Interval(_)
-            )
-        {
-            crate::widgets::widget::WidgetInvalidation::Paint
-        } else {
-            crate::widgets::widget::WidgetInvalidation::Clean
+    fn invalidation(&self) -> WidgetInvalidation {
+        let own = self.own_invalidation();
+        match self.update_mode {
+            RetainerUpdateMode::WhenDirty => own,
+            RetainerUpdateMode::Always | RetainerUpdateMode::Interval(_) => {
+                own.max(WidgetInvalidation::Paint)
+            }
         }
     }
 
     fn mark_clean(&mut self) {
-        if !self.rendered_since_clean.replace(false)
-            && (self.dirty || self.content.is_dirty() || self.manual_invalidation.get())
-        {
-            // 本次未绘制隐藏或被剔除的内容；保留派生缓存的失效状态，但不持续请求可见帧。
-            // 再次绘制该内容时检查这项待刷新状态；行被剔除期间不能使无关指针帧变脏。
-            self.cache_invalidated.set(true);
-            self.cached_preferred_size.set(Vec2::ZERO);
+        if !self.rendered_since_clean.replace(false) {
+            // 清理隐藏或剔除的子树前保留最强失效；恢复可见时再处理，不持续请求帧。
+            let pending = self
+                .deferred_invalidation
+                .get()
+                .max(self.own_invalidation())
+                .max(tree_invalidation(self.content.as_ref()));
+            self.deferred_invalidation.set(pending);
+            if pending.needs_layout() {
+                self.cached_preferred_size.set(Vec2::ZERO);
+            }
         }
         self.dirty = false;
         self.layout_dirty = false;
@@ -296,6 +311,148 @@ impl Widget for RetainerPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_grid_repaints_theme_rows_and_selection_then_returns_to_idle() {
+        use crate::{
+            SizeBox, Theme, TreeGrid, TreeGridColumn, TreeGridRow, TreeGridRowId, TreeGridStyle,
+        };
+
+        let grid = TreeGrid::new(vec![TreeGridColumn::new("Name", 160.)]);
+        let grid_id = grid.id();
+        let wrapper = SizeBox::new().with_child(grid);
+        let wrapper_id = wrapper.id();
+        let mut scene = crate::UiScene::new(RetainerPanel::new(Box::new(wrapper)));
+        let size = Vec2::new(260., 160.);
+        let dark = scene.update(size, crate::UiInput::default());
+        let dark_field = scene.theme().palette.field;
+        assert!(dark.mesh.vertices.iter().any(|v| v.color == dark_field));
+        assert!(
+            scene
+                .update(size, crate::UiInput::default())
+                .timings
+                .base_mesh_reused
+        );
+
+        scene.set_theme(Theme::light()).unwrap();
+        let style = TreeGridStyle::from_theme(&scene.theme());
+        assert_ne!(style.background, dark_field);
+        assert_eq!(
+            scene.with_widget(wrapper_id, Widget::invalidation),
+            Some(WidgetInvalidation::Clean)
+        );
+        let light = scene.update(size, crate::UiInput::default());
+        assert!(
+            light
+                .mesh
+                .vertices
+                .iter()
+                .any(|v| v.color == style.background)
+        );
+        assert!(!light.mesh.vertices.iter().any(|v| v.color == dark_field));
+
+        let row = TreeGridRowId::from_u128(1);
+        scene
+            .with_widget_mut_preserving_structure(grid_id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<TreeGrid>()
+                    .unwrap()
+                    .set_rows(vec![TreeGridRow::new(row, ["Speed"])])
+                    .unwrap();
+            })
+            .unwrap();
+        let added = scene.update(size, crate::UiInput::default());
+        assert!(added.mesh.glyphs.len() > light.mesh.glyphs.len());
+        assert!(
+            !added
+                .mesh
+                .vertices
+                .iter()
+                .any(|v| v.color == style.selection)
+        );
+        scene
+            .with_widget_mut_preserving_structure(grid_id, |widget| {
+                assert!(
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<TreeGrid>()
+                        .unwrap()
+                        .set_selected(Some(row))
+                );
+            })
+            .unwrap();
+        let selected = scene.update(size, crate::UiInput::default());
+        assert_eq!(selected.timings.layout_passes, 0);
+        assert!(
+            selected
+                .mesh
+                .vertices
+                .iter()
+                .any(|v| v.color == style.selection)
+        );
+        let idle = scene.update(size, crate::UiInput::default());
+        assert!(idle.timings.base_mesh_reused);
+        assert!(!idle.mesh_changed);
+        assert_eq!(idle.timings.layout_passes, 0);
+
+        scene.set_theme(Theme::default()).unwrap();
+        let dark_again = scene.update(size, crate::UiInput::default());
+        assert!(
+            dark_again
+                .mesh
+                .vertices
+                .iter()
+                .any(|v| v.color == dark_field)
+        );
+    }
+
+    #[test]
+    fn nested_resize_arranges_and_recaptures_even_when_layout_clears_child_dirty() {
+        let layouts = Rc::new(Cell::new(0));
+        let renders = Rc::new(Cell::new(0));
+        let leaf = DummyWidget::new(
+            Vec2::new(120., 20.),
+            layouts.clone(),
+            renders.clone(),
+            Rc::new(Cell::new(false)),
+        );
+        let mut child = crate::SizeBox::new().with_child(leaf);
+        child.set_padding(Vec2::ZERO);
+        child.set_width(Some(40.));
+        let id = child.id();
+        let mut content = crate::SizeBox::new().with_child(child);
+        content.set_padding(Vec2::ZERO);
+        let mut scene = crate::UiScene::new(RetainerPanel::new(Box::new(content)));
+        let size = Vec2::new(240., 120.);
+        scene.update(size, crate::UiInput::default());
+        let bounds = scene.root().bounds();
+        assert_eq!(scene.root().preferred_size().x, 40.);
+        let before = (layouts.get(), renders.get());
+        scene
+            .with_widget_mut_preserving_structure(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<crate::SizeBox>()
+                    .unwrap()
+                    .set_width(Some(96.));
+            })
+            .unwrap();
+        assert_eq!(scene.root().preferred_size().x, 96.);
+        let changed = scene.update(size, crate::UiInput::default());
+        assert_eq!(scene.root().bounds(), bounds);
+        assert_eq!(scene.with_widget(id, Widget::bounds).unwrap().width(), 96.);
+        assert!(layouts.get() > before.0);
+        assert_eq!(renders.get(), before.1 + 1);
+        assert!(changed.mesh.vertices.iter().any(|v| v.pos.x == 96.));
+        assert!(
+            scene
+                .update(size, crate::UiInput::default())
+                .timings
+                .base_mesh_reused
+        );
+        assert_eq!(renders.get(), before.1 + 1);
+    }
 
     #[test]
     fn paint_policy_changes_refresh_mesh_without_layout_and_preserve_frame_modes() {
@@ -545,11 +702,11 @@ mod tests {
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
         }
-        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        fn invalidation(&self) -> WidgetInvalidation {
             if self.dirty.get() {
-                crate::widgets::widget::WidgetInvalidation::Layout
+                WidgetInvalidation::Layout
             } else {
-                crate::widgets::widget::WidgetInvalidation::Clean
+                WidgetInvalidation::Clean
             }
         }
     }
@@ -623,6 +780,8 @@ mod tests {
         retainer.mark_clean();
         dirty_flag.set(false);
         assert_eq!(render_calls.get(), 1);
+        // 未绘制的剔除帧不应把定时刷新误作内容失效。
+        retainer.mark_clean();
 
         {
             let mut renderer = Renderer::new(&mut font, None);

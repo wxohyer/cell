@@ -7,6 +7,10 @@ use eui_components::SideBarHost;
 use input::UiInputCollector;
 use std::sync::Arc;
 
+#[cfg(feature = "memory-first-authoring")]
+#[path = "retained_sidebar_tests.rs"]
+mod retained_sidebar_tests;
+
 const SIZE: Vec2 = Vec2::new(1440.0, 1000.0);
 const FUNCTIONS: &str = "function-declarations";
 const VARIABLES: &str = "variable-declarations";

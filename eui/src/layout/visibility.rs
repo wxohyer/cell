@@ -265,7 +265,9 @@ mod tests {
             label.style_mut().text_color = before;
             label.style_mut().min_size = Some(Vec2::new(120., 28.));
             let label_id = label.id();
-            let retainer = crate::RetainerPanel::new(Box::new(label));
+            // 中间容器自身保持 Clean，隐藏时也不能丢掉后代的尺寸和绘制失效。
+            let content = crate::SizeBox::new().with_child(label);
+            let retainer = crate::RetainerPanel::new(Box::new(content));
             let mut wrapper = Visibility::new(WidgetVisibility::Visible);
             wrapper.set_child(Box::new(retainer));
             let wrapper_id = wrapper.id();

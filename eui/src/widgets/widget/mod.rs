@@ -46,3 +46,17 @@ pub use widget_trait::{
     HitTestBehavior, LayoutConstraints, Widget, WidgetInvalidation, WidgetRef,
     dispatch_event_state,
 };
+
+/// 聚合活动子树的失效级别，供 Scene 与保留网格边界共同判定；单个 Widget 只报告自身状态。
+pub(crate) fn tree_invalidation(widget: &dyn Widget) -> WidgetInvalidation {
+    let mut invalidation = widget.invalidation();
+    if invalidation == WidgetInvalidation::Layout {
+        return invalidation;
+    }
+    widget.visit_children(&mut |child| {
+        if invalidation != WidgetInvalidation::Layout {
+            invalidation = invalidation.max(tree_invalidation(child));
+        }
+    });
+    invalidation
+}

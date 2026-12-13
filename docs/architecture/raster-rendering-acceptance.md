@@ -88,6 +88,14 @@ python3 scripts/report_render_acceptance.py baseline.json candidate.json > resul
 
 对实际可见且在该区间没有变化的面板，加上对应的 `--require-static-role`，可以重复指定 `hierarchy`、`inspector`、`panel`、`activity`、`title`、`status`。每个指定面板都必须至少被观测到一次复用，且无重新捕获、表面重绘提交或直绘回退。隐藏的区域不要指定；缺少日志的区域是未观测，不是通过。热稳态测完后另改一个面板检查它确实刷新，不能把这个正向失效验证混进零重绘区间。
 
+#### 热缓存也必须响应变化
+
+固定窗口尺寸，先预热两个静态帧，再分别执行：深浅主题往返；确认一个实例变量；新建蓝图节点后查看层级；
+单击 UI 控件、蓝图节点后查看相应属性面板；在缓存层被挡住时修改控件，移开遮挡后核实新内容。
+不要通过缩放窗口或来回切页来触发刷新。变更帧要观察对应面板的新绘制，稳定后再验无关区域复用与零静态重绘。
+缓存关闭是对照组，不是修复。`cargo test --locked -p cell_editor --lib retained_sidebar_tests`
+检查真实编辑器作者交互后生成的侧栏表面和文字网格；这是绘制输入证据，不代替目标设备的呈现和耗时验证。
+
 PathTrace 成片对照必须选名为 `Cycle_720` 的同一动画和 3.000 秒时刻，并对齐相机、灯光与输出曲线。旧的 `model_trace_paused_actual_engine_cpu_probe` 不是配对截图入口，它用首个枚举到的动画的 37.1% 时间来验证 CPU 输入，未输出图片。
 
 ### 云机验证记录：R21 局部环境可见性

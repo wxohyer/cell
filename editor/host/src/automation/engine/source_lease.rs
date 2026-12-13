@@ -37,6 +37,19 @@ pub(super) struct SourceLease {
 }
 
 impl SourceLease {
+    /// Document ports expose accepted edits even while publication lags behind.
+    pub(super) fn asset_revision(&self) -> Result<cell_project::ProjectRevision, BridgeError> {
+        if self.session.document_session().is_some() {
+            return self
+                .author_cursor
+                .map(|cursor| cell_project::ProjectRevision::new(cursor.seq))
+                .ok_or_else(|| {
+                    BridgeError::new("invalid_target", "missing document author cursor")
+                });
+        }
+        Ok(self.published_revision)
+    }
+
     pub(super) fn published_revision(
         session: &dyn cell_project::ProjectSessionPort,
     ) -> Result<cell_project::ProjectRevision, cell_project::ProjectSessionPortError> {

@@ -10,16 +10,6 @@ use cell_storage::OperationContext;
 const PREPARE: &str = "resource.function_package.prepare";
 const ARCHIVE_BYTES: u64 = 16 * 1024 * 1024;
 
-fn function_revision(source: &SourceLease) -> Result<ProjectRevision, BridgeError> {
-    if source.session.document_session().is_some() {
-        return source
-            .author_cursor
-            .map(|cursor| ProjectRevision::new(cursor.seq))
-            .ok_or_else(|| BridgeError::new("invalid_target", "missing document author cursor"));
-    }
-    Ok(source.published_revision)
-}
-
 impl Automation {
     fn function_request_source(
         &self,
@@ -156,7 +146,7 @@ impl Automation {
                         destination,
                         resource_path,
                         display_name,
-                        function_revision(&source)?,
+                        source.asset_revision()?,
                         OperationContext::default(),
                     ))
                     .map_err(|failure| ImportPreparationFailure {
@@ -233,7 +223,7 @@ impl Automation {
                     "Host became busy while function package was preparing",
                 ));
             }
-            if plan.preview().expected_revision != function_revision(&source)? {
+            if plan.preview().expected_revision != source.asset_revision()? {
                 return Err(BridgeError::new(
                     "revision_conflict",
                     "function plan has a different original revision",
@@ -321,7 +311,7 @@ impl Automation {
         // The bridge request binds the published lease. The exact document read
         // and its delivery proof must bind the author cursor captured with it.
         let intent = FunctionPackageExecutionIntent {
-            expected_revision: function_revision(&source)?,
+            expected_revision: source.asset_revision()?,
             ..intent
         };
         self.begin_function_receipt(&id, source.generation, false);
@@ -375,7 +365,7 @@ impl Automation {
                         crate::function_library_catalog::read_project_function_catalog(
                             source.session.as_ref(),
                             project,
-                            function_revision(&source)?,
+                            source.asset_revision()?,
                             OperationContext::default(),
                         ),
                     )

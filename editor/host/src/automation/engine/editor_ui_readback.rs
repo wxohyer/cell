@@ -53,7 +53,7 @@ impl Automation {
                     .authorize_asset_views(
                         delivery.project,
                         &[source.context.asset],
-                        delivery.published_revision,
+                        delivery.asset_revision()?,
                     )
                     .map_err(editor_authorization_error)?;
                 if header.access == EditorUiAccess::Perform
@@ -105,7 +105,7 @@ impl Automation {
                 pollster::block_on(delivery.session.read_asset_metadata(
                     delivery.project,
                     asset,
-                    delivery.published_revision,
+                    delivery.asset_revision()?,
                 ))
                 .map(|_| ())
                 .map_err(|e| editor_error(&BridgeError::from(e).code))
@@ -169,7 +169,7 @@ impl Automation {
                 .authorize_asset_views(
                     delivery.project,
                     &[source.context.asset],
-                    delivery.published_revision,
+                    delivery.asset_revision()?,
                 )
                 .map_err(editor_authorization_error)?;
             if header.access == EditorUiAccess::Observe {
@@ -215,6 +215,9 @@ mod tests {
         busy_once: Arc<AtomicBool>,
     }
     impl ProjectSessionQueryPort for AuthorizationGate {
+        fn document_session(&self) -> Option<&dyn cell_project::ProjectDocumentSessionPort> {
+            self.inner.document_session()
+        }
         fn manifest(&self) -> &db::ProjectManifest {
             self.inner.manifest()
         }
@@ -374,36 +377,46 @@ mod tests {
     }
     fn real_source_fixture() -> (tempfile::TempDir, ProjectSessionHandle, EditorUiContext) {
         let tmp = tempfile::tempdir().unwrap();
-        let session = pollster::block_on(
-            DesktopProjectStoreProvider::with_user_state_root(tmp.path().join("state"))
-                .create_project(ProjectCreateRequest {
+        let provider = DesktopProjectStoreProvider::with_user_state_root(tmp.path().join("state"));
+        crate::session_api::configure_product_provider(&provider).unwrap();
+        let documents = pollster::block_on(
+            cell_project::ProjectLifecycleCommands::trusted_local(&provider)
+                .create_empty_document_project(ProjectCreateRequest {
                     name: "Pending".into(),
                     locator: Some(ProjectLocator::DesktopPath(tmp.path().join("Pending.cell"))),
                 }),
         )
         .unwrap();
-        session
-            .register_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter::new()))
-            .unwrap();
-        let initial = SourceLease::capture(session.clone(), 0).unwrap();
-        pollster::block_on(session.execute_command_at_revision(
+        let session =
+            crate::session_api::mount_selected_document_session_port(documents, None, None)
+                .unwrap();
+        let created = pollster::block_on(session.execute_command(
             ProjectCommand::CreateAsset {
                 parent: cell_project::ProjectEntryRef::Project {
-                    id: initial.project,
+                    id: session.manifest().project_id,
                 },
-                name: "Probe".into(),
+                name: "Probe.bp".into(),
                 kind: db::AssetKind::Blueprint,
             },
             "Create Pending input source".into(),
-            initial.published_revision,
         ))
         .unwrap();
-        let asset = pollster::block_on(
-            session.query_assets(cell_project::ProjectAssetQuery::new(initial.project)),
-        )
-        .unwrap()
-        .assets[0]
-            .asset;
+        assert_eq!(
+            created.status,
+            cell_project::ProjectCommandStatus::AcceptedInSession
+        );
+        let asset = created
+            .diff
+            .changes
+            .iter()
+            .find_map(|change| match change {
+                cell_project::ProjectChange::EntryCreated { entry } => match entry.key {
+                    cell_project::ProjectEntryRef::Asset { id } => Some(id),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("created blueprint");
         let document =
             pollster::block_on(session.query_domain(cell_project::ProjectDomainQuery::new(asset)))
                 .unwrap();
@@ -420,7 +433,7 @@ mod tests {
             project: lease.project,
             asset,
             graph,
-            project_revision: lease.published_revision,
+            project_revision: lease.asset_revision().unwrap(),
             document_revision: document.document_revision,
         };
         (tmp, session, context)

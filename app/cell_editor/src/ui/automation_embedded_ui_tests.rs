@@ -1,5 +1,5 @@
 //! Real socket input for the owning UI asset's retained Logic Inspector.
-use super::super::blueprint_tests::{create_asset, fixture, open, settle};
+use super::super::blueprint_tests::{fixture, open, settle};
 use super::*;
 use crate::automation::{Automation, Request};
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
@@ -149,7 +149,7 @@ fn authority(
     let session = app.project_controller.automation_session().unwrap();
     (
         super::super::ui_behavior_tests::author(app, asset),
-        session.history_state().unwrap(),
+        inspector_document_history(app),
         session.author_cursor().unwrap(),
     )
 }
@@ -172,27 +172,6 @@ fn isolated(name: &str) -> bool {
 }
 fn fixture_call() -> (tempfile::TempDir, CellEditor, blueprint_editor::NodeId) {
     let (directory, mut app, _) = fixture();
-    let asset = create_asset(
-        &mut app,
-        crate::project_controller::ProjectAssetTemplate::Ui,
-    );
-    open(&mut app, asset);
-    let snapshot = app.project_controller.ui_snapshot().unwrap();
-    let intent = ui_editor_frontend::author_view::UiEventHandlerIntent {
-        project: snapshot.project,
-        asset,
-        project_revision: snapshot.project_revision,
-        root: snapshot.document.as_ref().unwrap().root,
-        revision: snapshot.document_revision,
-        target: None,
-        host_event: "ui.mount".into(),
-        action: ui_editor_frontend::author_view::UiEventHandlerAction::Ensure,
-    };
-    let outcome = app.project_controller.ui_ensure_event_handler(&intent);
-    settle(&mut app, Some(outcome));
-    app.set_ui_author_surface(ui_editor_frontend::author_view::UiAuthorSurface::Logic)
-        .unwrap();
-    settle(&mut app, None);
     let project = app.project_controller.current_project_id().unwrap();
     let (_, revision, _) = app.project_controller.application_run_source().unwrap();
     let outcome = app.project_controller.import_function_package(
@@ -221,28 +200,76 @@ fn fixture_call() -> (tempfile::TempDir, CellEditor, blueprint_editor::NodeId) {
         .into_iter()
         .find(|entry| entry.reference.identity.function_id == "fail")
         .unwrap();
-    let context = app.project_controller.blueprint_edit_context().unwrap();
-    app.apply_blueprint_action(BlueprintEditAction {
-        context,
-        kind: BlueprintEditKind::CreateLibraryCall {
-            entry,
-            position: Vec2::new(200., 150.),
-        },
-    });
+
+    // Package-backed calls require a resolved resource dependency. Import the
+    // complete UI through the document session before exercising the Inspector.
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    let asset = SystemIdGenerator.generate();
+    let adapter = ui_editor::UiProjectAdapter::new();
+    let mut layout = adapter
+        .decode_layout(&adapter.create_layout_document(asset).unwrap())
+        .unwrap();
+    let definition = layout
+        .attachment
+        .as_mut()
+        .unwrap()
+        .inline_definition_mut()
+        .unwrap();
+    let graph = definition.main_event_graph.unwrap();
+    let node =
+        blueprint_editor::function_library::create_call(definition, graph, entry, [200., 150.])
+            .unwrap();
+    let command = cell_project::ProjectCommand::ImportDocumentResources {
+        resources: vec![cell_project::ProjectDocumentResourceImport {
+            asset: db::AssetImport {
+                id: asset,
+                kind: db::AssetKind::Custom("ui".into()),
+                path: db::AssetPath::new("Inspector.eui").unwrap(),
+                display_name: "Inspector".into(),
+                tags: Default::default(),
+                message: "Embedded Inspector fixture".into(),
+                bytes: adapter.encode_layout(&layout).unwrap(),
+            },
+            revision: SystemIdGenerator.generate(),
+            blobs: vec![],
+        }],
+    };
+    let source = app.project_controller.automation_session().unwrap();
+    let session = source.document_session().unwrap();
+    let binding = app.project_controller.automation_generation();
+    let receipt = pollster::block_on(session.execute_project_command(
+        session.current_revision().unwrap(),
+        SystemIdGenerator.generate(),
+        command,
+    ))
+    .unwrap();
+    assert_eq!(receipt.status, cell_project::ProjectCommandStatus::Applied);
+    let outcome = app
+        .project_controller
+        .consume_automation_result(project, binding, receipt);
+    settle(&mut app, Some(outcome));
+    open(&mut app, asset);
+    let snapshot = app.project_controller.ui_snapshot().unwrap();
+    let intent = ui_editor_frontend::author_view::UiEventHandlerIntent {
+        project: snapshot.project,
+        asset,
+        project_revision: snapshot.project_revision,
+        root: snapshot.document.as_ref().unwrap().root,
+        revision: snapshot.document_revision,
+        target: None,
+        host_event: "ui.mount".into(),
+        action: ui_editor_frontend::author_view::UiEventHandlerAction::Ensure,
+    };
+    let outcome = app.project_controller.ui_ensure_event_handler(&intent);
+    settle(&mut app, Some(outcome));
+    app.set_ui_author_surface(ui_editor_frontend::author_view::UiAuthorSurface::Logic)
+        .unwrap();
     settle(&mut app, None);
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
-    let node = snapshot
-        .document
-        .nodes
-        .iter()
-        .find(|node| {
-            matches!(
-                node.property,
-                blueprint_editor::NodeProperty::LibraryCall(_)
-            )
-        })
-        .unwrap()
-        .id;
+    assert!(matches!(
+        snapshot.document.node(node).unwrap().property,
+        blueprint_editor::NodeProperty::LibraryCall(_)
+    ));
     let outcome = app.project_controller.blueprint_select_node(None);
     settle(&mut app, Some(outcome));
     // Establish a published baseline before testing read-only input effects.
@@ -260,21 +287,20 @@ fn fixture_call() -> (tempfile::TempDir, CellEditor, blueprint_editor::NodeId) {
 }
 fn selection_request(app: &CellEditor, node: blueprint_editor::NodeId) -> Request {
     let context = edit_context_to_ui(app.project_controller.blueprint_edit_context().unwrap());
-    let session = app.project_controller.automation_session().unwrap();
-    let view = pollster::block_on(
-        session.query_domain(cell_project::ProjectDomainQuery::new(context.asset)),
-    )
-    .unwrap();
-    let target = view
-        .snapshot
-        .nodes
-        .into_iter()
-        .find(|n| {
-            blueprint_editor::parse_node_target(&n.reference)
-                .is_some_and(|(_, graph, id)| graph == context.graph && id == node)
-        })
-        .unwrap()
-        .reference;
+    // The mounted graph already resolves the owning document's library sources.
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(snapshot.project, context.project);
+    assert_eq!(snapshot.asset, context.asset);
+    assert_eq!(snapshot.graph, context.graph);
+    assert_eq!(snapshot.project_revision, context.project_revision);
+    assert_eq!(snapshot.document_revision, context.document_revision);
+    let selected = snapshot.document.node(node).unwrap();
+    let target =
+        blueprint_editor::node_semantic_ref(snapshot.asset.into_raw(), snapshot.graph, selected.id);
+    assert_eq!(
+        blueprint_editor::parse_node_target(&target),
+        Some((context.asset.into_raw(), context.graph, node))
+    );
     Request::EditorUiSelectNode { context, target }
 }
 fn select(app: &mut CellEditor, node: blueprint_editor::NodeId) {
@@ -427,12 +453,7 @@ fn embedded_ui_inspector_uses_owning_authority_and_confirms_one_command() {
     let (_directory, mut app, node) = fixture_call();
     select(&mut app, node);
     let before = authority(&app);
-    let history = app
-        .project_controller
-        .automation_session()
-        .unwrap()
-        .history_state()
-        .unwrap();
+    let history = inspector_document_history(&app);
     let revision = app
         .project_controller
         .ui_snapshot()
@@ -504,12 +525,7 @@ fn embedded_ui_inspector_uses_owning_authority_and_confirms_one_command() {
     settle(&mut app, None);
     let after = app.project_controller.ui_snapshot().unwrap();
     assert_eq!(after.document_revision, revision + 1);
-    let next = app
-        .project_controller
-        .automation_session()
-        .unwrap()
-        .history_state()
-        .unwrap();
+    let next = inspector_document_history(&app);
     assert_eq!(next.undo_len, history.undo_len + 1);
     let graph = app.project_controller.blueprint_snapshot().unwrap();
     let blueprint_editor::NodeProperty::LibraryCall(call) =
@@ -726,12 +742,7 @@ fn embedded_ui_bound_library_selector_consumes_real_select_and_one_command() {
         .author_cursor()
         .unwrap()
         .unwrap();
-    let before_history = app
-        .project_controller
-        .automation_session()
-        .unwrap()
-        .history_state()
-        .unwrap();
+    let before_history = inspector_document_history(&app);
     let observation = observe(&mut app);
     let option = observation["options"]
         .as_array()
@@ -799,12 +810,7 @@ fn embedded_ui_bound_library_selector_consumes_real_select_and_one_command() {
         .unwrap();
     assert_eq!(after_cursor.session, before_cursor.session);
     assert_eq!(after_cursor.seq, before_cursor.seq + 1);
-    let history = app
-        .project_controller
-        .automation_session()
-        .unwrap()
-        .history_state()
-        .unwrap();
+    let history = inspector_document_history(&app);
     assert_eq!(history.undo_len, before_history.undo_len + 1);
     let mut expected = before.clone();
     let binding = before

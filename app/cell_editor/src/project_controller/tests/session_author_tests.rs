@@ -283,22 +283,73 @@ fn blueprint_controller_session_edit_reprojects_before_explicit_save() {
     );
 }
 
-#[test]
-fn accepted_blueprint_edit_flushes_recovery_on_independent_task_lane() {
+fn drain_document_recovery(controller: &mut ProjectController) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while controller.document_recovery.needs_poll() {
+        if let Some(result) = controller.poll_async() {
+            assert!(result.error_code.is_none(), "{result:?}");
+        }
+        assert!(Instant::now() < deadline, "document recovery did not drain");
+        std::thread::yield_now();
+    }
+}
+
+fn pending_blueprint_recovery(
+    name: &str,
+) -> (
+    tempfile::TempDir,
+    ProjectController,
+    AssetId,
+    std::sync::mpsc::Sender<()>,
+) {
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
 
-    let (_temporary, mut controller) = controller_fixture("MemoryRecoveryHost");
+    let (temporary, mut controller) = controller_fixture(name);
     let asset: AssetId =
         create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
             .parse()
             .unwrap();
+    drain_document_recovery(&mut controller);
+    // Publish the empty graph as a distinct Saved baseline for the recovery checks.
+    let saved = controller.save_project();
+    let outcomes = drain_scene_tasks(&mut controller, saved);
+    assert!(
+        outcomes.iter().all(|o| o.error_code.is_none()),
+        "{outcomes:?}"
+    );
+    drain_document_recovery(&mut controller);
     let project = controller.current_project_id().unwrap();
-    controller.enable_blueprint_session_edits_for_test();
     let opened = controller.open_document(project, asset);
-    drain_scene_tasks(&mut controller, opened);
-    let before = controller.blueprint_snapshot().unwrap().clone();
-    let before_cursor = controller.session.as_ref().unwrap().edit_cursor().unwrap();
-    let before_history = controller.history_state_for_test();
+    let outcomes = drain_scene_tasks(&mut controller, opened);
+    assert!(
+        outcomes.iter().all(|o| o.error_code.is_none()),
+        "{outcomes:?}"
+    );
+    let session = controller.session.as_ref().unwrap().clone();
+    let documents = session.document_session().unwrap();
+    let before = documents.current_open_document(asset).unwrap();
+    let before_history = documents.document_history(before.baseline).unwrap();
+    let before_cursor = session.author_cursor().unwrap().unwrap();
+    let baseline = documents.state().unwrap();
+    assert!(!baseline.dirty);
+    assert_eq!(baseline.recovery_synced, baseline.author);
+
+    // Hold only the real document recovery worker. The author command and read
+    // projection must complete while the edit is still short of RecoverySynced.
+    let (release, wait) = std::sync::mpsc::channel();
+    let wait = std::sync::Mutex::new(Some(wait));
+    controller.document_recovery.tasks =
+        ProjectTaskHost::with_spawner(Arc::new(move |name, task| {
+            let wait = wait.lock().unwrap().take().unwrap();
+            std::thread::Builder::new()
+                .name(name.into())
+                .spawn(move || {
+                    if wait.recv().is_ok() {
+                        task();
+                    }
+                })
+                .map(|_| ())
+        }));
     let created = controller.apply_blueprint_edit(BlueprintEditAction {
         context: controller.blueprint_edit_context().unwrap(),
         kind: BlueprintEditKind::Create {
@@ -306,136 +357,141 @@ fn accepted_blueprint_edit_flushes_recovery_on_independent_task_lane() {
             position: math::Vec2::ZERO,
         },
     });
+    let outcomes = drain_scene_tasks(&mut controller, created);
     assert!(
-        drain_scene_tasks(&mut controller, created)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        outcomes.iter().all(|o| o.error_code.is_none()),
+        "{outcomes:?}"
     );
-    let session = controller.session.as_ref().unwrap().clone();
-    let cursor = session.edit_cursor().unwrap();
+    let cursor = session.author_cursor().unwrap().unwrap();
     assert_eq!(cursor.session, before_cursor.session);
     assert_eq!(cursor.seq, before_cursor.seq + 1);
+    let accepted = documents.current_open_document(asset).unwrap();
+    assert_eq!(
+        accepted.baseline.document_revision(),
+        before.baseline.document_revision() + 1
+    );
     assert_eq!(
         controller.blueprint_snapshot().unwrap().document_revision,
-        before.document_revision + 1
+        accepted.baseline.document_revision()
     );
     assert_eq!(
-        controller.history_state_for_test().undo_len,
+        documents
+            .document_history(accepted.baseline)
+            .unwrap()
+            .undo_len,
         before_history.undo_len + 1
     );
-    assert!(controller.session_recovery.has_work());
-    controller.session_recovery.tick_after_for_test(300);
+    let state = documents.state().unwrap();
+    assert_eq!(state.author, cursor.seq);
+    assert_eq!(state.recovery_synced, baseline.recovery_synced);
+    assert_eq!(state.saved_through, baseline.saved_through);
+    assert!(state.dirty);
+    assert!(controller.document_recovery.publishing_for(&session));
     assert!(
         !controller.has_pending_operation(),
         "recovery must not occupy the author task gate"
     );
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    // A recovery acknowledgment does not publish the dirty author prefix.
-    // Waiting for all work would also wait for autosave and change its base Head.
-    while controller
-        .session_recovery
-        .synced_seq(project, cursor.session)
-        .is_none_or(|synced| synced < cursor.seq)
-    {
-        controller.poll_async();
-        assert!(
-            std::time::Instant::now() < deadline,
-            "recovery flush timed out"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    assert_eq!(
-        controller
-            .session_recovery
-            .synced_seq(project, cursor.session),
-        Some(cursor.seq)
-    );
-    assert_eq!(session.edit_cursor().unwrap(), cursor);
-    assert_eq!(
-        session.current_explorer_snapshot().unwrap().generation,
-        before.project_revision.value()
-    );
-    assert!(!session.session_is_fully_published(project, cursor).unwrap());
-    assert!(
-        controller.session_recovery.has_work(),
-        "synced recovery must retain the unpublished author prefix"
-    );
-    let candidates = pollster::block_on(session.recovery_candidates()).unwrap();
-    assert!(
-        candidates
-            .iter()
-            .any(|candidate| candidate.session == cursor.session
-                && candidate.last_seq == cursor.seq
-                && candidate.base_matches_current_head)
-    );
+    (temporary, controller, asset, release)
+}
+
+#[test]
+fn accepted_blueprint_edit_flushes_recovery_on_independent_task_lane() {
+    let (_temporary, mut controller, asset, release) =
+        pending_blueprint_recovery("MemoryRecoveryHost");
+    let session = controller.session.as_ref().unwrap().clone();
+    let documents = session.document_session().unwrap();
+    let cursor = session.author_cursor().unwrap().unwrap();
+    let accepted = documents.state().unwrap();
+    release.send(()).unwrap();
+    drain_document_recovery(&mut controller);
+    assert_eq!(session.author_cursor().unwrap(), Some(cursor));
+    let state = documents.state().unwrap();
+    assert_eq!(state.recovery_synced, cursor.seq);
+    assert_eq!(state.saved_through, accepted.saved_through);
+    assert!(state.dirty);
+    let status = session
+        .query_session_lifecycle(
+            session.manifest().project_id,
+            cell_project::ProjectRevision::new(accepted.saved_through),
+            cursor,
+        )
+        .unwrap();
+    assert_eq!(status.recovery_synced, cursor);
+    assert!(status.unpublished && !status.fully_published);
+    let saved = pollster::block_on(documents.open_saved_document(asset)).unwrap();
+    let author = documents.current_open_document(asset).unwrap();
+    assert_ne!(author.working.encode(), saved.working.encode());
 }
 
 #[test]
 fn project_switch_drains_the_old_session_recovery_without_touching_new_project() {
-    use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
-
-    let (temporary, mut controller) = controller_fixture("MemoryRecoverySwitch");
-    let old_project = controller.current_project_id().unwrap();
-    let asset: AssetId =
-        create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
-            .parse()
-            .unwrap();
-    controller.enable_blueprint_session_edits_for_test();
-    let opened = controller.open_document(old_project, asset);
-    drain_scene_tasks(&mut controller, opened);
-    let created = controller.apply_blueprint_edit(BlueprintEditAction {
-        context: controller.blueprint_edit_context().unwrap(),
-        kind: BlueprintEditKind::Create {
-            template: blueprint_editor::NodeTemplate::Text,
-            position: math::Vec2::ZERO,
-        },
-    });
-    drain_scene_tasks(&mut controller, created);
-    let old_cursor = controller.session.as_ref().unwrap().edit_cursor().unwrap();
-    assert!(controller.session_recovery.has_work());
-
+    let (temporary, mut controller, asset, release) =
+        pending_blueprint_recovery("MemoryRecoverySwitch");
+    let old = controller.session.as_ref().unwrap().clone();
+    let old_project = old.manifest().project_id;
+    let documents = old.document_session().unwrap();
+    let accepted = documents.state().unwrap();
+    let body = documents
+        .current_open_document(asset)
+        .unwrap()
+        .working
+        .encode();
     let other_path = temporary.path().join("Other.cell");
-    let opened = controller.create_project(ProjectSelection::NativePath(
-        other_path.to_string_lossy().into_owned(),
-    ));
+    let other = ProjectSelection::NativePath(other_path.to_string_lossy().into_owned());
+    // v3 requires the original receipt to drain before a project can be replaced.
+    let blocked = controller.create_project(other.clone());
+    assert_eq!(
+        blocked.error_code,
+        Some(ProjectControllerErrorCode::Session(
+            ProjectSessionErrorCode::Busy
+        ))
+    );
+    assert_eq!(controller.current_project_id(), Some(old_project));
+    assert!(!other_path.exists());
+    release.send(()).unwrap();
+    drain_document_recovery(&mut controller);
+    let synced = documents.state().unwrap();
+    assert_eq!(synced.recovery_synced, accepted.author);
+    assert_eq!(synced.saved_through, accepted.saved_through);
+    assert!(synced.dirty);
+    let closed = controller.close_project();
     assert!(
-        drain_scene_tasks(&mut controller, opened)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        closed.error_code.is_none() && closed.model_changed,
+        "{closed:?}"
+    );
+    drop(old);
+    let opened = controller.create_project(other);
+    let outcomes = drain_scene_tasks(&mut controller, opened);
+    assert!(
+        outcomes.iter().all(|o| o.error_code.is_none()),
+        "{outcomes:?}"
     );
     let other_project = controller.current_project_id().unwrap();
     assert_ne!(other_project, old_project);
-    controller.session_recovery.tick_after_for_test(300);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while controller.session_recovery.has_work() {
-        controller.poll_async();
-        assert!(
-            std::time::Instant::now() < deadline,
-            "old recovery did not drain"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    controller.poll_async(); // release the retired project handle after its receipt
-    assert_eq!(controller.current_project_id(), Some(other_project));
-    drop(controller);
+    let current = controller.session.as_ref().unwrap().clone();
+    let initial = current.document_session().unwrap().state().unwrap();
+    assert!(!initial.dirty);
 
-    let mut reopened = ProjectController::new();
-    let old_path = temporary.path().join("MemoryRecoverySwitch.cell");
-    let opened = reopened.open_project(ProjectSelection::NativePath(
-        old_path.to_string_lossy().into_owned(),
-    ));
-    assert!(
-        drain_scene_tasks(&mut reopened, opened)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
-    );
-    let candidates =
-        pollster::block_on(reopened.session.as_ref().unwrap().recovery_candidates()).unwrap();
-    assert!(
-        candidates
-            .iter()
-            .any(|candidate| candidate.session == old_cursor.session
-                && candidate.last_seq == old_cursor.seq)
+    // Cold-open through a fresh provider. v3 restores the synchronized author
+    // directly, while Saved must still select the original graph.
+    let provider =
+        DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("reader"));
+    crate::session_api::configure_product_provider(&provider).unwrap();
+    let reopened = pollster::block_on(provider.open_document_project(
+        ProjectLocator::DesktopPath(temporary.path().join("MemoryRecoverySwitch.cell")),
+        ProjectAccessMode::ReadOnly,
+    ))
+    .unwrap();
+    let author = pollster::block_on(reopened.open_document(asset)).unwrap();
+    assert_eq!(author.baseline.project(), old_project);
+    assert_eq!(reopened.state().unwrap(), synced);
+    assert_eq!(author.working.encode(), body);
+    let saved = pollster::block_on(reopened.open_saved_document(asset)).unwrap();
+    assert_ne!(saved.working.encode(), body);
+    assert_eq!(controller.current_project_id(), Some(other_project));
+    assert_eq!(
+        current.document_session().unwrap().state().unwrap(),
+        initial
     );
 }
 

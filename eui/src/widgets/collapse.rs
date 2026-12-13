@@ -1238,13 +1238,26 @@ impl Widget for Collapse {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Collapse {
-
     fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics {
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited collapse semantics")
+    }
+
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        // 展开状态需要扫描条目，结构子槽的遍历由 Scene 另行计费。
+        crate::SemanticsBudget::reserve(
+            &mut budget.children,
+            self.items.len(),
+            budget.limits.scanned_children,
+        )?;
+        Ok(WidgetSemantics {
             role: SemanticsRole::Group,
-            expanded: Some(!self.active_keys().is_empty()),
+            expanded: Some(self.items.iter().any(CollapseItem::is_expanded)),
             ..WidgetSemantics::default()
-        }
+        })
     }
 
     fn semantics_children(&self) -> Vec<crate::SemanticsNode> {

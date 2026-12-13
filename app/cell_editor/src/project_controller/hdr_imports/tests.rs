@@ -1,15 +1,51 @@
 //! HDR 导入流程基础单元测试。
 
 use super::*;
+
+// HDR staged imports need begin_import and project-wide history. The selected
+// document port has neither. Use a real import-capable session for the sender.
+pub(super) async fn import_controller(name: &str) -> (tempfile::TempDir, ProjectController) {
+    use cell_project::{ProjectCreateRequest, ProjectLifecycleCommands, ProjectLifecycleRequest};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut controller = ProjectController::new();
+    controller.set_isolated_user_state_provider_for_test(directory.path().join("user"));
+    let provider = controller.provider.as_deref().unwrap();
+    crate::session_api::configure_product_provider(provider).unwrap();
+    let session = ProjectLifecycleCommands::trusted_local(provider)
+        .execute(ProjectLifecycleRequest::create(ProjectCreateRequest {
+            name: name.into(),
+            locator: Some(cell_project::ProjectLocator::DesktopPath(
+                directory.path().join(format!("{name}.cell")),
+            )),
+        }))
+        .await
+        .into_session()
+        .unwrap();
+    #[cfg(feature = "memory-authoring-test")]
+    reference_receipt_fixture::configure(&session);
+    let opened = controller.apply_task_event(ProjectTaskEvent::ProjectOpened {
+        session,
+        projects: vec![],
+        label: name.into(),
+        browser_state: None,
+        scene_tool_state: None,
+        scene_tool_warning: None,
+    });
+    assert!(
+        opened.model_changed && opened.error_code.is_none(),
+        "{opened:?}"
+    );
+    (directory, controller)
+}
+
 #[cfg(feature = "memory-authoring-test")]
 #[test]
 fn hdr_direct_accepted_reply_never_cleans_up_or_overwrites_newer_author_history() {
     pollster::block_on(async {
-        let (_dir, mut controller) =
-            super::super::tests::controller_fixture("HdrAcceptedLateReply");
+        let (_dir, mut controller) = import_controller("HdrAcceptedLateReply").await;
         let project = controller.current_project_id().unwrap();
         let session = controller.session.clone().unwrap();
-        reference_receipt_fixture::configure(&session);
         let baseline = session.current_catalog().unwrap();
         let published = cell_project::ProjectRevision::new(
             session.current_explorer_snapshot().unwrap().generation,
@@ -58,9 +94,29 @@ fn hdr_direct_accepted_reply_never_cleans_up_or_overwrites_newer_author_history(
         // A different project/view cannot consume this origin as its own.
         let (_other_dir, mut other) =
             super::super::tests::controller_fixture("HdrAcceptedOtherProject");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while other.document_directory.needs_poll() {
+            if let Some(result) = other.poll_async() {
+                assert!(result.error_code.is_none(), "{result:?}");
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "directory did not load"
+            );
+            std::thread::yield_now();
+        }
         let other_session = other.session.clone().unwrap();
+        let other_cursor = other_session.author_cursor().unwrap().unwrap();
+        let documents = other_session.document_session().unwrap();
+        let other_state = documents.state().unwrap();
+        let other_manifest = documents
+            .project_manifest(cell_project::ProjectDocumentSource::Author)
+            .unwrap();
         let other_catalog = other_session.current_catalog().unwrap();
-        let other_cursor = other_session.edit_cursor().unwrap();
+        assert_eq!(other_catalog.project_id, other_manifest.project_id);
+        assert_eq!(other_catalog.project_name, other_manifest.name);
+        assert_eq!(other_catalog.created_at, other_manifest.created_at);
+        assert_eq!(other_catalog.updated_at, other_manifest.updated_at);
         let generation = controller.session_binding_generation;
         let stale = other.apply_task_event(ProjectTaskEvent::PackageImportCompleted {
             project,
@@ -77,7 +133,14 @@ fn hdr_direct_accepted_reply_never_cleans_up_or_overwrites_newer_author_history(
             reply: HdrReply::Completed(receipt),
         });
         assert!(!stale.model_changed);
-        assert_eq!(other_session.edit_cursor().unwrap(), other_cursor);
+        assert_eq!(other_session.author_cursor().unwrap(), Some(other_cursor));
+        assert_eq!(documents.state().unwrap(), other_state);
+        assert_eq!(
+            documents
+                .project_manifest(cell_project::ProjectDocumentSource::Author)
+                .unwrap(),
+            other_manifest
+        );
         assert_eq!(other_session.current_catalog().unwrap(), other_catalog);
 
         // The actual author has advanced to M (Undo). Consume the late N
@@ -128,7 +191,7 @@ fn hdr_direct_accepted_reply_never_cleans_up_or_overwrites_newer_author_history(
 #[test]
 fn hdr_unknown_author_reply_uses_original_binding_then_explicit_save() {
     pollster::block_on(async {
-        let (_dir, mut controller) = super::super::tests::controller_fixture("HdrUnknownApp");
+        let (_dir, mut controller) = import_controller("HdrUnknownApp").await;
         let project = controller.current_project_id().unwrap();
         let mut bytes = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
         bytes.extend([128, 64, 32, 130, 128, 16, 0, 133]);
@@ -143,7 +206,6 @@ fn hdr_unknown_author_reply_uses_original_binding_then_explicit_save() {
             )
             .unwrap();
         let session = controller.session.clone().unwrap();
-        reference_receipt_fixture::configure(&session);
         let max_output_blocks = request.options.limits.max_output_blocks;
         let source_identity = request.options.source.clone();
         let job = ProjectHdrTextureImport::begin(

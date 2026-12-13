@@ -13,6 +13,8 @@
   - 不依赖 `wgpu`、`render`、`pathtrace`、`eui_winit`、`rfd`、`cell_audio`、`cell_icons/builtin`、`frontend/*` 或 `wasmtime`/`cranelift`。
   - 不另建第二套作品权威、历史或持久化通道；一切作品修改仍经 `ProjectSession` / `ProjectDocumentSession` 的正式 Command 路径。
 
+[文档端口](src/document_port.rs) 投影资源目录时沿用作者清单的创建和更新时间，重复查询同一状态不会改变时间戳。编辑器 UI 自动化按接受编辑后的作者版本读取文档资源并校验权限。操作回执交付时重新授权，原观察仍同时受保存版本和作者游标约束。
+
 ## 模块导航
 
 - 超轻量协议与 MCP 传输层：[Cell Editor Protocol](../protocol/README.md)

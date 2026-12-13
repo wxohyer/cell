@@ -44,6 +44,8 @@ Scene 为活动树和全部拥有节点分别维护稳定 ID 路径索引；焦�
 Collapse 使用固定潜在槽 `2i`（HeaderExtra）与 `2i+1`（正文），扫描前计入全部潜在槽；
 缺少 HeaderExtra 或 motion 为零的正文槽为合法空槽。Visibility 有 child 时保留单个潜在槽，
 只有 Visible 状态暴露活动 child。关闭再打开保留原 WidgetId。
+有界观察时，Visibility 提供默认容器语义。Collapse 返回分组及展开状态，
+计算展开状态前先按条目数扣除扫描预算，子槽遍历另行计费。
 
 `Widget::bounded_semantics_child_clip(slot)` 是常数时间、只读的逐槽额外裁剪，rect 位于父节点
 保留坐标空间。收集器先按父级继承 translation 将父 clip 和逐槽 clip 移到窗口逻辑空间并求交，

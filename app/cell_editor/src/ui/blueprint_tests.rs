@@ -22,6 +22,7 @@ pub(super) fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutc
     let pending = |app: &CellEditor| {
         app.project_controller.has_pending_operation()
             || app.project_controller.has_pending_publication()
+            || app.project_controller.document_work_pending_for_test()
             || app.project_controller.has_pending_author_operation()
             || app.project_controller.background_read_in_flight_for_test()
     };
@@ -82,11 +83,11 @@ pub(super) fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutc
     }
 }
 
-fn app(temporary: &tempfile::TempDir) -> CellEditor {
+pub(super) fn app(temporary: &tempfile::TempDir) -> CellEditor {
     let mut app =
         CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
     app.project_controller
-        .set_user_state_root_for_test(temporary.path().join("user-state"));
+        .set_product_user_state_provider_for_test(temporary.path().join("user-state"));
     app
 }
 

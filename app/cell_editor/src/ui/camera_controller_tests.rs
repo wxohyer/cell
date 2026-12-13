@@ -25,6 +25,7 @@ pub(super) fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutc
         if !app.project_controller.has_pending_operation()
             && !app.project_controller.has_pending_author_operation()
             && !app.project_controller.has_pending_publication()
+            && !app.project_controller.document_work_pending_for_test()
             && !app.project_controller.scene_residency_loading()
             && !app.recovery_prompt_needs_frame()
         {

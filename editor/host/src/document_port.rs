@@ -565,6 +565,9 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
             .session
             .project_manifest(ProjectDocumentSource::Author)?;
         let mut catalog = ResourceCatalog::new(manifest.project_id, manifest.name);
+        // Reading a projection must not advance the author's timestamps.
+        catalog.created_at = manifest.created_at;
+        catalog.updated_at = manifest.updated_at;
         let records = self.records()?;
         if let Some(cause) = &records.catalog_error {
             return Err(cause.clone());

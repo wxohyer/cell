@@ -859,8 +859,7 @@ fn hdr_recovery_published_then_undo_is_not_a_not_published_proof() {
 #[test]
 fn hdr_rejected_recovery_required_is_never_classified_as_definite_failure() {
     pollster::block_on(async {
-        let (_dir, mut controller) =
-            super::super::tests::controller_fixture("HdrRejectedRecovery");
+        let (_dir, mut controller) = super::tests::import_controller("HdrRejectedRecovery").await;
         let owner = retained(&mut controller, false).await;
         controller.hdr_imports.retained = None;
         let owner = Arc::try_unwrap(owner).ok().unwrap();

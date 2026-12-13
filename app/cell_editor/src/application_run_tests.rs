@@ -363,6 +363,8 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
         let mut scene = adapter
             .decode(&adapter.create_document(root.asset).unwrap())
             .unwrap();
+        // Only the Prefab supplies behavior in this fixture.
+        scene.attachment = None;
         scene
             .instantiate_prefab(&mut ids, None, asset, "Test Prefab")
             .unwrap();

@@ -5,7 +5,7 @@
 mod binding_tests;
 
 use super::blueprint_tests::{create_asset, fixture as empty_project, open, settle};
-use super::library_ui_value_tests::{connect, create_bound_call, create_print};
+use super::library_ui_value_tests::{connect, create_print};
 use super::ui_behavior_tests as ui_test;
 use super::*;
 use crate::application_runtime_host::SceneAnimatorAccess;
@@ -16,9 +16,7 @@ use crate::spatial_author_document::SceneAuthorSurface;
 use blueprint_editor::{BindingId, NodeId};
 use cell_blueprint_function::{CallablePortRole, derive_port_id};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
-use cell_project::ProjectCommand;
-#[cfg(not(feature = "memory-authoring-test"))]
-use cell_project::ProjectCommandStatus;
+use cell_project::{ProjectCommand, ProjectCommandStatus, ProjectSessionHandle};
 use cell_semantics::{SemanticActionRequest, SemanticName, SemanticRef, SemanticValue};
 use std::{collections::BTreeMap, time::Duration};
 
@@ -27,94 +25,106 @@ fn scene_body(app: &CellEditor, asset: db::AssetId) -> cell_3d::document::SceneD
         .decode(&ui_test::author(app, asset).document.bytes)
         .unwrap()
 }
-fn action(
+fn move_animator(
     app: &mut CellEditor,
     asset: db::AssetId,
-    target: SemanticRef,
-    operation: &str,
-    arguments: BTreeMap<SemanticName, SemanticValue>,
+    entity: cell_3d::document::SceneEntityId,
+    x: f64,
 ) {
     let before = ui_test::author(app, asset);
     let session = app.project_controller.automation_session().unwrap();
     let generation = app.project_controller.automation_generation();
     let project = session.manifest().project_id;
     assert_eq!(project, before.project);
-    let command = ProjectCommand::ApplySemanticAction {
+    let command = scene_editor::plan_scene_scalar_edit(
         asset,
-        request: SemanticActionRequest {
-            request_id: SystemIdGenerator.generate(),
-            target,
-            operation: operation.parse().unwrap(),
-            arguments,
-            expected_revision: Some(before.document.revision),
-            dry_run: false,
+        &scene_editor::SceneProjectAdapter::new()
+            .decode(&before.document.bytes)
+            .unwrap(),
+        before.document.revision,
+        &scene_editor::SceneEditRequest::SetTranslation {
+            entity,
+            translation: [x, 0., 0.],
         },
-    };
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        // Match GUI/Bridge author editing: prepare freezes both the published
-        // revision and author cursor, apply accepts one edit without publishing.
-        let cursor = session.edit_cursor().unwrap();
-        let history = session.history_state().unwrap();
-        let prepared = pollster::block_on(session.prepare_session_edit(
-            SystemIdGenerator.generate(),
-            command,
-            operation.into(),
-            before.project_revision,
-            cursor,
-        ))
-        .unwrap();
-        assert_eq!(session.edit_cursor().unwrap(), cursor);
-        assert_eq!(session.history_state().unwrap(), history);
-        assert_eq!(
-            ui_test::author(app, asset),
-            before,
-            "prepare must not author or publish"
-        );
-        let accepted = pollster::block_on(session.apply_prepared_session_edit(prepared)).unwrap();
-        assert_eq!(
-            accepted.status,
-            cell_project::ProjectSessionEditStatus::AcceptedInSession,
-            "{accepted:?}"
-        );
-        assert!(accepted.diagnostics.is_empty(), "{accepted:?}");
-        assert_eq!(accepted.published_revision, before.project_revision);
-        assert_eq!(accepted.from, cursor);
-        assert_eq!(accepted.to.session, cursor.session);
-        assert_eq!(accepted.to.seq, cursor.seq + 1);
-        assert_eq!(accepted.history.undo_len, history.undo_len + 1);
-        assert_eq!(accepted.history.redo_len, 0);
-        assert!(!accepted.changes.is_empty());
-        let next = accepted.to;
-        let outcome = app.project_controller.consume_automation_session_result(
+        &mut SystemIdGenerator,
+    )
+    .unwrap()
+    .unwrap();
+    let documents = session.document_session().unwrap();
+    let baseline = documents.current_open_document(asset).unwrap().baseline;
+    let state = documents.state().unwrap();
+    let cursor = session.author_cursor().unwrap().unwrap();
+    let history = documents.document_history(baseline).unwrap();
+    assert_eq!(baseline.project_revision(), before.project_revision);
+    assert_eq!(baseline.document_revision(), before.document.revision);
+    let id = SystemIdGenerator.generate();
+    let prepared =
+        pollster::block_on(documents.prepare_document_command(baseline, id, command)).unwrap();
+    assert_eq!(session.author_cursor().unwrap(), Some(cursor));
+    assert_eq!(documents.document_history(baseline).unwrap(), history);
+    assert_eq!(documents.state().unwrap(), state);
+    assert_eq!(
+        ui_test::author(app, asset),
+        before,
+        "prepare must not author or publish"
+    );
+
+    let receipt = pollster::block_on(documents.apply_prepared_document_command(prepared)).unwrap();
+    let accepted = receipt.result;
+    assert_eq!(accepted.command_id, id);
+    assert_eq!(
+        accepted.status,
+        ProjectCommandStatus::AcceptedInSession,
+        "{accepted:?}"
+    );
+    assert!(accepted.diagnostics.is_empty(), "{accepted:?}");
+    assert_eq!(accepted.diff.from_revision, before.project_revision);
+    assert_eq!(accepted.diff.to_revision, accepted.revision);
+    assert!(!accepted.diff.changes.is_empty());
+    assert_eq!(accepted.history.undo_len, history.undo_len + 1);
+    assert_eq!(accepted.history.redo_len, 0);
+    assert_eq!(
+        documents.document_history(receipt.baseline).unwrap(),
+        accepted.history
+    );
+    let next = session.author_cursor().unwrap().unwrap();
+    assert_eq!(next.session, cursor.session);
+    assert_eq!(next.seq, cursor.seq + 1);
+    assert_eq!(accepted.revision.value(), next.seq);
+    let outcome = app
+        .project_controller
+        .consume_automation_result_from_source(
             project,
             generation,
             session.clone(),
-            accepted,
+            accepted.clone(),
         );
-        settle(app, Some(outcome));
-        let after = ui_test::author(app, asset);
-        assert_eq!(
-            after.project_revision, before.project_revision,
-            "author acceptance does not publish"
-        );
-        assert_eq!(after.document.revision, before.document.revision + 1);
-        assert!(after.document.dirty);
-        assert_ne!(after.document.bytes, before.document.bytes);
-        assert_eq!(session.edit_cursor().unwrap(), next);
-        return;
-    }
-    #[cfg(not(feature = "memory-authoring-test"))]
-    let outcome = {
-        let result =
-            pollster::block_on(session.execute_command(command, operation.into())).unwrap();
-        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
-        app.project_controller
-            .consume_automation_result(project, generation, result)
-    };
-    #[cfg(not(feature = "memory-authoring-test"))]
+    app.project_controller
+        .confirm_consumed_document_result(session.clone(), accepted);
     settle(app, Some(outcome));
+    let after = ui_test::author(app, asset);
+    assert_eq!(after.project_revision, receipt.baseline.project_revision());
+    assert_eq!(after.document.revision, before.document.revision + 1);
+    assert!(after.document.dirty);
+    assert_ne!(after.document.bytes, before.document.bytes);
+    assert_eq!(session.author_cursor().unwrap(), Some(next));
+    // v3 advances Author on accept. Recovery must not advance the Saved selection.
+    assert_eq!(
+        documents.state().unwrap().saved_through,
+        state.saved_through
+    );
+    assert_eq!(after.saved_revision, before.saved_revision);
 }
+
+fn scene_history(
+    session: &ProjectSessionHandle,
+    asset: db::AssetId,
+) -> cell_project::ProjectHistoryState {
+    let documents = session.document_session().unwrap();
+    let baseline = documents.current_open_document(asset).unwrap().baseline;
+    documents.document_history(baseline).unwrap()
+}
+
 fn behavior_action(
     app: &mut CellEditor,
     target: SemanticRef,
@@ -198,16 +208,130 @@ fn bind_animator(
     binding
 }
 
+// Scene v3 validates new model and animation references on resource import.
+// Build the initial owner with typed components and library declarations only.
+// The actual placements, context edits, event, wiring and Save use Project Commands.
+fn import_animator_scene(
+    app: &mut CellEditor,
+    model: db::AssetId,
+    clip: db::AssetId,
+) -> (db::AssetId, [BindingId; 2], [NodeId; 3]) {
+    use cell_3d::document::{SceneBehaviorTarget, SceneComponentKind, SceneDocument};
+    let mut ids = SystemIdGenerator;
+    let asset: db::AssetId = ids.generate();
+    let mut scene = SceneDocument::new("Animator");
+    let mut behavior = blueprint_editor::behavior::deterministic_initial_behavior(asset.into_raw());
+    let bindings = ["Animator A", "Animator B"].map(|name| {
+        let entity = scene.create_entity(&mut ids, None, name).unwrap();
+        scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::MeshRenderer {
+                    model,
+                    material_bindings: vec![],
+                    cast_shadows: true,
+                    receive_shadows: true,
+                },
+            )
+            .unwrap();
+        let component = scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::Animator {
+                    controller: None,
+                    clips: vec![clip],
+                    autoplay: true,
+                    speed: 1.,
+                },
+            )
+            .unwrap();
+        let id = ids.generate();
+        behavior
+            .definition
+            .bindings
+            .push(blueprint_editor::BindingDeclaration {
+                id,
+                name: name.into(),
+                kind: blueprint_editor::BindingKind::LocalTarget,
+            });
+        behavior
+            .slot
+            .targets
+            .insert(id, SceneBehaviorTarget::Component { entity, component });
+        id
+    });
+    let graph = behavior.definition.main_event_graph.unwrap();
+    let calls = ["seek_seconds", "read_seconds", "read_seconds"].map(|function| {
+        let entry = crate::builtin_function_libraries::catalog()
+            .iter()
+            .find(|entry| {
+                entry.library.id == "org.cell.scene_animator"
+                    && entry.reference.identity.function_id == function
+            })
+            .unwrap()
+            .clone();
+        blueprint_editor::function_library::create_call(
+            &mut behavior.definition,
+            graph,
+            entry,
+            [300., 150.],
+        )
+        .unwrap()
+    });
+    scene.attachment = Some(blueprint_editor::BehaviorAttachment::from_inline(
+        ids.generate(),
+        behavior,
+    ));
+    let command = ProjectCommand::ImportDocumentResources {
+        resources: vec![cell_project::ProjectDocumentResourceImport {
+            asset: db::AssetImport {
+                id: asset,
+                kind: db::AssetKind::Scene,
+                path: db::AssetPath::new("Animator.scene").unwrap(),
+                display_name: "Animator".into(),
+                tags: Default::default(),
+                message: "Import Animator scene".into(),
+                bytes: scene_editor::SceneProjectAdapter::new()
+                    .encode(&scene)
+                    .unwrap(),
+            },
+            revision: ids.generate(),
+            blobs: vec![],
+        }],
+    };
+    let session = app.project_controller.automation_session().unwrap();
+    let documents = session.document_session().unwrap();
+    let (result, _) = pollster::block_on(crate::session_api::execute_document_resource_command(
+        documents,
+        documents.current_revision().unwrap(),
+        ids.generate(),
+        command,
+    ))
+    .unwrap_or_else(|failure| panic!("Scene import failed: {}", failure.error));
+    assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+    let outcome = app
+        .project_controller
+        .consume_automation_result_from_source(
+            session.manifest().project_id,
+            app.project_controller.automation_generation(),
+            session.clone(),
+            result.clone(),
+        );
+    app.project_controller
+        .confirm_consumed_document_result(session, result);
+    settle(app, Some(outcome));
+    (asset, bindings, calls)
+}
+
 pub(super) fn fixture(sum: bool) -> (tempfile::TempDir, CellEditor, db::AssetId, NodeId) {
     let (temporary, mut app, _) = empty_project();
-    let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
-    open(&mut app, scene);
     let imported = app.project_controller.scene_import_glb(
         include_bytes!("../../fixtures/four-stroke-engine.glb").to_vec(),
         "animator-source.glb".into(),
     );
     settle(&mut app, Some(imported));
-    open(&mut app, scene);
     let catalog = app.project_controller.current_catalog_for_test().unwrap();
     let model = catalog
         .assets
@@ -221,69 +345,13 @@ pub(super) fn fixture(sum: bool) -> (tempfile::TempDir, CellEditor, db::AssetId,
         .find(|asset| asset.kind == db::AssetKind::Animation)
         .unwrap()
         .id;
-    let mut targets = Vec::new();
-    for (name, x) in [("Animator A", -1.25), ("Animator B", 1.25)] {
-        let outcome = app.project_controller.scene_submit_edit(
-            scene_editor::SceneEditRequest::CreateEntity {
-                parent: None,
-                name: name.into(),
-            },
-            "创建动画对象",
-            true,
-        );
-        settle(&mut app, Some(outcome));
-        let entity = app.project_controller.scene_selected_entity().unwrap();
-        let outcome = app.project_controller.scene_submit_edit(
-            scene_editor::SceneEditRequest::SetTransform {
-                entity,
-                transform: cell_3d::document::SceneTransform {
-                    translation: [x, 0., 0.],
-                    ..Default::default()
-                },
-            },
-            "分开放置动画对象",
-            false,
-        );
-        settle(&mut app, Some(outcome));
-        action(
-            &mut app,
-            scene,
-            scene_editor::entity_ref(scene, entity),
-            "scene.component_add",
-            BTreeMap::from([
-                (
-                    "scene.component_kind".parse().unwrap(),
-                    SemanticValue::Text("mesh_renderer".into()),
-                ),
-                (
-                    "scene.model".parse().unwrap(),
-                    SemanticValue::Text(model.to_string()),
-                ),
-            ]),
-        );
-        let outcome = app.project_controller.scene_submit_edit(
-            scene_editor::SceneEditRequest::AddAnimator {
-                entity,
-                clips: vec![clip],
-            },
-            "添加真实动画来源",
-            false,
-        );
-        settle(&mut app, Some(outcome));
-        let body = scene_body(&app, scene);
-        targets.push(
-            *body.entities[&entity]
-                .components
-                .iter()
-                .find(|id| {
-                    matches!(
-                        body.components[id].kind,
-                        cell_3d::document::SceneComponentKind::Animator { .. }
-                    )
-                })
-                .unwrap(),
-        );
-    }
+    let (scene, [first, second], [seek, read, other]) =
+        import_animator_scene(&mut app, model, clip);
+    open(&mut app, scene);
+    let body = scene_body(&app, scene);
+    assert_eq!(body.roots.len(), 2);
+    move_animator(&mut app, scene, body.roots[0], -1.25);
+    move_animator(&mut app, scene, body.roots[1], 1.25);
     super::application_run_tests::install_scene_preview_camera(&mut app);
     let outcome = app
         .project_controller
@@ -297,11 +365,16 @@ pub(super) fn fixture(sum: bool) -> (tempfile::TempDir, CellEditor, db::AssetId,
     settle(&mut app, None);
     let outcome = app.project_controller.ensure_spatial_ready_handler();
     settle(&mut app, Some(outcome));
-    let first = bind_animator(&mut app, scene, targets[0], "Animator A");
-    let second = bind_animator(&mut app, scene, targets[1], "Animator B");
-    let seek = create_bound_call(&mut app, "org.cell.scene_animator", "seek_seconds", first);
-    let read = create_bound_call(&mut app, "org.cell.scene_animator", "read_seconds", first);
-    let other = create_bound_call(&mut app, "org.cell.scene_animator", "read_seconds", second);
+    for (node, binding) in [(seek, first), (read, first), (other, second)] {
+        ui_test::edit(
+            &mut app,
+            BlueprintEditKind::SetProperty {
+                node,
+                name: "blueprint.library_context".into(),
+                value: blueprint_editor::function_library::context_value(binding),
+            },
+        );
+    }
     let namespace = crate::builtin_function_libraries::scene_animator::registered()
         .spec()
         .namespace;
@@ -432,7 +505,7 @@ fn real_project_animator_bound_library_uses_frozen_sources_and_keeps_author_hist
     let (_temporary, mut app, asset, _) = fixture(false);
     let before = ui_test::author(&app, asset);
     let session = app.project_controller.application_run_source().unwrap().0;
-    let history = session.history_state().unwrap();
+    let history = scene_history(&session, asset);
     let cursor = session.author_cursor().unwrap();
     super::application_run_tests::start(&mut app);
     assert_real_source(&app);
@@ -480,7 +553,7 @@ fn real_project_animator_bound_library_uses_frozen_sources_and_keeps_author_hist
         "accepted output survives grant revocation"
     );
     assert_eq!(ui_test::author(&app, asset), before);
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(scene_history(&session, asset), history);
     assert_eq!(session.author_cursor().unwrap(), cursor);
     app.stop_application_run();
     ui_test::frame(&mut app);
@@ -572,7 +645,7 @@ fn real_project_animator_pending_query_revoke_rechecks_before_any_print_and_new_
     });
     let before = ui_test::author(&app, asset);
     let session = app.project_controller.application_run_source().unwrap().0;
-    let history = session.history_state().unwrap();
+    let history = scene_history(&session, asset);
     let cursor = session.author_cursor().unwrap();
     super::application_run_tests::start(&mut app);
     assert_real_source(&app);
@@ -616,7 +689,7 @@ fn real_project_animator_pending_query_revoke_rechecks_before_any_print_and_new_
     drop(shared);
     assert!(ui_test::print_texts(&app).is_empty());
     assert_eq!(ui_test::author(&app, asset), before);
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(scene_history(&session, asset), history);
     assert_eq!(session.author_cursor().unwrap(), cursor);
     app.stop_application_run();
     ui_test::frame(&mut app);
@@ -958,12 +1031,12 @@ fn export_saved_scene_animator_qa_project_from_formal_commands() {
         "graphs":definition.graphs,"library_imports":definition.library_imports,
         "animators":scene.components.values().filter(|component| matches!(component.kind,cell_3d::document::SceneComponentKind::Animator{..})).collect::<Vec<_>>(),
         "recipe":[
-            "正式创建 Project、Scene；scene_import_glb 导入 fixtures/four-stroke-engine.glb，并选择导入 Model/Animation",
+            "正式创建 Project；scene_import_glb 导入 fixtures/four-stroke-engine.glb，并选择导入 Model/Animation",
             "正式Project Command创建额外Prefab作为冷导航验收目标，切回Scene Logic后统一Save；导出发生在原writer正常退休之后",
-            "Scene Command 创建 Animator A/B，分别平移 x=-1.25/+1.25；各添加引用同一 Model 的 MeshRenderer 与引用同一 Clip 的 Animator",
+            "ImportDocumentResources 导入带 Animator A/B 的场景、绑定和三个函数库调用；两个对象引用同一 Model 和 Clip，通过 Scene 命令分别平移 x=-1.25/+1.25",
             "Scene Command 创建主相机；Project Command 将 Scene 设为 main；切到 Scene Logic 并 ensure scene.ready",
-            "behavior.binding_create(local_target) 创建 Animator A/B，再 behavior.local_bind 绑定各完整 ComponentRef",
-            "blueprint.library_call_create 创建 seek_seconds(A)、read_seconds(A/B)，blueprint.node_property_set 指定Binding与seek seconds=0.25",
+            "场景初始数据含 Animator A/B 的 local_target 声明和对应组件身份，导入时由工程和领域校验",
+            "blueprint.property_set 为 seek_seconds(A)、read_seconds(A/B) 指定 Binding 与 seek seconds=0.25",
             "正式连线 scene.ready→seek(A)→Print(read A)→Print(read B)→Delay(2秒)→Print(read A)→Print(read B)；Project Save，排空publication/recovery后关闭Session并原字节导出",
             "Native通过正式Open接入导出目录；Web通过正式目录选择器Import同一目录；Run预期Print 0.25、0，两个真实动画对象随普通帧推进",
             "在输出面板分别撤销动画读取/定位权限；Bridge run.scene_animator.revoke需要原Run、当前grant_generation和access=read|seek；Stop后新Run重置grant，保存冷重开保留作者Binding"

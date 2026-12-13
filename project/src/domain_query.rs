@@ -1208,12 +1208,6 @@ pub(crate) fn query_selected_document(
     if let Some(projection) = projection {
         projection.validate(request)?;
     }
-    if !adapter.supports_independent_working_read(request.asset, root) {
-        return Err(error(
-            ProjectErrorCode::Unsupported,
-            "selected document requires a source-dependent query producer",
-        ));
-    }
     let metadata = projected::ProjectedMetadata {
         project: baseline.project(),
         asset: request.asset,
@@ -1222,6 +1216,24 @@ pub(crate) fn query_selected_document(
         dirty,
         read_only,
     };
+    // The operation schema belongs to the adapter. No document rows or
+    // referenced assets are read for a validated schema-only projection.
+    if let Some(projection) = projection.filter(|p| p.schema_only) {
+        crate::domain_preparation::prepare_environment(
+            adapter,
+            &mut crate::reference_format::Budget::cold(),
+        )?;
+        let schema = adapter.document_operation_schema()?;
+        let view = projected::projected_view(metadata, schema, None, projection)?;
+        projected::validate_projected_size(&view)?;
+        return Ok(DomainQueryResult::Projected(view));
+    }
+    if !adapter.supports_independent_working_read(request.asset, root) {
+        return Err(error(
+            ProjectErrorCode::Unsupported,
+            "selected document requires a source-dependent query producer",
+        ));
+    }
     render_working_page(
         adapter,
         root,

@@ -83,23 +83,13 @@ impl FrozenEditorUiSource {
         if !self.is_live() {
             return Err(editor_error("stale_observation"));
         }
-        if self
-            .source
-            .session
-            .author_cursor()
-            .map_err(|_| editor_error("busy"))?
-            != self.source.author_cursor
-            || self
-                .source
-                .session
-                .current_explorer_snapshot()
-                .map_err(|_| editor_error("busy"))?
-                .generation
-                != self.source.published_revision.value()
-        {
-            return Err(editor_error("revision_conflict"));
-        }
-        Ok(())
+        self.source.check_state_port().map_err(|error| {
+            if error.code() == cell_project::ProjectSessionErrorCode::RevisionConflict {
+                editor_error("revision_conflict")
+            } else {
+                editor_authorization_error(error)
+            }
+        })
     }
     pub fn validate_before_dispatch(&self, now: &EditorUiGuardState) -> Result<(), BridgeError> {
         if !now.live
@@ -131,7 +121,7 @@ impl FrozenEditorUiSource {
             .authorize_asset_views(
                 self.context.project,
                 &[self.context.asset],
-                self.source.published_revision,
+                self.source.asset_revision()?,
             )
             .map_err(editor_authorization_error)?;
         if self.access == EditorUiAccess::Perform
@@ -260,7 +250,7 @@ impl Automation {
             .ok_or_else(|| editor_error("instance_changed"))?;
         let source = SourceLease::capture(session, ctx.session_generation)?;
         source.check(ctx)?;
-        if c.project != source.project || c.project_revision != source.published_revision {
+        if c.project != source.project || c.project_revision != source.asset_revision()? {
             return Err(editor_error("revision_conflict"));
         }
         let proof = FrozenEditorUiSource {
@@ -317,7 +307,7 @@ impl Automation {
                 pollster::block_on(source.session.read_asset_metadata(
                     source.project,
                     c.asset,
-                    source.published_revision,
+                    source.asset_revision()?,
                 ))
                 .map(|_| ())
                 .map_err(|e| editor_error(&BridgeError::from(e).code))

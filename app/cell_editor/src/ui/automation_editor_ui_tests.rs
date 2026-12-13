@@ -149,7 +149,7 @@ fn authority(app: &CellEditor) -> String {
             snapshot.document_revision,
             snapshot.project_revision,
             snapshot.dirty,
-            session.history_state().unwrap(),
+            inspector_document_history(app),
             session.author_cursor().unwrap()
         )
     )
@@ -218,6 +218,13 @@ fn fixture_call() -> (tempfile::TempDir, CellEditor, blueprint_editor::NodeId) {
         app.project_controller.active_document(),
         Some((asset, EditorKind::Blueprint))
     );
+    // The bridge observes an already visible Inspector. Opening a Blueprint
+    // can leave the member list selected in the secondary sidebar.
+    app.inspector_owner = InspectorOwner::Editor;
+    app.show_blueprint_sidebar_view("properties");
+    app.select_inspector_tab();
+    frame(&mut app);
+    assert!(app.tool_view_visible("properties"));
     app.automation = Some(Automation::start(Arc::new(|| {})).unwrap());
     (directory, app, node)
 }
@@ -463,6 +470,10 @@ fn real_bridge_selection_draft_cancel_confirm_and_input_ack() {
             .blueprint
             .has_unconfirmed_draft(app.declarative.runtime().scene())
     );
+    // Cancelling disables the focused button. Let EUI retire its focus
+    // before capturing the next independent SetValue observation.
+    frame(&mut app);
+    assert_eq!(authority(&app), before);
     let observation = observe(&mut app);
     let (choice, key) = mode_choice(&observation);
     let operation = stage(

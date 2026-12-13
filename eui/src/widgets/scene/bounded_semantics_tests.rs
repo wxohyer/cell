@@ -878,6 +878,38 @@ fn disclosed_number_runtime() -> (UiRuntime, WidgetId, WidgetId, WidgetId, Widge
 }
 
 #[test]
+fn bounded_inspector_observes_visible_wrappers_and_expanded_groups() {
+    let (runtime, number, _, collapse, inner) = disclosed_number_runtime();
+    let scene = runtime.scene();
+    let visible = scene
+        .semantics_subtree_bounded(inner, Default::default())
+        .unwrap();
+    assert!(visible.nodes.iter().any(|node| node.id == number));
+    let group = scene
+        .semantics_subtree_bounded(collapse, Default::default())
+        .unwrap();
+    assert_eq!(group.nodes[0].semantics.role, crate::SemanticsRole::Group);
+    assert_eq!(group.nodes[0].semantics.expanded, Some(true));
+    assert!(group.nodes.iter().any(|node| node.id == number));
+    assert!(
+        !group
+            .nodes
+            .iter()
+            .any(|node| node.semantics.label.as_deref() == Some("unsupported sibling"))
+    );
+    assert_eq!(
+        scene.semantics_subtree_bounded(
+            collapse,
+            SemanticsLimits {
+                scanned_children: 1,
+                ..Default::default()
+            }
+        ),
+        Err(Error::BudgetExceeded)
+    );
+}
+
+#[test]
 fn bounded_disclosed_number_leaf_and_subtree_share_geometry_and_read_only_guards() {
     let (mut runtime, number, row, collapse, inner) = disclosed_number_runtime();
     let leaf = runtime

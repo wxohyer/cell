@@ -15,8 +15,55 @@ use std::{
 const SIZE: Vec2 = Vec2::new(1440., 1000.);
 
 fn ui_main() -> (tempfile::TempDir, CellEditor, db::AssetId, db::AssetId) {
-    let (temp, mut app, other) = fixture();
-    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    use cell_project::{
+        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectDocumentInitialState,
+        ProjectLifecycleCommands, ProjectLocator,
+    };
+
+    // New UI assets include a behavior by default. Seed a genuinely static UI
+    // through the document creation contract so the no-instance path is exercised.
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("blueprint.cell");
+    let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("setup"));
+    crate::session_api::configure_product_provider(&provider).unwrap();
+    let ui = SystemIdGenerator.generate();
+    let adapter = ui_editor::UiProjectAdapter::new();
+    let mut layout = adapter
+        .decode_layout(&adapter.create_layout_document(ui).unwrap())
+        .unwrap();
+    layout.attachment = None;
+    drop(
+        pollster::block_on(
+            ProjectLifecycleCommands::trusted_local(&provider).create_document_project(
+                ProjectCreateRequest {
+                    name: "Static UI".into(),
+                    locator: Some(ProjectLocator::DesktopPath(path.clone())),
+                },
+                ProjectDocumentInitialState {
+                    main: None,
+                    assets: vec![db::AssetImport {
+                        id: ui,
+                        kind: db::AssetKind::Custom("ui".into()),
+                        path: db::AssetPath::new("Static.eui").unwrap(),
+                        display_name: "Static".into(),
+                        tags: Default::default(),
+                        message: "Static UI fixture".into(),
+                        bytes: adapter.encode_layout(&layout).unwrap(),
+                    }],
+                },
+            ),
+        )
+        .unwrap(),
+    );
+    let mut app = super::blueprint_tests::app(&temp);
+    let opened = app
+        .project_controller
+        .open_project(crate::command::ProjectSelection::NativePath(
+            path.to_string_lossy().into_owned(),
+        ));
+    settle(&mut app, Some(opened));
+    let other = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
     open(&mut app, ui);
     let outcome = app
         .project_controller
@@ -40,6 +87,15 @@ fn ui_main() -> (tempfile::TempDir, CellEditor, db::AssetId, db::AssetId) {
 fn port(app: &CellEditor) -> ProjectSessionHandle {
     app.project_controller.application_run_source().unwrap().0
 }
+fn document_history(
+    session: &ProjectSessionHandle,
+    asset: db::AssetId,
+) -> cell_project::ProjectHistoryState {
+    let documents = session.document_session().unwrap();
+    let snapshot = documents.current_open_document(asset).unwrap();
+    documents.document_history(snapshot.baseline).unwrap()
+}
+
 fn author(
     session: &ProjectSessionHandle,
     asset: db::AssetId,
@@ -429,8 +485,14 @@ fn standalone_graph_trial_focuses_real_debug_pause_in_its_canvas() {
     assert_eq!(selected_tool(&app, debug_host), previous_debug);
     assert_eq!(selected_tool(&app, output_host), previous_output);
     app.with_workbench_mut(|workbench| {
-        assert_eq!(workbench.region_bounds(debug_region).size(), Vec2::ZERO);
-        assert_eq!(workbench.region_bounds(output_region).size(), Vec2::ZERO);
+        // A collapsed sidebar keeps the height of the workbench.
+        for region in [debug_region, output_region] {
+            let bounds = workbench.region_bounds(region);
+            assert!(
+                bounds.width() == 0. || bounds.height() == 0.,
+                "{region:?}: {bounds:?}"
+            );
+        }
     });
 }
 
@@ -542,7 +604,7 @@ fn application_control_ui_value_print_reaches_alert_without_another_user_input()
     }
     let session = port(&app);
     let before = author(&session, ui);
-    let history = session.history_state().unwrap();
+    let history = document_history(&session, ui);
     let cursor = session.author_cursor().unwrap();
     start(&mut app);
     // Establish the real surface layout and input focus before the one user action.
@@ -622,7 +684,7 @@ fn application_control_ui_value_print_reaches_alert_without_another_user_input()
         Some("0.375"),
         "completed UI event must publish its Alert before runtime scheduling becomes idle"
     );
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(document_history(&session, ui), history);
     assert_eq!(session.author_cursor().unwrap(), cursor);
     assert_eq!(author(&session, ui), before);
     app.stop_application_run();
@@ -828,7 +890,7 @@ fn application_control_runtime_diagnostic_survives_frames_and_retires_with_autho
     let (_temp, mut app, ui, _) = ui_main();
     let session = port(&app);
     let before = author(&session, ui);
-    let history = session.history_state().unwrap();
+    let history = document_history(&session, ui);
     start(&mut app);
     let original = runtime_host_diagnostic(&mut app, "无法安装界面：资源路径缺失");
     assert!(original.contains("无法安装界面：资源路径缺失"));
@@ -845,7 +907,7 @@ fn application_control_runtime_diagnostic_survives_frames_and_retires_with_autho
     app.resume_application_run().unwrap();
     assert_eq!(app.application_run_ui.status, expected);
     assert_eq!(author(&session, ui), before);
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(document_history(&session, ui), history);
 
     let original = runtime_host_diagnostic(&mut app, &"安装错误👩‍💻".repeat(2048));
     frame(&mut app);
@@ -924,7 +986,31 @@ fn activate_author_tab(app: &mut CellEditor, asset: db::AssetId) {
     settle(app, None);
 }
 
+fn enter_name_draft(app: &mut CellEditor, field: WidgetId, value: &str) {
+    let scene = app.declarative.runtime_mut().scene_mut();
+    assert!(
+        scene.request_keyboard_focus(field),
+        "name field not focusable: {:?}",
+        scene.with_widget(field, |widget| (widget.bounds(), widget.semantics()))
+    );
+    frame(app);
+    assert_eq!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(field)
+    );
+    let mut input = input::UiInputCollector::default();
+    input.command(input::UiInputCommand::SelectAll);
+    input.insert_text(value);
+    let output = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+    app.process_frame(output, SIZE);
+}
+
 fn name_field(app: &mut CellEditor) -> WidgetId {
+    app.inspector_owner = InspectorOwner::Editor;
+    app.show_blueprint_sidebar_view("properties");
+    app.select_inspector_tab();
+    frame(app);
+    assert!(app.tool_view_visible("properties"));
     let rows = app
         .inspector_host
         .ui
@@ -952,7 +1038,7 @@ fn application_control_uses_main_not_active_tab_and_keeps_authority_unchanged() 
     let session = port(&app);
     let before = author(&session, ui);
     let catalog = session.current_catalog().unwrap();
-    let history = session.history_state().unwrap();
+    let history = document_history(&session, ui);
     open(&mut app, other);
     start(&mut app);
     {
@@ -976,7 +1062,7 @@ fn application_control_uses_main_not_active_tab_and_keeps_authority_unchanged() 
     );
     assert_eq!(author(&session, ui), before);
     assert_eq!(session.current_catalog().unwrap(), catalog);
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(document_history(&session, ui), history);
     assert!(app.execute_command_id("run.stop"));
     assert!(app.application_run_ui.shared.borrow().is_none());
     assert_eq!(author(&session, ui), before);
@@ -1088,6 +1174,7 @@ fn application_control_close_and_reopen_same_project_invalidates_the_old_run() {
     app.apply_project_outcome(outcome);
     app.update_application_run(0.);
     assert!(app.application_run_ui.shared.borrow().is_none());
+    settle(&mut app, None);
     let outcome =
         app.project_controller
             .open_project(crate::command::ProjectSelection::NativePath(
@@ -1096,8 +1183,13 @@ fn application_control_close_and_reopen_same_project_invalidates_the_old_run() {
                     .to_string_lossy()
                     .into_owned(),
             ));
+    let opening = format!("{outcome:?}");
     settle(&mut app, Some(outcome));
-    assert_eq!(app.project_controller.current_project_id(), old_project);
+    assert_eq!(
+        app.project_controller.current_project_id(),
+        old_project,
+        "{opening}"
+    );
     assert_ne!(
         app.project_controller.application_session_generation(),
         old_generation
@@ -1187,15 +1279,9 @@ fn application_control_run_menu_rejects_field_draft_without_any_author_write() {
     settle(&mut app, Some(outcome));
     let session = port(&app);
     let before = author(&session, ui);
-    let history = session.history_state().unwrap();
+    let history = document_history(&session, ui);
     let field = name_field(&mut app);
-    app.declarative
-        .runtime_mut()
-        .perform_semantics_action(eui::SemanticsActionRequest {
-            target: field,
-            action: eui::SemanticsAction::SetValue("Unconfirmed run candidate".into()),
-        });
-    frame(&mut app);
+    enter_name_draft(&mut app, field, "Unconfirmed run candidate");
     assert_eq!(
         app.current_live_gate(),
         super::application_run::AuthorStartGate::DraftActive
@@ -1205,7 +1291,7 @@ fn application_control_run_menu_rejects_field_draft_without_any_author_write() {
     assert!(app.application_run_ui.shared.borrow().is_none());
     assert!(!app.project_controller.has_pending_operation());
     assert_eq!(author(&session, ui), before);
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(document_history(&session, ui), history);
     assert_eq!(
         app.declarative
             .runtime()
@@ -1222,58 +1308,21 @@ fn application_control_run_menu_rejects_field_draft_without_any_author_write() {
 }
 
 #[test]
-fn application_control_prepared_input_rejects_a_new_published_author_revision() {
+fn application_control_memory_cursor_rejects_prepared_input_and_marks_live_source_stale() {
     let (_temp, mut app, ui, _) = ui_main();
-    let completed = completion(&mut app);
-    app.start_application_run().unwrap();
-    completed.recv_timeout(Duration::from_secs(30)).unwrap();
+    open(&mut app, ui);
+    let session = port(&app);
+    let published = session
+        .document_session()
+        .unwrap()
+        .state()
+        .unwrap()
+        .saved_through;
     let before = app
         .project_controller
         .ui_snapshot()
         .unwrap()
         .document_revision;
-    let outcome = app.project_controller.ui_create_widget("Label", None);
-    assert!(outcome.error_code.is_none());
-    app.apply_project_outcome(outcome);
-    // Consume the author receipt without handing the already queued run result to
-    // update_application_run, so installation must compare the new exact revision.
-    for _ in 0..16 {
-        if !app.project_controller.has_pending_operation() {
-            break;
-        }
-        let outcome = app
-            .project_controller
-            .complete_pending_for_test(Default::default());
-        assert!(outcome.error_code.is_none(), "{outcome:?}");
-        app.apply_project_outcome(outcome);
-    }
-    assert!(!app.project_controller.has_pending_operation());
-    assert_eq!(app.project_controller.active_ui_asset(), Some(ui));
-    assert_eq!(
-        app.project_controller
-            .ui_snapshot()
-            .unwrap()
-            .document_revision,
-        before + 1
-    );
-    app.update_application_run(0.);
-    assert!(app.application_run_ui.shared.borrow().is_none());
-    assert!(app.application_run_ui.view.is_none());
-    assert!(app.application_run_ui.preparing.is_none());
-    assert!(
-        app.application_run_ui.status.contains("版本")
-            || app.application_run_ui.status.contains("变化")
-    );
-}
-
-#[cfg(feature = "memory-authoring-test")]
-#[test]
-fn application_control_memory_cursor_rejects_prepared_input_and_marks_live_source_stale() {
-    let (_temp, mut app, ui, _) = ui_main();
-    app.project_controller.enable_ui_session_edits_for_test();
-    open(&mut app, ui);
-    let session = port(&app);
-    let published = session.current_explorer_snapshot().unwrap().generation;
     let original_cursor = session.author_cursor().unwrap().unwrap();
     let completed = completion(&mut app);
     app.start_application_run().unwrap();
@@ -1300,8 +1349,22 @@ fn application_control_memory_cursor_rejects_prepared_input_and_marks_live_sourc
         app.apply_project_outcome(outcome);
     }
     assert_eq!(
-        session.current_explorer_snapshot().unwrap().generation,
+        session
+            .document_session()
+            .unwrap()
+            .state()
+            .unwrap()
+            .saved_through,
         published
+    );
+    assert!(!app.project_controller.has_pending_operation());
+    assert_eq!(app.project_controller.active_ui_asset(), Some(ui));
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document_revision,
+        before + 1
     );
     assert_ne!(session.author_cursor().unwrap(), Some(original_cursor));
     app.update_application_run(0.);
@@ -1310,6 +1373,11 @@ fn application_control_memory_cursor_rejects_prepared_input_and_marks_live_sourc
         "a changed author cursor must reject the queued candidate"
     );
     assert!(app.application_run_ui.preparing.is_none());
+    assert!(app.application_run_ui.view.is_none());
+    assert!(
+        app.application_run_ui.status.contains("版本")
+            || app.application_run_ui.status.contains("变化")
+    );
     start(&mut app);
     let id = run_id(&app);
     let frozen = app
@@ -1325,7 +1393,12 @@ fn application_control_memory_cursor_rejects_prepared_input_and_marks_live_sourc
     let outcome = app.project_controller.ui_create_widget("Button", None);
     settle(&mut app, Some(outcome));
     assert_eq!(
-        session.current_explorer_snapshot().unwrap().generation,
+        session
+            .document_session()
+            .unwrap()
+            .state()
+            .unwrap()
+            .saved_through,
         published
     );
     let shared = app.application_run_ui.shared.borrow();
@@ -1364,13 +1437,7 @@ fn application_control_opening_the_actual_run_menu_must_not_confirm_author_draft
     let session = port(&app);
     let before = author(&session, ui);
     let field = name_field(&mut app);
-    app.declarative
-        .runtime_mut()
-        .perform_semantics_action(eui::SemanticsActionRequest {
-            target: field,
-            action: eui::SemanticsAction::SetValue("Menu must keep this draft".into()),
-        });
-    frame(&mut app);
+    enter_name_draft(&mut app, field, "Menu must keep this draft");
     let tree = app.declarative.runtime().scene().semantics_tree().unwrap();
     let menu = semantic_menu_item(&tree, "运行").expect("actual title Run submenu");
     app.declarative
@@ -1578,7 +1645,7 @@ fn public_runtime_focus_on_clean_surface_preserves_owner_leases_and_author_state
         .id;
     let session = port(&app);
     let before = author(&session, ui);
-    let history = session.history_state().unwrap();
+    let history = document_history(&session, ui);
     let catalog = session.current_catalog().unwrap();
     let cursor = session.author_cursor().unwrap();
     start(&mut app);
@@ -1714,7 +1781,7 @@ fn public_runtime_focus_on_clean_surface_preserves_owner_leases_and_author_state
             eui::UiValue::Bool(true)
         );
     }
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(document_history(&session, ui), history);
     assert_eq!(session.current_catalog().unwrap(), catalog);
     assert_eq!(session.author_cursor().unwrap(), cursor);
     assert_eq!(author(&session, ui), before);
@@ -1897,7 +1964,7 @@ fn application_control_runtime_input_scope_never_falls_back_to_project_undo_or_r
     let session = port(&app);
     let before = author(&session, ui);
     let catalog = session.current_catalog().unwrap();
-    let history = session.history_state().unwrap();
+    let history = document_history(&session, ui);
     start(&mut app);
     frame(&mut app);
     assert!(app.application_input_owned());
@@ -1948,7 +2015,7 @@ fn application_control_runtime_input_scope_never_falls_back_to_project_undo_or_r
         ctrl_z(&mut app);
         assert!(!app.project_controller.has_pending_author_operation());
         assert_eq!(author(&session, ui), before);
-        assert_eq!(session.history_state().unwrap(), history);
+        assert_eq!(document_history(&session, ui), history);
         assert_eq!(
             session.current_catalog().unwrap(),
             catalog,
@@ -2008,7 +2075,7 @@ fn application_control_runtime_input_scope_never_falls_back_to_project_undo_or_r
     ctrl_z(&mut app);
     assert!(!app.project_controller.has_pending_author_operation());
     assert_eq!(author(&session, ui), before);
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(document_history(&session, ui), history);
     assert_eq!(session.current_catalog().unwrap(), catalog);
     app.stop_application_run();
 }
@@ -2073,7 +2140,7 @@ fn scene_behavior_preview_waits_for_presented_view_and_rejects_disabled_explicit
         }
         let session = port(&app);
         let before = author(&session, scene);
-        let history = session.history_state().unwrap();
+        let history = document_history(&session, scene);
         let expected = if disabled {
             "主相机已禁用或不在当前场景中"
         } else {
@@ -2100,7 +2167,7 @@ fn scene_behavior_preview_waits_for_presented_view_and_rejects_disabled_explicit
                 .unwrap()
         );
         assert_eq!(author(&session, scene), before);
-        assert_eq!(session.history_state().unwrap(), history);
+        assert_eq!(document_history(&session, scene), history);
     }
 }
 
@@ -2111,7 +2178,7 @@ fn scene_behavior_preview_validates_frozen_camera_before_ready_or_exclusive_layo
     open(&mut app, scene);
     let session = port(&app);
     let before = author(&session, scene);
-    let history = session.history_state().unwrap();
+    let history = document_history(&session, scene);
     let ready = completion(&mut app);
     // Exercise preparation without the GUI's cheap source guard.
     app.start_application_target(
@@ -2145,7 +2212,7 @@ fn scene_behavior_preview_validates_frozen_camera_before_ready_or_exclusive_layo
             .unwrap()
     );
     assert_eq!(author(&session, scene), before);
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(document_history(&session, scene), history);
 }
 
 #[test]
@@ -2153,7 +2220,7 @@ fn scene_render_failure_is_visible_once_and_survives_pause_without_author_writes
     let (_temp, mut app, ui, _) = ui_main();
     let session = port(&app);
     let before = author(&session, ui);
-    let history = session.history_state().unwrap();
+    let history = document_history(&session, ui);
     start(&mut app);
     let diagnostic = "运行场景绘制失败：GPU 读回失败";
     for _ in 0..3 {
@@ -2209,7 +2276,7 @@ fn scene_render_failure_is_visible_once_and_survives_pause_without_author_writes
         1
     );
     assert_eq!(author(&session, ui), before);
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(document_history(&session, ui), history);
 }
 
 #[test]
@@ -2238,7 +2305,7 @@ fn scene_behavior_preview_without_main_uses_frozen_view_even_with_other_camera_a
         }
         let session = port(&app);
         let before = author(&session, scene);
-        let history = session.history_state().unwrap();
+        let history = document_history(&session, scene);
         let ready = completion(&mut app);
         app.start_application_target(
             super::ui_behavior_test::RunPurpose::ScenePreview(scene),
@@ -2261,7 +2328,7 @@ fn scene_behavior_preview_without_main_uses_frozen_view_even_with_other_camera_a
         frame(&mut app);
         assert!(app.application_run_ui.scene_camera_seed.is_none());
         assert_eq!(author(&session, scene), before);
-        assert_eq!(session.history_state().unwrap(), history);
+        assert_eq!(document_history(&session, scene), history);
     }
 }
 
@@ -2295,7 +2362,7 @@ fn scene_behavior_preview_freezes_current_scene_keeps_main_and_restores_exclusiv
     let before = author(&session, scene);
     assert!(!before.document.dirty, "preview setup must be published");
     assert!(before.saved_revision.is_some());
-    let history = session.history_state().unwrap();
+    let history = document_history(&session, scene);
     let ready = completion(&mut app);
     app.start_scene_behavior_preview(scene).unwrap();
     ready.recv_timeout(Duration::from_secs(30)).unwrap();
@@ -2369,7 +2436,7 @@ fn scene_behavior_preview_freezes_current_scene_keeps_main_and_restores_exclusiv
             .unwrap()
     );
     assert_eq!(author(&session, scene), before);
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(document_history(&session, scene), history);
     let revision =
         cell_project::ProjectRevision::new(session.current_explorer_snapshot().unwrap().generation);
     assert_eq!(
@@ -2475,7 +2542,7 @@ fn application_output_console_survives_stop_project_switch_and_second_exclusive_
     fn exercise(app: &mut CellEditor, asset: db::AssetId) {
         let session = port(app);
         let before = author(&session, asset);
-        let history = session.history_state().unwrap();
+        let history = document_history(&session, asset);
         let cursor = session.author_cursor().unwrap();
         start_application_run_until_terminal(app);
         for visible in [true, false, true] {
@@ -2548,7 +2615,7 @@ fn application_output_console_survives_stop_project_switch_and_second_exclusive_
                 );
             }
             assert_eq!(author(&session, asset), before);
-            assert_eq!(session.history_state().unwrap(), history);
+            assert_eq!(document_history(&session, asset), history);
             assert_eq!(session.author_cursor().unwrap(), cursor);
         }
         app.stop_application_run();
@@ -2562,7 +2629,7 @@ fn application_output_console_survives_stop_project_switch_and_second_exclusive_
             app.run_output.log_source()
         ));
         assert_eq!(author(&session, asset), before);
-        assert_eq!(session.history_state().unwrap(), history);
+        assert_eq!(document_history(&session, asset), history);
         assert_eq!(session.author_cursor().unwrap(), cursor);
     }
     let (_first_temp, mut app, first_ui, _) = ui_main();

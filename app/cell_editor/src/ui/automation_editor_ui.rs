@@ -1027,6 +1027,16 @@ fn observation_value(observation: &Observation) -> serde_json::Value {
 }
 
 #[cfg(test)]
+fn inspector_document_history(app: &CellEditor) -> cell_project::ProjectHistoryState {
+    // The inspector edits the owning document, including embedded Logic graphs.
+    let (asset, _) = app.project_controller.active_document().unwrap();
+    let session = app.project_controller.automation_session().unwrap();
+    let documents = session.document_session().unwrap();
+    let snapshot = documents.current_open_document(asset).unwrap();
+    documents.document_history(snapshot.baseline).unwrap()
+}
+
+#[cfg(test)]
 #[path = "automation_editor_ui_tests.rs"]
 mod tests;
 

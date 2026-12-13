@@ -147,6 +147,12 @@ impl Widget for Visibility {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Visibility {
+    fn bounded_semantics(
+        &self,
+        _budget: &mut crate::SemanticsBudget,
+    ) -> Result<crate::WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(crate::WidgetSemantics::default())
+    }
     fn bounded_semantics_child_count(&self) -> Option<usize> {
         Some(usize::from(self.child.is_some()))
     }

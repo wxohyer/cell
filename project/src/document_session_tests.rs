@@ -265,6 +265,30 @@ fn selected_document_accept_recover_save_and_reopen() {
         let initial = session.open_document(main).await.unwrap();
         assert!(Arc::ptr_eq(&initial.working, &saved_preview.working));
         assert_eq!(initial.working.encode(), b"before");
+        // This adapter has no independent query producer. Its authorized
+        // operation schema is available without exposing any document rows.
+        let query = crate::ProjectDomainQuery::new(main);
+        let schema = session
+            .query_projected_document(
+                initial.baseline,
+                query.clone(),
+                crate::ProjectDomainProjection {
+                    include_schema: true,
+                    schema_only: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            schema.schema.unwrap(),
+            Adapter.document_operation_schema().unwrap()
+        );
+        assert!(schema.nodes.is_empty());
+        assert!(matches!(
+            session.query_document(initial.baseline, query).await,
+            Err(error) if error.code() == ProjectSessionErrorCode::Unsupported
+        ));
         let initial_saved_revision = initial.asset.current_revision;
         let command_id = SystemIdGenerator.generate();
         let command = ProjectCommand::ApplySemanticAction {

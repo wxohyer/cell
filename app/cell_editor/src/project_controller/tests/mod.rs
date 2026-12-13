@@ -1930,6 +1930,10 @@ impl ProjectController {
         self.background_read_in_flight()
     }
 
+    pub(crate) fn document_work_pending_for_test(&self) -> bool {
+        self.document_recovery.needs_poll() || self.document_directory.needs_poll()
+    }
+
     pub(crate) fn background_poll_observation_for_test(&self) -> BackgroundPollObservationForTest {
         let mut background_reasons = vec![
             ("recent", self.recent_projects.is_pending()),

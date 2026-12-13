@@ -389,7 +389,7 @@ fn click(app: &mut CellEditor, label: &str) {
     settle(app, None);
 }
 
-fn wait_application_trial(app: &mut CellEditor) {
+pub(super) fn wait_application_trial(app: &mut CellEditor) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     // Preparation may be deferred behind a real editor reader before the
     // Application TaskHost has dispatched anything. Await the formal operation,
@@ -466,7 +466,7 @@ fn trial_id(app: &CellEditor) -> ::blueprint::RunId {
         .observe()
         .run
 }
-fn advance_trial(app: &mut CellEditor, seconds: f32) {
+pub(super) fn advance_trial(app: &mut CellEditor, seconds: f32) {
     app.update_application_run(seconds);
     app.sync_application_output();
 }

@@ -984,3 +984,157 @@ fn document_project_prefab_import_pin_rejects_first_edit_without_dirtying() {
         );
     });
 }
+
+/// Exercise extracted files, not the live session that produced them. The
+/// writable clone includes the selected Reader epoch and its companion record.
+fn check_extracted_effect_project(folder: &str, expected_nodes: usize) {
+    let root = std::path::PathBuf::from(std::env::var_os("CELL_FX_ACCEPTANCE_DIR").unwrap());
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("Blueprint.cell");
+    super::application_run_project_concurrency_tests::copy_project(
+        &root.join(folder).join("blueprint.cell"),
+        &project,
+    )
+    .unwrap();
+    let launch = || {
+        let mut editor = super::blueprint_tests::app(&temp);
+        let result =
+            editor
+                .project_controller
+                .open_project(crate::command::ProjectSelection::NativePath(
+                    project.to_string_lossy().into_owned(),
+                ));
+        settle(&mut editor, Some(result));
+        let effect = editor
+            .project_controller
+            .document_catalog()
+            .unwrap()
+            .into_iter()
+            .find(|(_, _, kind)| *kind == crate::editor_registry::EditorKind::Effect)
+            .expect("particle system in the extracted project")
+            .0;
+        open(&mut editor, effect);
+        click_logic(&mut editor);
+        assert!(editor.author_surface_is_blueprint());
+        let snapshot = editor.project_controller.blueprint_snapshot().unwrap();
+        assert_eq!(snapshot.asset, effect);
+        assert_eq!(snapshot.document.nodes.len(), expected_nodes);
+        assert_eq!(snapshot.document.connections.len(), expected_nodes);
+        if expected_nodes > 0 {
+            assert!(
+                snapshot
+                    .document
+                    .nodes
+                    .iter()
+                    .any(|node| node.template == blueprint_editor::NodeTemplate::Timeline)
+            );
+        }
+        let graph = snapshot.graph;
+        (editor, effect, graph)
+    };
+    let (mut editor, effect, graph) = launch();
+    if expected_nodes == 0 {
+        run_toolbar(
+            &mut editor,
+            crate::titlebar_toolbar::PrimaryAction::BlueprintSave,
+        );
+        settle(&mut editor, None);
+    }
+    assert!(!author(&editor, effect).document.dirty);
+    drop(editor);
+
+    let (mut editor, reopened_effect, reopened_graph) = launch();
+    assert_eq!((effect, graph), (reopened_effect, reopened_graph));
+    if expected_nodes > 0 {
+        use super::blueprint_tests::{advance_trial, wait_application_trial};
+        let entry = editor
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .author_definition
+            .as_ref()
+            .unwrap()
+            .handlers
+            .iter()
+            .find(|h| h.host_event == "effect.ready" && h.target.is_none())
+            .unwrap()
+            .entry;
+        let selected = editor.project_controller.blueprint_select_node(Some(entry));
+        settle(&mut editor, Some(selected));
+        editor.try_current_graph().unwrap();
+        wait_application_trial(&mut editor);
+        let sample = |app: &CellEditor| {
+            let shared = app.application_run_ui.shared.borrow();
+            let live = shared.as_ref().unwrap();
+            let owner = live.run.root_owner();
+            let host = &live.host.effect_host;
+            let frame = host.sample_frame(owner).unwrap();
+            assert!(!frame.particles.is_empty());
+            let (_, controls) = host.sample_controls(owner).unwrap();
+            controls
+        };
+        advance_trial(&mut editor, 0.10);
+        let first = sample(&editor);
+        advance_trial(&mut editor, 0.10);
+        assert_ne!(sample(&editor), first, "Timeline did not drive the emitter");
+        editor.stop_application_run();
+    }
+    assert!(!author(&editor, effect).document.dirty);
+}
+
+#[test]
+#[ignore = "requires the extracted CELL_FX_ACCEPTANCE_DIR; works on a private copy"]
+fn extracted_fx_empty_creates_and_reopens_graph() {
+    check_extracted_effect_project("01-create-empty", 0);
+}
+
+#[test]
+#[ignore = "requires the extracted CELL_FX_ACCEPTANCE_DIR; works on a private copy"]
+fn extracted_fx_timeline_opens_existing_graph() {
+    check_extracted_effect_project("02-timeline-demo", 4);
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+#[ignore = "requires CELL_FX_INCOMPLETE_DIR (original) and CELL_FX_ACCEPTANCE_DIR (complete)"]
+fn incomplete_fx_archive_is_not_a_revision_conflict() {
+    use cell_project::{
+        DesktopProjectStoreProvider, ProjectAccessMode, ProjectLocator, ProjectStoreErrorCode,
+        ProjectStoreProvider,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("user"));
+    crate::session_api::configure_product_provider(&provider).unwrap();
+    for (folder, epoch) in [("01-create-empty", 1u64), ("02-timeline-demo", 2u64)] {
+        let clone = |env: &str| {
+            let source = std::path::PathBuf::from(std::env::var_os(env).unwrap())
+                .join(folder)
+                .join("blueprint.cell");
+            let dest = temp.path().join(format!("{folder}-{env}.cell"));
+            super::application_run_project_concurrency_tests::copy_project(&source, &dest).unwrap();
+            dest
+        };
+        let missing = clone("CELL_FX_INCOMPLETE_DIR");
+        let restored = clone("CELL_FX_ACCEPTANCE_DIR");
+        let marker = format!(".cell/document-storage/readers/{epoch:016x}.lock");
+        let locked = std::fs::File::open(restored.join(&marker)).unwrap();
+        locked.try_lock().unwrap();
+        for mode in [ProjectAccessMode::ReadOnly, ProjectAccessMode::Writable] {
+            let reject = |path| {
+                pollster::block_on(
+                    provider.open_document_project(ProjectLocator::DesktopPath(path), mode),
+                )
+                .err()
+                .expect("incomplete or exclusively locked project must not open")
+            };
+            let error = reject(missing.clone());
+            assert_eq!(error.code(), ProjectStoreErrorCode::StorageUnavailable);
+            assert!(error.to_string().contains(&marker));
+            assert!(!missing.join(&marker).exists());
+            assert_eq!(
+                reject(restored.clone()).code(),
+                ProjectStoreErrorCode::Conflict
+            );
+        }
+    }
+}

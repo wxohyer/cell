@@ -115,6 +115,55 @@ async fn create_fixture(
 }
 
 #[test]
+fn missing_selected_reader_record_is_not_a_revision_conflict() {
+    pollster::block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let (provider, path, locator, asset, _) = create_fixture(temp.path(), "Incomplete").await;
+        let storage = path.join(".cell/document-storage");
+        let head = path.join(".cell/HEAD.json");
+        let before = std::fs::read(&head).unwrap();
+        let token = 10u64.to_le_bytes();
+        std::fs::create_dir_all(storage.join("readers")).unwrap();
+        std::fs::write(storage.join("reader-epoch"), token).unwrap();
+        let record = storage.join("readers/000000000000000a.lock");
+
+        // Simulate an archive that filtered *.lock but kept reader-epoch.
+        for mode in [ProjectAccessMode::ReadOnly, ProjectAccessMode::Writable] {
+            let error = provider
+                .open_document_project(locator.clone(), mode)
+                .await
+                .err()
+                .expect("a missing record must not silently fall back to epoch zero");
+            assert_eq!(
+                error.code(),
+                crate::ProjectStoreErrorCode::StorageUnavailable
+            );
+            assert!(error.to_string().contains("readers/000000000000000a.lock"));
+            assert!(!record.exists());
+            assert!(!path.join(".cell/session.lock").exists());
+            assert_eq!(std::fs::read(&head).unwrap(), before);
+        }
+
+        std::fs::write(&record, token).unwrap();
+        let busy = std::fs::File::open(&record).unwrap();
+        busy.try_lock().unwrap();
+        let error = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::ReadOnly)
+            .await
+            .err()
+            .expect("an exclusive reader record still blocks access");
+        assert_eq!(error.code(), crate::ProjectStoreErrorCode::Conflict);
+        drop(busy);
+        let session = provider
+            .open_document_project(locator, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        let saved = session.open_saved_document(asset).await.unwrap();
+        assert_eq!(saved.working.encode(), b"before");
+    });
+}
+
+#[test]
 fn reader_epoch_reclaims_with_newer_reader_still_open() {
     pollster::block_on(async {
         let temp = tempfile::tempdir().unwrap();

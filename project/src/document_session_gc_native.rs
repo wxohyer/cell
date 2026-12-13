@@ -60,10 +60,23 @@ pub(in crate::document_session) struct ReaderLease {
 }
 
 pub(in crate::document_session) fn pin(storage: &DesktopFsStorage) -> Result<Arc<ReaderLease>> {
-    for _ in 0..4 {
+    const ATTEMPTS: usize = 4;
+    for attempt in 1..=ATTEMPTS {
         let epoch = selected_epoch(storage)?;
-        let locked = match storage.try_lock_project_record(&epoch_path(epoch)?, false) {
+        let record = epoch_path(epoch)?;
+        let locked = match storage.try_lock_project_record(&record, false) {
             Ok(Some(locked)) => locked,
+            // Rotation can retire the record we just selected. But the writer
+            // publishes a new record *before* selecting it, so a still-selected
+            // missing record is incomplete storage, not a revision conflict.
+            Err(StorageError::NotFound(_))
+                if attempt == ATTEMPTS && epoch != 0 && selected_epoch(storage)? == epoch =>
+            {
+                return Err(damaged(format!(
+                    "工程目录不完整，缺少读代记录 {}。请从完整工程重新复制或解压，保留隐藏目录 .cell 和 readers 下的 .lock 文件。",
+                    record.path()
+                )));
+            }
             Ok(None) | Err(StorageError::NotFound(_)) => continue,
             Err(error) => return Err(storage_read_error(error)),
         };

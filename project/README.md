@@ -56,6 +56,10 @@ GUI、CLI、Agent 不另建作者状态或历史，不得绕过正式命令。
 32 MiB、输出段限 8 MiB，保留身份、版本和结果水位。回执记录逻辑字节、实际分配量另行计量。
 见[存储设计](../docs/architecture/document-scoped-project-storage.md)和[课件空间验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/document-storage-baseline/course-compaction.md)。
 
+打包桌面工程前先关闭工程，完整保留隐藏目录 `.cell`。若有 `.cell/document-storage/reader-epoch`，
+对应的 `readers/<16 位十六进制读代>.lock` 是持久记录，不是 `.cell/session.lock` 会话租约。
+不要按 `*.lock` 批量排除文件。交付前将压缩包解到新目录，实际打开、保存并重开验证。
+
 ## 接入导航
 
 - [本机工程目录导入浏览器](docs/project-folder-import.md)与[可移植资源包](docs/resource-package.md)：

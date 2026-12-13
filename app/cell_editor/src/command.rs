@@ -76,6 +76,7 @@ pub enum CellEditorCommand {
     ManageFunctionLibraries,
     BlueprintMaximize,
     OutputConsole,
+    StartPage,
     Documentation,
     About,
 }
@@ -139,6 +140,7 @@ impl CellEditorCommand {
             Self::ManageFunctionLibraries => "run.function-library-authorization",
             Self::BlueprintMaximize => "view.blueprint-maximize",
             Self::OutputConsole => "view.output-console",
+            Self::StartPage => "help.start-page",
             Self::Documentation => "help.documentation",
             Self::About => "help.about",
         }
@@ -202,6 +204,7 @@ impl CellEditorCommand {
             Self::ManageFunctionLibraries => "函数包执行授权…",
             Self::BlueprintMaximize => "蓝图全屏 / 恢复",
             Self::OutputConsole => "输出控制台",
+            Self::StartPage => "开始页面",
             Self::Documentation => "Cell 文档",
             Self::About => "关于 Cell Editor",
         }
@@ -265,6 +268,7 @@ impl CellEditorCommand {
             | Self::BlueprintFunctions
             | Self::ManageFunctionLibraries
             | Self::OutputConsole
+            | Self::StartPage
             | Self::Documentation
             | Self::About => None,
         }
@@ -332,6 +336,7 @@ impl CellEditorCommand {
             | Self::BlueprintFunctions
             | Self::ManageFunctionLibraries
             | Self::OutputConsole
+            | Self::StartPage
             | Self::Documentation
             | Self::About => None,
         }
@@ -404,8 +409,11 @@ pub const VIEW_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::OutputConsole,
 ];
 
-pub const HELP_COMMANDS: &[CellEditorCommand] =
-    &[CellEditorCommand::Documentation, CellEditorCommand::About];
+pub const HELP_COMMANDS: &[CellEditorCommand] = &[
+    CellEditorCommand::StartPage,
+    CellEditorCommand::Documentation,
+    CellEditorCommand::About,
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CellEditorCommandGroup {
@@ -469,6 +477,7 @@ pub enum CellEditorCommandExecution {
     OpenFunctions,
     ToggleOutputConsole,
     ToggleBlueprintMaximize,
+    OpenStartPage,
     ApplicationRuntime(CellEditorCommand),
 }
 
@@ -610,6 +619,7 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::BlueprintVariables
             | CellEditorCommand::BlueprintFunctions
             | CellEditorCommand::OutputConsole
+            | CellEditorCommand::StartPage
             | CellEditorCommand::Documentation
             | CellEditorCommand::About => true,
             CellEditorCommand::NewBlueprint => {
@@ -806,6 +816,9 @@ impl CellEditorCommandRegistry {
             }
             CellEditorCommand::OutputConsole => {
                 return CellEditorCommandExecution::ToggleOutputConsole;
+            }
+            CellEditorCommand::StartPage => {
+                return CellEditorCommandExecution::OpenStartPage;
             }
             CellEditorCommand::Documentation => status("Cell 文档：docs/README.md"),
             CellEditorCommand::About => {

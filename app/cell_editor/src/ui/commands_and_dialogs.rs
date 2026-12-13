@@ -400,6 +400,10 @@ impl CellEditor {
             self.toggle_output_console();
             return true;
         }
+        if execution == CellEditorCommandExecution::OpenStartPage {
+            self.open_start_page();
+            return true;
+        }
         if execution == CellEditorCommandExecution::OpenFunctions {
             self.show_declaration_editor(blueprint_functions::MemberPage::Functions);
             return true;
@@ -661,6 +665,7 @@ impl CellEditor {
                 });
         }
         self.sync_recent_project_menu();
+        self.sync_start_page();
         let context = self.command_context();
         let states = self
             .commands

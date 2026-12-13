@@ -88,6 +88,7 @@ impl CellEditor {
         recovery_layer::RecoveryLayer::register(&mut factories).expect("recovery overlay layer");
         appearance_card::AppearanceCard::register(&mut factories)
             .expect("appearance card factory");
+        start_page::StartPage::register(&mut factories).expect("start page factory");
         crate::blueprint_messages::BlueprintMessages::register(&mut factories)
             .expect("Blueprint message overlay");
         let blueprint_palette = crate::blueprint_palette::BlueprintPalette::new();
@@ -377,6 +378,7 @@ impl CellEditor {
             model_titlebar_owner: None,
             editor_titlebar: None,
             editor_documents,
+            start_page_pinned: false,
             #[cfg(not(target_arch = "wasm32"))]
             saved_open_preview: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -521,6 +523,7 @@ impl CellEditor {
         app.refresh_inspector_binding();
         app.sync_command_states();
         app.refresh_scene_ui();
+        app.sync_start_page();
         app.declarative.apply_bindings();
         app
     }
@@ -608,6 +611,8 @@ impl CellEditorIds {
             project_browser: id("project-browser")?,
             #[cfg(all(test, not(target_arch = "wasm32")))]
             editor_focus_target: id("editor-document-grid")?,
+            start_page_layer: id("start-page-layer")?,
+            start_page: id("start-page")?,
             title_menu: id("title-menu")?,
             project_modal: id("project-modal")?,
             project_settings_modal: id("project-settings-modal")?,

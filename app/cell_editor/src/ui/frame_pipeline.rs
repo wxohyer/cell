@@ -922,6 +922,10 @@ impl CellEditor {
                 changed = true;
                 continue;
             }
+            if self.handle_start_page_action(action) {
+                changed = true;
+                continue;
+            }
             if self.handle_project_settings_action(action) {
                 changed = true;
                 continue;
@@ -1445,6 +1449,7 @@ impl CellEditor {
             changed |= self.sync_project_browser_thumbnails();
         }
         changed |= self.reconcile_project_settings_tab();
+        changed |= self.sync_start_page_visibility();
         self.refresh_scene_drop_target();
         // All input-batch actions and their available receipts are complete.
         // Release only the old frame snapshot before the final Run projection.

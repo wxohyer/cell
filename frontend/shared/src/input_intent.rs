@@ -168,6 +168,22 @@ pub fn zoom_shortcut(event: &UiEvent) -> Option<ZoomShortcut> {
 }
 
 #[allow(dead_code)]
+pub fn duplicate_shortcut(event: &UiEvent) -> bool {
+    matches!(
+        &event.kind,
+        UiEventKind::KeyState {
+            key: input::UiInputKey::Character(ch),
+            pressed: true,
+            modifiers,
+            ..
+        } if ch.eq_ignore_ascii_case("d")
+            && (modifiers.command || modifiers.control)
+            && !modifiers.alt
+            && !modifiers.shift
+    )
+}
+
+#[allow(dead_code)]
 pub fn focus_shortcut(event: &UiEvent) -> bool {
     matches!(
         &event.kind,

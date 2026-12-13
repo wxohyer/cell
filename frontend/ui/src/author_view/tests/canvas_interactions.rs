@@ -274,6 +274,8 @@ fn canvas_drag_snaps_pixels_locks_axis_with_shift_bypasses_with_alt_and_aligns_g
             current: slot,
             resize: false,
             resize_handle: None,
+            duplicate: false,
+            duplicate_preview_nodes: Vec::new(),
             group: vec![(first, slot)],
             group_current: vec![(first, slot)],
         }
@@ -1577,5 +1579,208 @@ fn design_canvas_hover_highlight_edge_auto_pan_and_hierarchy_shift_range() {
     let mut expected_range = vec![first, second, third];
     expected_range.sort();
     assert_eq!(views.state.borrow().selected_nodes, expected_range);
+}
+
+#[test]
+fn canvas_alt_drag_duplicates_single_and_multi_selection_with_live_preview_snap_and_cancel() {
+    use ui_editor::layout_document::UiLayoutNode;
+
+    let (views, mut scene, first) = canvas_fixture();
+    let mut doc = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let second_node = UiLayoutNode::new("Button");
+    let second = second_node.id;
+    doc.add_node(
+        doc.root,
+        1,
+        second_node,
+        StoredSlot::Anchor {
+            item: StoredItemLayout {
+                width: StoredLength::Pixels(100.),
+                height: StoredLength::Pixels(40.),
+                ..Default::default()
+            },
+            x: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 140.,
+            },
+            y: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 20.,
+            },
+            pivot: [0., 0.],
+        },
+        &WidgetFactoryRegistry::new(),
+        LayoutBudget::default(),
+    )
+    .unwrap();
+    views.set_document(Some(Arc::new(doc)), 12);
+    let size = Vec2::new(700., 500.);
+    scene.update(size, Default::default());
+    views.drain_actions();
+
+    let alt_pointer = |pos: Vec2, down: bool, up: bool, shift: bool| eui::UiInput {
+        pointer: Some(eui::PointerState {
+            position: pos,
+            pressed: !up,
+            released: up,
+        }),
+        pointer_pressed: down,
+        modifiers: eui::UiModifiers {
+            alt: true,
+            shift,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    // first: world (0..100, 0..40) -> screen (24..124, 24..64)
+    // 1. 单选 Alt + 拖拽：实时预览保留原件并在新位置渲染副本，且 Shift 轴锁与吸附生效
+    let start = Vec2::new(50., 40.);
+    let moved = Vec2::new(50. + 2.0, 40. + 60.0); // x 偏移 2px 吸附回原件左边缘 (x=0)
+    scene.update(size, alt_pointer(start, true, false, false));
+    views.drain_actions();
+    scene.update(size, alt_pointer(moved, false, false, false));
+    {
+        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
+        let drag = view.interaction.drag().expect("应进入复制拖拽态");
+        assert!(drag.duplicate);
+        assert_eq!(drag.duplicate_preview_nodes.len(), 1);
+        let (src_id, clone_id) = drag.duplicate_preview_nodes[0];
+        assert_eq!(src_id, first);
+        assert_ne!(clone_id, first);
+        let transient_geo = view
+            .transient
+            .as_ref()
+            .and_then(|p| p.geometry())
+            .expect("复制拖拽应构建实时预览");
+        // 原件保持在 (0, 0)，副本移动到 (0, 60)（吸附回原件左边缘）
+        assert!((transient_geo.nodes[&first].actual_bounds.min.x - 0.0).abs() < 0.01);
+        assert!((transient_geo.nodes[&first].actual_bounds.min.y - 0.0).abs() < 0.01);
+        assert!((transient_geo.nodes[&clone_id].actual_bounds.min.x - 0.0).abs() < 0.01);
+        assert!((transient_geo.nodes[&clone_id].actual_bounds.min.y - 60.0).abs() < 0.01);
+    }
+    scene.update(size, alt_pointer(moved, false, true, false));
+    let actions = views.drain_actions();
+    assert!(matches!(
+        actions.as_slice(),
+        [UiAuthorAction::DuplicateWithSlots {
+            edits,
+            revision: 12,
+            generation: Some(_),
+        }] if edits.len() == 1
+            && edits[0].0 == first
+            && matches!(
+                edits[0].1,
+                StoredSlot::Anchor {
+                    x: StoredAnchorAxis::Point { offset: ox, .. },
+                    y: StoredAnchorAxis::Point { offset: oy, .. },
+                    ..
+                } if ox.abs() < 0.01 && (oy - 60.0).abs() < 0.01
+            )
+    ));
+
+    // 2. 多选 Alt + 拖拽：一次原子 DuplicateWithSlots 同时复制两个控件
+    views.set_selections(Some(first), vec![first, second]);
+    views.drain_actions();
+    scene.update(size, alt_pointer(start, true, false, false));
+    views.drain_actions();
+    scene.update(size, alt_pointer(start + Vec2::new(30., 80.), false, false, false));
+    {
+        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
+        let drag = view.interaction.drag().expect("多选应进入复制拖拽态");
+        assert!(drag.duplicate);
+        assert_eq!(drag.duplicate_preview_nodes.len(), 2);
+    }
+    scene.update(size, alt_pointer(start + Vec2::new(30., 80.), false, true, false));
+    let actions = views.drain_actions();
+    let [UiAuthorAction::DuplicateWithSlots { edits, .. }] = actions.as_slice() else {
+        panic!("expected atomic multi-select DuplicateWithSlots: {actions:?}");
+    };
+    assert_eq!(edits.len(), 2);
+    assert!(edits.iter().any(|(id, _)| *id == first));
+    assert!(edits.iter().any(|(id, _)| *id == second));
+
+    // 3. Alt + 拖拽中途按 Esc 取消：清空预览且不产出任何复制动作
+    views.set_selection(Some(first));
+    views.drain_actions();
+    scene.update(size, alt_pointer(start, true, false, false));
+    views.drain_actions();
+    scene.update(size, alt_pointer(start + Vec2::new(50., 50.), false, false, false));
+    scene.update(
+        size,
+        UiInput {
+            cancel: true,
+            ..Default::default()
+        },
+    );
+    assert!(views.drain_actions().is_empty());
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap()
+            .transient
+            .is_none()
+    );
+
+    // 4. 零位移 Alt + 点击松手不产生复制
+    scene.update(size, alt_pointer(start, true, false, false));
+    views.drain_actions();
+    scene.update(size, alt_pointer(start, false, true, false));
+    assert!(views.drain_actions().is_empty());
+}
+
+#[test]
+fn canvas_cmd_d_quick_duplicates_with_offset_and_respects_managed_shortcuts() {
+    let (views, mut scene, first) = canvas_fixture();
+    views.set_selection(Some(first));
+    let size = Vec2::new(600., 400.);
+    scene.update(size, Default::default());
+    let canvas = views.canvas_widget_id(&scene).unwrap();
+    scene.request_focus(canvas);
+    scene.update(size, Default::default());
+    views.drain_actions();
+
+    let send_cmd_d = |scene: &mut eui::UiScene| {
+        scene.update_with_event(
+            size,
+            UiInput::default(),
+            eui::UiEventKind::KeyState {
+                key: input::UiInputKey::Character("d".into()),
+                pressed: true,
+                repeat: false,
+                modifiers: eui::UiModifiers {
+                    command: true,
+                    ..Default::default()
+                },
+            },
+        );
+    };
+
+    // 1. 独立 AuthorView 下 Cmd + D 产出带 (+16, +16) 偏移的 DuplicateWithSlots
+    send_cmd_d(&mut scene);
+    assert!(matches!(
+        views.drain_actions().as_slice(),
+        [UiAuthorAction::DuplicateWithSlots {
+            edits,
+            generation: None,
+            ..
+        }] if edits.len() == 1
+            && edits[0].0 == first
+            && matches!(
+                edits[0].1,
+                StoredSlot::Anchor {
+                    x: StoredAnchorAxis::Point { offset: 16.0, .. },
+                    y: StoredAnchorAxis::Point { offset: 16.0, .. },
+                    ..
+                }
+            )
+    ));
+
+    // 2. 宿主接管快捷键时画布不再重复触发
+    views.state.borrow_mut().input_actions.author_shortcuts_managed = true;
+    send_cmd_d(&mut scene);
+    assert!(views.drain_actions().is_empty());
 }
 

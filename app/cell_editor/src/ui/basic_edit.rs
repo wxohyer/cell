@@ -790,9 +790,75 @@ impl CellEditor {
                         })
                     }
                     HierarchyKind::Ui => {
-                        let outcome = self.project_controller.ui_duplicate_nodes(
-                            keys.iter().filter_map(|key| key.parse().ok()).collect(),
-                        );
+                        let ids: Vec<ui_editor::UiNodeId> =
+                            keys.iter().filter_map(|key| key.parse().ok()).collect();
+                        let offset_edits = self
+                            .project_controller
+                            .ui_snapshot()
+                            .and_then(|s| s.document.as_ref())
+                            .and_then(|doc| {
+                                let mut edits = Vec::new();
+                                let mut any_free = false;
+                                for &id in &ids {
+                                    let slot = *doc.layout(id)?;
+                                    let shifted = match slot {
+                                        ui_editor::layout_document::StoredSlot::Canvas {
+                                            x,
+                                            y,
+                                            width,
+                                            height,
+                                            z_index,
+                                        } => {
+                                            any_free = true;
+                                            ui_editor::layout_document::StoredSlot::Canvas {
+                                                x: x + 16.0,
+                                                y: y + 16.0,
+                                                width,
+                                                height,
+                                                z_index,
+                                            }
+                                        }
+                                        ui_editor::layout_document::StoredSlot::Anchor {
+                                            item,
+                                            mut x,
+                                            mut y,
+                                            pivot,
+                                        } => {
+                                            any_free = true;
+                                            for axis in [&mut x, &mut y] {
+                                                match axis {
+                                                    ui_editor::layout_document::StoredAnchorAxis::Point {
+                                                        offset,
+                                                        ..
+                                                    } => *offset += 16.0,
+                                                    ui_editor::layout_document::StoredAnchorAxis::Stretch {
+                                                        start_inset,
+                                                        end_inset,
+                                                        ..
+                                                    } => {
+                                                        *start_inset += 16.0;
+                                                        *end_inset -= 16.0;
+                                                    }
+                                                }
+                                            }
+                                            ui_editor::layout_document::StoredSlot::Anchor {
+                                                item,
+                                                x,
+                                                y,
+                                                pivot,
+                                            }
+                                        }
+                                        other => other,
+                                    };
+                                    edits.push((id, shifted));
+                                }
+                                any_free.then_some(edits)
+                            });
+                        let outcome = if let Some(edits) = offset_edits {
+                            self.project_controller.ui_duplicate_nodes_with_slots(edits)
+                        } else {
+                            self.project_controller.ui_duplicate_nodes(ids)
+                        };
                         self.apply_project_outcome(outcome);
                     }
                     HierarchyKind::Scene => {

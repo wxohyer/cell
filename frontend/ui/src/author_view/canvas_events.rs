@@ -458,6 +458,17 @@ impl AuthorView {
                 ctx.stop_propagation();
                 return;
             }
+            if editor_input::duplicate_shortcut(event)
+                && !s.input_actions.author_shortcuts_managed
+                && !s.read_only
+                && !s.busy
+                && self.interaction.drag().is_none()
+                && self.interaction.reorder_drag().is_none()
+                && Self::duplicate_selected_in_canvas(&mut s)
+            {
+                ctx.stop_propagation();
+                return;
+            }
             if let UiEventKind::Modifiers(modifiers) = &event.kind {
                 if let Some(marquee) = self.interaction.marquee_mut()
                     && marquee.contain_only != modifiers.alt
@@ -985,6 +996,7 @@ impl AuthorView {
                             && !pointer.modifiers.control
                             && !pointer.modifiers.command;
                         if no_modifiers
+                            && !pointer.modifiers.alt
                             && !s.inspector.pending_canvas()
                             && let Some((node, bounds, generation, slot, handle)) =
                                 self.hit_selected_resize_handle(&s, pointer.position)
@@ -998,6 +1010,8 @@ impl AuthorView {
                                 current: slot,
                                 resize: true,
                                 resize_handle: Some(handle),
+                                duplicate: false,
+                                duplicate_preview_nodes: Vec::new(),
                                 group_current: group.clone(),
                                 group,
                                 selection: s.selected_nodes.clone(),
@@ -1047,7 +1061,6 @@ impl AuthorView {
                                         || pointer.modifiers.shift
                                         || pointer.modifiers.control
                                         || pointer.modifiers.command
-                                        || pointer.modifiers.alt
                                 });
                             let double_click_text_node = if no_modifiers
                                 && !pointer.modifiers.alt
@@ -1123,7 +1136,9 @@ impl AuthorView {
                                 && !s.inspector.pending_canvas()
                                 && let Some(slot) = incoming(&s)
                             {
-                                let resize = s.selected_nodes.len() == 1
+                                let duplicate = pointer.modifiers.alt && no_modifiers;
+                                let resize = !duplicate
+                                    && s.selected_nodes.len() == 1
                                     && !ResizeHandle::for_slot(slot).is_empty()
                                     && (point - bounds.max).length() < 12.;
                                 let resize_handle = resize.then_some(ResizeHandle::BottomRight);
@@ -1138,6 +1153,9 @@ impl AuthorView {
                                     }) || resize)
                                 {
                                     self.hovered_resize_handle = resize_handle;
+                                    if duplicate {
+                                        self.alt_measure_held = false;
+                                    }
                                     self.interaction = CanvasInteraction::Drag(Drag {
                                         base: DragBaseline::new(
                                             node, &s, generation, point, bounds,
@@ -1146,6 +1164,8 @@ impl AuthorView {
                                         current: slot,
                                         resize,
                                         resize_handle,
+                                        duplicate,
+                                        duplicate_preview_nodes: Vec::new(),
                                         group_current: group.clone(),
                                         group,
                                         selection: s.selected_nodes.clone(),
@@ -1156,6 +1176,7 @@ impl AuthorView {
                                     ));
                                     ctx.capture_pointer();
                                 } else if no_modifiers
+                                    && !duplicate
                                     && s.selected_nodes.len() == 1
                                     && !resize
                                     && let Some(doc) = s.document.as_ref()
@@ -1285,47 +1306,115 @@ impl AuthorView {
                             .map(|(id, slot)| (*id, translated_slot(*slot, delta)))
                             .collect()
                     };
-                    if let Some(preview) = &mut self.transient
-                        && preview
-                            .apply_layout_slots(&d.group_current, s.canvas.viewport)
-                            .is_err()
-                    {
-                        self.transient = None;
-                        self.transient_revision = None;
-                    }
-                    if self.transient.is_none() {
-                        let mut draft = (**doc).clone();
-                        if draft
-                            .set_layouts(
-                                d.group_current.clone(),
+                    if d.duplicate {
+                        if d.group == d.group_current {
+                            d.duplicate_preview_nodes.clear();
+                            self.clear_transient();
+                        } else {
+                            let mut updated = false;
+                            if let Some(preview) = &mut self.transient
+                                && !d.duplicate_preview_nodes.is_empty()
+                            {
+                                let clone_edits: Vec<(UiNodeId, StoredSlot)> = d
+                                    .duplicate_preview_nodes
+                                    .iter()
+                                    .filter_map(|(src_id, clone_id)| {
+                                        d.group_current
+                                            .iter()
+                                            .find(|(id, _)| id == src_id)
+                                            .map(|(_, slot)| (*clone_id, *slot))
+                                    })
+                                    .collect();
+                                if clone_edits.len() == d.group_current.len()
+                                    && preview
+                                        .apply_layout_slots(&clone_edits, s.canvas.viewport)
+                                        .is_ok()
+                                {
+                                    updated = true;
+                                }
+                            }
+                            if !updated {
+                                let mut draft = (**doc).clone();
+                                let source_ids: Vec<UiNodeId> =
+                                    d.group_current.iter().map(|(id, _)| *id).collect();
+                                let overrides: std::collections::BTreeMap<UiNodeId, StoredSlot> =
+                                    d.group_current.iter().copied().collect();
+                                let Ok(pairs) = draft.duplicate_subtrees_with_slots_pairs(
+                                    &source_ids,
+                                    &overrides,
+                                    &s.resources.registry,
+                                    LayoutBudget::default(),
+                                ) else {
+                                    d.duplicate_preview_nodes.clear();
+                                    self.clear_transient();
+                                    return;
+                                };
+                                self.transient =
+                                    LayoutPreview::build_with_shared_resources_and_theme(
+                                        &draft,
+                                        s.revision,
+                                        &s.resources.registry,
+                                        LayoutBudget::default(),
+                                        s.resources.font.clone(),
+                                        s.resources.images.clone(),
+                                        s.resources.theme,
+                                    )
+                                    .ok()
+                                    .and_then(|mut p| {
+                                        p.arrange(s.canvas.viewport).ok().map(|_| p)
+                                    });
+                                if self.transient.is_some() {
+                                    self.transient_revision = Some(s.revision);
+                                    d.duplicate_preview_nodes = pairs;
+                                } else {
+                                    d.duplicate_preview_nodes.clear();
+                                }
+                            }
+                        }
+                        s.set_inspector_draft(&[]);
+                    } else {
+                        if let Some(preview) = &mut self.transient
+                            && preview
+                                .apply_layout_slots(&d.group_current, s.canvas.viewport)
+                                .is_err()
+                        {
+                            self.transient = None;
+                            self.transient_revision = None;
+                        }
+                        if self.transient.is_none() {
+                            let mut draft = (**doc).clone();
+                            if draft
+                                .set_layouts(
+                                    d.group_current.clone(),
+                                    &s.resources.registry,
+                                    LayoutBudget::default(),
+                                )
+                                .is_err()
+                            {
+                                s.set_inspector_draft(&[]);
+                                self.clear_transient();
+                                return;
+                            }
+                            self.transient = LayoutPreview::build_with_shared_resources_and_theme(
+                                &draft,
+                                s.revision,
                                 &s.resources.registry,
                                 LayoutBudget::default(),
+                                s.resources.font.clone(),
+                                s.resources.images.clone(),
+                                s.resources.theme,
                             )
-                            .is_err()
-                        {
-                            s.set_inspector_draft(&[]);
-                            self.clear_transient();
-                            return;
+                            .ok()
+                            .and_then(|mut p| p.arrange(s.canvas.viewport).ok().map(|_| p));
+                            if self.transient.is_some() {
+                                self.transient_revision = Some(s.revision);
+                            }
                         }
-                        self.transient = LayoutPreview::build_with_shared_resources_and_theme(
-                            &draft,
-                            s.revision,
-                            &s.resources.registry,
-                            LayoutBudget::default(),
-                            s.resources.font.clone(),
-                            s.resources.images.clone(),
-                            s.resources.theme,
-                        )
-                        .ok()
-                        .and_then(|mut p| p.arrange(s.canvas.viewport).ok().map(|_| p));
                         if self.transient.is_some() {
-                            self.transient_revision = Some(s.revision);
+                            s.set_inspector_draft(&d.group_current);
+                        } else {
+                            s.set_inspector_draft(&[]);
                         }
-                    }
-                    if self.transient.is_some() {
-                        s.set_inspector_draft(&d.group_current);
-                    } else {
-                        s.set_inspector_draft(&[]);
                     }
                 }
             } else if let Some(d) = self.interaction.reorder_drag_mut() {
@@ -1392,7 +1481,24 @@ impl AuthorView {
                 if d.group != d.group_current {
                     self.last_primary_click = None;
                 }
-                if Self::valid_drag(&s, &d)
+                if d.duplicate {
+                    if Self::valid_drag(&s, &d)
+                        && d.group != d.group_current
+                        && d.group_current
+                            .iter()
+                            .all(|(_, slot)| slot.to_eui().is_ok())
+                    {
+                        s.inspector.hand_off_canvas();
+                        s.actions.push(UiAuthorAction::DuplicateWithSlots {
+                            edits: d.group_current,
+                            revision: d.base.revision,
+                            generation: Some(d.base.generation),
+                        });
+                    } else {
+                        s.set_inspector_draft(&[]);
+                        self.clear_transient();
+                    }
+                } else if Self::valid_drag(&s, &d)
                     && d.group != d.group_current
                     && d.group_current
                         .iter()

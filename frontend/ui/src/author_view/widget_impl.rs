@@ -307,6 +307,12 @@ impl Widget for AuthorView {
                         let active_reorder_node = self.interaction.reorder_drag()
                             .filter(|d| d.active)
                             .map(|d| d.base.node);
+                        let dup_accent = Color32::from_rgb(46, 204, 150);
+                        let dup_preview_nodes = self
+                            .interaction
+                            .drag()
+                            .filter(|d| d.duplicate && !d.duplicate_preview_nodes.is_empty())
+                            .map(|d| d.duplicate_preview_nodes.as_slice());
                         for n in s
                             .selected_nodes
                             .iter()
@@ -322,17 +328,49 @@ impl Widget for AuthorView {
                                 viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
                                 viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
                             );
-                            r.draw_rect(
-                                b,
-                                None,
-                                Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.)),
-                            );
+                            if dup_preview_nodes.is_some() {
+                                Self::draw_dashed_rect(
+                                    r,
+                                    b,
+                                    Color32::from_rgb(86, 157, 255).with_alpha(135),
+                                );
+                            } else {
+                                r.draw_rect(
+                                    b,
+                                    None,
+                                    Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.)),
+                                );
+                            }
                             r.pop_clip();
+                        }
+                        if let Some(pairs) = dup_preview_nodes {
+                            for (_, clone_id) in pairs {
+                                if let Some(n) = g.nodes.get(clone_id).filter(|node| node.visible) {
+                                    r.push_clip(Rect::from_min_max(
+                                        viewport.min + s.canvas.pan + n.clip_rect.min * s.canvas.zoom,
+                                        viewport.min + s.canvas.pan + n.clip_rect.max * s.canvas.zoom,
+                                    ));
+                                    let b = Rect::from_min_max(
+                                        viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
+                                        viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
+                                    );
+                                    r.draw_rect(
+                                        b,
+                                        None,
+                                        Some(StrokeStyle::new(dup_accent, 1.5)),
+                                    );
+                                    r.pop_clip();
+                                }
+                            }
                         }
                         if s.selected_nodes.len() > 1 {
                             let mut union_rect: Option<Rect> = None;
-                            for n in s
-                                .selected_nodes
+                            let group_ids: Vec<UiNodeId> = if let Some(pairs) = dup_preview_nodes {
+                                pairs.iter().map(|(_, clone_id)| *clone_id).collect()
+                            } else {
+                                s.selected_nodes.clone()
+                            };
+                            for n in group_ids
                                 .iter()
                                 .filter_map(|id| g.nodes.get(id))
                                 .filter(|node| node.visible)
@@ -353,6 +391,12 @@ impl Widget for AuthorView {
                             }
                             if let Some(group_bounds) = union_rect {
                                 r.push_clip(content_clip);
+                                let is_dup_drag = self.interaction.drag().is_some_and(|d| d.duplicate);
+                                let accent = if is_dup_drag {
+                                    dup_accent
+                                } else {
+                                    Color32::from_rgb(86, 157, 255)
+                                };
                                 let screen_group = Rect::from_min_max(
                                     viewport.min + s.canvas.pan + group_bounds.min * s.canvas.zoom,
                                     viewport.min + s.canvas.pan + group_bounds.max * s.canvas.zoom,
@@ -360,15 +404,24 @@ impl Widget for AuthorView {
                                 Self::draw_dashed_rect(
                                     r,
                                     screen_group,
-                                    Color32::from_rgb(86, 157, 255).with_alpha(150),
+                                    accent.with_alpha(175),
                                 );
                                 if self.interaction.drag().is_some() {
-                                    let label = format!(
-                                        "X {:.0}  Y {:.0} · {} 项",
-                                        group_bounds.min.x,
-                                        group_bounds.min.y,
-                                        s.selected_nodes.len(),
-                                    );
+                                    let label = if is_dup_drag {
+                                        format!(
+                                            "+ 复制 · {} 项 · X {:.0}  Y {:.0}",
+                                            group_ids.len(),
+                                            group_bounds.min.x,
+                                            group_bounds.min.y,
+                                        )
+                                    } else {
+                                        format!(
+                                            "X {:.0}  Y {:.0} · {} 项",
+                                            group_bounds.min.x,
+                                            group_bounds.min.y,
+                                            s.selected_nodes.len(),
+                                        )
+                                    };
                                     let layout = r.layout_text_with_font(
                                         &label,
                                         11.0,
@@ -399,7 +452,7 @@ impl Widget for AuthorView {
                                         pill,
                                         Some(Color32::from_rgb(24, 29, 38).with_alpha(235)),
                                         Some(StrokeStyle::new(
-                                            Color32::from_rgb(86, 157, 255).with_alpha(210),
+                                            accent.with_alpha(215),
                                             1.0,
                                         )),
                                     );
@@ -598,10 +651,20 @@ impl Widget for AuthorView {
                             && let Some(n) = g.nodes.get(&selected_id).filter(|node| node.visible)
                             && let Some(slot) = incoming(&s)
                         {
-                            let handles = ResizeHandle::for_slot(slot);
+                            let is_dup_drag = self.interaction.drag().is_some_and(|d| d.duplicate);
+                            let target_node = dup_preview_nodes
+                                .and_then(|pairs| pairs.first())
+                                .and_then(|(_, clone_id)| g.nodes.get(clone_id))
+                                .filter(|node| node.visible)
+                                .unwrap_or(n);
+                            let handles = if is_dup_drag {
+                                &[][..]
+                            } else {
+                                ResizeHandle::for_slot(slot)
+                            };
                             let b = Rect::from_min_max(
-                                viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
-                                viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
+                                viewport.min + s.canvas.pan + target_node.actual_bounds.min * s.canvas.zoom,
+                                viewport.min + s.canvas.pan + target_node.actual_bounds.max * s.canvas.zoom,
                             );
                             if !handles.is_empty() || self.interaction.drag().is_some() {
                                 let active_handle = self.interaction.drag()
@@ -629,15 +692,26 @@ impl Widget for AuthorView {
                                     let label = if drag.resize {
                                         format!(
                                             "{:.0} × {:.0}",
-                                            n.actual_bounds.width().max(0.0),
-                                            n.actual_bounds.height().max(0.0)
+                                            target_node.actual_bounds.width().max(0.0),
+                                            target_node.actual_bounds.height().max(0.0)
+                                        )
+                                    } else if drag.duplicate {
+                                        format!(
+                                            "+ 复制 · X {:.0}  Y {:.0}",
+                                            target_node.actual_bounds.min.x,
+                                            target_node.actual_bounds.min.y
                                         )
                                     } else {
                                         format!(
                                             "X {:.0}  Y {:.0}",
-                                            n.actual_bounds.min.x,
-                                            n.actual_bounds.min.y
+                                            target_node.actual_bounds.min.x,
+                                            target_node.actual_bounds.min.y
                                         )
+                                    };
+                                    let pill_border = if drag.duplicate {
+                                        dup_accent.with_alpha(215)
+                                    } else {
+                                        Color32::from_rgb(86, 157, 255).with_alpha(210)
                                     };
                                     let layout = r.layout_text_with_font(
                                         &label,
@@ -668,10 +742,7 @@ impl Widget for AuthorView {
                                     r.draw_rect(
                                         pill,
                                         Some(Color32::from_rgb(24, 29, 38).with_alpha(235)),
-                                        Some(StrokeStyle::new(
-                                            Color32::from_rgb(86, 157, 255).with_alpha(210),
-                                            1.0,
-                                        )),
+                                        Some(StrokeStyle::new(pill_border, 1.0)),
                                     );
                                     r.draw_text(
                                         pill.min + Vec2::new(6.0, 4.0),

@@ -99,6 +99,15 @@ pub enum UiAuthorAction {
         node: UiNodeId,
         revision: u64,
     },
+    DuplicateMany {
+        nodes: Vec<UiNodeId>,
+        revision: u64,
+    },
+    DuplicateWithSlots {
+        edits: Vec<(UiNodeId, StoredSlot)>,
+        revision: u64,
+        generation: Option<PreviewGeneration>,
+    },
     Reorder {
         node: UiNodeId,
         index: usize,
@@ -647,6 +656,8 @@ struct Drag {
     current: StoredSlot,
     resize: bool,
     resize_handle: Option<ResizeHandle>,
+    duplicate: bool,
+    duplicate_preview_nodes: Vec<(UiNodeId, UiNodeId)>,
     group: Vec<(UiNodeId, StoredSlot)>,
     group_current: Vec<(UiNodeId, StoredSlot)>,
     selection: Vec<UiNodeId>,

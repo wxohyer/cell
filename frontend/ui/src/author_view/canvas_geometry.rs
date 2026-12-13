@@ -365,7 +365,7 @@ pub(super) fn snap_drag_delta(
     } else {
         raw_delta
     };
-    if modifiers.alt {
+    if modifiers.alt && !drag.duplicate {
         return (delta, Vec::new());
     }
 
@@ -392,7 +392,9 @@ pub(super) fn snap_drag_delta(
             }
             if let Some(parent_node) = doc.nodes.get(&pid) {
                 for link in &parent_node.children {
-                    if link.child == drag.base.node || drag.selection.contains(&link.child) {
+                    if !drag.duplicate
+                        && (link.child == drag.base.node || drag.selection.contains(&link.child))
+                    {
                         continue;
                     }
                     if let Some(sib_geo) = geometry.nodes.get(&link.child).filter(|n| n.visible) {
@@ -1391,6 +1393,72 @@ impl AuthorView {
         }
         let primary = nodes.first().copied();
         Self::set_selection_nodes(s, primary, nodes);
+        true
+    }
+
+    /// Cmd/Ctrl + D：原地快速复制选中控件；Canvas/Anchor 自由定位控件自动偏移 (+16, +16)。
+    pub(super) fn duplicate_selected_in_canvas(s: &mut State) -> bool {
+        if s.surface != UiAuthorSurface::Layout || s.read_only || s.busy {
+            return false;
+        }
+        let Some(doc) = s.document.as_ref() else {
+            return false;
+        };
+        let mut nodes: Vec<UiNodeId> = s
+            .selected_nodes
+            .iter()
+            .copied()
+            .filter(|&id| id != doc.root && doc.nodes.contains_key(&id))
+            .collect();
+        if nodes.is_empty() {
+            return false;
+        }
+        let selected_set: std::collections::BTreeSet<UiNodeId> = nodes.iter().copied().collect();
+        nodes.retain(|id| {
+            let mut parent = doc.parent_of(*id);
+            while let Some(p) = parent {
+                if selected_set.contains(&p) {
+                    return false;
+                }
+                parent = doc.parent_of(p);
+            }
+            true
+        });
+        if nodes.is_empty() {
+            return false;
+        }
+        const QUICK_DUPLICATE_OFFSET: Vec2 = Vec2::new(16.0, 16.0);
+        let mut has_free_slot = false;
+        let mut edits = Vec::with_capacity(nodes.len());
+        for &id in &nodes {
+            let Some(&slot) = doc.layout(id) else {
+                return false;
+            };
+            let next = if matches!(slot, StoredSlot::Anchor { .. } | StoredSlot::Canvas { .. }) {
+                has_free_slot = true;
+                translated_slot(slot, QUICK_DUPLICATE_OFFSET)
+            } else {
+                slot
+            };
+            edits.push((id, next));
+        }
+        let revision = s.revision;
+        if has_free_slot && edits.iter().all(|(_, slot)| slot.to_eui().is_ok()) {
+            s.actions.push(UiAuthorAction::DuplicateWithSlots {
+                edits,
+                revision,
+                generation: None,
+            });
+        } else if nodes.len() == 1 {
+            s.actions.push(UiAuthorAction::Clone {
+                node: nodes[0],
+                revision,
+            });
+        } else {
+            s.actions
+                .push(UiAuthorAction::DuplicateMany { nodes, revision });
+        }
+        s.epoch = s.epoch.wrapping_add(1);
         true
     }
 

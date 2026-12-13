@@ -10,8 +10,8 @@ function index(){
  $('#count').textContent='已读 '+read.length+' / 33';
  $('progress').value=read.length;
  toc.innerHTML=[[1,6,'从像素到材质'],[7,14,'噪点、轮廓与细节'],[15,20,'光照与性能'],[21,26,'让每条路径更有效'],[27,33,'多场景验证与 Metal']].map(([lo,hi,title])=>{
- const rows=chapters.filter(c=>c.id>=lo&&c.id<=hi&&(num(c.id)+JSON.stringify(c)+JSON.stringify(lessons[c.id])).toLowerCase().includes(q));
- return rows.length?'<h3>'+title+'</h3>'+rows.map(c=>`<a href="#s${c.id}" class="${location.hash==='#s'+c.id?'on':''}"><small>${num(c.id)}</small>${esc(c.title)}${read.includes(c.id)?'<b>✓</b>':''}</a>`).join(''):''
+ const rows=chapters.filter(c=>c.id>=lo&&c.id<=hi&&(num(c.id)+JSON.stringify(c)+JSON.stringify(lessons[c.id])+demos[c.id]?.title).toLowerCase().includes(q));
+ return rows.length?'<h3>'+title+'</h3>'+rows.map(c=>`<a href="#s${c.id}" class="${location.hash.replace(/-demo$/,'')==='#s'+c.id?'on':''}"><small>${num(c.id)}</small>${esc(c.title)}${read.includes(c.id)?'<b>✓</b>':''}</a>`).join(''):''
  }).join('')||'没有匹配章节，试试其他关键词。'
 }
 $('#search').oninput=index;
@@ -27,13 +27,19 @@ function definition(t){
  return `<h3>${esc(t)}</h3><p>${esc(gloss[t])}</p>${chapters.filter(c=>c.terms.includes(t)).map(c=>`<a href="#s${c.id}">${num(c.id)} · ${esc(c.title)}</a>`).join('　')}`
 }
 const tags=list=>'<div class="tags">'+list.map(t=>`<button data-term="${esc(t)}">${esc(t)}</button>`).join('')+'</div>';
+// 直接跳到动画时，提前保留上方原图的高度，避免解码后改变滚动位置。
+function reserveImage(file){
+ const ratio={'15-before.png':'5/1','16-before.png':'1/1','27-detail.png':'1264/985',
+  '28-detail.png':'1250/530','29-detail.png':'1264/985','31-viewer.png':'1250/1059'};
+ return 'style="aspect-ratio:auto '+(ratio[file]||'8/5')+'"';
+}
 function single([file,label]){
- return `<figure class="solo"><a href="images/${file}" target="_blank"><img loading="lazy" src="images/${file}" alt="${esc(label)}"></a><figcaption>${esc(label)} · 点击看原图</figcaption></figure>`
+ return `<figure class="solo"><a href="images/${file}" target="_blank"><img ${reserveImage(file)} loading="lazy" src="images/${file}" alt="${esc(label)}"></a><figcaption>${esc(label)} · 点击看原图</figcaption></figure>`
 }
 function pair(pics,split=true){
  if(!split||pics.length<2)return pics.map(single).join('');
  const [[a,l],[b,r]]=pics;
- return `<figure><div class="pair"><img src="images/${a}" alt="${esc(l)}"><img src="images/${b}" alt="${esc(r)}"><span>${esc(l)}</span><span>${esc(r)}</span><i></i><input type="range" min="0" max="100" value="50" aria-label="左右拖动比较两张图"></div>
+ return `<figure><div class="pair"><img ${reserveImage(a)} src="images/${a}" alt="${esc(l)}"><img src="images/${b}" alt="${esc(r)}"><span>${esc(l)}</span><span>${esc(r)}</span><i></i><input type="range" min="0" max="100" value="50" aria-label="左右拖动比较两张图"></div>
  <figcaption class="row">拖动分界线 · <button data-zoom>放大 2×</button><a href="images/${a}" target="_blank">左图原件</a><a href="images/${b}" target="_blank">右图原件</a></figcaption></figure>`+pics.slice(2).map(single).join('')
 }
 page.addEventListener('input',e=>{
@@ -53,7 +59,7 @@ page.addEventListener('pointermove',e=>{
 });
 function chapter(c){
  return `<div class="eyebrow">CELL / ${num(c.id)}　 ·　${c.id===33?'第 32 阶段后续修复':'阶段手记'}</div><h1>${esc(c.title)}</h1>
- <p class="intro">${esc(c.goal)}</p>${tags(c.terms)}<div class="row jumps"><button data-jump="math">看数学推导 ↓</button><button data-jump="listing">读核心源码 ↓</button></div>
+ <p class="intro">${esc(c.goal)}</p>${tags(c.terms)}<div class="row jumps"><button class="primary" data-jump="motion">动手做实验 ↓</button><button data-jump="math">看数学推导 ↓</button><button data-jump="listing">读核心源码 ↓</button></div>
  ${pair(c.pics,c.split)}<div class="note gold"><strong>试着观察</strong><p>${esc(c.look)}</p></div>
  <h2>这一关怎么过</h2>${c.how.map(p=>'<p>'+esc(p)+'</p>').join('')}
  <div class="note"><strong>验证结果</strong><p>${esc(c.result)}</p></div>
@@ -67,7 +73,7 @@ function home(){
  <h1>一束光的旅程</h1><p class="intro">从毅力号的轮胎纹路开始，读懂 Cell 的 32 个光追优化阶段。</p>
  <div class="row" id="modes">${['完整流程','只增采样','只做降噪','只加锐化'].map((t,i)=>`<button class="${i?'':'active'}">${t}</button>`).join('')}</div>
  <div id="hero">${pair([rover[0],rover[3]])}</div>
- <p id="hint"></p><div class="row"><a class="btn primary" href="#s1">从第 1 阶段开始 →</a><a class="btn" href="#lab">探索 9 组实验</a><a class="btn" href="#review">复习已读内容</a></div>
+ <p id="hint"></p><div class="row"><a class="btn primary" href="#s1">从第 1 阶段开始 →</a><a class="btn" href="#s1-demo">连续体验 33 个动画</a><a class="btn" href="#lab">探索 9 组实验</a><a class="btn" href="#review">复习已读内容</a></div>
  <p class="fine">每章配有历史源码和逐行讲解。可以搜索函数名，或在「源码精读」中暂时隐藏中文注释，试着自己读一遍。</p>
  <h2>一个像素，为什么要算很多次？</h2>
  <p>想象你用相机拍一辆车。车轮下的一小块阴影，既有来自天空的光，也有地面反射的光。要算出它的颜色，程序从相机穿过像素，反向追踪光可能经过的路径。下面点选三个步骤，看一条路径如何贡献亮度。</p>
@@ -157,7 +163,9 @@ function review(){
  <h2>已读章节</h2>${chapters.filter(c=>read.includes(c.id)).map(c=>`<a href="#s${c.id}">${num(c.id)}　${c.title}</a><br>`).join('')||'每节末尾可以标记已读。'}`
 }
 function render(){
- const key=location.hash.slice(1)||'home',c=chapters.find(c=>'s'+c.id===key);
+ stopDemo();
+ const direct=location.hash.endsWith('-demo');
+ const key=location.hash.slice(1).replace(/-demo$/,'')||'home',c=chapters.find(c=>'s'+c.id===key);
  document.body.classList.remove('open');$('dialog').close();
  const views={terms:lex,review,lab};
  page.innerHTML='<article>'+(c?chapter(c):(Object.hasOwn(views,key)?views[key]():home()))+'</article>';
@@ -170,7 +178,11 @@ function render(){
  else if(key!=='review')initHome();
  document.title=$('h1').textContent+' · Cell 光追优化手记';
  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+key));
- index();$('#toc .on')?.scrollIntoView({block:'nearest'});window.scrollTo(0,0)
+ index();$('#toc .on')?.scrollIntoView({block:'nearest'});window.scrollTo(0,0);
+ if(c){
+  stopDemo=mountDemo(c.id);
+  if(direct)$('#motion').scrollIntoView()
+ }
 }
 window.onhashchange=render;render();
 
@@ -180,6 +192,7 @@ function walkthrough(c){
  return `<section id="math"><h2>从${c.pics.length?'画面':'数据'}读懂改动</h2>
  ${prose(lesson.why)}
  <div class="note calculation"><strong>数学原理 · 跟着算一遍</strong>${prose(lesson.math)}</div></section>
+ <section id="motion"></section>
  <section id="listing"><h2>源码精读</h2>
  <details class="primer"><summary>第一次读代码？先认识这些写法和符号</summary>
  <p>先找输入，再找改变结果的那一行，最后看结果交给了谁。Rust 常用来准备场景和安排工作，WGSL 是 GPU 执行的着色器语言。两者的 <code>fn</code> 都表示定义函数，<code>let</code> 给一个值取名，<code>return</code> 提前交回结果。</p>
@@ -189,7 +202,7 @@ function walkthrough(c){
  <p>对照原文件时，在仓库根目录运行 <code>git show 提交号:文件路径</code>，将两项换成下方代码块顶部的信息，再按左侧行号定位。摘录省略了周围代码，不能单独编译。</p>
  </details>
  <div class="row"><button id="annotations" aria-pressed="true">隐藏中文注释</button>
- <button data-jump="math">回看推导 ↑</button><button data-jump="page">回到章首 ↑</button></div>
+ <button class="primary" data-jump="motion">再做实验 ↑</button><button data-jump="math">回看推导 ↑</button><button data-jump="page">回到章首 ↑</button></div>
  <p class="fine">左侧数字对应当时的文件行号。暖色文字是为本书添加的讲解，隐藏后只保留原文。</p>
  ${lesson.blocks.map(({rev,path,line,code,notes},i)=>{
  const lines=code.split('\n');

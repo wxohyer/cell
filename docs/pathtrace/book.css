@@ -47,3 +47,16 @@ dialog{max-width:min(92vw,640px);color:inherit;background:var(--paper);border:no
 .plain .explain{display:none}
 @media(max-width:620px){.src{font-size:12px;grid-template-columns:3.9em minmax(0,1fr)}.src span{padding-right:.7em}.lines{padding-right:9px}.explain{margin-left:14px;font-size:14px}}
 @media print{.listing,.location,.listing b,.explain,.src span{color:black;background:white}.src,.explain{break-inside:avoid}}
+#motion{scroll-margin-top:calc(var(--top) + 8px);margin:36px 0;padding:22px;border:1px solid #c3d6ca;background:#f2f6ef;border-radius:16px}
+#motion h2{margin:14px 0 0}#motion p{margin:6px 0 12px}
+#motion .row:first-child{justify-content:space-between}
+#motion select{max-width:100%;min-width:0;text-overflow:ellipsis}
+.scope{overflow:auto;border-radius:10px 10px 0 0;background:#10282c}
+.scope canvas{width:100%;display:block;max-width:none}.scope canvas.large{width:160%;min-width:800px}
+.reading{padding:10px 16px;background:#1c3c40;color:#ffe0a6;border-radius:0 0 10px 10px;font-size:16px;font-variant-numeric:tabular-nums;white-space:pre-line}
+.knobs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr));gap:8px 22px;margin:15px 0}
+.knobs label{font-size:15px;font-weight:600}.knobs output{float:right;color:#096955;font-variant-numeric:tabular-nums}
+.knobs input{width:100%;display:block;padding:0;margin:0;height:28px}
+#motion .fine{margin:12px 0;border-bottom:1px solid var(--line);padding-bottom:10px}
+#motion .row:last-child{font-size:15px}
+@media(max-width:620px){#motion{margin:24px -3vw;padding:10px}#motion .row{gap:7px}.knobs{gap:3px;margin:10px 0}.reading{font-size:14px;padding:8px}.scope canvas.large{min-width:670px}}

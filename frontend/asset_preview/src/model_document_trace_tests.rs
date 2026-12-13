@@ -1163,6 +1163,31 @@ fn model_sampling_and_denoise_controls_reuse_qualified_scene() {
     assert!(doc.trace.view.qualified);
     let request_count = port.requests.len();
 
+    for (field, index) in [
+        (TraceField::Samples, 0),
+        (TraceField::Scale, 1),
+        (TraceField::Scale, 3),
+        (TraceField::Samples, 1),
+    ] {
+        assert!(doc.handle_control_action(
+            &mut ui,
+            ModelControlAction::TraceChoice(field, index),
+            &mut port,
+            asset
+        ));
+        assert!(doc.trace.view.qualified);
+        assert_eq!(doc.trace.generation, generation);
+        assert_eq!(port.requests.len(), request_count);
+        assert_eq!(
+            doc.trace.view.producer.status().target_spp,
+            doc.controls.trace_samples()
+        );
+        assert!(Arc::ptr_eq(
+            doc.trace.view.producer.retained_inputs()[0],
+            &data
+        ));
+    }
+
     for depth in [3, 3, 1, 32, 6] {
         assert!(doc.handle_control_action(
             &mut ui,

@@ -78,6 +78,7 @@ mod run_release;
 mod runtime_camera_input;
 pub mod runtime_options;
 mod runtime_scene_host;
+mod runtime_effect_surface;
 mod runtime_scene_surface;
 pub mod runtime_ui_host;
 pub use cell_editor_host::session_api;

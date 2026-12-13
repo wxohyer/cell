@@ -645,12 +645,31 @@ impl CellEditor {
         self.run_output.begin(run_id, &label);
         self.application_run_ui.diagnostic_output_run = None;
         self.application_run_ui.diagnostic_display_stamp = None;
+        let (effect_presentation, effect_presentation_error) =
+            if input.entry == crate::run_compile::RunEntryKind::Effect && !quiet_once {
+                let prepared = host.prepared_input();
+                let presentation = prepared.effects.get(&prepared.frozen.root)
+                    .ok_or_else(|| "冻结的特效资源未准备".to_string())
+                    .and_then(|asset| crate::runtime_effect_surface::RuntimeEffectPresentation::new(asset));
+                match presentation {
+                    Ok(effect) => (Some(effect), None),
+                    Err(error) => {
+                        let message = format!("独立特效试跑未开启画面：{error}");
+                        self.run_output.push_error(Some(run_id), &message);
+                        (None, Some(message))
+                    }
+                }
+            } else {
+                (None, None)
+            };
         *self.application_run_ui.shared.borrow_mut() = Some(LiveApplicationUi {
             output_window: crate::run_observation::RunOutputWindow::new(run_id),
             run,
             host,
             scene_presentation,
             scene_presentation_owner: None,
+            effect_presentation,
+            effect_presentation_error,
             bounds,
             regions: BTreeMap::new(),
             focused: None,
@@ -730,6 +749,28 @@ impl CellEditor {
         let Some(owner) = live.host.scene_host.active_scene() else {
             if live.scene_presentation_owner.take().is_some() {
                 live.scene_presentation.release_image(&mut post.frame);
+            }
+            if live.authorized && live.surface_visible
+                && let Some(effect) = live.effect_presentation.as_mut()
+                && !effect.failed()
+            {
+                let rendered = live.host.effect_host.sample_frame(live.run.root_owner())
+                    .and_then(|sample| effect.encode(&mut post.frame, live.bounds, sample));
+                match rendered {
+                    Ok(true) => self.application_run_ui.request_runtime_progress(),
+                    Ok(false) => {}
+                    Err(error) => {
+                        effect.unavailable();
+                        live.effect_presentation_error = Some(format!("运行特效绘制失败：{error}"));
+                        retain_application_failure(
+                            &mut self.run_output,
+                            &mut self.application_run_ui.visible_diagnostic,
+                            Some(live.run.observe().run),
+                            "运行特效绘制失败",
+                            error,
+                        );
+                    }
+                }
             }
             return;
         };

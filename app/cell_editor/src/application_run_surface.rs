@@ -341,6 +341,9 @@ impl ApplicationRunSurface {
         {
             stamps.push((owner, 0, snapshot.sample_epoch, self.bounds));
         }
+        if let Some(effect) = live.effect_presentation.as_ref() {
+            stamps.push((live.run.root_owner(), 0, effect.generation(), self.bounds));
+        }
         (live.surface_visible, stamps)
     }
 
@@ -524,6 +527,8 @@ impl Widget for ApplicationRunSurface {
         }
         if live.host.scene_host.active_scene().is_some() {
             live.scene_presentation.paint(renderer);
+        } else if live.authorized && let Some(effect) = &live.effect_presentation {
+            effect.paint(renderer, self.bounds);
         }
         for name in ["main", "left", "right"] {
             for entry in live
@@ -991,7 +996,10 @@ impl Widget for ApplicationRunSurface {
             live.surface_visible
                 && live.authorized
                 && live.run.observe().state == RunState::Running
-                && (live.flush_input
+                && (live.effect_presentation.as_ref().is_some_and(|view| !view.failed())
+                    && live.host.effect_host.playback_state(live.run.root_owner())
+                        .is_some_and(|state| state.playing && !state.paused)
+                    || live.flush_input
                     || live.host.world_ui_owners().any(|o| {
                         live.host
                             .driver(o)
@@ -1142,6 +1150,8 @@ mod tests {
             host,
             scene_presentation: Default::default(),
             scene_presentation_owner: None,
+            effect_presentation: None,
+            effect_presentation_error: None,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             regions: BTreeMap::new(),
             focused: None,

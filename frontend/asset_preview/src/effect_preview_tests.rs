@@ -561,6 +561,23 @@ fn builtin_campfire_particle_preview_renders_visible_pixels_on_gpu() {
         "visible light grid pixels: {grid_pixels}"
     );
     assert_eq!(preview.sample_evaluations, 1);
+
+    // The runtime bridge must display its supplied frame and must not fall
+    // back to authored emission when the running Blueprint stops particles.
+    let frozen = builtin_campfire_fixture();
+    let asset = &frozen.effects[&frozen.root];
+    let mut controlled = EffectPreview::default();
+    controlled.ground = false;
+    controlled.set_frozen_builtin_effect(asset).unwrap();
+    assert!(controlled.set_frozen_effect_frame(preview.frame.clone()));
+    let live = campfire_pixels(&context, images, image_id, &mut controlled);
+    assert!(controlled.set_frozen_effect_frame(EffectFrame::default()));
+    let stopped = campfire_pixels(&context, images, image_id, &mut controlled);
+    let different = live.chunks_exact(4).zip(stopped.chunks_exact(4))
+        .filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 10))
+        .count();
+    assert!(different > 50, "runtime particle pixels: {different}");
+    assert_eq!(controlled.sample_evaluations, 0);
     assert!(
         pollster::block_on(scope.pop()).is_none(),
         "wgpu validation error during campfire particle rendering"
@@ -658,4 +675,27 @@ fn campfire_pixels(
         .to_vec();
     buffer.unmap();
     pixels
+}
+
+#[test]
+fn frozen_effect_preview_keeps_the_sample_supplied_by_the_host() {
+    let asset = ops::ParticlePreset::Fountain.build("Runtime preview");
+    let time = TimeSample::from_ticks(53.0, 0).unwrap();
+    let frame = asset
+        .compile()
+        .unwrap()
+        .evaluate(time, &EffectInstance::default())
+        .unwrap();
+    assert!(!frame.particles.is_empty());
+    let mut preview = EffectPreview::default();
+    preview.set_frozen_builtin_effect(&asset).unwrap();
+    assert!(preview.set_frozen_effect_frame(frame.clone()));
+    assert_eq!(preview.frame, frame);
+    assert!(!preview.set_frozen_effect_frame(frame));
+    assert!(preview.set_frozen_effect_frame(EffectFrame::default()));
+    assert!(preview.frame.particles.is_empty());
+    let external = fixture();
+    assert!(EffectPreview::default()
+        .set_frozen_builtin_effect(&external.effects[&external.root])
+        .is_err());
 }

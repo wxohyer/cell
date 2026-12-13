@@ -181,21 +181,24 @@ impl CellEditor {
                     .as_ref()
                     .is_some_and(|canvas| canvas.alternate_view.is_some())
                 {
-                    let (command, label, icon) =
-                        if self.application_run_ui.graph_trial_canvas_visible() {
-                            (
-                                PrimaryAction::GraphTrialShowRuntime,
-                                "显示运行画面",
-                                "cell/editor/preview",
-                            )
-                        } else {
-                            (
-                                PrimaryAction::GraphTrialShowCanvas,
-                                "显示调试画布",
-                                "cell/resources/blueprint-scene",
-                            )
-                        };
-                    actions.push(runtime_button(command, label, icon, true));
+                    // The same run owns both views. Like pause/resume, keep
+                    // distinct command identities even in a single visual slot.
+                    let canvas_visible = self.application_run_ui.graph_trial_canvas_visible();
+                    let mut show_runtime = runtime_button(
+                        PrimaryAction::GraphTrialShowRuntime,
+                        "显示运行画面",
+                        "cell/editor/preview",
+                        canvas_visible,
+                    );
+                    let mut show_canvas = runtime_button(
+                        PrimaryAction::GraphTrialShowCanvas,
+                        "显示调试画布",
+                        "cell/resources/blueprint-scene",
+                        !canvas_visible,
+                    );
+                    show_runtime.visible = canvas_visible;
+                    show_canvas.visible = !canvas_visible;
+                    actions.extend([show_runtime, show_canvas]);
                 }
             }
             return Some(ToolbarModel {

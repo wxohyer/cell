@@ -296,6 +296,12 @@ impl EuiApplication for CellEditor {
         demand.merge(self.saved_scene_gpu.gpu_frame_demand());
         demand.merge(self.editor_documents.recipe_trace_readback_demand());
         demand.merge(self.model_material_frame_demand());
+        if let Some(live) = self.application_run_ui.shared.borrow().as_ref()
+            && live.authorized && live.surface_visible
+            && let Some(effect) = live.effect_presentation.as_ref()
+        {
+            demand.merge(effect.demand());
+        }
         let thumbnail = self.asset_thumbnail_host.frame_demand();
         demand.merge(eui_winit::FrameDemand {
             gpu_readback_pending: thumbnail.gpu_readback_pending,

@@ -82,6 +82,25 @@ impl Default for EffectPreview {
     }
 }
 impl EffectPreview {
+    /// Install render data from the runtime's frozen, supplied Effect. This
+    /// path never advances time or reads the author's currently open document.
+    pub fn set_frozen_builtin_effect(&mut self, asset: &EffectAsset) -> Result<(), String> {
+        if !Self::uses_builtin_resources(asset) {
+            return Err("当前独立蓝图试跑只支持内置粒子资源；资产引用和程序火焰请使用作者预览".into());
+        }
+        self.install_builtin_particle_program(asset)
+    }
+
+    /// Present an already evaluated runtime sample without resampling defaults.
+    pub fn set_frozen_effect_frame(&mut self, sample: EffectFrame) -> bool {
+        if self.frame == sample {
+            return false;
+        }
+        self.frame = sample;
+        self.sampled = None;
+        true
+    }
+
     pub fn clear_resources(&mut self) {
         self.builtin_author = None;
         self.source = None;

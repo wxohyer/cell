@@ -388,6 +388,10 @@ impl View {
             let position = self.node_position(node);
             let painted = self.previewed_node(node, state);
             let drawn = painted.as_ref().unwrap_or(node);
+            if self.vfx.has_node_grab() {
+                let rect = self.node_rect(node, origin, scale);
+                self.vfx.paint_node_grab_underlay(renderer, drawn, rect, scale);
+            }
             BlueprintPaint::draw_node_with_pin_state_and_header(
                 self.colors(),
                 renderer,
@@ -821,6 +825,13 @@ impl View {
         self.apply_requested_zoom();
         self.cancel_stale_variable_access_menu();
         self.dirty |= self.hover.pin_hover.update(delta, theme);
+        let holding_node = matches!(self.interaction.gesture, Some(Gesture::Node { .. }))
+            || self
+                .interaction
+                .deferred_drag
+                .as_ref()
+                .is_some_and(|d| !d.released);
+        self.vfx.sync_node_grab_held(holding_node);
         self.dirty |= self.vfx.advance(delta, theme);
         if let Some(mut effect) = self.interaction.released_fusion {
             if !self.released_fusion_valid(effect) || !theme.enabled || theme.reduced_motion {

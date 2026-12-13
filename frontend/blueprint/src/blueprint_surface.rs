@@ -685,6 +685,7 @@ struct ViewRenderCaches {
     wire_hit_cache: RefCell<wire_hit_cache::WireHitCache>,
     node_spatial: RefCell<NodeSpatialCache>,
     pan_gpu: RefCell<crate::blueprint_pan_gpu::PanGpu>,
+    drag_wire_sides: RefCell<std::collections::HashMap<NodeId, bool>>,
     cache_presented: Cell<bool>,
     gpu_presented: Cell<bool>,
 }
@@ -695,6 +696,7 @@ impl ViewRenderCaches {
         *self.wire_hit_cache.get_mut() = Default::default();
         *self.node_spatial.get_mut() = Default::default();
         *self.pan_gpu.get_mut() = Default::default();
+        self.drag_wire_sides.get_mut().clear();
         self.cache_presented.set(false);
         self.gpu_presented.set(false);
     }

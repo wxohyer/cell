@@ -1,7 +1,7 @@
 //! 本帧的融合、拖线和排斥反馈只用于绘制，不为松手确认提供命中结果。
 
 use super::*;
-use crate::blueprint_paint::{PinHint, Repulsion, WireFusion};
+use crate::blueprint_paint::{DragWireSense, PinHint, Repulsion, WireFusion, WireObstacle};
 use blueprint_editor::PinType;
 
 pub(super) struct WireEffects {
@@ -142,18 +142,48 @@ impl View {
                 };
                 Some((hint, direction))
             });
-        BlueprintPaint::draw_wire_drag_trimmed(
+        let sense = self.drag_wire_sense(
+            d,
+            (node, pin),
+            definition.data_type,
+            pointer,
+            candidate,
+            (origin, scale),
+            tuning,
+        );
+        let excluded_target = candidate.map(|c| c.node);
+        let obstacles = self.collect_drag_wire_obstacles(
+            d,
+            s,
+            node,
+            excluded_target,
+            fixed,
+            visual_tip,
+            (origin, scale),
+        );
+        let chosen_sides = BlueprintPaint::draw_wire_drag_routed(
             self.colors(),
             r,
             fixed,
             visual_tip,
+            definition.direction,
             definition.data_type,
+            scale,
+            sense,
+            &obstacles,
             if candidate.is_some_and(|candidate| !candidate.compatible) {
                 crate::blueprint_paint::REPULSION_TIP_RADIUS * scale
             } else {
                 tuning.fusion.cursor_radius * scale
             },
         );
+        {
+            let mut sides = self.render_caches.drag_wire_sides.borrow_mut();
+            sides.clear();
+            for (id, above) in chosen_sides {
+                sides.insert(id, above);
+            }
+        }
         Some(WireOverlay {
             pointer: visual_tip,
             endpoint,
@@ -163,6 +193,137 @@ impl View {
             hint,
             repulsion,
         })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn drag_wire_sense(
+        &self,
+        document: &BlueprintEditor,
+        source: (NodeId, usize),
+        data_type: PinType,
+        pointer: Vec2,
+        candidate: Option<WireCandidate>,
+        (origin, scale): (Vec2, f32),
+        tuning: PinEffectsTuning,
+    ) -> Option<DragWireSense> {
+        let fusion = tuning.fusion.for_pin(data_type);
+        let attraction = WireFusion::scaled_range(fusion.range, scale);
+        let preview_range = attraction * 1.85;
+        if let Some(c) = candidate {
+            let target_direction = document.node(c.node)?.pin(c.pin)?.direction;
+            let strength = if c.compatible {
+                // 在融合半径之外已过渡到 0.45，进入融合半径后平滑爬升至 1.0，避免边界跳变。
+                let fusion_strength = WireFusion::at_with_config(c.distance, scale, fusion).strength;
+                (0.45 + 0.55 * fusion_strength).clamp(0.0, 1.0)
+            } else {
+                let rep_range = (tuning.repulsion.range * scale).max(1.0);
+                (1.0 - c.distance / rep_range).clamp(0.0, 1.0)
+            };
+            return Some(DragWireSense {
+                endpoint: c.position,
+                target_direction,
+                compatible: c.compatible,
+                strength,
+            });
+        }
+        // 融合半径外围（1.0x..1.85x）提前柔和预对齐曲度，不触发液滴或松手吸附。
+        let preview_candidate = self
+            .wire_candidates_in_range(
+                document,
+                source.0,
+                source.1,
+                pointer,
+                (origin, scale),
+                preview_range,
+            )
+            .into_iter()
+            .filter(|c| c.node != source.0 && c.compatible && c.distance <= preview_range)
+            .min_by(|a, b| a.distance.total_cmp(&b.distance))?;
+        let target_direction = document
+            .node(preview_candidate.node)?
+            .pin(preview_candidate.pin)?
+            .direction;
+        let span = (preview_range - attraction).max(1.0);
+        let outer = (1.0 - (preview_candidate.distance - attraction) / span).clamp(0.0, 1.0);
+        Some(DragWireSense {
+            endpoint: preview_candidate.position,
+            target_direction,
+            compatible: true,
+            strength: outer * 0.45,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn collect_drag_wire_obstacles(
+        &self,
+        document: &Arc<BlueprintEditor>,
+        state: &State,
+        source_node: NodeId,
+        target_node: Option<NodeId>,
+        fixed: Vec2,
+        visual_tip: Vec2,
+        (origin, scale): (Vec2, f32),
+    ) -> Vec<WireObstacle> {
+        let scale = if scale.is_finite() && scale > 0.05 {
+            scale
+        } else {
+            1.0
+        };
+        let expand = 140.0 * scale;
+        let screen_query = Rect::from_min_max(
+            Vec2::new(fixed.x.min(visual_tip.x) - expand, fixed.y.min(visual_tip.y) - expand),
+            Vec2::new(fixed.x.max(visual_tip.x) + expand, fixed.y.max(visual_tip.y) + expand),
+        );
+        let sides = self.render_caches.drag_wire_sides.borrow();
+        let hidden = state.pin_effects.dissolve.preview();
+        let scope = state.org.group_scope;
+        let mut obstacles = Vec::new();
+        if self.ensure_node_spatial_cache(document, scale) {
+            let local_query = Rect::from_min_max(
+                screen_query.min - origin,
+                screen_query.max - origin,
+            );
+            let candidates = self.render_caches.node_spatial.borrow().query_rect(local_query);
+            for idx in candidates {
+                let Some(node) = document.nodes.get(idx) else {
+                    continue;
+                };
+                if node.id == source_node
+                    || target_node == Some(node.id)
+                    || hidden == Some(node.id)
+                    || !crate::organization_view::node_visible(document, scope, node.id)
+                {
+                    continue;
+                }
+                let rect = self.node_rect(node, origin, scale);
+                if rects_overlap(rect, screen_query) {
+                    obstacles.push(WireObstacle {
+                        id: node.id,
+                        rect,
+                        prefer_above: sides.get(&node.id).copied(),
+                    });
+                }
+            }
+        } else {
+            for node in &document.nodes {
+                if node.id == source_node
+                    || target_node == Some(node.id)
+                    || hidden == Some(node.id)
+                    || !crate::organization_view::node_visible(document, scope, node.id)
+                {
+                    continue;
+                }
+                let rect = self.node_rect(node, origin, scale);
+                if rects_overlap(rect, screen_query) {
+                    obstacles.push(WireObstacle {
+                        id: node.id,
+                        rect,
+                        prefer_above: sides.get(&node.id).copied(),
+                    });
+                }
+            }
+        }
+        obstacles
     }
 
     pub(super) fn paint_wire_feedback(
@@ -186,6 +347,12 @@ impl View {
             previewing,
         } = effects;
         let wire_overlay = drag.and_then(|drag| self.paint_wire_drag(r, frame, drag));
+        if wire_overlay.is_none() {
+            let mut sides = self.render_caches.drag_wire_sides.borrow_mut();
+            if !sides.is_empty() {
+                sides.clear();
+            }
+        }
         let full_pin_overlay_needed = release.is_some() || wire_overlay.is_some();
         if !previewing {
             self.draw_interaction_feedback(r, d, s, selection, origin, scale);

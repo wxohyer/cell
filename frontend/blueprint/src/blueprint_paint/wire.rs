@@ -1,8 +1,8 @@
 //! 常规、路由与拖动连线的曲线采样、裁剪和描边。
 use crate::blueprint_theme::CanvasColors;
-use blueprint_editor::PinType;
+use blueprint_editor::{NodeId, PinDirection, PinType};
 use eui::{Renderer, StrokeStyle};
-use math::{Color32, Vec2};
+use math::{Color32, Rect, Vec2};
 
 use super::{BlueprintPaint, is_implicit_conversion};
 use crate::blueprint_theme::BlueprintCanvasTheme;
@@ -19,6 +19,35 @@ pub(crate) enum WireEmphasis {
     Normal,
     Hover,
     Selected,
+}
+
+/// 拖线期间感应目标引脚的动态曲度对齐参数。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DragWireSense {
+    /// 目标引脚坐标（屏幕空间）。
+    pub endpoint: Vec2,
+    /// 目标引脚方向，用于确定理想入线切线方向。
+    pub target_direction: PinDirection,
+    /// 目标引脚是否与源引脚兼容。
+    pub compatible: bool,
+    /// 感应强度 `0.0..=1.0`，随距离平滑渐变以避免曲度突变。
+    pub strength: f32,
+}
+
+/// 拖线自动避让的节点障碍矩形（屏幕空间）及跨中线防抖滞回偏好。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WireObstacle {
+    pub id: NodeId,
+    pub rect: Rect,
+    /// 上一帧绕行侧偏好（`Some(true)` = 上方，`Some(false)` = 下方）。
+    pub prefer_above: Option<bool>,
+}
+
+/// 拖线避让与动态曲度求解结果。
+#[derive(Clone, Debug)]
+pub(crate) struct DragWireRouteResult {
+    pub points: Vec<Vec2>,
+    pub chosen_sides: Vec<(NodeId, bool)>,
 }
 
 impl BlueprintPaint {
@@ -79,35 +108,77 @@ impl BlueprintPaint {
         Self::draw_wire_stroke(colors, renderer, &points, data_type, opacity);
     }
 
-    /// 绘制拖拽中的临时连线，并在自由端按指定半径裁剪折线，使线头准确停在空心圆环边缘而非穿入圆内。
-    pub(crate) fn draw_wire_drag_trimmed(
+    /// 求解拖线期间的动态曲度对齐与节点障碍避让路径，返回裁剪到游标圆环边缘的平滑折线与本帧绕行侧。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn route_wire_drag(
+        fixed: Vec2,
+        pointer: Vec2,
+        source_direction: PinDirection,
+        scale: f32,
+        sense: Option<DragWireSense>,
+        obstacles: &[WireObstacle],
+        end_trim: f32,
+    ) -> DragWireRouteResult {
+        let scale = if scale.is_finite() && scale > 0.05 {
+            scale
+        } else {
+            1.0
+        };
+        let offset = pointer - fixed;
+        let dist = offset.length();
+        if !dist.is_finite() || dist <= 0.001 {
+            return DragWireRouteResult {
+                points: Vec::new(),
+                chosen_sides: Vec::new(),
+            };
+        }
+
+        let (c1, c2) = drag_wire_control_points(fixed, pointer, source_direction, scale, sense);
+        let min_segments = if obstacles.is_empty() {
+            WIRE_MIN_SEGMENTS
+        } else {
+            WIRE_MIN_SEGMENTS.max(28)
+        };
+        let mut points = sample_wire_curve_min(fixed, c1, c2, pointer, min_segments);
+        let chosen_sides = if obstacles.is_empty() {
+            Vec::new()
+        } else {
+            avoid_wire_obstacles(&mut points, fixed, pointer, scale, obstacles)
+        };
+        trim_polyline_end_at_circle(&mut points, pointer, end_trim);
+        DragWireRouteResult {
+            points,
+            chosen_sides,
+        }
+    }
+
+    /// 绘制带动态曲度对齐与节点避让的拖拽临时连线，返回本帧选定的障碍绕行侧供下一帧滞回防抖。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_wire_drag_routed(
         colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         fixed: Vec2,
         pointer: Vec2,
+        source_direction: PinDirection,
         data_type: PinType,
+        scale: f32,
+        sense: Option<DragWireSense>,
+        obstacles: &[WireObstacle],
         end_trim: f32,
-    ) {
-        if fixed == pointer {
-            return;
-        }
-        // 自由端跟随指针。控制点留在两端之间，避免短线反折，也避免指针跨过 Pin 时跳变。
-        let offset = pointer - fixed;
-        let mid_x = offset.x * 0.5;
-        let mut points = sample_wire_curve(
-            Vec2::ZERO,
-            Vec2::new(mid_x, 0.),
-            Vec2::new(mid_x, offset.y),
-            offset,
+    ) -> Vec<(NodeId, bool)> {
+        let route = Self::route_wire_drag(
+            fixed,
+            pointer,
+            source_direction,
+            scale,
+            sense,
+            obstacles,
+            end_trim,
         );
-        for point in &mut points {
-            *point += fixed;
+        if route.points.len() >= 2 {
+            Self::draw_wire_stroke(colors, renderer, &route.points, data_type, 0.9);
         }
-        trim_polyline_end_at_circle(&mut points, pointer, end_trim);
-        if points.len() < 2 {
-            return;
-        }
-        Self::draw_wire_stroke(colors, renderer, &points, data_type, 0.9);
+        route.chosen_sides
     }
 
     /// 使用与常规连线一致的羽化 + 核心描边绘制自定义折线（供连线收回等过渡动画复用）。
@@ -316,11 +387,264 @@ impl BlueprintPaint {
     }
 }
 
+fn drag_wire_control_points(
+    fixed: Vec2,
+    pointer: Vec2,
+    source_direction: PinDirection,
+    scale: f32,
+    sense: Option<DragWireSense>,
+) -> (Vec2, Vec2) {
+    let offset = pointer - fixed;
+    let dist = offset.length();
+    let src_sign = match source_direction {
+        PinDirection::Output => 1.0,
+        PinDirection::Input => -1.0,
+    };
+    let forward = offset.x * src_sign;
+    let mid_x = offset.x * 0.5;
+    let simple_c1 = fixed + Vec2::new(mid_x, 0.0);
+    let simple_c2 = pointer - Vec2::new(mid_x, 0.0);
+    // 极短拖拽保持在起终点包围盒内自然贴合，拉离引脚后再平滑过渡到带端口方向感的曲度。
+    let long_blend = smoothstep01((dist - 16.0 * scale) / (36.0 * scale));
+
+    // 自由拖拽：顺向保持优雅 S 弯；逆向回拉时先从源端口自然出线再折返，避免反穿源节点。
+    let (dir_c1, dir_c2) = if forward >= 0.0 {
+        let h = (offset.x.abs() * 0.5).clamp(24.0 * scale, 180.0 * scale);
+        (
+            fixed + Vec2::new(src_sign * h, 0.0),
+            pointer - Vec2::new(src_sign * h, 0.0),
+        )
+    } else {
+        let back_h = 34.0 * scale + (-forward).min(180.0 * scale) * 0.34 + offset.y.abs() * 0.12;
+        let approach = if offset.y.abs() > 28.0 * scale {
+            0.55
+        } else {
+            0.35
+        };
+        (
+            fixed + Vec2::new(src_sign * back_h, 0.0),
+            pointer + Vec2::new(src_sign * back_h * approach, 0.0),
+        )
+    };
+    let free_c1 = simple_c1.lerp(dir_c1, long_blend);
+    let free_c2 = simple_c2.lerp(dir_c2, long_blend);
+
+    let Some(sense) = sense else {
+        return (free_c1, free_c2);
+    };
+    let s = sense.strength.clamp(0.0, 1.0);
+    if s <= 0.001 {
+        return (free_c1, free_c2);
+    }
+    let align = s * s * (3.0 - 2.0 * s);
+    if sense.compatible {
+        // 感应兼容目标引脚时，平滑对齐至正式连线（wire_points_at_scale）的端口切线与曲度，松手无跳变。
+        let tgt_sign = match sense.target_direction {
+            PinDirection::Output => 1.0,
+            PinDirection::Input => -1.0,
+        };
+        let ideal_h =
+            offset.x.abs().max(90.0 * scale) * 0.52 * (dist / (24.0 * scale)).clamp(0.25, 1.0);
+        let ideal_c1 = fixed + Vec2::new(src_sign * ideal_h, 0.0);
+        let ideal_c2 = pointer + Vec2::new(tgt_sign * ideal_h, 0.0);
+        (free_c1.lerp(ideal_c1, align), free_c2.lerp(ideal_c2, align))
+    } else {
+        // 感应不兼容引脚时，线身末端随排斥方向轻微弓离，呼应液化排斥手感。
+        let away = (pointer - sense.endpoint).normalize_or_zero();
+        (free_c1, free_c2 + away * (26.0 * scale * align))
+    }
+}
+
+fn segment_intersects_rect(a: Vec2, b: Vec2, rect: Rect) -> bool {
+    let d = b - a;
+    let mut t_min = 0.0f32;
+    let mut t_max = 1.0f32;
+    for (p, q, min_b, max_b) in [
+        (a.x, d.x, rect.min.x, rect.max.x),
+        (a.y, d.y, rect.min.y, rect.max.y),
+    ] {
+        if q.abs() <= 1e-6 {
+            if p < min_b || p > max_b {
+                return false;
+            }
+        } else {
+            let inv = 1.0 / q;
+            let mut t1 = (min_b - p) * inv;
+            let mut t2 = (max_b - p) * inv;
+            if t1 > t2 {
+                std::mem::swap(&mut t1, &mut t2);
+            }
+            t_min = t_min.max(t1);
+            t_max = t_max.min(t2);
+            if t_min > t_max {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn rect_contains_point(rect: Rect, p: Vec2) -> bool {
+    p.x >= rect.min.x && p.x <= rect.max.x && p.y >= rect.min.y && p.y <= rect.max.y
+}
+
+fn smoothstep01(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// 节点避让求解：对穿过障碍节点的折线施加统一绕行侧投影与拉普拉斯光顺，保证平滑无穿模且跨中线防抖。
+fn avoid_wire_obstacles(
+    points: &mut Vec<Vec2>,
+    fixed: Vec2,
+    pointer: Vec2,
+    scale: f32,
+    obstacles: &[WireObstacle],
+) -> Vec<(NodeId, bool)> {
+    let n = points.len();
+    if n < 4 || obstacles.is_empty() {
+        return Vec::new();
+    }
+    let pad = 16.0 * scale;
+    let halo = 14.0 * scale;
+    let hysteresis = 14.0 * scale;
+    let endpoint_guard_sq = (8.0 * scale).powi(2);
+
+    let mut active: Vec<(NodeId, Rect, bool)> = Vec::new();
+    for obs in obstacles {
+        let inflated = Rect::from_min_max(
+            obs.rect.min - Vec2::splat(pad),
+            obs.rect.max + Vec2::splat(pad),
+        );
+        // 若起点或终点已落在障碍节点自身安全区内部，跳过该障碍避免强行扯离引脚。
+        if rect_contains_point(obs.rect, fixed) || rect_contains_point(obs.rect, pointer) {
+            continue;
+        }
+        let mut hit = false;
+        let mut sum_y = 0.0f32;
+        let mut count_y = 0usize;
+        for i in 0..(n - 1) {
+            let a = points[i];
+            let b = points[i + 1];
+            let near_end = (a - fixed).length_squared() < endpoint_guard_sq
+                || (b - pointer).length_squared() < endpoint_guard_sq;
+            if !near_end && segment_intersects_rect(a, b, inflated) {
+                hit = true;
+            }
+            if a.x >= inflated.min.x && a.x <= inflated.max.x {
+                sum_y += a.y;
+                count_y += 1;
+            }
+        }
+        if !hit {
+            continue;
+        }
+        let curve_y = if count_y > 0 {
+            sum_y / count_y as f32
+        } else {
+            (fixed.y + pointer.y) * 0.5
+        };
+        let top_y = obs.rect.min.y - pad;
+        let bot_y = obs.rect.max.y + pad;
+        let cost_top =
+            (curve_y - top_y).abs() + (fixed.y - top_y).abs() * 0.2 + (pointer.y - top_y).abs() * 0.2;
+        let cost_bot =
+            (curve_y - bot_y).abs() + (fixed.y - bot_y).abs() * 0.2 + (pointer.y - bot_y).abs() * 0.2;
+        let go_above = match obs.prefer_above {
+            Some(true) => cost_top <= cost_bot + hysteresis,
+            Some(false) => cost_top + hysteresis < cost_bot,
+            None => cost_top <= cost_bot,
+        };
+        active.push((obs.id, obs.rect, go_above));
+    }
+
+    if active.is_empty() {
+        return Vec::new();
+    }
+
+    let t_start = points[1] - points[0];
+    let t_end = points[n - 2] - points[n - 1];
+    let mut scratch = points.clone();
+    const ITERATIONS: usize = 16;
+
+    for iter in 0..ITERATIONS {
+        // 1. 软光晕 + 障碍清除投影（所有落入同一障碍的点统一推向选定绕行侧）。
+        for p in points.iter_mut().take(n - 1).skip(1) {
+            for &(_, rect, go_above) in &active {
+                let x_inner_min = rect.min.x - pad;
+                let x_inner_max = rect.max.x + pad;
+                let x_outer_min = x_inner_min - halo;
+                let x_outer_max = x_inner_max + halo;
+                if p.x < x_outer_min || p.x > x_outer_max {
+                    continue;
+                }
+                let wx = if p.x < x_inner_min {
+                    smoothstep01((p.x - x_outer_min) / halo.max(1e-4))
+                } else if p.x > x_inner_max {
+                    smoothstep01((x_outer_max - p.x) / halo.max(1e-4))
+                } else {
+                    1.0
+                };
+                let target_y = if go_above {
+                    rect.min.y - pad
+                } else {
+                    rect.max.y + pad
+                };
+                let gain = (0.62 * wx + if wx >= 0.999 { 0.38 } else { 0.0 }).clamp(0.0, 1.0);
+                if go_above && p.y > target_y {
+                    p.y += (target_y - p.y) * gain;
+                } else if !go_above && p.y < target_y {
+                    p.y += (target_y - p.y) * gain;
+                }
+            }
+        }
+
+        // 2. 拉普拉斯光顺（保持起终点固定并轻度保留端口出/入切线）。
+        if iter + 1 < ITERATIONS {
+            scratch[0] = fixed;
+            scratch[n - 1] = pointer;
+            for i in 1..(n - 1) {
+                scratch[i] = points[i] * 0.36 + (points[i - 1] + points[i + 1]) * 0.32;
+            }
+            // 端口切线锚点：仅在未侵入障碍时保持自然水平出/入。
+            scratch[1] = scratch[1].lerp(fixed + t_start, 0.28);
+            scratch[n - 2] = scratch[n - 2].lerp(pointer + t_end, 0.28);
+            points.copy_from_slice(&scratch);
+        }
+    }
+
+    // 3. 终轮硬安全区钳制，确保折线不穿透任何障碍节点本体。
+    let hard_pad = pad * 0.82;
+    for p in points.iter_mut().take(n - 1).skip(1) {
+        for &(_, rect, go_above) in &active {
+            if p.x >= rect.min.x - hard_pad && p.x <= rect.max.x + hard_pad {
+                if go_above {
+                    p.y = p.y.min(rect.min.y - hard_pad);
+                } else {
+                    p.y = p.y.max(rect.max.y + hard_pad);
+                }
+            }
+        }
+    }
+
+    active.into_iter().map(|(id, _, above)| (id, above)).collect()
+}
+
 fn sample_wire_curve(start: Vec2, c1: Vec2, c2: Vec2, end: Vec2) -> Vec<Vec2> {
+    sample_wire_curve_min(start, c1, c2, end, WIRE_MIN_SEGMENTS)
+}
+
+fn sample_wire_curve_min(
+    start: Vec2,
+    c1: Vec2,
+    c2: Vec2,
+    end: Vec2,
+    min_segments: usize,
+) -> Vec<Vec2> {
     let control_polygon_length = (c1 - start).length() + (c2 - c1).length() + (end - c2).length();
     let segments = (control_polygon_length / WIRE_TARGET_SEGMENT_LENGTH)
         .ceil()
-        .clamp(WIRE_MIN_SEGMENTS as f32, WIRE_MAX_SEGMENTS as f32) as usize;
+        .clamp(min_segments.max(WIRE_MIN_SEGMENTS) as f32, WIRE_MAX_SEGMENTS as f32) as usize;
     let mut points = Vec::with_capacity(segments + 1);
     for index in 0..=segments {
         let t = index as f32 / segments as f32;
@@ -485,5 +809,163 @@ mod tests {
         assert!(long.len() <= WIRE_MAX_SEGMENTS + 1);
         assert_eq!(short.first().copied(), Some(Vec2::ZERO));
         assert_eq!(short.last().copied(), Some(Vec2::new(90.0, 20.0)));
+    }
+
+    #[test]
+    fn drag_wire_avoids_intermediate_node_obstacle_cleanly() {
+        let fixed = Vec2::new(0.0, 100.0);
+        let pointer = Vec2::new(420.0, 100.0);
+        let obstacle_rect = Rect::from_min_max(Vec2::new(150.0, 50.0), Vec2::new(280.0, 150.0));
+        let mut g = blueprint_editor::BlueprintEditor::new();
+        let obs_id = g.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
+        let obstacle = WireObstacle {
+            id: obs_id,
+            rect: obstacle_rect,
+            prefer_above: None,
+        };
+        let route = BlueprintPaint::route_wire_drag(
+            fixed,
+            pointer,
+            PinDirection::Output,
+            1.0,
+            None,
+            &[obstacle],
+            5.0,
+        );
+        assert!(route.points.len() >= 20);
+        assert_eq!(route.chosen_sides, vec![(obs_id, true)]);
+        for i in 0..(route.points.len() - 1) {
+            assert!(
+                !segment_intersects_rect(route.points[i], route.points[i + 1], obstacle_rect),
+                "segment {i} penetrated obstacle rect: {:?} -> {:?}",
+                route.points[i],
+                route.points[i + 1]
+            );
+        }
+        let min_y = route
+            .points
+            .iter()
+            .map(|p| p.y)
+            .fold(f32::INFINITY, f32::min);
+        assert!(min_y <= obstacle_rect.min.y - 12.0);
+    }
+
+    #[test]
+    fn drag_wire_obstacle_hysteresis_prevents_midline_flip() {
+        let mut g = blueprint_editor::BlueprintEditor::new();
+        let obs_id = g.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
+        let fixed = Vec2::new(0.0, 104.0);
+        let pointer = Vec2::new(420.0, 104.0);
+        let obstacle_rect = Rect::from_min_max(Vec2::new(150.0, 50.0), Vec2::new(280.0, 150.0));
+        // 略偏下侧（y=104 > center 100），但上一帧选择上方，滞回窗口内应维持上方绕行不抖动。
+        let route = BlueprintPaint::route_wire_drag(
+            fixed,
+            pointer,
+            PinDirection::Output,
+            1.0,
+            None,
+            &[WireObstacle {
+                id: obs_id,
+                rect: obstacle_rect,
+                prefer_above: Some(true),
+            }],
+            5.0,
+        );
+        assert_eq!(route.chosen_sides, vec![(obs_id, true)]);
+    }
+
+    #[test]
+    fn drag_wire_curvature_aligns_smoothly_when_sensing_compatible_pin() {
+        let fixed = Vec2::new(300.0, 100.0);
+        let pointer = Vec2::new(120.0, 160.0);
+        // 从 Output 逆向向左拉向另一节点的 Input：自由态 vs 满感应态曲度应平滑过渡，且满感应态与正式连线一致。
+        let free = BlueprintPaint::route_wire_drag(
+            fixed,
+            pointer,
+            PinDirection::Output,
+            1.0,
+            None,
+            &[],
+            0.0,
+        );
+        let mid = BlueprintPaint::route_wire_drag(
+            fixed,
+            pointer,
+            PinDirection::Output,
+            1.0,
+            Some(DragWireSense {
+                endpoint: pointer,
+                target_direction: PinDirection::Input,
+                compatible: true,
+                strength: 0.5,
+            }),
+            &[],
+            0.0,
+        );
+        let full = BlueprintPaint::route_wire_drag(
+            fixed,
+            pointer,
+            PinDirection::Output,
+            1.0,
+            Some(DragWireSense {
+                endpoint: pointer,
+                target_direction: PinDirection::Input,
+                compatible: true,
+                strength: 1.0,
+            }),
+            &[],
+            0.0,
+        );
+        // 自由态切入末端应与满感应态（从 Input 左侧水平接入）明显不同，且半感应态位于两者之间。
+        let free_entry = free.points[free.points.len() - 1] - free.points[free.points.len() - 2];
+        let full_entry = full.points[full.points.len() - 1] - full.points[full.points.len() - 2];
+        assert!(
+            full_entry.x > 0.0,
+            "sensed Input pin must be approached horizontally from left (+X): {:?}",
+            full_entry
+        );
+        assert!(free_entry.x < full_entry.x);
+        let free_mid_pt = free.points[free.points.len() / 2];
+        let half_mid_pt = mid.points[mid.points.len() / 2];
+        let full_mid_pt = full.points[full.points.len() / 2];
+        assert!(
+            half_mid_pt.distance(free_mid_pt) > 1.0 && half_mid_pt.distance(full_mid_pt) > 1.0,
+            "curvature alignment should transition continuously across sensing strength"
+        );
+    }
+
+    #[test]
+    fn drag_wire_repulsion_deflects_curve_away_from_incompatible_pin() {
+        let fixed = Vec2::new(0.0, 100.0);
+        let endpoint = Vec2::new(260.0, 100.0);
+        let pointer = Vec2::new(240.0, 125.0);
+        let neutral = BlueprintPaint::route_wire_drag(
+            fixed,
+            pointer,
+            PinDirection::Output,
+            1.0,
+            None,
+            &[],
+            0.0,
+        );
+        let repelled = BlueprintPaint::route_wire_drag(
+            fixed,
+            pointer,
+            PinDirection::Output,
+            1.0,
+            Some(DragWireSense {
+                endpoint,
+                target_direction: PinDirection::Input,
+                compatible: false,
+                strength: 0.9,
+            }),
+            &[],
+            0.0,
+        );
+        let idx = neutral.points.len() * 3 / 4;
+        assert!(
+            repelled.points[idx].y > neutral.points[idx].y + 1.0,
+            "incompatible repulsion should bow wire away from target pin"
+        );
     }
 }

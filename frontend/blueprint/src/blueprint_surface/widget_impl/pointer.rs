@@ -24,6 +24,7 @@ impl View {
                 PointerPhase::Cancel | PointerPhase::Leave => {
                     ctx.set_cursor_icon(eui::CursorIcon::Default);
                     self.interaction.gesture = None;
+                    self.vfx.end_node_grab();
                     let was_drag = self.interaction.drag.take().is_some();
                     self.camera.drag_velocity_sample = None;
                     self.camera.hovered_return_pill = false;

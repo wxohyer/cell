@@ -357,6 +357,18 @@ impl View {
                 scale,
             );
         }
+        if self.vfx.has_node_grab() {
+            let scope = s.org.group_scope;
+            for node in &d.nodes {
+                if !crate::organization_view::node_visible(d, scope, node.id) {
+                    continue;
+                }
+                let painted = self.previewed_node(node, s);
+                let drawn = painted.as_ref().unwrap_or(node);
+                let rect = self.node_rect(node, origin, scale);
+                self.vfx.paint_node_grab_underlay(r, drawn, rect, scale);
+            }
+        }
         let skipped = fused_pin.map(|pin| std::collections::BTreeSet::from([pin]));
         self.draw_nodes_skipping_pins(
             r,

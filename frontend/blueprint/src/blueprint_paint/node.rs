@@ -245,6 +245,22 @@ impl BlueprintPaint {
         }
     }
 
+    /// 返回节点外轮廓圆角半径，供选区描边与按压抬起微反馈共享。
+    pub(crate) fn node_corner_radius(node: &BlueprintNode, rect: Rect, scale: f32) -> f32 {
+        if Self::is_get(node) {
+            rect.height() * 0.5
+        } else if Self::compact_size(node).is_some() {
+            (if Self::is_set(node) { 9.0 } else { 12.0 }) * scale
+        } else {
+            7.0 * scale
+        }
+    }
+
+    /// 判断节点是否为带标准标题栏的常规卡片（用于按压抓握时的标题栏高光反馈）。
+    pub(crate) fn has_standard_header(node: &BlueprintNode) -> bool {
+        !Self::is_get(node) && Self::compact_size(node).is_none()
+    }
+
     /// 在静态底图缓存上方绘制单节点选中高亮描边，与各卡片圆角和线宽保持一致。
     pub(crate) fn draw_selection_outline(
         colors: CanvasColors,
@@ -253,13 +269,7 @@ impl BlueprintPaint {
         rect: Rect,
         scale: f32,
     ) {
-        let radius = if Self::is_get(node) {
-            rect.height() * 0.5
-        } else if Self::compact_size(node).is_some() {
-            (if Self::is_set(node) { 9.0 } else { 12.0 }) * scale
-        } else {
-            7.0 * scale
-        };
+        let radius = Self::node_corner_radius(node, rect, scale);
         renderer.draw_rounded_rect(
             rect,
             radius,

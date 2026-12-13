@@ -406,6 +406,26 @@ impl View {
         {
             self.begin_deferred_drag(node, point, origin, scale);
         }
+        if let Some(Gesture::Node { node, others, .. }) = &self.interaction.gesture {
+            let mut nodes = Vec::with_capacity(1 + others.len());
+            nodes.push(*node);
+            nodes.extend(others.keys().copied());
+            self.vfx
+                .begin_node_grab(*node, nodes, self.colors().palette.accent);
+            self.dirty = true;
+        } else if let Some(deferred) = self
+            .interaction
+            .deferred_drag
+            .as_ref()
+            .filter(|d| !d.released)
+        {
+            let mut nodes = Vec::with_capacity(1 + deferred.others.len());
+            nodes.push(deferred.expected.id);
+            nodes.extend(deferred.others.keys().copied());
+            self.vfx
+                .begin_node_grab(deferred.expected.id, nodes, self.colors().palette.accent);
+            self.dirty = true;
+        }
         if self.interaction.gesture.is_some()
             || self
                 .interaction

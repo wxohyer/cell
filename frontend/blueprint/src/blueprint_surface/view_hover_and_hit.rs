@@ -1015,7 +1015,7 @@ impl View {
         cache.hit(point - origin, preview)
     }
 
-    fn wire_candidates_in_range(
+    pub(super) fn wire_candidates_in_range(
         &self,
         document: &BlueprintEditor,
         source_node: NodeId,

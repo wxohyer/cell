@@ -1,13 +1,24 @@
 use bytemuck::{Pod, Zeroable, bytes_of};
+use cell_graphics::paint_image::ExternalImageId;
 use math::{Color32, Rect, Rgba, Vec2};
 use wgpu::util::DeviceExt;
 
+use super::external_image::{ExternalImageEncoding, ExternalImageRegistry};
+use super::mesh_renderer::UiMeshRenderer;
 use super::resources::UiResourceScope;
 use crate::core::context::RenderContext;
 use crate::core::resource_budget::{
     ConsumerBudgetLimits, ConsumerKind, ConsumerLease, FramePins, ResourceBudgetError,
     ResourceClass, ResourceLease,
 };
+
+/// Visual pattern for the 2D workspace grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum UiGridPattern {
+    #[default]
+    Lines,
+    Dots,
+}
 
 /// Describes the state required to render the 2D workspace grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,6 +77,8 @@ pub struct UiGridStyle {
     pub major_line_width: f32,
     /// 主网格总宽度（单位：像素）。
     pub major_line_total_width: f32,
+    /// 网格绘制模式：线条或点阵。
+    pub pattern: UiGridPattern,
 }
 
 impl Default for UiGridStyle {
@@ -84,8 +97,66 @@ impl Default for UiGridStyle {
             minor_line_total_width: 0.92,
             major_line_width: 0.72,
             major_line_total_width: 1.42,
+            pattern: UiGridPattern::Lines,
         }
     }
+}
+
+impl UiGridStyle {
+    pub fn with_pattern(mut self, pattern: UiGridPattern) -> Self {
+        self.pattern = pattern;
+        self
+    }
+
+    fn cache_key(self) -> UiGridStyleKey {
+        let rgba = |c: Color32| [c.r(), c.g(), c.b(), c.a()];
+        UiGridStyleKey {
+            background: rgba(self.background),
+            minor_line: rgba(self.minor_line),
+            major_line: rgba(self.major_line),
+            axis_x: rgba(self.axis_x),
+            axis_y: rgba(self.axis_y),
+            minor_opacity: self.minor_opacity.to_bits(),
+            major_opacity: self.major_opacity.to_bits(),
+            axis_opacity: self.axis_opacity.to_bits(),
+            major_interval: self.major_interval.to_bits(),
+            minor_line_width: self.minor_line_width.to_bits(),
+            minor_line_total_width: self.minor_line_total_width.to_bits(),
+            major_line_width: self.major_line_width.to_bits(),
+            major_line_total_width: self.major_line_total_width.to_bits(),
+            pattern: self.pattern,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct UiGridStyleKey {
+    background: [u8; 4],
+    minor_line: [u8; 4],
+    major_line: [u8; 4],
+    axis_x: [u8; 4],
+    axis_y: [u8; 4],
+    minor_opacity: u32,
+    major_opacity: u32,
+    axis_opacity: u32,
+    major_interval: u32,
+    minor_line_width: u32,
+    minor_line_total_width: u32,
+    major_line_width: u32,
+    major_line_total_width: u32,
+    pattern: UiGridPattern,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct GridRenderKey {
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+    encoding: ExternalImageEncoding,
+    view_origin: [u32; 2],
+    zoom: u32,
+    dpr: u32,
+    style: UiGridStyleKey,
 }
 
 #[repr(C)]
@@ -94,10 +165,11 @@ struct GridUniform {
     viewport_min: [f32; 2],
     viewport_size: [f32; 2],
     view_origin: [f32; 2],
-    _padding0: [f32; 2],
+    flags: [f32; 2],
     params0: [f32; 4],
     params1: [f32; 4],
     params2: [f32; 4],
+    params3: [f32; 4],
     background_color: [f32; 4],
     minor_color: [f32; 4],
     major_color: [f32; 4],
@@ -111,10 +183,11 @@ impl Default for GridUniform {
             viewport_min: [0.0; 2],
             viewport_size: [0.0; 2],
             view_origin: [0.0; 2],
-            _padding0: [0.0; 2],
+            flags: [0.0; 2],
             params0: [1.0, 5.0, 1.0, 1.5],
-            params1: [0.55, 0.8, 1.0, 1.0],
+            params1: [0.55, 0.8, 1.0, 0.0],
             params2: [0.52, 0.92, 0.72, 1.42],
+            params3: [25.0, 0.8, 1.25, 0.0],
             background_color: color_uniform(Color32::from_rgb(15, 19, 24)),
             minor_color: color_uniform(Color32::from_rgb(48, 59, 77)),
             major_color: color_uniform(Color32::from_rgb(79, 92, 112)),
@@ -130,6 +203,7 @@ pub struct UiGridRenderer {
     uniform_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     uniform: GridUniform,
+    uploaded_uniform: Option<GridUniform>,
     enabled: bool,
     allocation: ResourceLease,
     scope: UiResourceScope,
@@ -144,6 +218,7 @@ impl UiGridRenderer {
             .expect("UI grid consumer");
         Self::with_consumer(ctx, consumer).expect("UI grid allocation")
     }
+
     pub fn with_consumer(
         ctx: &RenderContext,
         consumer: ConsumerLease,
@@ -239,19 +314,21 @@ impl UiGridRenderer {
             uniform_buffer,
             bind_group,
             uniform,
+            uploaded_uniform: None,
             enabled: false,
             allocation,
             scope,
         })
     }
+
     pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), ResourceBudgetError> {
         pins.retain_resource(&self.allocation)
     }
 
-    /// Encode only for an explicitly tagged opaque display-encoded intermediate.
+    /// Encode only for an explicitly tagged display-encoded intermediate.
     /// Default false preserves all existing linear/sRGB-attachment grid producers.
     pub fn set_srgb_encoded_output(&mut self, enabled: bool) {
-        self.uniform._padding0[0] = if enabled { 1.0 } else { 0.0 };
+        self.uniform.flags[0] = if enabled { 1.0 } else { 0.0 };
     }
 
     /// Update the grid parameters based on the current canvas transform.
@@ -266,30 +343,39 @@ impl UiGridRenderer {
         if !std::sync::Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
             return;
         }
-        let domain = self.scope.domain.clone();
-        let transaction = domain.allocation_transaction();
-        let Ok(mut pins) = transaction.new_upload_frame() else {
-            return;
-        };
-        if pins.retain_resource(&self.allocation).is_err() {
-            return;
-        }
+
         let zoom = state.zoom.max(0.0001);
         let style = state.style;
-        let (minor_spacing, major_spacing) =
-            compute_spacing(zoom, state.device_scale_factor, style.major_interval);
+        let lod = compute_spacing_lod(zoom, state.device_scale_factor, style.major_interval);
+        let lod_blend = smoothstep(lod.lod_t);
+        let base_minor_opacity = style.minor_opacity.clamp(0.0, 1.0);
+        let base_major_opacity = style.major_opacity.clamp(0.0, 1.0);
+        let effective_minor_opacity = base_minor_opacity * (1.0 - lod_blend);
+        let effective_major_opacity =
+            base_major_opacity * (1.0 - lod_blend) + base_minor_opacity * lod_blend;
+        let dot_radius_px = (1.15 * state.device_scale_factor.max(1.0)).clamp(1.0, 3.0);
 
-        self.uniform.viewport_min = [viewport.min.x, viewport.min.y];
-        self.uniform.viewport_size = [size.x, size.y];
-        self.uniform.view_origin = [state.view_origin.x, state.view_origin.y];
-        self.uniform.params0 = [minor_spacing, major_spacing, zoom, 2.0];
-        self.uniform.params1 = [
-            style.minor_opacity.clamp(0.0, 1.0),
-            style.major_opacity.clamp(0.0, 1.0),
-            style.axis_opacity.clamp(0.0, 1.0),
-            1.0,
+        let mut next = self.uniform;
+        next.viewport_min = [viewport.min.x, viewport.min.y];
+        next.viewport_size = [size.x, size.y];
+        next.view_origin = [state.view_origin.x, state.view_origin.y];
+        next.flags[1] = match style.pattern {
+            UiGridPattern::Lines => 0.0,
+            UiGridPattern::Dots => 1.0,
+        };
+        next.params0 = [
+            lod.minor_spacing,
+            lod.major_spacing,
+            zoom,
+            (1.5 * state.device_scale_factor.max(1.0)).clamp(1.0, 4.0),
         ];
-        self.uniform.params2 = [
+        next.params1 = [
+            effective_minor_opacity,
+            effective_major_opacity,
+            style.axis_opacity.clamp(0.0, 1.0),
+            lod_blend,
+        ];
+        next.params2 = [
             style.minor_line_width.max(0.0),
             style
                 .minor_line_total_width
@@ -301,11 +387,30 @@ impl UiGridRenderer {
                 .max(style.major_line_width)
                 .max(0.001),
         ];
-        self.uniform.background_color = color_uniform(style.background);
-        self.uniform.minor_color = color_uniform(style.minor_line);
-        self.uniform.major_color = color_uniform(style.major_line);
-        self.uniform.axis_x_color = color_uniform(style.axis_x);
-        self.uniform.axis_y_color = color_uniform(style.axis_y);
+        next.params3 = [lod.super_spacing, base_major_opacity, dot_radius_px, 0.0];
+        next.background_color = color_uniform(style.background);
+        next.minor_color = color_uniform(style.minor_line);
+        next.major_color = color_uniform(style.major_line);
+        next.axis_x_color = color_uniform(style.axis_x);
+        next.axis_y_color = color_uniform(style.axis_y);
+
+        self.uniform = next;
+        if self.enabled
+            && self
+                .uploaded_uniform
+                .is_some_and(|prev| bytes_of(&prev) == bytes_of(&next))
+        {
+            return;
+        }
+
+        let domain = self.scope.domain.clone();
+        let transaction = domain.allocation_transaction();
+        let Ok(mut pins) = transaction.new_upload_frame() else {
+            return;
+        };
+        if pins.retain_resource(&self.allocation).is_err() {
+            return;
+        }
 
         ctx.queue()
             .write_buffer(&self.uniform_buffer, 0, bytes_of(&self.uniform));
@@ -317,6 +422,7 @@ impl UiGridRenderer {
         if transaction.submit_tracked(encoder.finish(), pins).is_err() {
             return;
         }
+        self.uploaded_uniform = Some(self.uniform);
         self.enabled = true;
     }
 
@@ -335,29 +441,189 @@ impl UiGridRenderer {
     }
 }
 
-fn compute_spacing(zoom: f32, device_scale_factor: f32, major_interval: f32) -> (f32, f32) {
+/// Cached offscreen GPU grid target shared by Blueprint and UI Editor canvases.
+/// Skips re-encoding the fullscreen grid pass whenever viewport/transform/style are unchanged.
+#[derive(Default)]
+pub struct UiGridTarget {
+    device: Option<std::sync::Arc<wgpu::Device>>,
+    renderer: Option<UiGridRenderer>,
+    format: Option<wgpu::TextureFormat>,
+    last_static_key: Option<GridRenderKey>,
+}
+
+impl UiGridTarget {
+    pub fn invalidate(&mut self) {
+        self.last_static_key = None;
+    }
+
+    /// Encodes the grid (and optional pan mesh) into `image_id`.
+    /// Returns `Ok(true)` if a GPU pass was encoded, or `Ok(false)` if the cached texture was reused.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode(
+        &mut self,
+        ctx: &RenderContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        images: &mut ExternalImageRegistry,
+        image_id: ExternalImageId,
+        scale_factor: f32,
+        bounds: Rect,
+        view_origin: Vec2,
+        scale: f32,
+        style: UiGridStyle,
+        mesh: Option<&UiMeshRenderer>,
+    ) -> Result<bool, String> {
+        let size = bounds.size();
+        if size.x <= 0.0 || size.y <= 0.0 || !scale.is_finite() || scale <= 0.0 {
+            return Ok(false);
+        }
+        let format = ctx
+            .surface_config()
+            .ok_or("网格需要已配置的绘图表面")?
+            .format;
+        let device = ctx.shared_device();
+        if self
+            .device
+            .as_ref()
+            .is_none_or(|old| !std::sync::Arc::ptr_eq(old, &device))
+            || self.format != Some(format)
+        {
+            self.renderer = Some(UiGridRenderer::new(ctx));
+            self.device = Some(device);
+            self.format = Some(format);
+            self.last_static_key = None;
+        }
+
+        let width = (size.x * scale_factor).ceil().max(1.0) as u32;
+        let height = (size.y * scale_factor).ceil().max(1.0) as u32;
+        let opaque = style.background.a() == 255;
+        let encoding = if format.is_srgb() {
+            ExternalImageEncoding::LinearPremultiplied
+        } else if opaque {
+            ExternalImageEncoding::SrgbEncodedOpaque
+        } else {
+            ExternalImageEncoding::SrgbEncodedPremultiplied
+        };
+
+        let (target, reused_target) = match images.get(image_id) {
+            Some(target)
+                if target.size() == (width, height)
+                    && target.format() == format
+                    && target.encoding() == encoding =>
+            {
+                (target.clone(), true)
+            }
+            _ => (
+                images
+                    .create_target_with_encoding(image_id, width, height, format, encoding)
+                    .map_err(|e| e.to_string())?,
+                false,
+            ),
+        };
+
+        let zoom = scale * scale_factor;
+        let key = GridRenderKey {
+            width,
+            height,
+            format,
+            encoding,
+            view_origin: [view_origin.x.to_bits(), view_origin.y.to_bits()],
+            zoom: zoom.to_bits(),
+            dpr: scale_factor.to_bits(),
+            style: style.cache_key(),
+        };
+
+        if mesh.is_none() && reused_target && self.last_static_key == Some(key) {
+            return Ok(false);
+        }
+
+        let grid = self.renderer.as_mut().ok_or("网格渲染器未初始化")?;
+        grid.set_srgb_encoded_output(encoding != ExternalImageEncoding::LinearPremultiplied);
+        grid.update_state(
+            ctx,
+            UiGridState::new(
+                Rect::from_min_max(Vec2::ZERO, Vec2::new(width as f32, height as f32)),
+                view_origin,
+                zoom,
+            )
+            .with_style(style)
+            .with_device_scale_factor(scale_factor),
+        );
+
+        if let Some(mesh) = mesh {
+            self.last_static_key = None;
+            mesh.encode_to_view_with_grid(
+                encoder,
+                target.view(),
+                wgpu::Color::TRANSPARENT,
+                Some(grid),
+            );
+            return Ok(true);
+        }
+
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("cell-editor.canvas-grid"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target.view(),
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        grid.draw(&mut pass);
+        self.last_static_key = Some(key);
+        Ok(true)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct GridLod {
+    minor_spacing: f32,
+    major_spacing: f32,
+    super_spacing: f32,
+    lod_t: f32,
+}
+
+fn smoothstep(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+fn compute_spacing_lod(zoom: f32, device_scale_factor: f32, major_interval: f32) -> GridLod {
     const TARGET_MINOR_PIXELS: f32 = 24.0;
 
+    let interval = major_interval.max(2.0);
     let target_physical_pixels = TARGET_MINOR_PIXELS * device_scale_factor.max(1.0e-3);
     let mut raw_minor = target_physical_pixels / zoom.max(1.0e-3);
-    if !raw_minor.is_finite() {
+    if !raw_minor.is_finite() || raw_minor <= 0.0 {
         raw_minor = 1.0;
     }
 
-    let exponent = raw_minor.abs().log10().floor();
-    let base = 10_f32.powf(exponent);
-    let normalized = raw_minor / base;
-    let nice = if normalized < 2.0 {
-        1.0
-    } else if normalized < 5.0 {
-        2.0
-    } else {
-        5.0
-    };
+    let log_level = raw_minor.log(interval);
+    let level = log_level.floor();
+    let lod_t = (log_level - level).clamp(0.0, 1.0);
 
-    let minor = (nice * base).max(1.0e-3);
-    let major = (minor * major_interval.max(1.0)).max(minor);
-    (minor, major)
+    let minor = interval.powf(level).max(1.0e-3);
+    let major = (minor * interval).max(minor);
+    let super_major = (major * interval).max(major);
+    GridLod {
+        minor_spacing: minor,
+        major_spacing: major,
+        super_spacing: super_major,
+        lod_t,
+    }
+}
+
+#[cfg(test)]
+fn compute_spacing(zoom: f32, device_scale_factor: f32, major_interval: f32) -> (f32, f32) {
+    let lod = compute_spacing_lod(zoom, device_scale_factor, major_interval);
+    (lod.minor_spacing, lod.major_spacing)
 }
 
 fn color_uniform(color: Color32) -> [f32; 4] {
@@ -382,8 +648,20 @@ mod tests {
     }
 
     #[test]
+    fn continuous_lod_transitions_smoothly_across_band_boundary() {
+        // Just inside band k (lod_t -> 1.0) vs just entering band k+1 (lod_t -> 0.0)
+        let before = compute_spacing_lod(24.0 / 15.999, 1.0, 4.0);
+        let after = compute_spacing_lod(24.0 / 16.001, 1.0, 4.0);
+        assert!(before.lod_t > 0.99);
+        assert!(after.lod_t < 0.01);
+        assert!((before.major_spacing - after.minor_spacing).abs() < 1.0e-3);
+        assert!((before.super_spacing - after.major_spacing).abs() < 1.0e-3);
+    }
+
+    #[test]
     fn grid_state_keeps_default_style_until_overridden() {
         let state = UiGridState::new(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO), Vec2::ZERO, 1.0);
         assert_eq!(state.style, UiGridStyle::default());
+        assert_eq!(state.style.pattern, UiGridPattern::Lines);
     }
 }

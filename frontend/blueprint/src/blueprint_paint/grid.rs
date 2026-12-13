@@ -1,19 +1,15 @@
 use math::{Color32, Rect, Vec2};
 
-/// 复用现有蓝图应用的 GPU 网格渲染器与 shader；每个文档独立持有目标，分屏互不覆盖。
+/// 复用统一的 GPU 网格渲染目标与脏键缓存；每个文档独立持有目标，分屏互不覆盖。
 pub struct BlueprintGrid {
     pub image: cell_graphics::paint_image::ExternalImageId,
-    device: Option<std::sync::Arc<wgpu::Device>>,
-    renderer: Option<render::UiGridRenderer>,
-    format: Option<wgpu::TextureFormat>,
+    target: render::UiGridTarget,
 }
 impl Default for BlueprintGrid {
     fn default() -> Self {
         Self {
             image: cell_graphics::paint_image::ExternalImageId::new(),
-            device: None,
-            renderer: None,
-            format: None,
+            target: render::UiGridTarget::default(),
         }
     }
 }
@@ -41,6 +37,7 @@ impl crate::blueprint_theme::CanvasColors {
             minor_line_total_width: 0.9,
             major_line_width: 0.68,
             major_line_total_width: 1.4,
+            pattern: render::UiGridPattern::Lines,
         }
     }
 }
@@ -55,6 +52,10 @@ pub struct BlueprintGpuFrame<'a, 'ctx> {
 }
 
 impl BlueprintGrid {
+    pub fn invalidate(&mut self) {
+        self.target.invalidate();
+    }
+
     pub fn encode_with_mesh(
         &mut self,
         frame: &mut BlueprintGpuFrame<'_, '_>,
@@ -79,85 +80,18 @@ impl BlueprintGrid {
         if size.x <= 0. || size.y <= 0. || !scale.is_finite() || scale <= 0. {
             return Ok(());
         }
-        let format = frame
-            .context
-            .surface_config()
-            .ok_or("网格需要已配置的绘图表面")?
-            .format;
-        let device = frame.context.shared_device();
-        if self
-            .device
-            .as_ref()
-            .is_none_or(|old| !std::sync::Arc::ptr_eq(old, &device))
-            || self.format != Some(format)
-        {
-            self.renderer = Some(render::UiGridRenderer::new(frame.context));
-            self.device = Some(device);
-            self.format = Some(format);
-        }
-        let width = (size.x * frame.scale_factor).ceil().max(1.) as u32;
-        let height = (size.y * frame.scale_factor).ceil().max(1.) as u32;
-        use render::ui::external_image::ExternalImageEncoding;
-        // 缓存与动态路径使用同一 Host 混合空间；不透明 Unorm 层含显示编码像素，须标记来源，sRGB 附件采样时已自动解码。
-        let encoding = if format.is_srgb() {
-            ExternalImageEncoding::LinearPremultiplied
-        } else {
-            ExternalImageEncoding::SrgbEncodedOpaque
-        };
-        let target = match frame.images.get(self.image) {
-            Some(target)
-                if target.size() == (width, height)
-                    && target.format() == format
-                    && target.encoding() == encoding =>
-            {
-                target.clone()
-            }
-            _ => frame
-                .images
-                .create_target_with_encoding(self.image, width, height, format, encoding)
-                .map_err(|e| e.to_string())?,
-        };
-        let grid = self.renderer.as_mut().ok_or("网格渲染器未初始化")?;
-        grid.set_srgb_encoded_output(encoding == ExternalImageEncoding::SrgbEncodedOpaque);
-        grid.update_state(
+        let _ = self.target.encode(
             frame.context,
-            render::UiGridState::new(
-                Rect::from_min_max(Vec2::ZERO, Vec2::new(width as f32, height as f32)),
-                (bounds.min - origin) / scale,
-                scale * frame.scale_factor,
-            )
-            .with_style(style)
-            .with_device_scale_factor(frame.scale_factor),
-        );
-        if let Some(mesh) = mesh {
-            // 单个不透明目标保留网格→连线→节点顺序，避免额外 Alpha 合成层或第二张视口尺寸纹理。
-            mesh.encode_to_view_with_grid(
-                frame.encoder,
-                target.view(),
-                wgpu::Color::TRANSPARENT,
-                Some(grid),
-            );
-            return Ok(());
-        }
-        let mut pass = frame
-            .encoder
-            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("cell-editor.blueprint-grid"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target.view(),
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-        grid.draw(&mut pass);
+            frame.encoder,
+            frame.images,
+            self.image,
+            frame.scale_factor,
+            bounds,
+            (bounds.min - origin) / scale,
+            scale,
+            style,
+            mesh,
+        )?;
         Ok(())
     }
 }

@@ -13,6 +13,7 @@ use ui_editor_frontend::{UiAuthorViews, author_view::UiAuthorSurface, document::
 pub(crate) struct UiEditorDocument {
     pub layout: UiDocument,
     pub logic: BlueprintDocument,
+    canvas_grid: render::UiGridTarget,
     #[cfg(not(target_arch = "wasm32"))]
     layout_frame: Rc<LayoutFrame>,
 }
@@ -61,6 +62,7 @@ impl UiEditorDocument {
             Self {
                 layout,
                 logic,
+                canvas_grid: render::UiGridTarget::default(),
                 #[cfg(not(target_arch = "wasm32"))]
                 layout_frame,
             },
@@ -75,6 +77,60 @@ impl UiEditorDocument {
     pub fn layout_painted(&self, revision: u64) -> bool {
         self.layout_frame.painted_revision.get() == Some(revision)
     }
+    pub fn encode_layout_grid(
+        &mut self,
+        frame: &mut eui_winit::UiGpuFrame<'_>,
+    ) -> Result<bool, String> {
+        self.layout.views.enable_gpu_grid();
+        let Some(grid) = self.layout.views.painted_canvas_grid() else {
+            return Ok(false);
+        };
+        let style = render::UiGridStyle {
+            background: math::Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+            minor_line: math::Color32::from_rgb(
+                grid.minor_color.r(),
+                grid.minor_color.g(),
+                grid.minor_color.b(),
+            ),
+            major_line: math::Color32::from_rgb(
+                grid.major_color.r(),
+                grid.major_color.g(),
+                grid.major_color.b(),
+            ),
+            axis_x: math::Color32::from_rgb(
+                grid.axis_color.r(),
+                grid.axis_color.g(),
+                grid.axis_color.b(),
+            ),
+            axis_y: math::Color32::from_rgb(
+                grid.axis_color.r(),
+                grid.axis_color.g(),
+                grid.axis_color.b(),
+            ),
+            minor_opacity: f32::from(grid.minor_color.a()) / 255.0,
+            major_opacity: f32::from(grid.major_color.a()) / 255.0,
+            axis_opacity: f32::from(grid.axis_color.a()) / 255.0,
+            major_interval: 5.0,
+            minor_line_width: 0.45,
+            minor_line_total_width: 0.85,
+            major_line_width: 0.65,
+            major_line_total_width: 1.25,
+            pattern: render::UiGridPattern::Lines,
+        };
+        self.canvas_grid.encode(
+            frame.context,
+            frame.encoder,
+            frame.images,
+            grid.image,
+            frame.scale_factor,
+            grid.bounds,
+            grid.view_origin,
+            grid.zoom,
+            style,
+            None,
+        )
+    }
+
     pub fn template_outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
         vec![
             self.layout.template_output_mut(),

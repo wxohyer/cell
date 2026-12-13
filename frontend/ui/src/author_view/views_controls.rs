@@ -52,6 +52,21 @@ impl UiAuthorViews {
         Box::new(AuthorView::new(Kind::Canvas, self.state.clone()))
     }
 
+    pub fn grid_image(&self) -> eui::ExternalImageId {
+        self.state.borrow().chrome.grid_image
+    }
+
+    pub fn enable_gpu_grid(&self) {
+        let mut state = self.state.borrow_mut();
+        if !state.chrome.gpu_grid_enabled.replace(true) {
+            state.chrome.canvas_paint_epoch = state.chrome.canvas_paint_epoch.wrapping_add(1);
+        }
+    }
+
+    pub fn painted_canvas_grid(&self) -> Option<PaintedUiCanvasGrid> {
+        self.state.borrow().chrome.painted_canvas_grid.get()
+    }
+
     pub fn mode(&self) -> UiAuthorMode {
         self.state.borrow().mode
     }

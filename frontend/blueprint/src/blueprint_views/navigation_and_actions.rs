@@ -535,7 +535,9 @@ impl BlueprintViews {
                             gpu.invalidate();
                             view.render_caches.gpu_presented.set(false);
                             let mut state = self.state.borrow_mut();
-                            frame.images.unregister(state.viewport.grid.image);
+                            state.viewport.grid.invalidate();
+                            state.viewport.grid.invalidate();
+                    frame.images.unregister(state.viewport.grid.image);
                             state.epoch = state.epoch.wrapping_add(1);
                             return Ok(());
                         }

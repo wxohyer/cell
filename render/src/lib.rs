@@ -28,7 +28,7 @@ pub use input::{
     ActionId, ActionKind, ActionValue, BindingConfig, InputActionSnapshot, InputConfig,
     InputConfigError, InputContext, InputFrame, InputManager, UiInputFrame,
 };
-pub use ui::grid::{UiGridRenderer, UiGridState, UiGridStyle};
+pub use ui::grid::{UiGridPattern, UiGridRenderer, UiGridState, UiGridStyle, UiGridTarget};
 pub use ui::mesh_renderer::{UiDebugMode, UiMeshRenderer, UiRenderStats};
 pub use ui::post_process::{
     FullscreenTarget, MAX_LIQUIFY_BRUSHES, UiLiquifyPass, UiPostProcessFrameInfo,

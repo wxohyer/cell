@@ -375,22 +375,27 @@ impl EditorDocuments {
                 if let Surface::Preview(document) = &mut record.surface {
                     document.encode(ui, frame);
                 }
-                if let Surface::Ui(document) = &record.surface
-                    && document.views.surface()
-                        == ui_editor_frontend::author_view::UiAuthorSurface::Logic
-                {
-                    let mut bp_frame = blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
-                        context: frame.context,
-                        encoder: frame.encoder,
-                        pins: frame.pins,
-                        images: frame.images,
-                        resources: frame.resources,
-                        scale_factor: frame.scale_factor,
-                    };
-                    encoded |= document
-                        .logic
-                        .views
-                        .encode_grid(ui.runtime().scene(), &mut bp_frame)?;
+                if let Surface::Ui(document) = &mut record.surface {
+                    match document.views.surface() {
+                        ui_editor_frontend::author_view::UiAuthorSurface::Logic => {
+                            let mut bp_frame =
+                                blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
+                                    context: frame.context,
+                                    encoder: frame.encoder,
+                                    pins: frame.pins,
+                                    images: frame.images,
+                                    resources: frame.resources,
+                                    scale_factor: frame.scale_factor,
+                                };
+                            encoded |= document
+                                .logic
+                                .views
+                                .encode_grid(ui.runtime().scene(), &mut bp_frame)?;
+                        }
+                        ui_editor_frontend::author_view::UiAuthorSurface::Layout => {
+                            encoded |= document.encode_layout_grid(frame)?;
+                        }
+                    }
                 }
                 if let Surface::Blueprint(document) = &record.surface {
                     let mut bp_frame = blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {

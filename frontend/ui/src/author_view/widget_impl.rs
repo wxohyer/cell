@@ -193,7 +193,30 @@ impl Widget for AuthorView {
                     {
                         style.draw_artboard(r, to_screen(root.actual_bounds));
                     }
-                    self.render_canvas_grid(r, &s, &style);
+                    if s.canvas.zoom.is_finite()
+                        && s.canvas.zoom > 0.0
+                        && viewport.width() > 0.0
+                        && viewport.height() > 0.0
+                    {
+                        s.chrome.painted_canvas_grid.set(Some(PaintedUiCanvasGrid {
+                            image: s.chrome.grid_image,
+                            bounds: viewport,
+                            view_origin: -s.canvas.pan / s.canvas.zoom,
+                            zoom: s.canvas.zoom,
+                            minor_color: style.minor,
+                            major_color: style.major,
+                            axis_color: style.axis,
+                        }));
+                        if s.chrome.gpu_grid_enabled.get() {
+                            r.draw_external_image(s.chrome.grid_image, viewport, Color32::white());
+                        } else {
+                            self.render_canvas_grid(r, &s, &style);
+                        }
+                    } else {
+                        s.chrome.painted_canvas_grid.set(None);
+                    }
+                } else {
+                    s.chrome.painted_canvas_grid.set(None);
                 }
                 if let Some(p) = displayed {
                     let _ = r.render_scaled_translated_clipped(

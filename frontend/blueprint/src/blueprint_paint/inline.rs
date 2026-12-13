@@ -3,7 +3,7 @@ use crate::blueprint_theme::CanvasColors;
 use blueprint_editor::inspector_schema::{self, Field, FieldSpec};
 use blueprint_editor::{BlueprintNode, NodeTemplate, PinDirection, PinType};
 use eui::{Renderer, StrokeStyle};
-use math::{Color32, Rect, Vec2};
+use math::{Rect, Vec2};
 
 use super::{BlueprintPaint, HEADER_HEIGHT, draw_zoomed_text};
 
@@ -22,11 +22,8 @@ impl BlueprintPaint {
             renderer.draw_rounded_rect(
                 pill,
                 4.0 * scale,
-                Some(colors.field(Color32::from_rgb(17, 19, 24))),
-                Some(StrokeStyle::new(
-                    colors.border(Color32::from_rgb(53, 58, 67)),
-                    scale,
-                )),
+                Some(colors.palette.field),
+                Some(StrokeStyle::new(colors.palette.border, scale)),
             );
             let color_inset = crate::node_color_preview::paint(renderer, node, pill, scale);
             draw_zoomed_text(
@@ -36,7 +33,7 @@ impl BlueprintPaint {
                     pill.min.y + 4.0 * scale,
                 ),
                 label,
-                colors.text(Color32::from_rgb(190, 198, 210)),
+                colors.palette.text,
                 12.0,
                 scale,
                 Some(pill.width() - 16.0 * scale - color_inset),
@@ -143,19 +140,15 @@ impl BlueprintPaint {
             return;
         };
         let fill = if node.enabled {
-            colors.elevated(Color32::from_rgb(34, 41, 52))
+            colors.palette.elevated
         } else {
-            colors.field(Color32::from_rgb(33, 35, 39))
+            colors.palette.field
         };
-        let border = if node.enabled {
-            colors.border(Color32::from_rgb(76, 90, 110))
-        } else {
-            colors.border(Color32::from_rgb(64, 67, 73))
-        };
+        let border = colors.palette.border;
         let foreground = if node.enabled {
-            colors.accent(Color32::from_rgb(220, 229, 240))
+            colors.palette.accent
         } else {
-            colors.muted(Color32::from_rgb(148, 152, 160))
+            colors.palette.muted
         };
         renderer.draw_rounded_rect(
             rect,

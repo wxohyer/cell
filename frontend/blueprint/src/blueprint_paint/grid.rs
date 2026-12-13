@@ -22,10 +22,15 @@ pub fn grid_style() -> render::UiGridStyle {
 }
 impl crate::blueprint_theme::CanvasColors {
     pub(crate) fn grid_style(self) -> render::UiGridStyle {
+        // 网格着色器在线性空间先叠加次线，再叠加主线。深色模式限制叠加后的亮度。
+        let (minor_line, major_line) = match self.mode {
+            eui::ThemeMode::Dark => (self.palette.surface, self.palette.elevated),
+            eui::ThemeMode::Light => (self.outline(), self.palette.muted),
+        };
         render::UiGridStyle {
-            background: self.0.map_or(Color32::from_rgb(40, 49, 59), |p| p.canvas),
-            minor_line: self.outline(Color32::from_rgb(70, 81, 94)),
-            major_line: self.muted(Color32::from_rgb(113, 128, 146)),
+            background: self.palette.canvas,
+            minor_line,
+            major_line,
             axis_x: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
             axis_y: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
             minor_opacity: 0.24,

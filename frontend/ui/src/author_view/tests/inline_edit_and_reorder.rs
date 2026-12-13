@@ -660,7 +660,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
             let mut renderer = Renderer::new(&mut font, None);
             view.render(&mut renderer);
             let mesh = renderer.into_mesh();
-            let dashed_color = Color32::from_rgb(86, 157, 255).with_alpha(195);
+            let dashed_color = nested_scene.theme().palette.accent.with_alpha(195);
             assert!(
                 mesh.vertices.iter().any(|v| v.color == dashed_color),
                 "不可落入时应在原位置渲染虚线占位框"
@@ -678,7 +678,7 @@ fn design_canvas_linear_reorder_edge_cases_and_no_conflict_with_resize_and_inlin
             let mut renderer = Renderer::new(&mut font, None);
             view.render(&mut renderer);
             let mesh = renderer.into_mesh();
-            let dashed_color = Color32::from_rgb(86, 157, 255).with_alpha(195);
+            let dashed_color = nested_scene.theme().palette.accent.with_alpha(195);
             assert!(
                 !mesh.vertices.iter().any(|v| v.color == dashed_color),
                 "可落入新位置时原位虚线占位框应消失"

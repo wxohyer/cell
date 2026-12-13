@@ -237,7 +237,7 @@ impl BlueprintPaint {
                 renderer,
                 Vec2::new(rect.max.x - 58.0 * scale, rect.min.y + 10.0 * scale),
                 "禁用",
-                colors.muted(Color32::from_rgb(172, 176, 184)),
+                colors.palette.muted,
                 11.0,
                 scale,
                 Some(48.0 * scale),
@@ -262,20 +262,20 @@ impl BlueprintPaint {
             ..
         } = *view;
         let stroke_color = if selected {
-            colors.accent(Color32::from_rgb(81, 202, 237))
+            colors.palette.accent
         } else if !node.enabled {
-            colors.border(Color32::from_rgb(78, 82, 90))
+            colors.palette.border
         } else {
-            colors.outline(Color32::from_rgb(58, 64, 74))
+            colors.outline()
         };
         let border_width = (if selected { 2.0 } else { 1.2 }) * scale;
         renderer.draw_rounded_rect_with_shadow(
             rect,
             7.0 * scale,
             Some(if node.enabled {
-                colors.surface(Color32::from_rgb(25, 28, 34))
+                colors.palette.surface
             } else {
-                colors.field(Color32::from_rgb(30, 30, 31))
+                colors.palette.field
             }),
             Some(StrokeStyle::new(stroke_color, border_width)),
             Some(Shadow {
@@ -308,9 +308,9 @@ impl BlueprintPaint {
                 &icon,
                 Rect::from_min_max(min, min + Vec2::new(16.0, 16.0) * scale),
                 if node.enabled {
-                    colors.text(Color32::white())
+                    colors.palette.text
                 } else {
-                    colors.muted(Color32::from_rgb(156, 160, 168))
+                    colors.palette.muted
                 },
             );
             22.0 * scale
@@ -325,9 +325,9 @@ impl BlueprintPaint {
             ),
             heading.title.unwrap_or(&node.title),
             if node.enabled {
-                colors.text(Color32::from_rgb(242, 246, 252))
+                colors.palette.text
             } else {
-                colors.muted(Color32::from_rgb(156, 160, 168))
+                colors.palette.muted
             },
             14.5,
             scale,

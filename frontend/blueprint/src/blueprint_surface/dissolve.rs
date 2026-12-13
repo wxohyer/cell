@@ -250,7 +250,11 @@ impl Dissolves {
                 continue;
             }
             let header_tint = colors.header(g.node.template, g.node.enabled);
-            let accent_bright = blend_rgb(header_tint, Color32::from_rgb(205, 248, 255), 0.58);
+            let accent_bright = blend_rgb(
+                header_tint,
+                colors.effect(colors.palette.accent, Color32::from_rgb(205, 248, 255)),
+                0.58,
+            );
             let header_ratio = if BlueprintPaint::is_method_boundary(g.node.template) {
                 (BlueprintPaint::interface_header_height(g.node.size.y) * scale / size.y)
                     .clamp(0.15, 0.55)
@@ -327,7 +331,14 @@ impl Dissolves {
                             let seam_x = cut - sign * bite;
                             let energy = ((n - 0.42) / 0.58).clamp(0.0, 1.0) * edge_fade * c.glow;
                             let seam_col = if v <= header_ratio {
-                                blend_rgb(header_tint, Color32::from_rgb(240, 252, 255), 0.72)
+                                blend_rgb(
+                                    header_tint,
+                                    colors.effect(
+                                        colors.palette.text,
+                                        Color32::from_rgb(240, 252, 255),
+                                    ),
+                                    0.72,
+                                )
                             } else {
                                 accent_bright
                             };
@@ -407,8 +418,8 @@ impl Dissolves {
 
                 // 按节点表面真实位置采样材质颜色（标题栏 / 边框 / 深色主体 / 引脚 / 文本高光）。
                 let base_color = sample_node_surface_color(
-                    u,
-                    v,
+                    colors,
+                    (u, v),
                     reverse,
                     header_ratio,
                     header_tint,
@@ -422,7 +433,11 @@ impl Dissolves {
                 // 释放瞬间带极短暂的电离提亮，随后回归节点本色尘埃。
                 let flash = ((1.0 - a * 5.0).clamp(0.0, 1.0)) * c.glow * 0.45;
                 let color = if is_spark {
-                    blend_rgb(accent_bright, Color32::from_rgb(242, 252, 255), 0.55)
+                    blend_rgb(
+                        accent_bright,
+                        colors.effect(colors.palette.text, Color32::from_rgb(242, 252, 255)),
+                        0.55,
+                    )
                 } else if flash > 0.01 {
                     blend_rgb(base_color, accent_bright, flash)
                 } else {
@@ -474,8 +489,8 @@ impl Dissolves {
 
 /// 根据粒子在节点上的归一化坐标 `(u, v)` 采样对应区域的真实节点材质色。
 fn sample_node_surface_color(
-    u: f32,
-    v: f32,
+    colors: crate::blueprint_theme::CanvasColors,
+    (u, v): (f32, f32),
     reverse: bool,
     header_ratio: f32,
     header_tint: Color32,
@@ -495,7 +510,7 @@ fn sample_node_surface_color(
     // 节点外边框微亮轮廓
     if x_norm < 0.035 || x_norm > 0.965 || v < 0.03 || v > 0.97 {
         return blend_rgb(
-            Color32::from_rgb(76, 86, 102),
+            colors.effect(colors.outline(), Color32::from_rgb(76, 86, 102)),
             header_tint,
             if v <= header_ratio { 0.55 } else { 0.22 },
         );
@@ -503,21 +518,29 @@ fn sample_node_surface_color(
     // 标题栏区域（含浅色标题字微粒）
     if v <= header_ratio {
         if jitter > 0.78 && x_norm > 0.08 && x_norm < 0.68 && v > header_ratio * 0.24 && v < header_ratio * 0.76 {
-            return Color32::from_rgb(224, 232, 244);
+            return colors.effect(colors.palette.text, Color32::from_rgb(224, 232, 244));
         }
         return if jitter > 0.5 {
-            blend_rgb(header_tint, Color32::from_rgb(235, 242, 250), (jitter - 0.5) * 0.24)
+            blend_rgb(
+                header_tint,
+                colors.effect(colors.palette.text, Color32::from_rgb(235, 242, 250)),
+                (jitter - 0.5) * 0.24,
+            )
         } else {
-            blend_rgb(header_tint, Color32::from_rgb(16, 20, 26), (0.5 - jitter) * 0.30)
+            blend_rgb(
+                header_tint,
+                colors.effect(colors.palette.canvas, Color32::from_rgb(16, 20, 26)),
+                (0.5 - jitter) * 0.30,
+            )
         };
     }
     // 主体深色面板（混入少量引脚文字浅灰尘粒）
     if jitter > 0.86 && (x_norm < 0.42 || x_norm > 0.58) {
-        return Color32::from_rgb(176, 186, 200);
+        return colors.effect(colors.palette.muted, Color32::from_rgb(176, 186, 200));
     }
     blend_rgb(
-        Color32::from_rgb(28, 32, 40),
-        Color32::from_rgb(56, 64, 78),
+        colors.effect(colors.palette.surface, Color32::from_rgb(28, 32, 40)),
+        colors.effect(colors.palette.elevated, Color32::from_rgb(56, 64, 78)),
         jitter,
     )
 }

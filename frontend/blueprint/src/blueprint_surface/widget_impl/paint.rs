@@ -49,7 +49,7 @@ impl View {
                     r.draw_icon(
                         &cell_icons::builtin::editor::PIN_DISCONNECT,
                         disconnect_icon_rect(point),
-                        self.colors().danger(Color32::white()),
+                        self.colors().palette.danger,
                     );
                 }
                 self.org.organization_controls.render(r, self.colors());
@@ -61,11 +61,7 @@ impl View {
     }
 
     fn paint_hierarchy(&self, r: &mut Renderer, s: &State) {
-        r.draw_rect(
-            self.bounds,
-            Some(self.colors().surface(Color32::from_rgb(24, 27, 33))),
-            None,
-        );
+        r.draw_rect(self.bounds, Some(self.colors().palette.surface), None);
         let p = self.bounds.min;
         self.text(r, p + Vec2::new(14., 12.), &s.status, 12.);
         if let Some(d) = &s.author.document {
@@ -83,7 +79,7 @@ impl View {
                             p + Vec2::new(4., y - 3.),
                             Vec2::new(self.bounds.max.x - 4., p.y + y + 23.),
                         ),
-                        Some(self.colors().selection(Color32::from_rgb(43, 62, 89))),
+                        Some(self.colors().selection()),
                         None,
                     );
                 }
@@ -108,15 +104,17 @@ impl View {
             r.draw_rounded_rect(
                 box_rect,
                 4.,
-                Some(self.colors().0.map_or(Color32::from_rgb(65, 40, 40), |p| {
-                    eui::ThemePalette::blend(p.surface, p.danger, 0.07)
-                })),
+                Some(eui::ThemePalette::blend(
+                    self.theme.palette.surface,
+                    self.theme.palette.danger,
+                    0.07,
+                )),
                 None,
             );
             r.draw_text(
                 box_rect.min + Vec2::new(9., 7.),
                 error,
-                self.colors().danger(Color32::from_rgb(255, 214, 198)),
+                self.colors().palette.danger,
                 12.,
                 Some((box_rect.width() - 18.).max(0.)),
             );
@@ -156,15 +154,8 @@ impl View {
         if let Some(marquee) = &self.interaction.marquee {
             r.draw_rect(
                 marquee.rect(),
-                Some(
-                    self.colors()
-                        .accent(Color32::from_rgb(65, 142, 220))
-                        .with_alpha(36),
-                ),
-                Some(stroke(
-                    self.colors().accent(Color32::from_rgb(80, 167, 240)),
-                    1.,
-                )),
+                Some(self.colors().palette.accent.with_alpha(36)),
+                Some(stroke(self.colors().palette.accent, 1.)),
             );
         }
         self.paint_focus_pulse(r, d, origin, scale);
@@ -202,12 +193,7 @@ impl View {
             pulse_rect,
             10.0 * scale.clamp(0.6, 1.4),
             None,
-            Some(stroke(
-                self.colors()
-                    .accent(Color32::from_rgb(110, 185, 255))
-                    .with_alpha(alpha),
-                2.0,
-            )),
+            Some(stroke(self.colors().palette.accent.with_alpha(alpha), 2.0)),
         );
     }
 
@@ -221,11 +207,7 @@ impl View {
             let alpha = (20.0 + strength * 52.0).round() as u8;
             r.draw_rect(
                 rect,
-                Some(
-                    self.colors()
-                        .accent(Color32::from_rgb(92, 174, 255))
-                        .with_alpha(alpha),
-                ),
+                Some(self.colors().palette.accent.with_alpha(alpha)),
                 None,
             );
         };
@@ -282,28 +264,25 @@ impl View {
             return;
         }
         let bg = if self.camera.hovered_return_pill {
-            self.colors()
-                .selection(Color32::from_rgb(46, 70, 102))
-                .with_alpha(236)
+            self.colors().selection().with_alpha(236)
         } else {
-            self.colors()
-                .surface(Color32::from_rgb(28, 34, 44))
-                .with_alpha(224)
+            self.colors().palette.surface.with_alpha(224)
         };
         let border = if self.camera.hovered_return_pill {
-            self.colors()
-                .accent(Color32::from_rgb(120, 190, 255))
-                .with_alpha(220)
+            self.colors().palette.accent.with_alpha(220)
         } else {
-            self.colors()
-                .outline(Color32::from_rgb(90, 130, 178))
-                .with_alpha(165)
+            self.colors().outline().with_alpha(165)
         };
-        r.draw_rounded_rect(pill, pill.height() * 0.5, Some(bg), Some(stroke(border, 1.0)));
+        r.draw_rounded_rect(
+            pill,
+            pill.height() * 0.5,
+            Some(bg),
+            Some(stroke(border, 1.0)),
+        );
         r.draw_text(
             pill.min + Vec2::new(22.0, 6.0),
             "回到节点 (F)",
-            self.colors().text(Color32::from_rgb(230, 238, 248)),
+            self.colors().palette.text,
             12.0,
             Some((pill.width() - 28.0).max(0.0)),
         );
@@ -511,9 +490,9 @@ impl View {
                         label_origin,
                         &display,
                         if *missing {
-                            self.colors().danger(Color32::from_rgb(235, 145, 125))
+                            self.colors().palette.danger
                         } else {
-                            self.colors().muted(Color32::from_rgb(165, 184, 201))
+                            self.colors().palette.muted
                         },
                         11. * scale,
                         Some(label_width),

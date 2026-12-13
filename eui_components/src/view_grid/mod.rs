@@ -63,13 +63,13 @@ impl WorkbenchViewGridStyle {
         tabs.close_button_padding = 4.0;
         tabs.close_icon_thickness = 1.25;
         tabs.bar_background = theme.palette.surface;
-        tabs.active_tab_color = match theme.mode {
-            eui::ThemeMode::Light => theme.palette.selection_surface(),
-            eui::ThemeMode::Dark => theme.palette.canvas,
-        };
+        tabs.active_tab_color = theme.palette.selection_surface();
         tabs.inactive_tab_color = theme.palette.surface;
         tabs.hover_tab_color = theme.palette.elevated;
-        tabs.active_text_color = theme.palette.text;
+        tabs.active_text_color = match theme.mode {
+            eui::ThemeMode::Dark => theme.palette.accent,
+            eui::ThemeMode::Light => theme.palette.text,
+        };
         tabs.inactive_text_color = theme.palette.muted;
         tabs.hover_text_color = theme.palette.text;
 

@@ -32,22 +32,22 @@ struct FlowLight {
 
 impl FlowLight {
     fn new(colors: CanvasColors) -> Self {
-        if let Some(p) = colors.0 {
+        if colors.mode == eui::ThemeMode::Light {
             // 在浅色画布上用深青轮廓衬托松石色前锋，白色高光会融进背景。
             Self {
                 base: Color32::from_rgb(0, 115, 115),
-                halo: blend_color(Color32::from_rgb(0, 108, 113), p.text, 0.15),
+                halo: blend_color(Color32::from_rgb(0, 108, 113), colors.palette.text, 0.15),
                 crest: Color32::from_rgb(0, 166, 150),
                 node_glow: Color32::from_rgb(0, 129, 126),
                 glint: Color32::from_rgb(0, 111, 113),
             }
         } else {
             Self {
-                base: Color32::from_rgb(94, 226, 168),
-                halo: Color32::from_rgb(36, 198, 158),
-                crest: Color32::from_rgb(156, 255, 224),
-                node_glow: Color32::from_rgb(142, 255, 222),
-                glint: Color32::from_rgb(241, 255, 251),
+                base: Color32::from_rgb(109, 211, 177),
+                halo: Color32::from_rgb(74, 176, 153),
+                crest: Color32::from_rgb(168, 242, 213),
+                node_glow: Color32::from_rgb(138, 230, 201),
+                glint: Color32::from_rgb(227, 249, 241),
             }
         }
     }
@@ -131,7 +131,7 @@ impl BlueprintPaint {
         let width = (1.35 * scale).clamp(1.2, 2.5);
         let alpha = if phase.is_none() {
             230
-        } else if colors.0.is_some() {
+        } else if colors.mode == eui::ThemeMode::Light {
             125
         } else {
             56

@@ -890,11 +890,8 @@ impl View {
         renderer.draw_rounded_rect_with_shadow(
             popup,
             7.,
-            Some(self.colors().surface(Color32::from_rgb(25, 29, 36))),
-            Some(stroke(
-                self.colors().accent(Color32::from_rgb(74, 151, 211)),
-                1.,
-            )),
+            Some(self.colors().palette.surface),
+            Some(stroke(self.colors().palette.accent, 1.)),
             Some(eui::Shadow {
                 offset: Vec2::new(0., 7.),
                 spread: 1.,
@@ -911,7 +908,7 @@ impl View {
             renderer.draw_text(
                 popup.min + Vec2::new(8., popup.height() - 18.),
                 "Enter 确认 · 失焦保存 · Esc 取消",
-                self.colors().muted(Color32::from_rgb(145, 156, 172)),
+                self.colors().palette.muted,
                 10.5,
                 Some((popup.width() - 16.).max(0.)),
             );

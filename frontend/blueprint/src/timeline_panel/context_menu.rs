@@ -36,7 +36,7 @@ impl BlueprintTimelinePanel {
         r.draw_text(
             Vec2::new(main_rect.min.x + 12.0, main_rect.min.y + 5.0),
             "F-Curve",
-            colors.muted(Color32::from_rgb(142, 148, 162)),
+            colors.palette.muted,
             11.0,
             None,
         );
@@ -45,7 +45,7 @@ impl BlueprintTimelinePanel {
             r,
             Vec2::new(main_rect.min.x + 6.0, y),
             Vec2::new(main_rect.max.x - 6.0, y),
-            stroke(colors.border(Color32::from_rgb(52, 56, 66)), 1.0),
+            stroke(colors.palette.border, 1.0),
         );
         y += 3.0;
 
@@ -70,19 +70,12 @@ impl BlueprintTimelinePanel {
             );
             let hovered = menu.hovered_main == Some(idx) || active_sub;
             if hovered && enabled {
-                r.draw_rounded_rect(
-                    row_rect,
-                    4.0,
-                    Some(colors.selection(Color32::from_rgb(64, 96, 146))),
-                    None,
-                );
+                r.draw_rounded_rect(row_rect, 4.0, Some(colors.selection()), None);
             }
             let fg = if !enabled {
-                colors.muted(Color32::from_rgb(104, 110, 122))
-            } else if hovered {
-                colors.text(Color32::from_rgb(248, 250, 255))
+                colors.palette.muted
             } else {
-                colors.text(Color32::from_rgb(224, 228, 238))
+                colors.palette.text
             };
             r.draw_text(
                 Vec2::new(row_rect.min.x + 10.0, row_rect.min.y + 5.0),
@@ -96,9 +89,9 @@ impl BlueprintTimelinePanel {
                     Vec2::new(row_rect.max.x - 42.0, row_rect.min.y + 5.5),
                     shortcut,
                     if hovered && enabled {
-                        colors.text(Color32::from_rgb(220, 232, 252))
+                        colors.palette.text
                     } else {
-                        colors.muted(Color32::from_rgb(138, 144, 158))
+                        colors.palette.muted
                     },
                     10.5,
                     Some(40.0),
@@ -121,7 +114,7 @@ impl BlueprintTimelinePanel {
                 r,
                 Vec2::new(main_rect.min.x + 8.0, sy),
                 Vec2::new(main_rect.max.x - 8.0, sy),
-                stroke(colors.border(Color32::from_rgb(52, 56, 66)), 1.0),
+                stroke(colors.palette.border, 1.0),
             );
             *y += MENU_SEP_H;
         };
@@ -278,7 +271,7 @@ impl BlueprintTimelinePanel {
                     r.draw_text(
                         Vec2::new(item_r.min.x + 27.0, item_r.min.y + 5.0),
                         &format!("{} ({})", ht.label(), ht.english_label()),
-                        colors.text(Color32::from_rgb(230, 234, 244)),
+                        colors.palette.text,
                         11.0,
                         Some(item_r.width() - 30.0),
                     );
@@ -312,7 +305,7 @@ impl BlueprintTimelinePanel {
                     r.draw_text(
                         Vec2::new(cx + 8.0, sub_rect.min.y + 5.0),
                         header,
-                        colors.muted(Color32::from_rgb(144, 152, 168)),
+                        colors.palette.muted,
                         10.5,
                         Some(col_w - 8.0),
                     );
@@ -320,7 +313,7 @@ impl BlueprintTimelinePanel {
                         r,
                         Vec2::new(cx + 4.0, sub_rect.min.y + MENU_HEADER_H),
                         Vec2::new(cx + col_w - 4.0, sub_rect.min.y + MENU_HEADER_H),
-                        stroke(colors.border(Color32::from_rgb(52, 56, 66)), 1.0),
+                        stroke(colors.palette.border, 1.0),
                     );
                     for (ri, &mode) in items.iter().enumerate() {
                         let ry = sub_rect.min.y + MENU_HEADER_H + 4.0 + ri as f32 * MENU_ITEM_H;
@@ -339,7 +332,7 @@ impl BlueprintTimelinePanel {
                         r.draw_text(
                             Vec2::new(item_r.min.x + 27.0, item_r.min.y + 5.0),
                             &format!("{} {}", mode.label(), mode.english_label()),
-                            colors.text(Color32::from_rgb(230, 234, 244)),
+                            colors.palette.text,
                             11.0,
                             Some(item_r.width() - 30.0),
                         );
@@ -377,7 +370,7 @@ impl BlueprintTimelinePanel {
                     r.draw_text(
                         Vec2::new(item_r.min.x + 27.0, item_r.min.y + 5.0),
                         &format!("{} ({})", easing.label(), easing.english_label()),
-                        colors.text(Color32::from_rgb(230, 234, 244)),
+                        colors.palette.text,
                         11.0,
                         Some(item_r.width() - 30.0),
                     );
@@ -422,8 +415,8 @@ pub(super) fn draw_menu_panel_bg(
     r.draw_rounded_rect(
         rect,
         6.0,
-        Some(colors.surface(Color32::from_rgb(32, 34, 39))),
-        Some(stroke(colors.border(Color32::from_rgb(66, 70, 82)), 1.0)),
+        Some(colors.palette.surface),
+        Some(stroke(colors.palette.border, 1.0)),
     );
 }
 
@@ -437,9 +430,9 @@ pub(super) fn draw_curve_menu_row(
 ) {
     if hovered || selected {
         let color = if hovered {
-            colors.selection(Color32::from_rgb(60, 105, 161))
+            colors.selection()
         } else {
-            colors.elevated(Color32::from_rgb(48, 70, 103))
+            colors.palette.elevated
         };
         r.draw_rounded_rect(row, 4.0, Some(color), None);
     }
@@ -462,12 +455,7 @@ pub(super) fn draw_curve_menu_icon(
         let t = f64::from(step) / 16.0;
         let y = sample_float_keys(&keys, t).clamp(-0.25, 1.25) as f32;
         let point = base + Vec2::new(14.0 * t as f32, -10.0 * y);
-        draw_line(
-            r,
-            previous,
-            point,
-            stroke(colors.accent(Color32::from_rgb(154, 203, 248)), 1.15),
-        );
+        draw_line(r, previous, point, stroke(colors.palette.accent, 1.15));
         previous = point;
     }
 }

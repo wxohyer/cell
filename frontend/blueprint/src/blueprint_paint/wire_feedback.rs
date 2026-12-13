@@ -179,7 +179,7 @@ impl BlueprintPaint {
             );
             // 执行流引脚为带方向折线的胶囊，融合期间在目标端保留方向箭头避免形态跳变。
             if data_type == PinType::Flow {
-                let interior = colors.surface(Color32::from_rgb(18, 21, 26));
+                let interior = colors.palette.surface;
                 let target_alpha =
                     ((0.55 + 0.45 * shape.strength) * clamped_opacity * 255.).round() as u8;
                 if target_alpha > 0 {
@@ -293,12 +293,13 @@ impl BlueprintPaint {
     }
 
     pub(crate) fn draw_repulsion_brush_guide(
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         brush: UiLiquifyBulgeBrush,
     ) {
         let ring = Rect::from_center_size(brush.pos, Vec2::splat(2.0 * brush.radius));
-        let guide = Color32::from_rgb(224, 247, 255);
-        let outline = Color32::from_rgb(21, 32, 44);
+        let guide = colors.effect(colors.palette.text, Color32::from_rgb(224, 247, 255));
+        let outline = colors.effect(colors.palette.canvas, Color32::from_rgb(21, 32, 44));
         let width = 1.5_f32.min(brush.radius * 0.3);
         // 径向液化保持半径边界和中心位置。描边置于解析圆上，小圆点标记中心。
         renderer.draw_rounded_rect(

@@ -1,7 +1,7 @@
 use crate::blueprint_theme::CanvasColors;
 use blueprint_editor::{BlueprintNode, NodeTemplate};
 use eui::{Renderer, StrokeStyle};
-use math::{Color32, Rect, Vec2};
+use math::{Rect, Vec2};
 
 use super::{BlueprintPaint, HEADER_HEIGHT, PIN_GAP, PIN_TOP};
 
@@ -51,7 +51,7 @@ impl BlueprintPaint {
                 center + Vec2::new(0., dy) * scale,
                 center + Vec2::new(4., -dy) * scale,
             ],
-            StrokeStyle::new(colors.text(Color32::from_rgb(220, 211, 231)), 1.6 * scale),
+            StrokeStyle::new(colors.palette.text, 1.6 * scale),
         );
     }
 }

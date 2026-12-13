@@ -157,6 +157,7 @@ pub struct FloatingToolPanel {
     dirty: bool,
     layout_dirty: bool,
     background: Color32,
+    edge: Option<Color32>,
     grip: Color32,
 }
 impl FloatingToolPanel {
@@ -178,6 +179,7 @@ impl FloatingToolPanel {
             dirty: true,
             layout_dirty: true,
             background: theme.palette.surface,
+            edge: Some(theme.palette.border),
             grip: theme.palette.muted,
         }
     }
@@ -390,8 +392,23 @@ impl Widget for FloatingToolPanel {
         if !self.state.visible {
             return;
         }
+        if let Some(edge) = self.edge {
+            renderer.draw_rounded_rect_with_shadow(
+                self.bounds,
+                math::CornerRadii::same(7.),
+                Some(self.background),
+                Some(eui::StrokeStyle::new(edge, 1.)),
+                Some(eui::frame::Shadow {
+                    offset: Vec2::new(0., 3.),
+                    spread: 0.,
+                    blur: 10.,
+                    color: Color32::from_rgba_unmultiplied(0, 0, 0, 62),
+                }),
+            );
+        } else {
+            renderer.draw_rect(self.bounds, Some(self.background), None);
+        }
         renderer.push_clip(self.bounds);
-        renderer.draw_rect(self.bounds, Some(self.background), None);
         let center = (self.handle.min + self.handle.max) * 0.5;
         for step in [-1.0, 0.0, 1.0] {
             let shift = match self.state.direction {
@@ -440,6 +457,7 @@ impl Widget for FloatingToolPanel {
     }
     fn apply_theme(&mut self, theme: &Theme) {
         self.background = theme.palette.surface;
+        self.edge = (theme.mode == eui::ThemeMode::Dark).then_some(theme.palette.border);
         self.grip = theme.palette.muted;
         self.dirty = true;
     }

@@ -909,13 +909,13 @@ impl CheckboxStyle {
             selected: CheckboxVisual::new(
                 palette.accent,
                 palette.accent,
-                Color32::white(),
+                palette.on_accent,
                 palette.text,
             ),
             selected_hover: CheckboxVisual::new(
                 lerp_color(palette.accent, Color32::white(), 0.15),
                 lerp_color(palette.accent, Color32::white(), 0.15),
-                Color32::white(),
+                palette.on_accent,
                 palette.text,
             ),
             focus_ring_color: multiply_alpha(palette.accent, 0.35),

@@ -1102,7 +1102,7 @@ impl SwitchStyle {
             background_off_hover: multiply_alpha(palette.text, 0.45),
             background_disabled: multiply_alpha(palette.text, 0.25),
             knob_color: Color32::white(),
-            knob_color_on: Color32::white(),
+            knob_color_on: palette.on_accent,
             knob_size: 18.,
             knob_margin: 2.,
             knob_shadow: Shadow {

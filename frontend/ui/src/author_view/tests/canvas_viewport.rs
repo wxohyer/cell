@@ -190,15 +190,16 @@ fn canvas_keeps_root_frame_and_only_shows_container_guides_on_hover_or_request()
     let mut canvas = AuthorView::new(Kind::Canvas, views.state.clone());
     canvas.layout(Vec2::ZERO, Vec2::new(900., 700.));
     let mut font = eui::FontAtlas::default();
+    let style = CanvasStyle::new(&views.state.borrow().resources.theme);
     let mut colors = |canvas: &AuthorView| {
         let mut renderer = Renderer::new(&mut font, None);
         canvas.render(&mut renderer);
         let mesh = renderer.into_mesh();
         let has_color = |color| mesh.vertices.iter().any(|vertex| vertex.color == color);
         (
-            has_color(Color32::from_rgb(109, 126, 149)),
-            has_color(Color32::from_rgb(122, 142, 168).with_alpha(145)),
-            has_color(Color32::from_rgb(86, 157, 255)),
+            has_color(style.root),
+            has_color(style.container),
+            has_color(style.accent),
         )
     };
     assert_eq!(colors(&canvas), (true, false, false));
@@ -229,23 +230,24 @@ fn canvas_theme_switch_repaints_guides_and_tools_without_recoloring_authored_tex
     scene.update(size, Default::default());
     let mut light = eui::Theme::light();
     light.palette.accent = Color32::from_rgb(32, 71, 181);
-    let p = light.palette;
-    for theme in [light, eui::Theme::dark()] {
+    let mut dark = eui::Theme::dark();
+    dark.palette.accent = Color32::from_rgb(138, 197, 246);
+    dark.palette.canvas = Color32::from_rgb(23, 24, 25);
+    for theme in [light, dark] {
         scene.set_theme(theme).unwrap();
         let frame = scene.update(size, Default::default());
         assert!(frame.mesh_changed);
         let has_color = |color| frame.mesh.vertices.iter().any(|v| v.color == color);
         let has_text = |color| frame.mesh.glyphs.iter().any(|g| g.color == color);
-        let day = theme.mode == eui::ThemeMode::Light;
-        assert_eq!(has_color(p.canvas), day);
-        assert_eq!(has_color(p.border.with_alpha(64)), day);
-        assert_eq!(has_color(p.border.with_alpha(132)), day);
-        assert_eq!(has_color(p.field), day);
-        assert_eq!(has_color(p.accent), day);
-        assert_eq!(has_color(Color32::from_rgb(28, 30, 35)), !day);
-        assert_eq!(has_color(Color32::from_rgb(86, 157, 255)), !day);
-        assert_eq!(has_text(p.muted), day, "ruler labels");
-        assert_eq!(has_text(p.text), day, "zoom toolbar");
+        let p = theme.palette;
+        assert!(has_color(p.canvas));
+        assert!(has_color(p.border.with_alpha(64)));
+        assert!(has_color(p.border.with_alpha(132)));
+        assert!(has_color(p.field));
+        assert!(has_color(p.surface));
+        assert!(has_color(p.accent));
+        assert!(has_text(p.muted), "ruler labels");
+        assert!(has_text(p.text), "zoom toolbar");
         assert!(has_text(Color32::from_rgb(0x89, 0x2f, 0x73)));
         let state = views.state.borrow();
         assert_eq!(state.selected, Some(node));
@@ -286,7 +288,6 @@ fn canvas_guides_render_at_the_actual_content_scale() {
             canvas.render_canvas_grid(&mut renderer, &state, &style);
         }
         let mesh = renderer.into_mesh();
-        let tick = Color32::from_rgb(136, 148, 166).with_alpha(190);
         assert!(
             mesh.vertices.chunks_exact(4).any(|quad| {
                 let min_x = quad.iter().map(|v| v.pos.x).fold(f32::INFINITY, f32::min);
@@ -301,7 +302,7 @@ fn canvas_guides_render_at_the_actual_content_scale() {
                     .fold(f32::NEG_INFINITY, f32::max);
                 max_x - min_x <= 1.51
                     && max_y - min_y >= 4.9
-                    && (!ruler || quad[0].color == tick)
+                    && (!ruler || quad[0].color == style.tick)
                     && ((min_x + max_x) * 0.5 - expected).abs() < 0.001
             }),
             "ruler={ruler}: guides must use the exact same scale as content and hit testing"

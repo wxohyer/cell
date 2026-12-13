@@ -3,9 +3,10 @@
 `ThemeDefinition` 是主题作者入口，保存配色方案、语义色、共享尺寸、排版与动效配置；
 `resolve` 会验证并生成运行时 `Theme`。Frame 视觉从当前 `Theme` 的语义色即时派生，不再
 保存一份可能与 Palette 漂移的副本。Typography 提供 `font.ui`、`font.body`、
-`font.title`、`font.code` 与 `font.monospace` 语义角色。深色主题采用控件视觉规范中的
-已批准令牌；浅色主题是保持同等
-语义和对比度的实现，不把视觉稿中没有定义的数值伪装成设计稿要求。
+`font.title`、`font.code` 与 `font.monospace` 语义角色。
+默认深色用冷灰区分画布、面板和浮层。Cell Editor 在[外观偏好](../../app/cell_editor/src/global_preferences.rs)
+中另提供中性石墨灰的「深色」和白色面板的「浅色」。控件从当前主题取色，实心强调色上的
+文字和勾选符号使用 `on_accent`，深色分段控件用 `selection_surface()` 作为强调色文字的背景。
 
 `ThemeTypography` 同时提供 Ant Design 归一化的排版 Token：正文 14 px / 1.5714，
 Title 1–5 为 38/30/24/20/16 px，并分别使用对应行高。`FontRole` 只负责字体族与 fallback；

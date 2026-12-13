@@ -2,7 +2,7 @@
 use crate::blueprint_theme::CanvasColors;
 use blueprint_editor::{BlueprintNode, NodeTemplate, PinType};
 use eui::{Renderer, Shadow, StrokeStyle};
-use math::{Color32, Rect, Vec2};
+use math::{Rect, Vec2};
 
 use super::{BlueprintPaint, draw_zoomed_text};
 use crate::blueprint_theme::BlueprintCanvasTheme;
@@ -128,7 +128,7 @@ impl BlueprintPaint {
             renderer,
             row.min,
             label,
-            colors.text(Color32::from_rgb(214, 222, 234)),
+            colors.palette.text,
             12.0,
             scale,
             None,
@@ -139,7 +139,7 @@ impl BlueprintPaint {
             renderer,
             Vec2::new(type_left, y + 1.0 * scale),
             data_type.label(),
-            colors.muted(Color32::from_rgb(145, 159, 179)),
+            colors.palette.muted,
             10.5,
             scale,
             None,
@@ -208,15 +208,15 @@ impl BlueprintPaint {
             rect,
             6.0 * scale,
             Some(if enabled {
-                colors.surface(Color32::from_rgb(25, 29, 37))
+                colors.palette.surface
             } else {
-                colors.field(Color32::from_rgb(29, 30, 34))
+                colors.palette.field
             }),
             Some(StrokeStyle::new(
                 if selected {
-                    colors.accent(Color32::from_rgb(91, 190, 241))
+                    colors.palette.accent
                 } else {
-                    colors.outline(Color32::from_rgb(66, 73, 86))
+                    colors.outline()
                 },
                 border_width,
             )),
@@ -245,9 +245,9 @@ impl BlueprintPaint {
         }
         renderer.push_clip(header);
         let foreground = if enabled {
-            colors.text(Color32::from_rgb(241, 237, 248))
+            colors.palette.text
         } else {
-            colors.muted(Color32::from_rgb(151, 151, 164))
+            colors.palette.muted
         };
         let (icon, icon_rect) = Self::boundary_icon(rect, output, scale);
         renderer.draw_icon(&icon, icon_rect, foreground);
@@ -275,7 +275,7 @@ impl BlueprintPaint {
             renderer,
             Vec2::new(text_left, rect.min.y + 31.0 * scale),
             title,
-            colors.text(Color32::from_rgb(184, 173, 207)),
+            colors.palette.text,
             11.0,
             scale,
             None,

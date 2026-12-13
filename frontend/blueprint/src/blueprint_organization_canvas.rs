@@ -62,11 +62,7 @@ impl OrganizationControls {
             renderer.draw_rounded_rect(
                 self.root.bounds(),
                 4.,
-                Some(
-                    colors
-                        .surface(Color32::from_rgb(24, 30, 37))
-                        .with_alpha(235),
-                ),
+                Some(colors.palette.surface.with_alpha(235)),
                 None,
             );
             renderer.render_widget(&*self.root);
@@ -1691,15 +1687,16 @@ impl View {
                 (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.;
             // 注释色来自作品，标题带叠在正文之上。只根据实际底色选择文字。
             let alpha = c[3] as f32 / 255.;
-            let body = self.colors().0.map_or(luminance * alpha, |p| {
+            let body = {
+                let p = self.colors().palette;
                 let bg = (0.2126 * p.canvas.r() as f32
                     + 0.7152 * p.canvas.g() as f32
                     + 0.0722 * p.canvas.b() as f32)
                     / 255.;
                 luminance * alpha + bg * (1. - alpha)
-            });
+            };
             let header_light = luminance * (header_alpha as f32 / 255.)
-                + self.colors().0.map_or(0.16, |_| body) * (1. - header_alpha as f32 / 255.)
+                + body * (1. - header_alpha as f32 / 255.)
                 > 0.6;
             let foreground = if header_light {
                 Color32::from_rgb(25, 34, 46)
@@ -1782,7 +1779,7 @@ impl View {
                 None,
                 Some(stroke(
                     if selected {
-                        self.colors().accent(Color32::from_rgb(88, 190, 245))
+                        self.colors().palette.accent
                     } else {
                         Color32::from_rgba_unmultiplied(c[0], c[1], c[2], 130)
                     },
@@ -1816,12 +1813,12 @@ impl View {
             renderer.draw_rounded_rect(
                 rect,
                 7. * scale,
-                Some(self.colors().surface(Color32::from_rgb(37, 52, 64))),
+                Some(self.colors().palette.surface),
                 Some(stroke(
                     if state.org.selected_presentation == Some(group.id) {
-                        self.colors().accent(Color32::white())
+                        self.colors().palette.accent
                     } else {
-                        self.colors().outline(Color32::from_rgb(102, 164, 184))
+                        self.colors().outline()
                     },
                     1.5,
                 )),

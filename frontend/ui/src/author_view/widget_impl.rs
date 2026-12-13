@@ -320,7 +320,7 @@ impl Widget for AuthorView {
                             .reorder_drag()
                             .filter(|d| d.active)
                             .map(|d| d.base.node);
-                        let dup_accent = Color32::from_rgb(46, 204, 150);
+                        let dup_accent = style.duplicate;
                         let dup_preview_nodes = self
                             .interaction
                             .drag()
@@ -474,9 +474,9 @@ impl Widget for AuthorView {
                             r.push_clip(content_clip);
                             let world_rect = marquee.world_rect();
                             let accent = if marquee.mode == MarqueeMode::Toggle {
-                                Color32::from_rgb(245, 176, 65)
+                                style.toggle
                             } else if marquee.contain_only {
-                                Color32::from_rgb(64, 196, 170)
+                                style.contain
                             } else {
                                 style.accent
                             };
@@ -565,7 +565,7 @@ impl Widget for AuthorView {
                                             Self::draw_dashed_rect(
                                                 r,
                                                 b,
-                                                Color32::from_rgb(255, 112, 112).with_alpha(220),
+                                                style.deselect.with_alpha(220),
                                             );
                                         } else {
                                             r.draw_rect(

@@ -40,7 +40,7 @@ Label { font-family: system-ui, sans-serif; }
 .ce-editor-toolbar { spacing: 8; }
 .ce-editor-action {
   min-width: 78; min-height: 28; padding: 5 10; font-size: 11;
-  background: token(color.field); background-hover: token(color.elevated);
+  background: token(color.field); hover-background: token(color.elevated);
   border-color: token(color.border); color: token(color.text);
 }
 .ce-editor-action.primary { background: token(color.accent); color: token(color.on-accent); }
@@ -70,7 +70,7 @@ Label { font-family: system-ui, sans-serif; }
 .ce-project-dialog-actions { spacing: 8; horizontal-align: right; }
 .ce-project-dialog-button {
   min-width: 84; min-height: 30; padding: 6 12; font-size: 12;
-  background: token(color.field); background-hover: token(color.elevated);
+  background: token(color.field); hover-background: token(color.elevated);
   border-color: token(color.border); color: token(color.text);
 }
 .ce-project-dialog-button.primary { background: token(color.accent); color: token(color.on-accent); }
@@ -79,7 +79,7 @@ Label { font-family: system-ui, sans-serif; }
 .ce-scene-toolbar { spacing: 6; }
 .ce-scene-action {
   min-width: 66; min-height: 28; padding: 5 8; font-size: 11;
-  background: token(color.field); background-hover: token(color.elevated);
+  background: token(color.field); hover-background: token(color.elevated);
   border-color: token(color.border); color: token(color.text);
 }
 .ce-scene-action.danger { color: token(color.danger); }
@@ -133,7 +133,7 @@ Label { font-family: system-ui, sans-serif; }
 }
 .ce-global-done {
   padding: 4 8; font-size: 12; corner-radius: 5;
-  background: token(color.field); background-hover: token(color.elevated);
+  background: token(color.field); hover-background: token(color.elevated);
   border-color: token(color.border); color: token(color.text);
 }
 .ce-global-mcp-card {

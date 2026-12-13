@@ -54,16 +54,7 @@ pub(crate) fn default_header_icon(template: NodeTemplate) -> Option<eui::IconRef
 }
 
 pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
-    let color = template_tint(template, eui::ThemeMode::Dark);
-    if enabled {
-        color
-    } else {
-        Color32::from_rgb(
-            (color.r() as f32 * 0.48) as u8,
-            (color.g() as f32 * 0.48) as u8,
-            (color.b() as f32 * 0.48) as u8,
-        )
-    }
+    crate::blueprint_theme::CanvasColors::default().header(template, enabled)
 }
 
 /// 标题表示节点用途。浅色标题直接指定明亮底色，避免将深色标题与白色混合后偏灰。
@@ -76,8 +67,8 @@ pub(crate) fn template_tint(template: NodeTemplate, mode: eui::ThemeMode) -> Col
         | NodeTemplate::StructGet
         | NodeTemplate::StructSet
         | NodeTemplate::EnumConst
-        | NodeTemplate::EnumIs => (0x38737F, 0xDDF1F6),
-        NodeTemplate::BeginPlay | NodeTemplate::InputEvent => (0x79313C, 0xFFE0E4),
+        | NodeTemplate::EnumIs => (0x344E56, 0xDDF1F6),
+        NodeTemplate::BeginPlay | NodeTemplate::InputEvent => (0x713C49, 0xFFE0E4),
         NodeTemplate::Branch
         | NodeTemplate::ForEach
         | NodeTemplate::SwitchOnInt
@@ -90,46 +81,46 @@ pub(crate) fn template_tint(template: NodeTemplate, mode: eui::ThemeMode) -> Col
         | NodeTemplate::Gate
         | NodeTemplate::MultiGate
         | NodeTemplate::Sequence
-        | NodeTemplate::WhileLoop => (0x34475E, 0xDFEAFB),
-        NodeTemplate::Boolean => (0x5E3639, 0xFBE6E9),
-        NodeTemplate::Integer => (0x22666F, 0xD6F3F7),
-        NodeTemplate::Float => (0x256F65, 0xD9F3EB),
-        NodeTemplate::String | NodeTemplate::Text | NodeTemplate::Name => (0x58376B, 0xF3E4F9),
-        NodeTemplate::Color => (0x234D83, 0xDDEBFF),
-        NodeTemplate::Vector => (0x755520, 0xFFF0CA),
-        NodeTemplate::Object => (0x2F4C81, 0xE3E8FF),
+        | NodeTemplate::WhileLoop => (0x37455F, 0xDFEAFB),
+        NodeTemplate::Boolean => (0x603A41, 0xFBE6E9),
+        NodeTemplate::Integer => (0x2E535C, 0xD6F3F7),
+        NodeTemplate::Float => (0x335445, 0xD9F3EB),
+        NodeTemplate::String | NodeTemplate::Text | NodeTemplate::Name => (0x5B3B56, 0xF3E4F9),
+        NodeTemplate::Color => (0x344E6E, 0xDDEBFF),
+        NodeTemplate::Vector => (0x5F4C30, 0xFFF0CA),
+        NodeTemplate::Object => (0x40466B, 0xE3E8FF),
         NodeTemplate::Add | NodeTemplate::Multiply | NodeTemplate::MathExpression => {
-            (0x25585F, 0xD9F0F2)
+            (0x314F50, 0xD9F0F2)
         }
-        NodeTemplate::PrintString => (0x583D6A, 0xEDE3FA),
-        NodeTemplate::Delay => (0x765225, 0xFFEDD3),
-        NodeTemplate::Timeline => (0x854C1E, 0xFFE8CD),
-        NodeTemplate::FormatText | NodeTemplate::Append => (0x35678A, 0xDCEFFE),
+        NodeTemplate::PrintString => (0x514268, 0xEDE3FA),
+        NodeTemplate::Delay => (0x684A32, 0xFFEDD3),
+        NodeTemplate::Timeline => (0x704732, 0xFFE8CD),
+        NodeTemplate::FormatText | NodeTemplate::Append => (0x354F65, 0xDCEFFE),
         NodeTemplate::GetLocal
         | NodeTemplate::SetLocal
         | NodeTemplate::GetVariable
-        | NodeTemplate::SetVariable => (0x256F65, 0xD9F3EB),
+        | NodeTemplate::SetVariable => (0x335445, 0xD9F3EB),
         NodeTemplate::SelfValue | NodeTemplate::OwnerValue | NodeTemplate::GetBinding => {
-            (0x2F4C81, 0xE3E8FF)
+            (0x40466B, 0xE3E8FF)
         }
-        NodeTemplate::EventParameter | NodeTemplate::EmitEvent => (0x79313C, 0xFFE0E4),
-        NodeTemplate::WaitEvent => (0x765225, 0xFFEDD3),
-        NodeTemplate::FunctionEntry | NodeTemplate::Return => (0x543974, 0xEDE3FE),
-        NodeTemplate::Yield => (0x34475E, 0xDFEAFB),
+        NodeTemplate::EventParameter | NodeTemplate::EmitEvent => (0x713C49, 0xFFE0E4),
+        NodeTemplate::WaitEvent => (0x684A32, 0xFFEDD3),
+        NodeTemplate::FunctionEntry | NodeTemplate::Return => (0x54416D, 0xEDE3FE),
+        NodeTemplate::Yield => (0x37455F, 0xDFEAFB),
         NodeTemplate::Convert
         | NodeTemplate::Compare
         | NodeTemplate::Subtract
         | NodeTemplate::Divide
-        | NodeTemplate::Not => (0x25585F, 0xD9F0F2),
+        | NodeTemplate::Not => (0x314F50, 0xD9F0F2),
         NodeTemplate::HostQuery | NodeTemplate::HostCommand | NodeTemplate::HostTask => {
-            (0x35678A, 0xDCEFFE)
+            (0x354F65, 0xDCEFFE)
         }
         NodeTemplate::LibraryCall
         | NodeTemplate::CallFunction
         | NodeTemplate::CallTask
-        | NodeTemplate::PublicCall => (0x583D6A, 0xEDE3FA),
-        NodeTemplate::GetPublicProperty | NodeTemplate::SetPublicProperty => (0x4A6441, 0xE2F3DA),
-        NodeTemplate::SubscribePublicSignal => (0x7C3D4D, 0xFCE3EA),
+        | NodeTemplate::PublicCall => (0x514268, 0xEDE3FA),
+        NodeTemplate::GetPublicProperty | NodeTemplate::SetPublicProperty => (0x41523B, 0xE2F3DA),
+        NodeTemplate::SubscribePublicSignal => (0x694051, 0xFCE3EA),
     };
     Color32::from_argb(
         0xff00_0000

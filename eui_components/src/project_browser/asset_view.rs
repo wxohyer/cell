@@ -38,6 +38,7 @@ pub(super) struct ProjectAssetView {
     pub(super) thumbnails: BTreeMap<String, ProjectAssetThumbnail>,
     pub(super) dirty: bool,
     pub(super) layout_dirty: bool,
+    pub(super) dark_palette: Option<eui::ThemePalette>,
     semantic_context: String,
     semantic_epoch: Uuid,
 }
@@ -63,9 +64,35 @@ impl ProjectAssetView {
             thumbnails: BTreeMap::new(),
             dirty: true,
             layout_dirty: true,
+            dark_palette: None,
             semantic_context: String::new(),
             semantic_epoch: Uuid::new_v4(),
         }
+    }
+
+    fn asset_ink(&self, kind: &ProjectExplorerItemKind, selected: bool) -> math::Color32 {
+        use ProjectExplorerItemKind::*;
+        let Some(p) = self.dark_palette else {
+            return if selected {
+                self.style.accent
+            } else {
+                self.style.muted
+            };
+        };
+        // Keep type cues stable during selection. Selection is shown by the tile.
+        let ink = match kind {
+            Blueprint | Code => p.accent,
+            Scene | Prefab => p.success,
+            Folder | ProjectRoot => p.warning,
+            UiDocument | Font => eui::ThemePalette::blend(p.accent, p.danger, 0.48),
+            Model | Material | Texture | Image => {
+                eui::ThemePalette::blend(p.accent, p.success, 0.48)
+            }
+            Animation | Audio | Custom(_) => eui::ThemePalette::blend(p.warning, p.danger, 0.55),
+            Error => p.danger,
+            _ => p.muted,
+        };
+        eui::ThemePalette::blend(ink, p.text, if selected { 0.24 } else { 0.08 })
     }
 
     pub(super) fn set_items(&mut self, mut items: Vec<ProjectExplorerItem>) {
@@ -748,7 +775,10 @@ impl Widget for ProjectAssetView {
             let hovered = self.hovered == Some(index);
             let focused = self.focused_index == Some(index);
             let fill = if selected {
-                Some(self.style.field)
+                Some(
+                    self.dark_palette
+                        .map_or(self.style.field, |p| p.selection_surface()),
+                )
             } else if hovered {
                 Some(self.style.elevated)
             } else {
@@ -766,11 +796,7 @@ impl Widget for ProjectAssetView {
                         renderer.draw_icon(
                             &item_kind_icon(&item.kind),
                             self.icon_bounds(bounds),
-                            if selected {
-                                self.style.accent
-                            } else {
-                                self.style.muted
-                            },
+                            self.asset_ink(&item.kind, selected),
                         );
                     }
                     if self.editing_key.as_deref() != Some(item.key.as_str())
@@ -815,7 +841,13 @@ impl Widget for ProjectAssetView {
                     renderer.draw_rounded_rect(
                         preview,
                         CornerRadii::same(4.0),
-                        Some(if matches!(item.kind, ProjectExplorerItemKind::Folder) {
+                        Some(if let Some(p) = self.dark_palette {
+                            eui::ThemePalette::blend(
+                                p.surface,
+                                self.asset_ink(&item.kind, selected),
+                                if hovered { 0.11 } else { 0.045 },
+                            )
+                        } else if matches!(item.kind, ProjectExplorerItemKind::Folder) {
                             self.style.header_background
                         } else {
                             self.style.elevated
@@ -828,11 +860,7 @@ impl Widget for ProjectAssetView {
                         renderer.draw_icon(
                             &item_kind_icon(&item.kind),
                             self.icon_bounds(bounds),
-                            if selected {
-                                self.style.accent
-                            } else {
-                                self.style.muted
-                            },
+                            self.asset_ink(&item.kind, selected),
                         );
                     }
                     if self.editing_key.as_deref() != Some(item.key.as_str())
@@ -881,6 +909,7 @@ impl Widget for ProjectAssetView {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
+        self.dark_palette = (theme.mode == eui::ThemeMode::Dark).then_some(theme.palette);
         self.style = ProjectBrowserStyle::from_theme(theme);
         self.layout_dirty = true;
         self.dirty = true;

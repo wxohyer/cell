@@ -1909,6 +1909,7 @@ mod tests {
             Vec2::new(bounds.min.x + 8., bounds.max.y - 42.),
             bounds.max - Vec2::new(8., 8.),
         );
+        let p = eui::Theme::dark().palette;
         let expanded = Rect::from_min_max(band.min - Vec2::splat(2.), band.max + Vec2::splat(2.));
         assert!(scene.root().semantics().description.is_none());
         assert!(
@@ -1925,21 +1926,15 @@ mod tests {
             scene.root().semantics().description.as_deref(),
             Some("无法连接：引脚类型不兼容")
         );
-        assert!(
-            frame
-                .mesh
-                .vertices
-                .iter()
-                .any(|v| v.color == Color32::from_rgb(65, 40, 40) && contains(expanded, v.pos))
-        );
+        assert!(frame.mesh.vertices.iter().any(|v| v.color
+            == eui::ThemePalette::blend(p.surface, p.danger, 0.07)
+            && contains(expanded, v.pos)));
         assert!(
             frame
                 .mesh
                 .glyphs
                 .iter()
-                .any(|g| g.color == Color32::from_rgb(255, 214, 198)
-                    && g.min.y >= band.min.y
-                    && g.max.y <= band.max.y)
+                .any(|g| g.color == p.danger && g.min.y >= band.min.y && g.max.y <= band.max.y)
         );
         views.set_operation_feedback(Some(context), None);
         views.invalidate_changed_views(&mut scene);

@@ -1031,7 +1031,7 @@ impl ButtonStyle {
                     &mut style.pressed,
                 ] {
                     state.background = theme.palette.accent;
-                    state.text_color = Color32::white();
+                    state.text_color = theme.palette.on_accent;
                     state.border_color = Some(theme.palette.accent);
                 }
                 style.hover.background = lerp_color(theme.palette.accent, Color32::white(), 0.12);
@@ -1077,7 +1077,15 @@ impl ButtonStyle {
 
         Self {
             normal: ButtonVisual::new(palette.surface, palette.text, Some(palette.border)),
-            hover: ButtonVisual::new(palette.surface, palette.accent, Some(palette.accent)),
+            hover: ButtonVisual::new(
+                if theme.mode == crate::ThemeMode::Dark {
+                    palette.elevated
+                } else {
+                    palette.surface
+                },
+                palette.accent,
+                Some(palette.accent),
+            ),
             focus: ButtonVisual::new(palette.surface, palette.accent, Some(palette.accent)),
             pressed: ButtonVisual::new(palette.field, palette.accent, Some(palette.accent)),
             disabled: ButtonVisual::new(palette.surface, palette.muted, Some(palette.border)),

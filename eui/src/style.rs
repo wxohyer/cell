@@ -269,18 +269,18 @@ impl ThemeDefinition {
             mode: ThemeMode::Dark,
             density: ThemeDensity::Compact,
             palette: ThemePaletteDefinition {
-                canvas: SrgbColor::rgb(0x0f, 0x13, 0x18),
-                surface: SrgbColor::rgb(0x1a, 0x1f, 0x27),
-                elevated: SrgbColor::rgb(0x22, 0x2a, 0x34),
-                field: SrgbColor::rgb(0x11, 0x16, 0x1d),
-                border: SrgbColor::rgb(0x3a, 0x45, 0x53),
-                text: SrgbColor::rgb(0xe7, 0xed, 0xf5),
-                muted: SrgbColor::rgb(0x93, 0xa0, 0xb2),
-                accent: SrgbColor::rgb(0x3f, 0xb2, 0xff),
-                on_accent: SrgbColor::rgb(0x0f, 0x13, 0x18),
-                success: SrgbColor::rgb(0x58, 0xd8, 0x8b),
-                warning: SrgbColor::rgb(0xf2, 0xb8, 0x4b),
-                danger: SrgbColor::rgb(0xeb, 0x5d, 0x64),
+                canvas: SrgbColor::rgb(0x15, 0x18, 0x1e),
+                surface: SrgbColor::rgb(0x21, 0x25, 0x2c),
+                elevated: SrgbColor::rgb(0x2d, 0x33, 0x3d),
+                field: SrgbColor::rgb(0x19, 0x1c, 0x23),
+                border: SrgbColor::rgb(0x39, 0x3f, 0x4a),
+                text: SrgbColor::rgb(0xe8, 0xed, 0xf5),
+                muted: SrgbColor::rgb(0xa7, 0xb2, 0xc2),
+                accent: SrgbColor::rgb(0x85, 0xb6, 0xff),
+                on_accent: SrgbColor::rgb(0x10, 0x1b, 0x2f),
+                success: SrgbColor::rgb(0x6d, 0xd4, 0xa6),
+                warning: SrgbColor::rgb(0xf2, 0xbf, 0x72),
+                danger: SrgbColor::rgb(0xff, 0x85, 0x8e),
             },
             metrics: ThemeMetrics::default(),
             typography: ThemeTypography::default(),
@@ -809,7 +809,7 @@ mod tests {
         let dark = Theme::dark();
         let light = Theme::light().with_reduced_motion(true);
 
-        assert_eq!(dark.palette.canvas, color_from_srgb(0x0f, 0x13, 0x18));
+        assert_eq!(dark.palette.canvas, color_from_srgb(0x15, 0x18, 0x1e));
         assert_ne!(dark.palette.text, light.palette.text);
         assert_eq!(dark.metrics.control_height, 32.0);
         assert!(light.motion.reduced_motion);
@@ -821,8 +821,13 @@ mod tests {
     }
 
     #[test]
-    fn light_editor_roles_stay_legible_on_layered_surfaces() {
-        let p = Theme::light().palette;
+    fn editor_roles_stay_legible_on_layered_surfaces() {
+        for p in [Theme::light().palette, Theme::dark().palette] {
+            assert_editor_contrast(p);
+        }
+    }
+
+    fn assert_editor_contrast(p: ThemePalette) {
         for bg in [
             p.surface,
             p.field,

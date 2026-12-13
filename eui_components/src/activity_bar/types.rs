@@ -219,16 +219,16 @@ pub struct ActivityBarStyle {
 
 impl ActivityBarStyle {
     pub fn from_theme(theme: &eui::Theme) -> Self {
-        let active = match theme.mode {
-            eui::ThemeMode::Light => theme.palette.accent,
-            eui::ThemeMode::Dark => theme.palette.text,
-        };
+        let active = theme.palette.accent;
         Self {
             width: 48.0,
             item_height: 48.0,
             icon_size: 24.0,
             indicator_width: 2.0,
-            background: theme.palette.surface,
+            background: match theme.mode {
+                eui::ThemeMode::Dark => theme.palette.field,
+                eui::ThemeMode::Light => theme.palette.surface,
+            },
             hover_background: theme.palette.elevated,
             pressed_background: theme.palette.field,
             active_foreground: active,

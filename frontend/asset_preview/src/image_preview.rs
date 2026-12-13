@@ -36,6 +36,7 @@ pub struct ImagePreviewCanvas {
     input: ImageViewInput,
     bounds: Rect,
     toolbar_height: f32,
+    palette: eui::ThemePalette,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -62,6 +63,7 @@ impl ImagePreviewCanvas {
             input: ImageViewInput::default(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             toolbar_height: 58.0,
+            palette: Theme::default().palette,
             dirty: true,
             layout_dirty: true,
         }
@@ -225,7 +227,7 @@ impl ImagePreviewCanvas {
     fn footer(&self, renderer: &mut Renderer, image: &PreviewImage) {
         let area = self.image_viewport();
         let footer = Rect::from_min_max(Vec2::new(self.bounds.min.x, area.max.y), self.bounds.max);
-        renderer.draw_rect(footer, Some(Color32::from_rgb(28, 31, 36)), None);
+        renderer.draw_rect(footer, Some(self.palette.surface), None);
         let width = (footer.width() - 24.0).max(0.0);
         let zoom = self.view.zoom() * 100.0;
         let zoom_text = if zoom < 10.0 {
@@ -256,11 +258,11 @@ impl ImagePreviewCanvas {
             "完整分辨率".into()
         };
         for (offset, text, color) in [
-            (9.0, title, Color32::from_rgb(202, 207, 216)),
+            (9.0, title, self.palette.text),
             (
                 28.0,
                 format!("{}  ·  {resolution}", image.color_info),
-                Color32::from_rgb(148, 158, 172),
+                self.palette.muted,
             ),
             (
                 46.0,
@@ -269,7 +271,7 @@ impl ImagePreviewCanvas {
                 } else {
                     format!("{}  ·  100%：1 原图像素 / 逻辑像素", image.note)
                 },
-                Color32::from_rgb(148, 158, 172),
+                self.palette.muted,
             ),
         ] {
             renderer.draw_text(
@@ -324,7 +326,7 @@ impl Widget for ImagePreviewCanvas {
 
     fn render(&self, renderer: &mut Renderer) {
         renderer.push_clip(self.bounds);
-        renderer.draw_rect(self.bounds, Some(Color32::from_rgb(25, 28, 33)), None);
+        renderer.draw_rect(self.bounds, Some(self.palette.canvas), None);
         let viewport = self.image_viewport();
         if let Some(image) = &self.image {
             renderer.push_clip(viewport);
@@ -370,14 +372,14 @@ impl Widget for ImagePreviewCanvas {
                 } else {
                     "正在准备图片"
                 },
-                Color32::from_rgb(207, 213, 224),
+                self.palette.text,
                 15.0,
                 Some(width),
             );
             renderer.draw_text(
                 origin + Vec2::new(0.0, 30.0),
                 &self.message,
-                Color32::from_rgb(158, 170, 188),
+                self.palette.muted,
                 11.5,
                 Some(width),
             );
@@ -398,7 +400,8 @@ impl Widget for ImagePreviewCanvas {
         self.dirty = false;
         self.layout_dirty = false;
     }
-    fn apply_theme(&mut self, _theme: &Theme) {
+    fn apply_theme(&mut self, theme: &Theme) {
+        self.palette = theme.palette;
         self.dirty = true;
     }
     fn as_any(&self) -> &dyn std::any::Any {

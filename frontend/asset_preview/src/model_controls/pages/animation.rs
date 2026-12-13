@@ -6,7 +6,6 @@ use eui::{
 };
 use math::{CornerRadii, Stroke};
 
-const MUTED: Color32 = Color32::from_rgb(158, 171, 188);
 const CLIPS: &str = "模型自带片段";
 
 fn current(data: &ModelControlDetails) -> (&str, f64) {
@@ -69,24 +68,11 @@ fn transport(play: &mut Button, data: &ModelControlDetails) {
     play.set_enabled(current(data).1 > 0.);
 }
 
-fn muted(t: &eui::Theme) -> Color32 {
-    if t.mode == eui::ThemeMode::Light {
-        t.palette.muted
-    } else {
-        MUTED
-    }
-}
 fn clip_frame(selected: bool, theme: &eui::Theme) -> Frame {
-    let (fill, outline) = if theme.mode == eui::ThemeMode::Light {
-        if selected {
-            (theme.palette.selection_surface(), theme.palette.accent)
-        } else {
-            (theme.palette.field, theme.palette.border)
-        }
-    } else if selected {
-        (Color32::from_rgb(57, 46, 35), GOLD)
+    let (fill, outline) = if selected {
+        (theme.palette.selection_surface(), theme.palette.accent)
     } else {
-        (Color32::from_rgb(29, 36, 46), Color32::from_rgb(55, 65, 78))
+        (theme.palette.field, theme.palette.border)
     };
     Frame::none()
         .with_fill(fill)
@@ -97,7 +83,11 @@ fn clip_frame(selected: bool, theme: &eui::Theme) -> Frame {
 fn status_style(state: &mut Label, playing: bool) {
     fn customize<const PLAYING: bool>(t: &eui::Theme, s: &mut eui::widgets::LabelStyle) {
         label_style(s, 11., true);
-        s.text_color = if PLAYING { accent(t) } else { muted(t) };
+        s.text_color = if PLAYING {
+            t.palette.accent
+        } else {
+            t.palette.muted
+        };
         s.text_align = HorizontalAlignment::Right;
         s.padding.y = 2.;
     }
@@ -113,27 +103,15 @@ fn play_style(play: &mut Button, active: bool) {
         s.min_size = Vec2::splat(36.);
         s.shadow = None;
         s.corner_radii = CornerRadii::same(5.);
-        let (fill, text, ink) = if t.mode == eui::ThemeMode::Light {
-            (
-                t.palette.selection_surface(),
-                t.palette.accent,
-                t.palette.on_accent,
-            )
-        } else {
-            (
-                Color32::from_rgb(68, 52, 34),
-                WARM_TEXT,
-                Color32::from_rgb(43, 32, 20),
-            )
-        };
+        let p = t.palette;
         s.normal = ButtonVisual::new(
             Color32::transparent(),
-            if ACTIVE { accent(t) } else { muted(t) },
+            if ACTIVE { p.accent } else { p.muted },
             None,
         );
-        s.hover = ButtonVisual::new(fill, text, None);
+        s.hover = ButtonVisual::new(p.selection_surface(), p.accent, None);
         s.focus = s.hover;
-        s.pressed = ButtonVisual::new(accent(t), ink, None);
+        s.pressed = ButtonVisual::new(p.accent, p.on_accent, None);
     }
     play.set_theme_style(if active {
         customize::<true>
@@ -153,7 +131,7 @@ impl Page<'_> {
                 row.set_padding(Vec2::new(6., 12.));
                 row.set_spacing(10.);
                 let mut icon = Icon::from_ref(IconRef::from_static("cell/resources/animation"));
-                icon.set_theme_style(|t, s| s.color = muted(t));
+                icon.set_theme_style(|t, s| s.color = t.palette.muted);
                 row.push(sized(icon, Some(24.), 24.));
                 flexible(&mut row, label("此模型没有动画片段"), 16.);
                 block(&mut page.body, row, 48.);
@@ -175,27 +153,17 @@ impl Page<'_> {
 
         play.set_theme_style(|theme, style| {
             button_style(style);
-            let ink = if theme.mode == eui::ThemeMode::Light {
-                theme.palette.on_accent
-            } else {
-                Color32::from_rgb(43, 32, 20)
-            };
+            let p = theme.palette;
             style.min_size = Vec2::splat(40.);
             style.shadow = None;
-            style.normal = ButtonVisual::new(accent(theme), ink, None);
-            if theme.mode == eui::ThemeMode::Light {
-                style.hover = ButtonVisual::new(
-                    eui::ThemePalette::blend(theme.palette.accent, theme.palette.text, 0.14),
-                    ink,
-                    None,
-                );
-                style.focus = style.hover;
-                style.pressed = style.hover;
-            } else {
-                style.hover = ButtonVisual::new(WARM_TEXT, ink, None);
-                style.focus = style.hover;
-                style.pressed = ButtonVisual::new(Color32::from_rgb(203, 144, 73), ink, None);
-            }
+            style.normal = ButtonVisual::new(p.accent, p.on_accent, None);
+            style.hover = ButtonVisual::new(
+                eui::ThemePalette::blend(p.accent, p.text, 0.14),
+                p.on_accent,
+                None,
+            );
+            style.focus = style.hover;
+            style.pressed = style.hover;
         });
         self.bindings.push((play.id(), Binding::ClipTransport));
 
@@ -204,20 +172,17 @@ impl Page<'_> {
             strong: true,
             ..Default::default()
         });
-        title.set_theme_style(|t, s| {
+        title.set_theme_style(|_, s| {
             s.font_size = 15.;
             s.line_height = 1.3;
             s.inline_padding = Vec2::ZERO;
-            if t.mode == eui::ThemeMode::Dark {
-                s.color = WARM_TEXT
-            }
         });
         self.bindings.push((title.id(), Binding::ClipTitle));
         let mut timing = Label::new(clip_time(self.data));
         timing.set_theme_style(|t, s| {
             label_style(s, 12., false);
             s.font_role = FontRole::Monospace;
-            s.text_color = muted(t);
+            s.text_color = t.palette.muted;
         });
         self.bindings.push((timing.id(), Binding::ClipTime));
         let mut state = Label::new(status(self.data));
@@ -245,12 +210,7 @@ impl Page<'_> {
         bar.set_value(progress(self.data));
         bar.set_info_text(Some("播放进度".into()))
             .expect("valid progress label");
-        bar.set_theme_style(|t, s| {
-            s.fill_color = accent(t);
-            if t.mode == eui::ThemeMode::Dark {
-                s.background = Color32::from_rgb(62, 72, 86);
-            }
-        });
+        bar.set_theme_style(|t, s| s.fill_color = t.palette.accent);
         self.bindings.push((bar.id(), Binding::ClipProgress));
         let mut player = VBox::new();
         player.set_padding(Vec2::new(12., 12.));
@@ -267,16 +227,11 @@ impl Page<'_> {
         speed.set_block(true);
         speed.set_selected_index(speed_index(self.data));
         speed.set_semantics_label(Some("播放速度".into()));
-        speed.set_theme_style(|t, style| {
+        speed.set_theme_style(|_, style| {
             style.min_size = Vec2::new(0., 28.);
             style.min_segment_size = Vec2::new(0., 24.);
             style.segment_padding = Vec2::new(1., 0.);
             style.font_size = 11.;
-            if t.mode == eui::ThemeMode::Dark {
-                style.visuals.selected.fill = Color32::from_rgb(68, 52, 34);
-                style.visuals.selected.text = WARM_TEXT;
-                style.visuals.selected.border = Some(GOLD);
-            }
         });
         self.bindings.push((speed.id(), Binding::Speed));
         let mut row = HBox::new();
@@ -292,9 +247,7 @@ impl Page<'_> {
         looping.set_semantics_label(Some("循环当前片段".into()));
         looping.set_theme_style(|t, s| {
             if t.mode == eui::ThemeMode::Dark {
-                s.background_on = GOLD;
-                s.background_on_hover = WARM_TEXT;
-                s.knob_color_on = Color32::from_rgb(43, 32, 20);
+                s.knob_color_on = t.palette.on_accent;
             }
         });
         self.bindings.push((looping.id(), Binding::Loop));
@@ -314,7 +267,7 @@ impl Page<'_> {
             style.font_size = 11.;
             style.line_height = 1.3;
             style.font_role = FontRole::Monospace;
-            style.color = muted(t);
+            style.color = t.palette.muted;
             style.margin_top = 11.;
         });
         copy.push(sized(number, Some(19.), 36.));
@@ -329,7 +282,7 @@ impl Page<'_> {
         length.set_theme_style(|t, s| {
             label_style(s, 11., false);
             s.font_role = FontRole::Monospace;
-            s.text_color = muted(t);
+            s.text_color = t.palette.muted;
             s.text_align = HorizontalAlignment::Right;
             s.padding.y = 11.;
         });
@@ -345,15 +298,10 @@ impl Page<'_> {
         select.set_theme_style(|t, s| {
             button_style(s);
             s.shadow = None;
-            let ink = accent(t);
-            let hover = if t.mode == eui::ThemeMode::Light {
-                ink
-            } else {
-                Color32::from_rgb(255, 222, 170)
-            };
+            let ink = t.palette.accent;
             s.normal = ButtonVisual::new(Color32::transparent(), ink, None);
-            s.hover = ButtonVisual::new(hover.with_alpha(20), ink, None);
-            s.pressed = ButtonVisual::new(hover.with_alpha(40), ink, None);
+            s.hover = ButtonVisual::new(ink.with_alpha(20), ink, None);
+            s.pressed = ButtonVisual::new(ink.with_alpha(40), ink, None);
             s.focus = s.hover;
             s.focus.border_color = Some(ink);
         });
@@ -497,6 +445,43 @@ mod tests {
             .iter()
             .find_map(|&(id, binding)| matches(binding).then_some(id))
             .unwrap()
+    }
+
+    #[test]
+    fn player_and_clip_selection_retheme_in_place_across_dark_palettes() {
+        let (root, mut panel) = ModelControlsPanel::new();
+        let mut scene = UiScene::from_boxed(root);
+        let data = ModelControlDetails {
+            clips: vec![("Cycle".into(), 2.), ("Idle".into(), 1.)],
+            active_clip: Some(0),
+            ..Default::default()
+        };
+        show(&mut panel, &mut scene, &data);
+        let player = bound(&panel, |b| matches!(b, Binding::ClipTransport));
+        let current = bound(&panel, |b| matches!(b, Binding::ClipRow(0)));
+        let other = bound(&panel, |b| matches!(b, Binding::ClipRow(1)));
+        let mut custom = eui::Theme::dark();
+        custom.palette.accent = Color32::from_rgb(186, 169, 255);
+        for theme in [eui::Theme::dark(), custom, eui::Theme::light()] {
+            scene.set_theme(theme).unwrap();
+            show(&mut panel, &mut scene, &data);
+            let p = theme.palette;
+            scene
+                .with_widget(player, |w| {
+                    let s = w.as_any().downcast_ref::<Button>().unwrap().style();
+                    assert_eq!(s.normal.background, p.accent);
+                    assert_eq!(s.normal.text_color, p.on_accent);
+                })
+                .unwrap();
+            for (id, fill) in [(current, p.selection_surface()), (other, p.field)] {
+                scene
+                    .with_widget(id, |w| {
+                        let row = w.as_any().downcast_ref::<FrameContainer>().unwrap();
+                        assert_eq!(row.frame().fill(), Some(fill));
+                    })
+                    .unwrap();
+            }
+        }
     }
 
     #[test]

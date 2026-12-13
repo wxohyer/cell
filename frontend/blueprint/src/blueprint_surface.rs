@@ -792,13 +792,7 @@ impl View {
         crate::blueprint_theme::CanvasColors::from_theme(&self.theme)
     }
     fn text(&self, r: &mut Renderer, p: Vec2, s: &str, size: f32) {
-        r.draw_text(
-            p,
-            s,
-            self.colors().text(Color32::from_rgb(204, 211, 224)),
-            size,
-            None,
-        );
+        r.draw_text(p, s, self.colors().palette.text, size, None);
     }
 }
 

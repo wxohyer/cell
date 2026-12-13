@@ -433,7 +433,7 @@ impl View {
                         n.template == blueprint_editor::NodeTemplate::Return,
                         scale,
                     );
-                    icons.push((icon, icon_rect, self.colors().text(Color32::white())));
+                    icons.push((icon, icon_rect, self.colors().palette.text));
                     continue;
                 }
                 let input_icon = s.input_event_icon(n.id);
@@ -466,12 +466,12 @@ impl View {
                     Rect::from_min_max(min, min + Vec2::new(size, size)),
                     if matches!(self.kind, Kind::Canvas) {
                         if n.enabled {
-                            self.colors().text(Color32::white())
+                            self.colors().palette.text
                         } else {
-                            self.colors().muted(Color32::from_rgb(156, 160, 168))
+                            self.colors().palette.muted
                         }
                     } else {
-                        self.colors().muted(Color32::from_rgb(220, 229, 244))
+                        self.colors().palette.muted
                     },
                 ));
             }

@@ -52,7 +52,7 @@ impl Page<'_> {
                         &mut swatch,
                         color,
                         color == page.state.stage_color,
-                        accent(page.theme),
+                        page.theme.palette.accent,
                     );
                     page.bindings
                         .push((swatch.id(), Binding::StageSwatch(color)));
@@ -194,7 +194,7 @@ impl ModelControlsPanel {
         binding: Binding,
         color: Color32,
     ) {
-        let highlight = accent(&scene.theme());
+        let highlight = scene.theme().palette.accent;
         match binding {
             Binding::Color => {
                 scene.with_widget_mut_preserving_structure(id, |w| {
@@ -373,6 +373,17 @@ mod tests {
         let reset = find(|b| matches!(b, Binding::Button(ModelControlAction::StageColor(_))));
         let swatch =
             find(|b| matches!(b, Binding::StageSwatch(color) if color == SWATCHES[1][0].1));
+        for theme in [eui::Theme::light(), eui::Theme::dark()] {
+            scene.set_theme(theme).unwrap();
+            panel.sync_view(&mut scene, document, state.clone(), Default::default());
+            scene
+                .with_widget(swatch, |w| {
+                    let style = w.as_any().downcast_ref::<Button>().unwrap().style();
+                    assert_eq!(style.normal.background, SWATCHES[1][0].1);
+                    assert_eq!(style.hover.border_color, Some(theme.palette.accent));
+                })
+                .unwrap();
+        }
         let custom = Color32::from_rgb(19, 21, 47);
         let events = [
             (

@@ -247,12 +247,7 @@ impl BlueprintPaint {
                 // 用画布色隔开线芯和外轮廓，蓝色类型的线也能辨认选中状态。
                 renderer.draw_polyline_aa(
                     &path,
-                    StrokeStyle::new(
-                        colors
-                            .accent(Color32::from_rgb(81, 202, 237))
-                            .with_alpha(220),
-                        WIRE_CORE_WIDTH + 5.,
-                    ),
+                    StrokeStyle::new(colors.palette.accent.with_alpha(220), WIRE_CORE_WIDTH + 5.),
                 );
                 renderer.draw_polyline_aa(
                     &path,
@@ -271,7 +266,11 @@ impl BlueprintPaint {
                     renderer.draw_text(
                         point + Vec2::new(0., -20.) * scale,
                         name,
-                        colors.text(color),
+                        if colors.mode == eui::ThemeMode::Light {
+                            colors.palette.text
+                        } else {
+                            color
+                        },
                         11. * scale,
                         Some(180. * scale),
                     );

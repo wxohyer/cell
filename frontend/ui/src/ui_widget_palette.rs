@@ -507,11 +507,11 @@ struct PaletteRow {
     painted: u64,
     rendered_epoch: Cell<Option<u64>>,
     palette: eui::ThemePalette,
-    card_fill: Color32,
+    mode: eui::ThemeMode,
 }
 impl PaletteRow {
     fn new(tag: String, state: Rc<RefCell<State>>) -> Self {
-        let palette = state.borrow().resources.theme.palette;
+        let theme = state.borrow().resources.theme;
         Self {
             id: WidgetId::new_v4(),
             bounds: rect(),
@@ -523,8 +523,8 @@ impl PaletteRow {
             dirty: true,
             painted: 0,
             rendered_epoch: Cell::new(None),
-            palette,
-            card_fill: palette.elevated,
+            palette: theme.palette,
+            mode: theme.mode,
         }
     }
     fn lease(&self) -> Option<Lease> {
@@ -574,10 +574,7 @@ impl Widget for PaletteRow {
     fn apply_theme(&mut self, theme: &eui::Theme) {
         self.rendered_epoch.set(None);
         self.palette = theme.palette;
-        self.card_fill = match theme.mode {
-            eui::ThemeMode::Light => theme.palette.field,
-            eui::ThemeMode::Dark => theme.palette.elevated,
-        };
+        self.mode = theme.mode;
         self.dirty = true;
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -677,23 +674,30 @@ impl Widget for PaletteRow {
         self.rendered_epoch.set(Some(self.state.borrow().epoch));
         let enabled = self.lease().is_some();
         let p = self.palette;
+        let light = self.mode == eui::ThemeMode::Light;
         let (bg, border) = if enabled && self.pressed {
             (
                 eui::ThemePalette::blend(p.surface, p.accent, 0.19),
-                Some(StrokeStyle::new(p.accent, 1.0)),
+                light.then(|| StrokeStyle::new(p.accent, 1.0)),
             )
         } else if enabled && self.hovered {
             (
                 p.selection_surface(),
-                Some(StrokeStyle::new(p.accent.with_alpha(150), 1.0)),
+                light.then(|| StrokeStyle::new(p.accent.with_alpha(150), 1.0)),
             )
         } else {
-            (self.card_fill, None)
+            (if light { p.field } else { p.elevated }, None)
         };
         r.draw_rounded_rect(self.bounds, 5., Some(bg), border);
         r.push_clip(self.bounds);
         let color = if enabled { p.text } else { p.muted };
-        let icon = if enabled { p.accent } else { p.muted };
+        let icon = if !enabled {
+            p.muted
+        } else if light || self.hovered || self.pressed {
+            p.accent
+        } else {
+            eui::ThemePalette::blend(p.muted, p.text, 0.35)
+        };
         r.draw_icon(&author_widget_icon(&self.tag), self.icon_rect(), icon);
         r.draw_text(
             self.bounds.min + Vec2::new(38., 6.),
@@ -984,6 +988,7 @@ mod tests {
                     .downcast_ref::<PaletteRows>()
                     .unwrap();
                 assert_eq!(rows.rows[0].palette, theme.palette);
+                assert_eq!(rows.rows[0].mode, theme.mode);
             }
             palette.search.set_text("button");
             assert!(palette.filter());

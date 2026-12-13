@@ -11,9 +11,9 @@
 .ps-readonly { width: 340; height: 32; font-size: 12; padding: 8 5; background: token(color.canvas); color: token(color.muted); }
 .ps-select { width: 170; height: 32; font-size: 13; popup-width: 220; }
 .ps-entry-select { width: 340; height: 36; font-size: 13; popup-width: 400; max-visible-options: 8; }
-.ps-button { min-width: 100; min-height: 32; font-size: 12; padding: 10 7; corner-radius: 4; background: token(color.field); background-hover: token(color.elevated); color: token(color.text); border-color: token(color.border); }
+.ps-button { min-width: 100; min-height: 32; font-size: 12; padding: 10 7; corner-radius: 4; background: token(color.field); hover-background: token(color.elevated); color: token(color.text); border-color: token(color.border); }
 .ps-primary { background: token(color.accent); color: token(color.on-accent); border-color: token(color.accent); }
-.ps-link { min-width: 100; min-height: 30; font-size: 12; padding: 0 4; border-width: 0; background: #00000000; background-hover: token(color.field); color: token(color.accent); }
+.ps-link { min-width: 100; min-height: 30; font-size: 12; padding: 0 4; border-width: 0; background: #00000000; hover-background: token(color.field); color: token(color.accent); }
 .ps-project-icon { size: 48; color: token(color.accent); }
 .ps-scroll { background: token(color.surface); border-width: 0; padding: 0; }
 

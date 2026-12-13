@@ -263,7 +263,7 @@ impl View {
             if s.pin_effects.show_repulsion_guide
                 && let Some(brush) = brush
             {
-                BlueprintPaint::draw_repulsion_brush_guide(r, brush);
+                BlueprintPaint::draw_repulsion_brush_guide(self.colors(), r, brush);
             }
         }
         if !previewing {

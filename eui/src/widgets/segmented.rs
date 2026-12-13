@@ -1585,9 +1585,13 @@ impl SegmentedStyle {
             if theme.mode == crate::ThemeMode::Light {
                 palette.surface
             } else {
-                palette.elevated
+                palette.selection_surface()
             },
-            palette.text,
+            if theme.mode == crate::ThemeMode::Dark {
+                palette.accent
+            } else {
+                palette.text
+            },
             None,
         );
         let disabled = SegmentVisual::new(transparent, multiply_alpha(palette.muted, 0.55), None);

@@ -582,9 +582,9 @@ impl Palette {
             background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
             body_background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
             header_background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
-            text_color: self.colors().muted(muted()),
-            arrow_color: self.colors().muted(muted()),
-            header_hover_background: self.colors().elevated(Color32::from_rgb(36, 42, 52)),
+            text_color: self.colors().palette.muted,
+            arrow_color: self.colors().palette.muted,
+            header_hover_background: self.colors().palette.elevated,
             ..CollapseStyle::from_theme(&self.theme)
         }
     }
@@ -757,14 +757,14 @@ impl Widget for Palette {
                 self.bounds.min + Vec2::new(15., 15.),
                 self.bounds.min + Vec2::new(29., 29.),
             ),
-            self.colors().muted(muted()),
+            self.colors().palette.muted,
         );
         self.scroll.render(r);
         if let Some(reason) = self.blocked_reason() {
             r.draw_text(
                 self.bounds.min + Vec2::new(8., 45.),
                 &reason,
-                self.colors().muted(muted()),
+                self.colors().palette.muted,
                 11.,
                 Some((self.bounds.width() - 16.).max(0.)),
             );
@@ -818,11 +818,8 @@ impl eui::OverlayWidget for Palette {
         r.draw_rounded_rect(
             bounds,
             5.,
-            Some(self.colors().surface(Color32::from_rgb(38, 46, 60))),
-            Some(eui::StrokeStyle::new(
-                self.colors().accent(Color32::from_rgb(89, 126, 174)),
-                1.,
-            )),
+            Some(self.colors().palette.surface),
+            Some(eui::StrokeStyle::new(self.colors().palette.accent, 1.)),
         );
         let (icon, tint) = icon(template);
         r.draw_icon(
@@ -837,7 +834,7 @@ impl eui::OverlayWidget for Palette {
                 .preview_label
                 .as_deref()
                 .unwrap_or(template.title()),
-            self.colors().text(Color32::from_rgb(220, 228, 240)),
+            self.colors().palette.text,
             12.,
             None,
         );
@@ -1181,9 +1178,9 @@ impl Widget for Row {
             self.bounds.min + Vec2::new(42., 9.),
             self.title(),
             if self.visually_enabled() {
-                self.colors.text(Color32::from_rgb(205, 213, 225))
+                self.colors.palette.text
             } else {
-                self.colors.muted(muted())
+                self.colors.palette.muted
             },
             12.,
             None,
@@ -1193,7 +1190,7 @@ impl Widget for Row {
             r.draw_text(
                 self.bounds.min + Vec2::new(42., 29.),
                 diagnostic.unwrap_or(subtitle),
-                self.colors.muted(muted()),
+                self.colors.palette.muted,
                 10.,
                 None,
             );
@@ -1202,7 +1199,7 @@ impl Widget for Row {
         r.draw_icon(
             &cell_icons::builtin::actions::ADD,
             self.add_rect(),
-            self.colors.muted(muted()),
+            self.colors.palette.muted,
         );
         r.pop_clip();
     }
@@ -1473,13 +1470,16 @@ mod tests {
         (widget.collapse() as &dyn Widget).visit_all_children(&mut |body| {
             let rows = body.as_any().downcast_ref::<Rows>().unwrap();
             for row in &rows.rows {
-                assert_eq!(row.colors.0, Some(theme.palette));
+                assert_eq!(row.colors.palette, theme.palette);
                 found = true;
             }
         });
         assert!(found);
         eui::Theme::default().apply_to_subtree(&mut widget);
-        assert_eq!(widget.collapse().style().text_color, muted());
+        assert_eq!(
+            widget.collapse().style().text_color,
+            eui::Theme::dark().palette.muted
+        );
         assert_eq!(widget.search.text(), "print");
     }
 

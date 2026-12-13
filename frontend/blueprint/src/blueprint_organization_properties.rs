@@ -535,11 +535,8 @@ impl View {
             renderer.draw_rounded_rect(
                 controls.root.bounds(),
                 8.,
-                Some(self.colors().surface(Color32::from_rgb(29, 38, 47))),
-                Some(stroke(
-                    self.colors().outline(Color32::from_rgb(104, 136, 151)),
-                    1.,
-                )),
+                Some(self.colors().palette.surface),
+                Some(stroke(self.colors().outline(), 1.)),
             );
             renderer.render_widget(&*controls.root);
         }

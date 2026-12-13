@@ -12,24 +12,16 @@ impl BlueprintTimelinePanel {
 
         r.push_clip(self.bounds);
         // 背景
-        r.draw_rect(
-            self.bounds,
-            Some(colors.field(Color32::from_rgb(24, 26, 31))),
-            None,
-        );
+        r.draw_rect(self.bounds, Some(colors.palette.field), None);
 
         // 1. 顶部主工具栏
         let tb = self.toolbar_rect();
-        r.draw_rect(
-            tb,
-            Some(colors.surface(Color32::from_rgb(31, 34, 41))),
-            None,
-        );
+        r.draw_rect(tb, Some(colors.palette.surface), None);
         draw_line(
             r,
             Vec2::new(tb.min.x, tb.max.y),
             Vec2::new(tb.max.x, tb.max.y),
-            stroke(colors.border(Color32::from_rgb(48, 53, 64)), 1.0),
+            stroke(colors.palette.border, 1.0),
         );
 
         let mut x = tb.min.x + 10.0;
@@ -52,7 +44,7 @@ impl BlueprintTimelinePanel {
         r.draw_text(
             Vec2::new(x, tb.min.y + 9.0),
             &title,
-            colors.text(Color32::from_rgb(230, 234, 242)),
+            colors.palette.text,
             12.5,
             Some(130.0),
         );
@@ -93,7 +85,7 @@ impl BlueprintTimelinePanel {
         r.draw_text(
             Vec2::new(x, tb.min.y + 10.0),
             "时长",
-            colors.muted(Color32::from_rgb(162, 170, 184)),
+            colors.palette.muted,
             11.5,
             None,
         );
@@ -190,12 +182,12 @@ impl BlueprintTimelinePanel {
 
         // 2. 次级关键帧属性条（分量选择已移至左侧树形节点，此处仅显示当前选中关键帧属性与快捷菜单入口）
         let sb = self.subbar_rect();
-        r.draw_rect(sb, Some(colors.field(Color32::from_rgb(27, 30, 36))), None);
+        r.draw_rect(sb, Some(colors.palette.field), None);
         draw_line(
             r,
             Vec2::new(sb.min.x, sb.max.y),
             Vec2::new(sb.max.x, sb.max.y),
-            stroke(colors.border(Color32::from_rgb(44, 49, 58)), 1.0),
+            stroke(colors.palette.border, 1.0),
         );
         let mut sx = sb.min.x + 10.0;
         let scy = sb.min.y + 4.0;
@@ -311,7 +303,10 @@ impl BlueprintTimelinePanel {
                                         ease_rect,
                                         &format!("缓动:{}", k.easing.label()),
                                         false,
-                                        Some(Color32::from_rgb(106, 178, 228)),
+                                        Some(colors.effect(
+                                            colors.palette.accent,
+                                            Color32::from_rgb(106, 178, 228),
+                                        )),
                                     );
                                     hits.push(HitRect {
                                         rect: ease_rect,
@@ -334,7 +329,7 @@ impl BlueprintTimelinePanel {
                         del_rect,
                         "删除帧",
                         false,
-                        Some(Color32::from_rgb(220, 90, 90)),
+                        Some(colors.effect(colors.palette.danger, Color32::from_rgb(220, 90, 90))),
                     );
                     hits.push(HitRect {
                         rect: del_rect,
@@ -350,7 +345,7 @@ impl BlueprintTimelinePanel {
                 r.draw_text(
                     Vec2::new(sx, sb.min.y + 7.0),
                     &hint,
-                    colors.muted(Color32::from_rgb(150, 158, 174)),
+                    colors.palette.muted,
                     11.5,
                     Some((sb.max.x - sx - 8.0).max(0.0)),
                 );
@@ -359,7 +354,7 @@ impl BlueprintTimelinePanel {
             r.draw_text(
                 Vec2::new(sx, sb.min.y + 7.0),
                 "暂无轨道，点击上方 + 浮点 / + 向量 / + 颜色 / + 事件 添加轨道",
-                colors.muted(Color32::from_rgb(150, 158, 174)),
+                colors.palette.muted,
                 11.5,
                 None,
             );
@@ -367,16 +362,12 @@ impl BlueprintTimelinePanel {
 
         // 3. 左侧树形轨道与分量列表（Blender Channel Tree 风格）
         let list = self.track_list_rect();
-        r.draw_rect(
-            list,
-            Some(colors.field(Color32::from_rgb(26, 29, 35))),
-            None,
-        );
+        r.draw_rect(list, Some(colors.palette.field), None);
         draw_line(
             r,
             Vec2::new(list.max.x, list.min.y),
             Vec2::new(list.max.x, list.max.y),
-            stroke(colors.border(Color32::from_rgb(48, 53, 64)), 1.0),
+            stroke(colors.palette.border, 1.0),
         );
         r.push_clip(list);
         let mut y = list.min.y + 4.0;
@@ -395,11 +386,11 @@ impl BlueprintTimelinePanel {
                 row,
                 4.0,
                 Some(if selected {
-                    colors.selection(Color32::from_rgb(41, 56, 78))
+                    colors.selection()
                 } else {
-                    colors.surface(Color32::from_rgb(33, 37, 45))
+                    colors.palette.surface
                 }),
-                selected.then_some(stroke(colors.accent(Color32::from_rgb(72, 118, 188)), 1.0)),
+                selected.then_some(stroke(colors.palette.accent, 1.0)),
             );
 
             // 展开/折叠三角（仅向量/颜色轨道）
@@ -412,7 +403,7 @@ impl BlueprintTimelinePanel {
                 r.draw_text(
                     Vec2::new(tri_r.min.x + 2.0, tri_r.min.y + 3.0),
                     if expanded { "▾" } else { "▸" },
-                    colors.muted(Color32::from_rgb(174, 182, 198)),
+                    colors.palette.muted,
                     11.0,
                     None,
                 );
@@ -445,7 +436,7 @@ impl BlueprintTimelinePanel {
                 r.draw_text(
                     Vec2::new(name_x, row.min.y + 6.5),
                     &track.name,
-                    colors.text(Color32::from_rgb(226, 232, 242)),
+                    colors.palette.text,
                     11.5,
                     Some((row.max.x - name_x - if s.read_only { 6.0 } else { 54.0 }).max(20.0)),
                 );
@@ -467,21 +458,21 @@ impl BlueprintTimelinePanel {
                 r.draw_text(
                     up_r.min + Vec2::new(2.5, 2.0),
                     "↑",
-                    colors.muted(Color32::from_rgb(154, 162, 178)),
+                    colors.palette.muted,
                     10.5,
                     None,
                 );
                 r.draw_text(
                     dn_r.min + Vec2::new(2.5, 2.0),
                     "↓",
-                    colors.muted(Color32::from_rgb(154, 162, 178)),
+                    colors.palette.muted,
                     10.5,
                     None,
                 );
                 r.draw_text(
                     del_r.min + Vec2::new(2.5, 1.5),
                     "×",
-                    colors.danger(Color32::from_rgb(218, 108, 108)),
+                    colors.palette.danger,
                     11.5,
                     None,
                 );
@@ -536,9 +527,9 @@ impl BlueprintTimelinePanel {
                         ch_row,
                         3.0,
                         Some(if ch_selected {
-                            colors.selection(Color32::from_rgb(48, 72, 104))
+                            colors.selection()
                         } else {
-                            colors.field(Color32::from_rgb(30, 33, 40))
+                            colors.palette.field
                         }),
                         ch_selected.then_some(stroke(ch_color, 1.0)),
                     );
@@ -548,11 +539,7 @@ impl BlueprintTimelinePanel {
                             Vec2::new(ch_row.min.x + 1.0, ch_row.min.y + 2.0),
                             Vec2::new(ch_row.min.x + 5.0, ch_row.max.y - 2.0),
                         ),
-                        Some(if visible {
-                            ch_color
-                        } else {
-                            colors.outline(Color32::from_rgb(80, 86, 98))
-                        }),
+                        Some(if visible { ch_color } else { colors.outline() }),
                         None,
                     );
                     let full_ch_label = format!("{} 分量", ch_label);
@@ -560,11 +547,9 @@ impl BlueprintTimelinePanel {
                         Vec2::new(ch_row.min.x + 11.0, ch_row.min.y + 4.5),
                         &full_ch_label,
                         if !visible {
-                            colors.muted(Color32::from_rgb(106, 112, 126))
-                        } else if ch_selected {
-                            colors.text(Color32::from_rgb(244, 248, 255))
+                            colors.palette.muted
                         } else {
-                            colors.text(Color32::from_rgb(198, 206, 220))
+                            colors.palette.text
                         },
                         11.0,
                         Some(ch_row.width() - 36.0),
@@ -580,7 +565,7 @@ impl BlueprintTimelinePanel {
                         if visible {
                             ch_color
                         } else {
-                            colors.muted(Color32::from_rgb(100, 106, 118))
+                            colors.palette.muted
                         },
                         10.5,
                         None,
@@ -609,22 +594,14 @@ impl BlueprintTimelinePanel {
             let plot = self.plot_rect(is_color);
 
             r.push_clip(outer);
-            r.draw_rect(
-                ruler,
-                Some(colors.field(Color32::from_rgb(30, 33, 40))),
-                None,
-            );
+            r.draw_rect(ruler, Some(colors.palette.field), None);
             draw_line(
                 r,
                 Vec2::new(ruler.min.x, ruler.max.y),
                 Vec2::new(ruler.max.x, ruler.max.y),
-                stroke(colors.border(Color32::from_rgb(52, 57, 68)), 1.0),
+                stroke(colors.palette.border, 1.0),
             );
-            r.draw_rect(
-                plot,
-                Some(colors.surface(Color32::from_rgb(36, 38, 44))),
-                None,
-            );
+            r.draw_rect(plot, Some(colors.palette.surface), None);
 
             // 超出有效时长的阴影区域
             let eff_x = Self::time_to_x(&s, plot, s.definition.effective_length());
@@ -632,14 +609,14 @@ impl BlueprintTimelinePanel {
             if zero_x > plot.min.x {
                 r.draw_rect(
                     Rect::from_min_max(plot.min, Vec2::new(zero_x.min(plot.max.x), plot.max.y)),
-                    Some(colors.border(Color32::from_rgb(16, 18, 22)).with_alpha(115)),
+                    Some(colors.palette.border.with_alpha(115)),
                     None,
                 );
             }
             if eff_x < plot.max.x {
                 r.draw_rect(
                     Rect::from_min_max(Vec2::new(eff_x.max(plot.min.x), plot.min.y), plot.max),
-                    Some(colors.border(Color32::from_rgb(16, 18, 22)).with_alpha(115)),
+                    Some(colors.palette.border.with_alpha(115)),
                     None,
                 );
             }
@@ -659,9 +636,9 @@ impl BlueprintTimelinePanel {
                         Vec2::new(gx, plot.max.y),
                         stroke(
                             if is_zero {
-                                colors.outline(Color32::from_rgb(105, 114, 130))
+                                colors.outline()
                             } else {
-                                colors.border(Color32::from_rgb(50, 54, 64))
+                                colors.palette.border
                             },
                             1.0,
                         ),
@@ -669,7 +646,7 @@ impl BlueprintTimelinePanel {
                     r.draw_text(
                         Vec2::new(gx + 3.0, ruler.min.y + 4.0),
                         &format!("{:.2}", if is_zero { 0.0 } else { t }),
-                        colors.muted(Color32::from_rgb(164, 172, 188)),
+                        colors.palette.muted,
                         10.5,
                         None,
                     );
@@ -703,9 +680,9 @@ impl BlueprintTimelinePanel {
                             Vec2::new(plot.max.x, gy),
                             stroke(
                                 if is_zero {
-                                    colors.outline(Color32::from_rgb(126, 134, 150))
+                                    colors.outline()
                                 } else {
-                                    colors.border(Color32::from_rgb(50, 54, 64))
+                                    colors.palette.border
                                 },
                                 if is_zero { 1.2 } else { 1.0 },
                             ),
@@ -713,7 +690,7 @@ impl BlueprintTimelinePanel {
                         r.draw_text(
                             Vec2::new(outer.min.x + 4.0, gy - 6.0),
                             &format!("{:.2}", if is_zero { 0.0 } else { v }),
-                            colors.muted(Color32::from_rgb(154, 162, 178)),
+                            colors.palette.muted,
                             10.0,
                             Some(36.0),
                         );
@@ -750,11 +727,7 @@ impl BlueprintTimelinePanel {
                         );
                     }
                 }
-                r.draw_rect(
-                    cbar,
-                    None,
-                    Some(stroke(colors.border(Color32::from_rgb(70, 76, 88)), 1.0)),
-                );
+                r.draw_rect(cbar, None, Some(stroke(colors.palette.border, 1.0)));
             }
 
             // 绘制当前轨道曲线、贝塞尔控制柄与关键帧
@@ -911,7 +884,10 @@ impl BlueprintTimelinePanel {
                                 Vec2::new(kx, plot.max.y),
                                 stroke(
                                     if selected {
-                                        Color32::from_rgb(96, 184, 255)
+                                        colors.effect(
+                                            colors.palette.accent,
+                                            Color32::from_rgb(96, 184, 255),
+                                        )
                                     } else {
                                         Color32::from_rgb(224, 88, 88)
                                     },
@@ -923,7 +899,10 @@ impl BlueprintTimelinePanel {
                                 Vec2::new(kx, mid_y),
                                 6.0,
                                 if selected {
-                                    Color32::from_rgb(76, 178, 255)
+                                    colors.effect(
+                                        colors.palette.accent,
+                                        Color32::from_rgb(76, 178, 255),
+                                    )
                                 } else {
                                     Color32::from_rgb(236, 98, 98)
                                 },
@@ -941,7 +920,7 @@ impl BlueprintTimelinePanel {
                     r,
                     Vec2::new(cx, ruler.min.y),
                     Vec2::new(cx, plot.max.y),
-                    stroke(colors.accent(Color32::from_rgb(86, 146, 232)), 1.6),
+                    stroke(colors.palette.accent, 1.6),
                 );
                 r.draw_rounded_rect(
                     Rect::from_min_max(
@@ -949,15 +928,13 @@ impl BlueprintTimelinePanel {
                         Vec2::new(cx + 16.0, ruler.max.y - 2.0),
                     ),
                     3.0,
-                    Some(colors.accent(Color32::from_rgb(72, 126, 212))),
+                    Some(colors.palette.accent),
                     None,
                 );
                 r.draw_text(
                     Vec2::new(cx - 12.0, ruler.min.y + 4.0),
                     &format!("{:.1}", s.cursor_time),
-                    colors
-                        .0
-                        .map_or(Color32::from_rgb(245, 248, 255), |p| p.on_accent),
+                    colors.palette.on_accent,
                     10.0,
                     Some(26.0),
                 );
@@ -1115,15 +1092,15 @@ pub(super) fn draw_chip_button(
     accent: Option<Color32>,
 ) {
     let fill = if active {
-        colors.accent(Color32::from_rgb(56, 98, 156))
+        colors.palette.accent
     } else {
-        colors.surface(Color32::from_rgb(42, 46, 56))
+        colors.palette.surface
     };
     let border = accent.filter(|_| !active).unwrap_or_else(|| {
         if active {
-            colors.accent(Color32::from_rgb(96, 158, 240))
+            colors.palette.accent
         } else {
-            colors.border(Color32::from_rgb(64, 70, 84))
+            colors.palette.border
         }
     });
     r.draw_rounded_rect(rect, 4.0, Some(fill), Some(stroke(border, 1.0)));
@@ -1131,11 +1108,9 @@ pub(super) fn draw_chip_button(
         Vec2::new(rect.min.x + 5.0, rect.min.y + 3.5),
         label,
         if active {
-            colors
-                .0
-                .map_or(Color32::from_rgb(242, 246, 255), |p| p.on_accent)
+            colors.palette.on_accent
         } else {
-            colors.text(Color32::from_rgb(212, 218, 230))
+            colors.palette.text
         },
         11.0,
         Some((rect.width() - 6.0).max(0.0)),
@@ -1158,7 +1133,7 @@ pub(super) fn draw_stepper_group(
     r.draw_text(
         Vec2::new(x, y + 3.0),
         label,
-        colors.muted(Color32::from_rgb(156, 164, 180)),
+        colors.palette.muted,
         11.0,
         None,
     );
@@ -1264,10 +1239,10 @@ pub(super) fn draw_bezier_handles(
             r.draw_rounded_rect(
                 cap_rect,
                 rad,
-                Some(colors.surface(Color32::from_rgb(26, 28, 34))),
+                Some(colors.palette.surface),
                 Some(stroke(
                     if is_sel {
-                        colors.accent(Color32::from_rgb(245, 248, 255))
+                        colors.palette.accent
                     } else {
                         line_col
                     },
@@ -1372,7 +1347,11 @@ pub(super) fn hit_test_handle(
     }
 }
 
-pub(super) fn hit_test_key(s: &TimelinePanelState, plot: Rect, point: Vec2) -> Option<KeySelection> {
+pub(super) fn hit_test_key(
+    s: &TimelinePanelState,
+    plot: Rect,
+    point: Vec2,
+) -> Option<KeySelection> {
     let track = s.definition.tracks.get(s.selected_track)?;
     match &track.kind {
         TimelineTrackKind::Event { keys } => {

@@ -26,23 +26,23 @@ impl BlueprintTypePalette {
     /// 供能自行响应换肤的通用控件使用，不让控件依赖蓝图类型。
     pub const fn marker(ty: PinType) -> ThemedMarker {
         let (dark, light) = match ty {
-            PinType::Flow => (0xF5F5F5, 0x34465C),
-            PinType::Boolean => (0xFF626C, 0xBE203C),
-            PinType::Integer => (0x00ACC3, 0x00758A),
-            PinType::Number => (0x54BB38, 0x337923),
-            PinType::String => (0xFF52CD, 0xB4088C),
-            PinType::Text => (0xF47EA6, 0xBA376A),
-            PinType::Color => (0x409CFF, 0x0058B7),
-            PinType::Name => (0xD78AFF, 0x9131C6),
-            PinType::Vector => (0xE1AA29, 0x956300),
-            PinType::Object => (0x829CFA, 0x3853A1),
-            PinType::Any => (0x74C5F5, 0x196F9F),
-            PinType::Handle => (0xB699FF, 0x7040B5),
-            PinType::Resource => (0xF79B4B, 0xA4510F),
-            PinType::Bytes => (0x70D7D8, 0x0F787F),
-            PinType::NamedType(_) | PinType::LibraryType { .. } => (0x32C88B, 0x007B59),
+            PinType::Flow => (0xE1E5ED, 0x34465C),
+            PinType::Boolean => (0xF68089, 0xBE203C),
+            PinType::Integer => (0x51BCD7, 0x00758A),
+            PinType::Number => (0x8ACD71, 0x337923),
+            PinType::String => (0xEA80CE, 0xB4088C),
+            PinType::Text => (0xF59FB4, 0xBA376A),
+            PinType::Color => (0x66ADFF, 0x0058B7),
+            PinType::Name => (0xD99BF7, 0x9131C6),
+            PinType::Vector => (0xE8C36C, 0x956300),
+            PinType::Object => (0x9BA5FF, 0x3853A1),
+            PinType::Any => (0x9BD5FA, 0x196F9F),
+            PinType::Handle => (0xB399F8, 0x7040B5),
+            PinType::Resource => (0xF3A56B, 0xA4510F),
+            PinType::Bytes => (0x76DCD5, 0x0F787F),
+            PinType::NamedType(_) | PinType::LibraryType { .. } => (0x63CF9F, 0x007B59),
             PinType::ImportedType { .. } | PinType::ImportedLibraryType { .. } => {
-                (0x9DDCC6, 0x396F68)
+                (0xA9DEC5, 0x396F68)
             }
         };
         ThemedMarker {
@@ -95,7 +95,7 @@ mod tests {
                 assert_eq!(canvas.pin(kind), ink);
                 assert!(!seen.contains(&ink), "{kind:?} shares a color");
                 seen.push(ink);
-                for background in [bg, canvas.surface(Color32::from_rgb(18, 21, 26))] {
+                for background in [bg, canvas.palette.surface] {
                     assert!(
                         eui::contrast_ratio(ink, background) >= 4.5,
                         "{kind:?} on {background:?} in {:?}",

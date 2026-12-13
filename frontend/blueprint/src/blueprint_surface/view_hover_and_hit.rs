@@ -383,9 +383,7 @@ impl View {
                 7. * scale,
                 None,
                 Some(stroke(
-                    self.colors()
-                        .accent(Color32::from_rgb(135, 200, 246))
-                        .with_alpha(220),
+                    self.colors().palette.accent.with_alpha(220),
                     (1.55 * scale).max(1.),
                 )),
             );
@@ -400,15 +398,9 @@ impl View {
                 renderer.draw_rounded_rect(
                     rect,
                     (4. * scale).max(3.),
-                    Some(
-                        self.colors()
-                            .accent(Color32::from_rgb(87, 166, 221))
-                            .with_alpha(24),
-                    ),
+                    Some(self.colors().palette.accent.with_alpha(24)),
                     Some(stroke(
-                        self.colors()
-                            .accent(Color32::from_rgb(142, 211, 250))
-                            .with_alpha(230),
+                        self.colors().palette.accent.with_alpha(230),
                         (1.4 * scale).max(1.),
                     )),
                 );
@@ -423,15 +415,9 @@ impl View {
                 renderer.draw_rounded_rect(
                     rect,
                     (4. * scale).max(3.),
-                    Some(
-                        self.colors()
-                            .accent(Color32::from_rgb(87, 166, 221))
-                            .with_alpha(32),
-                    ),
+                    Some(self.colors().palette.accent.with_alpha(32)),
                     Some(stroke(
-                        self.colors()
-                            .accent(Color32::from_rgb(142, 211, 250))
-                            .with_alpha(230),
+                        self.colors().palette.accent.with_alpha(230),
                         (1.4 * scale).max(1.),
                     )),
                 );

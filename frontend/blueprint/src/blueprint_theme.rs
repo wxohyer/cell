@@ -58,72 +58,76 @@ impl Default for BlueprintCanvasTheme {
     }
 }
 
-/// 保留深色画布原有的逐项配色。浅色画布从当前视图取得调色板，
-/// 静态网格、拖动重绘与端点反馈共享相同的颜色来源。
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct CanvasColors(pub(crate) Option<ThemePalette>);
+/// 两种模式都使用工作台调色板。平移缓存、动态重绘和控件共享同一组颜色。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CanvasColors {
+    pub(crate) mode: ThemeMode,
+    pub(crate) palette: ThemePalette,
+}
+
+impl Default for CanvasColors {
+    fn default() -> Self {
+        Self::from_theme(&Theme::dark())
+    }
+}
 
 impl CanvasColors {
     pub(crate) fn from_theme(theme: &Theme) -> Self {
-        Self((theme.mode == ThemeMode::Light).then_some(theme.palette))
-    }
-
-    pub(crate) fn surface(self, dark: Color32) -> Color32 {
-        self.0.map_or(dark, |p| p.surface)
-    }
-    pub(crate) fn field(self, dark: Color32) -> Color32 {
-        self.0.map_or(dark, |p| p.field)
-    }
-    pub(crate) fn elevated(self, dark: Color32) -> Color32 {
-        self.0.map_or(dark, |p| p.elevated)
-    }
-    pub(crate) fn border(self, dark: Color32) -> Color32 {
-        self.0.map_or(dark, |p| p.border)
-    }
-    pub(crate) fn outline(self, dark: Color32) -> Color32 {
-        self.0
-            .map_or(dark, |p| ThemePalette::blend(p.border, p.muted, 0.32))
-    }
-    pub(crate) fn text(self, dark: Color32) -> Color32 {
-        self.0.map_or(dark, |p| p.text)
-    }
-    pub(crate) fn muted(self, dark: Color32) -> Color32 {
-        self.0.map_or(dark, |p| p.muted)
-    }
-    pub(crate) fn accent(self, dark: Color32) -> Color32 {
-        self.0.map_or(dark, |p| p.accent)
-    }
-    pub(crate) fn danger(self, dark: Color32) -> Color32 {
-        self.0.map_or(dark, |p| p.danger)
-    }
-    pub(crate) fn tint(self, dark: Color32) -> Color32 {
-        self.0
-            .map_or(dark, |p| ThemePalette::blend(dark, p.text, 0.34))
-    }
-    pub(crate) fn selection(self, dark: Color32) -> Color32 {
-        self.0
-            .map_or(dark, |p| ThemePalette::blend(p.surface, p.accent, 0.12))
-    }
-    pub(crate) fn shadow(self, dark_alpha: u8) -> Color32 {
-        self.0.map_or_else(
-            || Color32::from_rgba_unmultiplied(0, 0, 0, dark_alpha),
-            |p| p.text.with_alpha(34),
-        )
-    }
-    pub(crate) fn header(self, template: NodeTemplate, enabled: bool) -> Color32 {
-        match self.0 {
-            None => crate::blueprint_paint::template_color(template, enabled),
-            Some(p) if !enabled => p.elevated,
-            Some(_) => crate::blueprint_paint::template_tint(template, ThemeMode::Light),
+        Self {
+            mode: theme.mode,
+            palette: theme.palette,
         }
     }
-    pub(crate) fn pin(self, data_type: PinType) -> Color32 {
-        let palette = if self.0.is_some() {
-            BlueprintTypePalette::light()
-        } else {
-            BlueprintTypePalette::dark()
+
+    /// 为需要独立明暗配色的调试与过渡效果选色。
+    pub(crate) fn effect(self, dark: Color32, light: Color32) -> Color32 {
+        match self.mode {
+            ThemeMode::Dark => dark,
+            ThemeMode::Light => light,
+        }
+    }
+
+    pub(crate) fn outline(self) -> Color32 {
+        let strength = match self.mode {
+            ThemeMode::Dark => 0.12,
+            ThemeMode::Light => 0.32,
         };
-        palette.color(data_type)
+        ThemePalette::blend(self.palette.border, self.palette.muted, strength)
+    }
+
+    pub(crate) fn tint(self, color: Color32) -> Color32 {
+        match self.mode {
+            ThemeMode::Dark => ThemePalette::blend(color, self.palette.text, 0.12),
+            ThemeMode::Light => ThemePalette::blend(color, self.palette.text, 0.34),
+        }
+    }
+
+    pub(crate) fn selection(self) -> Color32 {
+        match self.mode {
+            ThemeMode::Dark => self.palette.selection_surface(),
+            ThemeMode::Light => {
+                ThemePalette::blend(self.palette.surface, self.palette.accent, 0.12)
+            }
+        }
+    }
+
+    pub(crate) fn shadow(self, dark_alpha: u8) -> Color32 {
+        match self.mode {
+            ThemeMode::Dark => Color32::from_rgba_unmultiplied(0, 0, 0, dark_alpha),
+            ThemeMode::Light => self.palette.text.with_alpha(34),
+        }
+    }
+
+    pub(crate) fn header(self, template: NodeTemplate, enabled: bool) -> Color32 {
+        if enabled {
+            crate::blueprint_paint::template_tint(template, self.mode)
+        } else {
+            self.palette.elevated
+        }
+    }
+
+    pub(crate) fn pin(self, data_type: PinType) -> Color32 {
+        BlueprintTypePalette::marker(data_type).color(self.mode)
     }
 }
 
@@ -145,6 +149,22 @@ pub(crate) fn theme_input(input: &mut eui::TextInput, theme: &Theme) {
 mod tests {
     use super::*;
     use eui::Widget;
+
+    #[test]
+    fn node_titles_keep_contrast_on_all_template_headers() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let colors = CanvasColors::from_theme(&theme);
+            for template in NodeTemplate::ALL {
+                for (enabled, ink) in [(true, theme.palette.text), (false, theme.palette.muted)] {
+                    let header = colors.header(template, enabled);
+                    assert!(
+                        eui::contrast_ratio(ink, header) >= 4.5,
+                        "{template:?} on {header:?}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn dynamically_mounted_member_grids_use_the_requested_theme_before_first_paint() {

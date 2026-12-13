@@ -505,6 +505,8 @@ impl Widget for ProjectBrowser {
             *self.rename.input.style_mut() = eui::TextInputStyle::from_theme(theme);
             let style = self.style.style;
             self.asset_view_mut().style = style;
+            self.asset_view_mut().dark_palette =
+                (theme.mode == eui::ThemeMode::Dark).then_some(theme.palette);
             self.layout_dirty = true;
             self.dirty = true;
         }

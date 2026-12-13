@@ -109,17 +109,53 @@ impl Widget for ActivityBar {
             let Some(bounds) = *bounds else {
                 continue;
             };
-            if self.pressed == Some(index) {
+            let active = self.active_key.as_deref() == Some(self.items[index].key.as_str());
+            let pressed = self.pressed == Some(index);
+            let hovered = self.hovered == Some(index);
+            if self.inset_highlights {
+                let tint = if pressed {
+                    0.26
+                } else if hovered {
+                    0.19
+                } else {
+                    0.13
+                };
+                let fill = if active || pressed {
+                    Some(eui::ThemePalette::blend(
+                        self.style.background,
+                        self.style.indicator,
+                        tint,
+                    ))
+                } else {
+                    hovered.then_some(self.style.hover_background)
+                };
+                if fill.is_some() {
+                    let inset = Vec2::splat(6.0_f32.min(bounds.width().min(bounds.height()) * 0.2));
+                    renderer.draw_rounded_rect(
+                        Rect::from_min_max(bounds.min + inset, bounds.max - inset),
+                        CornerRadii::same(8.0),
+                        fill,
+                        None,
+                    );
+                }
+            } else if pressed {
                 renderer.draw_rect(bounds, Some(self.style.pressed_background), None);
-            } else if self.hovered == Some(index) {
+            } else if hovered {
                 renderer.draw_rect(bounds, Some(self.style.hover_background), None);
             }
-            let active = self.active_key.as_deref() == Some(self.items[index].key.as_str());
             if active {
+                let inset = if self.inset_highlights {
+                    bounds.height() * 0.25
+                } else {
+                    0.
+                };
                 renderer.draw_rect(
                     Rect::from_min_max(
-                        bounds.min,
-                        Vec2::new(bounds.min.x + self.style.indicator_width, bounds.max.y),
+                        bounds.min + Vec2::new(0., inset),
+                        Vec2::new(
+                            bounds.min.x + self.style.indicator_width,
+                            bounds.max.y - inset,
+                        ),
                     ),
                     Some(self.style.indicator),
                     None,
@@ -185,6 +221,7 @@ impl Widget for ActivityBar {
 
     fn apply_theme(&mut self, theme: &eui::Theme) {
         if self.theme_managed {
+            self.inset_highlights = theme.mode == eui::ThemeMode::Dark;
             let mut style = ActivityBarStyle::from_theme(theme);
             self.style_patch.apply_to(&mut style);
             self.apply_resolved_style(style);

@@ -102,7 +102,7 @@ impl Page<'_> {
             style.padding = Vec2::new(5., 3.);
             style.font_size = 12.;
             style.spinner_width = 15.;
-            style.focused_border_color = accent(theme);
+            style.focused_border_color = theme.palette.accent;
         }
         number.set_theme_style(if angular {
             numeric::<94>
@@ -119,26 +119,19 @@ impl Page<'_> {
             style.padding.x = 12.;
             style.track_height = 2.;
             if theme.mode == eui::ThemeMode::Dark {
-                style.track_color = Color32::from_rgb(74, 85, 99);
-                style.rail_hover_color = Color32::from_rgb(95, 107, 122);
-                style.fill_color = Color32::from_rgb(182, 139, 84);
-                style.fill_hover_color = GOLD;
-                style.handle_color = GOLD;
-                style.handle_hover_color = Color32::from_rgb(255, 222, 170);
-                style.handle_drag_color = style.handle_hover_color;
+                // The rectangular grip has no outline to separate it from the rail.
+                style.handle_color = theme.palette.accent;
+                style.handle_hover_color = theme.palette.text;
+                style.handle_drag_color = theme.palette.text;
             }
             style.handle_border_color = None;
             style.handle_shape = SliderHandleShape::Rect {
                 size: Vec2::new(5., 14.),
                 corner_radii: math::CornerRadii::same(1.5),
             };
-            style.focus_ring_color = accent(theme);
+            style.focus_ring_color = theme.palette.accent;
             style.dot_size = 5.;
             style.mark_font_size = 10.;
-            if theme.mode == eui::ThemeMode::Dark {
-                style.mark_color = Color32::from_rgb(162, 173, 187);
-                style.mark_active_color = Color32::from_rgb(226, 195, 152);
-            }
         });
         slider.set_step(Some(step));
         if angular {

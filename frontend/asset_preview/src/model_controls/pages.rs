@@ -14,9 +14,6 @@ mod animation;
 mod camera;
 mod stage;
 
-const GOLD: Color32 = Color32::from_rgb(237, 184, 110);
-const WARM_TEXT: Color32 = Color32::from_rgb(255, 221, 167);
-
 // Stable preview IDs are shared with model.preview.control. Slot 6 is local HDR.
 const LIGHTS: [(&str, &str); 14] = [
     ("柔光三点", "宽幅主光与冷色补光，显出结构层次"),
@@ -47,14 +44,6 @@ pub(super) struct Page<'a> {
     expansion: &'a BTreeMap<String, bool>,
 }
 
-fn accent(theme: &eui::Theme) -> Color32 {
-    if theme.mode == eui::ThemeMode::Light {
-        theme.palette.accent
-    } else {
-        GOLD
-    }
-}
-
 fn label_style(style: &mut eui::widgets::LabelStyle, size: f32, semibold: bool) {
     style.font_size = size;
     style.line_height = 1.35;
@@ -74,11 +63,7 @@ fn heading_label(text: impl Into<String>) -> Label {
     let mut label = Label::new(text);
     label.set_theme_style(|t, s| {
         label_style(s, 15., true);
-        s.text_color = if t.mode == eui::ThemeMode::Light {
-            t.palette.accent
-        } else {
-            Color32::from_rgb(255, 218, 163)
-        };
+        s.text_color = t.palette.accent;
     });
     label
 }
@@ -158,15 +143,9 @@ fn button(text: impl Into<String>, selected: bool) -> Button {
     b.set_theme_style(if selected {
         |theme, s| {
             button_style(s);
-            if theme.mode == eui::ThemeMode::Light {
-                s.normal.background = theme.palette.selection_surface();
-                s.normal.border_color = Some(theme.palette.accent);
-                s.normal.text_color = theme.palette.accent;
-            } else {
-                s.normal.background = Color32::from_rgb(48, 73, 67);
-                s.normal.border_color = Some(Color32::from_rgb(117, 175, 152));
-                s.normal.text_color = Color32::from_rgb(206, 243, 224);
-            }
+            s.normal.background = theme.palette.selection_surface();
+            s.normal.border_color = Some(theme.palette.accent);
+            s.normal.text_color = theme.palette.accent;
         }
     } else {
         |_, s| button_style(s)
@@ -177,26 +156,18 @@ fn button(text: impl Into<String>, selected: bool) -> Button {
 fn set_card_selected(hit: &mut Button, selected: bool) {
     fn card<const ACTIVE: bool>(t: &eui::Theme, s: &mut eui::ButtonStyle) {
         button_style(s);
-        let light = t.mode == eui::ThemeMode::Light;
         let border = if ACTIVE {
-            accent(t)
-        } else if light {
-            t.palette.border
+            t.palette.accent
         } else {
-            Color32::from_rgb(55, 65, 78)
+            t.palette.border
         };
         s.normal.background = Color32::transparent();
         s.normal.border_color = Some(border);
         s.border_width = if ACTIVE { 2. } else { 1. };
         s.focus = s.normal;
-        s.hover.border_color = Some(accent(t));
-        let tint = if light {
-            t.palette.accent
-        } else {
-            Color32::from_rgb(255, 222, 170)
-        };
-        s.hover.background = tint.with_alpha(22);
-        s.pressed.background = tint.with_alpha(44);
+        s.hover.border_color = Some(t.palette.accent);
+        s.hover.background = t.palette.accent.with_alpha(22);
+        s.pressed.background = t.palette.accent.with_alpha(44);
         s.shadow = None;
     }
     hit.set_theme_style(if selected {
@@ -219,14 +190,10 @@ fn set_card_caption<const COMPACT: bool>(caption: &mut Label, selected: bool) {
         };
         s.text_align = eui::widgets::HorizontalAlignment::Center;
         let p = t.palette;
-        let (fill, text) = match (t.mode, ACTIVE) {
-            (eui::ThemeMode::Light, true) => (p.selection_surface(), p.accent),
-            (eui::ThemeMode::Light, false) => (p.field, p.text),
-            (_, true) => (Color32::from_rgb(68, 52, 34), WARM_TEXT),
-            (_, false) => (
-                Color32::from_rgb(29, 36, 46),
-                Color32::from_rgb(214, 222, 232),
-            ),
+        let (fill, text) = if ACTIVE {
+            (p.selection_surface(), p.accent)
+        } else {
+            (p.field, p.text)
         };
         s.background = Some(fill);
         s.text_color = text;
@@ -658,11 +625,7 @@ impl<'a> Page<'a> {
             let mut status = Label::new("未绑定贴图");
             status.set_theme_style(|t, s| {
                 label_style(s, 11., false);
-                s.text_color = if t.mode == eui::ThemeMode::Light {
-                    t.palette.muted
-                } else {
-                    Color32::from_rgb(133, 160, 151)
-                };
+                s.text_color = t.palette.muted;
             });
             block(&mut copy, status, 15.);
             block(&mut self.body, copy, 34.);
@@ -676,11 +639,7 @@ impl<'a> Page<'a> {
         ));
         metadata.set_theme_style(|t, s| {
             label_style(s, 11., false);
-            s.text_color = if t.mode == eui::ThemeMode::Light {
-                t.palette.muted
-            } else {
-                Color32::from_rgb(133, 166, 157)
-            };
+            s.text_color = t.palette.muted;
         });
         block(&mut copy, metadata, 16.);
         let mut row = HBox::new();
@@ -703,11 +662,7 @@ impl<'a> Page<'a> {
             let mut status = Label::new(msg);
             status.set_theme_style(|t, s| {
                 label_style(s, 11., false);
-                s.text_color = if t.mode == eui::ThemeMode::Light {
-                    t.palette.warning
-                } else {
-                    Color32::from_rgb(193, 154, 108)
-                };
+                s.text_color = t.palette.warning;
             });
             block(&mut copy, status, 15.);
             68.

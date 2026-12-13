@@ -53,8 +53,8 @@ fn selected_node_has_distinct_perimeter_and_inset_header() {
     let id = document.add_node(NodeTemplate::Float, Vec2::new(12., 34.));
     let node = document.node(id).unwrap();
     let mut font = eui::FontAtlas::default();
-    let normal_perimeter = Color32::from_rgb(58, 64, 74);
-    let selected_perimeter = Color32::from_rgb(81, 202, 237);
+    let normal_perimeter = crate::blueprint_theme::CanvasColors::default().outline();
+    let selected_perimeter = eui::Theme::dark().palette.accent;
     let mut has_normal_perimeter = [false, false];
     let mut has_selected_perimeter = [false, false];
     for (index, selected) in [false, true].into_iter().enumerate() {

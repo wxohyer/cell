@@ -156,7 +156,7 @@ impl BlueprintPaint {
                 Some(if connected {
                     color
                 } else {
-                    colors.surface(Color32::from_rgb(18, 21, 26))
+                    colors.palette.surface
                 }),
                 Some(StrokeStyle::new(color, data_stroke * scale)),
             );
@@ -271,7 +271,7 @@ impl VisibleNode<'_> {
                         renderer,
                         Vec2::new(center.x + 12.0 * scale, label_y),
                         pin.label.as_ref(),
-                        colors.text(Color32::from_rgb(184, 191, 202)),
+                        colors.palette.text,
                         12.0,
                         scale,
                         Some(rect.width() * 0.72),
@@ -283,7 +283,7 @@ impl VisibleNode<'_> {
                         renderer,
                         Vec2::new(center.x - 10.0 * scale - approximate_width, label_y),
                         pin.label.as_ref(),
-                        colors.text(Color32::from_rgb(184, 191, 202)),
+                        colors.palette.text,
                         12.0,
                         scale,
                         Some(rect.width() * 0.44),
@@ -304,7 +304,7 @@ fn draw_flow_pin(
     color: Color32,
     connected: bool,
 ) {
-    let interior = colors.surface(Color32::from_rgb(18, 21, 26));
+    let interior = colors.palette.surface;
     let rect = flow_pin_rect(center, zoom);
     renderer.draw_rounded_rect(
         rect,

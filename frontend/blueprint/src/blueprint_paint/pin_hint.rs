@@ -93,16 +93,13 @@ impl PinHint {
         let center = rect.min + Vec2::new(12., 12.);
         let color = match self {
             Self::Port(_, ty) | Self::Compatible(ty) | Self::Convert(_, ty) => colors.pin(ty),
-            Self::Blocked(_) => colors.danger(Color32::from_rgb(255, 122, 136)),
+            Self::Blocked(_) => colors.palette.danger,
         };
         r.draw_rounded_rect_with_shadow(
             rect,
             7.,
-            Some(fade(colors.surface(Color32::from_rgb(25, 30, 39)))),
-            Some(StrokeStyle::new(
-                fade(colors.border(Color32::from_rgb(83, 96, 118))),
-                1.,
-            )),
+            Some(fade(colors.palette.surface)),
+            Some(StrokeStyle::new(fade(colors.palette.border), 1.)),
             Some(eui::Shadow {
                 offset: Vec2::new(0., 2.),
                 blur: 6.,
@@ -129,7 +126,7 @@ impl PinHint {
         r.draw_text(
             rect.min + Vec2::new(23., 4.5),
             &label,
-            fade(colors.text(Color32::from_rgb(233, 240, 248))),
+            fade(colors.palette.text),
             11.5,
             None,
         );

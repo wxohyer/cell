@@ -72,12 +72,7 @@ impl View {
                     rect,
                     corner_radius,
                     None,
-                    Some(stroke(
-                        self.colors()
-                            .0
-                            .map_or(Color32::from_rgb(255, 205, 82), |p| p.warning),
-                        border_width,
-                    )),
+                    Some(stroke(self.colors().palette.warning, border_width)),
                 );
                 self.paint_debug_node_pins(r, frame, node);
             }
@@ -97,7 +92,9 @@ impl View {
             let badge =
                 Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius));
             if marker.enabled {
-                let fill = Color32::from_rgb(235, 64, 76);
+                let fill = self
+                    .colors()
+                    .effect(self.theme.palette.danger, Color32::from_rgb(235, 64, 76));
                 if marker.current {
                     // 走到断点暂停时边缘柔和发光，发光范围收敛紧凑。
                     let glow = eui::Shadow {
@@ -118,7 +115,9 @@ impl View {
                     );
                 }
             } else {
-                let muted = Color32::from_rgb(139, 148, 162);
+                let muted = self
+                    .colors()
+                    .effect(self.theme.palette.muted, Color32::from_rgb(139, 148, 162));
                 r.draw_rounded_rect(badge, radius, None, Some(stroke(muted, 1.8)));
                 let bar_half = radius * 0.65;
                 r.draw_rect(

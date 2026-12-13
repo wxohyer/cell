@@ -82,6 +82,7 @@ impl ProgramInvocation {
             graph,
             compiled,
             matches!(entry, EntryKey::Function(_)),
+            false,
             args,
             budget.clone(),
             &prepared,

@@ -291,6 +291,98 @@ impl<'de> serde::de::DeserializeSeed<'de> for Seed<'_> {
         d.deserialize_any(V(self))
     }
 }
+struct ValidateSeed<'a> {
+    budget: &'a mut ParseBudget,
+    limits: WireLimits,
+}
+impl<'de> serde::de::DeserializeSeed<'de> for ValidateSeed<'_> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        self.budget.nodes += 1;
+        if self.budget.nodes > self.limits.nodes {
+            return Err(serde::de::Error::custom(
+                "typed JSON nodes exceeded before allocation",
+            ));
+        }
+        self.budget.reserve::<D::Error>(64)?;
+        struct V<'a>(ValidateSeed<'a>);
+        impl<'de> Visitor<'de> for V<'_> {
+            type Value = ();
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("bounded strict typed JSON")
+            }
+            fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<(), E> {
+                if v.is_finite() {
+                    Ok(())
+                } else {
+                    Err(E::custom("nonfinite JSON"))
+                }
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<(), E> {
+                if v.len() > self.0.limits.string_bytes {
+                    return Err(E::custom("typed String limit exceeded before copy"));
+                }
+                self.0.budget.reserve::<E>(v.len())?;
+                Ok(())
+            }
+            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<(), E> {
+                if v.len() > self.0.limits.string_bytes {
+                    return Err(E::custom("typed String exceeded"));
+                }
+                Ok(())
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<(), A::Error> {
+                let mut count = 0usize;
+                loop {
+                    self.0.budget.reserve::<A::Error>(128)?;
+                    if a.next_element_seed(ValidateSeed {
+                        budget: self.0.budget,
+                        limits: self.0.limits,
+                    })?
+                    .is_none()
+                    {
+                        break;
+                    }
+                    if count >= 16384 {
+                        return Err(serde::de::Error::custom("typed JSON array budget exceeded"));
+                    }
+                    count += 1;
+                }
+                Ok(())
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<(), A::Error> {
+                let mut keys = std::collections::HashSet::new();
+                while let Some(key) = a.next_key_seed(Key)? {
+                    if key.len() > 64 || keys.len() >= 256 || keys.contains(&key) {
+                        return Err(serde::de::Error::custom(
+                            "duplicate/oversized typed JSON key map",
+                        ));
+                    }
+                    self.0.budget.reserve::<A::Error>(1024 + key.len())?;
+                    a.next_value_seed(ValidateSeed {
+                        budget: self.0.budget,
+                        limits: self.0.limits,
+                    })?;
+                    keys.insert(key);
+                }
+                Ok(())
+            }
+        }
+        d.deserialize_any(V(self))
+    }
+}
 fn parse(bytes: &[u8], limit: usize, limits: WireLimits) -> NodeResult<serde_json::Value> {
     crate::wire::check_json(bytes, limit, limits.max_depth).map_err(NodeError::invalid_input)?;
     let mut decoder = serde_json::Deserializer::from_slice(bytes);
@@ -305,46 +397,25 @@ fn parse(bytes: &[u8], limit: usize, limits: WireLimits) -> NodeResult<serde_jso
     decoder
         .end()
         .map_err(|e| NodeError::invalid_input(e.to_string()))?;
-    fn scan(value: &serde_json::Value, nodes: &mut usize, limits: WireLimits) -> NodeResult<()> {
-        *nodes += 1;
-        if *nodes > limits.nodes {
-            return Err(NodeError::sdk(
-                NodeErrorKind::BudgetExceeded,
-                "typed JSON nodes exceeded",
-            ));
-        }
-        match value {
-            serde_json::Value::String(v) if v.len() > limits.string_bytes => {
-                return Err(NodeError::sdk(
-                    NodeErrorKind::BudgetExceeded,
-                    "typed JSON String exceeded",
-                ));
-            }
-            serde_json::Value::Array(v) => {
-                for value in v {
-                    scan(value, nodes, limits)?;
-                }
-            }
-            serde_json::Value::Object(v) => {
-                for (key, value) in v {
-                    if key.len() > 64 {
-                        return Err(NodeError::invalid_input("typed JSON key exceeded"));
-                    }
-                    scan(value, nodes, limits)?;
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-    scan(&value, &mut 0, limits)?;
     Ok(value)
 }
 fn encode<T: Serialize>(value: &T, limit: usize, limits: WireLimits) -> NodeResult<Vec<u8>> {
     let bytes = crate::wire::serialize_bounded(value, limit)?;
     // Apply the same JSON node/depth/string (including IDs) and allocation
-    // admission to encoded messages. Serialization is already byte bounded.
-    drop(parse(&bytes, limit, limits)?);
+    // admission to encoded messages without allocating a serde_json::Value tree.
+    crate::wire::check_json(&bytes, limit, limits.max_depth).map_err(NodeError::invalid_input)?;
+    let mut decoder = serde_json::Deserializer::from_slice(&bytes);
+    serde::de::DeserializeSeed::deserialize(
+        ValidateSeed {
+            budget: &mut ParseBudget { nodes: 0, bytes: 0 },
+            limits,
+        },
+        &mut decoder,
+    )
+    .map_err(|e| NodeError::invalid_input(e.to_string()))?;
+    decoder
+        .end()
+        .map_err(|e| NodeError::invalid_input(e.to_string()))?;
     Ok(bytes)
 }
 fn object(
@@ -360,6 +431,20 @@ fn object(
         ));
     }
     Ok(value)
+}
+fn take_field(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> NodeResult<serde_json::Value> {
+    map.remove(key)
+        .ok_or_else(|| NodeError::invalid_input("typed object missing required field"))
+}
+fn take_output_field(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> NodeResult<serde_json::Value> {
+    map.remove(key)
+        .ok_or_else(|| NodeError::invalid_output("typed response missing required field"))
 }
 fn text(value: serde_json::Value) -> NodeResult<String> {
     let serde_json::Value::String(value) = value else {
@@ -400,7 +485,7 @@ fn decode_value(
     value.remove("kind");
     Ok(match kind.as_str() {
         "integer" => {
-            let raw = text(value.remove("value").unwrap())?;
+            let raw = text(take_field(&mut value, "value")?)?;
             let integer = raw
                 .parse::<i64>()
                 .map_err(|_| NodeError::invalid_input("typed integer requires i64 decimal text"))?;
@@ -411,19 +496,17 @@ fn decode_value(
             }
             DataValue::Integer(integer)
         }
-        "number" => DataValue::Number(number(value.remove("value").unwrap())?),
+        "number" => DataValue::Number(number(take_field(&mut value, "value")?)?),
         "boolean" => DataValue::Boolean(
-            value
-                .remove("value")
-                .unwrap()
+            take_field(&mut value, "value")?
                 .as_bool()
                 .ok_or_else(|| NodeError::invalid_input("typed Bool required"))?,
         ),
-        "string" => DataValue::String(text(value.remove("value").unwrap())?),
-        "text" => DataValue::Text(text(value.remove("value").unwrap())?),
-        "name" => DataValue::Name(text(value.remove("value").unwrap())?),
+        "string" => DataValue::String(text(take_field(&mut value, "value")?)?),
+        "text" => DataValue::Text(text(take_field(&mut value, "value")?)?),
+        "name" => DataValue::Name(text(take_field(&mut value, "value")?)?),
         "color" => {
-            let serde_json::Value::Array(values) = value.remove("value").unwrap() else {
+            let serde_json::Value::Array(values) = take_field(&mut value, "value")? else {
                 return Err(NodeError::invalid_input("Color tuple required"));
             };
             if values.len() != 4 {
@@ -441,7 +524,7 @@ fn decode_value(
             DataValue::Color(output)
         }
         "vector" => {
-            let serde_json::Value::Array(values) = value.remove("value").unwrap() else {
+            let serde_json::Value::Array(values) = take_field(&mut value, "value")? else {
                 return Err(NodeError::invalid_input("Vector tuple required"));
             };
             if values.len() != 3 {
@@ -455,10 +538,10 @@ fn decode_value(
             DataValue::Vector(output)
         }
         "list" => {
-            let id = text(value.remove("type_id").unwrap())?
+            let id = text(take_field(&mut value, "type_id")?)?
                 .parse()
                 .map_err(|_| NodeError::invalid_input("invalid List TypeId"))?;
-            let serde_json::Value::Array(items) = value.remove("items").unwrap() else {
+            let serde_json::Value::Array(items) = take_field(&mut value, "items")? else {
                 return Err(NodeError::invalid_input("List items required"));
             };
             if items.len() > 4096 {
@@ -473,10 +556,10 @@ fn decode_value(
             }
         }
         "record" => {
-            let id = text(value.remove("type_id").unwrap())?
+            let id = text(take_field(&mut value, "type_id")?)?
                 .parse()
                 .map_err(|_| NodeError::invalid_input("invalid Record TypeId"))?;
-            let serde_json::Value::Array(items) = value.remove("fields").unwrap() else {
+            let serde_json::Value::Array(items) = take_field(&mut value, "fields")? else {
                 return Err(NodeError::invalid_input("Record fields required"));
             };
             if items.len() > 256 {
@@ -485,7 +568,7 @@ fn decode_value(
             let mut fields = BTreeMap::new();
             for field in items {
                 let mut field = object(field, &["field_id", "value"])?;
-                let id = text(field.remove("field_id").unwrap())?
+                let id = text(take_field(&mut field, "field_id")?)?
                     .parse()
                     .map_err(|_| NodeError::invalid_input("invalid FieldId"))?;
                 if fields.contains_key(&id) {
@@ -493,7 +576,7 @@ fn decode_value(
                 }
                 fields.insert(
                     id,
-                    decode_value(field.remove("value").unwrap(), depth + 1, count)?,
+                    decode_value(take_field(&mut field, "value")?, depth + 1, count)?,
                 );
             }
             DataValue::Struct {
@@ -503,11 +586,11 @@ fn decode_value(
         }
         "enum" => DataValue::Enum {
             ty: PinType::NamedType(
-                text(value.remove("type_id").unwrap())?
+                text(take_field(&mut value, "type_id")?)?
                     .parse()
                     .map_err(|_| NodeError::invalid_input("invalid Enum TypeId"))?,
             ),
-            variant: text(value.remove("variant_id").unwrap())?
+            variant: text(take_field(&mut value, "variant_id")?)?
                 .parse()
                 .map_err(|_| NodeError::invalid_input("invalid VariantId"))?,
         },
@@ -564,12 +647,12 @@ pub fn decode_request(
         parse(bytes, limits.request_bytes, limits)?,
         &["wire_version", "inputs", "parameters"],
     )?;
-    if value.remove("wire_version").unwrap().as_u64() != Some(1) {
+    if take_field(&mut value, "wire_version")?.as_u64() != Some(1) {
         return Err(NodeError::invalid_input("typed Wire version differs"));
     }
     let arguments = CallArguments {
-        inputs: named(value.remove("inputs").unwrap())?,
-        parameters: named(value.remove("parameters").unwrap())?,
+        inputs: named(take_field(&mut value, "inputs")?)?,
+        parameters: named(take_field(&mut value, "parameters")?)?,
     };
     if arguments.inputs.len() != spec.inputs.len()
         || arguments.parameters.len() != spec.parameters.len()
@@ -661,21 +744,21 @@ pub fn decode_response(
         .map_err(|e| NodeError::invalid_output(e.message()))?;
     if status == 0 {
         let mut value = object(value, &["wire_version", "outputs"])?;
-        if value.remove("wire_version").unwrap().as_u64() != Some(1) {
+        if take_output_field(&mut value, "wire_version")?.as_u64() != Some(1) {
             return Err(NodeError::invalid_output("typed response version differs"));
         }
         validate_outputs(
             library,
             spec,
-            OwnedOutputs::from_values(named(value.remove("outputs").unwrap())?),
+            OwnedOutputs::from_values(named(take_output_field(&mut value, "outputs")?)?),
             limits.data(),
         )
     } else {
         let mut value = object(value, &["wire_version", "error"])?;
-        if value.remove("wire_version").unwrap().as_u64() != Some(1) {
+        if take_output_field(&mut value, "wire_version")?.as_u64() != Some(1) {
             return Err(NodeError::invalid_output("typed response version differs"));
         }
-        let serde_json::Value::Object(mut error) = value.remove("error").unwrap() else {
+        let serde_json::Value::Object(mut error) = take_output_field(&mut value, "error")? else {
             return Err(NodeError::invalid_output(
                 "typed business error object required",
             ));
@@ -690,11 +773,11 @@ pub fn decode_response(
                 "typed business error fields differ",
             ));
         }
-        let code = text(error.remove("code").unwrap())?;
+        let code = text(take_output_field(&mut error, "code")?)?;
         if code.starts_with("cell.sdk.") {
             return Err(NodeError::invalid_output("reserved typed business code"));
         }
-        let message = text(error.remove("message").unwrap())?;
+        let message = text(take_output_field(&mut error, "message")?)?;
         let mut value = NodeError::business(code, message);
         if let Some(field) = error.remove("field") {
             value = value.with_field(text(field)?);

@@ -74,6 +74,7 @@ struct Frame {
     entry: Arc<CompiledEntry>,
     entry_key: Option<EntryKey>,
     function: bool,
+    pure_context: bool,
     next: Option<NodeId>,
     flow_input: FlowInput,
     continuations: Vec<Continuation>,
@@ -104,11 +105,13 @@ impl Frame {
         4 * (std::mem::size_of::<Self>() + 64)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn new(
         entry_key: Option<EntryKey>,
         graph: Arc<Graph>,
         entry: Arc<CompiledEntry>,
         function: bool,
+        parent_pure: bool,
         args: NamedValues,
         budget: RunBudget,
         prepared: &PreparedProgram,
@@ -190,6 +193,12 @@ impl Frame {
         let data_entry =
             !node.kind.has_execution_input() && !matches!(node.kind, NodeKind::BeginPlay);
         let node_count = layout.len();
+        let pure_context = parent_pure
+            || matches!(
+                entry_key,
+                Some(EntryKey::Function(id))
+                    if prepared.program().function_purity(id) == FunctionPurity::Pure
+            );
         Ok(Self {
             id: cell_id::SystemIdGenerator.generate(),
             graph_id: entry.graph,
@@ -197,6 +206,7 @@ impl Frame {
             entry: entry.clone(),
             entry_key,
             function,
+            pure_context,
             next: Some(entry.node.clone()),
             flow_input: FlowInput::Main,
             continuations: Vec::new(),

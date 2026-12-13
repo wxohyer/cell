@@ -225,7 +225,10 @@ impl ProgramInvocation {
     pub(super) fn advance_iteration(&mut self) -> Result<(), String> {
         let index = self.frames.len() - 1;
         let (body, item, ordinal) = {
-            let iteration = self.frames[index].iteration.as_ref().unwrap();
+            let iteration = self.frames[index]
+                .iteration
+                .as_ref()
+                .ok_or("ForEach iteration state missing")?;
             let item = iteration.array.items().get(iteration.index);
             if let Some(value) = item {
                 self.budget.retain(value_bytes(value))?;
@@ -265,6 +268,7 @@ impl ProgramInvocation {
                 graph,
                 entry,
                 matches!(body, EntryKey::Function(_)) || self.frames[index].function,
+                self.frames[index].pure_context,
                 args,
                 self.budget.clone(),
                 &self.prepared,
@@ -273,7 +277,10 @@ impl ProgramInvocation {
             self.frames.push(child);
             return Ok(());
         }
-        let iteration = self.frames[index].iteration.take().unwrap();
+        let iteration = self.frames[index]
+            .iteration
+            .take()
+            .ok_or("ForEach iteration state missing")?;
         let cursor = self.make_debug_cursor(
             self.frames[index].id,
             self.frames[index].graph_id,

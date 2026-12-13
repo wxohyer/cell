@@ -11,8 +11,7 @@ impl ProgramInvocation {
         let evaluation = pending.as_ref().ok_or("evaluation is missing")?;
         let index = self.frames.len() - 1;
         let node = &evaluation.node;
-        let pure_context = self.frames.iter().any(|frame| matches!(frame.entry_key,
-            Some(EntryKey::Function(id)) if self.program.function_purity(id) == FunctionPurity::Pure));
+        let pure_context = self.frames[index].pure_context;
         if pure_context
             && (node.kind.has_external_effect()
                 || node.kind.can_suspend()
@@ -91,7 +90,7 @@ impl ProgramInvocation {
                     array: array.clone(),
                     body: *body,
                     index: 0,
-                    evaluation: pending.take().unwrap(),
+                    evaluation: pending.take().ok_or("evaluation is missing")?,
                 });
                 return Ok(());
             }
@@ -105,21 +104,25 @@ impl ProgramInvocation {
             }
             NodeKind::BeginPlay => {}
             NodeKind::Branch => {
-                next = if cast(evaluation.inputs["condition"].clone(), ValueType::Bool)?
-                    == Value::Bool(true)
-                {
-                    "true"
-                } else {
-                    "false"
-                }
+                let condition = evaluation
+                    .inputs
+                    .get("condition")
+                    .ok_or("Branch condition missing")?;
+                let flag = match condition {
+                    Value::Bool(b) => *b,
+                    other => cast(other.clone(), ValueType::Bool)? == Value::Bool(true),
+                };
+                next = if flag { "true" } else { "false" };
             }
             NodeKind::Delay => {
                 if self.frames[index].function {
                     return Err("function cannot suspend on Delay".into());
                 }
                 let duration = crate::run_support::checked_duration(
-                    evaluation.inputs["duration"]
-                        .as_f64()
+                    evaluation
+                        .inputs
+                        .get("duration")
+                        .and_then(Value::as_f64)
                         .ok_or("Delay expects numeric duration")?,
                 )?;
                 self.frames[index].route(node, "completed");
@@ -144,10 +147,14 @@ impl ProgramInvocation {
                 values.insert("out".into(), cast(value, ty.clone())?);
             }
             NodeKind::SetLocal { variable, ty } => {
+                let raw = evaluation
+                    .inputs
+                    .get("value")
+                    .ok_or("SetLocal value missing")?;
                 let value = self
-                    .canonical_borrowed_values(&[(ty, &evaluation.inputs["value"])])?
+                    .canonical_borrowed_values(&[(ty, raw)])?
                     .pop()
-                    .expect("one value");
+                    .ok_or("SetLocal canonical value missing")?;
                 let value = cast(value, ty.clone())?;
                 if !self.frames[index].locals.contains_key(variable) {
                     return Err("local is outside current frame graph".into());
@@ -170,10 +177,14 @@ impl ProgramInvocation {
                 );
             }
             NodeKind::SetVariable { variable, ty } => {
+                let raw = evaluation
+                    .inputs
+                    .get("value")
+                    .ok_or("SetVariable value missing")?;
                 let value = self
-                    .canonical_borrowed_values(&[(ty, &evaluation.inputs["value"])])?
+                    .canonical_borrowed_values(&[(ty, raw)])?
                     .pop()
-                    .expect("one value");
+                    .ok_or("SetVariable canonical value missing")?;
                 let value = cast(value, ty.clone())?;
                 self.budget.retain(
                     clone_payload_bytes(&value)
@@ -324,7 +335,7 @@ impl ProgramInvocation {
                 } else {
                     None
                 };
-                let business_inputs: std::collections::BTreeMap<_, _> = evaluation
+                let mut raw_inputs: Vec<(&String, &Value)> = evaluation
                     .inputs
                     .iter()
                     .filter(|(key, _)| {
@@ -332,19 +343,21 @@ impl ProgramInvocation {
                             && key.as_str() == blueprint_definition::LIBRARY_PUBLIC_TARGET_PIN)
                     })
                     .collect();
-                if business_inputs.len() != binding.inputs().len() {
+                if raw_inputs.len() != binding.inputs().len() {
                     return Err("library input set differs from frozen ports".into());
                 }
-                for key in business_inputs.keys() {
+                raw_inputs.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+                let mut business_inputs = Vec::with_capacity(raw_inputs.len());
+                for (key, value) in raw_inputs {
                     let id = key
                         .parse::<PortId>()
                         .map_err(|_| "library input requires stable PortId")?;
-                    if binding.input_value_type(&id).is_none() {
-                        return Err("library input has unknown port".into());
-                    }
+                    let ty = binding
+                        .input_value_type(&id)
+                        .ok_or("library input has unknown port")?;
+                    business_inputs.push((id, ty, value));
                 }
-                for (key, value) in &business_inputs {
-                    let id = key.parse::<PortId>().expect("validated stable port");
+                for &(id, _, value) in &business_inputs {
                     binding
                         .validate_input_ref_in(
                             &self.program.types,
@@ -367,17 +380,12 @@ impl ProgramInvocation {
                         ),
                     )
                 })?;
-                let args_values =
-                    self.canonical_borrowed_iter(business_inputs.iter().map(|(&key, &value)| {
-                        let id = key.parse::<PortId>().expect("validated stable port");
-                        (
-                            binding.input_value_type(&id).expect("validated port"),
-                            value,
-                        )
-                    }))?;
+                let args_values = self.canonical_borrowed_iter(
+                    business_inputs.iter().map(|&(_, ty, value)| (ty, value)),
+                )?;
                 let args = business_inputs
-                    .keys()
-                    .map(|key| key.parse::<PortId>().expect("validated stable port"))
+                    .iter()
+                    .map(|&(id, _, _)| id)
                     .zip(args_values)
                     .collect();
                 let args = binding
@@ -740,13 +748,7 @@ impl ProgramInvocation {
                 if target != self.scope.instance && !self.program.public_events.contains(event) {
                     return Err("cross-instance emit requires a public event interface".into());
                 }
-                host.emit_event(
-                    &self.scope,
-                    &call,
-                    *event,
-                    event_target(&evaluation.inputs, self.scope.instance)?,
-                    args,
-                )?;
+                host.emit_event(&self.scope, &call, *event, target, args)?;
                 changed = true;
             }
             NodeKind::Yield => self.state = InvocationState::Yielded,
@@ -799,6 +801,7 @@ impl ProgramInvocation {
                     graph,
                     compiled,
                     matches!(entry, EntryKey::Function(_)) || self.frames[index].function,
+                    self.frames[index].pure_context,
                     args,
                     self.budget.clone(),
                     &self.prepared,
@@ -885,6 +888,7 @@ impl ProgramInvocation {
                     graph.clone(),
                     Arc::new(compiled),
                     self.frames[index].function,
+                    self.frames[index].pure_context,
                     args,
                     self.budget.clone(),
                     &self.prepared,
@@ -1050,7 +1054,7 @@ impl ProgramInvocation {
         };
         Self::finish_evaluation(
             &mut self.frames[index],
-            pending.take().unwrap(),
+            pending.take().ok_or("evaluation is missing")?,
             values,
             next,
         );
@@ -1217,7 +1221,7 @@ impl ProgramInvocation {
             }
             self.reserve_evaluation_aliases(&values)?;
         }
-        let frame = self.frames.pop().unwrap();
+        let frame = self.frames.pop().ok_or("completed frame is missing")?;
         if let Some(debug) = &mut self.debug {
             debug
                 .breakpoint_visits

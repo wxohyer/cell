@@ -117,18 +117,18 @@ impl JobHeader {
             5 => Profile::Object,
             _ => return Err(invalid("unknown profile")),
         };
-        let module_bytes = u32::from_le_bytes(bytes[5..9].try_into().unwrap());
-        let control_bytes = u32::from_le_bytes(bytes[9..13].try_into().unwrap());
+        let module_bytes = u32_le(bytes, 5);
+        let control_bytes = u32_le(bytes, 9);
         if module_bytes == 0
             || module_bytes as usize > MAX_MODULE
             || control_bytes as usize > MAX_CONTROL
         {
             return Err(invalid("job byte limit exceeded"));
         }
-        let input_bytes = u32::from_le_bytes(bytes[125..129].try_into().unwrap());
-        let input_slots = u32::from_le_bytes(bytes[129..133].try_into().unwrap());
-        let output_bytes = u32::from_le_bytes(bytes[133..137].try_into().unwrap());
-        let output_slots = u32::from_le_bytes(bytes[137..141].try_into().unwrap());
+        let input_bytes = u32_le(bytes, 125);
+        let input_slots = u32_le(bytes, 129);
+        let output_bytes = u32_le(bytes, 133);
+        let output_slots = u32_le(bytes, 137);
         let max = match profile {
             Profile::Scalar | Profile::HostTask | Profile::Object => 0,
             Profile::Typed => 1024 * 1024,
@@ -147,20 +147,35 @@ impl JobHeader {
         {
             return Err(invalid("profile payload limit exceeded"));
         }
+        let mut module_digest = [0u8; 32];
+        module_digest.copy_from_slice(&bytes[13..45]);
+        let mut package_digest = [0u8; 32];
+        package_digest.copy_from_slice(&bytes[45..77]);
+        let mut source = [0u8; 48];
+        source.copy_from_slice(&bytes[77..125]);
         Ok(Self {
             profile,
             input_bytes,
             input_slots,
             output_bytes,
             output_slots,
-            entry: u32::from_le_bytes(bytes[1..5].try_into().unwrap()),
+            entry: u32_le(bytes, 1),
             module_bytes,
             control_bytes,
-            module_digest: bytes[13..45].try_into().unwrap(),
-            package_digest: bytes[45..77].try_into().unwrap(),
-            source: bytes[77..125].try_into().unwrap(),
+            module_digest,
+            package_digest,
+            source,
         })
     }
+}
+#[inline]
+fn u32_le(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+    ])
 }
 pub fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
@@ -181,9 +196,10 @@ fn parse(bytes: &[u8; HEADER_BYTES]) -> io::Result<(Kind, [u8; 16], usize)> {
     if &bytes[..8] != MAGIC || bytes[8..10] != VERSION.to_le_bytes() {
         return Err(invalid("frame magic/version differs"));
     }
-    let kind = Kind::parse(u16::from_le_bytes(bytes[10..12].try_into().unwrap()))?;
-    let nonce = bytes[12..28].try_into().unwrap();
-    let length = u32::from_le_bytes(bytes[28..].try_into().unwrap()) as usize;
+    let kind = Kind::parse(u16::from_le_bytes([bytes[10], bytes[11]]))?;
+    let mut nonce = [0u8; 16];
+    nonce.copy_from_slice(&bytes[12..28]);
+    let length = u32_le(bytes, 28) as usize;
     header(kind, nonce, length)?;
     Ok((kind, nonce, length))
 }
@@ -325,8 +341,12 @@ impl Decoder {
                     continue;
                 }
             }
+            let kind = self
+                .kind
+                .take()
+                .ok_or_else(|| invalid("missing frame kind"))?;
             let frame = Frame {
-                kind: self.kind.take().unwrap(),
+                kind,
                 body: std::mem::take(&mut self.body),
             };
             self.used = 0;
@@ -412,9 +432,9 @@ pub fn parse_chunk(body: &[u8]) -> io::Result<Chunk<'_>> {
     if body.len() < 12 || body.len() > MAX_CONTROL {
         return Err(invalid("chunk envelope length invalid"));
     }
-    let slot = u32::from_le_bytes(body[..4].try_into().unwrap());
-    let offset = u32::from_le_bytes(body[4..8].try_into().unwrap());
-    let total = u32::from_le_bytes(body[8..12].try_into().unwrap());
+    let slot = u32_le(body, 0);
+    let offset = u32_le(body, 4);
+    let total = u32_le(body, 8);
     if (slot == 0 || slot > 256)
         || total as usize > MAX_MODULE
         || offset > total
@@ -484,8 +504,16 @@ impl Payloads {
             self.declared.insert(c.slot, c.total as usize);
             self.values.insert(c.slot, value);
         }
-        let value = self.values.get_mut(&c.slot).unwrap();
-        if self.declared[&c.slot] != c.total as usize
+        let value = self
+            .values
+            .get_mut(&c.slot)
+            .ok_or_else(|| invalid("payload slot missing"))?;
+        let declared = self
+            .declared
+            .get(&c.slot)
+            .copied()
+            .ok_or_else(|| invalid("payload declared size missing"))?;
+        if declared != c.total as usize
             || value.len() != c.offset as usize
             || (c.data.is_empty() && c.total != 0)
         {
@@ -500,7 +528,7 @@ impl Payloads {
     pub fn complete(&self) -> bool {
         self.values
             .iter()
-            .all(|(slot, value)| value.len() == self.declared[slot])
+            .all(|(slot, value)| self.declared.get(slot).is_some_and(|&len| value.len() == len))
     }
     pub fn reserved_bytes(&self) -> usize {
         self.bytes

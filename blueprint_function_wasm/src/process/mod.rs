@@ -754,14 +754,26 @@ fn launch_child(plan: &HelperPlan) -> Result<OwnedChild, ProcessError> {
     Ok(owned)
 }
 struct Sender {
+    job: [u8; wire::JOB_BYTES],
     part: usize,
     offset: usize,
-    slot: usize,
+    next_slot: Option<u32>,
     data_offset: usize,
     chunk: Vec<u8>,
     chunk_part: usize,
 }
 impl Sender {
+    fn new(request: &Request) -> Self {
+        Self {
+            job: request.header.encode(),
+            part: 0,
+            offset: 0,
+            next_slot: request.inputs.keys().next().copied(),
+            data_offset: 0,
+            chunk: Vec::new(),
+            chunk_part: 0,
+        }
+    }
     fn done(&self, request: &Request) -> bool {
         self.part >= if request.host.is_some() { 9 } else { 7 }
     }
@@ -769,53 +781,61 @@ impl Sender {
         if self.part == 2 && !ready {
             return Ok(false);
         }
-        if self.part == 6 && self.slot < request.inputs.len() {
-            let (slot, value) = request
-                .inputs
-                .iter()
-                .nth(self.slot)
-                .expect("bounded input slot");
-            if self.chunk.is_empty() {
-                let count = (value.len() - self.data_offset).min(wire::MAX_CONTROL - 12);
-                self.chunk = wire::chunk_body(
-                    *slot,
-                    self.data_offset as u32,
-                    value.len() as u32,
-                    &value[self.data_offset..self.data_offset + count],
-                )?;
-            }
-            let header = wire::header(wire::Kind::InputChunk, request.nonce, self.chunk.len())?;
-            let bytes = if self.chunk_part == 0 {
-                &header[..]
-            } else {
-                &self.chunk[..]
-            };
-            if self.offset < bytes.len() {
-                match input.write(&bytes[self.offset..]) {
-                    Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-                    Ok(n) => self.offset += n,
-                    Err(e) => return Err(e),
+        if self.part == 6 {
+            if let Some(slot) = self.next_slot {
+                let value = request
+                    .inputs
+                    .get(&slot)
+                    .ok_or_else(|| wire::invalid("bounded input slot missing"))?;
+                if self.chunk.is_empty() {
+                    let count = (value.len() - self.data_offset).min(wire::MAX_CONTROL - 12);
+                    self.chunk = wire::chunk_body(
+                        slot,
+                        self.data_offset as u32,
+                        value.len() as u32,
+                        &value[self.data_offset..self.data_offset + count],
+                    )?;
                 }
-            }
-            if self.offset == bytes.len() {
-                self.offset = 0;
-                if self.chunk_part == 0 {
-                    self.chunk_part = 1
+                let header =
+                    wire::header(wire::Kind::InputChunk, request.nonce, self.chunk.len())?;
+                let bytes = if self.chunk_part == 0 {
+                    &header[..]
                 } else {
-                    self.data_offset += self.chunk.len() - 12;
-                    self.chunk.clear();
-                    self.chunk_part = 0;
-                    if self.data_offset == value.len() {
-                        self.slot += 1;
-                        self.data_offset = 0;
+                    &self.chunk[..]
+                };
+                if self.offset < bytes.len() {
+                    match input.write(&bytes[self.offset..]) {
+                        Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                        Ok(n) => self.offset += n,
+                        Err(e) => return Err(e),
                     }
                 }
+                if self.offset == bytes.len() {
+                    self.offset = 0;
+                    if self.chunk_part == 0 {
+                        self.chunk_part = 1
+                    } else {
+                        self.data_offset += self.chunk.len() - 12;
+                        self.chunk.clear();
+                        self.chunk_part = 0;
+                        if self.data_offset == value.len() {
+                            self.next_slot = request
+                                .inputs
+                                .range((
+                                    std::ops::Bound::Excluded(slot),
+                                    std::ops::Bound::Unbounded,
+                                ))
+                                .next()
+                                .map(|(&next, _)| next);
+                            self.data_offset = 0;
+                        }
+                    }
+                }
+                return Ok(false);
             }
-            return Ok(false);
         }
-        let job = request.header.encode();
         let (kind, length) = match self.part {
-            0 => (wire::Kind::Job, job.len()),
+            0 => (wire::Kind::Job, self.job.len()),
             2 => (wire::Kind::Module, request.module.bytes().len()),
             4 => (wire::Kind::Control, request.control.len()),
             6 if request.host.is_some() => (wire::Kind::HostContext, host::TOKEN_BYTES),
@@ -825,10 +845,13 @@ impl Sender {
         let header = wire::header(kind, request.nonce, length)?;
         let bytes: &[u8] = match self.part {
             0 | 2 | 4 | 6 | 8 => &header,
-            1 => &job,
+            1 => &self.job,
             3 => request.module.bytes().as_ref(),
             5 => &request.control,
-            7 if request.host.is_some() => request.host.as_ref().unwrap().token(),
+            7 => match request.host.as_ref() {
+                Some(host) => host.token(),
+                None => return Ok(true),
+            },
             _ => return Ok(true),
         };
         if self.offset < bytes.len() {
@@ -937,14 +960,7 @@ fn supervise(
         .pid
         .store(owned.child.id() as usize, Ordering::Release);
     let mut decoder = wire::Decoder::new(request.nonce);
-    let mut sender = Sender {
-        part: 0,
-        offset: 0,
-        slot: 0,
-        data_offset: 0,
-        chunk: Vec::new(),
-        chunk_part: 0,
-    };
+    let mut sender = Sender::new(request);
     let mut payloads = wire::Payloads::default();
     let mut terminal = false;
     let mut ready = false;
@@ -1087,9 +1103,7 @@ fn supervise(
                         }
                         match frame.kind {
                             wire::Kind::Ready
-                                if !ready
-                                    && sender.part == 2
-                                    && frame.body == request.header.encode() =>
+                                if !ready && sender.part == 2 && frame.body == sender.job =>
                             {
                                 ready = true;
                                 shared.phase(Phase::Sending);
@@ -1116,14 +1130,17 @@ fn supervise(
                                 let accepted = {
                                     let mut state =
                                         shared.host.lock().unwrap_or_else(|e| e.into_inner());
-                                    let exchange = state.as_mut().unwrap();
-                                    if exchange.pending.is_some() {
-                                        false
-                                    } else if let Ok(request) =
-                                        exchange.session.request(&frame.body)
-                                    {
-                                        exchange.pending = Some(request);
-                                        true
+                                    if let Some(exchange) = state.as_mut() {
+                                        if exchange.pending.is_some() {
+                                            false
+                                        } else if let Ok(request) =
+                                            exchange.session.request(&frame.body)
+                                        {
+                                            exchange.pending = Some(request);
+                                            true
+                                        } else {
+                                            false
+                                        }
                                     } else {
                                         false
                                     }

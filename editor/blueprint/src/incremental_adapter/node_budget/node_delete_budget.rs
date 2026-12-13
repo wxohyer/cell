@@ -308,7 +308,10 @@ fn prepare_aux_row(
             state.current_members.comment_metrics(graph, id)
         }
         FeeRow::Group(id) => {
-            let groups = state.groups.get(&graph).unwrap();
+            let groups = state
+                .groups
+                .get(&graph)
+                .ok_or_else(|| invalid("delete group table fee missing"))?;
             let before = groups
                 .get(&id)
                 .ok_or_else(|| invalid("delete group fee missing"))?;
@@ -358,8 +361,7 @@ fn prepare_aux_row(
             let group = state
                 .groups
                 .get(&graph)
-                .unwrap()
-                .get(&id)
+                .and_then(|groups| groups.get(&id))
                 .ok_or_else(|| invalid("delete group Pin group fee missing"))?;
             if surviving_members(state, request, &group.members)? == 0 {
                 after = 0;
@@ -450,8 +452,7 @@ fn prepare_closure(
         let image = state
             .node_tables
             .get(&graph)
-            .unwrap()
-            .get(&id)
+            .and_then(|nodes| nodes.get(&id))
             .ok_or_else(|| invalid("delete source fee node missing"))?;
         for pin in &image.node.pins {
             for (incoming, table) in [(false, &wires.outgoing), (true, &wires.incoming)] {

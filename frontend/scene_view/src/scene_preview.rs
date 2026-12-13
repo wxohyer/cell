@@ -146,8 +146,8 @@ struct PreviewGpu {
     gaussian_renderer: GaussianRenderer,
     gaussian_source: Option<(cell_project::ProjectRevision, u64, u64, Arc<GaussianCloud>)>,
     view: StaticSceneView,
-    projection: SceneProjection,
-    ready_projection: SceneProjection,
+    projection: Arc<SceneProjection>,
+    ready_projection: Arc<SceneProjection>,
     prepared_residency: Option<u64>,
     prepared_evaluation_revision: u64,
     evaluation_revision: u64,
@@ -156,7 +156,7 @@ struct PreviewGpu {
     commit_rejection: Option<(CommitFailureKey, String)>,
     accepted_source: Option<Arc<SceneResourceSnapshot>>,
     presented_source: Option<Arc<SceneResourceSnapshot>>,
-    presented_projection: SceneProjection,
+    presented_projection: Arc<SceneProjection>,
     presented_frame: Option<PresentedFrame>,
     accepted_effects: cell_player::scene::scene_effects::SceneEffectsFrame,
     evaluation: Option<SceneEvaluationKey>,
@@ -381,7 +381,7 @@ impl ScenePreview {
         let Some(frame) = gpu.presented_frame else {
             return Ok(Default::default());
         };
-        let projection = gpu.presented_projection.clone();
+        let projection = Arc::clone(&gpu.presented_projection);
         let accepted = accepted.clone();
         let point = frame.map_point(viewport, point)?;
         self.pick_with_camera(
@@ -431,13 +431,16 @@ impl ScenePreview {
                 frame.focus,
             )
         } else {
-            let projection = self
-                .gpu
-                .as_ref()
-                .map(|gpu| gpu.presented_projection.clone())
-                .unwrap_or_default();
+            let fallback_projection;
+            let projection = match &self.gpu {
+                Some(gpu) => gpu.presented_projection.as_ref(),
+                None => {
+                    fallback_projection = SceneProjection::default();
+                    &fallback_projection
+                }
+            };
             (
-                preview_camera(self.observing_camera, self.orbit, &projection, viewport, 0.)?,
+                preview_camera(self.observing_camera, self.orbit, projection, viewport, 0.)?,
                 viewport,
                 point,
                 self.orbit.focus(),
@@ -516,13 +519,13 @@ impl ScenePreview {
         self.playback_clip = clip;
         self.clock_source = None;
         let old = self.playback.take();
-        self.playback = clip.map(|_| {
-            let mut c = cell_3d::runtime::PlaybackGroup::new(1.).unwrap();
+        self.playback = clip.and_then(|_| {
+            let mut c = cell_3d::runtime::PlaybackGroup::new(1.).ok()?;
             if let Some(old) = old {
                 c.speed = old.speed;
                 c.looping = old.looping;
             }
-            c
+            Some(c)
         });
     }
     pub fn play_animation(&mut self) {
@@ -851,7 +854,9 @@ impl ScenePreview {
             });
             self.fit_requested = true;
         }
-        let gpu = self.gpu.as_mut().unwrap();
+        let Some(gpu) = self.gpu.as_mut() else {
+            return Err("场景 GPU 状态未初始化".into());
+        };
         let version = snapshot.map(|s| {
             (
                 s.project,
@@ -861,11 +866,10 @@ impl ScenePreview {
             )
         });
         let draft = self.interaction.visual_edit();
-        let sample = self
-            .playback
-            .as_ref()
-            .map(|c| c.sample())
-            .unwrap_or(cell_3d::runtime::TimeSample::from_ticks(0., 0).unwrap());
+        let sample = match self.playback.as_ref() {
+            Some(c) => c.sample(),
+            None => cell_3d::runtime::TimeSample::from_ticks(0., 0).map_err(|e| e.to_string())?,
+        };
         let looping = self.playback.as_ref().is_none_or(|c| c.looping);
         let failure_key = CommitFailureKey {
             source: version,
@@ -905,10 +909,10 @@ impl ScenePreview {
                     self.fit_requested || gpu.version != version,
                     draft,
                 )?;
-                gpu.projection = projection;
+                gpu.projection = Arc::new(projection);
             } else {
                 self.effects = Default::default();
-                gpu.projection = Default::default();
+                gpu.projection = Arc::default();
             }
             gpu.evaluation_revision = gpu
                 .evaluation_revision
@@ -946,7 +950,7 @@ impl ScenePreview {
                 .any(|state| matches!(state, scene_editor::SceneResourceReadiness::Pending))
         });
         if gpu.requested_gpu_key != Some(key) && !waiting_for_maps {
-            let mut ready_projection = gpu.projection.clone();
+            let mut ready_projection = (*gpu.projection).clone();
             if let Some(snapshot) = snapshot {
                 snapshot.retain_ready_draws(&mut ready_projection);
             }
@@ -955,7 +959,7 @@ impl ScenePreview {
                     .requested_gpu_key
                     .is_some_and(|old| old.evaluation_revision == key.evaluation_revision)
                 && key.demand == gpu.prepared_demand
-                && ready_projection == gpu.ready_projection;
+                && ready_projection == *gpu.ready_projection;
             if residency_only_unchanged {
                 gpu.accepted_source = snapshot.cloned();
                 gpu.accepted_effects = self.effects.freeze_frame();
@@ -1011,7 +1015,9 @@ impl ScenePreview {
                 .finish_streamed_uploads_with_budget(frame.resources)
             {
                 Ok(true) => {
-                    let mut accepted = gpu.pending_scene.take().unwrap();
+                    let Some(mut accepted) = gpu.pending_scene.take() else {
+                        return Err("待提交场景状态丢失".into());
+                    };
                     // renderer 也会省略隐藏绘制，例如动画零缩放对象；
                     // 保留其精确接受身份，不复制可见性判定规则。
                     let identities: BTreeSet<_> =
@@ -1027,7 +1033,7 @@ impl ScenePreview {
                         .map(|draw| &draw.geometry)
                         .collect::<BTreeSet<_>>()
                         .len();
-                    gpu.ready_projection = accepted.projection;
+                    gpu.ready_projection = Arc::new(accepted.projection);
                     gpu.prepared_demand = accepted.key.demand;
                     gpu.prepared_residency = accepted.key.residency;
                     gpu.prepared_evaluation_revision = accepted.key.evaluation_revision;
@@ -1100,8 +1106,13 @@ impl ScenePreview {
                 )
             })
         });
-        let display_projection =
-            projected_parameter_candidate(&gpu.ready_projection, parameter_preview);
+        let display_projection = match parameter_preview {
+            Some(preview) => Arc::new(projected_parameter_candidate(
+                &gpu.ready_projection,
+                Some(preview),
+            )),
+            None => Arc::clone(&gpu.ready_projection),
+        };
         let light_preview = parameter_preview.is_some_and(|candidate| {
             matches!(
                 candidate.kind,

@@ -261,6 +261,12 @@ impl RunSession {
         // An already-consumed installation closure may retire its own origin; its one
         // accepted effect still finishes atomically before with_debug_install clears it.
     }
+    fn selected_debug_mut(&mut self) -> RuntimeResult<&mut DebugSelection> {
+        self.debug
+            .selected
+            .as_mut()
+            .ok_or_else(|| RuntimeError::new(RuntimeErrorKind::NotReady, "no debug selection"))
+    }
 }
 
 impl RunSession {
@@ -320,7 +326,9 @@ impl RunSession {
         self.debug.host_generation = host_generation;
         self.debug.permits.clear();
         self.debug.pending_effect = None;
-        let record = self.scheduler.tasks.get_mut(&task.task).unwrap();
+        let record = self.scheduler.tasks.get_mut(&task.task).ok_or_else(|| {
+            RuntimeError::new(RuntimeErrorKind::InvalidHandle, "debug task retired")
+        })?;
         if record.vm.debug_pause().is_none() {
             record
                 .vm
@@ -434,7 +442,9 @@ impl RunSession {
         if command == DebugCommand::Continue {
             self.resume_parked_debug_calls()?;
         }
-        let record = self.scheduler.tasks.get_mut(&lease.scope.task).unwrap();
+        let record = self.scheduler.tasks.get_mut(&lease.scope.task).ok_or_else(|| {
+            RuntimeError::new(RuntimeErrorKind::InvalidHandle, "debug task retired")
+        })?;
         if let Some(pause) = record.vm.debug_pause() {
             let generation = pause.generation;
             match granularity {
@@ -468,8 +478,9 @@ impl RunSession {
                 install: None,
             });
         }
-        self.debug.selected.as_mut().unwrap().core_pause = None;
-        self.debug.selected.as_mut().unwrap().advancing = true;
+        let selected = self.selected_debug_mut()?;
+        selected.core_pause = None;
+        selected.advancing = true;
         let fresh = self.debug_lease()?;
         self.debug_advance(&fresh, host)
     }
@@ -552,17 +563,20 @@ impl RunSession {
             {
                 return Ok(report);
             }
-            let mut task = self.scheduler.tasks.remove(&id).unwrap();
+            let mut task = self.scheduler.tasks.remove(&id).ok_or_else(|| {
+                RuntimeError::new(RuntimeErrorKind::InvalidHandle, "debug task retired")
+            })?;
             if task.vm.debug_pause().is_none()
                 && let Err(message) = task.vm.debug_request_pause()
             {
                 self.scheduler.tasks.insert(id, task);
                 return Err(RuntimeError::new(RuntimeErrorKind::Protocol, message));
             }
-            self.debug.selected.as_mut().unwrap().core_pause =
-                task.vm.debug_pause().map(|pause| pause.generation);
+            let core_pause = task.vm.debug_pause().map(|pause| pause.generation);
             self.scheduler.tasks.insert(id, task);
-            self.debug.selected.as_mut().unwrap().advancing = false;
+            let selected = self.selected_debug_mut()?;
+            selected.core_pause = core_pause;
+            selected.advancing = false;
             return Ok(DebugAdvanceReport {
                 lease: Some(self.debug_lease()?),
                 state: DebugTargetState::Waiting,
@@ -572,8 +586,9 @@ impl RunSession {
         }
         if let Some(pause) = task.vm.debug_pause().cloned() {
             self.scheduler.tasks.insert(id, task);
-            self.debug.selected.as_mut().unwrap().core_pause = Some(pause.generation);
-            self.debug.selected.as_mut().unwrap().advancing = false;
+            let selected = self.selected_debug_mut()?;
+            selected.core_pause = Some(pause.generation);
+            selected.advancing = false;
             return Ok(DebugAdvanceReport {
                 lease: Some(self.debug_lease()?),
                 state: DebugTargetState::Paused,
@@ -650,8 +665,9 @@ impl RunSession {
         let steps = u64::from(result.steps_consumed);
         let state = match &result.state {
             InvocationState::DebugPaused(pause) => {
-                self.debug.selected.as_mut().unwrap().core_pause = Some(pause.generation);
-                self.debug.selected.as_mut().unwrap().advancing = false;
+                let selected = self.selected_debug_mut()?;
+                selected.core_pause = Some(pause.generation);
+                selected.advancing = false;
                 DebugTargetState::Paused
             }
             InvocationState::Ready | InvocationState::Yielded => DebugTargetState::Yielded,
@@ -664,8 +680,8 @@ impl RunSession {
                         .debug_request_pause()
                         .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
                 }
-                self.debug.selected.as_mut().unwrap().core_pause =
-                    task.vm.debug_pause().map(|pause| pause.generation);
+                let core_pause = task.vm.debug_pause().map(|pause| pause.generation);
+                self.selected_debug_mut()?.core_pause = core_pause;
                 if let Err(error) = self.register_suspension(id, &task, reason.clone()) {
                     self.retain_debug_terminal(
                         &task,
@@ -676,7 +692,7 @@ impl RunSession {
                     self.cancel_runtime_task(id, host);
                     return Err(error);
                 }
-                self.debug.selected.as_mut().unwrap().advancing = false;
+                self.selected_debug_mut()?.advancing = false;
                 DebugTargetState::Waiting
             }
             InvocationState::Completed(values) => {

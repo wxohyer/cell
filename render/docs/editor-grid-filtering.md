@@ -1,7 +1,7 @@
 # 编辑器地面网格过滤与尺度交接
 
 本页记录 Scene 参考网格的实现合同与质量回归。网格由 render 的程序化 fullscreen Shader
-生成，只消费 StaticCamera / StaticEnvironment；不生成作品实体或修改 Project / Document。
+生成，使用 StaticCamera、StaticEnvironment 和可选的视口调色板；不生成作品实体或修改 Project / Document。
 输入、Command 和作者事务仍遵守[统一 Editor 边界](../../docs/architecture/editor-interaction-command-contract.md)。
 
 ## 参考与取舍
@@ -93,10 +93,21 @@ X=0 是蓝色 Z 轴；XY/ZY 标准视图按同一规则显示对应轴。
 颜色先转线性，再以预乘 alpha 合成。网格不是不透明地板；顺序继续为天空、Opaque/Mask、
 不写深度的参考网格、既有 Blend、编辑器 Gizmo。相交透明模型的既有限制没有改变。
 
+## 编辑器主题
+
+[ViewportPalette](../src/three_d/viewport_palette.rs) 为每个视图提供显示空间的天空、地面、网格、
+坐标轴、线框和轮廓颜色。通过 `StaticSceneView::set_viewport_palette` 切换。
+传入 `None` 恢复渲染器原有配色。渲染器不读取应用主题，也不修改作品灯光或环境贴图。
+
+天空、网格和线框在显示变换前绘制。编码时按当前曝光和显示曲线逆算辅助色。
+亮背景上的深线在线性 HDR 中混合后会被色调映射冲淡，因此按地平线与地面分别估算
+四分之一覆盖率处的混合权重，片元按视线方向插值，保留零覆盖与实线两个端点。
+选中和悬停轮廓在显示变换后合成，直接使用线性化的主题色。
+
 ## 接入与预算
 
 - 正式入口仍为 StaticSceneRenderer::encode_with_environment / encode_with_editor_overlay。
-- 每视图环境 uniform 从基线 192 增为 592 字节：三行平面投影及 22 条 16 字节格距/相位记录；仍按 encoder 顺序上传。
+- 每视图环境 uniform 为 720 字节，含三行平面投影、22 条格距与相位记录以及 8 个颜色和样式向量。相机增加 16 字节线框色，轮廓参数含缩放与两种颜色共 48 字节。上传和目标预算按实际大小计算。
 - 每线族三档在同一 fullscreen 网格 draw 内计算，不生成网格顶点或纹理，也不增加场景资源上传。
 - 环境参数和视图范围仍在编码前校验；无效矩阵、非有限数和无效尺寸不污染已有目标。
 - 相关源码：[environment.rs](../src/three_d/environment.rs)、[environment.wgsl](../src/three_d/environment.wgsl)。

@@ -2,6 +2,8 @@
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
+pub(super) const UNIFORM_BYTES: u64 = std::mem::size_of::<[[f32; 4]; 3]>() as u64;
+
 pub(super) struct OutlineRenderer {
     layout: wgpu::BindGroupLayout,
     horizontal: wgpu::RenderPipeline,
@@ -39,7 +41,7 @@ impl OutlineRenderer {
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
-                        min_binding_size: std::num::NonZeroU64::new(16),
+                        min_binding_size: std::num::NonZeroU64::new(UNIFORM_BYTES),
                     },
                 },
             ],
@@ -114,7 +116,7 @@ impl OutlineRenderer {
         let horizontal = texture();
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene.outline.scale"),
-            size: 16,
+            size: UNIFORM_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -155,6 +157,7 @@ impl OutlineRenderer {
         encoder: &mut wgpu::CommandEncoder,
         targets: &OutlineTargets,
         logical: math::Vec2,
+        palette: Option<super::ViewportPalette>,
     ) {
         let scale = [
             (targets.size.0 as f32 / logical.x).clamp(0.25, 4.),
@@ -162,12 +165,21 @@ impl OutlineRenderer {
             0.,
             0.,
         ];
+        let style = [
+            scale,
+            palette.map_or([1., 0.55, 0.08, 1.], |p| {
+                super::ViewportPalette::linear(p.selection)
+            }),
+            palette.map_or([0.42, 0.73, 1., 1.], |p| {
+                super::ViewportPalette::linear(p.hover)
+            }),
+        ];
         let upload = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("scene.outline.scale-upload"),
-            contents: bytemuck::cast_slice(&scale),
+            label: Some("scene.outline.style-upload"),
+            contents: bytemuck::cast_slice(&style),
             usage: wgpu::BufferUsages::COPY_SRC,
         });
-        encoder.copy_buffer_to_buffer(&upload, 0, &targets.uniform, 0, 16);
+        encoder.copy_buffer_to_buffer(&upload, 0, &targets.uniform, 0, UNIFORM_BYTES);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("scene.outline.horizontal"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

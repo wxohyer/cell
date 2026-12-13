@@ -86,6 +86,7 @@ impl StaticSceneView {
             shadow: None,
             shading: ShadingSettings::default(),
             mesh_preview_shading: None,
+            viewport_palette: None,
             preview_display: Default::default(),
             edge_antialiasing: false,
             scene_lights_enabled: true,
@@ -201,6 +202,11 @@ impl StaticSceneView {
     pub fn set_shading(&mut self, settings: ShadingSettings) {
         self.shading = settings;
     }
+    /// Opt into editor colors per view. None preserves the original renderer defaults.
+    pub fn set_viewport_palette(&mut self, palette: Option<ViewportPalette>) {
+        self.viewport_palette = palette;
+    }
+
     pub fn set_mesh_preview_shading(
         &mut self,
         shading: Option<(ResourceVersion, MeshPreviewShading)>,

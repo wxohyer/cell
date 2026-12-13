@@ -103,9 +103,17 @@ impl StaticSceneRenderer {
         } else {
             None
         };
-        let environment_data = environment
+        let mut environment_data = environment
             .map(|settings| settings.prepare(camera, (width, height)))
             .transpose()?;
+        if let Some(palette) = view.viewport_palette {
+            let profile = view.preview_display.display_profile;
+            camera_data.wire_color =
+                super::super::viewport_palette::scene_ink(palette.wire, view.shading, profile);
+            if let Some(data) = &mut environment_data {
+                data.apply_palette(palette, view.shading, profile);
+            }
+        }
         let gizmo = overlay
             .and_then(|overlay| overlay.gizmo)
             .map(|mesh| {
@@ -499,7 +507,10 @@ impl StaticSceneRenderer {
         };
         let hdr_reservation = reserve_target(replace_hdr, target_bytes[0])?;
         let depth_reservation = reserve_target(replace_depth, target_bytes[1])?;
-        let outline_reservation = reserve_target(replace_outline, target_bytes[2] + 16)?;
+        let outline_reservation = reserve_target(
+            replace_outline,
+            target_bytes[2] + super::super::outline::UNIFORM_BYTES,
+        )?;
         let transmission_reservation = reserve_target(replace_transmission, target_bytes[3])?;
         let overlay_depth_reservation = reserve_target(replace_overlay_depth, target_bytes[4])?;
         let instance_reservation = if instance_bytes > view.instance_capacity {
@@ -531,7 +542,12 @@ impl StaticSceneRenderer {
             .map_or(0, |_| super::super::environment::UNIFORM_BYTES);
         let base_upload_bytes =
             CAMERA_BYTES + line_bytes + gizmo_bytes + environment_bytes + instance_bytes;
-        let dynamic_upload_bytes = base_upload_bytes + if features.selection { 16 } else { 0 };
+        let dynamic_upload_bytes = base_upload_bytes
+            + if features.selection {
+                super::super::outline::UNIFORM_BYTES
+            } else {
+                0
+            };
         if base_upload_bytes > self.device.limits().max_buffer_size {
             return Err(StaticRenderError::Budget("view staging buffer"));
         }
@@ -771,7 +787,7 @@ impl StaticSceneRenderer {
         }
         packed.extend_from_slice(bytemuck::cast_slice(&matrices));
         debug_assert_eq!(packed.len() as u64, base_upload_bytes);
-        // The same admission also covers OutlineRenderer::filter's fixed 16-byte scale upload.
+        // The same admission also covers OutlineRenderer::filter's style upload.
         let upload = charged(
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1311,6 +1327,7 @@ impl StaticSceneRenderer {
                         encoder,
                         view.outline.as_ref().unwrap(),
                         environment.unwrap().logical_size,
+                        view.viewport_palette,
                     );
                     stats.highlight_draw_calls += 1;
                     stage_index += 1;

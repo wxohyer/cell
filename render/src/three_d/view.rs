@@ -219,6 +219,7 @@ pub struct StaticSceneView {
     shadow: Option<Arc<Charged<super::shadow::ShadowTargets>>>,
     shading: ShadingSettings,
     mesh_preview_shading: Option<(ResourceVersion, MeshPreviewShading)>,
+    viewport_palette: Option<ViewportPalette>,
     preview_display: super::PreviewDisplay,
     edge_antialiasing: bool,
     pub(super) scene_lights_enabled: bool,

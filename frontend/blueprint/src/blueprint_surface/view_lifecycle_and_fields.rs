@@ -73,6 +73,7 @@ impl View {
             },
             hover: ViewHoverState::default(),
             render_caches: ViewRenderCaches::default(),
+            vfx: vfx_overlay::CanvasVfxLayer::default(),
             debug_flow_phase: 0.,
             seen_debug_transition_seq,
         }
@@ -102,6 +103,7 @@ impl View {
         self.interaction.released_fusion = None;
         self.interaction.retracting_wires.clear();
         self.interaction.debug_wire_pulses.clear();
+        self.vfx.clear();
         self.debug_flow_phase = 0.;
         self.seen_debug_transition_seq = state.borrow().debug_surface.debug.transition_seq;
         self.render_caches.reset_on_rebind();

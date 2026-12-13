@@ -821,6 +821,7 @@ impl View {
         self.apply_requested_zoom();
         self.cancel_stale_variable_access_menu();
         self.dirty |= self.hover.pin_hover.update(delta, theme);
+        self.dirty |= self.vfx.advance(delta, theme);
         if let Some(mut effect) = self.interaction.released_fusion {
             if !self.released_fusion_valid(effect) || !theme.enabled || theme.reduced_motion {
                 self.interaction.released_fusion = None;

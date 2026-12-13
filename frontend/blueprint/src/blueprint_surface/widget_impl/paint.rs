@@ -160,6 +160,8 @@ impl View {
             );
         }
         self.paint_focus_pulse(r, d, origin, scale);
+        self.vfx
+            .paint(r, d, self.bounds, origin, scale, |node| self.node_rect(node, origin, scale));
         self.paint_overscroll_edge_glow(r, d);
         self.paint_return_to_nodes_pill(r, d);
     }

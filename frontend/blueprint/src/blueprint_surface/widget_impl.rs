@@ -178,6 +178,7 @@ impl Widget for View {
                     || self.interaction.released_fusion.is_some()
                     || !self.interaction.retracting_wires.is_empty()
                     || !self.interaction.debug_wire_pulses.is_empty()
+                    || self.vfx.is_active()
                     || self.has_unseen_debug_transitions()
                     || self.hover.pin_hover.needs_frame()
                     || self.debug_flow_active()

@@ -1352,39 +1352,45 @@ impl View {
         point: Vec2,
         origin: Vec2,
         scale: f32,
+        hovered_foreground: bool,
     ) {
         if self.state.borrow().viewport.disconnect_cursor.is_some() {
             ctx.set_cursor_icon(eui::CursorIcon::Hidden);
             return;
         }
-        let can_edit = {
+        // 没有注释块时直接返回默认光标，避免每次鼠标移动做冗余全图扫描。
+        if document.presentation.comments.is_empty() || hovered_foreground {
+            ctx.set_cursor_icon(eui::CursorIcon::Default);
+            return;
+        }
+        let (can_edit, scope) = {
             let state = self.state.borrow();
-            state.org.organization_layout.is_none()
-                && !state.org.organization_point_draft
-                && state.org.organization_properties.is_none()
-                && state.author.context.is_some_and(|context| self.editable(context))
+            (
+                state.org.organization_layout.is_none()
+                    && !state.org.organization_point_draft
+                    && state.org.organization_properties.is_none()
+                    && state.author.context.is_some_and(|context| self.editable(context)),
+                state.org.group_scope,
+            )
         };
-        let scope = self.state.borrow().org.group_scope;
-        let foreground = self.hit_pin(document, point, origin, scale).is_some()
-            || document.nodes.iter().any(|node| {
-                projection::node_visible(document, scope, node.id)
-                    && contains(self.node_rect(node, origin, scale), point)
-            })
-            || document.presentation.groups.values().any(|group| {
-                group.parent == scope
-                    && contains(projection::group_rect(group, origin, scale), point)
-            })
-            || scope
-                .and_then(|id| document.presentation.groups.get(&id))
-                .is_some_and(|group| {
-                    [false, true].into_iter().any(|output| {
-                        contains(
-                            projection::interface_rect(document, group, output, origin, scale),
-                            point,
-                        )
-                    })
-                });
-        let cursor = if can_edit && !foreground {
+        if !can_edit {
+            ctx.set_cursor_icon(eui::CursorIcon::Default);
+            return;
+        }
+        let foreground = document.presentation.groups.values().any(|group| {
+            group.parent == scope
+                && contains(projection::group_rect(group, origin, scale), point)
+        }) || scope
+            .and_then(|id| document.presentation.groups.get(&id))
+            .is_some_and(|group| {
+                [false, true].into_iter().any(|output| {
+                    contains(
+                        projection::interface_rect(document, group, output, origin, scale),
+                        point,
+                    )
+                })
+            });
+        let cursor = if !foreground {
             self.comment_chrome_hit(document, point, origin, scale)
                 .map_or(eui::CursorIcon::Default, |(_, edges)| {
                     edges.map_or(eui::CursorIcon::Pointer, |edges| edges.cursor())

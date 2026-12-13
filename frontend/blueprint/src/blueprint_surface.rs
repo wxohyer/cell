@@ -58,6 +58,7 @@ use wire_feedback::{PendingWire, WirePreview, presented_edges};
 mod pointer_intents;
 #[path = "blueprint_wire_hit_cache.rs"]
 mod wire_hit_cache;
+mod vfx_overlay;
 use pointer_intents::{DeferredNodeDrag, Marquee};
 #[path = "blueprint_organization_canvas.rs"]
 mod organization_canvas;
@@ -91,7 +92,7 @@ pub use surface_models::{
     WidgetGetterRequest,
 };
 use surface_models::{
-    CanvasPaintCache, CanvasPaintCacheKey, DebugMenuLease, EventOnceMenuLease, InspectorValidation,
+    CanvasPaintCache, CanvasPaintCacheKey, NodeSpatialCache, NodeSpatialKey, DebugMenuLease, EventOnceMenuLease, InspectorValidation,
     PendingMove, PinEndpoint, PinHover, WireCandidate, WirePaint, edge_touches_pin,
     library_field_has_override, node_move_kind,
 };
@@ -682,6 +683,7 @@ struct ViewRenderCaches {
     canvas_cache: RefCell<CanvasPaintCache>,
     pan_cache: RefCell<crate::blueprint_pan_cache::PanCache>,
     wire_hit_cache: RefCell<wire_hit_cache::WireHitCache>,
+    node_spatial: RefCell<NodeSpatialCache>,
     pan_gpu: RefCell<crate::blueprint_pan_gpu::PanGpu>,
     cache_presented: Cell<bool>,
     gpu_presented: Cell<bool>,
@@ -691,6 +693,7 @@ impl ViewRenderCaches {
     fn reset_on_rebind(&mut self) {
         *self.pan_cache.get_mut() = Default::default();
         *self.wire_hit_cache.get_mut() = Default::default();
+        *self.node_spatial.get_mut() = Default::default();
         *self.pan_gpu.get_mut() = Default::default();
         self.cache_presented.set(false);
         self.gpu_presented.set(false);
@@ -717,6 +720,7 @@ struct View {
     inline_editor: ViewInlineEditorState,
     hover: ViewHoverState,
     render_caches: ViewRenderCaches,
+    vfx: vfx_overlay::CanvasVfxLayer,
     debug_flow_phase: f32,
     seen_debug_transition_seq: u64,
 }

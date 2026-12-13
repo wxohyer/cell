@@ -305,6 +305,97 @@ impl View {
         changed
     }
 
+    fn has_transient_geometry(&self, state: &State) -> bool {
+        state.pending.pending_move.is_some()
+            || state.pending.pending_field.is_some()
+            || state.inspector.inspector_number_preview.is_some()
+            || state.org.organization_layout.is_some()
+            || self.interaction.deferred_drag.is_some()
+            || !self.interaction.queued_drags.is_empty()
+            || matches!(self.interaction.gesture, Some(Gesture::Node { .. }))
+    }
+
+    pub(super) fn ensure_node_spatial_cache(
+        &self,
+        document: &BlueprintEditor,
+        scale: f32,
+    ) -> bool {
+        if !matches!(self.kind, Kind::Canvas) || !scale.is_finite() || scale <= 0.0 {
+            return false;
+        }
+        let (author_doc, key) = {
+            let state = self.state.borrow();
+            if self.has_transient_geometry(&state) {
+                return false;
+            }
+            let Some(author_doc) = state
+                .author
+                .document
+                .as_ref()
+                .filter(|doc| std::ptr::eq(doc.as_ref(), document))
+                .cloned()
+            else {
+                return false;
+            };
+            let key = NodeSpatialKey {
+                scale_bits: scale.to_bits(),
+                group_scope: state.org.group_scope,
+                variable_titles: state
+                    .variable_access_titles()
+                    .map(|titles| Arc::as_ptr(titles) as usize),
+                print_effects_override: state.pin_effects.manual
+                    || state.pin_effects.preview.is_some(),
+                expanded_print_revision: self
+                    .render_caches
+                    .pan_cache
+                    .borrow()
+                    .expanded_print_revision(),
+            };
+            (author_doc, key)
+        };
+        let scope = key.group_scope;
+        self.render_caches
+            .node_spatial
+            .borrow_mut()
+            .prepare(&author_doc, key, || {
+            let mut visible_indices = Vec::with_capacity(document.nodes.len());
+            let mut rects = Vec::with_capacity(document.nodes.len());
+            for (index, node) in document.nodes.iter().enumerate() {
+                if !crate::organization_view::node_visible(document, scope, node.id) {
+                    continue;
+                }
+                visible_indices.push(index);
+                rects.push(self.node_rect(node, Vec2::ZERO, scale));
+            }
+            (visible_indices, rects)
+        });
+        true
+    }
+
+    pub(super) fn hit_node_at(
+        &self,
+        document: &BlueprintEditor,
+        point: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<NodeId> {
+        if self.ensure_node_spatial_cache(document, scale) {
+            return self
+                .render_caches
+                .node_spatial
+                .borrow()
+                .hit_test_topmost(point - origin)
+                .and_then(|idx| document.nodes.get(idx))
+                .map(|node| node.id);
+        }
+        document
+            .nodes
+            .iter()
+            .rev()
+            .find(|node| contains(self.node_rect(node, origin, scale), point))
+            .map(|node| node.id)
+    }
+
     pub(super) fn update_hover(
         &mut self,
         document: &Arc<BlueprintEditor>,
@@ -319,34 +410,26 @@ impl View {
             .is_none()
             .then(|| self.hit_wire_edge(document, point, origin, scale))
             .flatten();
-        let node = document
-            .nodes
-            .iter()
-            .rev()
-            .find(|node| contains(self.node_rect(node, origin, scale), point))
-            .map(|node| node.id);
-        let value = node.and_then(|id| {
-            let node = document.node(id)?;
+        let node = self.hit_node_at(document, point, origin, scale);
+        let (value, flow_add) = if let Some(id) = node
+            && let Some(target) = document.node(id)
+        {
             let painted = {
                 let state = self.state.borrow();
-                self.previewed_node(node, &state)
+                self.previewed_node(target, &state)
             };
-            let drawn = painted.as_ref().unwrap_or(node);
-            BlueprintPaint::value_rect(drawn, self.node_position(node), origin, scale)
+            let drawn = painted.as_ref().unwrap_or(target);
+            let pos = self.node_position(target);
+            let value = BlueprintPaint::value_rect(drawn, pos, origin, scale)
                 .filter(|rect| contains(*rect, point))
-                .map(|_| id)
-        });
-        let flow_add = node.and_then(|id| {
-            let node = document.node(id)?;
-            let painted = {
-                let state = self.state.borrow();
-                self.previewed_node(node, &state)
-            };
-            let drawn = painted.as_ref().unwrap_or(node);
-            BlueprintPaint::flow_add_pin_rect(drawn, self.node_position(node), origin, scale)
+                .map(|_| id);
+            let flow_add = BlueprintPaint::flow_add_pin_rect(drawn, pos, origin, scale)
                 .filter(|rect| contains(*rect, point))
-                .map(|_| id)
-        });
+                .map(|_| id);
+            (value, flow_add)
+        } else {
+            (None, None)
+        };
         let changed = (
             self.hover.hovered_node,
             self.hover.hovered_value,
@@ -670,6 +753,22 @@ impl View {
         else {
             return false;
         };
+        if self.ensure_node_spatial_cache(document, scale) {
+            let local_bounds =
+                Rect::from_min_max(pin_bounds.min - origin, pin_bounds.max - origin);
+            return self
+                .render_caches
+                .node_spatial
+                .borrow()
+                .query_rect(local_bounds)
+                .into_iter()
+                .any(|hit| {
+                    hit > index
+                        && document.nodes.get(hit).is_some_and(|front| {
+                            rects_overlap(pin_bounds, self.node_rect(front, origin, scale))
+                        })
+                });
+        }
         let scope = self.state.borrow().org.group_scope;
         document.nodes[index + 1..].iter().any(|front| {
             crate::organization_view::node_visible(document, scope, front.id)
@@ -797,11 +896,44 @@ impl View {
             return None;
         }
         let scope = self.state.borrow().org.group_scope;
+        let pad = 16.0;
+        // 无折叠分组且无瞬态几何偏移时，直接用持久化空间索引缩小到指针附近 16px 内的候选节点。
+        if document.presentation.groups.is_empty() && self.ensure_node_spatial_cache(document, scale) {
+            let local_point = point - origin;
+            let query = Rect::from_min_max(
+                local_point - Vec2::splat(pad),
+                local_point + Vec2::splat(pad),
+            );
+            let candidates = self.render_caches.node_spatial.borrow().query_rect(query);
+            return candidates.into_iter().rev().find_map(|order| {
+                let node = document.nodes.get(order)?;
+                let pos = self.node_position(node);
+                (0..node.pin_count())
+                    .filter_map(|pin| {
+                        if self.hidden_pin(node, pin) {
+                            return None;
+                        }
+                        let distance =
+                            (self.pin_position(node, pin, origin, scale) - point).length_squared();
+                        (distance <= 12_f32.powi(2)
+                            && !self.pin_is_covered_by_later_node(
+                                document,
+                                order,
+                                node,
+                                pos,
+                                pin,
+                                (origin, scale),
+                            ))
+                            .then_some((pin, distance))
+                    })
+                    .min_by(|(_, left), (_, right)| left.total_cmp(right))
+                    .map(|(pin, _)| (node.id, pin))
+            });
+        }
         document.nodes.iter().enumerate().rev().find_map(|(order, node)| {
             let node_visible = crate::organization_view::node_visible(document, scope, node.id);
             if node_visible {
                 let rect = self.node_rect(node, origin, scale);
-                let pad = 16.0;
                 if point.x < rect.min.x - pad
                     || point.x > rect.max.x + pad
                     || point.y < rect.min.y - pad
@@ -898,82 +1030,110 @@ impl View {
         let Some(source) = document.node(source_node).and_then(|n| n.pin(source_pin)) else {
             return Vec::new();
         };
-        document
-            .nodes
-            .iter()
-            .enumerate()
-            .rev()
-            .flat_map(|(order, node)| {
-                (0..node.pin_count()).filter_map(move |pin| {
-                    let scope = self.state.borrow().org.group_scope;
-                    let node_visible = crate::organization_view::node_visible(document, scope, node.id);
-                    if node_visible && self.hidden_pin(node, pin) {
-                        return None;
-                    }
-                    if !node_visible
-                        && crate::organization_view::projected_pin(
-                            document, scope, node.id, pin, origin, scale,
-                        )
-                        .is_none()
-                    {
-                        return None;
-                    }
-                    let target = node.pin(pin)?;
-                    let position = self.pin_position(node, pin, origin, scale);
-                    let distance = position.distance(pointer);
-                    if distance > snap_radius || !distance.is_finite()
-                        || (node_visible && self.pin_is_covered_by_later_node(
-                            document, order, node, self.node_position(node), pin, (origin, scale),
+        let (scope, definition) = {
+            let state = self.state.borrow();
+            (
+                state.org.group_scope,
+                state
+                    .inspector
+                    .inspector_metadata
+                    .as_ref()
+                    .map(|metadata| metadata.definition.clone()),
+            )
+        };
+        let candidate_orders: Vec<usize> = if document.presentation.groups.is_empty()
+            && self.ensure_node_spatial_cache(document, scale)
+        {
+            let local_pointer = pointer - origin;
+            let pad = snap_radius + (16.0 * scale).max(16.0);
+            let query = Rect::from_min_max(
+                local_pointer - Vec2::splat(pad),
+                local_pointer + Vec2::splat(pad),
+            );
+            self.render_caches
+                .node_spatial
+                .borrow()
+                .query_rect(query)
+                .into_iter()
+                .rev()
+                .collect()
+        } else {
+            (0..document.nodes.len()).rev().collect()
+        };
+        let mut results = Vec::new();
+        for order in candidate_orders {
+            let Some(node) = document.nodes.get(order) else {
+                continue;
+            };
+            let node_visible = crate::organization_view::node_visible(document, scope, node.id);
+            let node_pos = node_visible.then(|| self.node_position(node));
+            for pin in 0..node.pin_count() {
+                if node_visible && self.hidden_pin(node, pin) {
+                    continue;
+                }
+                if !node_visible
+                    && crate::organization_view::projected_pin(
+                        document, scope, node.id, pin, origin, scale,
+                    )
+                    .is_none()
+                {
+                    continue;
+                }
+                let Some(target) = node.pin(pin) else {
+                    continue;
+                };
+                let position = self.pin_position(node, pin, origin, scale);
+                let distance = position.distance(pointer);
+                if distance > snap_radius
+                    || !distance.is_finite()
+                    || (node_visible
+                        && self.pin_is_covered_by_later_node(
+                            document,
+                            order,
+                            node,
+                            node_pos.unwrap_or(node.position),
+                            pin,
+                            (origin, scale),
                         ))
-                    {
-                        return None;
-                    }
-                    Some(WireCandidate {
-                        contour: crate::blueprint_paint::Contact::marker(
-                            position,
-                            target.data_type,
-                            scale,
-                            !node_visible,
-                            !node_visible
-                                && crate::organization_view::group_for_node(
-                                    document, scope, node.id,
-                                )
-                                .is_some(),
-                        ),
-                        node: node.id,
-                        pin,
+                {
+                    continue;
+                }
+                results.push(WireCandidate {
+                    contour: crate::blueprint_paint::Contact::marker(
                         position,
-                        distance,
-                        data_type: target.data_type,
-                        compatible: match (source.direction, target.direction) {
-                            (PinDirection::Output, PinDirection::Input) => {
-                                wire_feedback::pin_types_compatible(
-                                    self.state
-                                        .borrow()
-                                        .inspector.inspector_metadata
-                                        .as_ref()
-                                        .map(|metadata| metadata.definition.as_ref()),
-                                    target.data_type,
-                                    source.data_type,
-                                )
-                            }
-                            (PinDirection::Input, PinDirection::Output) => {
-                                wire_feedback::pin_types_compatible(
-                                    self.state
-                                        .borrow()
-                                        .inspector.inspector_metadata
-                                        .as_ref()
-                                        .map(|metadata| metadata.definition.as_ref()),
-                                    source.data_type,
-                                    target.data_type,
-                                )
-                            }
-                            _ => false,
-                        },
-                    })
-                })
-            })
-            .collect()
+                        target.data_type,
+                        scale,
+                        !node_visible,
+                        !node_visible
+                            && crate::organization_view::group_for_node(document, scope, node.id)
+                                .is_some(),
+                    ),
+                    node: node.id,
+                    pin,
+                    position,
+                    distance,
+                    data_type: target.data_type,
+                    compatible: match (source.direction, target.direction) {
+                        (PinDirection::Output, PinDirection::Input) => {
+                            wire_feedback::pin_types_compatible(
+                                definition.as_deref(),
+                                target.data_type,
+                                source.data_type,
+                            )
+                        }
+                        (PinDirection::Input, PinDirection::Output) => {
+                            wire_feedback::pin_types_compatible(
+                                definition.as_deref(),
+                                source.data_type,
+                                target.data_type,
+                            )
+                        }
+                        _ => false,
+                    },
+                });
+            }
+        }
+        results
     }
 
     pub(super) fn wire_candidate(

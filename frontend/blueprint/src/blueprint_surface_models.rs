@@ -320,3 +320,77 @@ pub(super) enum WirePaint {
     Base,
     PinHover,
 }
+
+/// 原点无关的缩放后节点空间索引缓存键；平移、选区与悬停变化均不会使其失效。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct NodeSpatialKey {
+    pub(super) scale_bits: u32,
+    pub(super) group_scope: Option<blueprint_editor::PresentationId>,
+    pub(super) variable_titles: Option<usize>,
+    pub(super) print_effects_override: bool,
+    pub(super) expanded_print_revision: u64,
+}
+
+/// 节点命中与引脚遮挡检测的持久化空间索引缓存（存储 `origin = Vec2::ZERO` 下的缩放矩形）。
+#[derive(Default)]
+pub(super) struct NodeSpatialCache {
+    pub(super) document: Option<std::sync::Weak<BlueprintEditor>>,
+    pub(super) key: Option<NodeSpatialKey>,
+    pub(super) visible_indices: Vec<usize>,
+    pub(super) index: Option<crate::spatial_index::CanvasSpatialIndex>,
+    #[cfg(test)]
+    pub(super) rebuilds: u64,
+    #[cfg(test)]
+    pub(super) hits: u64,
+}
+
+impl NodeSpatialCache {
+    pub(super) fn prepare<F>(
+        &mut self,
+        document: &std::sync::Arc<BlueprintEditor>,
+        key: NodeSpatialKey,
+        build: F,
+    ) where
+        F: FnOnce() -> (Vec<usize>, Vec<Rect>),
+    {
+        let weak = std::sync::Arc::downgrade(document);
+        if self
+            .document
+            .as_ref()
+            .is_some_and(|cached| std::sync::Weak::ptr_eq(cached, &weak))
+            && self.key == Some(key)
+            && self.index.is_some()
+        {
+            #[cfg(test)]
+            {
+                self.hits += 1;
+            }
+            return;
+        }
+        let (visible_indices, rects) = build();
+        self.document = Some(weak);
+        self.visible_indices = visible_indices;
+        self.index = Some(crate::spatial_index::CanvasSpatialIndex::build(rects));
+        self.key = Some(key);
+        #[cfg(test)]
+        {
+            self.rebuilds += 1;
+        }
+    }
+
+    pub(super) fn hit_test_topmost(&self, local_point: Vec2) -> Option<usize> {
+        let hit = self.index.as_ref()?.hit_test_topmost(local_point)?;
+        self.visible_indices.get(hit).copied()
+    }
+
+    pub(super) fn query_rect(&self, local_rect: Rect) -> Vec<usize> {
+        let Some(index) = self.index.as_ref() else {
+            return Vec::new();
+        };
+        index
+            .query_rect(local_rect)
+            .into_iter()
+            .filter_map(|hit| self.visible_indices.get(hit).copied())
+            .collect()
+    }
+}

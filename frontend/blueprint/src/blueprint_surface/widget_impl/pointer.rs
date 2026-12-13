@@ -219,10 +219,19 @@ impl View {
                 return;
             }
             let (origin, scale) = self.transform(document);
-            self.update_organization_cursor(ctx, document, point, origin, scale);
             if self.update_hover(document, point, origin, scale) {
                 ctx.request_paint();
             }
+            let hovered_foreground =
+                self.hover.hovered_pin.is_some() || self.hover.hovered_node.is_some();
+            self.update_organization_cursor(
+                ctx,
+                document,
+                point,
+                origin,
+                scale,
+                hovered_foreground,
+            );
         }
     }
 }

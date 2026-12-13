@@ -15,6 +15,7 @@ use std::{
 pub(crate) struct PanCache {
     colors: crate::blueprint_theme::CanvasColors,
     expanded_print: BTreeSet<NodeId>,
+    expanded_print_revision: u64,
     node_meshes: BTreeMap<NodeId, NodeSlice>,
     wire_mesh: Arc<UiMesh>,
     pub node_rebuilds: u64,
@@ -49,6 +50,7 @@ impl Default for PanCache {
         Self {
             colors: Default::default(),
             expanded_print: BTreeSet::new(),
+            expanded_print_revision: 0,
             node_meshes: BTreeMap::new(),
             wire_mesh: Arc::default(),
             node_rebuilds: 0,
@@ -103,8 +105,13 @@ impl PanCache {
         if !self.expanded_print.remove(&id) {
             self.expanded_print.insert(id);
         }
+        self.expanded_print_revision = self.expanded_print_revision.wrapping_add(1);
         self.document = None;
         self.node_meshes.remove(&id);
+    }
+
+    pub(crate) fn expanded_print_revision(&self) -> u64 {
+        self.expanded_print_revision
     }
 
     pub(crate) fn print_folded(&self, id: NodeId, document: &BlueprintEditor) -> bool {

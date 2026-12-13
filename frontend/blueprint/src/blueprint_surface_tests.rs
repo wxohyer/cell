@@ -1794,6 +1794,130 @@ mod tests {
     }
 
     #[test]
+    fn hover_and_wire_candidates_reuse_node_spatial_cache_across_pan_and_selection() {
+        let mut graph = BlueprintEditor::new();
+        let mut ids = Vec::new();
+        for idx in 0..48 {
+            let col = (idx % 8) as f32;
+            let row = (idx / 8) as f32;
+            ids.push(graph.add_node(
+                blueprint_editor::NodeTemplate::Add,
+                Vec2::new(40. + col * 240., 40. + row * 160.),
+            ));
+        }
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(ids[0]), "spatial-cache".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(1280., 860.), Default::default());
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        scene.root().render(&mut renderer);
+
+        let geometry = views.canvas_geometry().unwrap();
+        let target_a = geometry.origin + (graph.node(ids[1]).unwrap().position + Vec2::new(40., 30.)) * geometry.scale;
+        let target_b = geometry.origin + (graph.node(ids[10]).unwrap().position + Vec2::new(40., 30.)) * geometry.scale;
+
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            let (origin, scale) = view.transform(&graph);
+            view.update_hover(&graph, target_a, origin, scale);
+            assert_eq!(view.hover.hovered_node, Some(ids[1]));
+            view.update_hover(&graph, target_b, origin, scale);
+            assert_eq!(view.hover.hovered_node, Some(ids[10]));
+            // 平移相机不应使节点空间索引缓存失效。
+            view.camera.pan += Vec2::new(72., -36.);
+            let (origin2, scale2) = view.transform(&graph);
+            let shifted_a = origin2 + (graph.node(ids[1]).unwrap().position + Vec2::new(40., 30.)) * scale2;
+            view.update_hover(&graph, shifted_a, origin2, scale2);
+            assert_eq!(view.hover.hovered_node, Some(ids[1]));
+            // 拖线候选查询同样复用空间索引。
+            let pin_pos = view.pin_position(graph.node(ids[2]).unwrap(), 0, origin2, scale2);
+            let candidate = view.wire_candidate(&graph, ids[1], 2, pin_pos, origin2, scale2);
+            assert_eq!(candidate.map(|c| (c.node, c.pin)), Some((ids[2], 0)));
+        });
+
+        // 切换选区也不应重建空间索引。
+        views.sync(Some(graph.clone()), Some(ids[5]), "spatial-select".into());
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            let (origin, scale) = view.transform(&graph);
+            let shifted_b = origin + (graph.node(ids[10]).unwrap().position + Vec2::new(40., 30.)) * scale;
+            view.update_hover(&graph, shifted_b, origin, scale);
+            assert_eq!(view.hover.hovered_node, Some(ids[10]));
+            let spatial = view.render_caches.node_spatial.borrow();
+            assert_eq!(spatial.rebuilds, 1, "pan and selection must not rebuild node spatial index");
+            assert!(spatial.hits >= 4);
+        });
+    }
+
+    #[test]
+    fn vfx_overlay_renders_and_expires_without_rebuilding_pan_cache() {
+        let mut graph = BlueprintEditor::new();
+        let a = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(60., 80.));
+        let b = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(340., 80.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(a), "vfx-overlay".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(1280., 860.), Default::default());
+        let mut font = eui::FontAtlas::default();
+        let mut paint_once = |scene: &eui::UiScene| {
+            let mut renderer = Renderer::new(&mut font, None);
+            scene.root().render(&mut renderer);
+            renderer.into_mesh()
+        };
+        let baseline_mesh = paint_once(&scene);
+        let geometry = views.canvas_geometry().unwrap();
+        let rebuilds_before = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(!view.widget_policy().needs_frame);
+            assert!(view.render_caches.cache_presented.get());
+            view.render_caches.pan_cache.borrow().rebuilds
+        };
+
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            let accent = view.colors().palette.accent;
+            view.vfx.spawn_click_ripple(Vec2::new(180., 140.), accent);
+            view.vfx.spawn_pin_burst(Vec2::new(260., 120.), accent);
+            view.vfx.spawn_node_pulse(b, accent);
+            assert_eq!(view.vfx.len(), 3);
+            assert!(view.widget_policy().needs_frame);
+            view.dirty = true;
+        });
+
+        let vfx_mesh = paint_once(&scene);
+        assert_ne!(baseline_mesh.vertices, vfx_mesh.vertices, "VFX overlay must emit visible geometry");
+        {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.render_caches.cache_presented.get());
+            assert_eq!(
+                view.render_caches.pan_cache.borrow().rebuilds,
+                rebuilds_before,
+                "VFX overlay must never rebuild PanCache"
+            );
+        }
+
+        // 推进超过生命周期后自动结束，不再请求动画帧。
+        let motion = eui::MotionTheme::default();
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.update_frame(0.5, motion);
+            assert!(!view.vfx.is_active());
+            assert!(!view.widget_policy().needs_frame);
+            // 减少动效模式下立即清空。
+            view.vfx.spawn_click_ripple(Vec2::new(100., 100.), Color32::white());
+            assert!(view.vfx.is_active());
+            view.update_frame(0.016, eui::MotionTheme { reduced_motion: true, ..motion });
+            assert!(!view.vfx.is_active());
+            assert!(!view.widget_policy().needs_frame);
+        });
+    }
+
+    #[test]
     fn dense_node_drag_reuses_static_wires_and_node_meshes() {
         let mut graph = BlueprintEditor::new();
         let mut first = None;

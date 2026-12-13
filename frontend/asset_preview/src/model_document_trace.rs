@@ -500,6 +500,14 @@ impl ModelDocument {
             parameters.trace.diffuse_bounces = submitted.trace.diffuse_bounces;
             parameters.trace.glossy_bounces = submitted.trace.glossy_bounces;
             parameters.trace.roulette_start = submitted.trace.roulette_start;
+            // A size or SPP edit belongs to the live viewport. Keep the
+            // original qualification even while its first reply is pending.
+            let output = parameters.output.clone();
+            parameters.output.size = submitted.output.size;
+            parameters.output.samples_per_pixel = submitted.output.samples_per_pixel;
+            if &parameters != submitted {
+                parameters.output = output;
+            }
         }
         if self.trace.parameters.as_ref() != Some(&parameters) {
             self.trace.generation = self
@@ -560,6 +568,10 @@ impl ModelDocument {
                             .producer
                             .set_model_denoise(self.controls.trace_denoise_mode());
                         self.trace.view.producer.set_model_sampling(&self.controls);
+                        self.trace
+                            .view
+                            .producer
+                            .set_model_target(current.output.samples_per_pixel);
                         self.trace.issue = None;
                         self.trace.view.qualified = true;
                         self.trace.view.producer.set_paused(self.trace.view.paused);

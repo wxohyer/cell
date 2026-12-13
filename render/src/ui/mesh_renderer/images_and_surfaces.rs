@@ -9,9 +9,11 @@ impl UiMeshRenderer {
         mesh: &UiMesh,
         vertices: &[GpuVertex],
         indices: &[u32],
+        live_index_ranges: &[Range<u32>],
     ) {
         self.draw_images.clear();
         self.draw_ranges.clear();
+        self.live_draw_mask.clear();
         self.vector_errors.clear();
         if mesh.paint_images.is_empty() {
             if !indices.is_empty() {
@@ -21,6 +23,7 @@ impl UiMeshRenderer {
             if let Some(vectors) = &mut self.vectors {
                 vectors.clear_unused();
             }
+            self.apply_live_index_splits(live_index_ranges);
             return;
         }
         let scale = ctx.surface_config().map_or(1.0, |c| {
@@ -41,8 +44,62 @@ impl UiMeshRenderer {
         );
         self.draw_ranges = draw_ranges;
         self.draw_images = draw_images;
+        self.apply_live_index_splits(live_index_ranges);
         for error in &self.vector_errors {
             log::warn!("vector preparation: {error}");
+        }
+    }
+
+    fn apply_live_index_splits(&mut self, live_index_ranges: &[Range<u32>]) {
+        if live_index_ranges.is_empty() {
+            self.live_draw_mask.resize(self.draw_ranges.len(), false);
+            return;
+        }
+        let old_ranges = std::mem::take(&mut self.draw_ranges);
+        let old_images = std::mem::take(&mut self.draw_images);
+        let mut live_cursor = 0usize;
+        for (range, image) in old_ranges.into_iter().zip(old_images) {
+            let mut pos = range.start;
+            let end = range.end;
+            while live_cursor < live_index_ranges.len()
+                && live_index_ranges[live_cursor].end <= pos
+            {
+                live_cursor += 1;
+            }
+            let mut scan = live_cursor;
+            while pos < end {
+                if scan < live_index_ranges.len() {
+                    let live = &live_index_ranges[scan];
+                    if live.start >= end {
+                        self.draw_ranges.push(pos..end);
+                        self.draw_images.push(image.clone());
+                        self.live_draw_mask.push(false);
+                        break;
+                    }
+                    if pos < live.start {
+                        let static_end = live.start.min(end);
+                        self.draw_ranges.push(pos..static_end);
+                        self.draw_images.push(image.clone());
+                        self.live_draw_mask.push(false);
+                        pos = static_end;
+                    }
+                    if pos < end && pos < live.end {
+                        let live_end = live.end.min(end);
+                        self.draw_ranges.push(pos..live_end);
+                        self.draw_images.push(image.clone());
+                        self.live_draw_mask.push(true);
+                        pos = live_end;
+                    }
+                    if pos >= live.end {
+                        scan += 1;
+                    }
+                } else {
+                    self.draw_ranges.push(pos..end);
+                    self.draw_images.push(image.clone());
+                    self.live_draw_mask.push(false);
+                    break;
+                }
+            }
         }
     }
 

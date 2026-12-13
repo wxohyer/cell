@@ -7,7 +7,34 @@ impl UiMeshBuilder {
         Self {
             mesh: UiMesh::default(),
             tessellation_tolerance: 0.25,
+            live_region_depth: 0,
         }
+    }
+
+    pub fn begin_live_region(&mut self) {
+        self.live_region_depth = self.live_region_depth.saturating_add(1);
+    }
+
+    pub fn end_live_region(&mut self) {
+        self.live_region_depth = self.live_region_depth.saturating_sub(1);
+    }
+
+    pub fn take_live_region_depth(&mut self) -> usize {
+        std::mem::take(&mut self.live_region_depth)
+    }
+
+    pub fn restore_live_region_depth(&mut self, depth: usize) {
+        self.live_region_depth = depth;
+    }
+
+    pub(super) fn record_range(&mut self, kind: UiPrimitiveKind, start: usize) {
+        self.mesh
+            .record_range_with_live(kind, start, self.live_region_depth > 0);
+    }
+
+    pub(super) fn record_draw_range(&mut self, kind: UiDrawKind, start: usize, count: usize) {
+        self.mesh
+            .record_draw_range_with_live(kind, start, count, self.live_region_depth > 0);
     }
 
     pub fn with_tolerance(mut self, tolerance: f32) -> Self {
@@ -158,7 +185,7 @@ impl UiMeshBuilder {
                 base + 2,
                 base + 3,
             ]);
-            self.mesh.record_range(UiPrimitiveKind::Fill, start);
+            self.record_range(UiPrimitiveKind::Fill, start);
         }
 
         if let Some(stroke) = stroke.filter(|s| s.is_visible()) {
@@ -213,7 +240,7 @@ impl UiMeshBuilder {
         self.mesh
             .indices
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self.record_range(UiPrimitiveKind::Fill, start);
         self
     }
 
@@ -252,7 +279,7 @@ impl UiMeshBuilder {
                 base + index as u32 + 1,
             ]);
         }
-        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self.record_range(UiPrimitiveKind::Fill, start);
         self
     }
 
@@ -310,7 +337,7 @@ impl UiMeshBuilder {
                 ]);
             }
         }
-        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self.record_range(UiPrimitiveKind::Fill, start);
         self
     }
 
@@ -470,6 +497,7 @@ impl UiMeshBuilder {
                     start: 0,
                     count: end - threshold,
                     kind: range.kind,
+                    live: range.live,
                 });
             }
         }
@@ -585,11 +613,11 @@ impl UiMeshBuilder {
         self.mesh
             .indices
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self.record_range(UiPrimitiveKind::Fill, start);
     }
 
     pub fn append_mesh(&mut self, mesh: &UiMesh) {
-        self.mesh.append(mesh);
+        self.mesh.append_with_live(mesh, self.live_region_depth > 0);
     }
 
     /// 追加全屏后处理效果到当前帧网格。

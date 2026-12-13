@@ -6,6 +6,7 @@ pub(crate) struct CompiledUiMesh {
     pub(crate) vertices: Vec<GpuVertex>,
     pub(crate) indices: Vec<u32>,
     pub(super) primitive_ranges: Vec<UiPrimitiveRange>,
+    pub(super) live_index_ranges: Vec<Range<u32>>,
     pub(super) paint_range_count: usize,
 }
 
@@ -76,12 +77,14 @@ pub(crate) fn compile_ui_mesh(mesh: &UiMesh) -> CompiledUiMesh {
             vertices,
             indices,
             primitive_ranges,
+            live_index_ranges: Vec::new(),
             paint_range_count: usize::from(!mesh.is_empty()),
         };
     }
 
     let mut indices = Vec::with_capacity(mesh.indices.len() + mesh.glyphs.len() * 6);
     let mut primitive_ranges = Vec::with_capacity(mesh.primitive_ranges().len());
+    let mut live_index_ranges: Vec<Range<u32>> = Vec::new();
     let mut primitive_cursor = 0;
 
     for draw in mesh.draw_ranges() {
@@ -134,12 +137,23 @@ pub(crate) fn compile_ui_mesh(mesh: &UiMesh) -> CompiledUiMesh {
                 });
             }
         }
+        let output_end = indices.len() as u32;
+        if draw.live && output_end > output_start {
+            if let Some(last) = live_index_ranges.last_mut()
+                && last.end == output_start
+            {
+                last.end = output_end;
+            } else {
+                live_index_ranges.push(output_start..output_end);
+            }
+        }
     }
 
     CompiledUiMesh {
         vertices,
         indices,
         primitive_ranges,
+        live_index_ranges,
         paint_range_count: mesh.draw_ranges().len(),
     }
 }
@@ -310,3 +324,41 @@ pub(super) fn buffer_capacity(required: u64) -> u64 {
     required.max(256).next_power_of_two()
 }
 
+
+
+#[cfg(test)]
+mod live_region_tests {
+    use super::*;
+    use cell_graphics::UiMeshBuilder;
+    use math::{Color32, Rect, Vec2};
+
+    #[test]
+    fn compile_ui_mesh_collects_contiguous_live_index_ranges() {
+        let mut builder = UiMeshBuilder::new();
+        builder.add_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(10.0, 10.0)),
+            Some(Color32::white()),
+            None,
+        );
+        builder.begin_live_region();
+        builder.add_rect(
+            Rect::from_min_max(Vec2::new(10.0, 0.0), Vec2::new(30.0, 20.0)),
+            Some(Color32::from_rgb(40, 80, 120)),
+            None,
+        );
+        builder.add_rect(
+            Rect::from_min_max(Vec2::new(12.0, 2.0), Vec2::new(28.0, 18.0)),
+            Some(Color32::from_rgb(80, 120, 160)),
+            None,
+        );
+        builder.end_live_region();
+        builder.add_rect(
+            Rect::from_min_max(Vec2::new(30.0, 0.0), Vec2::new(40.0, 10.0)),
+            Some(Color32::white()),
+            None,
+        );
+        let compiled = compile_ui_mesh(&builder.finish());
+        assert_eq!(compiled.indices.len(), 24);
+        assert_eq!(compiled.live_index_ranges, vec![6..18]);
+    }
+}

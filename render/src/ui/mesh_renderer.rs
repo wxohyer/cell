@@ -231,6 +231,7 @@ pub enum UiDebugMode {
     Overlay,
 }
 
+#[derive(Clone)]
 enum DrawImage {
     Atlas,
     Prepared(Arc<PreparedVector>),
@@ -594,6 +595,7 @@ pub struct UiMeshRenderer {
     uploaded_indices: Vec<u32>,
     primitive_ranges: Vec<UiPrimitiveRange>,
     draw_ranges: Vec<Range<u32>>,
+    live_draw_mask: Vec<bool>,
     paint_range_count: usize,
     mesh_upload_bytes: u64,
     atlas_upload_bytes: u64,

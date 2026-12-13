@@ -26,7 +26,7 @@ impl View {
         r.push_clip(self.bounds);
         match self.kind {
             Kind::Hierarchy => self.paint_hierarchy(r, &s),
-            Kind::Canvas => {
+            Kind::Canvas => r.render_live_region(|r| {
                 r.draw_rect(
                     self.bounds,
                     Some(self.colors().grid_style().background),
@@ -55,7 +55,7 @@ impl View {
                 self.org.organization_controls.render(r, self.colors());
                 self.draw_organization_properties_controls(r);
                 self.paint_operation_feedback(r, &s);
-            }
+            }),
         }
         r.pop_clip();
     }

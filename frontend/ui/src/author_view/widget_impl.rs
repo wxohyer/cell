@@ -165,7 +165,7 @@ impl Widget for AuthorView {
                     draw_row(r, i, tag, self.keyboard_row == i);
                 }
             }
-            Kind::Canvas => {
+            Kind::Canvas => r.render_live_region(|r| {
                 let viewport = self.bounds;
                 let design_mode = s.mode == UiAuthorMode::Design;
                 let displayed = self
@@ -800,7 +800,7 @@ impl Widget for AuthorView {
                     self.render_canvas_rulers(r, &s, &style);
                     self.render_context_menu(r, &s, &style);
                 }
-            }
+            }),
         }
         r.pop_clip();
     }

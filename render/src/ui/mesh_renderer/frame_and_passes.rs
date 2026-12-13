@@ -216,18 +216,23 @@ impl UiMeshRenderer {
         for (draw_index, (range, image)) in
             self.draw_ranges.iter().zip(&self.draw_images).enumerate()
         {
-            let is_live_external = match image {
-                DrawImage::External(id) => {
-                    if let Some(surface_target) = self.surface_targets.get(*id) {
-                        surface_target_ptrs.push((*id, Arc::as_ptr(surface_target) as usize));
-                        false
-                    } else {
-                        true
+            let marked_live = self.live_draw_mask.get(draw_index).copied().unwrap_or(false);
+            let is_live = if marked_live {
+                true
+            } else {
+                match image {
+                    DrawImage::External(id) => {
+                        if let Some(surface_target) = self.surface_targets.get(*id) {
+                            surface_target_ptrs.push((*id, Arc::as_ptr(surface_target) as usize));
+                            false
+                        } else {
+                            true
+                        }
                     }
+                    DrawImage::Atlas | DrawImage::Prepared(_) => false,
                 }
-                DrawImage::Atlas | DrawImage::Prepared(_) => false,
             };
-            if is_live_external {
+            if is_live {
                 flush_static(
                     &mut current_start,
                     draw_index,
@@ -235,7 +240,16 @@ impl UiMeshRenderer {
                     &mut segment_plans,
                     &mut steps,
                 );
-                steps.push(RetainedCompositeStep::LiveExternalDraw { draw_index });
+                if let Some(RetainedCompositeStep::LiveDrawRange { end, .. }) = steps.last_mut()
+                    && *end == draw_index
+                {
+                    *end = draw_index + 1;
+                } else {
+                    steps.push(RetainedCompositeStep::LiveDrawRange {
+                        start: draw_index,
+                        end: draw_index + 1,
+                    });
+                }
             } else {
                 if current_start.is_none() {
                     current_start = Some(draw_index);
@@ -257,8 +271,9 @@ impl UiMeshRenderer {
             return Ok(false);
         }
 
+        let static_content_hash = self.hash_static_segments(&segment_plans);
         let key = RetainedUiKey::new(
-            self.mesh_content_revision,
+            static_content_hash,
             physical_size,
             self.logical_size,
             self.translation,
@@ -479,8 +494,54 @@ impl UiMeshRenderer {
         }
     }
 
+    fn hash_static_segments(&self, segment_plans: &[RetainedSegmentPlan]) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mix = |hash: &mut u64, bytes: &[u8]| {
+            for &b in bytes {
+                *hash ^= u64::from(b);
+                *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        mix(&mut hash, &(segment_plans.len() as u64).to_le_bytes());
+        for plan in segment_plans {
+            mix(&mut hash, &[u8::from(plan.opaque_clear)]);
+            mix(
+                &mut hash,
+                &(plan.draw_indices.len() as u64).to_le_bytes(),
+            );
+            for draw_index in plan.draw_indices.clone() {
+                match &self.draw_images[draw_index] {
+                    DrawImage::Atlas => mix(&mut hash, &[0u8]),
+                    DrawImage::External(id) => {
+                        mix(&mut hash, &[1u8]);
+                        mix(&mut hash, &id.raw().to_le_bytes());
+                    }
+                    DrawImage::Prepared(img) => {
+                        mix(&mut hash, &[2u8]);
+                        mix(
+                            &mut hash,
+                            &(Arc::as_ptr(img) as usize as u64).to_le_bytes(),
+                        );
+                    }
+                }
+                let range = &self.draw_ranges[draw_index];
+                mix(
+                    &mut hash,
+                    &((range.end - range.start) as u64).to_le_bytes(),
+                );
+                let start = range.start as usize;
+                let end = (range.end as usize).min(self.uploaded_indices.len());
+                for &vertex_idx in &self.uploaded_indices[start..end] {
+                    if let Some(vertex) = self.uploaded_vertices.get(vertex_idx as usize) {
+                        mix(&mut hash, bytemuck::bytes_of(vertex));
+                    }
+                }
+            }
+        }
+        hash
+    }
+
     fn draw_retained_composite<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
-        let mut ui_buffers_bound = false;
         for &step in self.retained_layer.steps() {
             match step {
                 RetainedCompositeStep::BlitSegment {
@@ -497,39 +558,9 @@ impl UiMeshRenderer {
                     });
                     pass.set_bind_group(0, &segment.bind_group, &[]);
                     pass.draw(0..3, 0..1);
-                    ui_buffers_bound = false;
                 }
-                RetainedCompositeStep::LiveExternalDraw { draw_index } => {
-                    let Some(range) = self.draw_ranges.get(draw_index) else {
-                        continue;
-                    };
-                    let Some(DrawImage::External(id)) = self.draw_images.get(draw_index) else {
-                        continue;
-                    };
-                    let Some(binding) = self.resolve_image_bind_group(*id) else {
-                        continue;
-                    };
-                    let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer)
-                    else {
-                        continue;
-                    };
-                    let encoded = self.resolve_image_target(*id).is_some_and(|target| {
-                        target.encoding() != ExternalImageEncoding::LinearPremultiplied
-                    });
-                    pass.set_pipeline(if encoded {
-                        &self.pipeline_external_srgb
-                    } else {
-                        &self.pipeline_main
-                    });
-                    if !ui_buffers_bound {
-                        pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-                        pass.set_bind_group(1, &self.glyph_bind_group, &[]);
-                        pass.set_vertex_buffer(0, vertex.slice(..));
-                        pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
-                        ui_buffers_bound = true;
-                    }
-                    pass.set_bind_group(2, binding, &[]);
-                    pass.draw_indexed(range.clone(), 0, 0..1);
+                RetainedCompositeStep::LiveDrawRange { start, end } => {
+                    self.draw_main_range(pass, start..end);
                 }
             }
         }

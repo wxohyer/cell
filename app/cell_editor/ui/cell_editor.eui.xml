@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ApplicationLayerHost id="application-layers">
   <Content>
-    <Workbench id="workbench" class="ce-shell" primary-side="left" panel-position="bottom" primary-size="260" secondary-size="300" panel-size="280">
+    <Workbench id="workbench" render-surface="cached" class="ce-shell" primary-side="left" panel-position="bottom" primary-size="260" secondary-size="300" panel-size="280">
       <TitleBar>
         <LayoutControl target="primary-side-bar" placement="leading"/>
         <LayoutControl target="panel" placement="trailing"/>
@@ -165,7 +165,7 @@
         </SideBarHost>
       </SecondarySideBar>
       <PanelRegion>
-        <SideBarHost id="panel-host" class="ce-project-panel" selected-key="project">
+        <SideBarHost id="panel-host" render-surface="cached" class="ce-project-panel" selected-key="project">
           <SideBarPage key="project" title="PROJECT" movable="true" icon-ref="cell/editor/project-browser">
             <Retainer><ProjectBrowser id="project-browser" class="ce-project-browser" state="no-project" title="PROJECT" message="尚未打开项目" view-mode="tiles" source-tree-visible="true" asset-view-visible="true"/></Retainer>
           </SideBarPage>

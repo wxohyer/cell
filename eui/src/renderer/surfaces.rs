@@ -242,9 +242,16 @@ impl<'a> Renderer<'a> {
             origin: start,
             samples: Vec::new(),
         });
+        let saved_live_depth = self
+            .imported_surfaces
+            .is_some()
+            .then(|| self.builder.take_live_region_depth());
         self.surface_depth += 1;
         widget.render(self);
         self.surface_depth -= 1;
+        if let Some(depth) = saved_live_depth {
+            self.builder.restore_live_region_depth(depth);
+        }
         let replacements = self
             .surface_replacements
             .take()
@@ -390,6 +397,14 @@ impl<'a> Renderer<'a> {
 
     pub(crate) fn is_recording_widgets(&self) -> bool {
         self.widget_capture.is_some()
+    }
+
+    /// 将一段动态交互画布（如蓝图画布、UI 编辑器画布）的绘制标记为 live 区域，
+    /// 使整窗离屏保留层（RetainedUiLayer）可以持续复用外围 UI 根缓存，仅实时绘制该画布。
+    pub fn render_live_region(&mut self, paint: impl FnOnce(&mut Self)) {
+        self.builder.begin_live_region();
+        paint(self);
+        self.builder.end_live_region();
     }
 
     /// 记录当前网格游标，调用方随后可通过 end_capture 提取新增部分。

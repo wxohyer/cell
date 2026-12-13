@@ -3,9 +3,16 @@
 fn workbench_declares_both_sidebars_as_surface_boundaries() {
     use super::*;
     let app = CellEditor::new();
-    let policies = app.declarative.output().surface_policies();
-    assert_eq!(policies.len(), 2);
-    for owner in [app.ids.primary_side_bar, app.ids.secondary_side_bar] {
+    let output = app.declarative.output();
+    let policies = output.surface_policies();
+    let panel_host = output.id("panel-host").expect("panel-host id");
+    assert_eq!(policies.len(), 4);
+    for owner in [
+        app.ids.workbench,
+        app.ids.primary_side_bar,
+        app.ids.secondary_side_bar,
+        panel_host,
+    ] {
         assert!(policies.contains(&(owner, eui::UiSurfacePolicy::Cached)));
     }
 }

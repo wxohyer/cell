@@ -34,6 +34,7 @@ impl View {
             return;
         }
         if let Some(gesture) = self.interaction.gesture.take() {
+            self.vfx.end_node_grab();
             ctx.set_cursor_icon(eui::CursorIcon::Default);
             self.interaction.gesture_geometry = None;
             let context = gesture.context();

@@ -1,11 +1,12 @@
 //! Integration regressions for the production Host; no parallel author model.
 #[test]
-fn workbench_caches_sidebars_and_project_panel_but_not_live_editor_area() {
+fn workbench_caches_shell_activity_bar_sidebars_and_project_panel() {
     use super::*;
     let app = CellEditor::new();
     let policies = app.declarative.output().surface_policies();
-    assert_eq!(policies.len(), 4);
+    assert_eq!(policies.len(), 5);
     for owner in [
+        app.ids.workbench,
         app.ids.activity_bar,
         app.ids.primary_side_bar,
         app.ids.secondary_side_bar,

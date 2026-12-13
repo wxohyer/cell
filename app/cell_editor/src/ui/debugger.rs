@@ -63,6 +63,7 @@ pub(super) struct DebuggerUi {
     breakpoint_offset: usize,
     selected_breakpoint: Option<BreakpointTarget>,
     surfaced_pause: Option<cell_runtime::DebugTaskLease>,
+    last_run_state: Option<cell_runtime::RunState>,
 }
 
 use blueprint_editor_frontend::debugger::{
@@ -482,6 +483,9 @@ impl CellEditor {
         }
     }
     fn refresh_runtime_debugger(&mut self, force: bool) -> Result<(), String> {
+        self.refresh_runtime_debugger_checking_changes(force).map(|_| ())
+    }
+    fn refresh_runtime_debugger_checking_changes(&mut self, force: bool) -> Result<bool, String> {
         let proof = self.authorize_debug_access(DebugAccess::Inspect)?;
         // List positions are presentation only. A retired call must not silently
         // select a different task that moves into the same position.
@@ -493,7 +497,7 @@ impl CellEditor {
                     .map(|target| (target.task, target.scope))
             })
             .flatten();
-        let (targets, lease) = {
+        let (targets, lease, run_state) = {
             let shared = self.application_run_ui.shared.borrow();
             let live = shared.as_ref().ok_or("运行已退休")?;
             let session = live.run.session();
@@ -502,10 +506,12 @@ impl CellEditor {
                     .debug_targets(session.limits().tasks.min(1024))
                     .map_err(|e| e.to_string())?,
                 session.debug_selection(),
+                live.run.observe().state,
             )
         };
         let changed = self.debugger_ui.proof != Some(proof)
             || self.debugger_ui.lease != lease
+            || self.debugger_ui.last_run_state != Some(run_state)
             || self
                 .debugger_ui
                 .targets
@@ -516,6 +522,7 @@ impl CellEditor {
                     .map(|t| (t.task, t.scope, std::mem::discriminant(&t.state))));
         self.debugger_ui.proof = Some(proof);
         self.debugger_ui.lease = lease;
+        self.debugger_ui.last_run_state = Some(run_state);
         self.debugger_ui.targets = targets;
         self.debugger_ui.selected = selected_call.and_then(|(task, scope)| {
             self.debugger_ui
@@ -557,12 +564,20 @@ impl CellEditor {
                 })
                 .into();
         }
+        let mounted = self.debugger_ui.view.is_none();
         self.debugger_ui.projection_stale |= force || changed;
-        if self.debugger_ui.view.is_none() {
+        if mounted {
             self.mount_runtime_debugger()?;
         }
-        self.sync_runtime_debugger();
-        Ok(())
+        let should_sync = force
+            || changed
+            || mounted
+            || self.debugger_ui.projection_stale
+            || self.debugger_ui.inspection.retire_widgets;
+        if should_sync {
+            self.sync_runtime_debugger();
+        }
+        Ok(should_sync)
     }
     fn mount_runtime_debugger(&mut self) -> Result<(), String> {
         self.refresh_breakpoint_page();
@@ -1012,11 +1027,15 @@ impl CellEditor {
         // directory in refresh_runtime_debugger; unchanged rows keep their
         // widgets. This observation does not advance the VM, clock or Host.
         let has_live_run = self.application_run_ui.shared.borrow().is_some();
-        if self.debugger_ui.view.is_some()
-            && has_live_run
-            && let Err(error) = self.refresh_runtime_debugger(false)
-        {
-            self.report_breakpoint_error(error);
+        let mut synced = false;
+        if self.debugger_ui.view.is_some() && has_live_run {
+            match self.refresh_runtime_debugger_checking_changes(false) {
+                Ok(did_sync) => synced |= did_sync,
+                Err(error) => {
+                    self.report_breakpoint_error(error);
+                    synced = true;
+                }
+            }
         }
         if self.debugger_ui.view.is_some()
             && (self.debugger_ui.start_graph != self.project_controller.blueprint_edit_context()
@@ -1025,15 +1044,22 @@ impl CellEditor {
         {
             self.debugger_ui.projection_stale = true;
             self.sync_runtime_debugger();
+            synced = true;
         }
         if self.debugger_ui.proof.is_none() {
-            if self.application_run_ui.shared.borrow().is_some()
-                && let Err(error) = self.refresh_runtime_debugger(true)
-            {
-                self.debugger_ui.status = error;
+            if has_live_run {
+                match self.refresh_runtime_debugger_checking_changes(true) {
+                    Ok(did_sync) => synced |= did_sync,
+                    Err(error) => {
+                        self.debugger_ui.status = error;
+                        self.sync_runtime_debugger();
+                        synced = true;
+                    }
+                }
+            }
+            if !synced && self.debugger_ui.needs_frame() {
                 self.sync_runtime_debugger();
             }
-            self.sync_runtime_debugger();
             return self.debugger_ui.needs_frame();
         }
         let result = (|| -> Result<(), String> {
@@ -1124,9 +1150,7 @@ impl CellEditor {
             self.debugger_ui.status = error;
             self.sync_runtime_debugger();
         }
-        if self.debugger_ui.view.is_some() {
-            self.sync_runtime_debugger();
-        }
+        let _ = synced;
         self.debugger_ui.needs_frame()
     }
 

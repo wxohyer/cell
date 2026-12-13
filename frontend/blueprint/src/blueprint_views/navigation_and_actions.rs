@@ -320,14 +320,12 @@ impl BlueprintViews {
                 view.camera.hovered_return_pill = false;
                 view.zoom_by(point, zoom_factor, &document);
                 let applied = view.apply_rubber_band_pan(pan, &document);
-                if pan != Vec2::ZERO {
-                    if view.pan_overscroll(&document).length_squared() > 0.01 {
-                        view.camera.pan_inertia.cancel();
-                        view.camera.pan_bouncing = true;
-                    } else if applied != Vec2::ZERO {
-                        view.camera.pan_bouncing = false;
-                        view.camera.pan_inertia.push(applied, 1. / 60.);
-                    }
+                if view.pan_overscroll(&document).length_squared() > 0.01 {
+                    view.camera.pan_inertia.cancel();
+                    view.camera.pan_bouncing = true;
+                } else if pan != Vec2::ZERO && applied != Vec2::ZERO {
+                    view.camera.pan_bouncing = false;
+                    view.camera.pan_inertia.push(applied, 1. / 60.);
                 }
                 view.dirty = true;
                 if suppress_wheel {
@@ -537,6 +535,7 @@ impl BlueprintViews {
                             gpu.invalidate();
                             view.render_caches.gpu_presented.set(false);
                             let mut state = self.state.borrow_mut();
+                            state.viewport.grid.invalidate();
                             frame.images.unregister(state.viewport.grid.image);
                             state.epoch = state.epoch.wrapping_add(1);
                             return Ok(());
@@ -547,15 +546,17 @@ impl BlueprintViews {
                                 .map_err(|error| error.to_string())?;
                         }
                     }
-                    self.state.borrow_mut().viewport.grid.encode_styled(
+                    let gpu_active = view.render_caches.gpu_presented.get();
+                    let mesh_key = gpu_active.then(|| {
+                        gpu.content_key(&font, &images, geometry.origin - geometry.bounds.min)
+                    }).flatten();
+                    self.state.borrow_mut().viewport.grid.encode_styled_with_key(
                         frame,
                         geometry.bounds,
                         geometry.origin,
                         geometry.scale,
-                        view.render_caches
-                            .gpu_presented
-                            .get()
-                            .then(|| gpu.renderer()),
+                        gpu_active.then(|| gpu.renderer()),
+                        mesh_key,
                         view.colors().grid_style(),
                     )?;
                     Ok(())
@@ -565,6 +566,7 @@ impl BlueprintViews {
                     gpu.invalidate();
                     view.render_caches.gpu_presented.set(false);
                     let mut state = self.state.borrow_mut();
+                    state.viewport.grid.invalidate();
                     frame.images.unregister(state.viewport.grid.image);
                     state.epoch = state.epoch.wrapping_add(1);
                 }

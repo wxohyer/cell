@@ -120,7 +120,7 @@ impl Default for GlobalPreferences {
             show_status_fps: false,
             ui_realtime_rendering: false,
             scene_realtime_rendering: false,
-            ui_offscreen_rendering: false,
+            ui_offscreen_rendering: true,
             model_preview_ray_tracing: false,
             mcp_enabled: true,
             mcp_allow_write: false,

@@ -1660,6 +1660,372 @@ mod tests {
     }
 
     #[test]
+    fn selection_and_wire_drag_keep_pan_cache_without_rebuilds() {
+        let mut graph = BlueprintEditor::new();
+        let a = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 60.));
+        let b = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(320., 60.));
+        let c = graph.add_node(blueprint_editor::NodeTemplate::PrintString, Vec2::new(600., 60.));
+        graph.connect(a, 0, b, 0).unwrap();
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(a), "select-cache".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(1280., 860.), Default::default());
+        let mut font = eui::FontAtlas::default();
+        let mut paint_once = |scene: &eui::UiScene| {
+            let mut renderer = Renderer::new(&mut font, None);
+            scene.root().render(&mut renderer);
+            renderer.into_mesh()
+        };
+        let mesh_a = paint_once(&scene);
+        let before = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.render_caches.cache_presented.get());
+            view.render_caches.pan_cache.borrow().rebuilds
+        };
+
+        // 切换选区到 b、多选 [a, b, c]、清空选区都不应重建静态平移缓存。
+        views.sync(Some(graph.clone()), Some(b), "select-b".into());
+        let mesh_b = paint_once(&scene);
+        assert_ne!(mesh_a.vertices, mesh_b.vertices, "selection outline must still render dynamically");
+        views.state.borrow_mut().selection.selected_nodes = vec![a, b, c];
+        let _ = paint_once(&scene);
+        views.sync(Some(graph.clone()), None, "select-none".into());
+        let _ = paint_once(&scene);
+        let after_select = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.render_caches.cache_presented.get());
+            (
+                view.render_caches.pan_cache.borrow().rebuilds,
+                view.render_caches.pan_cache.borrow().hits,
+            )
+        };
+        assert_eq!(after_select.0, before, "selection changes must not rebuild PanCache");
+        assert!(after_select.1 >= 3);
+
+        // 拖拽连线手势期间应继续复用 PanCache，不退回全图重绘。
+        let geometry = views.canvas_geometry().unwrap();
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.interaction.gesture = Some(Gesture::Wire {
+                context: geometry.context,
+                node: a,
+                pin: 0,
+                pointer: geometry.origin + Vec2::new(200., 220.) * geometry.scale,
+                origin: geometry.origin,
+                scale: geometry.scale,
+            });
+            view.interaction.gesture_geometry = Some(geometry);
+            view.dirty = true;
+        });
+        let _ = paint_once(&scene);
+        let after_wire_drag = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            (
+                view.render_caches.cache_presented.get(),
+                view.render_caches.pan_cache.borrow().rebuilds,
+            )
+        };
+        assert!(after_wire_drag.0, "wire drag should stay on PanCache");
+        assert_eq!(after_wire_drag.1, before);
+    }
+
+    #[test]
+    fn multi_node_drag_reuses_static_wires_and_node_meshes() {
+        let mut graph = BlueprintEditor::new();
+        let a = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 60.));
+        let b = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 200.));
+        let c = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(320., 120.));
+        let d = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(620., 120.));
+        graph.connect(a, 0, c, 0).unwrap();
+        graph.connect(b, 0, c, 1).unwrap();
+        graph.connect(c, 2, d, 0).unwrap();
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(a), "multi-drag".into());
+        views.state.borrow_mut().selection.selected_nodes = vec![a, b];
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(1280., 860.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        let mut others = BTreeMap::new();
+        others.insert(b, graph.node(b).unwrap().position);
+        let start = geometry.origin + graph.node(a).unwrap().position * geometry.scale;
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.interaction.gesture = Some(Gesture::Node {
+                context: geometry.context,
+                node: a,
+                start: graph.node(a).unwrap().position,
+                position: graph.node(a).unwrap().position + Vec2::new(20., 10.),
+                others: others.clone(),
+                pointer: start,
+                origin: geometry.origin,
+                scale: geometry.scale,
+                dragging: true,
+                value_click: None,
+            });
+            view.interaction.gesture_geometry = Some(geometry);
+            view.dirty = true;
+        });
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        scene.root().render(&mut renderer);
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            if let Some(Gesture::Node { position, .. }) = view.interaction.gesture.as_mut() {
+                *position += Vec2::new(36., 18.);
+            }
+            view.dirty = true;
+        });
+        let mut renderer = Renderer::new(&mut font, None);
+        scene.root().render(&mut renderer);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let cache = view.render_caches.canvas_cache.borrow();
+        assert_eq!(cache.rebuilds, 1);
+        assert_eq!(cache.hits, 1);
+    }
+
+    #[test]
+    fn hover_and_wire_candidates_reuse_node_spatial_cache_across_pan_and_selection() {
+        let mut graph = BlueprintEditor::new();
+        let mut ids = Vec::new();
+        for idx in 0..48 {
+            let col = (idx % 8) as f32;
+            let row = (idx / 8) as f32;
+            ids.push(graph.add_node(
+                blueprint_editor::NodeTemplate::Add,
+                Vec2::new(40. + col * 240., 40. + row * 160.),
+            ));
+        }
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(ids[0]), "spatial-cache".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(1280., 860.), Default::default());
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        scene.root().render(&mut renderer);
+
+        let geometry = views.canvas_geometry().unwrap();
+        let target_a = geometry.origin + (graph.node(ids[1]).unwrap().position + Vec2::new(40., 30.)) * geometry.scale;
+        let target_b = geometry.origin + (graph.node(ids[10]).unwrap().position + Vec2::new(40., 30.)) * geometry.scale;
+
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            let (origin, scale) = view.transform(&graph);
+            view.update_hover(&graph, target_a, origin, scale);
+            assert_eq!(view.hover.hovered_node, Some(ids[1]));
+            view.update_hover(&graph, target_b, origin, scale);
+            assert_eq!(view.hover.hovered_node, Some(ids[10]));
+            // 平移相机不应使节点空间索引缓存失效。
+            view.camera.pan += Vec2::new(72., -36.);
+            let (origin2, scale2) = view.transform(&graph);
+            let shifted_a = origin2 + (graph.node(ids[1]).unwrap().position + Vec2::new(40., 30.)) * scale2;
+            view.update_hover(&graph, shifted_a, origin2, scale2);
+            assert_eq!(view.hover.hovered_node, Some(ids[1]));
+            // 拖线候选查询同样复用空间索引。
+            let pin_pos = view.pin_position(graph.node(ids[2]).unwrap(), 0, origin2, scale2);
+            let candidate = view.wire_candidate(&graph, ids[1], 2, pin_pos, origin2, scale2);
+            assert_eq!(candidate.map(|c| (c.node, c.pin)), Some((ids[2], 0)));
+        });
+
+        // 切换选区也不应重建空间索引。
+        views.sync(Some(graph.clone()), Some(ids[5]), "spatial-select".into());
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            let (origin, scale) = view.transform(&graph);
+            let shifted_b = origin + (graph.node(ids[10]).unwrap().position + Vec2::new(40., 30.)) * scale;
+            view.update_hover(&graph, shifted_b, origin, scale);
+            assert_eq!(view.hover.hovered_node, Some(ids[10]));
+            let spatial = view.render_caches.node_spatial.borrow();
+            assert_eq!(spatial.rebuilds, 1, "pan and selection must not rebuild node spatial index");
+            assert!(spatial.hits >= 4);
+        });
+    }
+
+    #[test]
+    fn vfx_overlay_renders_and_expires_without_rebuilding_pan_cache() {
+        let mut graph = BlueprintEditor::new();
+        let a = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(60., 80.));
+        let b = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(340., 80.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(a), "vfx-overlay".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(1280., 860.), Default::default());
+        let mut font = eui::FontAtlas::default();
+        let mut paint_once = |scene: &eui::UiScene| {
+            let mut renderer = Renderer::new(&mut font, None);
+            scene.root().render(&mut renderer);
+            renderer.into_mesh()
+        };
+        let baseline_mesh = paint_once(&scene);
+        let geometry = views.canvas_geometry().unwrap();
+        let rebuilds_before = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(!view.widget_policy().needs_frame);
+            assert!(view.render_caches.cache_presented.get());
+            view.render_caches.pan_cache.borrow().rebuilds
+        };
+
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            let accent = view.colors().palette.accent;
+            view.vfx.spawn_click_ripple(Vec2::new(180., 140.), accent);
+            view.vfx.spawn_pin_burst(Vec2::new(260., 120.), accent);
+            view.vfx.spawn_node_pulse(b, accent);
+            assert_eq!(view.vfx.len(), 3);
+            assert!(view.widget_policy().needs_frame);
+            view.dirty = true;
+        });
+
+        let vfx_mesh = paint_once(&scene);
+        assert_ne!(baseline_mesh.vertices, vfx_mesh.vertices, "VFX overlay must emit visible geometry");
+        {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.render_caches.cache_presented.get());
+            assert_eq!(
+                view.render_caches.pan_cache.borrow().rebuilds,
+                rebuilds_before,
+                "VFX overlay must never rebuild PanCache"
+            );
+        }
+
+        // 推进超过生命周期后自动结束，不再请求动画帧。
+        let motion = eui::MotionTheme::default();
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.update_frame(0.5, motion);
+            assert!(!view.vfx.is_active());
+            assert!(!view.widget_policy().needs_frame);
+            // 减少动效模式下立即清空。
+            view.vfx.spawn_click_ripple(Vec2::new(100., 100.), Color32::white());
+            assert!(view.vfx.is_active());
+            view.update_frame(0.016, eui::MotionTheme { reduced_motion: true, ..motion });
+            assert!(!view.vfx.is_active());
+            assert!(!view.widget_policy().needs_frame);
+        });
+    }
+
+    #[test]
+    fn node_press_grab_feedback_lifts_idles_when_held_and_settles_without_rebuilding_pan_cache() {
+        let mut graph = BlueprintEditor::new();
+        let a = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(80., 90.));
+        let _b = graph.add_node(blueprint_editor::NodeTemplate::PrintString, Vec2::new(360., 90.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(a), "node-grab-vfx".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(1280., 860.), Default::default());
+        let mut font = eui::FontAtlas::default();
+        let mut paint_once = |scene: &eui::UiScene| {
+            let mut renderer = Renderer::new(&mut font, None);
+            scene.root().render(&mut renderer);
+            renderer.into_mesh()
+        };
+        let baseline_mesh = paint_once(&scene);
+        let geometry = views.canvas_geometry().unwrap();
+        let header_pt = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let rect = view.node_rect(graph.node(a).unwrap(), geometry.origin, geometry.scale);
+            Vec2::new(rect.min.x + rect.width() * 0.5, rect.min.y + 10.0 * geometry.scale)
+        };
+        let pan_rebuilds = |scene: &eui::UiScene| {
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .render_caches
+                .pan_cache
+                .borrow()
+                .rebuilds
+        };
+
+        // 按下节点顶栏：首帧即进入抬起抓握微反馈并输出可见抬升/扫光几何。
+        scene.update_with_event(
+            Vec2::new(1280., 860.),
+            Default::default(),
+            UiEventKind::Pointer(eui::PointerEvent {
+                kind: PointerEventKind::Down,
+                button: eui::PointerButton::Primary,
+                position: header_pt,
+                pressed: true,
+                modifiers: Default::default(),
+            }),
+        );
+        {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.vfx.has_node_grab());
+            assert!(view.vfx.node_grab_lift().is_some_and(|lift| lift > 0.2));
+            assert!(view.widget_policy().needs_frame);
+        }
+        let grabbed_mesh = paint_once(&scene);
+        assert_ne!(baseline_mesh.vertices, grabbed_mesh.vertices);
+        let rebuilds_while_held = pan_rebuilds(&scene);
+
+        // 按住静止超过 0.24s 后，抬升与扫光完成，停止请求多余动画帧（零空闲唤醒），但保持锁定视觉态且不重建缓存。
+        let motion = eui::MotionTheme::default();
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.update_frame(0.30, motion);
+            assert!(view.vfx.has_node_grab());
+            assert_eq!(view.vfx.node_grab_lift(), Some(1.0));
+            assert!(!view.vfx.is_active(), "holding stationary must not spin idle frames");
+            assert!(!view.widget_policy().needs_frame);
+        });
+        let _held_steady_mesh = paint_once(&scene);
+        assert_eq!(
+            pan_rebuilds(&scene),
+            rebuilds_while_held,
+            "holding press-grab feedback must not rebuild PanCache"
+        );
+
+        // 松手后平滑回落并在 0.2s 内彻底清空，回落动画帧之间不重建静态 PanCache。
+        scene.update_with_event(
+            Vec2::new(1280., 860.),
+            Default::default(),
+            UiEventKind::Pointer(eui::PointerEvent {
+                kind: PointerEventKind::Up,
+                button: eui::PointerButton::Primary,
+                position: header_pt,
+                pressed: false,
+                modifiers: Default::default(),
+            }),
+        );
+        {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.vfx.is_active(), "release should animate smooth drop settle");
+        }
+        let _settling_mesh = paint_once(&scene);
+        let rebuilds_during_settle = pan_rebuilds(&scene);
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.update_frame(0.20, motion);
+            assert!(!view.vfx.has_node_grab());
+            assert!(!view.vfx.is_active());
+            assert!(!view.widget_policy().needs_frame);
+        });
+        let _settled_mesh = paint_once(&scene);
+        assert_eq!(
+            pan_rebuilds(&scene),
+            rebuilds_during_settle,
+            "drop-settle VFX frames must not rebuild PanCache"
+        );
+    }
+
+    #[test]
     fn dense_node_drag_reuses_static_wires_and_node_meshes() {
         let mut graph = BlueprintEditor::new();
         let mut first = None;
@@ -2485,14 +2851,31 @@ mod tests {
         let mut painter = eui::Renderer::new(&mut font, None);
         scene.root().render(&mut painter);
         let actual = painter.into_mesh();
+        let source_pin = graph.node(first).unwrap().pin(0).unwrap();
+        let target_pin = graph.node(second).unwrap().pin(0).unwrap();
+        let fusion_strength = crate::blueprint_paint::WireFusion::at(
+            near_target.distance(target),
+            geometry.scale,
+        )
+        .strength;
+        let expected_sense = crate::blueprint_paint::DragWireSense {
+            endpoint: target,
+            target_direction: target_pin.direction,
+            compatible: true,
+            strength: (0.45 + 0.55 * fusion_strength).clamp(0.0, 1.0),
+        };
         let mut expected = eui::Renderer::new(&mut font, None);
         expected.push_clip(geometry.bounds);
-        BlueprintPaint::draw_wire_drag_trimmed(
+        BlueprintPaint::draw_wire_drag_routed(
             Default::default(),
             &mut expected,
             start,
             visual_tip,
-            graph.node(first).unwrap().pin(0).unwrap().data_type,
+            source_pin.direction,
+            source_pin.data_type,
+            geometry.scale,
+            Some(expected_sense),
+            &[],
             5.5 * geometry.scale,
         );
         let wire = expected.into_mesh();
@@ -2501,7 +2884,7 @@ mod tests {
                 .vertices
                 .windows(wire.vertices.len())
                 .any(|vertices| vertices == wire.vertices.as_slice()),
-            "preview must follow the magnetic tip through fusion"
+            "preview must follow the magnetic tip with dynamic curvature alignment through fusion"
         );
         assert!(actual.vertices.iter().any(|v| v.mode < -3.5));
         pointer_event(&mut scene, near_target, PointerEventKind::Up, false);
@@ -2513,6 +2896,150 @@ mod tests {
                 ..
             }] if *from_node == first && *to_node == second
         ));
+    }
+
+    #[test]
+    fn drag_wire_avoids_intermediate_node_and_reuses_pan_cache() {
+        let mut graph = BlueprintEditor::new();
+        let source = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(60., 180.));
+        let blocker = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(320., 160.));
+        let target = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(620., 180.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(source), "wire-avoid".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(1280., 860.), Default::default());
+
+        let mut font = eui::FontAtlas::default();
+        let mut paint_once = |scene: &eui::UiScene| {
+            let mut renderer = Renderer::new(&mut font, None);
+            scene.root().render(&mut renderer);
+            renderer.into_mesh()
+        };
+        let _baseline = paint_once(&scene);
+        let geometry = views.canvas_geometry().unwrap();
+        let (start, target_pin, blocker_rect, wire_color) = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let start = view.pin_position(
+                graph.node(source).unwrap(),
+                0,
+                geometry.origin,
+                geometry.scale,
+            );
+            let target_pin = view.pin_position(
+                graph.node(target).unwrap(),
+                0,
+                geometry.origin,
+                geometry.scale,
+            );
+            let blocker_rect = view.node_rect(
+                graph.node(blocker).unwrap(),
+                geometry.origin,
+                geometry.scale,
+            );
+            let data_type = graph.node(source).unwrap().pin(0).unwrap().data_type;
+            let wire_color = crate::blueprint_paint::pin_color(data_type).with_alpha(230);
+            (start, target_pin, blocker_rect, wire_color)
+        };
+        let rebuilds_before = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .render_caches
+            .pan_cache
+            .borrow()
+            .rebuilds;
+
+        let send_ptr = |scene: &mut eui::UiScene, position: Vec2, kind: PointerEventKind, pressed: bool| {
+            scene.update_with_event(
+                Vec2::new(1280., 860.),
+                Default::default(),
+                UiEventKind::Pointer(eui::PointerEvent {
+                    kind,
+                    button: eui::PointerButton::Primary,
+                    position,
+                    pressed,
+                    modifiers: Default::default(),
+                }),
+            );
+        };
+        send_ptr(&mut scene, start, PointerEventKind::Down, true);
+        // 指针拖过中间节点来到目标引脚外围预感应区（既触发节点避让与曲度预对齐，又保持 PanCache 零重建）。
+        send_ptr(
+            &mut scene,
+            target_pin - Vec2::new(64. * geometry.scale, 0.),
+            PointerEventKind::Move,
+            true,
+        );
+        let dragged_mesh = paint_once(&scene);
+        let wire_vertices: Vec<_> = dragged_mesh
+            .vertices
+            .iter()
+            .filter(|v| v.color == wire_color && v.mode == 0.)
+            .collect();
+        assert!(!wire_vertices.is_empty(), "dragged wire should render core stroke");
+        let inner_blocker = Rect::from_min_max(
+            blocker_rect.min + Vec2::splat(3.0),
+            blocker_rect.max - Vec2::splat(3.0),
+        );
+        assert!(
+            wire_vertices.iter().all(|v| !contains(inner_blocker, v.pos)),
+            "dragged wire vertices must route around the intermediate blocker node"
+        );
+        let (first_side, rebuilds_during_drag) = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let side = view
+                .render_caches
+                .drag_wire_sides
+                .borrow()
+                .get(&blocker)
+                .copied();
+            assert!(
+                side.is_some(),
+                "detour side should be remembered for hysteresis"
+            );
+            assert!(
+                view.render_caches.cache_presented.get(),
+                "routed wire drag should stay on static PanCache"
+            );
+            (side.unwrap(), view.render_caches.pan_cache.borrow().rebuilds)
+        };
+        let _ = rebuilds_before;
+        // 继续微调拖拽终点位置：连续绘制帧之间应保持 PanCache 零重建、绕行侧滞回稳定且持续避开中间节点。
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            if let Some(Gesture::Wire { pointer, .. }) = &mut view.interaction.gesture {
+                *pointer = target_pin - Vec2::new(58. * geometry.scale, -3. * geometry.scale);
+            }
+            view.dirty = true;
+        });
+        let dragged_mesh_2 = paint_once(&scene);
+        let wire_vertices_2: Vec<_> = dragged_mesh_2
+            .vertices
+            .iter()
+            .filter(|v| v.color == wire_color && v.mode == 0.)
+            .collect();
+        assert!(
+            !wire_vertices_2.is_empty()
+                && wire_vertices_2.iter().all(|v| !contains(inner_blocker, v.pos)),
+            "continued wire drag must keep routing around the intermediate blocker node"
+        );
+        {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert_eq!(
+                view.render_caches.drag_wire_sides.borrow().get(&blocker).copied(),
+                Some(first_side),
+                "small vertical pointer motion should keep the same detour side via hysteresis"
+            );
+            assert_eq!(
+                view.render_caches.pan_cache.borrow().rebuilds,
+                rebuilds_during_drag,
+                "dragging a routed wire across frames must reuse static PanCache"
+            );
+        }
+        send_ptr(&mut scene, start, PointerEventKind::Up, false);
     }
 
     #[test]
@@ -3694,6 +4221,71 @@ mod camera_ux_tests {
             "回弹应收敛至安全边界: settled={settled_pan:?}, max_x={max_pan_x}"
         );
         assert!(!views.pan_inertia_active());
+    }
+
+    #[test]
+    fn readonly_monitored_canvas_enforces_pan_bounds_and_zoom_bounce_back() {
+        let mut graph = BlueprintEditor::new();
+        graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(60., 60.));
+        graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(340., 180.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), None, "运行冻结代码 · 只读".into());
+        views.configure_graph_trial();
+        let mut scene = eui::UiScene::from_boxed(views.canvas_widget());
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene.render(Vec2::new(800., 600.));
+
+        let center = Vec2::new(400., 300.);
+        for _ in 0..8 {
+            assert!(views.navigate_canvas(
+                &mut scene,
+                center,
+                Vec2::new(300., 0.),
+                1.0,
+                false
+            ));
+        }
+        let max_pan_x = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let (_, max_pan) = view.canvas_pan_bounds(&graph).unwrap();
+            assert!(view.camera.pan.x > max_pan.x);
+            assert!(view.camera.pan.x - max_pan.x <= 180.5);
+            assert!(view.camera.pan_bouncing);
+            max_pan.x
+        };
+        assert!(views.pan_inertia_active());
+        for _ in 0..80 {
+            views.tick_pan_inertia(&mut scene, 1. / 60.);
+        }
+        let settled = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .camera
+            .pan;
+        assert!((settled.x - max_pan_x).abs() <= 0.5);
+        assert!(!views.pan_inertia_active());
+
+        // 在安全边界附近缩小视图若导致越界，也应自动触发回弹归位。
+        assert!(views.navigate_canvas(&mut scene, Vec2::new(100., 300.), Vec2::ZERO, 0.5, false));
+        let zoom_bouncing = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .camera
+            .pan_bouncing;
+        if zoom_bouncing {
+            assert!(views.pan_inertia_active());
+            for _ in 0..80 {
+                views.tick_pan_inertia(&mut scene, 1. / 60.);
+            }
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.pan_overscroll(&graph).length() <= 0.5);
+            assert!(!views.pan_inertia_active());
+        }
     }
 
     #[test]

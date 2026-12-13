@@ -23,6 +23,10 @@ impl ExternalImageId {
         Self::allocate(&NEXT).expect("external image identity space exhausted")
     }
 
+    pub fn raw(self) -> u64 {
+        self.0
+    }
+
     fn allocate(next: &AtomicU64) -> Option<Self> {
         next.try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
             value.checked_add(1)

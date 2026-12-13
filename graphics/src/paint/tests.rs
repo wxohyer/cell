@@ -897,3 +897,43 @@ fn svg_icon_paths_generate_geometry() {
     assert!(!mesh.vertices.is_empty());
     assert!(!mesh.indices.is_empty());
 }
+
+
+#[test]
+fn live_region_splits_draw_ranges_and_propagates_through_append() {
+    let mut sub = UiMeshBuilder::new();
+    sub.add_rect(
+        Rect::from_min_max(Vec2::new(10.0, 10.0), Vec2::new(20.0, 20.0)),
+        Some(Color32::from_rgb(10, 20, 30)),
+        None,
+    );
+    let sub_mesh = sub.finish();
+
+    let mut builder = UiMeshBuilder::new();
+    builder.add_rect(
+        Rect::from_min_max(Vec2::ZERO, Vec2::new(10.0, 10.0)),
+        Some(Color32::white()),
+        None,
+    );
+    builder.begin_live_region();
+    builder.add_rect(
+        Rect::from_min_max(Vec2::new(2.0, 2.0), Vec2::new(8.0, 8.0)),
+        Some(Color32::from_rgb(200, 10, 10)),
+        None,
+    );
+    builder.append_mesh(&sub_mesh);
+    builder.end_live_region();
+    builder.add_rect(
+        Rect::from_min_max(Vec2::new(30.0, 30.0), Vec2::new(40.0, 40.0)),
+        Some(Color32::from_rgb(10, 200, 10)),
+        None,
+    );
+    let mesh = builder.finish();
+    assert_eq!(mesh.draw_ranges.len(), 3);
+    assert!(!mesh.draw_ranges[0].live);
+    assert_eq!(mesh.draw_ranges[0].count, 6);
+    assert!(mesh.draw_ranges[1].live);
+    assert_eq!(mesh.draw_ranges[1].count, 12);
+    assert!(!mesh.draw_ranges[2].live);
+    assert_eq!(mesh.draw_ranges[2].count, 6);
+}

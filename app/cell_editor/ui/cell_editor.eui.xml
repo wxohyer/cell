@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ApplicationLayerHost id="application-layers">
   <Content>
-    <Workbench id="workbench" class="ce-shell" primary-side="left" panel-position="bottom" primary-size="260" secondary-size="300" panel-size="280">
+    <Workbench id="workbench" render-surface="cached" class="ce-shell" primary-side="left" panel-position="bottom" primary-size="260" secondary-size="300" panel-size="280">
       <TitleBar>
         <LayoutControl target="primary-side-bar" placement="leading"/>
         <LayoutControl target="panel" placement="trailing"/>
@@ -115,19 +115,19 @@
             <!-- ui-library-template -->
           </SideBarPage>
           <SideBarPage key="blueprint-hierarchy-view" title="Blueprint Hierarchy" icon-ref="cell/editor/blueprint-hierarchy">
-            <VBox class="ce-graph-directory" padding="8 8 8 8">
+            <Retainer><VBox class="ce-graph-directory" padding="8 8 8 8">
               <Label id="blueprint-graph-caption" class="ce-primary-structure-title" text="图目录"/>
               <Select id="blueprint-graph-select" class="ce-graph-select"/>
               <Label id="blueprint-graph-hint" class="ce-graph-hint" text=""/>
             <!-- blueprint-hierarchy-template -->
-            </VBox>
+            </VBox></Retainer>
           </SideBarPage>
           <SideBarPage key="blueprint-library-view" title="节点库" icon-ref="cell/navigation/layout-grid">
             <!-- blueprint-library-template -->
           </SideBarPage>
-          <SideBarPage key="ui-resource-author" title="资源组合" movable="true" icon-ref="cell/navigation/layout-grid"><OverlayPanel id="ui-resource-author-panel"/></SideBarPage>
+          <SideBarPage key="ui-resource-author" title="资源组合" movable="true" icon-ref="cell/navigation/layout-grid"><Retainer><OverlayPanel id="ui-resource-author-panel"/></Retainer></SideBarPage>
           <SideBarPage key="behavior-reuse" title="声明" movable="true" icon-ref="cell/resources/blueprint-scene">
-            <OverlayPanel id="behavior-reuse-panel"/>
+            <Retainer><OverlayPanel id="behavior-reuse-panel"/></Retainer>
           </SideBarPage>
         </SideBarHost>
       </PrimarySideBar>
@@ -141,12 +141,12 @@
       </EditorArea>
       <SecondarySideBar>
         <SideBarHost id="secondary-side-bar" render-surface="cached" selected-key="properties">
-          <SideBarPage key="blueprint-variables" title="变量" movable="true" icon-ref="cell/editor/instance-variable"><OverlayPanel id="blueprint-variables-panel"/></SideBarPage>
-          <SideBarPage key="blueprint-functions" title="函数" movable="true" icon-ref="cell/editor/function"><OverlayPanel id="blueprint-functions-panel"/></SideBarPage>
-          <SideBarPage key="variable-declarations" title="变量声明" movable="false"><OverlayPanel id="variable-declarations-panel"/></SideBarPage>
-          <SideBarPage key="function-declarations" title="函数声明" movable="false"><OverlayPanel id="function-declarations-panel"/></SideBarPage>
+          <SideBarPage key="blueprint-variables" title="变量" movable="true" icon-ref="cell/editor/instance-variable"><Retainer><OverlayPanel id="blueprint-variables-panel"/></Retainer></SideBarPage>
+          <SideBarPage key="blueprint-functions" title="函数" movable="true" icon-ref="cell/editor/function"><Retainer><OverlayPanel id="blueprint-functions-panel"/></Retainer></SideBarPage>
+          <SideBarPage key="variable-declarations" title="变量声明" movable="false"><Retainer><OverlayPanel id="variable-declarations-panel"/></Retainer></SideBarPage>
+          <SideBarPage key="function-declarations" title="函数声明" movable="false"><Retainer><OverlayPanel id="function-declarations-panel"/></Retainer></SideBarPage>
           <SideBarPage key="properties" title="属性" icon-ref="cell/editor/properties">
-            <TabView id="scene-properties-tabs" tab-bar="hidden" selected-key="other" class="ce-scene-tabs">
+            <Retainer><TabView id="scene-properties-tabs" tab-bar="hidden" selected-key="other" class="ce-scene-tabs">
               <Tab key="other" title="资源属性"><Frame class="ce-side-page"><VBox class="ce-side-content">
                 <Typography class="ce-muted" variant="paragraph" slot-cross-align="stretch" bind="editor.properties-empty"/>
               </VBox></Frame></Tab>
@@ -157,20 +157,20 @@
                 <Button id="audio-asset-audition" text="播放预览" enabled="false" icon-ref="cell/actions/play"/>
               </VBox></Frame></Tab>
               <!-- editor-inspector-templates -->
-            </TabView>
+            </TabView></Retainer>
           </SideBarPage>
           <SideBarPage key="debugger" title="调试" movable="true" icon-ref="cell/actions/play">
-            <OverlayPanel id="runtime-debugger-panel"/>
+            <Retainer><OverlayPanel id="runtime-debugger-panel"/></Retainer>
           </SideBarPage>
         </SideBarHost>
       </SecondarySideBar>
       <PanelRegion>
         <SideBarHost id="panel-host" render-surface="cached" class="ce-project-panel" selected-key="project">
           <SideBarPage key="project" title="PROJECT" movable="true" icon-ref="cell/editor/project-browser">
-            <ProjectBrowser id="project-browser" class="ce-project-browser" state="no-project" title="PROJECT" message="尚未打开项目" view-mode="tiles" source-tree-visible="true" asset-view-visible="true"/>
+            <Retainer><ProjectBrowser id="project-browser" class="ce-project-browser" state="no-project" title="PROJECT" message="尚未打开项目" view-mode="tiles" source-tree-visible="true" asset-view-visible="true"/></Retainer>
           </SideBarPage>
           <SideBarPage key="run-output" title="输出" movable="true" icon-ref="cell/editor/output">
-            <OverlayPanel id="run-output-panel"/>
+            <Retainer><OverlayPanel id="run-output-panel"/></Retainer>
           </SideBarPage>
         </SideBarHost>
       </PanelRegion>

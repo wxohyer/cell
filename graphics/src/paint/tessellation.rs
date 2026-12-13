@@ -20,7 +20,7 @@ impl UiMeshBuilder {
                 .indices
                 .extend_from_slice(&[base, base + i as u32, base + i as u32 + 1]);
         }
-        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self.record_range(UiPrimitiveKind::Fill, start);
     }
 
     pub(super) fn tessellate_convex_polygon_aa(
@@ -84,7 +84,7 @@ impl UiMeshBuilder {
                 outer_index,
             ]);
         }
-        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self.record_range(UiPrimitiveKind::Fill, start);
     }
 
     pub(super) fn stroke_polyline(
@@ -256,7 +256,7 @@ impl UiMeshBuilder {
                 clip,
             });
         }
-        self.mesh.record_range(UiPrimitiveKind::Stroke, start);
+        self.record_range(UiPrimitiveKind::Stroke, start);
     }
 
     pub(super) fn stroke_open_polyline_aa(
@@ -437,7 +437,7 @@ impl UiMeshBuilder {
                 clip,
             });
         }
-        self.mesh.record_range(UiPrimitiveKind::Stroke, start);
+        self.record_range(UiPrimitiveKind::Stroke, start);
     }
 
     fn add_round_cap_clipped(&mut self, cap: RoundCap) {
@@ -581,7 +581,7 @@ impl UiMeshBuilder {
                 }
             }
         }
-        self.mesh.record_range(UiPrimitiveKind::Stroke, start);
+        self.record_range(UiPrimitiveKind::Stroke, start);
     }
 }
 

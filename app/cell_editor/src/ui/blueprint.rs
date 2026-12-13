@@ -7,6 +7,18 @@ impl CellEditor {
     pub(super) fn process_blueprint_navigation(&mut self, input: &InputFrame) {
         self.process_blueprint_breakpoint_shortcut(input);
         self.blueprint_views.begin_navigation_frame();
+        if let Some(views) = &self.shared_event_navigation.views {
+            views.begin_navigation_frame();
+            let scene = self.declarative.runtime_mut().scene_mut();
+            if let Some(canvas) = views.debug_canvas_widget()
+                && let Some(point) = input
+                    .pointer_position()
+                    .filter(|point| scene.hit_test_widget(*point) == Some(canvas))
+            {
+                Self::apply_blueprint_navigation(views, scene, input, point);
+            }
+            return;
+        }
         let overlay_focused = self
             .declarative
             .runtime()

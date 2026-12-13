@@ -221,6 +221,9 @@ pub struct UiDrawRange {
     pub kind: UiDrawKind,
     pub start: u32,
     pub count: u32,
+    /// Marks draws belonging to a live interactive canvas (e.g. Blueprint or UI Editor)
+    /// so whole-window retained UI caching can keep surrounding chrome cached.
+    pub live: bool,
 }
 
 /// Sampling coordinates used by a retained texture-backed mesh. The identity
@@ -312,6 +315,10 @@ impl UiMesh {
     }
 
     pub fn append(&mut self, mesh: &UiMesh) {
+        self.append_with_live(mesh, false);
+    }
+
+    pub fn append_with_live(&mut self, mesh: &UiMesh, force_live: bool) {
         self.post_process.merge(&mesh.post_process);
         if mesh.is_empty() {
             return;
@@ -356,22 +363,29 @@ impl UiMesh {
                 index_count: range.index_count,
             }));
         if mesh.draw_ranges.is_empty() {
-            self.record_draw_range(
+            self.record_draw_range_with_live(
                 UiDrawKind::Geometry,
                 index_offset as usize,
                 mesh.indices.len(),
+                force_live,
             );
-            self.record_draw_range(UiDrawKind::Glyph, glyph_offset as usize, mesh.glyphs.len());
+            self.record_draw_range_with_live(
+                UiDrawKind::Glyph,
+                glyph_offset as usize,
+                mesh.glyphs.len(),
+                force_live,
+            );
         } else {
             for range in &mesh.draw_ranges {
                 let offset = match range.kind {
                     UiDrawKind::Geometry => index_offset,
                     UiDrawKind::Glyph => glyph_offset,
                 };
-                self.record_draw_range(
+                self.record_draw_range_with_live(
                     range.kind,
                     (range.start + offset) as usize,
                     range.count as usize,
+                    force_live || range.live,
                 );
             }
         }
@@ -410,7 +424,7 @@ impl UiMesh {
         self.indices.extend_from_slice(&[a, b, c]);
     }
 
-    fn record_range(&mut self, kind: UiPrimitiveKind, start: usize) {
+    fn record_range_with_live(&mut self, kind: UiPrimitiveKind, start: usize, live: bool) {
         let end = self.indices.len();
         if end <= start {
             return;
@@ -420,10 +434,16 @@ impl UiMesh {
             index_start: start as u32,
             index_count: (end - start) as u32,
         });
-        self.record_draw_range(UiDrawKind::Geometry, start, end - start);
+        self.record_draw_range_with_live(UiDrawKind::Geometry, start, end - start, live);
     }
 
-    fn record_draw_range(&mut self, kind: UiDrawKind, start: usize, count: usize) {
+    fn record_draw_range_with_live(
+        &mut self,
+        kind: UiDrawKind,
+        start: usize,
+        count: usize,
+        live: bool,
+    ) {
         if count == 0 {
             return;
         }
@@ -431,12 +451,18 @@ impl UiMesh {
         let count = count as u32;
         if let Some(previous) = self.draw_ranges.last_mut()
             && previous.kind == kind
+            && previous.live == live
             && previous.start + previous.count == start
         {
             previous.count += count;
             return;
         }
-        self.draw_ranges.push(UiDrawRange { kind, start, count });
+        self.draw_ranges.push(UiDrawRange {
+            kind,
+            start,
+            count,
+            live,
+        });
     }
 }
 
@@ -446,6 +472,8 @@ pub struct UiMeshBuilder {
     mesh: UiMesh,
     /// 曲线细分的精度阈值。
     tessellation_tolerance: f32,
+    /// 当前嵌套的动态画布区域深度（> 0 时记录的绘制区段标记为 live）。
+    live_region_depth: usize,
 }
 
 impl Default for UiMeshBuilder {

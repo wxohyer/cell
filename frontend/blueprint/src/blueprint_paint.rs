@@ -28,7 +28,7 @@ pub(crate) use style::{
     default_header_icon, flow_control_icon, is_implicit_conversion, template_tint,
 };
 pub use style::{pin_color, template_color};
-pub(crate) use wire::WireEmphasis;
+pub(crate) use wire::{DragWireSense, WireEmphasis, WireObstacle};
 pub(crate) use wire_feedback::WireFusion;
 
 pub(crate) const REPULSION_TIP_RADIUS: f32 = 5.5;

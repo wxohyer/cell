@@ -89,7 +89,7 @@ pub struct RetainedUiStats {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct RetainedUiKey {
-    pub mesh_revision: u64,
+    pub static_content_hash: u64,
     pub physical_size: (u32, u32),
     pub logical_size_bits: [u32; 2],
     pub translation_bits: [u32; 2],
@@ -102,7 +102,7 @@ pub(super) struct RetainedUiKey {
 impl RetainedUiKey {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
-        mesh_revision: u64,
+        static_content_hash: u64,
         physical_size: (u32, u32),
         logical_size: Vec2,
         translation: Vec2,
@@ -112,7 +112,7 @@ impl RetainedUiKey {
         image_version: Option<TextureVersion>,
     ) -> Self {
         Self {
-            mesh_revision,
+            static_content_hash,
             physical_size,
             logical_size_bits: [logical_size.x.to_bits(), logical_size.y.to_bits()],
             translation_bits: [translation.x.to_bits(), translation.y.to_bits()],
@@ -135,8 +135,9 @@ pub(super) enum RetainedCompositeStep {
         segment_index: usize,
         opaque_replace: bool,
     },
-    LiveExternalDraw {
-        draw_index: usize,
+    LiveDrawRange {
+        start: usize,
+        end: usize,
     },
 }
 

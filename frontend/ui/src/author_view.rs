@@ -422,13 +422,41 @@ impl Default for AuthorResources {
     }
 }
 
+/// 设计态画布 GPU 网格所需的视口与主题参数快照。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaintedUiCanvasGrid {
+    pub image: eui::ExternalImageId,
+    pub bounds: Rect,
+    pub view_origin: Vec2,
+    pub zoom: f32,
+    pub minor_color: Color32,
+    pub major_color: Color32,
+    pub axis_color: Color32,
+}
+
 /// 视图挂载标识、画布重绘代际与调色板目标缓存等局部同步状态。
-#[derive(Default)]
 pub(super) struct AuthorChromeState {
     pub(super) view_ids: Vec<WidgetId>,
     pub(super) inspector_name_input: Option<WidgetId>,
     pub(super) palette_parent_cache: Cell<Option<(u64, Option<UiNodeId>)>>,
     pub(super) canvas_paint_epoch: u64,
+    pub(super) grid_image: eui::ExternalImageId,
+    pub(super) gpu_grid_enabled: Cell<bool>,
+    pub(super) painted_canvas_grid: Cell<Option<PaintedUiCanvasGrid>>,
+}
+
+impl Default for AuthorChromeState {
+    fn default() -> Self {
+        Self {
+            view_ids: Vec::new(),
+            inspector_name_input: None,
+            palette_parent_cache: Cell::new(None),
+            canvas_paint_epoch: 0,
+            grid_image: eui::ExternalImageId::new(),
+            gpu_grid_enabled: Cell::new(false),
+            painted_canvas_grid: Cell::new(None),
+        }
+    }
 }
 
 pub(super) struct InspectorNumberPreview {

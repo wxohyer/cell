@@ -123,7 +123,7 @@ impl UiMeshBuilder {
             index_start: start as u32,
             index_count: 6,
         });
-        self.mesh.record_draw_range(UiDrawKind::Geometry, start, 6);
+        self.record_draw_range(UiDrawKind::Geometry, start, 6);
         self
     }
 
@@ -169,7 +169,7 @@ impl UiMeshBuilder {
             index_start: start as u32,
             index_count: 6,
         });
-        self.mesh.record_draw_range(UiDrawKind::Geometry, start, 6);
+        self.record_draw_range(UiDrawKind::Geometry, start, 6);
     }
 
     /// Adds a rounded rectangle whose fill fades across a narrow coverage fringe.
@@ -518,7 +518,7 @@ impl UiMeshBuilder {
                 inner_i, inner_next, outer_i, inner_next, outer_next, outer_i,
             ]);
         }
-        self.mesh.record_range(UiPrimitiveKind::Fill, start);
+        self.record_range(UiPrimitiveKind::Fill, start);
 
         true
     }
@@ -613,7 +613,7 @@ impl UiMeshBuilder {
         }
         let start = self.mesh.glyphs.len();
         self.mesh.glyphs.push(quad);
-        self.mesh.record_draw_range(UiDrawKind::Glyph, start, 1);
+        self.record_draw_range(UiDrawKind::Glyph, start, 1);
         self
     }
 

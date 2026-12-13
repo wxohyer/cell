@@ -828,6 +828,13 @@ impl UiSurfaces {
             self.fallback(owner, CaptureBudget);
             return None;
         }
+        // Ancestor surfaces containing a live interactive canvas (Blueprint / UI Editor)
+        // defer whole-window caching to the GPU retained UI layer so outer chrome stays cached
+        // without double-baking the window on every canvas frame.
+        if mesh.draw_ranges.iter().any(|range| range.live) {
+            self.fallback(owner, ExternalImage);
+            return None;
+        }
         let mut dependencies = Vec::new();
         for source in &mesh.paint_images {
             match source {

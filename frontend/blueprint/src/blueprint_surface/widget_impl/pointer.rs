@@ -24,6 +24,7 @@ impl View {
                 PointerPhase::Cancel | PointerPhase::Leave => {
                     ctx.set_cursor_icon(eui::CursorIcon::Default);
                     self.interaction.gesture = None;
+                    self.vfx.end_node_grab();
                     let was_drag = self.interaction.drag.take().is_some();
                     self.camera.drag_velocity_sample = None;
                     self.camera.hovered_return_pill = false;
@@ -190,7 +191,16 @@ impl View {
                         *position = *start + (point - *down) / *scale;
                     }
                 }
-                Gesture::Wire { pointer: end, .. } => *end = point,
+                Gesture::Wire { pointer: end, .. } => {
+                    if self
+                        .org
+                        .last_organization_click
+                        .is_some_and(|(_, _, down)| point.distance(down) > 8.)
+                    {
+                        self.org.last_organization_click = None;
+                    }
+                    *end = point;
+                }
                 Gesture::Disconnect { .. } | Gesture::DisconnectWire { .. } => {}
             }
             self.dirty = true;
@@ -210,10 +220,19 @@ impl View {
                 return;
             }
             let (origin, scale) = self.transform(document);
-            self.update_organization_cursor(ctx, document, point, origin, scale);
             if self.update_hover(document, point, origin, scale) {
                 ctx.request_paint();
             }
+            let hovered_foreground =
+                self.hover.hovered_pin.is_some() || self.hover.hovered_node.is_some();
+            self.update_organization_cursor(
+                ctx,
+                document,
+                point,
+                origin,
+                scale,
+                hovered_foreground,
+            );
         }
     }
 }

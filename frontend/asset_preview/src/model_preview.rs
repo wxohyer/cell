@@ -441,12 +441,14 @@ impl ModelPreview {
         }
         let pose_key =
             animation.map(|(clip, time)| (std::ptr::from_ref(clip) as usize, time.to_bits()));
-        if source_changed
+        let resources_changed = source_changed
             || ground_changed
-            || gpu.pose_key != pose_key
             || gpu.wireframe_model != wireframe_model
-            || gpu.needs_resource_update
-        {
+            || gpu.needs_resource_update;
+        if resources_changed {
+            gpu.view.release_model_cache();
+        }
+        if resources_changed || gpu.pose_key != pose_key {
             let mut projections = Vec::with_capacity(1 + prepared.stage_parts.len());
             match &prepared.subject {
                 Subject::Mesh { model, rest, .. } => projections.push(match animation {
@@ -475,9 +477,19 @@ impl ModelPreview {
                         .map(|part| part.projection.clone()),
                 );
             }
-            gpu.renderer
-                .begin_streamed_models_with_wireframe(&projections, prepared, wireframe_model)
-                .map_err(|error| error.to_string())?;
+            // PreparedSource::matches requires the exact immutable snapshot. A pose
+            // change cannot alter its resolved materials or geometry. Skins, pending
+            // uploads and changes in zero-scale visibility take the full path.
+            if resources_changed
+                || !gpu
+                    .renderer
+                    .try_update_rigid_model_transforms(&projections)
+                    .map_err(|error| error.to_string())?
+            {
+                gpu.renderer
+                    .begin_streamed_models_with_wireframe(&projections, prepared, wireframe_model)
+                    .map_err(|error| error.to_string())?;
+            }
             prepared.current_subject_bounds = current_subject_bounds;
             gpu.pose_key = pose_key;
             gpu.wireframe_model = wireframe_model;
@@ -671,9 +683,13 @@ impl ModelPreview {
                 )
                 .map_err(|error| error.to_string())?,
         };
-        gpu.renderer
-            .pin_frame(frame.pins)
-            .map_err(|e| e.to_string())?;
+        let batch_model = gpu.gaussian.is_none() && shading.is_none() && self.recipe.is_none();
+        // The batched entry pins the complete working set before encoding its first copy.
+        if !batch_model {
+            gpu.renderer
+                .pin_frame(frame.pins)
+                .map_err(|e| e.to_string())?;
+        }
         // Display backgrounds are composed after tone mapping, so their HDR
         // inputs need zero alpha even for an opaque output.
         let clear = if display.background.is_some() {
@@ -698,6 +714,22 @@ impl ModelPreview {
                     |pass| gaussian.encode_in_linear_pass(pass),
                 )
                 .map_err(|error| error.to_string())
+        } else if batch_model {
+            return gpu
+                .renderer
+                .encode_batched_model(
+                    &mut gpu.view,
+                    frame.encoder,
+                    render::three_d::StaticSceneFrame {
+                        target: &target,
+                        camera,
+                        clear,
+                    },
+                    prepared,
+                    frame.resources,
+                    frame.pins,
+                )
+                .map_err(|error| error.to_string());
         } else {
             gpu.renderer
                 .encode(&mut gpu.view, frame.encoder, &target, camera, clear)

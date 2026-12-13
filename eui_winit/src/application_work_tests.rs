@@ -5,7 +5,7 @@ use std::sync::mpsc;
 fn notified_window(event: HostUserEvent) -> Option<winit::window::WindowId> {
     match event {
         HostUserEvent::ApplicationWork(window) => Some(window),
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_arch = "wasm32"))]
         _ => None,
     }
 }

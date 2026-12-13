@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(app.service_calls, 0);
         let notified = match receive.try_recv().unwrap() {
             HostUserEvent::ApplicationWork(id) => id,
-            #[cfg(target_os = "macos")]
+            #[cfg(not(target_arch = "wasm32"))]
             _ => panic!("unexpected platform event"),
         };
         assert!(!application_work_requires_frame(&mut app, other, notified));
@@ -759,11 +759,22 @@ mod tests {
         let now = Instant::now();
         assert_eq!(
             native_frame_control_flow(&scheduler, true, true, now),
-            ControlFlow::WaitUntil(now + std::time::Duration::from_millis(16))
+            ControlFlow::WaitUntil(now + std::time::Duration::from_millis(1))
         );
         assert_eq!(
             native_frame_control_flow(&scheduler, false, true, now),
             ControlFlow::Poll
+        );
+        scheduler.set_occluded(true);
+        assert_eq!(
+            native_frame_control_flow(&scheduler, true, true, now),
+            ControlFlow::WaitUntil(now + std::time::Duration::from_millis(16))
+        );
+        scheduler.set_occluded(false);
+        scheduler.handle_window_event(&winit::event::WindowEvent::Focused(false));
+        assert_eq!(
+            native_frame_control_flow(&scheduler, true, true, now),
+            ControlFlow::WaitUntil(now + std::time::Duration::from_millis(16))
         );
         assert_eq!(scheduler.frame_policy(), FramePolicy::Max);
     }

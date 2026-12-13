@@ -6,6 +6,7 @@ impl StaticSceneRenderer {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn encode_internal(
         &self,
+        mut packing: Option<rigid::Packing<'_>>,
         view: &mut StaticSceneView,
         encoder: &mut wgpu::CommandEncoder,
         frame: StaticSceneFrame<'_>,
@@ -388,11 +389,24 @@ impl StaticSceneRenderer {
         let transmission_shared = (transmission_end > opaque_batches)
             .then(|| self.transmission_shared())
             .transpose()?;
+        // Keep batch order unchanged. A discard-free entry point lets the GPU
+        // reject hidden opaque fragments before running material lighting.
+        let unclipped = self
+            .draws
+            .iter()
+            .all(|(draw, _, _)| draw.section_plane.is_none());
+        let color_variant = |index: usize| {
+            if unclipped && index & !3 == 0 {
+                index | pipelines::UNCLIPPED_OPAQUE
+            } else {
+                index
+            }
+        };
         let mut pipelines = std::collections::BTreeMap::new();
         for batch in &batches {
             let index = batch.key.pipeline;
             if let std::collections::btree_map::Entry::Vacant(slot) = pipelines.entry((2, index)) {
-                slot.insert(self.auxiliary_pipeline(2, index)?);
+                slot.insert(self.auxiliary_pipeline(2, color_variant(index))?);
             }
             if index & 16 != 0 {
                 pipelines
@@ -420,7 +434,7 @@ impl StaticSceneRenderer {
                 if let std::collections::btree_map::Entry::Vacant(slot) =
                     pipelines.entry((2, index | 8))
                 {
-                    match self.auxiliary_pipeline(2, index | 8) {
+                    match self.auxiliary_pipeline(2, color_variant(index) | 8) {
                         Ok(p) => {
                             slot.insert(p);
                         }
@@ -505,6 +519,16 @@ impl StaticSceneRenderer {
                 .outline
                 .as_ref()
                 .is_none_or(|v| v.size != (width, height));
+        // Optional cached copies yield to resized targets and larger base uploads.
+        // Previously submitted pages are retained independently by their frame pins.
+        if packing.is_none()
+            || replace_hdr
+            || replace_depth
+            || instance_bytes > view.instance_capacity
+        {
+            view.rigid_pages.clear();
+            view.uploads.clear();
+        }
         // Reserve every candidate before creating a target. Old accepted targets remain intact
         // on any admission failure, including a resize that exceeds the simultaneous peak.
         let transaction = self.resources.allocation_transaction();
@@ -569,18 +593,35 @@ impl StaticSceneRenderer {
         if base_upload_bytes > self.device.limits().max_buffer_size {
             return Err(StaticRenderError::Budget("view staging buffer"));
         }
-        let upload_reservation = self.resources.budget().reserve(
-            self.consumer(),
-            view_key(),
-            ResourceInfo {
-                class: ResourceClass::Upload,
-                bytes: dynamic_upload_bytes,
-            },
-        )?;
+        // MAP_WRITE can only be combined with COPY_SRC. Lines use the upload
+        // as a vertex buffer, and selection has separate style accounting.
+        let reusable = packing.is_some()
+            && line_bytes == 0
+            && !features.selection
+            && base_upload_bytes <= 256 * 1024;
+        let cached = if reusable {
+            view.take_upload(base_upload_bytes)
+        } else {
+            view.uploads.clear();
+            None
+        };
+        let recycle = reusable && view.uploads.len() < 6;
+        let upload_reservation = if cached.is_some() {
+            None
+        } else {
+            Some(self.resources.budget().reserve(
+                self.consumer(),
+                view_key(),
+                ResourceInfo {
+                    class: ResourceClass::Upload,
+                    bytes: dynamic_upload_bytes,
+                },
+            )?)
+        };
         let mut shadow_reservation = None;
         let mut shadow_upload_reservation = None;
         if let Some(plan) = &shadow_plan {
-            let reserve = || -> Result<(Option<Reservation>, Reservation), ResourceBudgetError> {
+            let reserve = |view: &StaticSceneView| -> Result<(Option<Reservation>, Reservation), ResourceBudgetError> {
                 let target = if view
                     .shadow
                     .as_ref()
@@ -609,7 +650,17 @@ impl StaticSceneRenderer {
                 )?;
                 Ok((target, upload))
             };
-            match reserve() {
+            let admission = match reserve(view) {
+                Err(
+                    ResourceBudgetError::DeviceBudgetExceeded
+                    | ResourceBudgetError::ConsumerBudgetExceeded,
+                ) => {
+                    view.release_model_cache();
+                    reserve(view)
+                }
+                other => other,
+            };
+            match admission {
                 Ok((target, upload)) => {
                     shadow_reservation = target;
                     shadow_upload_reservation = Some(upload);
@@ -802,15 +853,30 @@ impl StaticSceneRenderer {
         packed.extend_from_slice(bytemuck::cast_slice(&matrices));
         debug_assert_eq!(packed.len() as u64, base_upload_bytes);
         // The same admission also covers OutlineRenderer::filter's style upload.
-        let upload = charged(
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("render.three_d.view.frame-upload"),
-                    contents: &packed,
-                    usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::VERTEX,
-                }),
-            upload_reservation,
-        )?;
+        let reused_frame_upload = cached.is_some();
+        let upload = if let Some(upload) = cached {
+            upload
+                .get_mapped_range_mut(..)
+                .map_err(|_| StaticRenderError::Unsupported("mapped frame upload"))?
+                .copy_from_slice(&packed);
+            upload.unmap();
+            upload
+        } else {
+            let usage = if recycle {
+                wgpu::BufferUsages::MAP_WRITE
+            } else {
+                wgpu::BufferUsages::VERTEX
+            };
+            charged(
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("render.three_d.view.frame-upload"),
+                        contents: &packed,
+                        usage: wgpu::BufferUsages::COPY_SRC | usage,
+                    }),
+                upload_reservation.expect("fresh staging buffer requires admission"),
+            )?
+        };
         drop(transaction);
         view.retain_retired_targets();
         if let Some(instances) = new_instances {
@@ -821,8 +887,9 @@ impl StaticSceneRenderer {
             view.gizmo_vertices = Some(gizmo);
             view.gizmo_capacity = gizmo_bytes;
         }
-        view.pending_frame_leases.push(upload.lease.clone());
-
+        if new_shadow.is_some() || (shadow_plan.is_none() && view.shadow.is_some()) {
+            view.invalidate_rigid_commands();
+        }
         if let Some(shadow) = new_shadow {
             view.shadow = Some(shadow);
         }
@@ -860,6 +927,20 @@ impl StaticSceneRenderer {
         if let Some(graph) = graph_candidate {
             view.graph = Some(graph);
         }
+        let pinned = packing.is_some();
+        if let Some(model) = &mut packing {
+            self.pin_frame(model.pins)?;
+            model.pins.retain_resource(&upload.lease)?;
+            if let Some(shadow) = &shadow_upload {
+                model.pins.retain_resource(&shadow.lease)?;
+            }
+            view.pin_frame(model.pins)?;
+        } else {
+            view.pending_frame_leases.push(upload.lease.clone());
+            if let Some(shadow) = &shadow_upload {
+                view.pending_frame_leases.push(shadow.lease.clone());
+            }
+        }
         if let Some(upload) = &shadow_upload {
             let target = view.shadow.as_ref().unwrap();
             encoder.copy_buffer_to_buffer(&upload.value, 0, &target.camera, 0, CAMERA_BYTES);
@@ -870,7 +951,6 @@ impl StaticSceneRenderer {
                 0,
                 super::super::shadow::SHADOW_UNIFORM_BYTES,
             );
-            view.pending_frame_leases.push(upload.lease.clone());
         }
         encoder.copy_buffer_to_buffer(&upload.value, 0, &view.uniform.value, 0, CAMERA_BYTES);
         if gizmo_bytes > 0 {
@@ -900,7 +980,20 @@ impl StaticSceneRenderer {
                 instance_bytes,
             );
         }
+        let rigid = rigid::prepare(
+            self,
+            view,
+            &batches[..opaque_batches],
+            &matrices,
+            &camera,
+            content_rect.map_or([width, height], |[_, _, w, h]| [w as u32, h as u32]),
+            packing,
+            encoder,
+            &upload.value,
+            base_upload_bytes - instance_bytes,
+        );
         let mut stats = StaticViewStats {
+            reused_frame_upload,
             target_size: (width, height),
             quality: view.quality,
             filters,
@@ -911,7 +1004,9 @@ impl StaticSceneRenderer {
                 ),
             instances: matrices.len(),
             draw_calls: batches.len(),
-            instance_bytes: view.instance_capacity,
+            instance_bytes: view.instance_capacity + rigid.palette_bytes,
+            rigid_geometry_bytes: rigid.geometry_bytes,
+            rigid_upload_bytes: rigid.upload_bytes,
             depth_bytes: depth_bytes + target_bytes[4],
             instance_upload_bytes: instance_bytes,
             camera_upload_bytes: CAMERA_BYTES,
@@ -943,6 +1038,7 @@ impl StaticSceneRenderer {
         };
         let is_output_stage =
             |s: Stage| matches!(s, Stage::Display | Stage::SelectionComposite | Stage::Gizmo);
+        let mut timing = timing::Sample::begin(self);
         let mut stage_index = 0;
         while stage_index < stages.len() {
             let stage = stages[stage_index];
@@ -992,16 +1088,29 @@ impl StaticSceneRenderer {
                             }),
                             stencil_ops: None,
                         }),
-                        timestamp_writes: None,
+                        timestamp_writes: timing.as_mut().and_then(|t| t.pass("shadow")),
                         occlusion_query_set: None,
                         multiview_mask: None,
                     });
                     pass.set_vertex_buffer(1, view.instances.as_ref().unwrap().slice(..));
-                    for batch in batches.iter().filter(|b| b.key.cast_shadow) {
+                    let mut next = 0;
+                    for (i, batch) in batches[..opaque_batches].iter().enumerate() {
+                        if i < next || !batch.key.cast_shadow {
+                            continue;
+                        }
                         let geometry = &self.geometries[&batch.key.geometry];
                         pass.set_pipeline(&pipelines[&(12, batch.key.pipeline)].0);
                         pass.set_bind_group(0, &shadow.camera_binding, &[]);
                         pass.set_bind_group(1, self.material_bind_group_for_batch(&batch.key), &[]);
+                        if let Some(&slot) = rigid.pages.get(&i) {
+                            // Fully opaque depth is independent of material and order.
+                            let page = &view.rigid_pages[slot];
+                            page.bind(&mut pass);
+                            pass.draw_indexed(0..page.index_count, 0, 0..1);
+                            next = i + page.len();
+                            stats.shadow_draw_calls += 1;
+                            continue;
+                        }
                         pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);
                         pass.set_vertex_buffer(0, geometry.vertices.slice(..));
                         pass.set_vertex_buffer(2, geometry.skin_vertices.slice(..));
@@ -1079,7 +1188,7 @@ impl StaticSceneRenderer {
                             }),
                             stencil_ops: None,
                         }),
-                        timestamp_writes: None,
+                        timestamp_writes: timing.as_mut().and_then(|t| t.pass("linear")),
                         occlusion_query_set: None,
                         multiview_mask: None,
                     });
@@ -1112,25 +1221,55 @@ impl StaticSceneRenderer {
                                 if let Some([x, y, width, height]) = content_rect {
                                     pass.set_viewport(x, y, width, height, 0., 1.);
                                 }
-                                pass.set_vertex_buffer(
-                                    1,
-                                    view.instances.as_ref().unwrap().slice(..),
-                                );
+                                // Executing a bundle clears all render-pass bindings.
+                                let mut instances_bound = false;
                                 let range = if sub_stage == Stage::Opaque {
                                     0..opaque_batches
                                 } else {
                                     transmission_end..batches.len()
                                 };
-                                for batch in &batches[range] {
+                                let mut next = 0;
+                                for i in range {
+                                    if i < next {
+                                        continue;
+                                    }
+                                    let batch = &batches[i];
+                                    let pipeline = &pipelines[&(
+                                        2,
+                                        batch.key.pipeline
+                                            | if shadow_plan.is_some() { 8 } else { 0 },
+                                    )]
+                                        .0;
+                                    if let Some(&slot) = rigid.pages.get(&i) {
+                                        let page = &mut view.rigid_pages[slot];
+                                        if page.draw_color(
+                                            self,
+                                            &mut pass,
+                                            &batches[i..],
+                                            pipeline,
+                                            &view.bind_group,
+                                            view.shadow.as_ref().map(|s| &s.binding),
+                                            view.instances.as_ref().unwrap(),
+                                        ) {
+                                            stats.rigid_bundle_hits += 1;
+                                        } else {
+                                            stats.rigid_bundle_builds += 1;
+                                        }
+                                        instances_bound = false;
+                                        next = i + page.len();
+                                        stats.draw_calls -= page.len() - page.color.len();
+                                        stats.triangles += u64::from(page.index_count / 3);
+                                        continue;
+                                    }
+                                    if !instances_bound {
+                                        pass.set_vertex_buffer(
+                                            1,
+                                            view.instances.as_ref().unwrap().slice(..),
+                                        );
+                                        instances_bound = true;
+                                    }
                                     let geometry = &self.geometries[&batch.key.geometry];
-                                    pass.set_pipeline(
-                                        &pipelines[&(
-                                            2,
-                                            batch.key.pipeline
-                                                | if shadow_plan.is_some() { 8 } else { 0 },
-                                        )]
-                                            .0,
-                                    );
+                                    pass.set_pipeline(pipeline);
                                     if let Some(shadow) = &view.shadow {
                                         pass.set_bind_group(3, &shadow.binding, &[]);
                                     }
@@ -1247,7 +1386,9 @@ impl StaticSceneRenderer {
                                         stencil_ops: None,
                                     },
                                 ),
-                                timestamp_writes: None,
+                                timestamp_writes: timing
+                                    .as_mut()
+                                    .and_then(|t| t.pass("transmission")),
                                 occlusion_query_set: None,
                                 multiview_mask: None,
                             });
@@ -1308,7 +1449,7 @@ impl StaticSceneRenderer {
                             depth_ops: None,
                             stencil_ops: None,
                         }),
-                        timestamp_writes: None,
+                        timestamp_writes: timing.as_mut().and_then(|t| t.pass("mask")),
                         occlusion_query_set: None,
                         multiview_mask: None,
                     });
@@ -1384,7 +1525,7 @@ impl StaticSceneRenderer {
                             },
                         })],
                         depth_stencil_attachment: None,
-                        timestamp_writes: None,
+                        timestamp_writes: timing.as_mut().and_then(|t| t.pass("output")),
                         occlusion_query_set: None,
                         multiview_mask: None,
                     });
@@ -1420,6 +1561,16 @@ impl StaticSceneRenderer {
                 }
             }
         }
+        if recycle {
+            view.recycle_upload(encoder, upload);
+        }
+        if let Some(sample) = timing {
+            sample.finish(
+                encoder,
+                &self.device,
+                self.resources.queue().get_timestamp_period(),
+            );
+        }
         stats.highlight_bytes = view
             .outline
             .as_ref()
@@ -1445,7 +1596,7 @@ impl StaticSceneRenderer {
             );
         }
         view.stats = stats;
-        view.frame_unpinned = true;
+        view.frame_unpinned = !pinned;
         Ok(())
     }
 }

@@ -175,15 +175,7 @@ impl PackJob {
                             self.bounds.min[axis] = self.bounds.min[axis].min(value as f64);
                             self.bounds.max[axis] = self.bounds.max[axis].max(value as f64);
                         }
-                        let vertex = Vertex {
-                            position,
-                            normal: self.decoded.normals.as_ref().map_or([0.; 3], |v| v[i]),
-                            tangent: self.decoded.tangents.as_ref().map_or([0.; 4], |v| v[i]),
-                            color: self.decoded.colors.as_ref().map_or([1.; 4], |v| v[i]),
-                            uv: std::array::from_fn(|set| {
-                                self.decoded.texcoords.get(set).map_or([0.; 2], |uv| uv[i])
-                            }),
-                        };
+                        let vertex = Vertex::from_decoded(&self.decoded, i);
                         self.bytes.extend_from_slice(bytemuck::bytes_of(&vertex));
                     }
                     1 => {

@@ -4,6 +4,7 @@ use super::*;
 
 pub(in super::super) const MASK_PIPELINE_BIT: usize = 128;
 pub(super) const WIREFRAME_PIPELINE_BIT: usize = 256;
+pub(super) const UNCLIPPED_OPAQUE: usize = 1024;
 pub(super) const CLAY_PIPELINE_BIT: usize = 512;
 pub(super) fn pipeline_index(blend: bool, mask: bool, double_sided: bool, mirror: bool) -> usize {
     usize::from(blend) * 4
@@ -150,6 +151,7 @@ pub(in super::super) fn pipeline_for(
                     None if wireframe => "fs_wire",
                     None if clay => "fs_clay",
                     None if mask => "fs_mask",
+                    None if index & UNCLIPPED_OPAQUE != 0 => "fs_opaque",
                     None => "fs_main",
                 }
             }),

@@ -70,6 +70,8 @@ impl StaticSceneView {
             environment_binding,
             instances: None,
             instance_capacity: 0,
+            rigid_pages: Vec::new(),
+            uploads: Vec::new(),
             gizmo_vertices: None,
             gizmo_capacity: 0,
             depth: None,
@@ -170,6 +172,13 @@ impl StaticSceneView {
         }
         Ok(())
     }
+    /// Yield optional model copies before the next resource admission. Existing
+    /// submitted frames keep their own leases until their completion callbacks.
+    pub fn release_model_cache(&mut self) {
+        self.rigid_pages.clear();
+        self.uploads.clear();
+    }
+
     pub fn set_directional_shadows(
         &mut self,
         settings: Option<DirectionalShadowSettings>,
@@ -330,6 +339,7 @@ impl StaticSceneView {
     /// Release hidden-view targets and instances; the small camera binding remains reusable.
     pub fn release_targets(&mut self) {
         self.retain_retired_targets();
+        self.release_model_cache();
         self.imported_target = None;
         self.graph = None;
         self.shadow = None;

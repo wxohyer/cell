@@ -1,5 +1,7 @@
 //! Per-window GPU/UI host state, surface lifecycle, and frame rendering pipeline.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod completion;
 mod font_recovery;
 mod interaction;
 mod render_loop;
@@ -68,7 +70,11 @@ pub(crate) struct HostState<'a, U: EuiApplication> {
     pub(super) current_frame_interval_ms: f64,
     pub(super) has_uploaded_mesh: bool,
     pub(crate) animations_active: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    completion: completion::Completion,
     pub(super) gpu_submission_deferred: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) waiting_for_submission_slots: bool,
     pub(super) ui_preparation_retry: ui_preparation_retry::UiPreparationRetry,
     pub(super) ui_font_preparation: ui_font_preparation::UiFontPreparation,
     pub(super) ui_font_previous_title: Option<String>,
@@ -124,10 +130,17 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         } else {
             None
         };
+        let optional = U::optional_gpu_features();
+        #[cfg(not(target_arch = "wasm32"))]
+        let optional = if std::env::var_os("CELL_GPU_TIMING").is_some() {
+            optional | wgpu::Features::TIMESTAMP_QUERY
+        } else {
+            optional
+        };
         let bootstrap = match initialize_with_optional_features(
             Arc::clone(&window),
             U::gpu_requirements(),
-            U::optional_gpu_features(),
+            optional,
         )
         .await
         {
@@ -281,7 +294,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             current_frame_interval_ms: 0.0,
             has_uploaded_mesh: false,
             animations_active: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            completion: completion::Completion::default(),
             gpu_submission_deferred: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            waiting_for_submission_slots: false,
             ui_preparation_retry: Default::default(),
             ui_font_preparation: Default::default(),
             ui_font_previous_title: None,

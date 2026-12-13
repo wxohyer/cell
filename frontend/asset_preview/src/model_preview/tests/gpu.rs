@@ -252,7 +252,8 @@ impl ModelPreview {
                 .renderer
                 .stats()
                 .update_generation;
-            let identity = (preview.orbit, generation, stats.triangles, stats.draw_calls);
+            // Pages warm up incrementally, so identical instances can use fewer draws.
+            let identity = (preview.orbit, generation, stats.triangles, stats.instances);
             assert_eq!(
                 *pinned.get_or_insert(identity),
                 identity,

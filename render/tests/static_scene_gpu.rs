@@ -1992,9 +1992,9 @@ mod material_bindings_gpu {
         );
         assert_eq!((view_stats.instances, view_stats.triangles), (2, 2));
         // Keep an independent byte contract for the WGSL Camera/Light layout: two mat4s,
-        // eight vec4s (pose, shading/studio, display/rect, grounded dome/center), and 96 lights
-        // of four vec4s each. The latter four camera vectors were absent from the old fixture.
-        let camera_upload_bytes = (2 * 16 + 8 * 4 + 96 * 4 * 4) * size_of::<f32>() as u64;
+        // nine vec4s (pose, shading/studio, display/rect, grounded dome/center, wire color),
+        // and 96 lights of four vec4s each.
+        let camera_upload_bytes = (2 * 16 + 9 * 4 + 96 * 4 * 4) * size_of::<f32>() as u64;
         // Each of the two Instance records contains a mat4 and a padded 3x3 normal matrix.
         let instance_upload_bytes = 2 * (16 + 3 * 4) * size_of::<f32>() as u64;
         // Zero geometry uploads do not mean a zero-transfer frame.

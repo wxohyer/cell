@@ -142,6 +142,7 @@ impl StaticSceneRenderer {
         clear: [f64; 4],
     ) -> Result<(), StaticRenderError> {
         self.encode_internal(
+            None,
             view,
             encoder,
             StaticSceneFrame {
@@ -149,6 +150,34 @@ impl StaticSceneRenderer {
                 camera,
                 clear,
             },
+            None,
+            None,
+            None::<fn(&mut wgpu::RenderPass<'_>)>,
+            None::<fn(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView)>,
+        )
+    }
+
+    /// As for encode, with optional, budgeted packing of adjacent rigid model primitives.
+    /// The source must be the same authorized snapshot as the committed model update.
+    /// Pins the renderer and view for this encode before admitting optional pages.
+    pub fn encode_batched_model(
+        &self,
+        view: &mut StaticSceneView,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: StaticSceneFrame<'_>,
+        source: &dyn SceneRenderSource,
+        budget: &mut crate::core::frame_resources::FrameResourceBudget,
+        pins: &mut FramePins,
+    ) -> Result<(), StaticRenderError> {
+        self.encode_internal(
+            Some(rigid::Packing {
+                source,
+                budget,
+                pins,
+            }),
+            view,
+            encoder,
+            frame,
             None,
             None,
             None::<fn(&mut wgpu::RenderPass<'_>)>,
@@ -170,6 +199,7 @@ impl StaticSceneRenderer {
         environment: &StaticEnvironment,
     ) -> Result<(), StaticRenderError> {
         self.encode_internal(
+            None,
             view,
             encoder,
             StaticSceneFrame {
@@ -206,6 +236,7 @@ impl StaticSceneRenderer {
         overlay: impl FnOnce(&mut wgpu::RenderPass<'_>),
     ) -> Result<(), StaticRenderError> {
         self.encode_internal(
+            None,
             view,
             encoder,
             frame,
@@ -229,6 +260,7 @@ impl StaticSceneRenderer {
         overlay: impl FnOnce(&mut wgpu::RenderPass<'_>),
     ) -> Result<(), StaticRenderError> {
         self.encode_internal(
+            None,
             view,
             encoder,
             frame,
@@ -251,6 +283,7 @@ impl StaticSceneRenderer {
         overlay: &StaticEditorOverlay<'_>,
     ) -> Result<(), StaticRenderError> {
         self.encode_internal(
+            None,
             view,
             encoder,
             frame,
@@ -276,6 +309,7 @@ impl StaticSceneRenderer {
         overlay: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
     ) -> Result<(), StaticRenderError> {
         self.encode_internal(
+            None,
             view,
             encoder,
             frame,
@@ -297,6 +331,7 @@ impl StaticSceneRenderer {
         overlay: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
     ) -> Result<(), StaticRenderError> {
         self.encode_internal(
+            None,
             view,
             encoder,
             frame,

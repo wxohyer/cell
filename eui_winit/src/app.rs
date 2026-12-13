@@ -77,6 +77,9 @@ pub(crate) enum HostUserEvent {
     #[cfg(target_os = "macos")]
     Accessibility(winit::window::WindowId),
     ApplicationWork(winit::window::WindowId),
+    // Just wake AboutToWait. The host rechecks admission before requesting redraw.
+    #[cfg(not(target_arch = "wasm32"))]
+    GpuProgress,
     #[cfg(target_arch = "wasm32")]
     WebDispose,
 }
@@ -521,9 +524,9 @@ pub trait EuiApplication: 'static {
     fn gpu_surface_unavailable(&mut self) {}
 
     /// Encodes application-owned GPU images after complete UI preparation and
-    /// initial admission, before the UI pass. Native first acquires a drawable;
-    /// Web acquires after preparation. Encoding is not submission; a transient
-    /// Web acquisition failure still submits admitted offscreen work for retirement.
+    /// initial admission, before the UI pass. macOS and Web acquire after
+    /// preparation. On transient acquisition failure, admitted offscreen work
+    /// is still submitted for retirement. Other hosts acquire before encoding.
     fn encode_gpu_frame(&mut self, _frame: &mut UiGpuFrame<'_>) {}
 
     /// Append plans from independently laid out UI scenes that share this host's atlases.

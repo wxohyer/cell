@@ -39,6 +39,57 @@ impl StaticSceneRenderer {
         self.update_draws(projection.draws.iter().map(RenderDraw::from), &[], source)
     }
 
+    /// Change only world transforms of an already accepted rigid model set. The caller
+    /// must still hold the same authorized, immutable resource snapshot. This never
+    /// resolves new bindings. Return false without mutation if a full update is needed.
+    pub fn try_update_rigid_model_transforms(
+        &mut self,
+        projections: &[ModelProjection],
+    ) -> Result<bool, StaticRenderError> {
+        if self.streamed.is_some()
+            || self.draws.is_empty()
+            || projections.len() > self.limits.max_draws
+        {
+            return Ok(false);
+        }
+        let mut accepted = self.draws.iter();
+        for projection in projections {
+            for draw in &projection.draws {
+                let Some((old, _, _)) = accepted.next() else {
+                    return Ok(false);
+                };
+                let det = draw.world.determinant();
+                if !draw.world.is_finite() || !det.is_finite() {
+                    return Err(StaticRenderError::NonFinite);
+                }
+                if det == 0.
+                    || old.scene_id.is_some()
+                    || draw.skin_palette.is_some()
+                    || old.skin_palette.is_some()
+                    || draw.geometry.model != projection.model
+                    || old.geometry.model() != Some(&draw.geometry)
+                    || old.node != draw.node
+                    || old.material != draw.material
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        if accepted.next().is_some() {
+            return Ok(false);
+        }
+        // All identities and transforms were checked before touching the live draws.
+        // No resource update occurred, so the committed resource generation stays put.
+        for ((old, _, _), draw) in self
+            .draws
+            .iter_mut()
+            .zip(projections.iter().flat_map(|p| &p.draws))
+        {
+            old.world = draw.world;
+        }
+        Ok(true)
+    }
+
     /// Compose independent Model projections (for example a skinned subject and preview floor)
     /// without manufacturing Scene identities. Budgets apply to the complete accepted set.
     pub fn update_models(

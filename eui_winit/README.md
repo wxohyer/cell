@@ -68,13 +68,18 @@ Lost／Outdated 的 surface 恢复继续强制同尺寸配置。viewport uniform
 Surface 帧在调用应用 GPU producer 前检查真实 tracked submission 槽。UI preparation 已占满槽时，
 Host 保留延期需求并等待既有提交退休，不先创建会被丢弃的 producer 编码批次。Web 沿现有合并的
 queue completion 唤醒。Native 单窗口和多窗口都暂停该窗口的周期重绘，靠非阻塞轮询回收在途提交后恢复。
+前台 Native Max 调度在重绘前为 UI 上传和呈现预留两个空槽，空队列允许单槽设备继续尝试。
+前台 Max 因队列阻塞时，按需启动每窗口一个等待线程，等待最早未完成的窗口提交。
+完成事件只唤醒事件循环，主线程重新检查可用槽和窗口状态。等待和宿主兜底期限均为 12 ms。
+没有可等待的窗口提交或无法启动等待线程时沿用 1 ms 非阻塞轮询，失焦、隐藏及普通回收沿用 16 ms。
+达到提交数上限后，空槽足够即可恢复，其他 Busy 和 UI 准备恢复仍按原规则处理。
 可恢复的提交延期记为调试日志。后续唯一共享
 upload pump 仍保留呈现槽，最终 `submit_tracked` 继续执行正式准入。该前置检查是 Host 线程上的
 预算观察，不是跨线程独占 reservation；生产者不能自行 pump／submit 来消耗最后一个呈现槽。
-producer、共享上传 pump 与完整资源 pin 完成后，Host 再检查一次最终提交准入，Web 随后才取得 surface
-texture（Web 的延迟 configure 也在此处执行，Native 保持 producer 前取得 drawable）。WebGPU 会自动呈现已取得的 canvas texture；
+producer、共享上传 pump 与完整资源 pin 完成后，Host 再检查一次最终提交准入，Web 与 macOS 随后才取得 surface
+texture（Web 的延迟 configure 也在此处执行，其他 Native 平台保持 producer 前取得 drawable）。WebGPU 会自动呈现已取得的 canvas texture；
 因此不得先取得画布，再因后续资源延期而放弃绘制，否则可能把未绘制的 drawing buffer 呈现为黑／透明帧。
-Web 若在晚取得画布时遇到暂时 surface 错误，仍提交已准入的离屏编码并安装正常退休通知，
+Web 或 macOS 若在晚取得画布时遇到暂时 surface 错误，仍提交已准入的离屏编码并安装正常退休通知，
 避免将真实 Trace batch 当作未提交作业丢弃；该帧不组合或呈现主 UI。
 本轮修复和实际采样范围见[Web 蓝图拖动完整帧边界](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-web-drag-frame-coherence.md)。
 CPU ledger 回归与显式 ignored 的真实 GPU encoder／callback 回归位于

@@ -35,6 +35,15 @@ use crate::macos_drawable_recovery;
 
 use super::{HostRenderError, HostState, host_viewport_target, surface_resize_requires_configuration};
 
+// UI preparation can submit an upload before the surface frame. Never wait
+// for two slots on an empty queue, including on single-slot devices.
+#[cfg(not(target_arch = "wasm32"))]
+fn submission_slots_busy(budget: &render::core::resource_budget::DeviceBudget) -> bool {
+    let submitted = budget.submitted_frame_count();
+    submitted != 0
+        && !host_has_upload_and_present_slots(submitted, budget.limits().max_inflight_frames)
+}
+
 impl<'a, U: EuiApplication> HostState<'a, U> {
     pub(crate) fn resize(&mut self, size: PhysicalSize<u32>) {
         self.resize_with_configuration(size, false);
@@ -92,27 +101,37 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             log::error!("GPU completion poll failed: {error}");
         }
         self.collect_resource_completions(drawing_allowed);
-        self.retry_deferred_gpu_frame(drawing_allowed);
-        self.bootstrap
-            .context
-            .device_resources()
-            .has_pending_frames()
-            || self.submitted_readback_pending()
+        // Use the same snapshot for retry and wakeup. The fence worker may
+        // retire the last frame between two separate reads of the ledger.
+        self.retry_deferred_gpu_frame(drawing_allowed) || self.submitted_readback_pending()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn poll_and_schedule_native_frame(&mut self, scheduler: &mut FrameScheduler) -> ControlFlow {
+    pub(crate) fn poll_and_schedule_native_frame(
+        &mut self,
+        scheduler: &mut FrameScheduler,
+        proxy: &winit::event_loop::EventLoopProxy<crate::app::HostUserEvent>,
+    ) -> ControlFlow {
         let pending = self.poll_gpu_completions(scheduler.is_active());
-        // 等待在途提交回收时，让完成轮询唤醒窗口，避免 Max 模式空转重绘。
-        if !self.gpu_submission_deferred {
+        // Pace Max before requesting work that would immediately be rejected.
+        // Dirty/Fixed redraws still use their normal deadlines and final admission.
+        let blocked = self.gpu_submission_deferred
+            || (pending
+                && scheduler.control_flow() == ControlFlow::Poll
+                && submission_slots_busy(self.bootstrap.context.device_resources().budget()));
+        if blocked
+            && pending
+            && scheduler.control_flow() == ControlFlow::Poll
+            && self.completion.arm(self.bootstrap.context.device(), proxy)
+        {
+            // Bound recovery if the device is lost or a notification is delayed.
+            return ControlFlow::WaitUntil(Instant::now() + std::time::Duration::from_millis(12));
+        }
+        self.completion.cancel();
+        if !blocked {
             scheduler.request_redraw_if_due(&self.window);
         }
-        native_frame_control_flow(
-            scheduler,
-            self.gpu_submission_deferred,
-            pending,
-            Instant::now(),
-        )
+        native_frame_control_flow(scheduler, blocked, pending, Instant::now())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -266,7 +285,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             });
     }
 
-    pub(crate) fn retry_deferred_gpu_frame(&mut self, drawing_allowed: bool) {
+    pub(crate) fn retry_deferred_gpu_frame(&mut self, drawing_allowed: bool) -> bool {
         let resources = self.bootstrap.context.device_resources();
         let budget_valid = resources.budget().is_valid();
         let frames_pending = resources.has_pending_frames();
@@ -276,22 +295,42 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let viewport_ready =
             self.viewport_preparation
                 .take_ready(drawing_allowed, budget_valid, frames_pending);
+        // Only a known slot rejection can recover on partial retirement. Busy,
+        // UI/viewport preparation and Web callback recovery retain their own rules.
+        #[cfg(not(target_arch = "wasm32"))]
+        let slots_ready = self.gpu_submission_deferred
+            && self.waiting_for_submission_slots
+            && !submission_slots_busy(resources.budget());
+        #[cfg(target_arch = "wasm32")]
+        let slots_ready = false;
         if !budget_valid {
             self.gpu_submission_deferred = false;
         } else if drawing_allowed
-            && !frames_pending
-            && (self.gpu_submission_deferred || ui_ready || viewport_ready)
+            && (slots_ready
+                || (!frames_pending && self.gpu_submission_deferred)
+                || ui_ready
+                || viewport_ready)
         {
             // This is the one frame that was rejected, not a redraw for every pending fence.
             self.gpu_submission_deferred = false;
             self.window.request_redraw();
         }
+        frames_pending
     }
 
     fn defer_gpu_submission(&mut self, error: render::core::resource_budget::ResourceBudgetError) {
         let domain = self.bootstrap.context.device_resources();
         self.gpu_submission_deferred =
             host_submission_backpressure(error, domain.has_pending_frames());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.waiting_for_submission_slots = matches!(
+                error,
+                render::core::resource_budget::ResourceBudgetError::LimitExceeded(
+                    "submitted frame count exceeded"
+                )
+            );
+        }
         if self.gpu_submission_deferred {
             self.surface_cache.record_submission_deferred();
         }
@@ -381,12 +420,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             log::debug!(target: "cell_host_trace", "window={:?} UI debug preparation rejected: {error}", self.window.id());
             return Err(HostRenderError::Resources(error));
         }
-        #[cfg(target_os = "macos")]
-        let metal_acquire_start =
-            (self.bootstrap.adapter_info.backend == wgpu::Backend::Metal).then(Instant::now);
-        let before_acquire = timestamp();
+        let encode_start = timestamp();
         let context = &self.bootstrap.context;
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
+        let before_acquire = timestamp();
+        #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
         let output = match context
             .surface()
             .expect("EUI host requires a surface")
@@ -399,9 +437,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 return Err(HostRenderError::Surface(error));
             }
         };
+        #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
         let after_acquire = timestamp();
-        #[cfg(target_os = "macos")]
-        let metal_acquire_duration = metal_acquire_start.map(|start| start.elapsed());
         let mut encoder =
             context
                 .device()
@@ -411,6 +448,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let mut pins = context
             .device_resources()
             .new_frame()
+            .map_err(HostRenderError::Resources)?;
+        self.renderer
+            .pin_mesh(&mut pins)
             .map_err(HostRenderError::Resources)?;
         self.app.encode_gpu_frame(&mut UiGpuFrame {
             context,
@@ -679,7 +719,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             resize_surface(&mut self.bootstrap, size);
         }
         let context = &self.bootstrap.context;
-        #[cfg(target_arch = "wasm32")]
+        // A Metal drawable is only needed for final composition. Encode the
+        // model and detached views before waiting for the compositor.
+        #[cfg(target_os = "macos")]
+        let metal_acquire_start =
+            (self.bootstrap.adapter_info.backend == wgpu::Backend::Metal).then(Instant::now);
+        #[cfg(any(target_arch = "wasm32", target_os = "macos"))]
+        let before_acquire = timestamp();
+        #[cfg(any(target_arch = "wasm32", target_os = "macos"))]
         let (output, surface_error) = match context
             .surface()
             .expect("EUI host requires a surface")
@@ -689,7 +736,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             | CurrentSurfaceTexture::Suboptimal(texture) => (Some(texture), None),
             error => (None, Some(error)),
         };
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(target_arch = "wasm32", target_os = "macos"))]
+        let after_acquire = timestamp();
+        #[cfg(target_os = "macos")]
+        let metal_acquire_duration = metal_acquire_start.map(|start| start.elapsed());
+        #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
         let output = Some(output);
         #[cfg(not(target_arch = "wasm32"))]
         let mut pending_screenshot = None;
@@ -734,23 +785,30 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                     self.encode_screenshot_capture(req, &mut encoder, physical_size);
             }
         }
-        // Web surface acquisition can fail after producers encoded real work.
+        // Web/Metal surface acquisition can fail after producers encoded real work.
         // Submit the admitted offscreen commands even without a drawable, then
         // install their usual retirement signals below. Dropping that encoder
         // would mark valid Pathtrace batches abandoned on a transient surface loss.
         let before_submit = timestamp();
-        if let Err(error) = self
+        let submission = self
             .bootstrap
             .context
             .device_resources()
-            .submit_tracked(encoder.finish(), pins)
-        {
+            .submit_tracked(encoder.finish(), pins);
+        if let Err(error) = submission {
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(pending) = pending_screenshot {
                 (pending.req.on_complete)(Err(format!("GPU frame submission deferred: {error}")));
             }
             self.defer_gpu_submission(error);
             return Err(HostRenderError::Resources(error));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.app.frame_policy() == render::FramePolicy::Max
+            && let Ok(index) = submission
+        {
+            self.completion
+                .record(self.bootstrap.context.queue(), index);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(pending) = pending_screenshot {
@@ -818,7 +876,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         };
         let after_present = timestamp();
         #[cfg(target_os = "macos")]
-        if let Some(acquired_in) = metal_acquire_duration
+        if window_presented
+            && let Some(acquired_in) = metal_acquire_duration
             && macos_drawable_recovery::DrawableRecovery::needs_refresh_rate(acquired_in)
             && let Some(refresh) = self
                 .window
@@ -832,12 +891,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             let ms = |end, start| (end - start) * 1000.0;
             log::debug!(target: "cell_host_gpu_timing",
                 "window={:?} pre_ms={:.3} acquire_ms={:.3} encode_ms={:.3} submit_ms={:.3} present_prep_ms={:.3} present_ms={:.3}",
-                self.window.id(), ms(before_acquire, started), ms(after_acquire, before_acquire),
-                ms(before_submit, after_acquire), ms(after_submit, before_submit),
+                self.window.id(), ms(encode_start, started), ms(after_acquire, before_acquire),
+                ms(before_acquire, encode_start) + ms(before_submit, after_acquire), ms(after_submit, before_submit),
                 ms(before_present, after_submit), ms(after_present, before_present));
         }
         self.upload_completion_generation = completed_generation;
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "macos"))]
         if let Some(error) = surface_error {
             self.app.gpu_surface_unavailable();
             return Err(HostRenderError::Surface(error));
@@ -1118,4 +1177,34 @@ struct PendingScreenshotCapture {
     padded_bytes_per_row: u32,
     format: wgpu::TextureFormat,
     scale_factor: f32,
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn submission_pacing_recovers_after_partial_retirement() {
+    use render::core::resource_budget::{DeviceBudget, DeviceBudgetLimits, FramePins};
+    for limit in [1, 2, 8] {
+        let budget = DeviceBudget::new(
+            1,
+            DeviceBudgetLimits {
+                max_inflight_frames: limit,
+                ..Default::default()
+            },
+        );
+        assert!(!submission_slots_busy(&budget));
+        let mut submitted: Vec<_> = (0..limit)
+            .map(|_| FramePins::new(&budget).unwrap().submit().unwrap())
+            .collect();
+        assert!(submission_slots_busy(&budget));
+        assert!(submitted.pop().unwrap().complete());
+        assert_eq!(submission_slots_busy(&budget), limit > 1);
+        if limit > 1 {
+            assert!(submitted.pop().unwrap().complete());
+            assert!(!submission_slots_busy(&budget));
+        }
+        assert_eq!(budget.submitted_frame_count(), limit.saturating_sub(2));
+        for receipt in submitted {
+            assert!(receipt.complete());
+        }
+    }
 }

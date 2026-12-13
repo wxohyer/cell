@@ -26,6 +26,15 @@ hits, decoded source queries and pending decoded reuses. These are CPU preparati
 not GPU frame times. Regression coverage is in
 [`streamed_static/preparation.rs`](../tests/streamed_static/preparation.rs).
 
+For rigid model preview animation, the caller can keep the committed resource snapshot
+and update only the draw transforms with `try_update_rigid_model_transforms`.
+The caller must verify that the same authorized immutable snapshot and display resources
+are still in use. The method checks the entire ordered projection against the active model
+draws before writing any transforms. A pending update, a skin, a zero determinant, or a
+different draw identity returns `false` and requires normal preparation. Non-finite
+transforms are rejected. The resource statistics and generation still describe the last
+resource update. See [model batching](static-scene-preview.md#模型预览中的刚体合批) for command reuse.
+
 The optional native test `current_main_scene_animation_prepare_cache` opens the existing engine
 project read-only, samples 60 animated projections over the clip duration in runtime time, and interleaves owned and borrowed
 sources in one debug binary. Device creation and projection sampling are outside measured

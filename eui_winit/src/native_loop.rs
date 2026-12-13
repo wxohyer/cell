@@ -279,7 +279,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             // (including active-but-unfocused/other-Space macOS windows where Cocoa may defer
             // RedrawRequested or swapchain acquire). No-op when no screenshot is queued.
             state.render_screenshot_offscreen();
-            let frame_flow = state.poll_and_schedule_native_frame(&mut scheduler);
+            let frame_flow = state.poll_and_schedule_native_frame(&mut scheduler, &accessibility_proxy);
             let redraw = state.service_native_cursor_redraw(scheduler.is_active());
             target.set_control_flow(application_work.preserve_queued_turn(merge_control_flow(redraw, frame_flow)));
         }
@@ -595,7 +595,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 host.state.render_screenshot_offscreen();
                 control_flow = merge_control_flow(
                     control_flow,
-                    host.state.poll_and_schedule_native_frame(&mut host.scheduler),
+                    host.state.poll_and_schedule_native_frame(&mut host.scheduler, &accessibility_proxy),
                 );
                 control_flow = merge_control_flow(control_flow, host.state.service_native_cursor_redraw(host.scheduler.is_active()));
             }
@@ -644,6 +644,11 @@ pub(crate) fn native_frame_control_flow(
     pending: bool,
     now: Instant,
 ) -> ControlFlow {
+    // Only foreground backpressure needs low-latency retirement. Keep the
+    // ordinary poll cadence for idle work, readbacks and hidden windows.
+    if submission_deferred && pending && scheduler.is_active() && scheduler.is_focused() {
+        return ControlFlow::WaitUntil(now + std::time::Duration::from_millis(1));
+    }
     let drawing = if submission_deferred {
         ControlFlow::Wait
     } else {

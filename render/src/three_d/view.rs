@@ -149,8 +149,17 @@ pub struct StaticViewStats {
     pub instances: usize,
     pub draw_calls: usize,
     pub triangles: u64,
+    /// Includes the per-page transform palettes for batched model previews.
     pub instance_bytes: u64,
+    /// Extra geometry resident in this view, separate from shared scene resources.
+    pub rigid_geometry_bytes: u64,
+    /// First upload of newly packed geometry. Pose-only changes reuse it.
+    pub rigid_upload_bytes: u64,
+    /// Cached and newly recorded color-pass bundles in this encode.
+    pub rigid_bundle_hits: usize,
+    pub rigid_bundle_builds: usize,
     pub depth_bytes: u64,
+    pub reused_frame_upload: bool,
     pub instance_upload_bytes: u64,
     pub camera_upload_bytes: u64,
     pub environment_draw_calls: usize,
@@ -209,6 +218,8 @@ pub struct StaticSceneView {
     environment_binding: wgpu::BindGroup,
     instances: Option<Arc<Charged<wgpu::Buffer>>>,
     instance_capacity: u64,
+    rigid_pages: Vec<rigid::Page>,
+    uploads: Vec<upload::Slot>,
     gizmo_vertices: Option<Arc<Charged<wgpu::Buffer>>>,
     gizmo_capacity: u64,
     depth: Option<Arc<Charged<DepthTarget>>>,
@@ -241,7 +252,10 @@ pub struct StaticSceneView {
 mod encode_entry;
 mod encode_internal;
 mod pipelines;
+mod rigid;
 mod scene_view;
+mod timing;
+mod upload;
 
 pub(super) use pipelines::{MASK_PIPELINE_BIT, pipeline_for, tonemap_pipeline};
 use pipelines::{CLAY_PIPELINE_BIT, WIREFRAME_PIPELINE_BIT, pipeline_index};

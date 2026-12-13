@@ -320,6 +320,15 @@ opt-level = 3
 [profile.dev.package.math]
 opt-level = 3
 
+# Metal replays texture and sampler bindings even for recorded render bundles.
+# Optimize the backend and its Objective-C signature checks while keeping Debug
+# assertions, symbols, validation and the editor's normal development profile.
+[profile.dev.package."objc2:0.6.4"]
+opt-level = 2
+
+[profile.dev.package.wgpu-hal]
+opt-level = 2
+
 # External Rust guests are compiled under a bounded preparation deadline even in
 # editor development runs. Optimize the compiler itself so cold preparation does
 # not spend the guest's budget interpreting unoptimized compiler internals.

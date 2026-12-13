@@ -72,16 +72,35 @@ struct VertexOutput {
     @location(6) @interpolate(flat) receive_shadow:f32,
     @location(7) section_distance: f32,
 }
-@vertex fn vs_main(input: VertexInput) -> VertexOutput {
+// Rigid pages reuse the skin binding as a flat array of seven vec4 columns per
+// Instance. Ordinary skinning only accepts joint indices below 256.
+fn rigid_column(i: u32) -> vec4<f32> {
+    return skin_palette.matrices[i / 4u][i % 4u];
+}
+@vertex fn vs_main(vertex: VertexInput) -> VertexOutput {
+    var input = vertex;
     var output: VertexOutput;
+    var skin: mat4x4<f32>;
+    if input.influences.x == 0xffffffffu {
+        let first = input.influences.y * 7u;
+        input.world0 = rigid_column(first);
+        input.world1 = rigid_column(first + 1u);
+        input.world2 = rigid_column(first + 2u);
+        input.world3 = rigid_column(first + 3u);
+        input.normal0 = rigid_column(first + 4u);
+        input.normal1 = rigid_column(first + 5u);
+        input.normal2 = rigid_column(first + 6u);
+        skin = mat4x4<f32>(1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 0.,0.,0.,1.);
+    } else {
+        let joints = input.influences & vec4<u32>(65535u);
+        let weights = vec4<f32>(input.influences >> vec4<u32>(16u)) / 65535.0;
+        skin = skin_palette.matrices[joints.x] * weights.x
+            + skin_palette.matrices[joints.y] * weights.y
+            + skin_palette.matrices[joints.z] * weights.z
+            + skin_palette.matrices[joints.w] * weights.w;
+    }
     let world = mat4x4<f32>(vec4<f32>(input.world0.xyz, 0.0), vec4<f32>(input.world1.xyz, 0.0),
         vec4<f32>(input.world2.xyz, 0.0), vec4<f32>(input.world3.xyz, 1.0));
-    let joints = input.influences & vec4<u32>(65535u);
-    let weights = vec4<f32>(input.influences >> vec4<u32>(16u)) / 65535.0;
-    let skin = skin_palette.matrices[joints.x] * weights.x
-        + skin_palette.matrices[joints.y] * weights.y
-        + skin_palette.matrices[joints.z] * weights.z
-        + skin_palette.matrices[joints.w] * weights.w;
     let local_position = skin * vec4<f32>(input.position, 1.0);
     let local_normal = mat3x3<f32>(skin[0].xyz, skin[1].xyz, skin[2].xyz) * input.normal;
     var authored_tangent=input.tangent;
@@ -409,6 +428,11 @@ fn shade_material(input: VertexOutput, front: bool) -> ShadedMaterial {
     let light = 0.16 + 0.71 * max(dot(n, key), 0.0) + 0.24 * max(dot(n, fill), 0.0);
     let specular = 0.07 * pow(max(dot(n, halfway), 0.0), 24.0);
     return vec4<f32>(vec3<f32>(light * 0.86 + specular), 1.0);
+}
+
+// No section plane, mask or blending. Keep the exact same shading and depth.
+@fragment fn fs_opaque(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return shade_material(input, front).color;
 }
 
 // Opaque and Blend retain their original color-only output and fixed-function depth.

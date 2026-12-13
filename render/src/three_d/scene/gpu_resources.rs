@@ -52,6 +52,18 @@ pub(super) fn validate_joint_context(
     }
     Ok(())
 }
+impl Vertex {
+    pub(in crate::three_d) fn from_decoded(decoded: &DecodedPrimitive, i: usize) -> Self {
+        let position = decoded.positions[i];
+        Self {
+            position,
+            normal: decoded.normals.as_ref().map_or([0.; 3], |v| v[i]),
+            tangent: decoded.tangents.as_ref().map_or([0.; 4], |v| v[i]),
+            color: decoded.colors.as_ref().map_or([1.; 4], |colors| colors[i]),
+            uv: std::array::from_fn(|set| decoded.texcoords.get(set).map_or([0.; 2], |uv| uv[i])),
+        }
+    }
+}
 pub(super) fn upload_geometry(
     device: &wgpu::Device,
     decoded: &DecodedPrimitive,
@@ -62,13 +74,7 @@ pub(super) fn upload_geometry(
         .positions
         .iter()
         .enumerate()
-        .map(|(i, &position)| Vertex {
-            position,
-            normal: decoded.normals.as_ref().map_or([0.; 3], |v| v[i]),
-            tangent: decoded.tangents.as_ref().map_or([0.; 4], |v| v[i]),
-            color: decoded.colors.as_ref().map_or([1.; 4], |colors| colors[i]),
-            uv: std::array::from_fn(|set| decoded.texcoords.get(set).map_or([0.; 2], |uv| uv[i])),
-        })
+        .map(|(i, _)| Vertex::from_decoded(decoded, i))
         .collect();
     let skin_vertices: Vec<_> = decoded
         .positions

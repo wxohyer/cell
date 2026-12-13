@@ -421,8 +421,9 @@ impl UiMeshRenderer {
     pub fn resource_error(&self) -> Option<ResourceBudgetError> {
         self.resource_error
     }
-    /// Call before submitting any encoder that samples this UI. Pending uploads are included.
-    pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), ResourceBudgetError> {
+    /// Reserve the host mesh before optional producer caches use frame pins.
+    /// Dynamic image bindings still need the final pin after producers run.
+    pub fn pin_mesh(&self, pins: &mut FramePins) -> Result<(), ResourceBudgetError> {
         for allocation in [
             &self.base_allocation,
             &self.glyph_allocation,
@@ -454,6 +455,12 @@ impl UiMeshRenderer {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Call before submitting any encoder that samples this UI. Pending uploads are included.
+    pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), ResourceBudgetError> {
+        self.pin_mesh(pins)?;
         for image in &self.draw_images {
             match image {
                 DrawImage::Prepared(image) => image.pin_frame(pins)?,

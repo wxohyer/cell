@@ -435,3 +435,242 @@ async fn section_clipped_caster_leaves_no_shadow() {
 fn section_clipped_caster_leaves_no_shadow_native() {
     pollster::block_on(section_clipped_caster_leaves_no_shadow());
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn rigid_model_pages_preserve_pixels_and_reuse_geometry_across_poses() {
+    use render::core::frame_resources::{FrameResourceBudget, FrameResourceLimits};
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut f = fixture();
+    // Distinct primitive keys force separate conventional draws, even with identical content.
+    let second = version(&mut f.ids);
+    f.source
+        .models
+        .insert(second, f.source.models[&f.model].clone());
+    f.projection.draws[1].geometry.model_mut().unwrap().model = second;
+    f.projection.unique_primitives = 2;
+    f.projection.draws[0].cast_shadows = true;
+    let (geometry, _) = f.verified_inputs();
+    for draw in &f.projection.draws {
+        let key = draw.geometry.model().unwrap().clone();
+        f.source.verified_primitives.insert(key, geometry.clone());
+    }
+    let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+    let mut reference_view = StaticSceneView::new(&renderer, Default::default());
+    let mut view = StaticSceneView::new(&renderer, Default::default());
+    for v in [&mut reference_view, &mut view] {
+        lit(v);
+        v.set_directional_shadows(Some(shadow_settings())).unwrap();
+    }
+    let output = target(&ctx);
+    let other = f.add_material(MaterialAsset {
+        double_sided: true,
+        ..unlit([0., 1., 0., 1.], AlphaMode::Opaque)
+    });
+    let cutout = f.add_material(unlit([1., 0., 0., 0.], AlphaMode::Mask { cutoff: 0.5 }));
+    let tinted = f.add_material(MaterialAsset {
+        model: MaterialModel::Pbr {
+            base_color: [0.1, 0.7, 0.2, 1.],
+            metallic: 0.6,
+            roughness: 0.3,
+            emissive: [0.15, 0., 0.],
+            normal_scale: 1.,
+            occlusion_strength: 1.,
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
+        },
+        alpha: AlphaMode::Opaque,
+        double_sided: true,
+        textures: vec![],
+    });
+    let mut before_tint = None;
+    for step in 0..8 {
+        if step == 2 {
+            f.projection.draws[1].world = world([0.4; 3], [0.2, 0., 0.75]);
+        }
+        if step == 3 || step == 4 {
+            for v in [&mut reference_view, &mut view] {
+                v.set_directional_shadows((step == 4).then(shadow_settings))
+                    .unwrap();
+            }
+        }
+        if step == 5 {
+            f.projection.draws[0].material = Some(reference(tinted));
+        }
+        if step == 6 {
+            f.projection.draws[1].material = Some(reference(other));
+        }
+        if step == 7 {
+            f.projection.draws[1].material = Some(reference(cutout));
+        }
+        renderer.update(&f.projection, &f.source).unwrap();
+        let expected = pixels(&ctx, &renderer, &mut reference_view, &output, camera()).await;
+        assert_eq!(reference_view.stats().draw_calls, 2);
+        let mut budget = FrameResourceBudget::new(FrameResourceLimits {
+            cpu_prepare_bytes: if matches!(step, 1 | 5 | 6) { 32768 } else { 0 },
+            ..Default::default()
+        });
+        let mut pins = ctx.device_resources().new_frame().unwrap();
+        let mut commands = encoder(&ctx);
+        renderer
+            .encode_batched_model(
+                &mut view,
+                &mut commands,
+                StaticSceneFrame {
+                    target: &output,
+                    camera: camera(),
+                    clear: [0.; 4],
+                },
+                &f.source,
+                &mut budget,
+                &mut pins,
+            )
+            .unwrap();
+        // The preceding readback drains submitted work. Only a completed
+        // mapping, never an in-flight encoder, can supply the next upload.
+        #[cfg(not(target_arch = "wasm32"))]
+        assert_eq!(view.stats().reused_frame_upload, step > 0, "step {step}");
+        let stats = view.stats();
+        assert_eq!(
+            stats.rigid_bundle_hits,
+            usize::from(step == 2),
+            "step {step}"
+        );
+        assert_eq!(
+            stats.rigid_bundle_builds,
+            usize::from(matches!(step, 1 | 3..=6)),
+            "step {step}"
+        );
+        assert_eq!(view.stats().rigid_geometry_bytes > 0, matches!(step, 1..=6));
+        assert_eq!(
+            view.stats().rigid_upload_bytes,
+            budget.stats().cpu_prepared_bytes
+        );
+        let buffer = copy(&ctx, &mut commands, &output);
+        ctx.device_resources()
+            .submit_tracked(commands.finish(), pins)
+            .unwrap();
+        let actual = read(&ctx, buffer).await;
+        assert!(actual == expected, "pixel mismatch at step {step}");
+        if step == 4 {
+            before_tint = Some(actual);
+        } else if step == 5 {
+            assert!(
+                before_tint.as_ref().unwrap() != &actual,
+                "tint must be visible"
+            );
+        }
+        assert_eq!(view.stats().triangles, reference_view.stats().triangles);
+        assert_eq!(
+            view.stats().draw_calls,
+            if matches!(step, 1..=4) { 1 } else { 2 }
+        );
+        assert_eq!(
+            view.stats().shadow_draw_calls,
+            match step {
+                3 => 0,
+                1..=6 => 1,
+                _ => 2,
+            }
+        );
+        assert_eq!(
+            budget.stats().cpu_prepared_bytes > 0,
+            matches!(step, 1 | 5 | 6)
+        );
+    }
+    // An abandoned command buffer never delivers its map callback. Its
+    // slot must not be published as writable on the next encode.
+    #[cfg(not(target_arch = "wasm32"))]
+    for expected_reuse in [true, false] {
+        let mut pins = ctx.device_resources().new_frame().unwrap();
+        let mut commands = encoder(&ctx);
+        let mut budget = FrameResourceBudget::new(Default::default());
+        renderer
+            .encode_batched_model(
+                &mut view,
+                &mut commands,
+                StaticSceneFrame {
+                    target: &output,
+                    camera: camera(),
+                    clear: [0.; 4],
+                },
+                &f.source,
+                &mut budget,
+                &mut pins,
+            )
+            .unwrap();
+        assert_eq!(view.stats().reused_frame_upload, expected_reuse);
+        drop(commands.finish());
+    }
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn rigid_model_pages_preserve_pixels_and_reuse_geometry_across_poses_native() {
+    pollster::block_on(rigid_model_pages_preserve_pixels_and_reuse_geometry_across_poses());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn rigid_pose_changes_only_accepted_transforms_and_rejects_partial_updates() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let f = Fixture::new(2);
+    let mut model = ModelProjection {
+        model: f.model,
+        model_nodes: 2,
+        bounds: None,
+        draws: f
+            .projection
+            .draws
+            .iter()
+            .enumerate()
+            .map(|(i, d)| ProjectedModelPrimitive {
+                node: local(if i == 0 { "first" } else { "second" }),
+                geometry: d.geometry.model().unwrap().clone(),
+                material: d.material,
+                skin_palette: None,
+                world: world([0.4; 3], [i as f64 - 0.5, 0., 0.5]),
+            })
+            .collect(),
+    };
+    let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+    renderer.update_model(&model, &f.source).unwrap();
+    let generation = renderer.stats().update_generation;
+    let mut view = StaticSceneView::new(&renderer, Default::default());
+    let output = target(&ctx);
+    let original = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    model.draws[0].world = world([0.35; 3], [0., 0., 0.5]);
+    let apply = |renderer: &mut StaticSceneRenderer, model: &ModelProjection| {
+        renderer
+            .try_update_rigid_model_transforms(std::slice::from_ref(model))
+            .unwrap()
+    };
+    for case in 0..4 {
+        let mut invalid = model.clone();
+        let last = &mut invalid.draws[1];
+        match case {
+            0 => last.world = world([0.; 3], [0.; 3]),
+            1 => last.material = None,
+            2 => last.node = local("replacement"),
+            _ => last.skin_palette = Some(Vec::new()),
+        }
+        assert!(!apply(&mut renderer, &invalid));
+        assert!(
+            original == pixels(&ctx, &renderer, &mut view, &output, camera()).await,
+            "partial mutation in case {case}"
+        );
+    }
+    assert!(apply(&mut renderer, &model));
+    assert_eq!(renderer.stats().update_generation, generation);
+    let moved = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    assert!(original != moved);
+    renderer.update_model(&model, &f.source).unwrap();
+    assert!(moved == pixels(&ctx, &renderer, &mut view, &output, camera()).await);
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn rigid_pose_changes_only_accepted_transforms_and_rejects_partial_updates_native() {
+    pollster::block_on(rigid_pose_changes_only_accepted_transforms_and_rejects_partial_updates());
+}

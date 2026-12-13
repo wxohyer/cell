@@ -256,19 +256,45 @@ fn prepare_domain_change_set_with_sources_in(
         .map(|reference| (reference.asset, reference.pinned_revision))
         .collect::<BTreeSet<_>>();
     let role = format!("domain:{}", adapter.domain());
-    let before_dependencies = state.catalog.dependencies.clone();
-    let mut after_dependencies = before_dependencies.clone();
-    after_dependencies.retain(|edge| !(edge.source == asset && edge.role == role));
-    after_dependencies.extend(source_read_pairs.iter().map(|(target, pinned_revision)| {
-        db::DependencyEdge {
-            source: asset,
-            target: *target,
-            pinned_revision: *pinned_revision,
-            role: role.clone(),
+    let dependency_change = {
+        let deps = &state.catalog.dependencies;
+        let suffix_start = deps.len().saturating_sub(source_read_pairs.len());
+        let has_matching_prefix = deps[..suffix_start]
+            .iter()
+            .any(|edge| edge.source == asset && edge.role == role);
+        let matches_suffix = !has_matching_prefix
+            && deps[suffix_start..].len() == source_read_pairs.len()
+            && deps[suffix_start..]
+                .iter()
+                .zip(source_read_pairs.iter())
+                .all(|(edge, (target, pinned_revision))| {
+                    edge.source == asset
+                        && edge.role == role
+                        && edge.target == *target
+                        && edge.pinned_revision == *pinned_revision
+                });
+        if matches_suffix {
+            None
+        } else {
+            let before_dependencies = deps.clone();
+            let mut after_dependencies = Vec::with_capacity(deps.len() + source_read_pairs.len());
+            after_dependencies.extend(
+                deps.iter()
+                    .filter(|edge| !(edge.source == asset && edge.role == role))
+                    .cloned(),
+            );
+            after_dependencies.extend(source_read_pairs.iter().map(|(target, pinned_revision)| {
+                db::DependencyEdge {
+                    source: asset,
+                    target: *target,
+                    pinned_revision: *pinned_revision,
+                    role: role.clone(),
+                }
+            }));
+            (before_dependencies != after_dependencies)
+                .then_some((before_dependencies, after_dependencies))
         }
-    }));
-    let dependency_change = (before_dependencies != after_dependencies)
-        .then_some((before_dependencies, after_dependencies));
+    };
     if reference_full.is_some() && (dependency_change.is_some() || !source_reads.is_empty()) {
         return Err(ProjectCommandError::new(
             ProjectErrorCode::Unsupported,
@@ -492,13 +518,19 @@ pub(crate) fn prepare_resource_path_candidate(
     state: &ProjectResourceState,
     command: &ProjectCommand,
 ) -> Result<ProjectResourcePathCandidate, ProjectCommandError> {
+    // Validate cheap command invariants before cloning the full project state.
+    match command {
+        ProjectCommand::RenameEntry { name, .. } => validate_name(name)?,
+        ProjectCommand::MoveEntries { targets, .. }
+        | ProjectCommand::DeleteEntries { targets } => validate_target_batch(targets)?,
+        _ => {}
+    }
     let mut after = state.clone();
     let mut forward = Vec::new();
     let mut reverse = Vec::new();
     let mut affected = BTreeSet::new();
     match command {
         ProjectCommand::RenameEntry { target, name } => {
-            validate_name(name)?;
             match target {
                 ProjectEntryRef::Asset { id } => {
                     let asset = after
@@ -734,9 +766,6 @@ pub(crate) fn prepare_resource_lifecycle_candidate(
                     after.working_copies.remove(asset);
                 }
                 after.tombstones.push(tombstone.clone());
-                after
-                    .tombstones
-                    .sort_by(|left, right| left.target.cmp(&right.target));
                 forward.push(ProjectChange::EntryRemoved {
                     target: tombstone.target.clone(),
                 });
@@ -746,6 +775,9 @@ pub(crate) fn prepare_resource_lifecycle_candidate(
                     });
                 }
             }
+            after
+                .tombstones
+                .sort_by(|left, right| left.target.cmp(&right.target));
             "project.resource.delete"
         }
         ProjectCommand::RestoreEntries { targets } => {
@@ -1203,75 +1235,57 @@ fn rewrite_folder_prefix(
     affected: &mut BTreeSet<AssetId>,
 ) -> Result<(), ProjectCommandError> {
     let prefix = format!("{}/", before.as_str());
-    let folders = state
+    let moving_folders = state
         .folders
         .iter()
         .filter(|path| path.as_str() == before.as_str() || path.as_str().starts_with(&prefix))
         .cloned()
-        .collect::<Vec<_>>();
-    let moving_folders = folders.iter().cloned().collect::<BTreeSet<_>>();
-    let outside_folders = state
-        .folders
-        .difference(&moving_folders)
-        .cloned()
         .collect::<BTreeSet<_>>();
-    let rewritten_folders = folders
-        .iter()
-        .map(|folder| {
-            let suffix = folder.as_str().strip_prefix(before.as_str()).unwrap();
-            AssetPath::new(format!("{}{}", after.as_str(), suffix)).map_err(operation_error)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if rewritten_folders
-        .iter()
-        .any(|path| outside_folders.contains(path))
-    {
-        return Err(path_conflict(
-            rewritten_folders
-                .iter()
-                .find(|path| outside_folders.contains(*path))
-                .expect("a colliding path was detected"),
-        ));
-    }
-    let moving_assets = state
-        .catalog
-        .assets
-        .values()
-        .filter(|asset| asset.path.as_str().starts_with(&prefix))
-        .map(|asset| asset.id)
-        .collect::<BTreeSet<_>>();
-    let outside_asset_paths = state
-        .catalog
-        .assets
-        .values()
-        .filter(|asset| !moving_assets.contains(&asset.id))
-        .map(|asset| asset.path.clone())
-        .collect::<BTreeSet<_>>();
-    for asset in state
-        .catalog
-        .assets
-        .values()
-        .filter(|asset| moving_assets.contains(&asset.id))
-    {
-        let suffix = asset.path.as_str().strip_prefix(before.as_str()).unwrap();
+    let is_outside_folder = |path: &AssetPath| {
+        state.folders.contains(path) && !moving_folders.contains(path)
+    };
+    let mut rewritten_folders = Vec::with_capacity(moving_folders.len());
+    for folder in &moving_folders {
+        let suffix = folder
+            .as_str()
+            .strip_prefix(before.as_str())
+            .ok_or_else(|| invalid("folder path missing expected prefix"))?;
         let rewritten =
             AssetPath::new(format!("{}{}", after.as_str(), suffix)).map_err(operation_error)?;
-        if outside_folders.contains(&rewritten) || outside_asset_paths.contains(&rewritten) {
+        if is_outside_folder(&rewritten) {
             return Err(path_conflict(&rewritten));
         }
+        rewritten_folders.push(rewritten);
     }
-    for folder in &folders {
+    let mut outside_asset_paths = BTreeSet::new();
+    let mut rewritten_assets = Vec::new();
+    for asset in state.catalog.assets.values() {
+        if let Some(suffix) = asset.path.as_str().strip_prefix(&prefix) {
+            let rewritten = AssetPath::new(format!("{}/{}", after.as_str(), suffix))
+                .map_err(operation_error)?;
+            if is_outside_folder(&rewritten) {
+                return Err(path_conflict(&rewritten));
+            }
+            rewritten_assets.push((asset.id, rewritten));
+        } else {
+            outside_asset_paths.insert(&asset.path);
+        }
+    }
+    for (_, rewritten) in &rewritten_assets {
+        if outside_asset_paths.contains(rewritten) {
+            return Err(path_conflict(rewritten));
+        }
+    }
+    for folder in &moving_folders {
         state.folders.remove(folder);
     }
     for folder in rewritten_folders {
         state.folders.insert(folder);
     }
-    for asset in state.catalog.assets.values_mut() {
-        if asset.path.as_str().starts_with(&prefix) {
-            let suffix = asset.path.as_str().strip_prefix(before.as_str()).unwrap();
-            asset.path =
-                AssetPath::new(format!("{}{}", after.as_str(), suffix)).map_err(operation_error)?;
-            affected.insert(asset.id);
+    for (id, rewritten) in rewritten_assets {
+        if let Some(asset) = state.catalog.assets.get_mut(&id) {
+            asset.path = rewritten;
+            affected.insert(id);
         }
     }
     Ok(())

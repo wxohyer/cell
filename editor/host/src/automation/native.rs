@@ -282,8 +282,16 @@ fn serve(
             Err(error) => Err(error),
         };
         let response = ResponseEnvelope::new(Some(request_id.clone()), reply);
-        let mut bytes=encode_bounded(&response,MAX_RESULT_BYTES).unwrap_or_else(|_| {
-            serde_json::to_vec(&ResponseEnvelope::new(Some(request_id.clone()),Err(BridgeError::new("result_too_large","complete result exceeds transport budget; query author state and do not replay").with_operation(request_id)))).unwrap()
+        let mut bytes = encode_bounded(&response, MAX_RESULT_BYTES).unwrap_or_else(|_| {
+            serde_json::to_vec(&ResponseEnvelope::new(
+                Some(request_id.clone()),
+                Err(BridgeError::new(
+                    "result_too_large",
+                    "complete result exceeds transport budget; query author state and do not replay",
+                )
+                .with_operation(request_id)),
+            ))
+            .unwrap_or_else(|_| b"{\"error\":{\"code\":\"result_too_large\"}}".to_vec())
         });
         bytes.push(b'\n');
         response_started = true;
@@ -295,9 +303,10 @@ fn serve(
         if response_started {
             return;
         }
-        let mut bytes = serde_json::to_vec(&ResponseEnvelope::new(None, Err(error))).unwrap();
-        bytes.push(b'\n');
-        let _ = stream.write_all(&bytes);
+        if let Ok(mut bytes) = serde_json::to_vec(&ResponseEnvelope::new(None, Err(error))) {
+            bytes.push(b'\n');
+            let _ = stream.write_all(&bytes);
+        }
     }
 }
 impl Server {
@@ -360,7 +369,9 @@ impl Server {
             .create_new(true)
             .mode(0o600)
             .open(&registry)?;
-        file.write_all(&serde_json::to_vec(&instance).unwrap())?;
+        let registry_bytes = serde_json::to_vec(&instance)
+            .map_err(|e| BridgeError::new("internal", format!("failed to encode instance registry: {e}")))?;
+        file.write_all(&registry_bytes)?;
         let (tx, incoming) = mpsc::sync_channel(REQUEST_QUEUE_CAPACITY);
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
@@ -373,7 +384,10 @@ impl Server {
             while !worker_stop.load(Ordering::Acquire) {
                 // Accept and count under the same barrier used by enqueue/close.
                 // Pausing waits for every accepted stream to enter the drain count.
-                let accepting = worker_admission.accepting.lock().unwrap();
+                let accepting = worker_admission
+                    .accepting
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 if !*accepting {
                     drop(accepting);
                     thread::sleep(Duration::from_millis(10));
@@ -679,7 +693,8 @@ fn exchange(instance: &Instance, grant: Option<String>, request: Request) -> Rep
         request,
     };
     let request_id = envelope.request_id.clone();
-    let mut bytes = serde_json::to_vec(&envelope).unwrap();
+    let mut bytes = serde_json::to_vec(&envelope)
+        .map_err(|e| BridgeError::new("invalid_request", format!("failed to encode request: {e}")))?;
     if bytes.len() + 1 > MAX_MESSAGE_BYTES {
         return Err(BridgeError::new(
             "budget_exceeded",

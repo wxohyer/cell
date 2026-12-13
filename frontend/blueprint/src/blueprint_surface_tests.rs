@@ -3697,6 +3697,71 @@ mod camera_ux_tests {
     }
 
     #[test]
+    fn readonly_monitored_canvas_enforces_pan_bounds_and_zoom_bounce_back() {
+        let mut graph = BlueprintEditor::new();
+        graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(60., 60.));
+        graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(340., 180.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), None, "运行冻结代码 · 只读".into());
+        views.configure_graph_trial();
+        let mut scene = eui::UiScene::from_boxed(views.canvas_widget());
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene.render(Vec2::new(800., 600.));
+
+        let center = Vec2::new(400., 300.);
+        for _ in 0..8 {
+            assert!(views.navigate_canvas(
+                &mut scene,
+                center,
+                Vec2::new(300., 0.),
+                1.0,
+                false
+            ));
+        }
+        let max_pan_x = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let (_, max_pan) = view.canvas_pan_bounds(&graph).unwrap();
+            assert!(view.camera.pan.x > max_pan.x);
+            assert!(view.camera.pan.x - max_pan.x <= 180.5);
+            assert!(view.camera.pan_bouncing);
+            max_pan.x
+        };
+        assert!(views.pan_inertia_active());
+        for _ in 0..80 {
+            views.tick_pan_inertia(&mut scene, 1. / 60.);
+        }
+        let settled = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .camera
+            .pan;
+        assert!((settled.x - max_pan_x).abs() <= 0.5);
+        assert!(!views.pan_inertia_active());
+
+        // 在安全边界附近缩小视图若导致越界，也应自动触发回弹归位。
+        assert!(views.navigate_canvas(&mut scene, Vec2::new(100., 300.), Vec2::ZERO, 0.5, false));
+        let zoom_bouncing = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .camera
+            .pan_bouncing;
+        if zoom_bouncing {
+            assert!(views.pan_inertia_active());
+            for _ in 0..80 {
+                views.tick_pan_inertia(&mut scene, 1. / 60.);
+            }
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.pan_overscroll(&graph).length() <= 0.5);
+            assert!(!views.pan_inertia_active());
+        }
+    }
+
+    #[test]
     fn focus_node_if_outside_viewport_eases_offscreen_node_and_respects_manual_cancel() {
         let mut graph = BlueprintEditor::new();
         let near = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 40.));

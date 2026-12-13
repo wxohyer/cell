@@ -320,14 +320,12 @@ impl BlueprintViews {
                 view.camera.hovered_return_pill = false;
                 view.zoom_by(point, zoom_factor, &document);
                 let applied = view.apply_rubber_band_pan(pan, &document);
-                if pan != Vec2::ZERO {
-                    if view.pan_overscroll(&document).length_squared() > 0.01 {
-                        view.camera.pan_inertia.cancel();
-                        view.camera.pan_bouncing = true;
-                    } else if applied != Vec2::ZERO {
-                        view.camera.pan_bouncing = false;
-                        view.camera.pan_inertia.push(applied, 1. / 60.);
-                    }
+                if view.pan_overscroll(&document).length_squared() > 0.01 {
+                    view.camera.pan_inertia.cancel();
+                    view.camera.pan_bouncing = true;
+                } else if pan != Vec2::ZERO && applied != Vec2::ZERO {
+                    view.camera.pan_bouncing = false;
+                    view.camera.pan_inertia.push(applied, 1. / 60.);
                 }
                 view.dirty = true;
                 if suppress_wheel {

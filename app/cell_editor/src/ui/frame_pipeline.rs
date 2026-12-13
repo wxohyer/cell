@@ -160,6 +160,9 @@ impl CellEditor {
                 .views
                 .tick_pan_inertia(self.declarative.runtime_mut().scene_mut(), delta_seconds);
         }
+        if let Some(views) = &self.shared_event_navigation.views {
+            views.tick_pan_inertia(self.declarative.runtime_mut().scene_mut(), delta_seconds);
+        }
         self.editor_documents
             .tick_scene_camera_inertia(&self.declarative, delta_seconds);
         let scene_input = crate::editor_input::scene_frame_input(input);

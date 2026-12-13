@@ -382,6 +382,11 @@ impl EuiApplication for CellEditor {
                     self.application_run_ui.graph_trial_canvas_visible()
                         && trial.views.pan_inertia_active()
                 })
+            || self
+                .shared_event_navigation
+                .views
+                .as_ref()
+                .is_some_and(|views| views.pan_inertia_active())
             || self.editor_documents.scene_camera_inertia_active()
             || self.editor_documents.material_feedback_pending()
             || (self.material_overlay.inspector_pending

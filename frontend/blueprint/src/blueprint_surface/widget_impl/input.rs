@@ -338,6 +338,10 @@ impl View {
             self.interaction.drag = None;
             ctx.release_pointer();
             self.zoom_at(wheel.position, wheel.delta.y, document);
+            if self.pan_overscroll(document).length_squared() > 0.01 {
+                self.camera.pan_bouncing = true;
+                self.state.borrow_mut().viewport.pan_inertia_active = true;
+            }
         } else {
             self.camera.scroll = (self.camera.scroll - wheel.delta.y).clamp(
                 0.,

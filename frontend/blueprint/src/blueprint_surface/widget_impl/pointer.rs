@@ -190,7 +190,16 @@ impl View {
                         *position = *start + (point - *down) / *scale;
                     }
                 }
-                Gesture::Wire { pointer: end, .. } => *end = point,
+                Gesture::Wire { pointer: end, .. } => {
+                    if self
+                        .org
+                        .last_organization_click
+                        .is_some_and(|(_, _, down)| point.distance(down) > 8.)
+                    {
+                        self.org.last_organization_click = None;
+                    }
+                    *end = point;
+                }
                 Gesture::Disconnect { .. } | Gesture::DisconnectWire { .. } => {}
             }
             self.dirty = true;

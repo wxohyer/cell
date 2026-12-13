@@ -401,16 +401,16 @@ fn wire_double_click_near_either_pin_deletes_wire_with_retract_animation() {
             scale,
         );
         let points = BlueprintPaint::wire_points_at_scale(start, end, scale);
-        // 选取落在 pin 命中区（12px）之外、且距圆形外轮廓 3 个半径（4 * 5.5 * scale = 22 * scale）之内的连线点。
+        // 选取落在原 3 半径（22 * scale）之外、但在 3 个引脚直径（5.5 + 3 * 11 = 38.5 * scale）之内的连线点。
         let anchor = if near_start { start } else { end };
         let point = points
             .iter()
             .copied()
             .find(|p| {
                 let d = p.distance(anchor);
-                d > 12.5 && d <= 4.0 * 5.5 * scale - 0.5
+                d > 4.0 * 5.5 * scale + 1.0 && d <= 7.0 * 5.5 * scale - 0.5
             })
-            .expect("wire should pass through the 3-radius delete zone outside pin hit radius");
+            .expect("wire should pass through the 3-diameter delete zone outside 3-radius");
         assert!(view.hit_pin(&document, point, origin, scale).is_none());
         assert_eq!(
             view.hit_wire(&document, point, origin, scale),
@@ -429,17 +429,6 @@ fn wire_double_click_near_either_pin_deletes_wire_with_retract_animation() {
             eui::PointerButton::Primary,
             eui::PointerEventKind::Up,
         );
-        scene
-            .root_mut()
-            .as_any_mut()
-            .downcast_mut::<View>()
-            .unwrap()
-            .org
-            .last_organization_click = Some((
-            OrganizationHit::Wire(edge.to_node, edge.to_pin),
-            Instant::now(),
-            point,
-        ));
         pointer(
             &mut scene,
             point,
@@ -493,6 +482,77 @@ fn wire_double_click_near_either_pin_deletes_wire_with_retract_animation() {
         // 满 0.5s 后动画自动清理消失。
         view.update_frame(0.12, motion);
         assert!(view.interaction.retracting_wires.is_empty());
+    }
+}
+
+#[test]
+fn wire_double_click_inside_pin_hit_radius_still_deletes_wire() {
+    for near_start in [true, false] {
+        let (views, mut scene, _) = fixture();
+        let document = views.state.borrow().author.document.clone().unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let (origin, scale) = view.transform(&document);
+        let edge = document.connections[0];
+        let start = view.pin_position(
+            document.node(edge.from_node).unwrap(),
+            edge.from_pin,
+            origin,
+            scale,
+        );
+        let end = view.pin_position(
+            document.node(edge.to_node).unwrap(),
+            edge.to_pin,
+            origin,
+            scale,
+        );
+        let points = BlueprintPaint::wire_points_at_scale(start, end, scale);
+        // 选取紧邻引脚、落入固定 12px Pin 命中区内且仍在连线上的点，验证双击可直接断开连线。
+        let anchor = if near_start { start } else { end };
+        let point = points
+            .iter()
+            .copied()
+            .find(|p| {
+                let d = p.distance(anchor);
+                d > 5.5 * scale && d < 11.5
+            })
+            .expect("wire should pass through the inner pin hit radius outside the node rect");
+        assert!(view.hit_pin(&document, point, origin, scale).is_some());
+        assert_eq!(
+            view.hit_wire(&document, point, origin, scale),
+            Some((edge.to_node, edge.to_pin))
+        );
+
+        pointer(
+            &mut scene,
+            point,
+            eui::PointerButton::Primary,
+            eui::PointerEventKind::Down,
+        );
+        pointer(
+            &mut scene,
+            point,
+            eui::PointerButton::Primary,
+            eui::PointerEventKind::Up,
+        );
+        // 首次单击不应误断开连线。
+        assert!(views.take_edit_actions().is_empty());
+        pointer(
+            &mut scene,
+            point,
+            eui::PointerButton::Primary,
+            eui::PointerEventKind::Down,
+        );
+
+        let edits = views.take_edit_actions();
+        assert_eq!(edits.len(), 1);
+        let expected_pin = document.node(edge.to_node).unwrap().pin_id(edge.to_pin).unwrap();
+        assert_eq!(
+            edits[0].kind,
+            BlueprintEditKind::Disconnect {
+                node: edge.to_node,
+                pin: expected_pin,
+            }
+        );
     }
 }
 
@@ -684,7 +744,7 @@ fn named_route_double_click_adds_a_point_without_unnaming_or_reidentifying() {
     let (origin, scale) = view.transform(&document);
     let from = document.node(edge.from_node).unwrap();
     let start = view.pin_position(from, edge.from_pin, origin, scale);
-    let point = start + Vec2::new(28. * scale, 0.);
+    let point = start + Vec2::new(48. * scale, 0.);
     scene
         .root_mut()
         .as_any_mut()

@@ -474,6 +474,14 @@ fn attribute_reset_routes_one_null_batch_and_reveals_css_without_changing_the_st
                 Some(&cell_icons::builtin::actions::RESET)
             );
             assert!(button.label().is_empty());
+            assert_eq!(button.icon_size(), 13.);
+            let style = button.style();
+            for state in [style.normal, style.hover, style.pressed, style.disabled] {
+                assert!(state.border_color.is_none());
+            }
+            assert_eq!(style.normal.background.a(), 0);
+            assert_eq!(style.disabled.background.a(), 0);
+            assert_ne!(style.hover.background, style.normal.background);
         })
         .unwrap();
     rows.begin_action_batch(&views);

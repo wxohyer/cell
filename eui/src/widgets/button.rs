@@ -39,6 +39,7 @@ pub struct Button {
     label: String,
     semantics_label: Option<String>,
     icon: Option<IconRef>,
+    icon_size: f32,
     icon_bounds: Rect,
     style: ButtonStyle,
     bounds: Rect,
@@ -74,6 +75,7 @@ impl Button {
             label: label.into(),
             semantics_label: None,
             icon: None,
+            icon_size: 16.,
             icon_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             style: ButtonStyle::from_theme(&Theme::default()),
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
@@ -129,9 +131,26 @@ impl Button {
         }
     }
 
+    /// 图标边长（逻辑像素）。与按钮的槽位和点击范围独立。
+    pub fn icon_size(&self) -> f32 {
+        self.icon_size
+    }
+
+    pub fn set_icon_size(&mut self, size: f32) {
+        if size.is_finite() && size > 0. && self.icon_size != size {
+            self.icon_size = size;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    fn symbol_size(&self) -> f32 {
+        if self.loading { 16. } else { self.icon_size }
+    }
+
     fn icon_width(&self) -> f32 {
         if self.icon.is_some() || self.loading {
-            16. + if self.label.is_empty() { 0. } else { 8. }
+            self.symbol_size() + if self.label.is_empty() { 0. } else { 8. }
         } else {
             0.
         }
@@ -426,6 +445,7 @@ impl Button {
             start_x + if leading { icon_width } else { 0. },
             rect.min.y + (text_area_size.y - text_size.y) * 0.5,
         );
+        let icon_size = self.symbol_size();
         let icon_origin = Vec2::new(
             start_x
                 + if leading {
@@ -433,9 +453,9 @@ impl Button {
                 } else {
                     text_size.x + if self.label.is_empty() { 0. } else { 8. }
                 },
-            rect.min.y + (text_area_size.y - 16.) * 0.5,
+            rect.min.y + (text_area_size.y - icon_size) * 0.5,
         );
-        self.icon_bounds = Rect::from_min_max(icon_origin, icon_origin + Vec2::splat(16.));
+        self.icon_bounds = Rect::from_min_max(icon_origin, icon_origin + Vec2::splat(icon_size));
         if self.text_origin != new_origin {
             self.text_origin = new_origin;
             self.dirty = true;
@@ -603,7 +623,8 @@ impl Widget for Button {
             } else {
                 (self.icon_width() + self.style.padding.x * 2.0).max(self.style.min_size.y)
             };
-            let height = (16.0 + self.style.padding.y * 2.0).max(self.style.min_size.y);
+            let height =
+                (self.symbol_size() + self.style.padding.y * 2.0).max(self.style.min_size.y);
             return Vec2::new(width, height);
         }
         Vec2::new(
@@ -612,8 +633,11 @@ impl Widget for Button {
             if self.theme_managed {
                 self.style.min_size.y
             } else {
-                (text_size.y.max(if self.icon.is_some() { 16. } else { 0. })
-                    + self.style.padding.y * 2.0)
+                (text_size.y.max(if self.icon.is_some() {
+                    self.symbol_size()
+                } else {
+                    0.
+                }) + self.style.padding.y * 2.0)
                     .max(self.style.min_size.y)
             },
         )
@@ -1186,6 +1210,20 @@ mod tests {
     use crate::widgets::widget::{WidgetExt, WidgetSurface};
     use super::*;
     use math::Vec2;
+
+    #[test]
+    fn compact_icon_keeps_its_full_button_slot_across_themes() {
+        let mut button = Button::new("").with_icon_ref(IconRef::from_static("cell/actions/reset"));
+        let slot = Rect::from_min_max(Vec2::ZERO, Vec2::new(28., 24.));
+        button.set_icon_size(13.);
+        for theme in [Theme::dark(), Theme::light()] {
+            button.apply_theme(&theme);
+            button.arrange_in_slot(slot);
+            assert_eq!(button.bounds(), slot);
+            assert_eq!(button.icon_bounds.size(), Vec2::splat(13.));
+            assert_eq!(button.icon_bounds.min, Vec2::new(7.5, 5.5));
+        }
+    }
 
     #[test]
     fn leading_icon_reserves_space_and_collects_only_when_present() {

@@ -339,12 +339,18 @@ impl UiWidgetInspector {
             if let Some(source_id) = row.id("ui-row-source") { updates.label(ui, source_id, &key.field, label); }
             let enabled = editing && attribute.resettable;
             if let Some(reset_id) = row.id("ui-row-reset") {
+                const RESET_ICON_SIZE: f32 = 13.;
                 updates.patch::<eui::Button>(
                     ui,
                     reset_id,
                     &key.field,
-                    |button| button.is_enabled() != enabled,
-                    |button| button.set_enabled(enabled),
+                    |button| {
+                        button.is_enabled() != enabled || button.icon_size() != RESET_ICON_SIZE
+                    },
+                    |button| {
+                        button.set_icon_size(RESET_ICON_SIZE);
+                        button.set_enabled(enabled);
+                    },
                 );
             }
         }

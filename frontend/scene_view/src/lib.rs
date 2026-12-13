@@ -14,6 +14,15 @@ pub mod parametric_gizmo;
 
 mod parametric_preparation;
 
+/// Editor chrome and 3D views share a mode without adding UI dependencies to render.
+pub fn viewport_palette(theme: &eui::Theme) -> render::three_d::ViewportPalette {
+    use render::three_d::ViewportPalette;
+    match theme.mode {
+        eui::ThemeMode::Light => ViewportPalette::light(),
+        eui::ThemeMode::Dark => ViewportPalette::dark(),
+    }
+}
+
 #[cfg(test)]
 #[path = "scene_effects_tests.rs"]
 pub(crate) mod scene_effects_tests;

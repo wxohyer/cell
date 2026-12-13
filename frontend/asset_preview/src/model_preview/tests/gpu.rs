@@ -694,6 +694,55 @@ fn mesh_shading_switch_draws_edges_clay_and_original_material_on_the_same_pose()
 
 #[test]
 #[ignore = "requires a real GPU"]
+fn model_viewport_theme_changes_background_and_wire_without_reloading_the_model() {
+    let context = context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let image = ExternalImageId::new();
+    let snapshot = mesh_snapshot(false);
+    let source = ModelPreviewSource::Mesh(&snapshot);
+    let mut preview = ModelPreview::default();
+    preview.set_ground(false);
+    preview.set_view_lighting(0, None);
+    let light = scene_view::viewport_palette(&eui::Theme::light());
+    let dark = scene_view::viewport_palette(&eui::Theme::dark());
+    for shading in [
+        ModelPreviewShading::Material,
+        ModelPreviewShading::Clay,
+        ModelPreviewShading::Wireframe,
+    ] {
+        preview.set_shading(shading);
+        preview.viewport_palette = Some(light);
+        let (target, bright) = pixels(&context, images, &mut preview, image, source, None);
+        let generation = preview.resource_update_generation();
+        let orbit = preview.orbit;
+        preview.viewport_palette = Some(dark);
+        let (same_target, dim) = pixels(&context, images, &mut preview, image, source, None);
+        assert!(Arc::ptr_eq(&target, &same_target));
+        assert_eq!(preview.resource_update_generation(), generation);
+        assert_eq!(preview.orbit, orbit);
+        for (frame, color) in [(&bright, light.studio), (&dim, dark.studio)] {
+            for (actual, expected) in frame.iter().zip([color.r(), color.g(), color.b(), 255]) {
+                assert!(actual.abs_diff(expected) <= 1);
+            }
+        }
+        if shading == ModelPreviewShading::Wireframe {
+            preview.viewport_palette = Some(ViewportPalette {
+                wire: light.wire,
+                ..dark
+            });
+            let (_, recolored) = pixels(&context, images, &mut preview, image, source, None);
+            assert!(changed(&dim, &recolored) > 100);
+        } else {
+            let center = ((EDGE * EDGE + EDGE) * 2) as usize;
+            assert_eq!(bright[center..center + 4], dim[center..center + 4]);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a real GPU"]
 fn model_lighting_changes_rig_environment_and_surface_without_reloading_geometry() {
     let context = context();
     let mut ui =

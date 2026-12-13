@@ -33,6 +33,7 @@
 
 - `ImageViewport`：共享一个外部图像 ID 的可聚焦视口，输出左/右键拖拽、滚轮、点击和取消意图；
   4 逻辑像素拖拽阈值、越界捕获与释放由控件处理。相机、GPU 和领域编辑由宿主组合；
+  `set_theme_background` 可为透明图像指定随主题变化的底色，默认透明。换色只请求重绘，外部图像身份和交互范围保持不变。
   声明式 `ImageViewport` 每次构建生成临时图像 ID，不能将 GPU 身份存入布局文档。
   `set_emit_gestures(true)` 可附加输出 `ImageViewportGestureAction`：无按压 Move 输出 Hover，
   Down 立即 Begin，Move 输出 Update，匹配按钮 Up 输出含最终坐标的 End；Escape、失焦、

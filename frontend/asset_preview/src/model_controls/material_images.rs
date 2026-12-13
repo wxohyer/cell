@@ -21,7 +21,7 @@ pub(super) struct MaterialImages {
 
 impl Default for MaterialImages {
     fn default() -> Self {
-        let mut preview = MaterialPreview::default();
+        let mut preview = MaterialPreview::for_viewport();
         preview.set_ground(false);
         Self {
             sphere: ExternalImageId::new(),

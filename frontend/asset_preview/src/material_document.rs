@@ -51,6 +51,7 @@ impl MaterialDocument {
     pub fn new() -> (WidgetRef, Self) {
         let image = ExternalImageId::new();
         let mut viewport = ImageViewport::new(image);
+        viewport.set_theme_background(Some(|theme| scene_view::viewport_palette(theme).studio));
         viewport.set_blender_navigation(true);
         viewport.set_alt("材质预览 · 中键环绕，Shift + 中键平移，滚轮缩放");
         let viewport_id = viewport.id();
@@ -121,7 +122,7 @@ impl MaterialDocument {
                 commands,
                 models: Vec::new(),
                 selected_model: None,
-                preview: MaterialPreview::default(),
+                preview: MaterialPreview::for_viewport(),
                 data: None,
                 source_update: None,
                 target_asset: None,

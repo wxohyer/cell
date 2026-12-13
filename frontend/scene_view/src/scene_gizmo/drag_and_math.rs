@@ -626,13 +626,13 @@ pub(super) fn inside_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
     signs.iter().all(|v| *v >= 0.) || signs.iter().all(|v| *v <= 0.)
 }
 pub(super) fn handle_color(
+    colors: &GuideColors,
     axis: usize,
     handle: Handle,
     hover: Option<Handle>,
     active: Option<Handle>,
     alpha: f32,
 ) -> [f32; 4] {
-    let rgb = [[228., 119., 128.], [121., 199., 156.], [121., 167., 232.]][axis];
     let selected = active == Some(handle) || (active.is_none() && hover == Some(handle));
     let opacity = alpha
         * if active.is_some() && active != Some(handle) {
@@ -640,22 +640,13 @@ pub(super) fn handle_color(
         } else {
             1.
         };
-    let mut color = [0.; 4];
-    for i in 0..3 {
-        let srgb: f32 = rgb[i] / 255.;
-        let linear = if srgb <= 0.04045 {
-            srgb / 12.92
-        } else {
-            ((srgb + 0.055) / 1.055).powf(2.4)
-        };
-        color[i] = (if selected {
-            linear * 0.55 + 0.45
-        } else {
-            linear
-        }) * opacity;
+    let base = colors.axes[axis];
+    if selected {
+        // 转向当前主题的高对比线色，同时保留轴向色相。
+        std::array::from_fn(|i| (base[i] * 0.55 + colors.wire[i] * 0.45) * opacity)
+    } else {
+        base.map(|v| v * opacity)
     }
-    color[3] = opacity;
-    color
 }
 pub(super) fn triangle(mesh: &mut GizmoMesh, points: [Vec2; 3], color: [f32; 4]) {
     if !points.iter().copied().all(finite_pixel) {
@@ -666,7 +657,13 @@ pub(super) fn triangle(mesh: &mut GizmoMesh, points: [Vec2; 3], color: [f32; 4])
         color,
     }));
 }
-pub(super) fn square(mesh: &mut GizmoMesh, center: Vec2, radius: f32, color: [f32; 4]) {
+pub(super) fn square(
+    colors: &GuideColors,
+    mesh: &mut GizmoMesh,
+    center: Vec2,
+    radius: f32,
+    color: [f32; 4],
+) {
     let p = [
         center + Vec2::new(-radius, -radius),
         center + Vec2::new(radius, -radius),
@@ -675,17 +672,18 @@ pub(super) fn square(mesh: &mut GizmoMesh, center: Vec2, radius: f32, color: [f3
     ];
     triangle(mesh, [p[0], p[1], p[2]], color);
     triangle(mesh, [p[0], p[2], p[3]], color);
-    let border = [
-        0.008 * color[3],
-        0.012 * color[3],
-        0.02 * color[3],
-        0.8 * color[3],
-    ];
+    let border = colors.outline.map(|v| v * color[3] * 0.8);
     for i in 0..4 {
         line(mesh, p[i], p[(i + 1) % 4], 1.5, border);
     }
 }
-pub(super) fn axis_label(mesh: &mut GizmoMesh, axis: usize, origin: Vec2, color: [f32; 4]) {
+pub(super) fn axis_label(
+    colors: &GuideColors,
+    mesh: &mut GizmoMesh,
+    axis: usize,
+    origin: Vec2,
+    color: [f32; 4],
+) {
     let strokes: &[([f32; 2], [f32; 2])] = match axis {
         0 => &[([0., 0.], [5., 7.]), ([5., 0.], [0., 7.])],
         1 => &[
@@ -701,6 +699,7 @@ pub(super) fn axis_label(mesh: &mut GizmoMesh, axis: usize, origin: Vec2, color:
     };
     for (a, b) in strokes {
         outlined_line(
+            colors,
             mesh,
             origin + Vec2::new(a[0], a[1]),
             origin + Vec2::new(b[0], b[1]),
@@ -709,20 +708,16 @@ pub(super) fn axis_label(mesh: &mut GizmoMesh, axis: usize, origin: Vec2, color:
         );
     }
 }
-pub(super) fn outlined_line(mesh: &mut GizmoMesh, a: Vec2, b: Vec2, width: f64, color: [f32; 4]) {
-    // 窄暗色外缘使三条轴在明亮模型材质上仍清晰。
-    line(
-        mesh,
-        a,
-        b,
-        width + 2.,
-        [
-            0.008 * color[3],
-            0.012 * color[3],
-            0.02 * color[3],
-            0.7 * color[3],
-        ],
-    );
+pub(super) fn outlined_line(
+    colors: &GuideColors,
+    mesh: &mut GizmoMesh,
+    a: Vec2,
+    b: Vec2,
+    width: f64,
+    color: [f32; 4],
+) {
+    let border = colors.outline.map(|v| v * color[3] * 0.7);
+    line(mesh, a, b, width + 2., border);
     line(mesh, a, b, width, color);
 }
 pub(super) fn line(mesh: &mut GizmoMesh, a: Vec2, b: Vec2, width: f64, color: [f32; 4]) {

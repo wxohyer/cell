@@ -88,6 +88,7 @@ pub struct SceneDocumentView {
 impl SceneDocumentView {
     pub fn new_with_theme(theme: &Theme) -> (WidgetRef, Self) {
         let mut preview = ScenePreview::default();
+        preview.set_theme(theme);
         let mut display = cell_3d::display::DisplayRequest::preset(
             cell_3d::display::DisplayPreset::EditPreview,
             cell_3d::display::ViewPurpose::SceneEdit,
@@ -184,6 +185,7 @@ pub fn sync_scene_document_view(
     commands: &[(WidgetId, &'static str)],
     frame: SceneViewFrame<'_>,
 ) {
+    preview.set_theme(&ui.theme());
     if let Some(current) = frame.current
         && snapshot.as_ref().is_none_or(|old| {
             old.project_revision != current.project_revision
@@ -365,14 +367,20 @@ impl SceneViewParts {
             Rc::new(RefCell::new(Vec::new()));
         scene_tools::register_strip_factories(&mut factories, strip_commands.clone())
             .expect("Scene strip factories");
+        let navigation_theme = *theme;
         factories
             .register_composite_descriptor(
                 WidgetDescriptor::custom("SceneNavigation"),
-                |_, _, _| {
-                    Ok(Box::new(eui_components::ViewNavigation::new(
+                move |_, _, _| {
+                    Ok(Box::new(eui_components::ViewNavigation::with_axis_palette(
                         crate::scene_tools::navigation_model(
                             &render::three_d::OrbitCamera::default(),
                         ),
+                        &navigation_theme,
+                        |theme| {
+                            let palette = scene_view::viewport_palette(theme);
+                            [palette.axis_x, palette.axis_y, palette.axis_z]
+                        },
                     )))
                 },
             )
@@ -616,7 +624,9 @@ mod tests {
         doc.preview.interaction.toggle_space();
         doc.preview.interaction.cycle_pivot();
         doc.preview.interaction.toggle_snap();
+        ui.set_theme(Theme::light()).unwrap();
         doc.sync(&mut ui, make_frame(false));
+        assert!(!doc.preview.set_theme(&Theme::light()));
         assert_eq!(label_of(&ui, &doc, "scene-space-toggle"), ("坐标系：世界".into(), false));
         assert_eq!(label_of(&ui, &doc, "scene-pivot-cycle"), ("枢轴：活动对象".into(), false));
         assert_eq!(label_of(&ui, &doc, "scene-snap-toggle"), ("吸附：开".into(), false));

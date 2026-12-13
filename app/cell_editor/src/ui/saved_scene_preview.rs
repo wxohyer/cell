@@ -24,6 +24,14 @@ struct SceneImage {
 }
 
 impl SavedSceneGpu {
+    pub(super) fn set_theme(&mut self, theme: &eui::Theme) {
+        if let Some(view) = &mut self.current
+            && view.renderer.set_theme(theme)
+        {
+            view.encoded_bounds = None;
+        }
+    }
+
     pub(super) fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         self.current
             .as_ref()
@@ -79,6 +87,7 @@ impl SavedSceneGpu {
 
 pub(super) fn scene_viewport(
     host: &mut SavedSceneGpu,
+    theme: &eui::Theme,
     generation: u64,
     source: Arc<SceneResourceSnapshot>,
 ) -> WidgetRef {
@@ -88,6 +97,7 @@ pub(super) fn scene_viewport(
     let image = ExternalImageId::new();
     let bounds = Rc::new(Cell::new(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)));
     let mut renderer = ScenePreview::default();
+    renderer.set_theme(theme);
     renderer.accept_snapshot(&source);
     if let Some(camera) = source.scene.main_camera {
         renderer.view_from_camera(camera);

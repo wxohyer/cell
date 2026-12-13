@@ -871,6 +871,7 @@ impl EffectDocument {
             .scene()
             .with_widget(self.viewport, |w| w.bounds())
             .unwrap_or(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+        self.preview.viewport_palette = scene_view::viewport_palette(&ui.theme());
         if let Err(e) = self.preview.encode(frame, self.image, bounds) {
             self.error = Some(e);
             self.feedback = true;

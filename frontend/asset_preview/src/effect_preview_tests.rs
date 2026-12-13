@@ -429,6 +429,61 @@ fn builtin_campfire_particle_preview_prepares_bounds_particles_and_camera() {
 }
 
 #[test]
+fn particle_viewport_rethemes_paused_draft_and_respects_white_background() {
+    let dark = scene_view::viewport_palette(&eui::Theme::dark());
+    let light = scene_view::viewport_palette(&eui::Theme::light());
+    let mut preview = EffectPreview::default();
+    preview.guides = true;
+    preview.set_source(builtin_campfire_fixture()).unwrap();
+    preview.set_visibility_and_selection(Default::default(), ParticleSelection::Emitter(0));
+    let mut draft = preview.asset().unwrap().clone();
+    draft.anchors[0].preview_transform.translation[0] = 1.;
+    preview.set_spatial_draft(Some(&draft)).unwrap();
+    let time = TimeSample::from_ticks(12., 0).unwrap();
+    preview.sample(time).unwrap();
+    let frame = preview.frame.clone();
+
+    preview.viewport_palette = dark;
+    let (palette, dark_clear) = preview.prepare_viewport();
+    assert_eq!(palette, dark);
+    let dark_guides = preview.guide_frame.clone();
+    preview.viewport_palette = light;
+    let (palette, light_clear) = preview.prepare_viewport();
+    assert_eq!(palette, light);
+    assert_eq!(
+        light_clear,
+        ViewportPalette::linear(light.particle).map(f64::from)
+    );
+    assert!(light_clear[0] > dark_clear[0]);
+    let markers = &preview.guide_frame.particles;
+    assert_eq!(markers[0].color, ViewportPalette::linear(light.axis_z));
+    assert_ne!(markers[0].color, dark_guides.particles[0].color);
+    let anchor = markers.last().unwrap();
+    assert_eq!(
+        anchor.position,
+        draft.anchors[0].preview_transform.translation
+    );
+    assert_eq!(
+        anchor.color[..3],
+        ViewportPalette::linear(light.selection)[..3]
+    );
+    assert!(anchor.color[3] < markers[0].color[3]);
+
+    preview.white_background = true;
+    preview.viewport_palette = dark;
+    let (palette, white_clear) = preview.prepare_viewport();
+    assert_eq!(white_clear, [0.9, 0.9, 0.9, 1.]);
+    assert_eq!(palette, ViewportPalette::light());
+    preview.white_background = false;
+    preview.ground = false;
+    assert_eq!(preview.prepare_viewport(), (dark, dark_clear));
+    assert_eq!(preview.guide_frame, dark_guides);
+    preview.sample(time).unwrap();
+    assert_eq!(preview.sample_evaluations, 1);
+    assert_eq!(preview.frame, frame);
+}
+
+#[test]
 #[ignore = "requires native Metal GPU outside sandbox"]
 fn builtin_campfire_particle_preview_renders_visible_pixels_on_gpu() {
     let context = pollster::block_on(async {
@@ -465,9 +520,62 @@ fn builtin_campfire_particle_preview_renders_visible_pixels_on_gpu() {
         .unwrap();
     assert!(count > 0, "periodic campfire must have particles at t=0");
 
+    let pixels = campfire_pixels(&context, images, image_id, &mut preview);
+    let bright_warm_pixels = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[0] > 140 && p[0] > p[2].saturating_add(40))
+        .count();
+    assert!(
+        bright_warm_pixels > 50,
+        "expected visible campfire flame pixels, got only {bright_warm_pixels}"
+    );
+
+    // 同一张外部纹理上切换主题和网格，验证暂停时的真实呈现。
+    preview.viewport_palette = scene_view::viewport_palette(&eui::Theme::light());
+    let light = campfire_pixels(&context, images, image_id, &mut preview);
+    preview.ground = false;
+    let flat = campfire_pixels(&context, images, image_id, &mut preview);
+    let background = preview.viewport_palette.particle.to_rgba();
+    let matches_background = |pixel: &[u8]| {
+        pixel
+            .iter()
+            .zip(background)
+            .all(|(a, b)| a.abs_diff(b) <= 2)
+    };
+    let changed_background_pixels = |other: &[u8]| {
+        flat.chunks_exact(4)
+            .zip(other.chunks_exact(4))
+            .filter(|(a, b)| matches_background(a) && !matches_background(b))
+            .count()
+    };
+    let changed = changed_background_pixels(&pixels);
+    assert!(
+        changed > flat.chunks_exact(4).len() / 4,
+        "light background pixels: {changed}"
+    );
+    let grid_pixels = changed_background_pixels(&light);
+    assert!(
+        grid_pixels > 100,
+        "visible light grid pixels: {grid_pixels}"
+    );
+    assert_eq!(preview.sample_evaluations, 1);
+    assert!(
+        pollster::block_on(scope.pop()).is_none(),
+        "wgpu validation error during campfire particle rendering"
+    );
+}
+
+fn campfire_pixels(
+    context: &render::RenderContext<'_>,
+    images: &mut render::ui::external_image::ExternalImageRegistry,
+    image_id: ExternalImageId,
+    preview: &mut EffectPreview,
+) -> Vec<u8> {
     const EDGE: u32 = 192;
     let mut frames = 0usize;
-    crate::preview_resource_frame::settle(&context, images, |frame| {
+    crate::preview_resource_frame::settle(context, images, |frame| {
         frames += 1;
         preview.encode(
             frame,
@@ -549,19 +657,5 @@ fn builtin_campfire_particle_preview_renders_visible_pixels_on_gpu() {
         .expect("mapped readback")
         .to_vec();
     buffer.unmap();
-
-    let bright_warm_pixels = pixels
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .filter(|p| p[0] > 140 && p[0] > p[2].saturating_add(40))
-        .count();
-    assert!(
-        bright_warm_pixels > 50,
-        "expected visible campfire flame pixels, got only {bright_warm_pixels}"
-    );
-    assert!(
-        pollster::block_on(scope.pop()).is_none(),
-        "wgpu validation error during campfire particle rendering"
-    );
+    pixels
 }

@@ -318,6 +318,13 @@ impl ModelDocument {
             RecipeBackground::White,
             RecipeBackground::Gray,
             RecipeBackground::Transparent,
+            // Automatic studio backdrops are composited by the viewport.
+            // A theme change must not enter the trace request or reset SPP.
+            if self.active_light_environment().is_some() {
+                RecipeBackground::Environment
+            } else {
+                RecipeBackground::Transparent
+            },
         ][choice(TraceField::Background)];
         p.validate().map_err(str::to_owned)?;
         Ok(p)

@@ -144,7 +144,12 @@ fn gpu_complete_draft_texture_alpha_ds_uv_cancel_and_material_only_counters() {
             .expect("GPU readback range must be mapped")
             .to_vec();
         buffer.unmap();
-        assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+        if preview.transparent_backdrop {
+            assert_eq!(&pixels[..4], &[0; 4]);
+            assert!(pixels.chunks_exact(4).any(|p| p[3] == 255));
+        } else {
+            assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+        }
         (target, pixels)
     };
 
@@ -160,6 +165,19 @@ fn gpu_complete_draft_texture_alpha_ds_uv_cancel_and_material_only_counters() {
         .set_material_overlay(lease, Some(accepted.clone()))
         .unwrap();
     let (_, author_pixels) = render(&mut preview, images, &author_input);
+    {
+        let mut themed = MaterialPreview::for_viewport();
+        themed.set_ground(false);
+        themed
+            .set_material_overlay(lease, Some(accepted.clone()))
+            .unwrap();
+        let (_, pixels) = render(&mut themed, images, &author_input);
+        let center = (192 * 96 + 96) * 4;
+        assert_eq!(
+            pixels[center..center + 4],
+            author_pixels[center..center + 4]
+        );
+    }
     preview
         .set_material_overlay(lease, Some(f.overlay(&f.candidate).unwrap()))
         .unwrap();

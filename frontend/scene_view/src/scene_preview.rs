@@ -15,7 +15,7 @@ use render::three_d::{
     OrbitCamera, SceneRenderSource, StaticEnvironment, StaticSceneLimits, StaticSceneRenderer,
     StaticSceneView, StaticViewLimits,
 };
-use render::three_d::{SceneHighlight, StaticCamera};
+use render::three_d::{SceneHighlight, StaticCamera, ViewportPalette};
 use scene_editor::{SceneResourceSnapshot, SnapshotPickGeometry};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -27,6 +27,7 @@ use std::{
 pub struct ScenePreview {
     pub scene_evaluations: usize,
     gpu: Option<PreviewGpu>,
+    palette: ViewportPalette,
     display_request: Option<cell_3d::display::DisplayRequest>,
     pub selected: Option<SceneEntityId>,
     pub hover_probe: Option<(Vec2, Rect)>,
@@ -255,6 +256,16 @@ impl ScenePreview {
             g.renderer.streamed_status().pending || g.effects_renderer.pending_resources() > 0
         })
     }
+    /// 只更新视口配色。显示方案、观察相机和动画时钟继续沿用当前状态。
+    pub fn set_theme(&mut self, theme: &eui::Theme) -> bool {
+        let palette = crate::viewport_palette(theme);
+        if self.palette == palette {
+            return false;
+        }
+        self.palette = palette;
+        true
+    }
+
     pub fn set_display_request(
         &mut self,
         request: cell_3d::display::DisplayRequest,
@@ -1085,6 +1096,7 @@ impl ScenePreview {
             self.fit_requested = false;
         }
         let mut environment = StaticEnvironment::editor(size, self.orbit.distance());
+        gpu.view.set_viewport_palette(Some(self.palette));
         use render::three_d::{GridPlane, StandardView};
         environment.plane = match self.orbit.standard_view() {
             Some(StandardView::Front | StandardView::Back) => GridPlane::Xy,
@@ -1156,8 +1168,14 @@ impl ScenePreview {
                 .create_target(image, width, height, wgpu::TextureFormat::Rgba8UnormSrgb)
                 .map_err(|e| e.to_string())?,
         };
-        self.interaction
-            .prepare(snapshot, camera, bounds, frame.scale_factor)?;
+        let colors = crate::scene_helpers::GuideColors::from(self.palette);
+        self.interaction.prepare_with_colors(
+            snapshot,
+            camera,
+            bounds,
+            frame.scale_factor,
+            &colors,
+        )?;
         let probe = self
             .hover_probe
             .filter(|(_, b)| *b == bounds)
@@ -1210,11 +1228,12 @@ impl ScenePreview {
         let mut helper_mesh = gpu.accepted_source.as_ref().map_or_else(
             render::three_d::GizmoMesh::default,
             |source| {
-                let mut helpers = crate::scene_helpers::ProjectedHelpers::new(
+                let mut helpers = crate::scene_helpers::ProjectedHelpers::with_colors(
                     &source.scene,
                     &display_projection,
                     camera,
                     size,
+                    colors,
                 );
                 helpers.add_selected_orbit_pivot(
                     &source.scene,
@@ -1331,7 +1350,7 @@ impl ScenePreview {
         let scene_frame = render::three_d::StaticSceneFrame {
             target: &target,
             camera,
-            clear: [0.018, 0.021, 0.028, 1.],
+            clear: ViewportPalette::linear(self.palette.background).map(f64::from),
         };
         let mut overlay_error = None;
         let result = if prepared.has_volumes() {
@@ -1656,6 +1675,43 @@ mod tests;
 mod display_preference_tests {
     use super::*;
     use cell_3d::display::*;
+
+    #[test]
+    fn theme_switch_keeps_studio_background_clock_and_other_view_independent() {
+        let mut first = ScenePreview::default();
+        let mut second = ScenePreview::default();
+        let mut request =
+            DisplayRequest::preset(DisplayPreset::AssetStudio, ViewPurpose::SceneEdit);
+        request.environment_background = true;
+        first.set_display_request(request).unwrap();
+        let mut clock = cell_3d::runtime::PlaybackGroup::new(2.).unwrap();
+        clock.seek(0.75).unwrap();
+        clock.playing = true;
+        first.playback = Some(clock);
+        let sample = first.playback.as_ref().unwrap().sample();
+        let dark = eui::Theme::dark();
+        let light = eui::Theme::light();
+        first.set_theme(&dark);
+        second.set_theme(&dark);
+        assert!(first.set_theme(&light));
+        assert!(!first.set_theme(&light));
+        assert_eq!(first.palette, crate::viewport_palette(&light));
+        assert_ne!(first.palette.background, second.palette.background);
+        assert!(
+            first
+                .resolved_display_plan()
+                .unwrap()
+                .actual
+                .environment_background
+        );
+        assert!(first.set_theme(&dark));
+        assert_eq!(first.palette, second.palette);
+        assert_eq!(first.display_request(), request);
+        assert_eq!(first.playback.as_ref().unwrap().sample(), sample);
+        assert!(first.playback.as_ref().unwrap().playing);
+        assert_eq!(first.scene_evaluations, 0);
+    }
+
     #[test]
     fn display_changes_preserve_clock_and_other_scene_view_preferences() {
         let mut first = ScenePreview::default();

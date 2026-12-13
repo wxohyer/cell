@@ -7,6 +7,7 @@ use crate::scene_gizmo::{
     Geometry, Handle, ModalTransform, MultiTransformContext, PivotMode, SnapConfig, Space, Tool,
     TransformDrag,
 };
+use crate::scene_helpers::GuideColors;
 use cell_3d::{
     document::{SceneComponentId, SceneComponentKind, SceneEntityId, SceneTransform},
     parametric::{Curve, CurvePointId, HandleType, SplineType},
@@ -1165,9 +1166,20 @@ impl SceneInteraction {
         bounds: Rect,
         scale: f32,
     ) -> Result<(), String> {
+        self.prepare_with_colors(snapshot, camera, bounds, scale, &GuideColors::default())
+    }
+
+    pub(crate) fn prepare_with_colors(
+        &mut self,
+        snapshot: Option<&Arc<SceneResourceSnapshot>>,
+        camera: StaticCamera,
+        bounds: Rect,
+        scale: f32,
+        colors: &GuideColors,
+    ) -> Result<(), String> {
         if self.owner.is_none() {
             self.presented = None;
-            return self.prepare_readonly_curve(snapshot, camera, bounds);
+            return self.prepare_readonly_curve(snapshot, camera, bounds, colors);
         }
         self.validate_layout(bounds);
         if self
@@ -1277,9 +1289,11 @@ impl SceneInteraction {
                 .visual_transform()
                 .or_else(|| self.inspector_preview.map(|(_, value)| value))
             {
-                p.geometry.with_transform(value)?.mesh(self.hover, active)
+                p.geometry
+                    .with_transform(value)?
+                    .mesh(self.hover, active, colors)
             } else {
-                p.geometry.mesh(self.hover, active)
+                p.geometry.mesh(self.hover, active, colors)
             }
         } else {
             GizmoMesh::default()
@@ -1299,7 +1313,8 @@ impl SceneInteraction {
                     })
                     .map(|handle| handle.handle)
             });
-            let parameter_mesh = geometry.mesh_with_selection(
+            let parameter_mesh = geometry.mesh_with_colors(
+                colors,
                 candidate.as_ref().map(|(_, v)| v),
                 self.parameter_hover,
                 self.parameter_draft.active_handle().or(selected_handle),
@@ -1308,12 +1323,17 @@ impl SceneInteraction {
             self.mesh.vertices.extend(parameter_mesh.vertices);
         }
         if let Some(modal) = &self.curve_modal {
-            self.mesh
-                .vertices
-                .extend(modal.solver.overlay_mesh(self.last_pointer).vertices);
+            self.mesh.vertices.extend(
+                modal
+                    .solver
+                    .overlay_mesh_with_colors(self.last_pointer, colors)
+                    .vertices,
+            );
         }
         if let Some(modal) = &self.object_modal {
-            modal.solver.draw_constraint(&mut self.mesh, bounds.size());
+            modal
+                .solver
+                .draw_constraint(&mut self.mesh, bounds.size(), colors);
         }
         Ok(())
     }
@@ -1322,6 +1342,7 @@ impl SceneInteraction {
         snapshot: Option<&Arc<SceneResourceSnapshot>>,
         camera: StaticCamera,
         bounds: Rect,
+        colors: &GuideColors,
     ) -> Result<(), String> {
         self.mesh = GizmoMesh::default();
         self.transforms.clear();
@@ -1358,7 +1379,8 @@ impl SceneInteraction {
                         })
                         .map(|handle| handle.handle)
                 });
-                self.mesh = geometry.mesh_with_selection(
+                self.mesh = geometry.mesh_with_colors(
+                    colors,
                     None,
                     self.parameter_hover,
                     selected,

@@ -4,6 +4,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+use crate::scene_helpers::GuideColors;
 use cell_3d::{
     document::{SceneComponentKind, SceneDocument, SceneEntityId, SceneTransform},
     projection::{DrawIdentity, ProjectedEntityId},

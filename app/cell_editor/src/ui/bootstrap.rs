@@ -33,6 +33,8 @@ impl CellEditor {
             .set_theme(&mut self.declarative, theme, &mut mounted_rows)?;
         #[cfg(feature = "memory-first-authoring")]
         self.recovery_prompt.invalidate_view();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.saved_scene_gpu.set_theme(&theme);
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             live.host
                 .set_theme(theme)

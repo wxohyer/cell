@@ -335,6 +335,47 @@ fn bone_animation_changes_joint_palette_while_mesh_world_stays_fixed() {
     assert_eq!(posed.bounds, rest.bounds);
 }
 #[test]
+fn viewport_palette_preserves_studio_lighting_panorama_and_recipe_display() {
+    let mut preview = ModelPreview::default();
+    let environment = preview.environment;
+    let unthemed = (None, PreviewDisplay::default());
+    assert_eq!(preview.raster_display(), unthemed);
+    for theme in [eui::Theme::light(), eui::Theme::dark()] {
+        let palette = scene_view::viewport_palette(&theme);
+        preview.viewport_palette = Some(palette);
+        let (active, display) = preview.raster_display();
+        assert_eq!(active, Some(palette));
+        assert_eq!(
+            display.background,
+            Some(PreviewBackground::Opaque(linear_surface_color(
+                palette.studio
+            )))
+        );
+        assert_eq!(preview.environment, environment);
+    }
+    let panorama = ModelEnvironment::prepare(2, 1, vec![[1.; 3]; 2], &|| false).unwrap();
+    preview.set_view_lighting(6, Some(panorama.clone()));
+    assert_eq!(preview.raster_display().1, PreviewDisplay::default());
+    preview.set_view_lighting(0, None);
+    let display = PreviewDisplay {
+        background: Some(PreviewBackground::Opaque([0.18; 3])),
+        content_size: Some((128, 128)),
+        ..Default::default()
+    };
+    preview
+        .set_recipe_raster(Some(ModelRecipeRaster {
+            camera: cell_3d::render_recipe::ProjectRecipeSettings::default().camera,
+            environment: panorama.prepared().clone(),
+            environment_settings: Default::default(),
+            display,
+            exposure: 1.,
+            source_lights: false,
+        }))
+        .unwrap();
+    assert_eq!(preview.raster_display(), (None, display));
+}
+
+#[test]
 fn clear_resources_preserves_view_preferences_and_target_budget_is_bounded() {
     let mut preview = ModelPreview::default();
     preview.orbit.rotate(Vec2::new(0.3, 0.1)).unwrap();

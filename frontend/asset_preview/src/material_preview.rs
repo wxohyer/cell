@@ -36,6 +36,7 @@ pub struct MaterialPreview {
     pub fit_requested: bool,
     shape: PreviewShape,
     ground: bool,
+    transparent_backdrop: bool,
     exposure: f32,
     gpu: Option<PreviewGpu>,
     #[cfg(feature = "pathtrace")]
@@ -55,6 +56,7 @@ impl Default for MaterialPreview {
             fit_requested: true,
             shape: PreviewShape::Sphere,
             ground: true,
+            transparent_backdrop: false,
             exposure: 1.,
             gpu: None,
             #[cfg(feature = "pathtrace")]
@@ -101,6 +103,14 @@ struct CommittedMaterial {
     geometry: Arc<StudioGeometry>,
 }
 impl MaterialPreview {
+    /// Let ImageViewport composite its theme behind both raster and trace coverage.
+    pub(crate) fn for_viewport() -> Self {
+        Self {
+            transparent_backdrop: true,
+            ..Self::default()
+        }
+    }
+
     #[cfg(feature = "pathtrace")]
     pub fn set_trace_enabled(&mut self, value: bool) {
         if self.trace_enabled != value {
@@ -532,6 +542,7 @@ impl MaterialPreview {
                 origin,
                 self.orbit,
                 self.exposure.log2(),
+                self.transparent_backdrop,
                 &target,
                 |origin| {
                     use render::pathtrace::{
@@ -598,7 +609,11 @@ impl MaterialPreview {
                 frame.encoder,
                 &target,
                 camera,
-                [0.028, 0.033, 0.043, 1.],
+                if self.transparent_backdrop {
+                    [0.; 4]
+                } else {
+                    [0.028, 0.033, 0.043, 1.]
+                },
             )
             .map_err(|e| e.to_string());
         gpu.renderer

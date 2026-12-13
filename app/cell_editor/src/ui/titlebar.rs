@@ -805,7 +805,7 @@ impl CellEditor {
                         ),
                         item(
                             PrimaryAction::ParticleWhiteBg,
-                            "浅色背景",
+                            "白色背景",
                             "cell/editor/preview",
                             visible,
                             tb.white_background,

@@ -231,6 +231,7 @@ impl PrefabDocument {
         if !self.active {
             return;
         }
+        self.preview.set_theme(&ui.theme());
         let bounds = ui
             .runtime()
             .scene()

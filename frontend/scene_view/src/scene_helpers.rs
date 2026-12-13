@@ -6,14 +6,39 @@ use cell_3d::{
     projection::{ProjectedComponentId, ProjectedEntityId, ProjectedLightId, SceneProjection},
 };
 use math::{Vec2, core::Affine3d};
-use render::three_d::{GizmoMesh, GizmoVertex, StaticCamera};
+use render::three_d::{GizmoMesh, GizmoVertex, StaticCamera, ViewportPalette};
 
 const MAX_HELPERS: usize = 128;
-const COLOR_LIGHT: [f32; 4] = [0.864, 0.639, 0.216, 0.9];
-const COLOR_CAMERA: [f32; 4] = [0.342, 0.702, 0.873, 0.9];
-const COLOR_AUDIO: [f32; 4] = [0.40, 0.77, 0.56, 0.9];
-const COLOR_AUDIO_INNER: [f32; 4] = [0.21, 0.44, 0.30, 0.65];
-const COLOR_AUDIO_OUTER: [f32; 4] = [0.15, 0.31, 0.22, 0.45];
+
+/// 单次绘制的线性预乘颜色，避免在每个圆弧段或控制点重复转换 sRGB。
+#[derive(Clone, Copy)]
+pub(crate) struct GuideColors {
+    pub axes: [[f32; 4]; 3],
+    pub guide: [f32; 4],
+    pub selection: [f32; 4],
+    pub hover: [f32; 4],
+    pub wire: [f32; 4],
+    pub outline: [f32; 4],
+}
+
+impl From<ViewportPalette> for GuideColors {
+    fn from(palette: ViewportPalette) -> Self {
+        Self {
+            axes: [palette.axis_x, palette.axis_y, palette.axis_z].map(ViewportPalette::linear),
+            guide: ViewportPalette::linear(palette.guide),
+            selection: ViewportPalette::linear(palette.selection),
+            hover: ViewportPalette::linear(palette.hover),
+            wire: ViewportPalette::linear(palette.wire),
+            outline: ViewportPalette::linear(palette.outline),
+        }
+    }
+}
+
+impl Default for GuideColors {
+    fn default() -> Self {
+        ViewportPalette::default().into()
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -43,6 +68,7 @@ struct HelperView {
 pub struct ProjectedHelpers {
     pub mesh: GizmoMesh,
     entries: Vec<Helper>,
+    colors: GuideColors,
 }
 
 impl ProjectedHelpers {
@@ -52,7 +78,18 @@ impl ProjectedHelpers {
         camera: StaticCamera,
         size: Vec2,
     ) -> Self {
+        Self::with_colors(document, projection, camera, size, GuideColors::default())
+    }
+
+    pub(crate) fn with_colors(
+        document: &SceneDocument,
+        projection: &SceneProjection,
+        camera: StaticCamera,
+        size: Vec2,
+        colors: GuideColors,
+    ) -> Self {
         let mut result = Self {
+            colors,
             mesh: GizmoMesh::default(),
             entries: Vec::new(),
         };
@@ -96,12 +133,13 @@ impl ProjectedHelpers {
                     .last()
                     .is_some_and(|entry| entry.entity == owner.entity)
             {
-                point_range(
+                sphere_range(
                     &mut result.mesh,
                     camera,
                     size,
                     light.world.columns()[3],
                     *range,
+                    colors.guide.map(|v| v * 0.48),
                 );
             }
         }
@@ -128,7 +166,7 @@ impl ProjectedHelpers {
                 .last()
                 .is_some_and(|entry| entry.entity == entity)
             {
-                camera_frustum(&mut result.mesh, camera, size, authored);
+                camera_frustum(&mut result.mesh, camera, size, authored, colors.axes[2]);
             }
         }
         // 声音没有渲染图元；复用投影的完整世界姿态与活动状态，
@@ -198,7 +236,7 @@ impl ProjectedHelpers {
                 size,
                 projected.world.columns()[3],
                 source.inner_radius,
-                COLOR_AUDIO_INNER,
+                self.colors.axes[1].map(|v| v * 0.65),
             );
             sphere_range(
                 &mut self.mesh,
@@ -206,7 +244,7 @@ impl ProjectedHelpers {
                 size,
                 projected.world.columns()[3],
                 source.outer_radius,
-                COLOR_AUDIO_OUTER,
+                self.colors.axes[1].map(|v| v * 0.45),
             );
         }
     }
@@ -252,20 +290,21 @@ impl ProjectedHelpers {
         let pivot = std::array::from_fn(|axis| {
             pose.eye[axis] + pose.scene.forward[axis] * config.focus_distance
         });
-        world_line(&mut self.mesh, camera, size, pose.eye, pivot, COLOR_CAMERA);
+        let color = self.colors.axes[2];
+        world_line(&mut self.mesh, camera, size, pose.eye, pivot, color);
         if let Some((p, _)) = project(camera, size, pivot) {
-            circle(&mut self.mesh, p, 5., COLOR_CAMERA);
+            circle(&mut self.mesh, p, 5., color);
             line(
                 &mut self.mesh,
                 p - Vec2::new(8., 0.),
                 p + Vec2::new(8., 0.),
-                COLOR_CAMERA,
+                color,
             );
             line(
                 &mut self.mesh,
                 p - Vec2::new(0., 8.),
                 p + Vec2::new(0., 8.),
-                COLOR_CAMERA,
+                color,
             );
         }
     }
@@ -299,9 +338,9 @@ impl ProjectedHelpers {
             return;
         };
         let color = match kind {
-            Kind::Camera => COLOR_CAMERA,
-            Kind::Audio => COLOR_AUDIO,
-            _ => COLOR_LIGHT,
+            Kind::Camera => self.colors.axes[2],
+            Kind::Audio => self.colors.axes[1],
+            _ => self.colors.guide,
         };
         match kind {
             Kind::Audio => {
@@ -471,16 +510,6 @@ fn project(camera: StaticCamera, size: Vec2, world: [f64; 3]) -> Option<(Vec2, f
     );
     (p.x.is_finite() && p.y.is_finite()).then_some((p, depth))
 }
-fn point_range(
-    mesh: &mut GizmoMesh,
-    camera: StaticCamera,
-    size: Vec2,
-    center: [f64; 3],
-    radius: f64,
-) {
-    sphere_range(mesh, camera, size, center, radius, [0.36, 0.27, 0.10, 0.45]);
-}
-
 /// 三个世界轴对齐的大圆，每个圆固定最多输出 24 段。
 fn sphere_range(
     mesh: &mut GizmoMesh,
@@ -520,6 +549,7 @@ fn camera_frustum(
     observer: StaticCamera,
     size: Vec2,
     authored: &cell_3d::projection::ProjectedCamera,
+    color: [f32; 4],
 ) {
     let Ok(pose) = cell_player::scene::camera::authored_pose(authored, size) else {
         return;
@@ -558,13 +588,13 @@ fn camera_frustum(
                 size,
                 ring[index],
                 ring[(index + 1) % 4],
-                COLOR_CAMERA,
+                color,
             );
         }
     }
     for (&near, &far) in corners[0].iter().zip(&corners[1]) {
-        world_line(mesh, observer, size, pose.eye, near, COLOR_CAMERA);
-        world_line(mesh, observer, size, near, far, COLOR_CAMERA);
+        world_line(mesh, observer, size, pose.eye, near, color);
+        world_line(mesh, observer, size, near, far, color);
     }
 }
 
@@ -688,6 +718,20 @@ mod tests {
         }));
         assert_eq!(helpers.hit(Vec2::new(100., 50.)), Some(entity));
         assert_eq!(helpers.hit(Vec2::new(150., 50.)), None);
+        let light = ProjectedHelpers::with_colors(
+            &document,
+            &projection,
+            camera,
+            Vec2::new(200., 100.),
+            ViewportPalette::light().into(),
+        );
+        assert_eq!(light.hit(Vec2::new(100., 50.)), Some(entity));
+        assert_eq!(light.mesh.vertices.len(), helpers.mesh.vertices.len());
+        assert_ne!(light.mesh.vertices[0].color, helpers.mesh.vertices[0].color);
+        for (a, b) in light.mesh.vertices.iter().zip(&helpers.mesh.vertices) {
+            assert_eq!(a.position, b.position);
+            assert!(a.color[..3].iter().all(|v| (0. ..=a.color[3]).contains(v)));
+        }
     }
     #[test]
     fn selected_orbit_pivot_is_bounded_view_geometry_without_author_or_hit_target_changes() {

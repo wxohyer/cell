@@ -93,7 +93,12 @@ fn orthographic_axes_are_90_logical_pixels_at_different_viewport_sizes() {
                 (pixel_distance(start, geometry.axis_pixel(axis).unwrap()) - 90.).abs() < 0.001
             );
         }
-        assert!(!geometry.mesh(None, None).vertices.is_empty());
+        assert!(
+            !geometry
+                .mesh(None, None, &GuideColors::default())
+                .vertices
+                .is_empty()
+        );
     }
 }
 
@@ -243,7 +248,11 @@ fn invalid_and_ill_conditioned_inputs_never_produce_nan_mesh_or_transform() {
     assert!(drag.update(Vec2::new(f32::NAN, 0.)).is_err());
     assert!(drag.update(Vec2::new(f32::INFINITY, 0.)).is_err());
     for vertex in geometry
-        .mesh(Some(Handle::Axis(0)), Some(Handle::Axis(0)))
+        .mesh(
+            Some(Handle::Axis(0)),
+            Some(Handle::Axis(0)),
+            &GuideColors::default(),
+        )
         .vertices
     {
         assert!(
@@ -682,7 +691,11 @@ fn all_tools_emit_finite_premultiplied_meshes_with_bounded_vertex_counts() {
             let geometry = Geometry::new(&snapshot, entity, camera, size)
                 .unwrap()
                 .with_tool(tool);
-            let mesh = geometry.mesh(Some(Handle::RotateAxis(0)), Some(Handle::ScaleUniform));
+            let mesh = geometry.mesh(
+                Some(Handle::RotateAxis(0)),
+                Some(Handle::ScaleUniform),
+                &GuideColors::default(),
+            );
             assert!(!mesh.vertices.is_empty());
             assert!(mesh.vertices.len() < render::three_d::MAX_GIZMO_VERTICES);
             for vertex in mesh.vertices {

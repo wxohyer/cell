@@ -44,5 +44,7 @@ Effect 夹具。私有 RuntimeState、相机与运行 GPU 缓存回归随唯一�
 不随单个 Run 计入。此来源/缓存限制与加载 admission credit、Reader 租约分别成立，
 不代表整个进程或 GPU 的 RSS 上界。
 
-运行视口在场景与特效完成线性合成后，对显示映射后的高对比边缘做方向性抗锯齿。
+运行视口默认高档。Host 可用 `SceneExecutionView::set_raster_quality` 或对应双眼入口临时选择
+Low / Balanced / High，切档使暂停画面的缓存失效，不改作品、相机或模拟进度。标准及高档
+在场景与特效完成线性合成后，对显示映射后的高对比边缘做方向性抗锯齿。
 它复用当前视口的 HDR 目标，体积效果仍读取原有单样本深度，EUI 文字和控件随后独立合成。

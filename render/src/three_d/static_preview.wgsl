@@ -152,6 +152,31 @@ fn brdf(n: vec3<f32>, nc:vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>,
     }
     return raster_sheen_direct(n,v,l,result);
 }
+// A pixel covers a distribution of surface slopes, not a single normal.
+// Add a bounded pixel footprint to GGX alpha^2 (perceptual roughness^4).
+// On a constant normal the authored lobe and mip choice are unchanged.
+fn footprint_roughness(n: vec3<f32>, roughness: f32) -> f32 {
+    let dx = dpdx(n);
+    let dy = dpdy(n);
+    let variance = min((dot(dx,dx) + dot(dy,dy)) / 6.0, 0.01);
+    let alpha = roughness * roughness;
+    return sqrt(sqrt(min(alpha * alpha + variance, 1.0)));
+}
+
+// Split-sum multiple-scattering estimate for the conducting fraction only.
+// The missing single-scatter energy returns through the broad irradiance
+// lobe, not via a gain on sharp reflections. F_avg integrates Schlick over
+// a cosine hemisphere. A white conductor in a white furnace approaches 1.
+fn conductor_bounce(color: vec3<f32>, ab: vec2<f32>) -> vec3<f32> {
+    let f0 = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
+    let single = clamp(f0 * ab.x + ab.y, vec3<f32>(0.0), vec3<f32>(1.0));
+    let escape = clamp(ab.x + ab.y, 0.0, 1.0);
+    let average = f0 + (vec3<f32>(1.0) - f0) / 21.0;
+    let repeat = (1.0 - escape) * average;
+    let bounce = single * repeat / max(vec3<f32>(1.0) - repeat, vec3<f32>(0.0001));
+    return min(bounce, vec3<f32>(1.0) - single);
+}
+
 // Existing split-sum environment approximation, extended with colored F0/F90.
 // The coat uses its own roughness/reflection frame; neither is a delta integral.
 fn studio_ibl(n:vec3<f32>,nc:vec3<f32>,v:vec3<f32>,base:vec3<f32>,metallic:f32,roughness:f32,dielectric:RasterDielectricSpecular,tangent:vec4<f32>)->vec3<f32> {
@@ -176,7 +201,10 @@ fn studio_ibl(n:vec3<f32>,nc:vec3<f32>,v:vec3<f32>,base:vec3<f32>,metallic:f32,r
     }
     let fit=roughness*vec4<f32>(-1.0,-0.0275,-0.572,0.022)+vec4<f32>(1.0,0.0425,1.04,-0.04);
     let a=min(fit.x*fit.x,exp2(-9.28*nv))*fit.x+fit.y;let ab=vec2<f32>(-1.04,1.04)*a+fit.zw;
-    let specular=radiance*max(f0*ab.x+f90*ab.y,vec3<f32>(0.0));
+    var specular=radiance*max(f0*ab.x+f90*ab.y,vec3<f32>(0.0));
+    if camera.forward.w > 0.5 && metallic > 0.0 {
+        specular += metallic * diffuse * conductor_bounce(base, ab);
+    }
     let fm=max(max(fresnel.x,fresnel.y),fresnel.z);
     var diffuse_base=vec3<f32>(1.0-fm)*(1.0-metallic)*base*diffuse;
     if material.specular_f0.w>0.0 {diffuse_base=(vec3<f32>(1.0)-fresnel)*(1.0-metallic)*base*diffuse;}
@@ -306,6 +334,12 @@ fn shade_material(input: VertexOutput, front: bool) -> ShadedMaterial {
             let b = unit(cross(n, t) * input.tangent.w, vec3<f32>(0.0, 1.0, 0.0));
             n = unit((t * map_normal.x + b * map_normal.y) * material.factors.z + n * map_normal.z, n);
         }
+        // Uniform per view; evaluate derivatives before alpha/section discard.
+        // Preserve the source roughness for thin/solid transmission filtering.
+        var reflection_roughness = roughness;
+        if camera.forward.w > 0.5 {
+            reflection_roughness = footprint_roughness(n, roughness);
+        }
         if material.map_flags.z > 0u {
             ao = mix(1.0, textureSample(ao_texture, ao_sampler, uv_ao).r, material.factors.w);
         }
@@ -323,14 +357,14 @@ fn shade_material(input: VertexOutput, front: bool) -> ShadedMaterial {
         emission_scale*=sheen_scale;
         radiance=color.rgb*(0.03*ao)*(1.0-material.transmission.x)*coat_scale*sheen_scale+emission*emission_scale;
         if camera.studio.w > 0.0 {
-            radiance=studio_ibl(n,coat_normal,v,color.rgb,metallic,roughness,dielectric,input.tangent)*ao+emission*emission_scale;
+            radiance=studio_ibl(n,coat_normal,v,color.rgb,metallic,reflection_roughness,dielectric,input.tangent)*ao+emission*emission_scale;
         }
         for (var i=0u; i<u32(camera.settings.z); i++) {
             let light = camera.lights[i];
             let incident = incident_light(light, input.world, n);
             let l = incident.xyz;
             let attenuation = incident.w;
-            radiance += brdf(n,coat_normal,v,l,color.rgb,metallic,roughness,dielectric,input.tangent)
+            radiance += brdf(n,coat_normal,v,l,color.rgb,metallic,reflection_roughness,dielectric,input.tangent)
                 * light.color_intensity.rgb * light.color_intensity.w * attenuation * direct_shadow(input.world,n,l,i,input.receive_shadow);
         }
         if material.transmission.x>0.0 {

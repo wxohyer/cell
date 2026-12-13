@@ -43,7 +43,8 @@ pub fn editor_projected_lights(
 }
 pub use orbit::{CameraBasis, CameraProjection, OrbitCamera, StandardView};
 pub use policy::{
-    RenderPolicyBudget, RenderPolicyCapabilities, RenderPolicyReason, ResolvedRenderPlan,
+    RasterFilters, RenderPolicyBudget, RenderPolicyCapabilities, RenderPolicyReason,
+    ResolvedRenderPlan,
 };
 pub use preview_display::{PreviewBackground, PreviewDisplay};
 pub use preview_lighting::{PreparedPreviewLights, PreviewLight, PreviewLightPayload};

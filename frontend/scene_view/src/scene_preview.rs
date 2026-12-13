@@ -294,6 +294,9 @@ impl ScenePreview {
         })
     }
 
+    pub fn last_encoded_stats(&self) -> Option<render::three_d::StaticViewStats> {
+        self.gpu.as_ref()?.view.last_encoded_stats()
+    }
     pub fn display_shadow_status(&self) -> Option<render::three_d::DirectionalShadowStatus> {
         self.gpu.as_ref().map(|gpu| gpu.view.shadow_status())
     }
@@ -308,11 +311,26 @@ impl ScenePreview {
         })
     }
     pub fn resolved_display_plan(&self) -> Result<render::three_d::ResolvedRenderPlan, String> {
-        let request = self.display_request();
+        let max_dimension = self
+            .gpu
+            .as_ref()
+            .map_or(4096, |gpu| gpu.device.limits().max_texture_dimension_2d);
+        self.display_plan_for_device(max_dimension)
+    }
+    fn display_plan_for_device(
+        &self,
+        max_dimension: u32,
+    ) -> Result<render::three_d::ResolvedRenderPlan, String> {
         render::three_d::ResolvedRenderPlan::resolve(
-            request,
-            Default::default(),
-            Default::default(),
+            self.display_request(),
+            render::three_d::RenderPolicyCapabilities {
+                max_dimension,
+                ..Default::default()
+            },
+            // Preserve the existing editor attachment budget, including HDR overlays.
+            render::three_d::RenderPolicyBudget {
+                max_dimension: 4096,
+            },
         )
         .map_err(|e| e.to_string())
     }
@@ -773,8 +791,8 @@ impl ScenePreview {
         if size.x <= 0. || size.y <= 0. {
             return Ok(false);
         }
-        let plan = self.resolved_display_plan()?;
         let device = frame.context.shared_device();
+        let plan = self.display_plan_for_device(device.limits().max_texture_dimension_2d)?;
         let scope = snapshot.map(|s| (s.project, s.scene_asset));
         if self.picker_scope != scope {
             self.picker.clear();
@@ -1159,8 +1177,7 @@ impl ScenePreview {
             (environment.fade_distance * 1.2).min(1e12),
         )?;
         let camera = camera_pose.scene;
-        let width = (size.x * frame.scale_factor).ceil().clamp(1., 4096.) as u32;
-        let height = (size.y * frame.scale_factor).ceil().clamp(1., 4096.) as u32;
+        let (width, height) = scene_target_size(size, frame.scale_factor, plan.max_dimension)?;
         let target = match frame.images.get(image) {
             Some(target) if target.size() == (width, height) => target.clone(),
             _ => frame
@@ -1602,6 +1619,22 @@ fn preview_pose(
     cell_player::scene::camera::orbit_pose(orbit, viewport, minimum_far)
 }
 
+// Reduce both dimensions together. The logical camera, hit regions and EUI
+// scale stay independent of raster resolution, especially on Retina windows.
+fn scene_target_size(size: Vec2, scale: f32, limit: u32) -> Result<(u32, u32), String> {
+    let w = f64::from(size.x) * f64::from(scale);
+    let h = f64::from(size.y) * f64::from(scale);
+    if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. || scale <= 0. || limit == 0 {
+        return Err("场景视口尺寸或缩放无效".into());
+    }
+    let cap = f64::from(limit);
+    let reduction = (cap / w.max(h)).min(1.);
+    Ok((
+        (w * reduction).ceil().clamp(1., cap) as u32,
+        (h * reduction).ceil().clamp(1., cap) as u32,
+    ))
+}
+
 // 投影父链保留 Prefab 实例身份；几何共享不代表选择相同。
 fn author_owner(
     projection: &SceneProjection,
@@ -1675,6 +1708,32 @@ mod tests;
 mod display_preference_tests {
     use super::*;
     use cell_3d::display::*;
+
+    #[test]
+    fn resolved_tiers_fit_wide_retina_views_without_distorting_the_camera() {
+        let mut preview = ScenePreview::default();
+        for (quality, device_limit, expected) in [
+            (QualityProfile::Low, 8192, (2048, 1024)),
+            (QualityProfile::Balanced, 8192, (4096, 2048)),
+            (QualityProfile::High, 8192, (4096, 2048)),
+            (QualityProfile::High, 1536, (1536, 768)),
+        ] {
+            let request = DisplayRequest {
+                quality,
+                ..preview.display_request()
+            };
+            preview.set_display_request(request).unwrap();
+            let plan = preview.display_plan_for_device(device_limit).unwrap();
+            assert_eq!(plan.actual.quality, quality);
+            assert_eq!(
+                scene_target_size(Vec2::new(3000., 1500.), 2., plan.max_dimension).unwrap(),
+                expected
+            );
+            assert_eq!(preview.display_request(), request);
+            assert!(preview.last_encoded_stats().is_none());
+        }
+        assert!(scene_target_size(Vec2::splat(10.), f32::NAN, 1024).is_err());
+    }
 
     #[test]
     fn theme_switch_keeps_studio_background_clock_and_other_view_independent() {

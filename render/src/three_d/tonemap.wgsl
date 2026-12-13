@@ -41,11 +41,12 @@ fn edge_signal(color: vec4<f32>, alpha_edge: bool) -> f32 {
 }
 
 fn edge_endpoint(pixel: vec2<i32>, along: vec2<i32>, across: vec2<i32>,
-                 bounds: vec2<i32>, midpoint: f32, threshold: f32, alpha_edge: bool) -> vec2<f32> {
+                 lower: vec2<i32>, bounds: vec2<i32>, midpoint: f32,
+                 threshold: f32, alpha_edge: bool) -> vec2<f32> {
     for (var distance = 1; distance <= 6; distance++) {
         let at = pixel + along * distance;
-        let a = edge_signal(mapped_pixel(clamp(at, vec2<i32>(0), bounds)), alpha_edge);
-        let b = edge_signal(mapped_pixel(clamp(at + across, vec2<i32>(0), bounds)), alpha_edge);
+        let a = edge_signal(mapped_pixel(clamp(at, lower, bounds)), alpha_edge);
+        let b = edge_signal(mapped_pixel(clamp(at + across, lower, bounds)), alpha_edge);
         let delta = 0.5 * (a + b) - midpoint;
         if abs(delta) >= threshold { return vec2<f32>(f32(distance), delta); }
     }
@@ -54,15 +55,22 @@ fn edge_endpoint(pixel: vec2<i32>, along: vec2<i32>, across: vec2<i32>,
 
 @fragment fn fs_antialiased(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(position.xy);
-    let bounds = vec2<i32>(textureDimensions(hdr)) - 1;
+    var lower = vec2<i32>(0);
+    var bounds = vec2<i32>(textureDimensions(hdr)) - 1;
     let center = mapped_pixel(pixel);
     if camera.content_rect.w > 0.0 && (any(position.xy < camera.content_rect.xy)
         || any(position.xy >= camera.content_rect.xy + camera.content_rect.zw)) { return center; }
+    if camera.content_rect.w > 0.0 {
+        // Do not pull fitted-preview letterbox pixels into the image. Coverage
+        // uses pixel centers and a half-open rectangle, including fractional fits.
+        lower = max(lower, vec2<i32>(ceil(camera.content_rect.xy - 0.5)));
+        bounds = min(bounds, vec2<i32>(ceil(camera.content_rect.xy + camera.content_rect.zw - 0.5)) - 1);
+    }
     let dx = vec2<i32>(1, 0);
     let dy = vec2<i32>(0, 1);
-    let west = mapped_pixel(max(pixel - dx, vec2<i32>(0)));
+    let west = mapped_pixel(max(pixel - dx, lower));
     let east = mapped_pixel(min(pixel + dx, bounds));
-    let north = mapped_pixel(max(pixel - dy, vec2<i32>(0)));
+    let north = mapped_pixel(max(pixel - dy, lower));
     let south = mapped_pixel(min(pixel + dy, bounds));
     let alpha_edge = max(max(abs(west.a - center.a), abs(east.a - center.a)),
                          max(abs(north.a - center.a), abs(south.a - center.a))) > 0.125;
@@ -75,10 +83,10 @@ fn edge_endpoint(pixel: vec2<i32>, along: vec2<i32>, across: vec2<i32>,
     let contrast = light - min(m, min(min(w, e), min(n, s)));
     if contrast < max(0.045, light * 0.14) { return center; }
 
-    let nw = edge_signal(mapped_pixel(clamp(pixel - dx - dy, vec2<i32>(0), bounds)), alpha_edge);
-    let ne = edge_signal(mapped_pixel(clamp(pixel + dx - dy, vec2<i32>(0), bounds)), alpha_edge);
-    let sw = edge_signal(mapped_pixel(clamp(pixel - dx + dy, vec2<i32>(0), bounds)), alpha_edge);
-    let se = edge_signal(mapped_pixel(clamp(pixel + dx + dy, vec2<i32>(0), bounds)), alpha_edge);
+    let nw = edge_signal(mapped_pixel(clamp(pixel - dx - dy, lower, bounds)), alpha_edge);
+    let ne = edge_signal(mapped_pixel(clamp(pixel + dx - dy, lower, bounds)), alpha_edge);
+    let sw = edge_signal(mapped_pixel(clamp(pixel - dx + dy, lower, bounds)), alpha_edge);
+    let se = edge_signal(mapped_pixel(clamp(pixel + dx + dy, lower, bounds)), alpha_edge);
     let horizontal = abs(nw - 2.0*w + sw) + 2.0*abs(n - 2.0*m + s) + abs(ne - 2.0*e + se)
                   >= abs(nw - 2.0*n + ne) + 2.0*abs(w - 2.0*m + e) + abs(sw - 2.0*s + se);
     let along = select(dy, dx, horizontal);
@@ -92,8 +100,8 @@ fn edge_endpoint(pixel: vec2<i32>, along: vec2<i32>, across: vec2<i32>,
     let step = edge_signal(neighbor, alpha_edge) - m;
     if abs(step) < 0.001 { return center; }
     let midpoint = m + 0.5*step;
-    let left = edge_endpoint(pixel, -along, across, bounds, midpoint, abs(step)*0.25, alpha_edge);
-    let right = edge_endpoint(pixel, along, across, bounds, midpoint, abs(step)*0.25, alpha_edge);
+    let left = edge_endpoint(pixel, -along, across, lower, bounds, midpoint, abs(step)*0.25, alpha_edge);
+    let right = edge_endpoint(pixel, along, across, lower, bounds, midpoint, abs(step)*0.25, alpha_edge);
     let nearest = select(right, left, left.x <= right.x);
     var weight = 0.0;
     if nearest.y * step > 0.0 {

@@ -88,7 +88,8 @@ impl StaticSceneView {
             mesh_preview_shading: None,
             viewport_palette: None,
             preview_display: Default::default(),
-            edge_antialiasing: false,
+            quality: None,
+            edge_antialiasing_override: None,
             scene_lights_enabled: true,
             transient_lights: None,
             preview_lights: None,
@@ -98,9 +99,27 @@ impl StaticSceneView {
             stats: StaticViewStats::default(),
         })
     }
+    /// Select the same post and material filters for policy-driven and direct views.
+    /// Direct callers still own their light rig, shadow settings and target budget.
+    pub fn set_raster_quality(&mut self, quality: cell_3d::display::QualityProfile) {
+        self.quality = Some(quality);
+        self.edge_antialiasing_override = None;
+    }
+
     /// Smooth high-contrast edges during display mapping, after linear scene overlays.
     pub fn set_edge_antialiasing(&mut self, enabled: bool) {
-        self.edge_antialiasing = enabled;
+        self.edge_antialiasing_override = Some(enabled);
+    }
+
+    pub(super) fn resolved_filters(&self) -> RasterFilters {
+        let mut filters = self
+            .quality
+            .map(RasterFilters::for_quality)
+            .unwrap_or_default();
+        if let Some(enabled) = self.edge_antialiasing_override {
+            filters.edge_antialiasing = enabled;
+        }
+        filters.for_shading(self.shading.mode)
     }
 
     /// Call after every successful encode, before another encode/release on this view.
@@ -196,6 +215,11 @@ impl StaticSceneView {
             self.pending_frame_leases.push(lease.clone());
         }
     }
+    /// Successful encode only. The Host owns submission/presentation receipts.
+    pub fn last_encoded_stats(&self) -> Option<StaticViewStats> {
+        (self.stats.display_draw_calls > 0).then_some(self.stats)
+    }
+
     pub fn stats(&self) -> StaticViewStats {
         self.stats
     }

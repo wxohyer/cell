@@ -10,6 +10,7 @@ use crate::model_stage::{SURFACE_ROUGHNESS, StageSurface, linear_surface_color};
 mod tests;
 
 use crate::model_data::GaussianPreviewResource;
+use cell_3d::display::QualityProfile;
 use cell_3d::{animation::AnimationClip, asset::*, projection::*};
 use cell_graphics::paint_image::ExternalImageId;
 use eui_winit::UiGpuFrame;
@@ -59,6 +60,7 @@ pub struct ModelPreview {
     ground: bool,
     stage: Option<StageSurface>,
     shading: ModelPreviewShading,
+    raster_quality: QualityProfile,
     pub(super) viewport_palette: Option<ViewportPalette>,
     exposure: f32,
     light_intensity: f32,
@@ -80,6 +82,7 @@ impl Default for ModelPreview {
             ground: true,
             stage: None,
             shading: ModelPreviewShading::Material,
+            raster_quality: QualityProfile::High,
             viewport_palette: None,
             exposure: 1.,
             light_intensity: 1.,
@@ -177,6 +180,13 @@ impl ModelPreview {
     }
     pub(super) fn set_shading(&mut self, shading: ModelPreviewShading) {
         self.shading = shading;
+    }
+    /// Raster only. Does not change the original model, fixed recipe or trace settings.
+    pub fn set_raster_quality(&mut self, quality: QualityProfile) {
+        self.raster_quality = quality;
+    }
+    pub fn last_encoded_stats(&self) -> Option<StaticViewStats> {
+        self.gpu.as_ref()?.view.last_encoded_stats()
     }
     pub fn set_ground(&mut self, value: bool) {
         self.ground = value;
@@ -494,6 +504,14 @@ impl ModelPreview {
         let Some(image) = image else {
             return Ok(());
         };
+        // Leave diagnostic overrides and point clouds on their original resolve.
+        // Reapply on every encode so switching tabs/modes cannot leak filter state.
+        let quality = if shading.is_none() && matches!(source, ModelPreviewSource::Mesh(_)) {
+            self.raster_quality
+        } else {
+            QualityProfile::Low
+        };
+        gpu.view.set_raster_quality(quality);
         gpu.view.set_mesh_preview_shading(shading);
         gpu.view.set_viewport_palette(palette);
         gpu.view

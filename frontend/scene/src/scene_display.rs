@@ -21,6 +21,7 @@ thread_local! {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DisplayIntent {
     Preset(DisplayPreset),
+    HighStudio,
     Shading(ShadingMode),
     Lighting(LightingSource),
     ExposureEv(f32),
@@ -32,12 +33,23 @@ pub enum DisplayIntent {
     Shadows(bool),
     Quality(QualityProfile),
 }
+// A named combination of existing view flags. A tier change alone must never
+// replace authored lights or turn on a previously disabled environment.
+fn high_studio() -> DisplayRequest {
+    DisplayRequest {
+        quality: QualityProfile::High,
+        shadows: true,
+        ..DisplayRequest::preset(DisplayPreset::AssetStudio, ViewPurpose::SceneEdit)
+    }
+}
+
 impl DisplayIntent {
     pub fn apply(self, mut request: DisplayRequest) -> Result<DisplayRequest, String> {
         match self {
             Self::Preset(preset) => {
                 request = DisplayRequest::preset(preset, ViewPurpose::SceneEdit)
             }
+            Self::HighStudio => request = high_studio(),
             Self::Shading(mode) => request.shading = mode,
             Self::Lighting(source) => request.lighting = source,
             Self::ExposureEv(ev) => {
@@ -195,6 +207,7 @@ impl DisplayControls {
                     "fast" => DisplayIntent::Preset(DisplayPreset::EditFast),
                     "preview" => DisplayIntent::Preset(DisplayPreset::EditPreview),
                     "studio" => DisplayIntent::Preset(DisplayPreset::AssetStudio),
+                    "studio-high" => DisplayIntent::HighStudio,
                     _ => return None,
                 }
             } else if id == self.shading {
@@ -271,10 +284,14 @@ impl DisplayControls {
             ("preview", DisplayPreset::EditPreview),
             ("studio", DisplayPreset::AssetStudio),
         ];
-        let preset = presets
-            .into_iter()
-            .find(|(_, p)| DisplayRequest::preset(*p, ViewPurpose::SceneEdit) == request)
-            .map_or("custom", |(key, _)| key);
+        let preset = if request == high_studio() {
+            "studio-high"
+        } else {
+            presets
+                .into_iter()
+                .find(|(_, p)| DisplayRequest::preset(*p, ViewPurpose::SceneEdit) == request)
+                .map_or("custom", |(key, _)| key)
+        };
         for (id, value, enabled) in [
             (self.preset, preset, true),
             (
@@ -601,6 +618,46 @@ mod tests {
                 .is_err()
         );
         assert!(DisplayIntent::StudioIntensity(-1.).apply(initial).is_err());
+    }
+    #[test]
+    fn only_the_explicit_high_studio_preset_switches_the_lighting_rig() {
+        let initial = DisplayRequest::preset(DisplayPreset::EditPreview, ViewPurpose::SceneEdit);
+        let high = DisplayIntent::Quality(QualityProfile::High)
+            .apply(initial)
+            .unwrap();
+        assert_eq!(
+            high,
+            DisplayRequest {
+                quality: QualityProfile::High,
+                ..initial
+            }
+        );
+        assert_eq!(high.lighting, LightingSource::Scene);
+        assert!(!high.studio_ibl);
+        let (_panel, controls) = DisplayControls::new();
+        let action = UiAction::new(controls.preset, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 3,
+                key: Some(UiSelectionKey::Text("studio-high".into())),
+            },
+        );
+        let studio = controls
+            .action(&action)
+            .unwrap()
+            .unwrap()
+            .apply(initial)
+            .unwrap();
+        assert_eq!(studio.quality, QualityProfile::High);
+        assert_eq!(studio.shading, ShadingMode::SceneLit);
+        assert_eq!(studio.lighting, LightingSource::StudioLights);
+        assert!(studio.studio_ibl && studio.shadows);
+        assert!(!studio.environment_background);
+        assert_eq!(
+            DisplayIntent::Preset(DisplayPreset::EditPreview)
+                .apply(studio)
+                .unwrap(),
+            initial
+        );
     }
     #[test]
     fn controls_emit_semantic_intents_and_collapse_without_hiding_state() {

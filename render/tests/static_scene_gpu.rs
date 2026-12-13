@@ -723,6 +723,36 @@ async fn edge_antialiasing_softens_diagonals_and_preserves_flat_regions() {
         pixels(&ctx, &renderer, &mut view, &output, camera()).await,
         hard
     );
+
+    // Resolve through the actual editor policy. This must supersede a previous
+    // direct override, but must not apply lit material filtering to base color.
+    use cell_3d::display::{DisplayPreset, DisplayRequest, QualityProfile, ViewPurpose};
+    for quality in [
+        QualityProfile::High,
+        QualityProfile::Low,
+        QualityProfile::Balanced,
+    ] {
+        let request = DisplayRequest {
+            quality,
+            shading: cell_3d::display::ShadingMode::UnlitTextured,
+            lighting: cell_3d::display::LightingSource::None,
+            shadows: false,
+            tone_mapping: false,
+            ..DisplayRequest::preset(DisplayPreset::EditPreview, ViewPurpose::SceneEdit)
+        };
+        ResolvedRenderPlan::resolve(request, Default::default(), Default::default())
+            .unwrap()
+            .apply_to_view(&renderer, &mut view)
+            .unwrap();
+        let frame = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+        let aa = quality != QualityProfile::Low;
+        assert_eq!(&frame, if aa { &smooth } else { &hard });
+        let stats = view.last_encoded_stats().unwrap();
+        assert_eq!(stats.target_size, (WIDTH, HEIGHT));
+        assert_eq!(stats.quality, Some(quality));
+        assert_eq!(stats.filters.edge_antialiasing, aa);
+        assert!(!stats.filters.high_quality_pbr && !stats.studio_ibl);
+    }
     validation(scope).await;
 }
 
@@ -730,6 +760,65 @@ async fn edge_antialiasing_softens_diagonals_and_preserves_flat_regions() {
 #[test]
 fn edge_antialiasing_softens_diagonals_and_preserves_flat_regions_native() {
     pollster::block_on(edge_antialiasing_softens_diagonals_and_preserves_flat_regions());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn high_quality_white_furnace_returns_missing_conductor_energy() {
+    use cell_3d::display::QualityProfile;
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(1);
+    let metal = fixture.add_material(MaterialAsset {
+        model: MaterialModel::Pbr {
+            base_color: [1.; 4],
+            metallic: 1.,
+            roughness: 1.,
+            emissive: [0.; 3],
+            normal_scale: 1.,
+            occlusion_strength: 1.,
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
+        },
+        alpha: AlphaMode::Opaque,
+        double_sided: false,
+        textures: vec![],
+    });
+    fixture.projection.draws[0].material = Some(reference(metal));
+    let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let mut view = StaticSceneView::new(&renderer, Default::default());
+    let output = target(&ctx);
+    let env =
+        PreparedEnvironment::prepare(4, 2, &[[1.; 3]; 8], Default::default(), &|| false).unwrap();
+    renderer
+        .set_environment_image(&mut view, Some((&env, StudioEnvironment::default())))
+        .unwrap();
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::Scene,
+        exposure: 1.,
+        tone_mapping: false,
+    });
+    view.set_raster_quality(QualityProfile::Balanced);
+    let single = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    near(at(&single, 32, 32), [179, 179, 179, 255]);
+    view.set_raster_quality(QualityProfile::High);
+    let multi = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    near(at(&multi, 32, 32), [255; 4]);
+    let stats = view.last_encoded_stats().unwrap();
+    assert!(stats.studio_ibl && stats.filters.edge_antialiasing && stats.filters.high_quality_pbr);
+    view.set_raster_quality(QualityProfile::Balanced);
+    assert_eq!(
+        pixels(&ctx, &renderer, &mut view, &output, camera()).await,
+        single
+    );
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn high_quality_white_furnace_returns_missing_conductor_energy_native() {
+    pollster::block_on(high_quality_white_furnace_returns_missing_conductor_energy());
 }
 
 async fn gpu_skin_palette_blends_joint_streams_and_deforms_geometry_native_async() {

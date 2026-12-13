@@ -3,6 +3,7 @@ use crate::scene::{
     execution::{SceneRenderSource, SceneRunId},
     render_source::SnapshotSource,
 };
+use cell_3d::display::QualityProfile;
 use cell_graphics::paint_image::ExternalImageId;
 use eui_winit::UiGpuFrame;
 use math::{Rect, Vec2};
@@ -18,6 +19,7 @@ use std::sync::Arc;
 pub struct SceneExecutionView {
     gpu: Option<RuntimeGpu>,
     initialization_deferred: bool,
+    quality_override: Option<QualityProfile>,
     camera_plan: Option<crate::scene::camera::RunCameraPlan>,
 }
 /// Each eye owns its render target and camera. Both consume the exact same
@@ -33,6 +35,11 @@ pub struct StereoEye {
     pub pose: crate::scene::camera::ViewCameraPose,
 }
 impl StereoSceneExecutionView {
+    pub fn set_raster_quality(&mut self, quality: QualityProfile) {
+        for view in &mut self.eyes {
+            view.set_raster_quality(quality);
+        }
+    }
     pub fn encode(
         &mut self,
         frame: &mut UiGpuFrame<'_>,
@@ -370,6 +377,24 @@ impl render::three_d::SceneRenderSource for CompositeResources<'_> {
 }
 
 impl SceneExecutionView {
+    /// Host-only preference. Invalidate the picture, not the accepted simulation
+    /// sample, upload progress, shared geometry or already presented interaction.
+    pub fn set_raster_quality(&mut self, quality: QualityProfile) {
+        if self.raster_quality() == quality {
+            return;
+        }
+        self.quality_override = Some(quality);
+        if let Some(gpu) = &mut self.gpu {
+            gpu.rendered = None;
+            gpu.deferred_frame = true;
+        }
+    }
+    pub fn raster_quality(&self) -> QualityProfile {
+        self.quality_override.unwrap_or(QualityProfile::High)
+    }
+    pub fn last_encoded_stats(&self) -> Option<StaticViewStats> {
+        self.gpu.as_ref()?.view.last_encoded_stats()
+    }
     pub fn set_camera_plan(&mut self, plan: crate::scene::camera::RunCameraPlan) {
         self.camera_plan = Some(plan);
         if let Some(gpu) = &mut self.gpu {
@@ -534,6 +559,8 @@ impl SceneExecutionView {
             return Ok(());
         }
         let domain = frame.context.device_resources();
+        let max_dimension = frame.context.device().limits().max_texture_dimension_2d;
+        let plan = runtime_plan(projection, self.raster_quality(), max_dimension)?;
         if self
             .gpu
             .as_ref()
@@ -542,7 +569,6 @@ impl SceneExecutionView {
             // A new Run owns no old camera targets or transient particle buffers. Static pools
             // retain shared geometry/textures; outstanding submissions retain their own pins.
             self.clear();
-            let plan = runtime_plan(projection)?;
             let consumer = domain
                 .scoped_consumer(
                     &format!("scene:{}:{}", source.project, source.scene_asset),
@@ -569,9 +595,8 @@ impl SceneExecutionView {
             renderer.set_streamed_upload_priority(
                 render::core::upload_scheduler::UploadPriority::Critical,
             );
-            let mut view = StaticSceneView::try_new(&renderer, StaticViewLimits::default())
+            let view = StaticSceneView::try_new(&renderer, StaticViewLimits::default())
                 .map_err(|error| error.to_string())?;
-            view.set_edge_antialiasing(true);
             let effects =
                 EffectRenderer::with_consumer(domain.clone(), Default::default(), consumer.clone())
                     .map_err(|e| e.to_string())?;
@@ -597,7 +622,7 @@ impl SceneExecutionView {
                 residency: None,
                 source_epochs: Vec::new(),
                 deferred_frame: true,
-                plan,
+                plan: plan.clone(),
                 rendered: None,
                 awaiting_world_present: false,
                 world_renderer: None,
@@ -608,7 +633,6 @@ impl SceneExecutionView {
             });
         }
         let gpu = self.gpu.as_mut().unwrap();
-        let plan = runtime_plan(projection)?;
         if gpu.plan != plan {
             gpu.plan = plan;
             gpu.rendered = None;
@@ -702,9 +726,7 @@ impl SceneExecutionView {
         let (width, height) = target_size(
             size,
             frame.scale_factor,
-            gpu.plan
-                .max_dimension
-                .min(frame.context.device().limits().max_texture_dimension_2d),
+            gpu.plan.max_dimension,
             StaticViewLimits::default(),
         )?;
         let camera_pose = match view_camera {
@@ -982,10 +1004,13 @@ impl SceneExecutionView {
 
 fn runtime_plan(
     projection: &cell_3d::projection::SceneProjection,
+    quality: QualityProfile,
+    max_dimension: u32,
 ) -> Result<ResolvedRenderPlan, String> {
     use cell_3d::display::{DisplayPreset, DisplayRequest, LightingSource, ViewPurpose};
     let mut request =
         DisplayRequest::preset(DisplayPreset::RuntimeQuality, ViewPurpose::RunPreview);
+    request.quality = quality;
     // Imported/static teaching scenes often have no authored light. Studio defaults belong only
     // to this observation view; even a Point-only authored rig retains its original lighting.
     if projection.lights.is_empty() && projection.area_lights.is_empty() {
@@ -994,7 +1019,10 @@ fn runtime_plan(
     }
     ResolvedRenderPlan::resolve(
         request,
-        RenderPolicyCapabilities::default(),
+        RenderPolicyCapabilities {
+            max_dimension,
+            ..Default::default()
+        },
         RenderPolicyBudget::default(),
     )
     .map_err(|e| e.to_string())

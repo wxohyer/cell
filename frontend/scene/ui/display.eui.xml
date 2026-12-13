@@ -9,6 +9,7 @@
               <Option value="fast" label="Edit Fast"/>
               <Option value="preview" label="Edit Preview"/>
               <Option value="studio" label="工作室预览"/>
+              <Option value="studio-high" label="高档工作室 · PBR + IBL"/>
               <Option value="custom" label="自定义" disabled="true"/>
             </Select>
           </HBox>
@@ -50,9 +51,9 @@
           <HBox class="scene-display-row" spacing="6">
             <Label class="scene-display-row-label" text="质量"/>
             <Select id="scene-display-quality" class="scene-display-select">
-              <Option value="low" label="低 · 阴影 512"/>
-              <Option value="balanced" label="标准 · 阴影 1024"/>
-              <Option value="high" label="高 · 阴影 2048"/>
+              <Option value="low" label="低 · 关闭抗锯齿"/>
+              <Option value="balanced" label="标准 · 边缘抗锯齿"/>
+              <Option value="high" label="高 · 边缘 + 高光抗锯齿"/>
             </Select>
           </HBox>
           <Label id="scene-display-status" class="scene-display-note" text="仅此视图 · 不改变播放状态"/>

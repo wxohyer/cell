@@ -137,9 +137,15 @@ impl Default for StaticViewLimits {
         }
     }
 }
-/// Submitted counts, not visibility or GPU timings. Color target is owned/charged by its registry.
+/// Encoded work, not a submission, presentation or GPU timing receipt. Color target is owned/charged by its registry.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StaticViewStats {
+    pub target_size: (u32, u32),
+    /// Policy selected for encoding. None for callers using only low-level switches.
+    pub quality: Option<cell_3d::display::QualityProfile>,
+    pub filters: RasterFilters,
+    /// Environment bound for this lit view, not proof of nonzero incident radiance.
+    pub studio_ibl: bool,
     pub instances: usize,
     pub draw_calls: usize,
     pub triangles: u64,
@@ -221,7 +227,8 @@ pub struct StaticSceneView {
     mesh_preview_shading: Option<(ResourceVersion, MeshPreviewShading)>,
     viewport_palette: Option<ViewportPalette>,
     preview_display: super::PreviewDisplay,
-    edge_antialiasing: bool,
+    quality: Option<cell_3d::display::QualityProfile>,
+    edge_antialiasing_override: Option<bool>,
     pub(super) scene_lights_enabled: bool,
     transient_lights: Option<Vec<cell_3d::projection::ProjectedLight>>,
     preview_lights: Option<PreparedPreviewLights>,

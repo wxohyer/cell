@@ -716,6 +716,28 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
     assert_eq!(idle.cpu_prepared_bytes, 0);
     assert_eq!(idle.dynamic_upload_reserved_bytes, 0);
     assert_eq!(idle.scheduled_upload_bytes, 0);
+    // The paused picture must not mask a filter-only change on a same-size target.
+    for quality in [
+        QualityProfile::Low,
+        QualityProfile::Balanced,
+        QualityProfile::High,
+    ] {
+        runtime.set_raster_quality(quality);
+        let next = frame(&mut runtime, &host, 256).unwrap();
+        let stats = runtime.last_encoded_stats().unwrap();
+        assert_eq!(stats.quality, Some(quality));
+        assert_eq!(
+            stats.filters.edge_antialiasing,
+            quality != QualityProfile::Low
+        );
+        assert_eq!(
+            stats.filters.high_quality_pbr,
+            quality == QualityProfile::High
+        );
+        if quality == QualityProfile::High {
+            assert_eq!(next, first);
+        }
+    }
     replace_target.set(true);
     let recreated = frame(&mut runtime, &host, 256).unwrap();
     assert_eq!(
@@ -1252,10 +1274,38 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
 }
 
 #[test]
+fn stereo_quality_is_transient_and_dimension_limits_do_not_rewrite_lighting() {
+    let mut stereo = StereoSceneExecutionView::default();
+    assert!(
+        stereo
+            .eyes
+            .iter()
+            .all(|eye| eye.raster_quality() == QualityProfile::High)
+    );
+    for quality in [
+        QualityProfile::Low,
+        QualityProfile::Balanced,
+        QualityProfile::High,
+    ] {
+        stereo.set_raster_quality(quality);
+        for eye in &mut stereo.eyes {
+            eye.clear();
+            assert_eq!(eye.raster_quality(), quality);
+            assert!(eye.last_encoded_stats().is_none());
+            let plan = runtime_plan(&SceneProjection::default(), quality, 1280).unwrap();
+            assert_eq!(plan.max_dimension, 1280);
+            assert_eq!(plan.actual.quality, quality);
+            assert!(plan.actual.studio_ibl);
+            assert!(plan.reasons.contains(&RenderPolicyReason::DimensionLimited));
+        }
+    }
+}
+
+#[test]
 fn missing_lights_get_explicit_preview_defaults_but_authored_lights_are_preserved() {
     use cell_3d::{display::LightingSource, light::PunctualLight};
     let empty = SceneProjection::default();
-    let fallback = runtime_plan(&empty).unwrap();
+    let fallback = runtime_plan(&empty, QualityProfile::High, 8192).unwrap();
     assert_eq!(fallback.actual.lighting, LightingSource::StudioLights);
     assert!(fallback.actual.studio_ibl);
     assert!(fallback.requested.shadows);
@@ -1279,7 +1329,7 @@ fn missing_lights_get_explicit_preview_defaults_but_authored_lights_are_preserve
             world: math::core::Affine3d::IDENTITY,
         });
         let before = projection.clone();
-        let plan = runtime_plan(&projection).unwrap();
+        let plan = runtime_plan(&projection, QualityProfile::High, 8192).unwrap();
         assert_eq!(plan.actual.lighting, LightingSource::Scene);
         assert!(!plan.actual.studio_ibl);
         assert_eq!(projection, before);
@@ -1296,7 +1346,7 @@ fn missing_lights_get_explicit_preview_defaults_but_authored_lights_are_preserve
         },
         world: math::core::Affine3d::IDENTITY,
     });
-    let plan = runtime_plan(&area_only).unwrap();
+    let plan = runtime_plan(&area_only, QualityProfile::High, 8192).unwrap();
     assert_eq!(plan.actual.lighting, LightingSource::Scene);
 }
 

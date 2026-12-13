@@ -22,6 +22,28 @@ UnlitTextured、SceneLit 与 FlatColor 的直接光、IBL 和阴影由当前请�
 
 见[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/render-pipeline-integration-plan.md)和[施工记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/render-pipeline-integration-progress.md)。
 
+## 光栅质量与验证
+
+| 质量 | 显示边缘 | 受光 PBR | 方向光阴影请求开启时 |
+| --- | --- | --- | --- |
+| Low | 单样本原图 | 原反射模型 | 512 |
+| Balanced | 方向性边缘抗锯齿 | 原反射模型 | 1024 |
+| High | 同 Balanced | 法线足迹过滤；有 IBL 时补偿金属多次散射 | 2048 |
+
+`ResolvedRenderPlan` 在资源获准后统一应用质量策略。切档本身不更换灯光、IBL、曝光或材质。
+Scene 按设备与 4096 长边预算等比缩放，Low 另限 2048。Model 的网格材质预览默认 High，
+保留原 2048 预算，诊断模式和点云沿用原单样本解析；运行预览默认 High，缺灯时仍走原工作室回退。
+直接调用 `StaticSceneView::set_raster_quality` 只选过滤器，灯组、阴影和尺寸仍由调用方负责。
+
+显示滤波在场景与效果线性混合、显示映射后执行，采样不跨固定构图的黑边；不影响 UI 或深度。
+这不是 MSAA/TAA，不能恢复从未采到的亚像素几何。High 以屏幕法线变化估算 GGX 粗糙度的有界增量，
+不改平面材质；金属从漫反射环境近似补回宽反射能量，不模拟物体间反射，也不改变 PathTrace。
+
+`RUST_LOG=cell_scene_quality=debug` 在编码状态变化时记录档位、实际目标尺寸、边缘过滤、
+受光着色过滤、IBL 绑定与阴影结果；也可查 `last_encoded_stats()`。IBL 已绑定不代表强度非零，
+过滤器启用不代表每个像素使用了 PBR。编码成功不表示已提交或呈现，也不是性能数据。
+`render/tests/static_scene_gpu.rs` 对斜边与纯色区域做回读，另用白环境、白粗糙金属和关闭显示曲线验证反射能量。
+
 ## 按需数据准备
 
 `SceneRenderSource::resource_demand` 声明宿主已准备的视觉数据，缺省 FULL 保持旧调用兼容。

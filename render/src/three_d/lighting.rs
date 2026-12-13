@@ -52,6 +52,12 @@ pub(super) struct CameraUniform {
     lights: [LightUniform; super::area_lighting::MAX_RENDER_LIGHTS],
 }
 impl CameraUniform {
+    pub(super) fn apply_raster_filters(&mut self, filters: super::RasterFilters) {
+        // forward.xyz is a direction; w was padding. Keep the camera ABI and
+        // all existing upload budgets unchanged, including the shadow camera.
+        self.forward[3] = if filters.high_quality_pbr { 1. } else { 0. };
+    }
+
     pub(super) fn apply_display_profile(
         &mut self,
         profile: cell_3d::render_recipe::RecipeDisplayProfile,

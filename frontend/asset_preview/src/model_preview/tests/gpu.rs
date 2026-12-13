@@ -632,6 +632,24 @@ fn mesh_shading_switch_draws_edges_clay_and_original_material_on_the_same_pose()
     let (target, material) = pixels(&context, images, &mut preview, image, source, None);
     let orbit = preview.orbit;
     let generation = preview.resource_update_generation();
+    use cell_3d::display::QualityProfile;
+    let high = preview.last_encoded_stats().unwrap();
+    assert_eq!(high.quality, Some(QualityProfile::High));
+    assert!(high.filters.edge_antialiasing && high.filters.high_quality_pbr);
+    preview.set_raster_quality(QualityProfile::Low);
+    let (_, low) = pixels(&context, images, &mut preview, image, source, None);
+    assert!(changed(&material, &low) > 0);
+    assert!(
+        !preview
+            .last_encoded_stats()
+            .unwrap()
+            .filters
+            .edge_antialiasing
+    );
+    preview.set_raster_quality(QualityProfile::High);
+    let (_, again) = pixels(&context, images, &mut preview, image, source, None);
+    assert_eq!(again, material);
+    assert_eq!(preview.resource_update_generation(), generation);
 
     preview.set_shading(ModelPreviewShading::Clay);
     let (_, clay) = pixels(&context, images, &mut preview, image, source, None);

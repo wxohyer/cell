@@ -5,6 +5,34 @@ use super::{
 };
 use cell_3d::display::*;
 
+/// Screen-space filters only. They do not select lights, change materials,
+/// request extra texture roles, or alter the scene's single-sample depth.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RasterFilters {
+    pub edge_antialiasing: bool,
+    /// Enable normal-footprint filtering and conductor IBL compensation in lit passes.
+    pub high_quality_pbr: bool,
+}
+impl RasterFilters {
+    pub fn for_quality(quality: QualityProfile) -> Self {
+        Self {
+            edge_antialiasing: quality != QualityProfile::Low,
+            high_quality_pbr: quality == QualityProfile::High,
+        }
+    }
+
+    pub(super) fn for_shading(self, mode: RendererShading) -> Self {
+        Self {
+            high_quality_pbr: self.high_quality_pbr
+                && matches!(
+                    mode,
+                    RendererShading::Scene | RendererShading::MaterialPreview
+                ),
+            ..self
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct RenderPolicyCapabilities {
     pub flat_color: bool,
@@ -205,7 +233,10 @@ impl ResolvedRenderPlan {
         if !applied {
             return Ok(false);
         }
+        // Publish the filter selection atomically with the lighting request. A
+        // deferred IBL upload must not change how the previous view is resolved.
         view.set_directional_shadows(shadows)?;
+        view.set_raster_quality(self.actual.quality);
         view.set_preview_light_intensity(self.actual.studio_light_intensity)?;
         view.scene_lights_enabled = self.actual.lighting == LightingSource::Scene;
         view.set_shading(ShadingSettings {
@@ -220,6 +251,47 @@ impl ResolvedRenderPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quality_separates_display_aa_from_lit_material_filtering() {
+        for (quality, edge, pbr) in [
+            (QualityProfile::Low, false, false),
+            (QualityProfile::Balanced, true, false),
+            (QualityProfile::High, true, true),
+        ] {
+            let request = DisplayRequest {
+                quality,
+                ..DisplayRequest::preset(DisplayPreset::AssetStudio, ViewPurpose::SceneEdit)
+            };
+            let plan = ResolvedRenderPlan::resolve(
+                request,
+                RenderPolicyCapabilities {
+                    max_dimension: 1536,
+                    ..Default::default()
+                },
+                Default::default(),
+            )
+            .unwrap();
+            assert_eq!(plan.max_dimension, 1536);
+            assert_eq!(plan.reasons, vec![RenderPolicyReason::DimensionLimited]);
+            assert_eq!(plan.actual, request);
+            let filters = RasterFilters::for_quality(plan.actual.quality);
+            assert_eq!(filters.edge_antialiasing, edge);
+            assert_eq!(
+                filters.for_shading(RendererShading::Scene).high_quality_pbr,
+                pbr
+            );
+            assert!(
+                !filters
+                    .for_shading(RendererShading::BaseColor)
+                    .high_quality_pbr
+            );
+            assert!(
+                !filters
+                    .for_shading(RendererShading::FlatColor)
+                    .high_quality_pbr
+            );
+        }
+    }
     #[test]
     fn current_shading_requests_keep_direct_lighting_and_ibl_independent() {
         for (shading, lighting, ibl) in [

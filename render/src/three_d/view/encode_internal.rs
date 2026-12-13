@@ -70,6 +70,8 @@ impl StaticSceneRenderer {
         )?;
         view.preview_display.validate()?;
         camera_data.apply_display_profile(view.preview_display.display_profile);
+        let filters = view.resolved_filters();
+        camera_data.apply_raster_filters(filters);
         let content_rect = view.preview_display.rect(target.size());
         camera_data.display_background = view.preview_display.background_uniform();
         let dome = view
@@ -348,7 +350,7 @@ impl StaticSceneRenderer {
             None
         };
         // All fallible input checks precede changes to view resources or encoder contents.
-        let tonemap = self.auxiliary_pipeline(5, usize::from(view.edge_antialiasing))?;
+        let tonemap = self.auxiliary_pipeline(5, usize::from(filters.edge_antialiasing))?;
         let studio_background = view
             .studio
             .is_some_and(|v| v.background)
@@ -815,6 +817,7 @@ impl StaticSceneRenderer {
         if shadow_plan.is_none() {
             view.shadow = None;
         }
+        let previous_shadow = view.shadow_status;
         view.shadow_status = shadow_status;
 
         if let Some(hdr) = new_hdr {
@@ -886,6 +889,14 @@ impl StaticSceneRenderer {
             );
         }
         let mut stats = StaticViewStats {
+            target_size: (width, height),
+            quality: view.quality,
+            filters,
+            studio_ibl: view.studio.is_some()
+                && matches!(
+                    view.shading.mode,
+                    ShadingMode::Scene | ShadingMode::MaterialPreview
+                ),
             instances: matrices.len(),
             draw_calls: batches.len(),
             instance_bytes: view.instance_capacity,
@@ -1405,6 +1416,26 @@ impl StaticSceneRenderer {
             .outline
             .as_ref()
             .map_or(0, |o| u64::from(o.size.0) * u64::from(o.size.1) * 8);
+        if view.stats.quality != stats.quality
+            || view.stats.filters != filters
+            || view.stats.target_size != stats.target_size
+            || view.stats.studio_ibl != stats.studio_ibl
+            || previous_shadow != shadow_status
+        {
+            use cell_3d::display::QualityProfile;
+            let quality = match stats.quality {
+                Some(QualityProfile::Low) => "Low",
+                Some(QualityProfile::Balanced) => "Balanced",
+                Some(QualityProfile::High) => "High",
+                None => "custom",
+            };
+            log::debug!(
+                target: "cell_scene_quality",
+                "stage=encoded quality={} target={}x{} edge_aa={} high_pbr={} ibl={} shadow={:?}",
+                quality, width, height, filters.edge_antialiasing, filters.high_quality_pbr,
+                stats.studio_ibl, shadow_status
+            );
+        }
         view.stats = stats;
         view.frame_unpinned = true;
         Ok(())

@@ -248,7 +248,6 @@ impl EditorDocuments {
                 continue;
             }
             let Some(toolbar) = (match &record.surface {
-                Surface::Scene(document) => Some(document.toolbar),
                 Surface::Preview(document) => document.toolbar(),
                 _ => None,
             }) else {
@@ -259,13 +258,7 @@ impl EditorDocuments {
                 .scene()
                 .with_widget(record.root, |w| w.bounds().width())
                 .unwrap_or(0.);
-            let available = if matches!(&record.surface, Surface::Scene(_)) {
-                // Leave room for the right-top view navigation region.
-                width - 142.
-            } else {
-                width - 28.
-            };
-            let available = available.max(0.).clamp(0., 720.);
+            let available = (width - 28.).clamp(0., 720.);
             let width_changed = ui.runtime().scene().with_widget(toolbar, |widget| {
                 let toolbar = widget
                     .as_any()
@@ -286,39 +279,6 @@ impl EditorDocuments {
             }
             if let Surface::Preview(document) = &record.surface {
                 changed |= document.reflow(ui);
-            }
-            if let Some(SceneDocumentView { ids, .. }) = record.surface.scene() {
-                let toolbar_height = ui
-                    .runtime()
-                    .scene()
-                    // set_width changed packing, while bounds still describes the last frame.
-                    .with_widget(toolbar, |w| w.preferred_size().y)
-                    .unwrap_or(0.);
-                let slot = crate::scene_tools::fixed_slot(
-                    Vec2::new(44., 180.),
-                    false,
-                    (toolbar_height + 24.).max(64.),
-                );
-                let slot_changed = ui.runtime().scene().with_widget(ids.tools, |widget| {
-                    widget
-                        .as_any()
-                        .downcast_ref::<eui_components::ViewportTools>()
-                        .unwrap()
-                        .tool_slot(ids.transform_tools)
-                        != Some(&slot)
-                }) == Some(true);
-                if slot_changed {
-                    ui.runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut_preserving_structure(ids.tools, |widget| {
-                            changed |= widget
-                                .as_any_mut()
-                                .downcast_mut::<eui_components::ViewportTools>()
-                                .unwrap()
-                                .set_tool_slot(ids.transform_tools, slot)
-                                .unwrap_or(false);
-                        });
-                }
             }
         }
         changed
@@ -355,14 +315,15 @@ impl EditorDocuments {
         for key in self.visible_keys(ui) {
             if let Some(record) = self.records.get_mut(&key) {
                 if record.spatial_logic_active() {
-                    let mut bp_frame = blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
-                        context: frame.context,
-                        encoder: frame.encoder,
-                        pins: frame.pins,
-                        images: frame.images,
-                        resources: frame.resources,
-                        scale_factor: frame.scale_factor,
-                    };
+                    let mut bp_frame =
+                        blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
+                            context: frame.context,
+                            encoder: frame.encoder,
+                            pins: frame.pins,
+                            images: frame.images,
+                            resources: frame.resources,
+                            scale_factor: frame.scale_factor,
+                        };
                     encoded |= record
                         .spatial
                         .as_ref()
@@ -379,28 +340,30 @@ impl EditorDocuments {
                     && document.views.surface()
                         == ui_editor_frontend::author_view::UiAuthorSurface::Logic
                 {
-                    let mut bp_frame = blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
-                        context: frame.context,
-                        encoder: frame.encoder,
-                        pins: frame.pins,
-                        images: frame.images,
-                        resources: frame.resources,
-                        scale_factor: frame.scale_factor,
-                    };
+                    let mut bp_frame =
+                        blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
+                            context: frame.context,
+                            encoder: frame.encoder,
+                            pins: frame.pins,
+                            images: frame.images,
+                            resources: frame.resources,
+                            scale_factor: frame.scale_factor,
+                        };
                     encoded |= document
                         .logic
                         .views
                         .encode_grid(ui.runtime().scene(), &mut bp_frame)?;
                 }
                 if let Surface::Blueprint(document) = &record.surface {
-                    let mut bp_frame = blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
-                        context: frame.context,
-                        encoder: frame.encoder,
-                        pins: frame.pins,
-                        images: frame.images,
-                        resources: frame.resources,
-                        scale_factor: frame.scale_factor,
-                    };
+                    let mut bp_frame =
+                        blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
+                            context: frame.context,
+                            encoder: frame.encoder,
+                            pins: frame.pins,
+                            images: frame.images,
+                            resources: frame.resources,
+                            scale_factor: frame.scale_factor,
+                        };
                     encoded |= document
                         .views
                         .encode_grid(ui.runtime().scene(), &mut bp_frame)?;

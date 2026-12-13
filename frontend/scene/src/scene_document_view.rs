@@ -1,42 +1,22 @@
-//! 保留式 Scene 文档工具栏与锚定视图展示，不拥有作者状态。
+//! Scene 文档的纯视口、边栏与预演控件，不拥有作者状态。
 use cell_3d::document::SceneEntityId;
 use cell_graphics::paint_image::ExternalImageId;
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{
-    DeclarativeUi, Theme, Widget, WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
-    WidgetId, WidgetLayoutCapability, WidgetLayoutDescriptor, WidgetRef,
+    DeclarativeUi, Theme, WidgetDescriptor, WidgetExt, WidgetFactoryRegistry, WidgetId,
+    WidgetLayoutCapability, WidgetLayoutDescriptor, WidgetRef,
 };
 use eui_components::ImageViewport;
 use scene_editor::SceneResourceSnapshot;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use crate::{scene_display, scene_interaction, scene_preview::ScenePreview, scene_tools};
+use crate::{scene_display, scene_interaction, scene_preview::ScenePreview};
 
 thread_local! {
-    static TOOLBAR_TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
-        "scene", "toolbar", 1,
-        include_str!("../ui/toolbar.eui.xml"),
-        include_str!("../ui/toolbar.eui.css"),
-    ).expect("valid Scene toolbar template");
-    static TOOLBAR_FACTORIES: WidgetFactoryRegistry = {
-        let mut factories = WidgetFactoryRegistry::new();
-        eui_components::register_declarative_factories(&mut factories)
-            .expect("Scene toolbar factories");
-        factories
-    };
     static DOCUMENT_TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
-        "scene", "document", 1, include_str!("../ui/document.eui.xml"), "",
+        "scene", "document", 2, include_str!("../ui/document.eui.xml"),
+        include_str!("../ui/document.eui.css"),
     ).expect("valid Scene document template");
-}
-
-fn toolbar_template(theme: &Theme) -> TemplateInstance {
-    TOOLBAR_TEMPLATE.with(|template| {
-        TOOLBAR_FACTORIES.with(|factories| {
-            template
-                .instantiate(factories, theme)
-                .expect("Scene toolbar build")
-        })
-    })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -44,14 +24,15 @@ fn toolbar_template(theme: &Theme) -> TemplateInstance {
 pub struct SceneCanvasIds {
     pub viewport: WidgetId,
     pub create_menu: WidgetId,
-    pub tools: WidgetId,
     pub display_panel: WidgetId,
-    pub display_collapse: WidgetId,
+    pub scene_menu: WidgetId,
+    pub view_menu: WidgetId,
+    pub preview_tray: WidgetId,
+    pub axis_dock: WidgetId,
     pub display_toggle: WidgetId,
     pub display_reset: WidgetId,
     pub import_button: WidgetId,
     pub write_buttons: [WidgetId; 4],
-    pub transform_tools: WidgetId,
     pub navigation: WidgetId,
     pub timeline: WidgetId,
     pub time_label: WidgetId,
@@ -64,10 +45,8 @@ pub struct SceneViewParts {
     pub root: WidgetRef,
     pub image: ExternalImageId,
     pub document_template: TemplateInstance,
-    pub toolbar_template: TemplateInstance,
     pub ids: SceneCanvasIds,
     pub commands: Vec<(WidgetId, &'static str)>,
-    pub toolbar: WidgetId,
     pub display_controls: scene_display::DisplayControls,
 }
 
@@ -78,8 +57,6 @@ pub struct SceneDocumentView {
     pub ids: SceneCanvasIds,
     pub commands: Vec<(WidgetId, &'static str)>,
     pub document_template: TemplateInstance,
-    pub toolbar_template: TemplateInstance,
-    pub toolbar: WidgetId,
     pub preview: ScenePreview,
     pub display_controls: scene_display::DisplayControls,
     pub snapshot: Option<Arc<SceneResourceSnapshot>>,
@@ -101,10 +78,8 @@ impl SceneDocumentView {
             root,
             image,
             document_template,
-            toolbar_template,
             ids,
             commands,
-            toolbar,
             display_controls,
         } = SceneViewParts::new_with_theme(theme);
         (
@@ -114,8 +89,6 @@ impl SceneDocumentView {
                 ids,
                 commands,
                 document_template,
-                toolbar_template,
-                toolbar,
                 preview,
                 display_controls,
                 snapshot: None,
@@ -128,16 +101,14 @@ impl SceneDocumentView {
             ui,
             &mut self.preview,
             &mut self.snapshot,
-            self.ids,
             &self.commands,
             frame,
         );
     }
 
-    pub fn template_outputs_mut(&mut self) -> [&mut eui::BuildOutput; 3] {
+    pub fn template_outputs_mut(&mut self) -> [&mut eui::BuildOutput; 2] {
         [
             self.document_template.output_mut(),
-            self.toolbar_template.output_mut(),
             self.display_controls.output_mut(),
         ]
     }
@@ -150,14 +121,45 @@ impl SceneDocumentView {
                     .find(|(id, command)| {
                         *id == action.source
                             && self
-                                .toolbar_template
+                                .document_template
                                 .command_for(*id)
-                                .or_else(|| self.document_template.command_for(*id))
                                 .is_some_and(|declared| declared == *command)
                     })
                     .map(|(_, command)| *command)
             })
             .flatten()
+    }
+
+    pub fn layout_command(ids: SceneCanvasIds, ui: &mut DeclarativeUi, command: &str) -> bool {
+        use eui::{WidgetVisibility::*, layout::Visibility};
+
+        let (target, close, peer) = match command {
+            "scene-menu-scene" => (ids.scene_menu, false, Some(ids.view_menu)),
+            "scene-menu-view" => (ids.view_menu, false, Some(ids.scene_menu)),
+            "scene-menu-preview" => (ids.preview_tray, false, None),
+            "scene-axis-toggle" => (ids.axis_dock, false, Some(ids.display_panel)),
+            "scene-display-toggle" => (ids.display_panel, false, Some(ids.axis_dock)),
+            "scene-display-reset" => (ids.display_panel, true, None),
+            _ => return false,
+        };
+        let scene = ui.runtime_mut().scene_mut();
+        if let Some(peer) = peer {
+            scene.with_widget_mut(peer, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<Visibility>()
+                    .unwrap()
+                    .set_visibility(Collapsed);
+            });
+        }
+        scene.with_widget_mut(target, |w| {
+            let panel = w.as_any_mut().downcast_mut::<Visibility>().unwrap();
+            panel.set_visibility(if close || panel.visibility().is_visible() {
+                Collapsed
+            } else {
+                Visible
+            });
+        });
+        true
     }
 
     pub fn cancel_view_interaction(&mut self) {
@@ -181,7 +183,6 @@ pub fn sync_scene_document_view(
     ui: &mut DeclarativeUi,
     preview: &mut ScenePreview,
     snapshot: &mut Option<Arc<SceneResourceSnapshot>>,
-    ids: SceneCanvasIds,
     commands: &[(WidgetId, &'static str)],
     frame: SceneViewFrame<'_>,
 ) {
@@ -239,16 +240,40 @@ pub fn sync_scene_document_view(
     } else {
         preview.interaction.configure_frame(owner, frame.busy);
     }
-    ui.runtime_mut()
-        .scene_mut()
-        .with_widget_mut_preserving_structure(ids.transform_tools, |widget| {
-            // 选择工具只修改视口状态。作者变换仍由选中对象的租约控制。
-            widget
-                .as_any_mut()
-                .downcast_mut::<scene_tools::SceneToolStrip>()
-                .unwrap()
-                .set_transform_state(frame.active, preview.interaction.tool());
-        });
+    let current_tool = preview.interaction.tool();
+    for (tool, name, label) in [
+        (crate::scene_gizmo::Tool::Move, "scene-tool-move", "平移"),
+        (
+            crate::scene_gizmo::Tool::Rotate,
+            "scene-tool-rotate",
+            "旋转",
+        ),
+        (crate::scene_gizmo::Tool::Scale, "scene-tool-scale", "缩放"),
+        (
+            crate::scene_gizmo::Tool::Universal,
+            "scene-tool-universal",
+            "通用变换",
+        ),
+    ] {
+        if let Some((id, _)) = commands.iter().find(|(_, cmd)| *cmd == name) {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(*id, |w| {
+                    let button = w.as_any_mut().downcast_mut::<eui::Button>().unwrap();
+                    button.set_label(if tool == current_tool {
+                        format!("✓ {label}")
+                    } else {
+                        label.into()
+                    });
+                    button.set_enabled(
+                        frame.active
+                            && frame.writable
+                            && !frame.preview_blocked
+                            && !frame.has_error,
+                    );
+                });
+        }
+    }
     for (command, label) in [
         (
             "scene-space-toggle",
@@ -286,48 +311,6 @@ impl SceneViewParts {
 
     pub fn new_with_theme(theme: &Theme) -> Self {
         let image = ExternalImageId::new();
-        let mut toolbar_template = toolbar_template(theme);
-        let mut commands = Vec::new();
-        for command in [
-            "scene-import",
-            "scene-import-cancel",
-            "scene-create",
-            "scene-place",
-            "scene-fit",
-            "scene-space-toggle",
-            "scene-pivot-cycle",
-            "scene-snap-toggle",
-            "scene-display-fast",
-            "scene-display-preview",
-            "scene-refresh",
-            "scene-delete",
-            "scene-save",
-            "scene-next-clip",
-            "scene-play",
-            "scene-pause",
-            "scene-step",
-            "scene-step-back",
-            "scene-stop",
-            "effect-import",
-            "effect-bindings",
-            "scene-display-toggle",
-            "scene-display-reset",
-            "scene-tools-reset",
-        ] {
-            let id = toolbar_template
-                .id(command)
-                .expect("declared Scene command");
-            assert_eq!(toolbar_template.command_for(id), Some(command));
-            commands.push((id, command));
-        }
-        let timeline_id = toolbar_template.id("scene-timeline").unwrap();
-        let time_label_id = toolbar_template.id("scene-time-label").unwrap();
-        let playback_speed = toolbar_template.id("scene-playback-speed").unwrap();
-        let playback_loop = toolbar_template.id("scene-playback-loop").unwrap();
-        let toolbar = eui_components::EditToolbar::new(toolbar_template.take_root());
-        let toolbar_id = toolbar.id();
-        let toolbar_widget: Rc<RefCell<Option<WidgetRef>>> =
-            Rc::new(RefCell::new(Some(Box::new(toolbar))));
         let mut factories = WidgetFactoryRegistry::new();
         eui_components::register_declarative_factories(&mut factories)
             .expect("Scene document factories");
@@ -350,23 +333,6 @@ impl SceneViewParts {
                 |_, _, _| Ok(Box::new(crate::scene_create_menu::SceneCreateMenu::new())),
             )
             .expect("Scene creation menu factory");
-        let mut toolbar_descriptor = WidgetDescriptor::custom("SceneToolbar");
-        toolbar_descriptor.child_policy = WidgetChildPolicy::None;
-        factories
-            .register_composite_descriptor(toolbar_descriptor, move |_, _, _| {
-                toolbar_widget
-                    .borrow_mut()
-                    .take()
-                    .ok_or_else(|| eui::DeclarativeError::Build {
-                        tag: "SceneToolbar".into(),
-                        message: "toolbar was built more than once".into(),
-                    })
-            })
-            .expect("Scene toolbar factory");
-        let strip_commands: Rc<RefCell<Vec<(WidgetId, &'static str)>>> =
-            Rc::new(RefCell::new(Vec::new()));
-        scene_tools::register_strip_factories(&mut factories, strip_commands.clone())
-            .expect("Scene strip factories");
         let navigation_theme = *theme;
         factories
             .register_composite_descriptor(
@@ -395,16 +361,13 @@ impl SceneViewParts {
                     let (panel, controls) =
                         scene_display::DisplayControls::new_with_theme(&display_theme);
                     *display_capture.borrow_mut() = Some(controls);
-                    let mut host = eui_components::EditToolbar::new(panel);
-                    host.set_width(296.);
-                    Ok(Box::new(host))
+                    Ok(panel)
                 },
             )
             .expect("Scene display factory");
         for tag in [
             "SceneViewport",
             "SceneCreateMenu",
-            "SceneToolbar",
             "SceneNavigation",
             "SceneDisplay",
         ] {
@@ -424,58 +387,78 @@ impl SceneViewParts {
                 .instantiate(&factories, theme)
                 .expect("Scene document build")
         });
-        let viewport_id = document_template.id("scene-viewport").unwrap();
-        let transform_tools = document_template.id("scene-transform-strip").unwrap();
-        let navigation = document_template.id("scene-navigation").unwrap();
-        commands.extend(strip_commands.borrow().iter().copied());
+        let mut commands = Vec::new();
+        for command in [
+            "scene-import",
+            "scene-import-cancel",
+            "scene-create",
+            "scene-place",
+            "scene-fit",
+            "scene-space-toggle",
+            "scene-pivot-cycle",
+            "scene-snap-toggle",
+            "scene-display-fast",
+            "scene-display-preview",
+            "scene-refresh",
+            "scene-delete",
+            "scene-save",
+            "scene-next-clip",
+            "scene-play",
+            "scene-pause",
+            "scene-step",
+            "scene-step-back",
+            "scene-stop",
+            "effect-import",
+            "effect-bindings",
+            "scene-display-toggle",
+            "scene-display-reset",
+            "scene-menu-scene",
+            "scene-menu-view",
+            "scene-menu-preview",
+            "scene-axis-toggle",
+            "scene-focus",
+            "scene-tool-move",
+            "scene-tool-rotate",
+            "scene-tool-scale",
+            "scene-tool-universal",
+            "scene-view-camera",
+        ] {
+            let id = document_template
+                .id(command)
+                .expect("declared Scene command");
+            assert_eq!(document_template.command_for(id), Some(command));
+            commands.push((id, command));
+        }
+        let id = |name| document_template.id(name).expect("declared Scene widget");
+        let ids = SceneCanvasIds {
+            viewport: id("scene-viewport"),
+            create_menu: id("scene-create-menu"),
+            scene_menu: id("scene-menu-scene-body"),
+            view_menu: id("scene-menu-view-body"),
+            preview_tray: id("scene-menu-preview-body"),
+            axis_dock: id("scene-axis-dock"),
+            display_panel: id("scene-display-dock"),
+            display_toggle: id("scene-display-toggle"),
+            display_reset: id("scene-display-reset"),
+            import_button: id("scene-import"),
+            write_buttons: ["scene-create", "scene-place", "scene-delete", "scene-save"].map(id),
+            navigation: id("scene-navigation"),
+            timeline: id("scene-timeline"),
+            time_label: id("scene-time-label"),
+            playback_speed: id("scene-playback-speed"),
+            playback_loop: id("scene-playback-loop"),
+        };
+        let root = document_template.take_root();
         let display_controls = display_result
             .borrow_mut()
             .take()
             .expect("Scene display controls");
-        let mut root = document_template.take_root();
-        if let Some(panel) = root
-            .as_any_mut()
-            .downcast_mut::<eui_components::ViewportTools>()
-            .and_then(|tools| {
-                tools.secondary_panel_mut(document_template.id("scene-display-floating").unwrap())
-            })
-        {
-            let _ = panel.restore(&scene_display::default_panel_state());
-        }
-        assert!(root.as_any().is::<eui_components::ViewportTools>());
-        let ids = SceneCanvasIds {
-            viewport: viewport_id,
-            create_menu: document_template.id("scene-create-menu").unwrap(),
-            tools: document_template.id("scene-tools").unwrap(),
-            display_panel: document_template.id("scene-display-floating").unwrap(),
-            display_collapse: display_controls.panel_id(),
-            display_toggle: toolbar_template.id("scene-display-toggle").unwrap(),
-            display_reset: toolbar_template.id("scene-display-reset").unwrap(),
-            import_button: toolbar_template.id("scene-import").unwrap(),
-            write_buttons: ["scene-create", "scene-place", "scene-delete", "scene-save"].map(
-                |name| {
-                    commands
-                        .iter()
-                        .find(|(_, command)| *command == name)
-                        .expect("scene write command is registered")
-                        .0
-                },
-            ),
-            transform_tools,
-            navigation,
-            timeline: timeline_id,
-            time_label: time_label_id,
-            playback_speed,
-            playback_loop,
-        };
         Self {
             root,
             image,
             document_template,
-            toolbar_template,
             ids,
             commands,
-            toolbar: toolbar_id,
             display_controls,
         }
     }
@@ -492,13 +475,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn closed_scene_chrome_does_not_cover_the_canvas() {
+        use eui::WidgetVisibility::Collapsed;
+        let view = SceneViewParts::new();
+        let mut scene = eui::UiScene::from_boxed(view.root);
+        let size = math::Vec2::new(640., 480.);
+        let frame = scene.update(size, Default::default());
+        assert!(!frame.mesh.indices.is_empty());
+        let canvas = scene
+            .with_widget(view.ids.viewport, |w| w.bounds())
+            .unwrap();
+        assert_eq!(canvas.width(), size.x);
+        assert_eq!(canvas.max.y, size.y);
+        assert!(canvas.min.y > 0. && canvas.min.y < 56., "{canvas:?}");
+        for id in [
+            view.ids.scene_menu,
+            view.ids.view_menu,
+            view.ids.axis_dock,
+            view.ids.display_panel,
+            view.ids.preview_tray,
+        ] {
+            assert_eq!(scene.with_widget(id, |w| w.visibility()), Some(Collapsed));
+        }
+    }
+
+    #[test]
     fn each_scene_document_owns_distinct_tool_ids() {
         let first = SceneViewParts::new();
         let second = SceneViewParts::new();
         assert_ne!(first.root.id(), second.root.id());
         assert_ne!(first.ids.viewport, second.ids.viewport);
-        assert_ne!(first.toolbar, second.toolbar);
-        assert_eq!(first.commands.len(), 32);
+        assert_ne!(first.ids.preview_tray, second.ids.preview_tray);
+        assert_eq!(first.commands.len(), 33);
         for (id, command) in [
             (first.ids.display_toggle, "scene-display-toggle"),
             (first.ids.display_reset, "scene-display-reset"),
@@ -509,8 +517,8 @@ mod tests {
         for command in [
             "scene-tool-move",
             "scene-tool-rotate",
-            "scene-view-pan",
-            "scene-view-grid",
+            "scene-view-camera",
+            "scene-axis-toggle",
         ] {
             let id = first.document_template.id(command).unwrap();
             assert_eq!(first.document_template.command_for(id), Some(command));
@@ -536,7 +544,7 @@ mod tests {
             assert_eq!(second.command_for(&action), None);
         }
         assert!(
-            first.toolbar_template.id("effect-enable").is_none(),
+            first.document_template.id("effect-enable").is_none(),
             "retired format upgrades have no live Widget or command"
         );
         assert!(
@@ -547,7 +555,7 @@ mod tests {
         );
         for current in ["effect-import", "effect-bindings"] {
             let id = first
-                .toolbar_template
+                .document_template
                 .id(current)
                 .expect("current Effect capability remains mounted");
             let action = eui::UiAction::new(id, eui::UiActionKind::Activated);
@@ -560,7 +568,7 @@ mod tests {
             "scene-snap-toggle",
         ] {
             let id = first
-                .toolbar_template
+                .document_template
                 .id(current)
                 .expect("transform mode toolbar command remains mounted");
             let action = eui::UiAction::new(id, eui::UiActionKind::Activated);
@@ -568,7 +576,7 @@ mod tests {
             assert_eq!(second.command_for(&action), None);
         }
         assert_ne!(first.ids.viewport, second.ids.viewport);
-        assert_ne!(first.toolbar, second.toolbar);
+        assert_ne!(first.ids.preview_tray, second.ids.preview_tray);
     }
 
     #[test]
@@ -577,7 +585,7 @@ mod tests {
         let root_slot = Rc::new(RefCell::new(Some(root)));
         let mut factories = WidgetFactoryRegistry::new();
         let mut descriptor = WidgetDescriptor::custom("SceneDocHost");
-        descriptor.child_policy = WidgetChildPolicy::None;
+        descriptor.child_policy = eui::WidgetChildPolicy::None;
         factories
             .register_composite_descriptor(descriptor, move |_, _, _| {
                 Ok(root_slot.borrow_mut().take().unwrap())
@@ -616,10 +624,20 @@ mod tests {
             preview_blocked: false,
             has_error: false,
         };
+        SceneDocumentView::layout_command(doc.ids, &mut ui, "scene-menu-view");
         doc.sync(&mut ui, make_frame(true));
-        assert_eq!(label_of(&ui, &doc, "scene-space-toggle"), ("坐标系：局部".into(), true));
-        assert_eq!(label_of(&ui, &doc, "scene-pivot-cycle"), ("枢轴：中位点".into(), true));
-        assert_eq!(label_of(&ui, &doc, "scene-snap-toggle"), ("吸附：关".into(), true));
+        assert_eq!(
+            label_of(&ui, &doc, "scene-space-toggle"),
+            ("坐标系：局部".into(), true)
+        );
+        assert_eq!(
+            label_of(&ui, &doc, "scene-pivot-cycle"),
+            ("枢轴：中位点".into(), true)
+        );
+        assert_eq!(
+            label_of(&ui, &doc, "scene-snap-toggle"),
+            ("吸附：关".into(), true)
+        );
 
         doc.preview.interaction.toggle_space();
         doc.preview.interaction.cycle_pivot();
@@ -627,8 +645,17 @@ mod tests {
         ui.set_theme(Theme::light()).unwrap();
         doc.sync(&mut ui, make_frame(false));
         assert!(!doc.preview.set_theme(&Theme::light()));
-        assert_eq!(label_of(&ui, &doc, "scene-space-toggle"), ("坐标系：世界".into(), false));
-        assert_eq!(label_of(&ui, &doc, "scene-pivot-cycle"), ("枢轴：活动对象".into(), false));
-        assert_eq!(label_of(&ui, &doc, "scene-snap-toggle"), ("吸附：开".into(), false));
+        assert_eq!(
+            label_of(&ui, &doc, "scene-space-toggle"),
+            ("坐标系：世界".into(), false)
+        );
+        assert_eq!(
+            label_of(&ui, &doc, "scene-pivot-cycle"),
+            ("枢轴：活动对象".into(), false)
+        );
+        assert_eq!(
+            label_of(&ui, &doc, "scene-snap-toggle"),
+            ("吸附：开".into(), false)
+        );
     }
 }

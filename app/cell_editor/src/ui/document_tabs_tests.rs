@@ -158,7 +158,7 @@ fn scene_templates_follow_theme_across_open_tabs_without_changing_widget_ids() {
         .open_document(project, second_asset);
     settle(&mut fixture.app, Some(outcome));
     let second = fixture.app.editor_documents.active_scene_ids().unwrap();
-    assert_ne!(first.tools, second.tools);
+    assert_ne!(first.view_menu, second.view_menu);
 
     fixture.app.set_theme(eui::Theme::light()).unwrap();
     assert_eq!(
@@ -167,8 +167,8 @@ fn scene_templates_follow_theme_across_open_tabs_without_changing_widget_ids() {
             .editor_documents
             .active_scene_ids()
             .unwrap()
-            .tools,
-        second.tools
+            .view_menu,
+        second.view_menu
     );
     for id in [first.time_label, second.time_label] {
         assert_eq!(
@@ -874,6 +874,13 @@ fn scene_navigation_split_routes_to_owner_and_never_changes_author_revision() {
         frame.actions = vec![UiAction::new(button, UiActionKind::Activated)];
         app.process_frame(frame, SIZE);
     };
+    for ids in [first_ids, second_ids] {
+        scene_editor_frontend::scene_document_view::SceneDocumentView::layout_command(
+            ids,
+            &mut fixture.app.declarative,
+            "scene-axis-toggle",
+        );
+    }
     let second_initial = model(&fixture.app, second_ids.navigation);
     click(&mut fixture.app, first_ids.navigation, Some(A::PositiveY));
     assert_eq!(
@@ -1961,36 +1968,20 @@ fn unchanged_scene_document_reflow_keeps_layout_and_mesh_clean() {
 
 #[test]
 fn split_scene_document_reflow_tracks_each_width_and_settles_after_resize_and_activation() {
-    fn toolbar_width(app: &CellEditor, key: &str) -> (f32, f32) {
-        fn visit(widget: &dyn Widget, result: &mut Option<f32>) {
-            if result.is_some() {
-                return;
+    fn viewport_width(app: &CellEditor, key: &str) -> (f32, f32) {
+        fn find(w: &dyn Widget) -> Option<f32> {
+            if w.as_any().is::<eui_components::ImageViewport>() {
+                return Some(w.bounds().width());
             }
-            if let Some(tools) = widget
-                .as_any()
-                .downcast_ref::<eui_components::ViewportTools>()
-            {
-                // The Scene display-settings floating panel has its own fixed
-                // 296px EditToolbar. Inspect only the primary panel, matching
-                // the production SceneDocumentView::toolbar identity.
-                tools.panel().visit_all_children(&mut |body| {
-                    if let Some(toolbar) =
-                        body.as_any().downcast_ref::<eui_components::EditToolbar>()
-                    {
-                        *result = Some(toolbar.width());
-                    }
-                });
-                return;
-            }
-            widget.visit_all_children(&mut |child| visit(child, result));
+            let mut result = None;
+            w.visit_children(&mut |c| result = result.or_else(|| find(c)));
+            result
         }
         app.declarative
             .runtime()
             .scene()
-            .with_widget(content_id(app, key), |widget| {
-                let mut width = None;
-                visit(widget, &mut width);
-                (widget.bounds().width(), width.expect("scene toolbar"))
+            .with_widget(content_id(app, key), |w| {
+                (w.bounds().width(), find(w).expect("scene viewport"))
             })
             .unwrap()
     }
@@ -2010,12 +2001,12 @@ fn split_scene_document_reflow_tracks_each_width_and_settles_after_resize_and_ac
         assert_document_reflow_idle(&mut fixture.app, size);
         let mut current = Vec::new();
         for key in [&first_key, &second_key] {
-            let (root, toolbar) = toolbar_width(&fixture.app, key);
+            let (root, viewport) = viewport_width(&fixture.app, key);
             assert!(
-                (toolbar - (root - 142.).max(0.).clamp(0., 720.)).abs() < 0.5,
-                "primary toolbar width {toolbar} must follow root width {root} for {key} at {size:?}"
+                (viewport - root).abs() < 0.5,
+                "viewport width {viewport} must follow root width {root} for {key} at {size:?}"
             );
-            current.push(toolbar);
+            current.push(viewport);
         }
         widths.push(current);
     }
@@ -2027,6 +2018,42 @@ fn split_scene_document_reflow_tracks_each_width_and_settles_after_resize_and_ac
     assert_document_reflow_idle(&mut fixture.app, SIZE);
     tab_action(&mut fixture.app, second_key, UiActionKind::SelectionChanged);
     assert_document_reflow_idle(&mut fixture.app, SIZE);
+}
+
+#[test]
+fn stale_scene_menu_cannot_open_layout_in_the_next_document() {
+    let mut fixture = super::scene_tests::Fixture::new("SceneStaleMenu");
+    let first = fixture.app.project_controller.active_scene_asset().unwrap();
+    let first_key = open_asset(&mut fixture.app, first);
+    let first_ids = fixture.app.editor_documents.active_scene_ids().unwrap();
+    fixture.app.handle_scene_command("scene-menu-view");
+    let stale_display = UiAction::new(first_ids.display_toggle, UiActionKind::Activated);
+    let second = second_asset(
+        &mut fixture.app,
+        ProjectAssetTemplate::Scene,
+        first,
+        EditorKind::Scene,
+    );
+    let second_key = open_asset(&mut fixture.app, second);
+    let second_ids = fixture.app.editor_documents.active_scene_ids().unwrap();
+    let app = &mut fixture.app;
+    let mut frame = app.update(&Default::default(), SIZE);
+    frame.actions = vec![stale_display];
+    app.process_frame(frame, SIZE);
+    assert!(app.scene_focus_owner.is_none());
+    assert_eq!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(second_ids.display_panel, |w| w.visibility()),
+        Some(eui::WidgetVisibility::Collapsed)
+    );
+
+    app.handle_scene_command("scene-focus");
+    assert!(app.scene_focus_owner.is_some());
+    tab_action(app, first_key, UiActionKind::SelectionChanged);
+    assert!(app.scene_focus_owner.is_none());
+    tab_action(app, second_key, UiActionKind::SelectionChanged);
 }
 
 #[test]

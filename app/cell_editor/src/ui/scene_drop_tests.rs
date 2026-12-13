@@ -767,33 +767,34 @@ fn list_pointer_drop_places_dragged_prefab_with_one_undo_and_survives_reopen() {
 }
 
 #[test]
-fn prefab_drop_on_any_floating_or_anchored_tool_region_does_not_create_an_instance() {
+fn prefab_drop_on_docked_scene_controls_does_not_create_an_instance() {
     let mut fixture = Fixture::new("SceneToolRegionDrop", ProjectBrowserViewMode::Tiles);
-    // Isolate the no-author-edit contract from a background publication whose
-    // wall-clock deadline can fall inside these real pointer gestures.
     #[cfg(feature = "memory-authoring-test")]
     fixture
         .app
         .project_controller
         .hold_background_publication_for_test(true);
     settle(&mut fixture.app, None);
+    for command in [
+        "scene-menu-scene",
+        "scene-menu-preview",
+        "scene-display-toggle",
+    ] {
+        fixture.app.handle_scene_command(command);
+    }
+    let frame = fixture.app.update(&Default::default(), SIZE);
+    fixture.app.process_frame(frame, SIZE);
     let ids = fixture.app.editor_documents.active_scene_ids().unwrap();
-    let regions = fixture
-        .app
-        .declarative
-        .runtime()
-        .scene()
-        .with_widget(ids.tools, |w| {
-            w.as_any()
-                .downcast_ref::<eui_components::ViewportTools>()
-                .unwrap()
-                .tool_region_bounds()
-        })
-        .unwrap();
-    // Floating toolbar, transform strip, view strip, navigation, and display settings.
-    assert_eq!(regions.len(), 5);
     let before = revision(&fixture.app);
-    for bounds in regions {
+    for id in [ids.scene_menu, ids.preview_tray, ids.display_panel] {
+        let bounds = fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |w| w.bounds())
+            .unwrap();
+        assert!(bounds.width() > 0. && bounds.height() > 0.);
         let mut input = begin_drag(&mut fixture.app, fixture.second_prefab);
         let frame = release_frame(&mut fixture.app, &mut input, center(bounds));
         fixture.app.process_frame(frame, SIZE);
@@ -810,71 +811,6 @@ fn prefab_drop_on_any_floating_or_anchored_tool_region_does_not_create_an_instan
                 .is_empty()
         );
     }
-}
-
-#[test]
-fn moving_command_toolbar_to_bottom_keeps_fixed_transform_tools_visible() {
-    let mut fixture = Fixture::new("SceneFixedTools", ProjectBrowserViewMode::Tiles);
-    let ids = fixture.app.editor_documents.active_scene_ids().unwrap();
-    let original = fixture
-        .app
-        .declarative
-        .runtime()
-        .scene()
-        .with_widget(ids.transform_tools, |w| w.bounds())
-        .unwrap();
-    let viewport = fixture.app.scene_viewport_bounds().unwrap();
-    fixture
-        .app
-        .declarative
-        .runtime_mut()
-        .scene_mut()
-        .with_widget_mut_preserving_structure(ids.tools, |w| {
-            let tools = w
-                .as_any_mut()
-                .downcast_mut::<eui_components::ViewportTools>()
-                .unwrap();
-            let mut state = tools.snapshot();
-            state.offset = [12., (viewport.height() - 90.).max(12.)];
-            tools.restore(&state).unwrap();
-        });
-    for _ in 0..3 {
-        let frame = fixture.app.update(&Default::default(), SIZE);
-        fixture.app.process_frame(frame, SIZE);
-    }
-    let moved = fixture
-        .app
-        .declarative
-        .runtime()
-        .scene()
-        .with_widget(ids.transform_tools, |w| w.bounds())
-        .unwrap();
-    assert_eq!(moved, original);
-    assert!(moved.max.y < viewport.max.y);
-    fixture
-        .app
-        .declarative
-        .runtime_mut()
-        .scene_mut()
-        .with_widget_mut_preserving_structure(ids.tools, |w| {
-            w.as_any_mut()
-                .downcast_mut::<eui_components::ViewportTools>()
-                .unwrap()
-                .reset();
-        });
-    for _ in 0..3 {
-        let frame = fixture.app.update(&Default::default(), SIZE);
-        fixture.app.process_frame(frame, SIZE);
-    }
-    assert_eq!(
-        fixture
-            .app
-            .declarative
-            .runtime()
-            .scene()
-            .with_widget(ids.transform_tools, |w| w.bounds()),
-        Some(original)
-    );
 }
 
 #[test]

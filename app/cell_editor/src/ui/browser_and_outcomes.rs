@@ -451,7 +451,6 @@ impl CellEditor {
             self.show_scene_import_message(content, kind, true);
         }
         if outcome.restore_browser_state {
-            self.restore_scene_tool_state();
             self.persist_browser_state();
             #[cfg(not(target_arch = "wasm32"))]
             if preview_detached

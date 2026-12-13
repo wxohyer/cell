@@ -190,8 +190,6 @@ mod saved_open_preview;
 mod saved_scene_preview;
 #[path = "ui/scene_create.rs"]
 mod scene_create;
-#[path = "ui/scene_display_panel.rs"]
-mod scene_display_panel;
 #[path = "ui/scene_logic.rs"]
 mod scene_logic;
 #[path = "ui/scene_parameters.rs"]
@@ -375,6 +373,7 @@ pub struct CellEditor {
     blueprint_palette: crate::blueprint_palette::BlueprintPalette,
     run_output: crate::run_output::RunOutputPanel,
     blueprint_maximize_project: Option<(db::ProjectId, db::AssetId)>,
+    scene_focus_owner: Option<(db::ProjectId, db::AssetId)>,
     blueprint_navigation: blueprint_navigation::Navigation,
     ids: CellEditorIds,
     platform: PlatformCapabilities,
@@ -425,7 +424,6 @@ pub struct CellEditor {
     preview_error: Option<String>,
     pending_preview_status: Option<String>,
     shared_event_navigation: shared_event_navigation::Navigation,
-    display_panel_preferences: scene_display_panel::Preferences,
     pending_ui_logic_navigation: Option<ui_editor_frontend::author_view::UiEventHandlerIntent>,
     pending_ui_entry_focus: Option<(
         db::ProjectId,
@@ -460,7 +458,6 @@ pub struct CellEditor {
     browser_thumbnail_projection:
         Option<Vec<(db::AssetId, asset_preview::image_decode::ImageRaster)>>,
     scene_drop_configuration: Option<(String, math::Rect)>,
-    scene_tools_project: Option<db::ProjectId>,
     #[cfg(feature = "scene-demo")]
     scene_demo_request: Option<cell_project::ProjectCreateRequest>,
     inspector_owner: InspectorOwner,

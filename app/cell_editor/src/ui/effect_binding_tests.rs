@@ -89,7 +89,17 @@ fn is_enabled(app: &CellEditor, id: WidgetId) -> bool {
         .unwrap()
 }
 fn open_dialog(app: &mut CellEditor) {
-    let tools = app.editor_documents.active_scene_ids().unwrap().tools;
+    let tools = app.editor_documents.active_scene_ids().unwrap().scene_menu;
+    let menu_open = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(tools, |w| w.visibility().is_visible())
+        .unwrap();
+    if !menu_open {
+        app.handle_scene_command("scene-menu-scene");
+        queue_frame(app, &Default::default(), vec![]);
+    }
     let id = control(app, tools, |w| {
         w.as_any()
             .downcast_ref::<eui::Button>()

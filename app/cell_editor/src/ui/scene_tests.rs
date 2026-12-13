@@ -4,7 +4,7 @@ use crate::command::ProjectSelection;
 use crate::project_controller::ProjectAssetTemplate;
 use cell_3d::document::{SceneComponentKind, SceneEntityId};
 use cell_project::ProjectEntryRef;
-use eui::UiAction;
+use eui::{UiAction, Widget};
 use eui_winit::PlatformKind;
 use input::{UiInputCollector, UiInputCommand, UiInputKey};
 
@@ -1626,137 +1626,40 @@ fn separately_confirmed_axes_create_separate_undo_steps() {
 }
 
 #[test]
-fn display_panel_hide_repaints_cached_mesh_and_recover_preserves_author_revision() {
-    let mut fixture = Fixture::new("DisplayHidePaint");
+fn display_dock_resizes_viewport_when_open_and_never_changes_author_revision() {
+    let mut fixture = Fixture::new("DisplayDock");
     let app = &mut fixture.app;
     let ids = app.editor_documents.active_scene_ids().unwrap();
-    let before_revision = revision(app);
-    let before = app.declarative.runtime_mut().render(SIZE);
-    let toggle = UiAction::new(ids.display_toggle, UiActionKind::Activated);
-    assert_eq!(
-        app.editor_documents
-            .command_for(&toggle)
-            .map(|(_, command)| command),
-        Some("scene-display-toggle")
-    );
-    let mut frame = app.update(&eui::UiInputFrame::default(), SIZE);
-    frame.actions = vec![toggle];
-    let hidden = app.process_frame(frame, SIZE).mesh;
-    let snapshot = app
-        .declarative
-        .runtime_mut()
-        .scene_mut()
-        .mesh_snapshot(SIZE);
-    assert!(
-        snapshot
-            .nodes
-            .iter()
-            .all(|node| node.id != ids.display_panel),
-        "hidden panel must not be painted"
-    );
-    assert!(
-        hidden.indices.len() < before.indices.len(),
-        "cached paint must remove panel geometry"
-    );
-    assert_eq!(
-        hidden.indices.len(),
-        snapshot.combined_mesh.indices.len(),
-        "cached and fresh paint must agree"
-    );
-    let reset = UiAction::new(ids.display_reset, UiActionKind::Activated);
-    assert_eq!(
-        app.editor_documents
-            .command_for(&reset)
-            .map(|(_, command)| command),
-        Some("scene-display-reset")
-    );
-    let mut frame = app.update(&eui::UiInputFrame::default(), SIZE);
-    frame.actions = vec![reset];
-    let restored = app.process_frame(frame, SIZE).mesh;
-    assert!(restored.indices.len() > hidden.indices.len());
-    assert_eq!(revision(app), before_revision);
-}
-
-#[test]
-fn display_secondary_panel_drag_commits_once_across_ordered_and_split_input_frames() {
-    use eui_components::{FloatingToolPanel, FloatingToolPanelAction, FloatingToolPanelState};
-    for batched in [true, false] {
-        let mut fixture = Fixture::new("DisplaySecondaryDrag");
-        let app = &mut fixture.app;
-        for _ in 0..4 {
-            let frame = app.update(&eui::UiInputFrame::default(), SIZE);
-            app.process_frame(frame, SIZE);
-        }
-        let ids = app.editor_documents.active_scene_ids().unwrap();
-        let state = |app: &CellEditor| -> (FloatingToolPanelState, math::Rect) {
-            app.declarative
-                .runtime()
-                .scene()
-                .with_widget(ids.display_panel, |widget| {
-                    let panel = widget.as_any().downcast_ref::<FloatingToolPanel>().unwrap();
-                    (panel.snapshot(), panel.handle_bounds())
-                })
-                .unwrap()
-        };
-        let (before, handle) = state(app);
-        assert!(handle.min.x > 0. && handle.min.y > 0.);
-        let revision_before = revision(app);
-        let start = (handle.min + handle.max) * 0.5;
-        let delta = Vec2::new(-80., 50.);
-        let mut collector = UiInputCollector::default();
-        let mut commits = 0;
-        let mut cancels = 0;
-        let mut present = |app: &mut CellEditor, input: &mut UiInputCollector| {
-            let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
-            assert!(
-                frame
-                    .actions
-                    .iter()
-                    .all(|action| eui_components::ImageViewportAction::from_ui(
-                        action,
-                        ids.viewport
-                    )
-                    .is_none()),
-                "display drag must not emit scene camera actions"
-            );
-            assert!(!frame.ui_events.iter().any(|record| record.phase == eui::UiEventPhase::Target && record.event.target == ids.viewport && matches!(record.event.kind, eui::UiEventKind::Pointer(event) if matches!(event.kind, eui::PointerEventKind::Down | eui::PointerEventKind::Up))), "display drag must not reach the scene viewport");
-            for action in &frame.actions {
-                match FloatingToolPanelAction::from_ui(action, ids.display_panel) {
-                    Some(FloatingToolPanelAction::Committed(_)) => commits += 1,
-                    Some(FloatingToolPanelAction::Cancelled) => cancels += 1,
-                    _ => {}
-                }
-            }
-            app.process_frame(frame, SIZE);
-        };
-        collector.pointer_moved(start);
-        collector.primary_pressed();
-        if !batched {
-            present(app, &mut collector);
-        }
-        collector.pointer_moved(start + delta);
-        if !batched {
-            present(app, &mut collector);
-        }
-        collector.primary_released();
-        present(app, &mut collector);
-        assert_eq!(commits, 1, "batched={batched}");
-        assert_eq!(cancels, 0, "batched={batched}");
-        let after = state(app).0;
-        assert_ne!(after.offset, before.offset);
-        assert_eq!(
-            after.offset,
-            [before.offset[0] + delta.x, before.offset[1] + delta.y]
-        );
-        let frame = app.update(&eui::UiInputFrame::default(), SIZE);
+    let before = revision(app);
+    let arrange = |app: &mut CellEditor| {
+        let frame = app.update(&Default::default(), SIZE);
         app.process_frame(frame, SIZE);
-        assert_eq!(state(app).0, after);
-        assert_eq!(
-            revision(app),
-            revision_before,
-            "personal placement never changes author revision"
-        );
-    }
+        app.scene_viewport_bounds().unwrap()
+    };
+    let full = arrange(app);
+    app.handle_scene_command("scene-menu-view");
+    arrange(app);
+    queue_frame(
+        app,
+        &Default::default(),
+        vec![UiAction::new(ids.display_toggle, UiActionKind::Activated)],
+    );
+    let viewport = arrange(app);
+    let dock = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.display_panel, |w| w.bounds())
+        .unwrap();
+    assert!(dock.width() > 0.);
+    assert!(viewport.max.x <= dock.min.x && viewport.width() < full.width());
+    queue_frame(
+        app,
+        &Default::default(),
+        vec![UiAction::new(ids.display_reset, UiActionKind::Activated)],
+    );
+    assert_eq!(arrange(app).width(), full.width());
+    assert_eq!(revision(app), before);
 }
 
 #[test]
@@ -2894,33 +2797,52 @@ fn viewport_empty_drag_keeps_rotating_across_rendered_camera_changes() {
     assert!(f.app.editor_documents.scene_draft().is_none());
 }
 
-fn transform_tool_button(app: &CellEditor, label: &str) -> WidgetId {
-    let strip = app
-        .editor_documents
-        .active_scene_ids()
-        .unwrap()
-        .transform_tools;
+fn reveal_view_menu(app: &mut CellEditor) {
+    let ids = app.editor_documents.active_scene_ids().unwrap();
+    let open = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.view_menu, |w| w.visibility().is_visible())
+        .unwrap();
+    if !open {
+        app.handle_scene_command("scene-menu-view");
+        queue_frame(app, &Default::default(), vec![]);
+    }
+}
+fn transform_tool_button(app: &mut CellEditor, label: &str) -> WidgetId {
+    reveal_view_menu(app);
+    let ids = app.editor_documents.active_scene_ids().unwrap();
     app.declarative
         .runtime()
         .scene()
-        .with_widget(strip, |widget| {
-            let mut result = None;
-            widget.visit_children(&mut |child| {
-                if child.semantics().label.as_deref() == Some(label) {
-                    result = Some(child.id());
+        .with_widget(ids.view_menu, |widget| {
+            fn find(w: &dyn Widget, label: &str) -> Option<WidgetId> {
+                if let Some(button) = w.as_any().downcast_ref::<eui::Button>()
+                    && button.label().trim_start_matches("✓ ") == label
+                {
+                    return Some(w.id());
                 }
-            });
-            result.expect("transform tool button")
+                let mut result = None;
+                w.visit_children(&mut |child| result = result.or_else(|| find(child, label)));
+                result
+            }
+            find(widget, label).expect("transform tool button")
         })
         .unwrap()
 }
-
-fn selected_transform_tool(app: &CellEditor, label: &str) -> bool {
+fn selected_transform_tool(app: &mut CellEditor, label: &str) -> bool {
     let id = transform_tool_button(app, label);
     app.declarative
         .runtime()
         .scene()
-        .with_widget(id, |w| w.semantics().selected == Some(true))
+        .with_widget(id, |w| {
+            w.as_any()
+                .downcast_ref::<eui::Button>()
+                .unwrap()
+                .label()
+                .starts_with("✓ ")
+        })
         .unwrap()
 }
 
@@ -2949,7 +2871,7 @@ fn verify_transform_tool_release(
     use eui_components::{ImageViewportAction as A, ImageViewportGestureAction as G};
     let mut f = Fixture::new(&format!("Gizmo{label}Release"));
     f.app.handle_scene_command(command);
-    assert!(selected_transform_tool(&f.app, label));
+    assert!(selected_transform_tool(&mut f.app, label));
     let point = match handle {
         Some(handle) => f
             .app
@@ -3158,7 +3080,7 @@ fn viewport_gizmo_actual_toolbar_click_routes_tool_without_viewport_press() {
     let camera = f.app.editor_documents.scene_camera_for_test();
     let mut input = UiInputCollector::default();
     for label in ["旋转", "缩放", "通用变换", "平移"] {
-        let id = transform_tool_button(&f.app, label);
+        let id = transform_tool_button(&mut f.app, label);
         let point = f
             .app
             .declarative
@@ -3187,7 +3109,7 @@ fn viewport_gizmo_actual_toolbar_click_routes_tool_without_viewport_press() {
             up.actions
         );
         f.app.process_frame(up, SIZE);
-        assert!(selected_transform_tool(&f.app, label), "{label}");
+        assert!(selected_transform_tool(&mut f.app, label), "{label}");
     }
     assert_eq!(revision(&f.app), before);
     assert_eq!(f.app.editor_documents.scene_camera_for_test(), camera);
@@ -3244,7 +3166,7 @@ fn viewport_gizmo_tools_stay_with_each_document_and_switch_cancels_old_draft() {
     create_entity(&mut f.app, [2., 0., 0.]);
     queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![]);
     assert_ne!(f.app.scene_ui.viewport, first_viewport);
-    assert!(selected_transform_tool(&f.app, "平移"));
+    assert!(selected_transform_tool(&mut f.app, "平移"));
     f.app.handle_scene_command("scene-tool-scale");
     let revision_after_create = revision(&f.app);
     let late = G::End {
@@ -3259,7 +3181,7 @@ fn viewport_gizmo_tools_stay_with_each_document_and_switch_cancels_old_draft() {
     settle(&mut f.app, Some(opened));
     queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![]);
     assert_eq!(f.app.scene_ui.viewport, first_viewport);
-    assert!(selected_transform_tool(&f.app, "旋转"));
+    assert!(selected_transform_tool(&mut f.app, "旋转"));
     assert!(f.app.editor_documents.scene_draft().is_none());
     assert_eq!(transform(&f.app, f.first), original);
     let opened = f
@@ -3268,7 +3190,7 @@ fn viewport_gizmo_tools_stay_with_each_document_and_switch_cancels_old_draft() {
         .open_document(project, second_asset);
     settle(&mut f.app, Some(opened));
     queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![]);
-    assert!(selected_transform_tool(&f.app, "缩放"));
+    assert!(selected_transform_tool(&mut f.app, "缩放"));
 }
 
 #[test]
@@ -3305,7 +3227,7 @@ fn viewport_gizmo_readonly_buttons_and_stale_gestures_cannot_write() {
     let before = revision(&f.app);
     let original = transform(&f.app, f.first);
     for label in ["平移", "旋转", "缩放", "通用变换"] {
-        let id = transform_tool_button(&f.app, label);
+        let id = transform_tool_button(&mut f.app, label);
         assert_eq!(
             f.app
                 .declarative
@@ -3316,7 +3238,7 @@ fn viewport_gizmo_readonly_buttons_and_stale_gestures_cannot_write() {
             "{label}"
         );
     }
-    let id = transform_tool_button(&f.app, "旋转");
+    let id = transform_tool_button(&mut f.app, "旋转");
     let button_point = f
         .app
         .declarative
@@ -3376,7 +3298,7 @@ fn viewport_gizmo_preview_failure_disables_tools_and_recovery_preserves_selectio
     f.app
         .set_scene_preview_error(Some("injected preview failure".into()));
     for label in ["平移", "旋转", "缩放", "通用变换"] {
-        let id = transform_tool_button(&f.app, label);
+        let id = transform_tool_button(&mut f.app, label);
         assert_eq!(
             f.app
                 .declarative
@@ -3387,10 +3309,10 @@ fn viewport_gizmo_preview_failure_disables_tools_and_recovery_preserves_selectio
             "{label}"
         );
     }
-    assert!(selected_transform_tool(&f.app, "旋转"));
+    assert!(selected_transform_tool(&mut f.app, "旋转"));
     f.app.set_scene_preview_error(None);
     for label in ["平移", "旋转", "缩放", "通用变换"] {
-        let id = transform_tool_button(&f.app, label);
+        let id = transform_tool_button(&mut f.app, label);
         assert_eq!(
             f.app
                 .declarative
@@ -3401,7 +3323,7 @@ fn viewport_gizmo_preview_failure_disables_tools_and_recovery_preserves_selectio
             "{label}"
         );
     }
-    assert!(selected_transform_tool(&f.app, "旋转"));
+    assert!(selected_transform_tool(&mut f.app, "旋转"));
     assert_eq!(revision(&f.app), before);
 }
 
@@ -3444,31 +3366,7 @@ fn scene_outline_selection_is_read_only_and_hover_respects_tool_regions() {
         .scene()
         .with_widget(ids.viewport, |w| w.bounds())
         .unwrap();
-    let regions = f
-        .app
-        .declarative
-        .runtime()
-        .scene()
-        .with_widget(ids.tools, |w| {
-            w.as_any()
-                .downcast_ref::<eui_components::ViewportTools>()
-                .unwrap()
-                .tool_region_bounds()
-        })
-        .unwrap();
-    let point = [0.2_f32, 0.4, 0.6, 0.8]
-        .into_iter()
-        .flat_map(|x| {
-            [0.2_f32, 0.4, 0.6, 0.8]
-                .into_iter()
-                .map(move |y| bounds.min + Vec2::new(bounds.width() * x, bounds.height() * y))
-        })
-        .find(|p| {
-            !regions
-                .iter()
-                .any(|r| p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y)
-        })
-        .expect("viewport retains an exposed camera region");
+    let point = bounds.min + Vec2::new(16., 16.);
     f.app
         .editor_documents
         .update_scene_hover(&f.app.declarative, Some(point));
@@ -3476,35 +3374,13 @@ fn scene_outline_selection_is_read_only_and_hover_respects_tool_regions() {
         f.app.editor_documents.scene_highlight_for_test().unwrap().1,
         Some((point - bounds.min, bounds))
     );
-    let regions = f
-        .app
-        .declarative
-        .runtime()
-        .scene()
-        .with_widget(ids.tools, |w| {
-            w.as_any()
-                .downcast_ref::<eui_components::ViewportTools>()
-                .unwrap()
-                .tool_region_bounds()
-        })
-        .unwrap();
-    for r in regions {
-        if r.width() > 0. && r.height() > 0. {
-            f.app
-                .editor_documents
-                .update_scene_hover(&f.app.declarative, Some((r.min + r.max) * 0.5));
-            assert_eq!(
-                f.app.editor_documents.scene_highlight_for_test().unwrap().1,
-                None
-            );
-        }
-    }
+    let outside = bounds.min - Vec2::new(0., 2.);
     f.app
         .editor_documents
-        .update_scene_hover(&f.app.declarative, None);
+        .update_scene_hover(&f.app.declarative, Some(outside));
     assert_eq!(
-        f.app.editor_documents.scene_highlight_for_test().unwrap(),
-        (Some(f.first), None)
+        f.app.editor_documents.scene_highlight_for_test().unwrap().1,
+        None
     );
     assert_eq!(revision(&f.app), before);
 }
@@ -3606,6 +3482,9 @@ fn scene_read_only_display_controls_stay_enabled_and_do_not_mutate_author_state(
     settle(&mut f.app, Some(opened));
     queue_frame(&mut f.app, &Default::default(), vec![]);
     assert!(!f.app.project_controller.has_project_write_access());
+    f.app.handle_scene_command("scene-menu-scene");
+    f.app.handle_scene_command("scene-display-toggle");
+    queue_frame(&mut f.app, &Default::default(), vec![]);
     let before = f.app.project_controller.scene_snapshot().unwrap().clone();
     let widgets = f.app.editor_documents.scene_display_ids_for_test().unwrap();
     let ids = f.app.editor_documents.active_scene_ids().unwrap();
@@ -3714,6 +3593,7 @@ fn inactive_scene_display_sync_preserves_idle_mesh_and_restores_on_activation() 
     app.editor_documents
         .set_scene_display_preset(cell_3d::display::DisplayPreset::AssetStudio)
         .unwrap();
+    app.handle_scene_command("scene-display-toggle");
     app.editor_documents
         .sync_scene_display_widgets(&mut app.declarative);
     super::blueprint_tests::open(&mut app, blueprint);

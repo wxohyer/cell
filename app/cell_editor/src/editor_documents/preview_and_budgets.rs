@@ -350,6 +350,13 @@ impl EditorDocuments {
                 contains(w.bounds())
                     && (spatial_logic
                         || match &record.surface {
+                            Surface::Scene(doc) => ui
+                                .runtime()
+                                .scene()
+                                .with_widget(doc.ids.viewport, |viewport| {
+                                    contains(viewport.bounds())
+                                })
+                                .unwrap_or(false),
                             Surface::Ui(_) | Surface::Blueprint(_) => true,
                             _ => w
                                 .as_any()

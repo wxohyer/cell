@@ -100,6 +100,9 @@ impl CellEditor {
         {
             self.restore_blueprint_maximize();
         }
+        if self.scene_focus_owner.is_some() && self.scene_focus_owner != self.scene_layout_owner() {
+            self.set_scene_focus(false);
+        }
         if let Some((lease, value)) = self.scene_ui.submitted_transform() {
             self.editor_documents
                 .preview_inspector_submission(lease, value);
@@ -212,13 +215,6 @@ impl CellEditor {
             }
             if let Some((_, _, kind)) = document {
                 self.show_author_hierarchy(kind);
-                if matches!(
-                    kind,
-                    crate::editor_registry::EditorKind::Scene
-                        | crate::editor_registry::EditorKind::Prefab
-                ) {
-                    self.restore_scene_tool_state();
-                }
             }
         }
         self.editor_documents.validate_scene_gestures(
@@ -257,8 +253,9 @@ impl CellEditor {
             let (component, kind) = draft.inspector_preview();
             self.scene_ui
                 .sync_parametric_preview(&mut self.declarative, component, kind);
-        } else if let Some((component, kind)) =
-            self.editor_documents.active_scene_parameter_preview_target()
+        } else if let Some((component, kind)) = self
+            .editor_documents
+            .active_scene_parameter_preview_target()
         {
             self.scene_ui
                 .sync_parametric_preview(&mut self.declarative, component, &kind);
@@ -538,65 +535,47 @@ impl CellEditor {
             });
     }
 
-    pub(super) fn restore_scene_tool_state(&mut self) {
-        self.scene_tools_project = self.project_controller.current_project_id();
-        let state = self
-            .project_controller
-            .restored_scene_tool_state()
-            .unwrap_or_default();
-        if let Some(id) = self
-            .editor_documents
-            .active_scene_ids()
-            .map(|ids| ids.tools)
+    fn scene_layout_owner(&self) -> Option<(db::ProjectId, db::AssetId)> {
+        let (asset, kind) = self.project_controller.active_document()?;
+        if !matches!(kind, EditorKind::Scene | EditorKind::Prefab)
+            || self.editor_documents.active_scene_ids().is_none()
         {
-            self.declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut(id, |widget| {
-                    if let Some(tools) = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui_components::ViewportTools>()
-                    {
-                        let _ = tools.restore(&state);
-                    }
-                });
+            return None;
         }
+        self.project_controller
+            .current_project_id()
+            .map(|p| (p, asset))
     }
 
-    pub(super) fn persist_scene_tool_state(&mut self) {
-        let Some(project) = self.scene_tools_project else {
-            return;
+    fn set_scene_focus(&mut self, enabled: bool) {
+        self.scene_focus_owner = if enabled {
+            self.scene_layout_owner()
+        } else {
+            None
         };
-        let state = self
-            .editor_documents
-            .active_scene_ids()
-            .map(|ids| ids.tools)
-            .and_then(|id| {
-                self.declarative
-                    .runtime()
-                    .scene()
-                    .with_widget(id, |widget| {
-                        widget
-                            .as_any()
-                            .downcast_ref::<eui_components::ViewportTools>()
-                            .map(|tools| tools.snapshot())
-                    })
-                    .flatten()
-            });
-        if let Some(state) = state
-            && let Some(outcome) = self
-                .project_controller
-                .persist_scene_tool_state(project, &state)
-        {
-            self.apply_project_outcome(outcome);
-        }
+        let active = self.scene_focus_owner.is_some();
+        self.editor_documents
+            .maximize_active_group(&mut self.declarative, active);
+        self.with_workbench_mut(|workbench| workbench.set_editor_maximized(active));
     }
 
     pub(super) fn handle_scene_command(&mut self, command: &str) {
-        self.inspector_owner = InspectorOwner::Editor;
-        if self.display_panel_command(command) {
+        if command == "scene-focus" {
+            if !self.application_input_owned() && self.scene_layout_owner().is_some() {
+                self.set_scene_focus(self.scene_focus_owner.is_none());
+            }
             return;
         }
+        if let Some(ids) = self.editor_documents.active_scene_ids()
+            && scene_editor_frontend::scene_document_view::SceneDocumentView::layout_command(
+                ids,
+                &mut self.declarative,
+                command,
+            )
+        {
+            return;
+        }
+        self.inspector_owner = InspectorOwner::Editor;
         if matches!(
             command,
             "scene-create" | "scene-place" | "scene-delete" | "scene-save"
@@ -705,26 +684,14 @@ impl CellEditor {
                 }
                 crate::scene_ui::status(msg)
             }
-            "scene-tools-reset" => {
-                if let Some(id) = self
-                    .editor_documents
-                    .active_scene_ids()
-                    .map(|ids| ids.tools)
-                {
-                    self.declarative
-                        .runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut(id, |widget| {
-                            if let Some(tools) = widget
-                                .as_any_mut()
-                                .downcast_mut::<eui_components::ViewportTools>()
-                            {
-                                tools.reset();
-                            }
-                        });
+            "scene-view-camera" => {
+                if let Some(ids) = self.editor_documents.active_scene_ids() {
+                    let intent = eui_components::ViewportNavigationAction::ToggleCamera;
+                    let _ = self
+                        .editor_documents
+                        .camera_action(&mut self.declarative, &intent.to_ui(ids.viewport));
                 }
-                self.persist_scene_tool_state();
-                crate::scene_ui::status("已重置工具位置")
+                ProjectControllerOutcome::default()
             }
             "scene-fit" => {
                 self.editor_documents.fit();
@@ -925,5 +892,4 @@ impl CellEditor {
                 .request_focus(target);
         }
     }
-
 }

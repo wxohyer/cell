@@ -1,5 +1,5 @@
 <Collapse id="scene-display-panel" size="small">
-  <CollapseItem key="display" label="显示设置" extra="仅此视图">
+  <CollapseItem key="display" label="显示设置" expanded="true" extra="仅此视图">
     <SizeBox width="264" max-height="220" padding="0">
       <ScrollView class="scene-display-scroll" padding="0" horizontal-scroll="false">
         <VBox class="scene-display-body" padding="2 4" spacing="4">

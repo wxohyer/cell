@@ -1,29 +1,72 @@
-<ViewportTools id="scene-tools">
-  <Content>
-    <SceneViewport id="scene-viewport"/>
-  </Content>
-  <ToolLayer>
-    <AnchorPanel id="scene-tool-layer">
-      <SceneCreateMenu id="scene-create-menu" slot-x="point(0, 0px)" slot-y="point(0, 0px)" slot-width="0px" slot-height="0px"/>
-      <FloatingToolPanel id="scene-main-tools" slot-x="point(0, 12px)" slot-y="point(0, 12px)">
-        <SceneToolbar id="scene-toolbar-host"/>
-      </FloatingToolPanel>
-      <SceneTransformStrip id="scene-transform-strip" slot-width="44px" slot-height="180px" slot-x="point(0, 12px)" slot-y="point(0, 64px)">
-        <SceneTool id="scene-tool-move" text="平移" icon-ref="cell/editor/move" icon-size="26" on-click="scene-tool-move"/>
-        <SceneTool id="scene-tool-rotate" text="旋转" icon-ref="cell/editor/rotate" icon-size="26" on-click="scene-tool-rotate"/>
-        <SceneTool id="scene-tool-scale" text="缩放" icon-ref="cell/editor/scale" icon-size="26" on-click="scene-tool-scale"/>
-        <SceneTool id="scene-tool-universal" text="通用变换" icon-ref="cell/editor/transform" icon-size="26" on-click="scene-tool-universal"/>
-      </SceneTransformStrip>
-      <SceneViewStrip id="scene-view-strip" slot-width="36px" slot-height="152px" slot-x="point(1, -14px)" slot-y="point(0, 144px)" slot-pivot-x="1">
-        <SceneTool id="scene-view-zoom" text="缩放视图" icon-ref="cell/navigation/zoom-in" icon-size="20" on-click="scene-view-zoom"/>
-        <SceneTool id="scene-view-pan" text="平移视图" icon-ref="cell/editor/pan" icon-size="20" on-click="scene-view-pan"/>
-        <SceneTool id="scene-view-grid" text="显示网格" icon-ref="cell/navigation/layout-grid" icon-size="20" on-click="scene-view-grid"/>
-        <SceneTool id="scene-view-camera" text="相机视角" icon-ref="cell/resources/camera" icon-size="20" on-click="scene-view-camera"/>
-      </SceneViewStrip>
-      <SceneNavigation id="scene-navigation" slot-width="104px" slot-height="104px" slot-x="point(1, -14px)" slot-y="point(0, 14px)" slot-pivot-x="1"/>
-      <FloatingToolPanel id="scene-display-floating">
-        <SceneDisplay id="scene-display"/>
-      </FloatingToolPanel>
-    </AnchorPanel>
-  </ToolLayer>
-</ViewportTools>
+<VBox id="scene-document" padding="0" spacing="0">
+  <WrapBox padding="4 4" spacing="4 4">
+    <EditToolbarButton id="scene-menu-scene" text="场景 ▾" on-click="scene-menu-scene" icon-ref="cell/resources/model" />
+    <EditToolbarButton id="scene-menu-view" text="视图 ▾" on-click="scene-menu-view" icon-ref="cell/navigation/layout-grid" />
+    <EditToolbarButton id="scene-menu-preview" text="预演 ▾" on-click="scene-menu-preview" icon-ref="cell/actions/play" />
+    <EditToolbarButton id="scene-focus" text="专注视口" on-click="scene-focus" icon-ref="cell/editor/axis" />
+  </WrapBox>
+  <Visibility id="scene-menu-scene-body" state="collapsed" slot-cross-align="stretch">
+    <WrapBox padding="4 4" spacing="4 4">
+      <EditToolbarButton id="scene-import" text="导入模型" icon-ref="cell/resources/model" on-click="scene-import" />
+      <EditToolbarButton id="scene-import-cancel" text="取消导入" icon-ref="cell/actions/close" on-click="scene-import-cancel" />
+      <EditToolbarButton id="scene-create" text="创建实体" icon-ref="cell/actions/add" on-click="scene-create" />
+      <EditToolbarButton id="scene-place" text="放置 Prefab" icon-ref="cell/resources/prefab" on-click="scene-place" />
+      <EditToolbarButton id="effect-import" text="导入特效" icon-ref="cell/actions/add" on-click="effect-import" />
+      <EditToolbarButton id="effect-bindings" text="特效绑定" icon-ref="cell/editor/pin-connect" on-click="effect-bindings" />
+      <EditToolbarButton id="scene-refresh" text="刷新" icon-ref="cell/navigation/refresh" on-click="scene-refresh" />
+      <EditToolbarButton id="scene-delete" text="删除选中" icon-ref="cell/actions/trash" on-click="scene-delete" />
+      <EditToolbarButton id="scene-save" text="保存场景" icon-ref="cell/actions/save" on-click="scene-save" />
+    </WrapBox>
+  </Visibility>
+  <Visibility id="scene-menu-view-body" state="collapsed" slot-cross-align="stretch">
+    <WrapBox padding="4 4" spacing="4 4">
+      <EditToolbarButton id="scene-tool-move" text="平移" on-click="scene-tool-move" icon-ref="cell/editor/move" />
+      <EditToolbarButton id="scene-tool-rotate" text="旋转" on-click="scene-tool-rotate" icon-ref="cell/editor/rotate" />
+      <EditToolbarButton id="scene-tool-scale" text="缩放" on-click="scene-tool-scale" icon-ref="cell/editor/scale" />
+      <EditToolbarButton id="scene-tool-universal" text="通用变换" on-click="scene-tool-universal" icon-ref="cell/editor/transform" />
+      <EditToolbarButton id="scene-view-camera" text="相机视角" on-click="scene-view-camera" icon-ref="cell/resources/camera" />
+      <EditToolbarButton id="scene-axis-toggle" text="视角导航" on-click="scene-axis-toggle" icon-ref="cell/editor/axis" />
+      <EditToolbarButton id="scene-fit" text="适应场景" icon-ref="cell/editor/axis" on-click="scene-fit" />
+      <EditToolbarButton id="scene-space-toggle" text="坐标系：局部" icon-ref="cell/editor/axis" on-click="scene-space-toggle" />
+      <EditToolbarButton id="scene-pivot-cycle" text="枢轴：中位点" icon-ref="cell/editor/transform" on-click="scene-pivot-cycle" />
+      <EditToolbarButton id="scene-snap-toggle" text="吸附：关" icon-ref="cell/navigation/layout-grid" on-click="scene-snap-toggle" />
+      <EditToolbarButton id="scene-display-fast" text="Edit Fast" icon-ref="cell/navigation/layout-grid" on-click="scene-display-fast" />
+      <EditToolbarButton id="scene-display-preview" text="Edit Preview" icon-ref="cell/resources/material" on-click="scene-display-preview" />
+      <EditToolbarButton id="scene-display-toggle" text="显示设置" icon-ref="cell/navigation/layout-grid" on-click="scene-display-toggle" />
+    </WrapBox>
+  </Visibility>
+  <HBox id="scene-content" padding="0" spacing="0" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch">
+    <OverlayPanel slot-grow="1" slot-min-width="0px" slot-cross-align="stretch">
+      <SceneViewport id="scene-viewport" slot-align-x="stretch" slot-align-y="stretch" />
+      <SceneCreateMenu id="scene-create-menu" slot-width="0px" slot-height="0px" />
+    </OverlayPanel>
+    <Visibility id="scene-axis-dock" state="collapsed" slot-width="104px" slot-cross-align="start">
+      <SceneNavigation id="scene-navigation" />
+    </Visibility>
+    <Visibility id="scene-display-dock" state="collapsed" slot-min-width="0px" slot-cross-align="stretch">
+      <VBox padding="4" spacing="4">
+        <EditToolbarButton id="scene-display-reset" text="关闭显示设置" on-click="scene-display-reset" icon-ref="cell/actions/close" />
+        <SceneDisplay id="scene-display" slot-cross-align="stretch" />
+      </VBox>
+    </Visibility>
+  </HBox>
+  <Visibility id="scene-menu-preview-body" state="collapsed" slot-cross-align="stretch">
+    <WrapBox padding="4 4" spacing="4 4">
+      <EditToolbarButton id="scene-next-clip" text="片段：无" icon-ref="cell/actions/step-over" on-click="scene-next-clip" />
+      <EditToolbarButton id="scene-play" text="预演动画" icon-ref="cell/actions/play" on-click="scene-play" />
+      <EditToolbarButton id="scene-pause" text="暂停预演" icon-ref="cell/actions/pause" on-click="scene-pause" />
+      <EditToolbarButton id="scene-step-back" text="前一帧" icon-ref="cell/actions/step-over" on-click="scene-step-back" />
+      <EditToolbarButton id="scene-step" text="后一帧" icon-ref="cell/actions/step-over" on-click="scene-step" />
+      <EditToolbarButton id="scene-stop" text="停止预演" icon-ref="cell/actions/stop" on-click="scene-stop" />
+      <Slider id="scene-timeline" min="0" max="1" value="0" width="180" height="28" />
+      <Label id="scene-time-label" text="0.000 s · 60fps" />
+      <Select id="scene-playback-speed" value="1">
+        <Option value="0.25" label="0.25×" />
+        <Option value="0.5" label="0.5×" />
+        <Option value="1" label="1×" />
+        <Option value="2" label="2×" />
+      </Select>
+      <Checkbox id="scene-playback-loop" text="循环" checked="true" />
+    </WrapBox>
+  </Visibility>
+</VBox>

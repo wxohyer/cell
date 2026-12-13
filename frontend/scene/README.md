@@ -29,7 +29,7 @@
 | [形体、相机控制器与声音](src/inspector_parametric.rs) | `ParametricControls`、`ControllerControls`、`AudioControls` | 参数几何、曲线点、控制器配置及音源/监听器面板 |
 | [剖切](src/inspector_section.rs) | `SectionInspector`、`SectionDecision` | 实体及子树的局部剖切候选与明确应用 |
 | [特效绑定](src/effect_binding_dialog.rs) | `EffectBindingDialog`、`EffectBindingHost` | 特效资源、锚点、时钟和 Clip 绑定草稿；Host 执行确认 |
-| [工具与层级](src/scene_tools.rs) | `SceneToolStrip`、`DisplayControls`、`SceneHierarchyMove` | 工具选择、显示偏好与层级拖放请求 |
+| [视角](src/scene_tools.rs) | `navigation_model`、`navigate` | 相机标准视角与透视/正交切换 |
 
 先读 `SceneDocumentView` 理解文档视图，再读 `SceneUi` 理解属性交互；
 新增组件字段主要进入 `ComponentInspectors` 及对应 `inspector_*` 模块。
@@ -37,8 +37,8 @@
 
 ## 界面与主要能力
 
-生产界面位于 [`ui/`](ui/inspector.eui.xml)：`document.eui.xml` 声明视口和工具层，
-`toolbar.eui.xml` 声明工具命令，`inspector.eui.xml` 与 `inspector_component.eui.xml` 声明属性结构，
+生产界面位于 [`ui/`](ui/inspector.eui.xml)：`document.eui.xml` 声明视口和视口外的工具入口，
+`inspector.eui.xml` 与 `inspector_component.eui.xml` 声明属性结构，
 `hierarchy.eui.xml` 声明层级挂载点；材质、显示和特效绑定使用各自模板。
 模板按 UI 线程复用解析结果，每份文档/动态字段保留自己的 Widget 身份和命令元数据。
 属性页外壳、组件模板、变换行和材质槽行使用统一 Inspector 样式，字段通过

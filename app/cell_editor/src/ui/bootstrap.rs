@@ -88,8 +88,7 @@ impl CellEditor {
             .expect("UI author view factories");
         crate::ui_test_layer::UiTestLayer::register(&mut factories).expect("UI test layer factory");
         recovery_layer::RecoveryLayer::register(&mut factories).expect("recovery overlay layer");
-        appearance_card::AppearanceCard::register(&mut factories)
-            .expect("appearance card factory");
+        appearance_card::AppearanceCard::register(&mut factories).expect("appearance card factory");
         start_page::StartPage::register(&mut factories).expect("start page factory");
         crate::blueprint_messages::BlueprintMessages::register(&mut factories)
             .expect("Blueprint message overlay");
@@ -355,6 +354,7 @@ impl CellEditor {
             hierarchy_tree_rebuilds: [0; 3],
             blueprint_palette,
             blueprint_maximize_project: None,
+            scene_focus_owner: None,
             blueprint_navigation: Default::default(),
             ids,
             platform,
@@ -404,7 +404,6 @@ impl CellEditor {
             preview_error: None,
             pending_preview_status: None,
             shared_event_navigation: Default::default(),
-            display_panel_preferences: Default::default(),
             pending_ui_logic_navigation: None,
             pending_ui_entry_focus: None,
             scene_gltf_picker: crate::scene_file_picker::GltfPicker::default(),
@@ -432,7 +431,6 @@ impl CellEditor {
             thumbnail_activity: crate::thumbnail_activity::ThumbnailActivity::default(),
             browser_thumbnail_projection: None,
             scene_drop_configuration: None,
-            scene_tools_project: None,
             #[cfg(feature = "scene-demo")]
             scene_demo_request: crate::scene_demo::startup_request(),
             inspector_owner: InspectorOwner::Editor,
@@ -534,7 +532,6 @@ impl CellEditor {
             .hierarchy_views
             .tree_id(crate::hierarchy_views::HierarchyKind::Scene)
             .expect("scene tree");
-        app.restore_scene_tool_state();
         app.sync_primary_structure();
         app.refresh_inspector_binding();
         app.sync_command_states();
@@ -598,7 +595,6 @@ impl CellEditor {
             })
             .unwrap_or(false)
     }
-
 }
 
 impl Default for CellEditor {

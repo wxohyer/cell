@@ -7,7 +7,6 @@ use crate::{
     project_controller::ProjectAssetTemplate,
 };
 use blueprint_editor::{NodeId, NodeTemplate};
-use eui::Widget;
 use std::{io::Write, sync::Arc, time::Duration};
 
 const WIDTH: u32 = 1600;
@@ -789,7 +788,7 @@ fn capture_scene_viewport_environment_gpu() {
                 view_formats: vec![],
             }),
         );
-        capture(&mut app, &ctx, &info, "/tmp/cell-scene-viewport-empty", "Empty Scene, real application: editor sky, adaptive ground grid and anchored tool regions.", true).await;
+        capture(&mut app, &ctx, &info, "/tmp/cell-scene-viewport-empty", "Empty Scene, real application: editor sky and adaptive ground grid without floating panels.", true).await;
         let result = app.project_controller.scene_import_glb(
             include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
             "ViewportCube.glb".into(),
@@ -865,6 +864,9 @@ fn capture_scene_viewport_environment_gpu() {
             eprintln!("Native Transform fixture: {}", _temporary.keep().display());
             return;
         }
+        app.handle_scene_command("scene-display-toggle");
+        let frame = app.update(&Default::default(), SIZE);
+        app.process_frame(frame, SIZE);
         let display = app.editor_documents.scene_display_ids_for_test().unwrap()["panel"];
         let scene = app.declarative.runtime_mut().scene_mut();
         let prev_motion = scene.motion_theme();
@@ -874,7 +876,7 @@ fn capture_scene_viewport_environment_gpu() {
         });
         scene.with_widget_mut_preserving_structure(display, |widget| {
             let collapse = widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
-            assert!(collapse.set_expanded("display", true));
+            collapse.set_expanded("display", true);
         });
         let viewport = scene.root().bounds().size();
         scene.update(

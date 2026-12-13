@@ -33,9 +33,6 @@ impl EuiApplication for CellEditor {
         self.shared_event_navigation
             .tasks
             .set_completion_waker(Some(wake.clone()));
-        self.display_panel_preferences
-            .tasks
-            .set_completion_waker(Some(wake.clone()));
         self.workbench_layout
             .tasks
             .set_completion_waker(Some(wake.clone()));
@@ -358,7 +355,6 @@ impl EuiApplication for CellEditor {
             || self.blueprint_navigation.tasks.is_pending()
             || self.blueprint_navigation.selecting_pending()
             || self.shared_event_navigation.tasks.is_pending()
-            || self.display_panel_preferences.tasks.is_pending()
             || self.workbench_layout.tasks.is_pending()
             || self.application_run_ui.needs_frame()
             || self.project_settings.needs_frame()

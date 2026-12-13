@@ -77,14 +77,6 @@ impl DisplayIntent {
         Ok(request)
     }
 }
-pub fn default_panel_state() -> eui_components::FloatingToolPanelState {
-    eui_components::FloatingToolPanelState {
-        corner: eui_components::FloatingToolCorner::TopRight,
-        offset: [-14., 132.],
-        direction: eui_components::FloatingToolDirection::Vertical,
-        ..Default::default()
-    }
-}
 /// 保留显示设置模板与控件句柄，将局部选项映射为唯一 ScenePreview 显示请求。
 pub struct DisplayControls {
     template: TemplateInstance,
@@ -694,8 +686,6 @@ mod tests {
             .as_any_mut()
             .downcast_mut::<eui::Collapse>()
             .unwrap();
-        assert!(!collapse.items()[0].is_expanded());
-        assert!(collapse.set_expanded("display", true));
         assert!(collapse.items()[0].is_expanded());
         scene.update(
             math::Vec2::new(400., 800.),

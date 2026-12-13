@@ -1355,18 +1355,23 @@ fn content_tools(app: &CellEditor, asset: db::AssetId) -> (WidgetId, WidgetId, R
 }
 
 #[test]
-fn every_canvas_fills_its_viewport_and_floating_toolbar_input_does_not_reach_canvas() {
+fn canvas_tools_stay_outside_viewport_input() {
     let (_temp, mut editor, scene) = fixture(ProjectAssetTemplate::Scene);
     let ui = create_asset(&mut editor, ProjectAssetTemplate::Ui);
     let blueprint = create_asset(&mut editor, ProjectAssetTemplate::Blueprint);
     for (asset, kind, label) in [
-        (scene, HierarchyKind::Scene, "适应场景"),
+        (scene, HierarchyKind::Scene, "视图 ▾"),
         (ui, HierarchyKind::Ui, "放大"),
         (blueprint, HierarchyKind::Blueprint, "适应视图"),
     ] {
         open(&mut editor, asset);
         tree(&editor, kind, |_| ());
         let (_, canvas, bounds) = content_tools(&editor, asset);
+        let canvas = if kind == HierarchyKind::Scene {
+            editor.editor_documents.active_scene_ids().unwrap().viewport
+        } else {
+            canvas
+        };
         let canvas_bounds = editor
             .declarative
             .runtime()
@@ -1374,10 +1379,11 @@ fn every_canvas_fills_its_viewport_and_floating_toolbar_input_does_not_reach_can
             .with_widget(canvas, |w| w.bounds())
             .unwrap();
         assert!(bounds.width() > 0. && bounds.height() > 0.);
-        assert_eq!(
-            canvas_bounds, bounds,
-            "{kind:?} canvas must fill the complete viewport root"
-        );
+        if kind != HierarchyKind::Scene {
+            assert_eq!(canvas_bounds, bounds);
+        } else {
+            assert_eq!(canvas_bounds.width(), bounds.width());
+        }
         fn find<'a>(node: &'a eui::SemanticsNode, label: &str) -> Option<&'a eui::SemanticsNode> {
             if node.semantics.label.as_deref() == Some(label) {
                 return Some(node);
@@ -1393,25 +1399,15 @@ fn every_canvas_fills_its_viewport_and_floating_toolbar_input_does_not_reach_can
         let control = find(&semantic_tree, label).expect("visible editor toolbar action");
         let tool_owner = control.owner;
         let point = (control.bounds.min + control.bounds.max) * 0.5;
-        if kind != HierarchyKind::Scene {
-            assert!(
-                point.y < bounds.min.y,
-                "UI and Blueprint tools belong to TitleBar"
-            );
-            assert!(
-                !editor
-                    .editor_documents
-                    .canvas_point_available(&editor.declarative, point)
-            );
-        } else {
-            assert!(
-                point.x >= bounds.min.x
-                    && point.x <= bounds.max.x
-                    && point.y >= bounds.min.y
-                    && point.y <= bounds.max.y,
-                "toolbar must float inside viewport"
-            );
-        }
+        assert!(
+            point.y < canvas_bounds.min.y,
+            "toolbar must remain outside the viewport"
+        );
+        assert!(
+            !editor
+                .editor_documents
+                .canvas_point_available(&editor.declarative, point)
+        );
         let mut collector = UiInputCollector::default();
         collector.pointer_moved(point);
         collector.primary_pressed();

@@ -30,24 +30,7 @@ impl EditorDocuments {
                     let contains = |r: math::Rect| {
                         p.x >= r.min.x && p.y >= r.min.y && p.x < r.max.x && p.y < r.max.y
                     };
-                    let blocked = ui
-                        .runtime()
-                        .scene()
-                        .with_widget(
-                            record
-                                .spatial
-                                .as_ref()
-                                .map_or(record.root, |s| s.layout_root),
-                            |w| {
-                                w.as_any()
-                                    .downcast_ref::<eui_components::ViewportTools>()
-                                    .is_none_or(|t| {
-                                        t.tool_region_bounds().into_iter().any(contains)
-                                    })
-                            },
-                        )
-                        .unwrap_or(true);
-                    (contains(bounds) && !blocked).then_some((p - bounds.min, bounds))
+                    contains(bounds).then_some((p - bounds.min, bounds))
                 });
             preview.hover_probe = probe;
         }
@@ -453,16 +436,15 @@ impl EditorDocuments {
             preview.interaction.reject_submission();
             return Some(crate::scene_ui::status("参数手柄目标已变化，修改未提交"));
         }
-        let request =
-            if let Some(mesh) = cell_3d::parametric::ParametricMesh::from_component(&kind) {
-                scene_editor::SceneEditRequest::SetParametricMesh { component, mesh }
-            } else if let Some(curve) = cell_3d::parametric::ParametricCurve::from_component(&kind)
-            {
-                scene_editor::SceneEditRequest::SetCurve { component, curve }
-            } else {
-                preview.interaction.reject_submission();
-                return Some(crate::scene_ui::status("此组件没有参数手柄"));
-            };
+        let request = if let Some(mesh) = cell_3d::parametric::ParametricMesh::from_component(&kind)
+        {
+            scene_editor::SceneEditRequest::SetParametricMesh { component, mesh }
+        } else if let Some(curve) = cell_3d::parametric::ParametricCurve::from_component(&kind) {
+            scene_editor::SceneEditRequest::SetCurve { component, curve }
+        } else {
+            preview.interaction.reject_submission();
+            return Some(crate::scene_ui::status("此组件没有参数手柄"));
+        };
         let outcome = controller.scene_submit_edit(request, label, false);
         if outcome.error_code.is_some() || !controller.has_pending_operation() {
             preview.interaction.reject_submission();

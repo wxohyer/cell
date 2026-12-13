@@ -26,7 +26,6 @@ impl CellEditor {
         self.refresh_ui_test_layer_context();
         self.poll_shared_event_navigation();
         self.poll_blueprint_reference_navigation();
-        self.poll_display_panel_preferences();
         self.poll_workbench_layout();
         self.poll_recovery_prompt();
         self.poll_function_libraries();
@@ -481,17 +480,17 @@ impl CellEditor {
                 .is_some_and(|live| run_view_visible && live.run.has_blueprint_input())
         });
         let prepare_pointer = input.pointer_pressed() && self.blueprint_inspector_active();
-        let mut graph_trial_focus =
-            self.application_run_ui
-                .graph_trial_canvas
-                .as_mut()
-                .filter(|_| graph_visible)
-                .map(|canvas| {
-                    (
-                        &mut canvas.input_focus_generation,
-                        &mut canvas.pointer_click,
-                    )
-                });
+        let mut graph_trial_focus = self
+            .application_run_ui
+            .graph_trial_canvas
+            .as_mut()
+            .filter(|_| graph_visible)
+            .map(|canvas| {
+                (
+                    &mut canvas.input_focus_generation,
+                    &mut canvas.pointer_click,
+                )
+            });
         let run = &self.application_run_ui.shared;
         let inspector = &self.inspector_host.blueprint;
         let views = &self.blueprint_views;
@@ -949,8 +948,7 @@ impl CellEditor {
                         result,
                         ui_editor_frontend::inspector::UiInspectorDispatchResult::Pending
                     ) {
-                        self.author_views
-                            .clear_submitted_inspector_number_preview();
+                        self.author_views.clear_submitted_inspector_number_preview();
                     }
                     self.inspector_host
                         .ui
@@ -1012,42 +1010,6 @@ impl CellEditor {
                 changed = true;
                 continue;
             }
-            if self.display_panel_action(action) {
-                changed = true;
-                continue;
-            }
-            let tool_action = self
-                .editor_documents
-                .active_scene_ids()
-                .map(|ids| ids.tools)
-                .and_then(|id| {
-                    self.declarative
-                        .runtime()
-                        .scene()
-                        .with_widget(id, |widget| {
-                            widget
-                                .as_any()
-                                .downcast_ref::<eui_components::ViewportTools>()
-                                .and_then(|tools| {
-                                    eui_components::FloatingToolPanelAction::from_ui(
-                                        action,
-                                        tools.panel_id(),
-                                    )
-                                })
-                        })
-                        .flatten()
-                });
-            if let Some(tool_action) = tool_action {
-                if matches!(
-                    tool_action,
-                    eui_components::FloatingToolPanelAction::Committed(_)
-                ) {
-                    self.persist_scene_tool_state();
-                }
-                changed = true;
-                continue;
-            }
-
             if let Some(outcome) = self.editor_documents.action(
                 &mut self.declarative,
                 &mut self.project_controller,

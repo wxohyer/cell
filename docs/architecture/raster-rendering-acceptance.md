@@ -89,3 +89,43 @@ python3 scripts/report_render_acceptance.py baseline.json candidate.json > resul
 对实际可见且在该区间没有变化的面板，加上对应的 `--require-static-role`，可以重复指定 `hierarchy`、`inspector`、`panel`、`activity`、`title`、`status`。每个指定面板都必须至少被观测到一次复用，且无重新捕获、表面重绘提交或直绘回退。隐藏的区域不要指定；缺少日志的区域是未观测，不是通过。热稳态测完后另改一个面板检查它确实刷新，不能把这个正向失效验证混进零重绘区间。
 
 PathTrace 成片对照必须选名为 `Cycle_720` 的同一动画和 3.000 秒时刻，并对齐相机、灯光与输出曲线。旧的 `model_trace_paused_actual_engine_cpu_probe` 不是配对截图入口，它用首个枚举到的动画的 37.1% 时间来验证 CPU 输入，未输出图片。
+
+### 云机验证记录：R21 局部环境可见性
+
+原版剖视 GLB、3.000 秒、同一正视相机、HDR 配方、曝光和显示曲线。以 Cell 原生 64 SPP + CPU OIDN
+为参照，阀座左／右固定裁切区的平均 RGB 绝对误差分别减少约 16%／13%，气缸上部裁切区约减少 23%。
+深处基本没变，顶壳裁切区反而离参照更远；这些局部显示值误差不是全图感知质量。保持飞轮高光，不使用
+整体曝光补偿。三档相同主通道几何量（136,512 三角面、216 次绘制），Low／Balanced 无遮蔽 pass，
+High 追加一张深度图（该资产追加 216 次投影绘制）。这次不把软件 Vulkan 用时当成硬件帧时，
+Mac 需检查这个 pass 的实测代价；实际动画、全部编辑视口以及 VR 不由静帧测试代验。
+
+离屏 GPU 缓存测试以同一设备、同一 UI 网格对照直接绘制和缓存：改变视口内容时，预热帧静态重绘为零，
+仍有两次缓存合成和一次视口合成；工作台独立区域测试和平面／曲面几何命中测试另行通过。这些不是
+窗口级三视口回放，也不证明鼠标、手柄、头显在目标机器上的行为全部通过。
+
+### Mac 验收顺序
+
+1. 拉取 `render`；保留同一份 R21 剖视模型和动画。先用同相机的 64 SPP + OIDN 对照图看阀座、缸壁、
+   飞轮和背景，不改曝光来代替材质验收。再播放整个 `Cycle_720` 和绕转一圈，确认细边不跳、
+   环境遮蔽不在外壳产生大块游移暗带。
+2. 关闭体积特效，固定视口与 DPI，分别录 Low／Balanced／High。再固定 High，按本页同一 Release
+   二进制做缓存关与开，并对 Scene、UI Designer、Blueprint 分开比较。每组预热后采至少 120 帧；
+   分别记录 p95、实际静态重绘与合成数。未读取 GPU 时间时，不从 CPU/Present 日志推断 GPU 耗时。
+3. 先用同一个按钮分别摆在屏幕、平面世界面板、曲面世界面板。移动相机后点击中心和两端；
+   只改一次标签，确认只有对应表面更新。动画、尺寸变化和热点提示单列，不混入零重绘窗口。
+   受限或未执行的验证保留未通过门禁的状态，不因云机离屏渲染通过就自动合并。
+
+从已经检出的 `render` 工作树构建和启动（两组不要同时运行）：
+
+```sh
+cargo build --locked --release -p cell_editor --bin cell_editor_desktop
+shasum -a 256 target/release/cell_editor_desktop
+
+RUST_LOG=cell_ui_surface=debug,cell_host_trace=debug,cell_scene_quality=debug \
+CELL_UI_SURFACE_CACHE=0 CELL_UI_RETAINED_LAYER=0 \
+  target/release/cell_editor_desktop >cache-off.log 2>&1
+
+RUST_LOG=cell_ui_surface=debug,cell_host_trace=debug,cell_scene_quality=debug \
+CELL_UI_SURFACE_CACHE=1 CELL_UI_RETAINED_LAYER=1 \
+  target/release/cell_editor_desktop >cache-on.log 2>&1
+```

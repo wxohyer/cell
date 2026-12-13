@@ -4,6 +4,7 @@ use super::*;
 
 /// 底部面板中的 Blender 风格时间轴曲线编辑器控件。
 pub struct BlueprintTimelinePanel {
+    pub(super) colors: crate::blueprint_theme::CanvasColors,
     pub(super) id: WidgetId,
     pub(super) bounds: Rect,
     pub(super) state: Rc<RefCell<TimelinePanelState>>,
@@ -32,6 +33,7 @@ impl BlueprintTimelinePanel {
         rename_input.style_mut().padding = Vec2::new(4.0, 2.0);
         rename_input.style_mut().min_size = Vec2::new(40.0, 22.0);
         Self {
+            colors: Default::default(),
             id,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             state,

@@ -661,6 +661,7 @@ fn pin_hover_animates_and_only_highlights_presented_incident_wires() {
         let actual = actual.into_mesh();
         let mut expected = Renderer::new(&mut font, None);
         BlueprintPaint::draw_pin_wire_highlight(
+            Default::default(),
             &mut expected,
             (start, end),
             graph.connections[0].data_type,
@@ -669,6 +670,7 @@ fn pin_hover_animates_and_only_highlights_presented_incident_wires() {
             strength,
         );
         BlueprintPaint::draw_pin_wire_highlight(
+            Default::default(),
             &mut expected,
             (
                 start,

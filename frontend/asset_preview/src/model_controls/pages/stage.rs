@@ -48,7 +48,12 @@ impl Page<'_> {
                     let mut swatch = button("", false);
                     let title = format!("{name}  {}", color.to_hex_rgb());
                     swatch.set_semantics_label(Some(format!("表面颜色 {title}")));
-                    set_swatch(&mut swatch, color, color == page.state.stage_color);
+                    set_swatch(
+                        &mut swatch,
+                        color,
+                        color == page.state.stage_color,
+                        accent(page.theme),
+                    );
                     page.bindings
                         .push((swatch.id(), Binding::StageSwatch(color)));
                     flexible(&mut row, Tooltip::new(Box::new(swatch), title), 28.);
@@ -76,11 +81,8 @@ impl Page<'_> {
             style.background = Some(Color32::from_rgb(21, 31, 44));
             style.desired_size = Some(Vec2::new(512., SAMPLE_HEIGHT));
             block(&mut card, image, SAMPLE_HEIGHT);
-            let mut caption = label(name, 11., true);
-            let style = caption.style_mut();
-            style.padding.y = 3.;
-            style.text_align = eui::widgets::HorizontalAlignment::Center;
-            set_card_caption(&mut caption, selected);
+            let mut caption = Label::new(name);
+            set_card_caption::<false>(&mut caption, selected);
             block(&mut card, caption, CAPTION_HEIGHT);
             let card = self.preset_card(card, name, selected, ModelControlAction::Stage(index));
             flexible(&mut row, card, SAMPLE_HEIGHT + CAPTION_HEIGHT);
@@ -101,10 +103,12 @@ impl Page<'_> {
         let mut actions = HBox::new();
         actions.set_padding(Vec2::ZERO);
         actions.set_spacing(8.);
-        let mut units = label("模型最长边 = 1", 11., false);
-        let style = units.style_mut();
-        style.text_color = eui::Theme::default().palette.muted;
-        style.text_align = eui::widgets::HorizontalAlignment::Right;
+        let mut units = Label::new("模型最长边 = 1");
+        units.set_theme_style(|t, style| {
+            label_style(style, 11., false);
+            style.text_color = t.palette.muted;
+            style.text_align = eui::widgets::HorizontalAlignment::Right;
+        });
         flexible(&mut actions, units, 16.);
         let mut reset = self.command(
             "",
@@ -128,19 +132,19 @@ impl Page<'_> {
         let mut row = HBox::new();
         row.set_padding(Vec2::ZERO);
         row.set_spacing(6.);
-        let mut caption = label("表面颜色", 12., false);
-        caption.style_mut().padding.y = 6.;
+        let mut caption = padded_label("表面颜色");
         let mut picker = ColorPicker::new();
         picker.set_field_label(caption.field_label());
         picker.set_color(self.state.stage_color);
         picker.set_show_alpha(false);
         picker.set_show_text(true);
-        let style = picker.style_mut();
-        style.trigger_size.y = 30.;
-        style.swatch_size = 20.;
-        style.font_size = 12.;
-        style.trigger_gap = 6.;
-        style.action_width = 20.;
+        picker.set_theme_style(|_, style| {
+            style.trigger_size.y = 30.;
+            style.swatch_size = 20.;
+            style.font_size = 12.;
+            style.trigger_gap = 6.;
+            style.action_width = 20.;
+        });
         self.bindings.push((picker.id(), Binding::Color));
         row.push(sized(caption, Some(52.), 30.));
         flexible(&mut row, picker, 30.);
@@ -160,7 +164,7 @@ impl Page<'_> {
     }
 }
 
-fn set_swatch(button: &mut Button, color: Color32, selected: bool) {
+fn set_swatch(button: &mut Button, color: Color32, selected: bool, highlight: Color32) {
     button.set_icon_ref(selected.then_some(CHECK));
     let style = button.style_mut();
     let ink = if eui::contrast_ratio(color, Color32::white()) >= 4.5 {
@@ -168,9 +172,13 @@ fn set_swatch(button: &mut Button, color: Color32, selected: bool) {
     } else {
         Color32::black()
     };
-    let border = if selected { GOLD } else { ink.with_alpha(46) };
+    let border = if selected {
+        highlight
+    } else {
+        ink.with_alpha(46)
+    };
     style.normal = eui::ButtonVisual::new(color, ink, Some(border));
-    style.hover = eui::ButtonVisual::new(color, ink, Some(GOLD));
+    style.hover = eui::ButtonVisual::new(color, ink, Some(highlight));
     style.focus = style.hover;
     style.pressed = eui::ButtonVisual::new(color, ink, Some(ink));
     style.border_width = if selected { 2. } else { 1. };
@@ -186,6 +194,7 @@ impl ModelControlsPanel {
         binding: Binding,
         color: Color32,
     ) {
+        let highlight = accent(&scene.theme());
         match binding {
             Binding::Color => {
                 scene.with_widget_mut_preserving_structure(id, |w| {
@@ -195,10 +204,10 @@ impl ModelControlsPanel {
                         .set_color(color);
                 });
             }
-            Binding::StageSwatch(value) if value == color || value == self.state.stage_color => {
+            Binding::StageSwatch(value) => {
                 scene.with_widget_mut_preserving_structure(id, |w| {
                     let button = w.as_any_mut().downcast_mut::<Button>().unwrap();
-                    set_swatch(button, value, value == color);
+                    set_swatch(button, value, value == color, highlight);
                 });
             }
             _ => {}

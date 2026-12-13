@@ -13,6 +13,7 @@ pub struct SizeCurveWidget {
     bounds: Rect,
     keys: Vec<CurveKey<f64>>,
     selected: usize,
+    palette: eui::ThemePalette,
     dirty: bool,
 }
 
@@ -23,6 +24,7 @@ impl SizeCurveWidget {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             keys: Vec::new(),
             selected: 0,
+            palette: Theme::default().palette,
             dirty: true,
         }
     }
@@ -119,14 +121,15 @@ impl Widget for SizeCurveWidget {
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        let palette = self.palette;
         if self.bounds.width() <= 4. || self.bounds.height() <= 4. {
             return;
         }
         renderer.draw_rounded_rect(
             self.bounds,
             CornerRadii::same(4.),
-            Some(Color32::from_rgb(18, 22, 28)),
-            Some(StrokeStyle::new(Color32::from_rgb(45, 55, 68), 1.)),
+            Some(palette.field),
+            Some(StrokeStyle::new(palette.border, 1.)),
         );
         let plot = self.plot_rect();
         if plot.width() <= 4. || plot.height() <= 4. {
@@ -136,11 +139,11 @@ impl Widget for SizeCurveWidget {
         renderer.draw_text(
             self.bounds.min + Vec2::new(8., 3.),
             &format!("Size 曲线 · 峰值 {max_v:.2}"),
-            Color32::from_rgb(148, 163, 184),
+            palette.muted,
             10.,
             None,
         );
-        let grid_color = Color32::from_rgba_unmultiplied(148, 163, 184, 38);
+        let grid_color = palette.border;
         for frac in [0.25_f32, 0.5, 0.75] {
             let x = plot.min.x + plot.width() * frac;
             renderer.draw_polyline(
@@ -161,21 +164,18 @@ impl Widget for SizeCurveWidget {
                 .iter()
                 .map(|k| self.key_point(plot, max_v, k))
                 .collect();
-            renderer.draw_polyline_aa(
-                &pts,
-                StrokeStyle::new(Color32::from_rgb(56, 189, 248), 2.),
-            );
+            renderer.draw_polyline_aa(&pts, StrokeStyle::new(palette.accent, 2.));
             for (i, pt) in pts.iter().enumerate() {
                 let is_sel = i == self.selected;
                 renderer.draw_circle(
                     *pt,
                     if is_sel { 5. } else { 3.5 },
                     Some(if is_sel {
-                        Color32::from_rgb(251, 191, 36)
+                        palette.warning
                     } else {
-                        Color32::from_rgb(56, 189, 248)
+                        palette.accent
                     }),
-                    Some(StrokeStyle::new(Color32::from_rgb(15, 23, 42), 1.5)),
+                    Some(StrokeStyle::new(palette.field, 1.5)),
                 );
             }
         }
@@ -193,8 +193,11 @@ impl Widget for SizeCurveWidget {
         self.dirty = false;
     }
 
-    fn apply_theme(&mut self, _theme: &Theme) {
-        self.dirty = true;
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.palette != theme.palette {
+            self.palette = theme.palette;
+            self.dirty = true;
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -212,6 +215,7 @@ pub struct ColorRampWidget {
     bounds: Rect,
     keys: Vec<CurveKey<[f64; 4]>>,
     selected: usize,
+    palette: eui::ThemePalette,
     dirty: bool,
 }
 
@@ -222,6 +226,7 @@ impl ColorRampWidget {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             keys: Vec::new(),
             selected: 0,
+            palette: Theme::default().palette,
             dirty: true,
         }
     }
@@ -301,6 +306,7 @@ impl Widget for ColorRampWidget {
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        let palette = self.palette;
         if self.bounds.width() <= 4. || self.bounds.height() <= 4. {
             return;
         }
@@ -311,8 +317,8 @@ impl Widget for ColorRampWidget {
         renderer.draw_color_picker_checkerboard_rounded(
             strip,
             6.,
-            Color32::from_rgb(70, 78, 90),
-            Color32::from_rgb(42, 48, 56),
+            palette.border,
+            palette.elevated,
             4.,
         );
         if !self.keys.is_empty() {
@@ -328,7 +334,7 @@ impl Widget for ColorRampWidget {
             strip,
             CornerRadii::same(4.),
             None,
-            Some(StrokeStyle::new(Color32::from_rgb(60, 72, 88), 1.)),
+            Some(StrokeStyle::new(palette.border, 1.)),
         );
         let marker_y = strip.max.y + 8.;
         for (i, k) in self.keys.iter().enumerate() {
@@ -340,9 +346,9 @@ impl Widget for ColorRampWidget {
                 Some(linear_rgba_to_color32(k.value)),
                 Some(StrokeStyle::new(
                     if is_sel {
-                        Color32::from_rgb(251, 191, 36)
+                        palette.warning
                     } else {
-                        Color32::from_rgb(203, 213, 225)
+                        palette.text
                     },
                     if is_sel { 2. } else { 1. },
                 )),
@@ -362,8 +368,11 @@ impl Widget for ColorRampWidget {
         self.dirty = false;
     }
 
-    fn apply_theme(&mut self, _theme: &Theme) {
-        self.dirty = true;
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.palette != theme.palette {
+            self.palette = theme.palette;
+            self.dirty = true;
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

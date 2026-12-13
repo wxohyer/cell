@@ -1,4 +1,5 @@
 //! 常规、路由与拖动连线的曲线采样、裁剪和描边。
+use crate::blueprint_theme::CanvasColors;
 use blueprint_editor::PinType;
 use eui::{Renderer, StrokeStyle};
 use math::{Color32, Vec2};
@@ -47,12 +48,33 @@ impl BlueprintPaint {
         opacity: f32,
         scale: f32,
     ) {
+        Self::draw_themed_wire_at_scale(
+            CanvasColors::default(),
+            renderer,
+            start,
+            end,
+            data_type,
+            opacity,
+            scale,
+        );
+    }
+
+    pub(crate) fn draw_themed_wire_at_scale(
+        colors: CanvasColors,
+        renderer: &mut Renderer<'_>,
+        start: Vec2,
+        end: Vec2,
+        data_type: PinType,
+        opacity: f32,
+        scale: f32,
+    ) {
         let points = Self::wire_points_at_scale(start, end, scale);
-        Self::draw_wire_stroke(renderer, &points, data_type, opacity);
+        Self::draw_wire_stroke(colors, renderer, &points, data_type, opacity);
     }
 
     /// 绘制拖拽中的临时连线，并在自由端按指定半径裁剪折线，使线头准确停在空心圆环边缘而非穿入圆内。
     pub(crate) fn draw_wire_drag_trimmed(
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         fixed: Vec2,
         pointer: Vec2,
@@ -78,11 +100,12 @@ impl BlueprintPaint {
         if points.len() < 2 {
             return;
         }
-        Self::draw_wire_stroke(renderer, &points, data_type, 0.9);
+        Self::draw_wire_stroke(colors, renderer, &points, data_type, 0.9);
     }
 
     /// 使用与常规连线一致的羽化 + 核心描边绘制自定义折线（供连线收回等过渡动画复用）。
     pub(crate) fn draw_wire_polyline(
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         points: &[Vec2],
         data_type: PinType,
@@ -91,16 +114,17 @@ impl BlueprintPaint {
         if points.len() < 2 || opacity <= 0.001 {
             return;
         }
-        Self::draw_wire_stroke(renderer, points, data_type, opacity);
+        Self::draw_wire_stroke(colors, renderer, points, data_type, opacity);
     }
 
     fn draw_wire_stroke(
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         points: &[Vec2],
         data_type: PinType,
         opacity: f32,
     ) {
-        let base = pin_color(data_type);
+        let base = colors.pin(data_type);
         let clamped_opacity = opacity.clamp(0.0, 1.0);
         let base_alpha = (base.a() as f32 * clamped_opacity).round() as u8;
         let feather_alpha =
@@ -135,6 +159,7 @@ impl BlueprintPaint {
     }
 
     pub(crate) fn draw_pin_wire_highlight(
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         (start, end): (Vec2, Vec2),
         data_type: PinType,
@@ -146,8 +171,14 @@ impl BlueprintPaint {
         if alpha == 0 {
             return;
         }
-        let base = pin_color(data_type);
-        let brighten = |channel: u8| channel + ((255. - f32::from(channel)) * 0.16).round() as u8;
+        let base = colors.pin(data_type);
+        let brighten = |channel: u8| {
+            if colors.0.is_some() {
+                (f32::from(channel) * 0.68).round() as u8
+            } else {
+                channel + ((255. - f32::from(channel)) * 0.16).round() as u8
+            }
+        };
         let color = Color32::from_rgba_unmultiplied(
             brighten(base.r()),
             brighten(base.g()),
@@ -168,16 +199,41 @@ impl BlueprintPaint {
         (origin, scale): (Vec2, f32),
         hover: bool,
     ) {
+        Self::draw_themed_routed_wire(
+            CanvasColors::default(),
+            renderer,
+            start,
+            end,
+            data_type,
+            route,
+            (origin, scale),
+            hover,
+        );
+    }
+
+    pub(crate) fn draw_themed_routed_wire(
+        colors: CanvasColors,
+        renderer: &mut Renderer<'_>,
+        start: Vec2,
+        end: Vec2,
+        data_type: PinType,
+        route: Option<&blueprint_editor::WireRoute>,
+        (origin, scale): (Vec2, f32),
+        hover: bool,
+    ) {
         if route.is_none() && !hover {
-            Self::draw_wire_at_scale(renderer, start, end, data_type, 1., scale);
+            Self::draw_themed_wire_at_scale(colors, renderer, start, end, data_type, 1., scale);
             return;
         }
-        let color = pin_color(data_type);
+        let color = colors.pin(data_type);
         for path in crate::organization_view::wire_paths(start, end, route, origin, scale) {
             if hover {
                 renderer.draw_polyline_aa(
                     &path,
-                    StrokeStyle::new(Color32::white().with_alpha(205), WIRE_CORE_WIDTH + 1.6),
+                    StrokeStyle::new(
+                        colors.accent(Color32::white()).with_alpha(205),
+                        WIRE_CORE_WIDTH + 1.6,
+                    ),
                 );
             }
             renderer.draw_polyline_aa(
@@ -196,7 +252,7 @@ impl BlueprintPaint {
                     renderer.draw_text(
                         point + Vec2::new(0., -20.) * scale,
                         name,
-                        color,
+                        colors.text(color),
                         11. * scale,
                         Some(180. * scale),
                     );

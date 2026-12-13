@@ -21,7 +21,7 @@ use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
 use crate::ActivityIcon;
-use types::{apply_content_theme, side_bar_tab_style};
+use types::side_bar_tab_style;
 use view_stack::SideBarViewStack;
 
 pub struct SideBarHost {
@@ -119,7 +119,7 @@ impl SideBarHost {
             .unwrap_or(title);
         let presentation_icon = views.first().and_then(|view| view.icon.clone()).or(icon);
         let mut stack = SideBarViewStack::new(views, self.view_axis);
-        apply_content_theme(&mut stack, &self.theme);
+        self.theme.apply_to_subtree(&mut stack);
         let mut tab = TabPage::new(presentation_title.clone(), stack);
         tab.set_icon(
             presentation_icon
@@ -213,7 +213,7 @@ impl SideBarHost {
             return false;
         };
         for view in &mut page.views {
-            apply_content_theme(view.content.as_mut(), &self.theme);
+            self.theme.apply_to_subtree(view.content.as_mut());
         }
         stack.insert_views(page.views, placement);
         self.sync_page_presentation(key);
@@ -394,7 +394,7 @@ impl SideBarHost {
         if !self.page_is_movable(container_key) {
             return false;
         }
-        apply_content_theme(view.content.as_mut(), &self.theme);
+        self.theme.apply_to_subtree(view.content.as_mut());
         let inserted = self
             .tabs
             .pages_mut()

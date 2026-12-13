@@ -407,7 +407,9 @@ impl View {
                 7. * scale,
                 None,
                 Some(stroke(
-                    Color32::from_rgba_unmultiplied(135, 200, 246, 220),
+                    self.colors()
+                        .accent(Color32::from_rgb(135, 200, 246))
+                        .with_alpha(220),
                     (1.55 * scale).max(1.),
                 )),
             );
@@ -422,9 +424,15 @@ impl View {
                 renderer.draw_rounded_rect(
                     rect,
                     (4. * scale).max(3.),
-                    Some(Color32::from_rgba_unmultiplied(87, 166, 221, 24)),
+                    Some(
+                        self.colors()
+                            .accent(Color32::from_rgb(87, 166, 221))
+                            .with_alpha(24),
+                    ),
                     Some(stroke(
-                        Color32::from_rgba_unmultiplied(142, 211, 250, 230),
+                        self.colors()
+                            .accent(Color32::from_rgb(142, 211, 250))
+                            .with_alpha(230),
                         (1.4 * scale).max(1.),
                     )),
                 );
@@ -439,9 +447,15 @@ impl View {
                 renderer.draw_rounded_rect(
                     rect,
                     (4. * scale).max(3.),
-                    Some(Color32::from_rgba_unmultiplied(87, 166, 221, 32)),
+                    Some(
+                        self.colors()
+                            .accent(Color32::from_rgb(87, 166, 221))
+                            .with_alpha(32),
+                    ),
                     Some(stroke(
-                        Color32::from_rgba_unmultiplied(142, 211, 250, 230),
+                        self.colors()
+                            .accent(Color32::from_rgb(142, 211, 250))
+                            .with_alpha(230),
                         (1.4 * scale).max(1.),
                     )),
                 );
@@ -507,7 +521,8 @@ impl View {
                         continue;
                     }
                 }
-                BlueprintPaint::draw_pin_with_pin_state(
+                BlueprintPaint::draw_themed_pin_with_pin_state(
+                    self.colors(),
                     renderer,
                     &connected,
                     self.bounds,
@@ -622,6 +637,7 @@ impl View {
                 return;
             };
             BlueprintPaint::draw_pin_marker(
+                self.colors(),
                 renderer,
                 center,
                 pin.data_type,
@@ -637,11 +653,12 @@ impl View {
                 let radius = (4. * scale).max(2.);
                 let rect =
                     Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius));
-                let color = crate::blueprint_paint::pin_color(pin.data_type);
+                let color = self.colors().pin(pin.data_type);
                 BlueprintPaint::draw_pin_glow(renderer, rect, radius, color, scale, strength);
                 renderer.draw_circle(center, radius, Some(color), None);
             } else {
                 BlueprintPaint::draw_pin_marker(
+                    self.colors(),
                     renderer,
                     center,
                     pin.data_type,

@@ -81,7 +81,8 @@ impl View {
                         if self.hidden_pin(node, pin_index) {
                             continue;
                         }
-                        BlueprintPaint::draw_pin_with_pin_state(
+                        BlueprintPaint::draw_themed_pin_with_pin_state(
+                            self.colors(),
                             r,
                             connected,
                             self.bounds,

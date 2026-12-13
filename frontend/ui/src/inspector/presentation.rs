@@ -377,27 +377,27 @@ impl UiWidgetInspector {
                     updates.patch::<eui::Select>(
                         ui,
                         choice_id,
-                    &key.field,
-                    |select| {
-                        select.options() != options
-                            || select.style().placeholder != placeholder
-                            || select.value()
-                                != value.filter(|value| {
-                                    options.iter().any(|option| option.value() == *value)
-                                })
-                            || select.is_enabled() != editing
-                    },
-                    |select| {
-                        if select.options() != options {
-                            select.set_option_items(options.clone());
-                        }
-                        if select.style().placeholder != placeholder {
-                            select.style_mut().placeholder = placeholder.into();
-                        }
-                        select.set_value(value);
-                        select.set_enabled(editing);
-                    },
-                );
+                        &key.field,
+                        |select| {
+                            select.options() != options
+                                || select.placeholder() != placeholder
+                                || select.value()
+                                    != value.filter(|value| {
+                                        options.iter().any(|option| option.value() == *value)
+                                    })
+                                || select.is_enabled() != editing
+                        },
+                        |select| {
+                            if select.options() != options {
+                                select.set_option_items(options.clone());
+                            }
+                            if select.placeholder() != placeholder {
+                                select.set_placeholder_override(Some(placeholder.into()));
+                            }
+                            select.set_value(value);
+                            select.set_enabled(editing);
+                        },
+                    );
                 }
             }
             "alignment-v1" => {

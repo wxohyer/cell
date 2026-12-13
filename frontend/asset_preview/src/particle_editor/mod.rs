@@ -381,6 +381,48 @@ mod tests {
     }
 
     #[test]
+    fn particle_panels_follow_the_theme_across_tree_refresh_and_hidden_sections() {
+        let (mut ui, inspector, _, _) = inspector_fixture();
+        let asset = sample_particle_asset();
+        let (root, mut panel) = ParticleHierarchyPanel::new();
+        let mut scene = eui::UiScene::from_boxed(root);
+        for theme in [eui::Theme::light(), eui::Theme::dark()] {
+            ui.set_theme(theme).unwrap();
+            scene.set_theme(theme).unwrap();
+            panel.sync(
+                &mut scene,
+                Some(&asset),
+                &ParticleSelection::Emitter(0),
+                &ParticleVisibilityFilter::default(),
+                true,
+            );
+            scene
+                .with_widget(panel.tree_id(), |w| {
+                    let tree = w.as_any().downcast_ref::<eui::TreeView>().unwrap();
+                    assert!(tree.style().compact_indicators);
+                    assert_eq!(tree.style().text_color, theme.palette.text);
+                    assert_eq!(
+                        tree.style().selected_color,
+                        theme.palette.selection_surface()
+                    );
+                    assert_eq!(tree.selected_keys(), ["emitter:core_sparks"]);
+                })
+                .unwrap();
+            for field in [NumField::DurationTicks, NumField::EmitTx] {
+                ui.runtime()
+                    .scene()
+                    .with_widget(inspector.number_widget(field), |widget| {
+                        let input = widget.as_any().downcast_ref::<eui::InputNumber>().unwrap();
+                        assert_eq!(input.style().background_color, theme.palette.field);
+                        assert_eq!(input.style().text_color, theme.palette.text);
+                        assert_eq!(input.style().size.y, 24.);
+                    })
+                    .unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn engine_fixture_loads_into_particle_inspector_cleanly() {
         let mut ids = SystemIdGenerator;
         let mut doc = AssetDocument::decode(include_bytes!(

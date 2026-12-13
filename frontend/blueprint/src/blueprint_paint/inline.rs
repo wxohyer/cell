@@ -1,4 +1,5 @@
 //! 行内值和动态执行引脚按钮。画布命中与绘制使用同一份字段资格和区域。
+use crate::blueprint_theme::CanvasColors;
 use blueprint_editor::inspector_schema::{self, Field, FieldSpec};
 use blueprint_editor::{BlueprintNode, NodeTemplate, PinDirection, PinType};
 use eui::{Renderer, StrokeStyle};
@@ -9,6 +10,7 @@ use super::{BlueprintPaint, HEADER_HEIGHT, draw_zoomed_text};
 impl BlueprintPaint {
     /// 节点内属性展示与命中共享此几何，避免画布接纳绘制值范围之外的编辑。
     pub(crate) fn draw_value_label(
+        colors: CanvasColors,
         renderer: &mut Renderer,
         node: &BlueprintNode,
         position: Vec2,
@@ -20,8 +22,11 @@ impl BlueprintPaint {
             renderer.draw_rounded_rect(
                 pill,
                 4.0 * scale,
-                Some(Color32::from_rgb(17, 19, 24)),
-                Some(StrokeStyle::new(Color32::from_rgb(53, 58, 67), scale)),
+                Some(colors.field(Color32::from_rgb(17, 19, 24))),
+                Some(StrokeStyle::new(
+                    colors.border(Color32::from_rgb(53, 58, 67)),
+                    scale,
+                )),
             );
             let color_inset = crate::node_color_preview::paint(renderer, node, pill, scale);
             draw_zoomed_text(
@@ -31,7 +36,7 @@ impl BlueprintPaint {
                     pill.min.y + 4.0 * scale,
                 ),
                 label,
-                Color32::from_rgb(190, 198, 210),
+                colors.text(Color32::from_rgb(190, 198, 210)),
                 12.0,
                 scale,
                 Some(pill.width() - 16.0 * scale - color_inset),
@@ -127,6 +132,7 @@ impl BlueprintPaint {
 
     /// 在动态输出流程节点右下角绘制与 UE 一致的「+ 添加引脚」按钮。
     pub(super) fn draw_flow_add_pin_button(
+        colors: CanvasColors,
         renderer: &mut Renderer,
         node: &BlueprintNode,
         position: Vec2,
@@ -137,19 +143,19 @@ impl BlueprintPaint {
             return;
         };
         let fill = if node.enabled {
-            Color32::from_rgb(34, 41, 52)
+            colors.elevated(Color32::from_rgb(34, 41, 52))
         } else {
-            Color32::from_rgb(33, 35, 39)
+            colors.field(Color32::from_rgb(33, 35, 39))
         };
         let border = if node.enabled {
-            Color32::from_rgb(76, 90, 110)
+            colors.border(Color32::from_rgb(76, 90, 110))
         } else {
-            Color32::from_rgb(64, 67, 73)
+            colors.border(Color32::from_rgb(64, 67, 73))
         };
         let foreground = if node.enabled {
-            Color32::from_rgb(220, 229, 240)
+            colors.accent(Color32::from_rgb(220, 229, 240))
         } else {
-            Color32::from_rgb(148, 152, 160)
+            colors.muted(Color32::from_rgb(148, 152, 160))
         };
         renderer.draw_rounded_rect(
             rect,

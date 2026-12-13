@@ -227,6 +227,7 @@ pub(super) struct TextInputModel {
     pub(super) submit_on_blur: bool,
     pub(super) error: Option<String>,
     pub(super) multiline: bool,
+    pub(super) theme_style: Option<fn(&crate::Theme, &mut TextInputStyle)>,
     pub(super) theme_managed: bool,
     pub(super) declarative_managed: bool,
     pub(super) dirty: bool,
@@ -357,6 +358,7 @@ impl TextInput {
                 error: None,
                 multiline: false,
                 theme_managed,
+                theme_style: None,
                 declarative_managed: false,
                 dirty: true,
                 layout_dirty: true,
@@ -620,6 +622,8 @@ impl TextInput {
         &self.style
     }
 
+    theme_style_setter!(TextInputStyle, model);
+
     /// 取得样式可变引用并转为调用方完整拥有，退出主题和声明式管理；立即请求 Layout 与重绘。
     pub fn style_mut(&mut self) -> &mut TextInputStyle {
         self.model.theme_managed = false;
@@ -731,6 +735,11 @@ impl TextInput {
     pub fn set_size(&mut self, size: TextInputSize) {
         if self.model.size != size {
             self.model.size = size;
+            if self.model.theme_managed {
+                self.refresh_theme_style();
+                self.decorations_changed();
+                return;
+            }
             let preset =
                 TextInputStyle::from_theme_with(&self.model.theme, size, self.model.variant);
             let mut style = self.style;
@@ -753,18 +762,22 @@ impl TextInput {
         if self.model.variant != variant {
             self.model.variant = variant;
             self.refresh_theme_style();
+            self.decorations_changed();
         }
     }
 
-    fn refresh_theme_style(&mut self) {
+    pub(super) fn refresh_theme_style(&mut self) {
         if self.model.theme_managed {
-            self.apply_resolved_style(TextInputStyle::from_theme_with(
+            let mut style = TextInputStyle::from_theme_with(
                 &self.model.theme,
                 self.model.size,
                 self.model.variant,
-            ));
+            );
+            if let Some(customize) = self.model.theme_style {
+                customize(&self.model.theme, &mut style);
+            }
+            self.apply_resolved_style(style);
         }
-        self.decorations_changed();
     }
 
     pub(crate) fn set_declarative_style_with(

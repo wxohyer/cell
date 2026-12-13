@@ -38,6 +38,16 @@ fn reduce_motion(runtime: &mut UiRuntime) {
 不透明，正文与次要正文在 Surface/Canvas 上至少达到 4.5:1 对比度。`UiScene`、`UiRuntime`
 和 `DeclarativeUi` 的 `set_theme` 返回 `Result`；失败时保留原主题与当前控件状态。
 
+## 浅色主题与动态控件
+
+浅色模式把工作区（`canvas`）、白色面板（`surface`）、输入表面（`field`）和悬停层（`elevated`）分开。正文使用 `text`，辅助说明使用 `muted`，实心强调色按钮上的文字使用 `on-accent`。活动页签的浅蓝底由 `ThemePalette::selection_surface` 生成。需要在两种不透明令牌间取色阶时可用 `ThemePalette::blend`，混色比例表示第二个颜色的权重。
+
+在已运行的场景中挂载新控件时，使用场景已校验的 `theme.apply_to_subtree(root.as_mut())` 将主题传给整棵新子树，包括隐藏和折叠的子项。工作台页签、属性行和过滤后生成的组件卡片都走这条路径。整窗换肤仍通过运行时的 `set_theme` 或带挂载输出的声明式更新入口，以便重新解析 CSS 令牌和刷新已绘制的内容。
+
+组合控件构建时可用 `set_theme_style` 注册一个无捕获的样式函数，例如 `input.set_theme_style(|_, style| style.min_size.y = 28.)`。它先使用默认主题初始化，挂载和换肤时再基于当前主题的基础样式执行。后一次注册会覆盖前一次。需要完整接管样式时使用 `style_mut` 或 `with_style`。声明式控件通过 CSS 令牌定制，避免混用两种样式来源。
+
+只需临时显示混合值或单位提示时，使用 `Select::set_placeholder_override`，传入 `None` 恢复原样式的提示。这样不会因修改提示文字而接管边框、背景和弹层的主题样式。
+
 ## 颜色空间
 
 Theme、CSS、ColorPicker 和 `Color32` 都使用作者可读的未预乘 sRGB 字节。例如

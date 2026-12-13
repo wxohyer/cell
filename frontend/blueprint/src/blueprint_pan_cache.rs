@@ -13,6 +13,7 @@ use std::{
 
 /// 视图局部节点/连线 Mesh 缓存，以弱来源和几何证明复用，不保活作者图。
 pub(crate) struct PanCache {
+    colors: crate::blueprint_theme::CanvasColors,
     expanded_print: BTreeSet<NodeId>,
     node_meshes: BTreeMap<NodeId, NodeSlice>,
     wire_mesh: Arc<UiMesh>,
@@ -46,6 +47,7 @@ struct NodeSlice {
 impl Default for PanCache {
     fn default() -> Self {
         Self {
+            colors: Default::default(),
             expanded_print: BTreeSet::new(),
             node_meshes: BTreeMap::new(),
             wire_mesh: Arc::default(),
@@ -70,6 +72,18 @@ impl Default for PanCache {
 }
 
 impl PanCache {
+    pub(crate) fn set_colors(&mut self, colors: crate::blueprint_theme::CanvasColors) {
+        if self.colors != colors {
+            // 旧的顶点颜色不再有效。折叠状态和统计信息独立于可重建的网格。
+            self.colors = colors;
+            self.document = None;
+            self.geometry = None;
+            self.node_meshes.clear();
+            self.wire_mesh = Arc::default();
+            self.mesh = Arc::default();
+        }
+    }
+
     pub(crate) fn toggle_print(&mut self, id: NodeId) {
         if !self.expanded_print.remove(&id) {
             self.expanded_print.insert(id);
@@ -236,7 +250,15 @@ impl PanCache {
                         ) else {
                             continue;
                         };
-                        BlueprintPaint::draw_wire_at_scale(r, a, b, edge.data_type, 1., scale);
+                        BlueprintPaint::draw_themed_wire_at_scale(
+                            self.colors,
+                            r,
+                            a,
+                            b,
+                            edge.data_type,
+                            1.,
+                            scale,
+                        );
                     }
                 }));
                 self.wire_rebuilds += 1;
@@ -274,6 +296,7 @@ impl PanCache {
                     let piece = r.capture_unclipped(|r| {
                         let node = projected.as_ref().unwrap_or(node);
                         BlueprintPaint::draw_node_with_pin_state_and_header(
+                            self.colors,
                             r,
                             &connected,
                             all,

@@ -138,7 +138,8 @@ impl View {
             });
             if route.is_some() || self.wire_visible(start, end) {
                 match paint {
-                    WirePaint::Base => BlueprintPaint::draw_routed_wire(
+                    WirePaint::Base => BlueprintPaint::draw_themed_routed_wire(
+                        self.colors(),
                         renderer,
                         start,
                         end,
@@ -148,6 +149,7 @@ impl View {
                         false,
                     ),
                     WirePaint::PinHover => BlueprintPaint::draw_pin_wire_highlight(
+                        self.colors(),
                         renderer,
                         (start, end),
                         connection.data_type,
@@ -216,6 +218,7 @@ impl View {
             let painted = self.previewed_node(node, &state);
             let drawn = painted.as_ref().unwrap_or(node);
             BlueprintPaint::draw_node_with_pin_state_and_header_skipping(
+                self.colors(),
                 renderer,
                 &connected,
                 self.bounds,
@@ -231,6 +234,7 @@ impl View {
             );
             if let Some(preview) = preview.filter(|p| p.field == Field::Value) {
                 BlueprintPaint::draw_value_label(
+                    self.colors(),
                     renderer,
                     drawn,
                     position,
@@ -245,6 +249,7 @@ impl View {
                 )
             }) {
                 BlueprintPaint::draw_value_label(
+                    self.colors(),
                     renderer,
                     drawn,
                     position,
@@ -355,6 +360,7 @@ impl View {
         let painted = self.previewed_node(node, state);
         let drawn = painted.as_ref().unwrap_or(node);
         BlueprintPaint::draw_node_with_header(
+            self.colors(),
             renderer,
             document,
             self.bounds,
@@ -378,6 +384,7 @@ impl View {
             })
         {
             BlueprintPaint::draw_value_label(
+                self.colors(),
                 renderer,
                 drawn,
                 position,
@@ -393,6 +400,7 @@ impl View {
                 )
         }) {
             BlueprintPaint::draw_value_label(
+                self.colors(),
                 renderer,
                 drawn,
                 position,
@@ -426,7 +434,7 @@ impl View {
                         n.template == blueprint_editor::NodeTemplate::Return,
                         scale,
                     );
-                    icons.push((icon, icon_rect, Color32::white()));
+                    icons.push((icon, icon_rect, self.colors().text(Color32::white())));
                     continue;
                 }
                 let input_icon = s.input_event_icon(n.id);
@@ -459,12 +467,12 @@ impl View {
                     Rect::from_min_max(min, min + Vec2::new(size, size)),
                     if matches!(self.kind, Kind::Canvas) {
                         if n.enabled {
-                            Color32::white()
+                            self.colors().text(Color32::white())
                         } else {
-                            Color32::from_rgb(156, 160, 168)
+                            self.colors().muted(Color32::from_rgb(156, 160, 168))
                         }
                     } else {
-                        Color32::from_rgb(220, 229, 244)
+                        self.colors().muted(Color32::from_rgb(220, 229, 244))
                     },
                 ));
             }

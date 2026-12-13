@@ -210,6 +210,7 @@ impl Dissolves {
         origin: Vec2,
         scale: f32,
         c: DissolveConfig,
+        colors: crate::blueprint_theme::CanvasColors,
     ) {
         if !self.active() {
             return;
@@ -222,14 +223,14 @@ impl Dissolves {
             }
             let opacity = wire.opacity();
             for path in wire.retracted_paths() {
-                BlueprintPaint::draw_wire_polyline(r, &path, wire.data_type, opacity);
+                BlueprintPaint::draw_wire_polyline(colors, r, &path, wire.data_type, opacity);
             }
         }
         if self.ghosts.is_empty() {
             return;
         }
         let count = (c.particles as usize).min(MAX_PARTICLES / self.ghosts.len());
-        let canvas_bg = crate::blueprint_paint::grid_style().background;
+        let canvas_bg = colors.grid_style().background;
         for g in &self.ghosts {
             let t = (g.elapsed / c.duration).max(0.);
             if t >= 1. {
@@ -248,8 +249,7 @@ impl Dissolves {
             if size.x <= 1.0 || size.y <= 1.0 {
                 continue;
             }
-            let header_tint =
-                crate::blueprint_paint::template_color(g.node.template, g.node.enabled);
+            let header_tint = colors.header(g.node.template, g.node.enabled);
             let accent_bright = blend_rgb(header_tint, Color32::from_rgb(205, 248, 255), 0.58);
             let header_ratio = if BlueprintPaint::is_method_boundary(g.node.template) {
                 (BlueprintPaint::interface_header_height(g.node.size.y) * scale / size.y)
@@ -283,6 +283,7 @@ impl Dissolves {
                 if clip.max.x > clip.min.x {
                     r.push_clip(clip);
                     BlueprintPaint::draw_node_with_pin_state_and_header(
+                        colors,
                         r,
                         &BTreeSet::new(),
                         viewport,
@@ -362,7 +363,7 @@ impl Dissolves {
                 {
                     let py = (off.y * scale / size.y).clamp(0.0, 1.0);
                     let is_output = pin.direction == blueprint_editor::PinDirection::Output;
-                    pin_samples.push((is_output, py, crate::blueprint_paint::pin_color(pin.data_type)));
+                    pin_samples.push((is_output, py, colors.pin(pin.data_type)));
                 }
             }
 

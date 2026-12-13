@@ -298,7 +298,7 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                     } else {
                         "高度单位"
                     },
-                    "输入 px / % 保持尺寸；Auto 重置",
+                    "px/% 保持，Auto 重置",
                     Editor::Unit,
                 )),
                 key => self.slot_field(slot, key.strip_prefix("slot.")?, values),

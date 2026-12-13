@@ -655,6 +655,13 @@ impl Widget for NodeSearch {
         self.search.apply_theme(theme);
         for button in &mut self.buttons {
             button.apply_theme(theme);
+            let style = eui::ButtonStyle {
+                font_size: 13.,
+                ..eui::ButtonStyle::from_theme_kind(theme, button.kind())
+            };
+            if *button.style() != style {
+                *button.style_mut() = style;
+            }
         }
         self.dirty = true;
     }

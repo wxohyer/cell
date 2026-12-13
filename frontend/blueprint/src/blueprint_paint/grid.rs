@@ -18,20 +18,25 @@ impl Default for BlueprintGrid {
     }
 }
 pub fn grid_style() -> render::UiGridStyle {
-    render::UiGridStyle {
-        background: Color32::from_rgb(40, 49, 59),
-        minor_line: Color32::from_rgb(70, 81, 94),
-        major_line: Color32::from_rgb(113, 128, 146),
-        axis_x: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
-        axis_y: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
-        minor_opacity: 0.24,
-        major_opacity: 0.34,
-        axis_opacity: 0.0,
-        major_interval: 4.0,
-        minor_line_width: 0.48,
-        minor_line_total_width: 0.9,
-        major_line_width: 0.68,
-        major_line_total_width: 1.4,
+    crate::blueprint_theme::CanvasColors::default().grid_style()
+}
+impl crate::blueprint_theme::CanvasColors {
+    pub(crate) fn grid_style(self) -> render::UiGridStyle {
+        render::UiGridStyle {
+            background: self.0.map_or(Color32::from_rgb(40, 49, 59), |p| p.canvas),
+            minor_line: self.outline(Color32::from_rgb(70, 81, 94)),
+            major_line: self.muted(Color32::from_rgb(113, 128, 146)),
+            axis_x: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+            axis_y: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+            minor_opacity: 0.24,
+            major_opacity: 0.34,
+            axis_opacity: 0.0,
+            major_interval: 4.0,
+            minor_line_width: 0.48,
+            minor_line_total_width: 0.9,
+            major_line_width: 0.68,
+            major_line_total_width: 1.4,
+        }
     }
 }
 /// 蓝图画布 GPU 编码帧上下文，使蓝图前端不依赖具体窗口宿主（如 `eui_winit`）。
@@ -52,6 +57,18 @@ impl BlueprintGrid {
         origin: Vec2,
         scale: f32,
         mesh: Option<&render::UiMeshRenderer>,
+    ) -> Result<(), String> {
+        self.encode_styled(frame, bounds, origin, scale, mesh, grid_style())
+    }
+
+    pub(crate) fn encode_styled(
+        &mut self,
+        frame: &mut BlueprintGpuFrame<'_, '_>,
+        bounds: Rect,
+        origin: Vec2,
+        scale: f32,
+        mesh: Option<&render::UiMeshRenderer>,
+        style: render::UiGridStyle,
     ) -> Result<(), String> {
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. || !scale.is_finite() || scale <= 0. {
@@ -104,7 +121,7 @@ impl BlueprintGrid {
                 (bounds.min - origin) / scale,
                 scale * frame.scale_factor,
             )
-            .with_style(grid_style())
+            .with_style(style)
             .with_device_scale_factor(frame.scale_factor),
         );
         if let Some(mesh) = mesh {

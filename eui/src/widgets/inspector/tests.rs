@@ -4,9 +4,8 @@ use super::*;
 
 #[cfg(test)]
 mod tests {
-    use super::super::PointerState;
     use super::*;
-    use crate::widgets::{UiInput, UiScene};
+    use crate::widgets::{PointerState, UiInput, UiScene};
 
     fn basic_categories() -> Vec<InspectorCategory> {
         vec![
@@ -211,8 +210,8 @@ mod tests {
 
     #[test]
     fn programmatic_modified_filter_keeps_the_focused_row_and_ime() {
-        use super::super::{Switch, TextInput};
         use crate::UiRuntime;
+        use crate::widgets::{Switch, TextInput};
         use input::UiInputCollector;
 
         let mut inspector = Inspector::new("Details");
@@ -286,7 +285,7 @@ mod tests {
 
     #[test]
     fn programmatic_choice_updates_options_and_selection_on_the_same_open_editor() {
-        use super::super::Select;
+        use crate::widgets::Select;
 
         let mut inspector = Inspector::new("Details");
         let owner = inspector.id();

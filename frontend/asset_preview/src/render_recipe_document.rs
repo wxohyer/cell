@@ -76,7 +76,7 @@ impl RenderRecipeDocument {
         let tools =
             ViewportTools::new(Box::new(viewport), Box::new(toolbar)).expect("recipe tools");
         let mut status = eui::Label::new("请选择渲染配方；在右侧修改参数");
-        status.style_mut().font_size = 11.;
+        status.set_theme_style(|_, style| style.font_size = 11.);
         let status_id = status.id();
         let mut status_scroll = eui::widgets::ScrollView::with_content(Box::new(status));
         status_scroll.set_padding(Vec2::ZERO);

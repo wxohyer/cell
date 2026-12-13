@@ -9,7 +9,7 @@ use eui::{
     OverlaySlot, TextInput, TreeNode, TreeNodeIcon, TreeView, TreeViewStyle, UiAction,
     UiActionKind, UiActionValue, UiScene, UiSelectionKey, Widget, WidgetId, WidgetRef,
 };
-use math::{Color32, Vec2};
+use math::Vec2;
 use std::collections::BTreeSet;
 
 /// 粒子编辑器当前选中的结构节点。
@@ -235,31 +235,39 @@ pub struct ParticleHierarchyPanel {
 
 fn compact_toolbar_button(label: &str) -> eui::Button {
     let mut btn = eui::Button::new(label);
-    let style = btn.style_mut();
-    style.font_size = 11.;
-    style.padding = Vec2::new(6., 2.);
-    style.min_size = Vec2::new(0., 22.);
+    btn.set_theme_style(|_, style| {
+        style.font_size = 11.;
+        style.padding = Vec2::new(6., 2.);
+        style.min_size = Vec2::new(0., 22.);
+    });
     btn
 }
 
 impl ParticleHierarchyPanel {
     pub fn new() -> (WidgetRef, Self) {
-        let tree = TreeView::with_style(TreeViewStyle::compact_from_theme(&eui::Theme::default()));
+        let mut tree = TreeView::new();
+        tree.set_theme_style(|theme, style| {
+            *style = TreeViewStyle::compact_from_theme(theme);
+            style.selected_color = theme.palette.selection_surface();
+        });
         let tree_id = tree.id();
         let mut scroll = ScrollView::with_content(Box::new(tree));
         scroll.set_allow_horizontal_scroll(false);
         scroll.set_padding(Vec2::ZERO);
-        let scroll_style = scroll.style_mut();
-        scroll_style.background = None;
-        scroll_style.border_color = None;
-        scroll_style.border_width = 0.;
-        scroll_style.shadow = None;
-        scroll_style.scrollbar.overlay = true;
+        scroll.set_theme_style(|_, style| {
+            style.background = None;
+            style.border_color = None;
+            style.border_width = 0.;
+            style.shadow = None;
+            style.scrollbar.overlay = true;
+        });
 
         let mut search = TextInput::new();
         search.set_placeholder("筛选发射器、路径、资源…");
-        search.style_mut().font_size = 12.;
-        search.style_mut().min_size = Vec2::new(0., 24.);
+        search.set_theme_style(|_, style| {
+            style.font_size = 12.;
+            style.min_size = Vec2::new(0., 24.);
+        });
         search.set_prefix_icon(Some(IconRef::from_static("cell/navigation/search")));
         let search_id = search.id();
 
@@ -319,11 +327,12 @@ impl ParticleHierarchyPanel {
             .expect("particle hierarchy toolbar row");
 
         let mut footer = Label::new("粒子预算：0 / 4096");
-        let footer_style = footer.style_mut();
-        footer_style.font_size = 11.;
-        footer_style.line_height = 1.25;
-        footer_style.padding = Vec2::ZERO;
-        footer_style.text_color = eui::Theme::default().palette.muted;
+        footer.set_theme_style(|theme, style| {
+            style.font_size = 11.;
+            style.line_height = 1.25;
+            style.padding = Vec2::ZERO;
+            style.text_color = theme.palette.muted;
+        });
         let footer_id = footer.id();
 
         let mut dock = DockPanel::new();
@@ -566,7 +575,6 @@ fn build_tree_nodes(
                 "cell/resources/mesh-box",
             )));
         node.secondary = Some(format!("{:.2}s", f64::from(asset.duration_ticks) / 120.));
-        node.icon_color = Some(Color32::from_rgb(77, 142, 255));
         roots.push(node);
     }
 
@@ -597,11 +605,6 @@ fn build_tree_nodes(
                 Motion::Path { .. } => "Path".into(),
                 Motion::Ballistic { .. } => format!("{}/s", e.rate_per_second),
             });
-            row.icon_color = Some(if visible {
-                Color32::from_rgb(56, 189, 248)
-            } else {
-                Color32::from_rgb(118, 132, 147)
-            });
             row
         })
         .collect();
@@ -626,7 +629,6 @@ fn build_tree_nodes(
                 .with_id(eui::virtual_semantics_id(owner, &key))
                 .with_key(&key);
             row.secondary = Some(format!("{} 段", p.segments.len()));
-            row.icon_color = Some(Color32::from_rgb(52, 211, 153));
             row
         })
         .collect();
@@ -647,11 +649,9 @@ fn build_tree_nodes(
         .filter(|a| matches(a.id.as_str()))
         .map(|a| {
             let key = format!("anchor:{}", a.id.as_str());
-            let mut row = TreeNode::new(a.id.as_str())
+            TreeNode::new(a.id.as_str())
                 .with_id(eui::virtual_semantics_id(owner, &key))
-                .with_key(&key);
-            row.icon_color = Some(Color32::from_rgb(251, 191, 36));
-            row
+                .with_key(&key)
         })
         .collect();
     if !anchor_nodes.is_empty() {
@@ -672,7 +672,7 @@ fn build_tree_nodes(
         .map(|s| {
             let visible = visibility.is_surface_visible(&s.id, selected, asset);
             let key = format!("surface:{}", s.id.as_str());
-            let mut row = TreeNode::new(s.id.as_str())
+            TreeNode::new(s.id.as_str())
                 .with_id(eui::virtual_semantics_id(owner, &key))
                 .with_key(&key)
                 .with_row_action(
@@ -683,13 +683,7 @@ fn build_tree_nodes(
                     }),
                     (if visible { "隐藏表面" } else { "显示表面" }).to_owned(),
                     true,
-                );
-            row.icon_color = Some(if visible {
-                Color32::from_rgb(192, 132, 252)
-            } else {
-                Color32::from_rgb(118, 132, 147)
-            });
-            row
+                )
         })
         .collect();
     if !surface_nodes.is_empty() {
@@ -723,11 +717,6 @@ fn build_tree_nodes(
                     true,
                 );
             row.secondary = Some(format!("{} 步", v.ray_steps));
-            row.icon_color = Some(if visible {
-                Color32::from_rgb(251, 146, 60)
-            } else {
-                Color32::from_rgb(118, 132, 147)
-            });
             row
         })
         .collect();
@@ -752,7 +741,6 @@ fn build_tree_nodes(
                 .with_id(eui::virtual_semantics_id(owner, &key))
                 .with_key(&key);
             row.secondary = Some(format!("{:?}", r.kind));
-            row.icon_color = Some(Color32::from_rgb(148, 163, 184));
             row
         })
         .collect();

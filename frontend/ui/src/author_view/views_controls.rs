@@ -671,6 +671,13 @@ impl UiAuthorViews {
                 .set_theme(theme)
                 .map_err(|error| error.to_string())?;
         }
+        // 属性拖动或等待回执期间，画布展示的是这棵临时预览树。
+        if let Some(draft) = &mut state.inspector_number_preview {
+            draft
+                .preview
+                .set_theme(theme)
+                .map_err(|error| error.to_string())?;
+        }
         state.resources.theme = theme;
         state.resources.theme_signature = signature;
         state.epoch = state.epoch.wrapping_add(1);
@@ -918,6 +925,33 @@ mod number_preview_tests {
             geometry: views.geometry_generation(),
         };
         (views, node, lease)
+    }
+
+    #[test]
+    fn theme_switch_updates_the_visible_number_draft_in_place() {
+        let (views, node, lease) = setup_views();
+        let draft = || {
+            let state = views.state.borrow();
+            let preview = &state.inspector_number_preview.as_ref().unwrap().preview;
+            let geometry = preview.geometry().unwrap();
+            (
+                preview.scene().theme().mode,
+                geometry.generation,
+                geometry.nodes[&node].actual_bounds,
+            )
+        };
+        assert!(views.preview_inspector_number_field(&lease, "slot.canvas.x", 20.0));
+        let (_, _, original) = draft();
+        assert!(views.preview_inspector_number_field(&lease, "slot.canvas.x", 88.0));
+        let (_, generation, bounds) = draft();
+        assert!(views.set_theme(eui::Theme::light()).unwrap());
+        let (mode, current, updated) = draft();
+        assert_eq!(mode, eui::ThemeMode::Light);
+        assert!(current.same_instance(generation));
+        assert_eq!(updated, bounds);
+        // 实际位置包含 Canvas 内边距，槽位置从 20 改为 88。
+        assert_eq!(updated.min.x - original.min.x, 88.0 - 20.0);
+        assert!(views.drain_actions().is_empty());
     }
 
     #[test]

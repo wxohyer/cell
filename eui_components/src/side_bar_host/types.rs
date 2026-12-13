@@ -195,11 +195,6 @@ impl SideBarHostStylePatch {
 }
 
 
-pub(super) fn apply_content_theme(widget: &mut dyn Widget, theme: &eui::Theme) {
-    widget.apply_theme(theme);
-    widget.visit_all_children_mut(&mut |child| apply_content_theme(child, theme));
-}
-
 pub(super) fn zero_rect() -> Rect {
     Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
 }
@@ -225,7 +220,10 @@ pub(super) fn side_bar_tab_style(theme: &eui::Theme) -> TabStyle {
     style.tab_vertical_inset = 4.0;
     style.tab_corner_radii = CornerRadii::same(4.0);
     style.bar_background = theme.palette.surface;
-    style.active_tab_color = theme.palette.field;
+    style.active_tab_color = match theme.mode {
+        eui::ThemeMode::Light => theme.palette.selection_surface(),
+        eui::ThemeMode::Dark => theme.palette.field,
+    };
     style.inactive_tab_color = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
     style.hover_tab_color = theme.palette.elevated;
     style.active_text_color = theme.palette.text;

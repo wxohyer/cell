@@ -924,6 +924,7 @@ mod canvas_geometry;
 mod canvas_inline_edit;
 mod canvas_menus;
 mod canvas_overlays;
+mod canvas_style;
 mod command_lowering;
 mod views_controls;
 mod views_sync;
@@ -931,6 +932,7 @@ mod widget_impl;
 
 use canvas_geometry::*;
 use canvas_inline_edit::*;
+use canvas_style::CanvasStyle;
 use command_lowering::*;
 
 pub(crate) use canvas_geometry::author_widget_icon;

@@ -79,11 +79,13 @@ impl ModelDocument {
                 .map(|mode| mode.segment(available(mode))),
         );
         modes.set_size(eui::SegmentedSize::Small);
-        modes.style_mut().icon_size = 15.;
-        modes.style_mut().icon_gap = 3.;
-        modes.style_mut().font_size = 12.;
-        modes.style_mut().min_segment_size.x = 54.;
-        modes.style_mut().segment_padding = Vec2::new(4., 4.);
+        modes.set_theme_style(|_, style| {
+            style.icon_size = 15.;
+            style.icon_gap = 3.;
+            style.font_size = 12.;
+            style.min_segment_size.x = 54.;
+            style.segment_padding = Vec2::new(4., 4.);
+        });
         modes.set_semantics_label(Some("视口显示模式".into()));
         modes.set_selected_index(selected as usize);
         modes
@@ -135,6 +137,7 @@ impl ModelDocument {
             toolbar.push(modes);
             let mut layout = eui::DockPanel::new();
             let style = &mut layout.style_mut().container;
+            style.background = None;
             style.border_color = None;
             style.corner_radii = math::CornerRadii::ZERO;
             layout

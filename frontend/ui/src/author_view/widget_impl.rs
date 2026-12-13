@@ -11,6 +11,13 @@ impl Widget for AuthorView {
         .set_theme(*theme)
         {
             self.state.borrow_mut().error = Some(error);
+            return;
+        }
+        // 画布拖动的临时预览属于当前视图，不在共享的 UiAuthorViews 中。
+        if let Some(preview) = &mut self.transient
+            && let Err(error) = preview.set_theme(*theme)
+        {
+            self.state.borrow_mut().error = Some(error.to_string());
         }
     }
     fn id(&self) -> WidgetId {
@@ -61,7 +68,13 @@ impl Widget for AuthorView {
             return;
         }
         let s = self.state.borrow();
-        r.draw_rect(self.bounds, Some(Color32::from_rgb(28, 30, 35)), None);
+        let style = CanvasStyle::new(&s.resources.theme);
+        let background = if matches!(self.kind, Kind::Canvas) {
+            style.background
+        } else {
+            style.panel
+        };
+        r.draw_rect(self.bounds, Some(background), None);
         r.push_clip(self.bounds);
         if !matches!(self.kind, Kind::Canvas) {
             let title = if matches!(self.kind, Kind::Hierarchy) {
@@ -81,13 +94,13 @@ impl Widget for AuthorView {
             r.draw_text(
                 self.bounds.min + Vec2::new(34., 9.),
                 &title,
-                Color32::from_rgb(225, 228, 235),
+                style.title,
                 13.,
                 None,
             );
         }
         for (icon, bounds) in self.header_icons() {
-            r.draw_icon(&icon, bounds, Color32::from_rgb(187, 194, 206));
+            r.draw_icon(&icon, bounds, style.row_text);
         }
         let row_icons = self.hierarchy_row_icons(&s);
         let draw_row = |r: &mut Renderer, index: usize, label: &str, selected: bool| {
@@ -107,17 +120,13 @@ impl Widget for AuthorView {
                         Vec2::new(self.bounds.min.x + 4., y - 3.),
                         Vec2::new(self.bounds.max.x - 4., y + 22.),
                     ),
-                    Some(Color32::from_rgb(48, 66, 93)),
+                    Some(style.row_selection),
                     None,
                 );
             }
             let icon = row_icons.get(index);
             if let Some(icon) = icon {
-                r.draw_icon(
-                    icon,
-                    self.row_icon_bounds(index),
-                    Color32::from_rgb(187, 194, 206),
-                );
+                r.draw_icon(icon, self.row_icon_bounds(index), style.row_text);
             }
             r.draw_text(
                 Vec2::new(
@@ -125,7 +134,7 @@ impl Widget for AuthorView {
                     y,
                 ),
                 &label.replace(['\n', '\r'], " "),
-                Color32::from_rgb(187, 194, 206),
+                style.row_text,
                 12.,
                 None,
             );
@@ -160,9 +169,6 @@ impl Widget for AuthorView {
             Kind::Canvas => {
                 let viewport = self.bounds;
                 let design_mode = s.mode == UiAuthorMode::Design;
-                if design_mode {
-                    self.render_canvas_grid(r, &s);
-                }
                 let displayed = self
                     .transient
                     .as_ref()
@@ -174,6 +180,22 @@ impl Widget for AuthorView {
                             .map(|p| &p.preview)
                     })
                     .or(s.preview.as_ref());
+                let to_screen = |rect: Rect| {
+                    Rect::from_min_max(
+                        viewport.min + s.canvas.pan + rect.min * s.canvas.zoom,
+                        viewport.min + s.canvas.pan + rect.max * s.canvas.zoom,
+                    )
+                };
+                if design_mode {
+                    // 画板衬底位于网格和作品下方，使用当前可见预览的实际根边界。
+                    if let Some(document) = &s.document
+                        && let Some(g) = displayed.and_then(|p| p.geometry())
+                        && let Some(root) = g.nodes.get(&document.root)
+                    {
+                        style.draw_artboard(r, to_screen(root.actual_bounds));
+                    }
+                    self.render_canvas_grid(r, &s, &style);
+                }
                 if let Some(p) = displayed {
                     let _ = r.render_scaled_translated_clipped(
                         viewport,
@@ -183,17 +205,11 @@ impl Widget for AuthorView {
                     );
                     if design_mode && let Some(g) = p.geometry() {
                         if let Some(document) = &s.document {
-                            let to_screen = |rect: Rect| {
-                                Rect::from_min_max(
-                                    viewport.min + s.canvas.pan + rect.min * s.canvas.zoom,
-                                    viewport.min + s.canvas.pan + rect.max * s.canvas.zoom,
-                                )
-                            };
                             if let Some(root) = g.nodes.get(&document.root) {
                                 r.draw_rect(
                                     to_screen(root.actual_bounds),
                                     None,
-                                    Some(StrokeStyle::new(Color32::from_rgb(109, 126, 149), 1.)),
+                                    Some(StrokeStyle::new(style.root, 1.)),
                                 );
                             }
                             let hover = (!s.canvas.show_layout_bounds)
@@ -210,7 +226,7 @@ impl Widget for AuthorView {
                                     Self::draw_dashed_rect(
                                         r,
                                         to_screen(node.actual_bounds),
-                                        Color32::from_rgb(122, 142, 168).with_alpha(145),
+                                        style.container,
                                     );
                                     r.pop_clip();
                                 }
@@ -243,11 +259,7 @@ impl Widget for AuthorView {
                                 viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
                                 viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
                             );
-                            r.draw_rect(
-                                b,
-                                None,
-                                Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.)),
-                            );
+                            r.draw_rect(b, None, Some(StrokeStyle::new(style.accent, 1.)));
                             r.pop_clip();
                         }
                         let content_clip = Rect::from_min_max(
@@ -285,7 +297,7 @@ impl Widget for AuthorView {
                                 Self::draw_dashed_rect(
                                     r,
                                     screen_group,
-                                    Color32::from_rgb(86, 157, 255).with_alpha(150),
+                                    style.accent.with_alpha(150),
                                 );
                                 r.pop_clip();
                             }
@@ -304,7 +316,7 @@ impl Widget for AuthorView {
                                             b,
                                             None,
                                             Some(StrokeStyle::new(
-                                                Color32::from_rgb(86, 157, 255).with_alpha(180),
+                                                style.accent.with_alpha(180),
                                                 1.0,
                                             )),
                                         );
@@ -317,17 +329,14 @@ impl Widget for AuthorView {
                             );
                             r.draw_rect(
                                 screen_rect,
-                                Some(Color32::from_rgb(86, 157, 255).with_alpha(38)),
-                                Some(StrokeStyle::new(
-                                    Color32::from_rgb(86, 157, 255).with_alpha(220),
-                                    1.0,
-                                )),
+                                Some(style.accent.with_alpha(38)),
+                                Some(StrokeStyle::new(style.accent.with_alpha(220), 1.0)),
                             );
                             r.pop_clip();
                         }
                         if !self.guides.is_empty() {
                             r.push_clip(content_clip);
-                            let guide_color = Color32::from_rgb(255, 92, 138);
+                            let guide_color = style.guide;
                             for guide in &self.guides {
                                 let (start, end) = match guide.axis {
                                     GuideAxis::Vertical => {
@@ -371,12 +380,12 @@ impl Widget for AuthorView {
                                     let rect = handle.screen_rect(b);
                                     let highlighted = active_handle == Some(handle);
                                     let fill = if highlighted {
-                                        Color32::from_rgb(86, 157, 255)
+                                        style.accent
                                     } else {
-                                        Color32::from_rgb(245, 248, 255)
+                                        style.handle_fill
                                     };
                                     let stroke = StrokeStyle::new(
-                                        Color32::from_rgb(56, 132, 244),
+                                        style.handle_stroke,
                                         if highlighted { 1.5 } else { 1.25 },
                                     );
                                     r.draw_rect(rect, Some(fill), Some(stroke));
@@ -423,16 +432,13 @@ impl Widget for AuthorView {
                                     );
                                     r.draw_rect(
                                         pill,
-                                        Some(Color32::from_rgb(24, 29, 38).with_alpha(235)),
-                                        Some(StrokeStyle::new(
-                                            Color32::from_rgb(86, 157, 255).with_alpha(210),
-                                            1.0,
-                                        )),
+                                        Some(style.label_fill.with_alpha(235)),
+                                        Some(StrokeStyle::new(style.accent.with_alpha(210), 1.0)),
                                     );
                                     r.draw_text(
                                         pill.min + Vec2::new(6.0, 4.0),
                                         &label,
-                                        Color32::from_rgb(235, 240, 248),
+                                        style.label_text,
                                         11.0,
                                         None,
                                     );
@@ -440,18 +446,18 @@ impl Widget for AuthorView {
                                 r.pop_clip();
                             }
                         }
-                        self.render_linear_reorder_overlay(r, &s, p, g);
-                        self.render_distance_measurements(r, &s, g);
-                        self.render_inline_text_edit(r, &s, g);
+                        self.render_linear_reorder_overlay(r, &s, &style, p, g);
+                        self.render_distance_measurements(r, &s, &style, g);
+                        self.render_inline_text_edit(r, &s, &style, g);
                     }
                 } else {
                     draw_row(r, 1, "在 Project 中打开 UI 布局资源", false);
                 }
                 if design_mode {
-                    self.render_alignment_bar(r, &s);
-                    self.render_zoom_bar(r, &s);
-                    self.render_canvas_rulers(r, &s);
-                    self.render_context_menu(r, &s);
+                    self.render_alignment_bar(r, &s, &style);
+                    self.render_zoom_bar(r, &s, &style);
+                    self.render_canvas_rulers(r, &s, &style);
+                    self.render_context_menu(r, &s, &style);
                 }
             }
         }

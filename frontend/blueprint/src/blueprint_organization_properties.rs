@@ -487,10 +487,8 @@ impl View {
             .as_ref()
             .is_none_or(|controls| controls.generation != draft.generation)
         {
-            self.org.organization_properties_controls = Some(OrganizationPropertiesControls::new(
-                draft,
-                &self.inline_editor.event_once_theme,
-            ));
+            self.org.organization_properties_controls =
+                Some(OrganizationPropertiesControls::new(draft, &self.theme));
         }
         self.org.organization_properties_controls
             .as_mut()
@@ -537,8 +535,11 @@ impl View {
             renderer.draw_rounded_rect(
                 controls.root.bounds(),
                 8.,
-                Some(Color32::from_rgb(29, 38, 47)),
-                Some(stroke(Color32::from_rgb(104, 136, 151), 1.)),
+                Some(self.colors().surface(Color32::from_rgb(29, 38, 47))),
+                Some(stroke(
+                    self.colors().outline(Color32::from_rgb(104, 136, 151)),
+                    1.,
+                )),
             );
             renderer.render_widget(&*controls.root);
         }

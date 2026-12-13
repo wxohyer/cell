@@ -94,6 +94,7 @@ pub struct Switch {
     selection_motion: SelectionMotion,
     spinner_phase: f32,
     reduced_motion: bool,
+    theme_style: Option<fn(&crate::Theme, &mut SwitchStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -144,6 +145,7 @@ impl Switch {
             spinner_phase: 0.,
             reduced_motion: false,
             theme_managed,
+            theme_style: None,
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
@@ -302,6 +304,8 @@ impl Switch {
             self.dirty = true;
         }
     }
+
+    theme_style_setter!(SwitchStyle);
 
     /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut SwitchStyle {
@@ -935,7 +939,11 @@ impl Widget for Switch {
     fn apply_theme(&mut self, theme: &Theme) {
         self.reduced_motion = !theme.motion.enabled || theme.motion.reduced_motion;
         if self.theme_managed {
-            self.apply_resolved_style(SwitchStyle::from_theme_size(theme, self.size));
+            let mut style = SwitchStyle::from_theme_size(theme, self.size);
+            if let Some(customize) = self.theme_style {
+                customize(theme, &mut style);
+            }
+            self.apply_resolved_style(style);
         }
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {

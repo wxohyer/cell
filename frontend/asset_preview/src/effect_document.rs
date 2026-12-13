@@ -104,7 +104,7 @@ impl EffectDocument {
             row.push(button);
         }
         let mut time_label = eui::Label::new("实时烟火");
-        time_label.style_mut().font_size = 11.;
+        time_label.set_theme_style(|_, style| style.font_size = 11.);
         let fire_time = time_label.id();
         row.push(time_label);
 
@@ -155,7 +155,7 @@ impl EffectDocument {
             .expect("fire inspector row slot");
 
         let mut status = eui::Label::new("实时烟火");
-        status.style_mut().font_size = 11.;
+        status.set_theme_style(|_, style| style.font_size = 11.);
         let fire_status = status.id();
         let mut status_vis = eui::Visibility::new(WidgetVisibility::Collapsed);
         status_vis.set_child(Box::new(status));

@@ -275,8 +275,9 @@ impl CellEditor {
                     .add_child(output_root, crate::run_output::RunOutputPanel::mount_slot())
                     .expect("mount output");
             });
-        let (model_tree, model_hierarchy) =
+        let (mut model_tree, model_hierarchy) =
             asset_preview::model_hierarchy::ModelHierarchyPanel::new();
+        declarative.theme().apply_to_subtree(model_tree.as_mut());
         let model_slot = declarative
             .output()
             .id("model-hierarchy")

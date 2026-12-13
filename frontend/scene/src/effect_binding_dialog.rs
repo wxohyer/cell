@@ -830,7 +830,6 @@ impl EffectBindingDialog {
                         .downcast_mut::<eui::TextInput>()
                         .expect("declared effect number field");
                     input.set_text(draft.numbers.get(&field).cloned().unwrap_or_default());
-                    input.style_mut().min_size = Vec2::new(210., 28.);
                 });
             }
             ui.runtime_mut()
@@ -1088,8 +1087,6 @@ fn configure_select(
         );
         select.set_value(index.map(|i| i.to_string()).as_deref());
         select.set_show_search(true);
-        select.style_mut().size = Vec2::new(555., 30.);
-        select.style_mut().popup_width = 570.;
     });
 }
 fn wrap(text: &str) -> String {

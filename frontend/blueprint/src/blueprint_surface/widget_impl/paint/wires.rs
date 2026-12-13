@@ -122,6 +122,7 @@ impl View {
                 PinDirection::Input => (candidate.data_type, definition.data_type),
             });
         BlueprintPaint::draw_wire_drag_trimmed(
+            self.colors(),
             r,
             fixed,
             visual_tip,
@@ -189,6 +190,7 @@ impl View {
             && compatible != Some(false)
         {
             BlueprintPaint::draw_wire_fusion_fade_with_tuning(
+                self.colors(),
                 r,
                 pointer,
                 endpoint,
@@ -203,6 +205,7 @@ impl View {
         }
         if let Some(effect) = release {
             BlueprintPaint::draw_wire_fusion_fade_with_tuning(
+                self.colors(),
                 r,
                 effect.position(),
                 effect.endpoint,
@@ -229,6 +232,7 @@ impl View {
                 BlueprintPaint::push_repulsion_brush(r, effect, scale, tuning.repulsion)
             } else {
                 BlueprintPaint::draw_wire_repulsion_overlay(
+                    self.colors(),
                     r,
                     effect,
                     scale,
@@ -255,7 +259,14 @@ impl View {
         }) = wire_overlay
         {
             BlueprintPaint::draw_wire_conversion_badge(
-                r, pointer, endpoint, from_ty, to_ty, scale, tuning,
+                self.colors(),
+                r,
+                pointer,
+                endpoint,
+                from_ty,
+                to_ty,
+                scale,
+                tuning,
             );
         }
     }

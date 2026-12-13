@@ -1,5 +1,5 @@
-.ui-inspector-toggle { min-height: 24; font-size: 12; padding: 0 8; background: #00000000; border-color: none; color: #bbc2ce; }
+.ui-inspector-toggle { min-height: 24; font-size: 12; padding: 0 8; background: #00000000; border-color: none; color: token(color.text); }
 
-.ui-inspector-event-row { background: #232933; min-height: 32; }
-.ui-inspector-event-action { width: 40; height: 24; padding: 2 8; background: #303844; border-color: #181e27; border-width: 1; corner-radius: 3; color: #ffffff; }
-.ui-inspector-event-more { width: 24; min-height: 24; padding: 0; chevron-size: 0; background: #00000000; border-width: 0; color: #bbc2ce; }
+.ui-inspector-event-row { min-height: 32; }
+.ui-inspector-event-action { width: 40; height: 24; padding: 2 8; border-width: 1; corner-radius: 3; }
+.ui-inspector-event-more { width: 24; min-height: 24; padding: 0; chevron-size: 0; background: #00000000; border-width: 0; color: token(color.text); }

@@ -52,7 +52,7 @@ impl PrefabDocument {
             row.push(button);
         }
         let mut status = eui::Label::new("正在读取预构建…");
-        status.style_mut().font_size = 11.;
+        status.set_theme_style(|_, style| style.font_size = 11.);
         let status_id = status.id();
         row.push(status);
         let toolbar = eui_components::EditToolbar::new(Box::new(row));

@@ -2,7 +2,6 @@
 //! 动态锚点和 Clip 行仍是前端可丢弃的草稿展示。
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{DeclarativeError, Theme, Widget, WidgetFactoryRegistry, WidgetId, WidgetRef};
-use math::Vec2;
 
 thread_local! {
     static TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
@@ -99,8 +98,6 @@ pub fn effect_choice_row(
                 );
                 select.set_value(index.map(|index| index.to_string()).as_deref());
                 select.set_show_search(true);
-                select.style_mut().size = Vec2::new(555., 30.);
-                select.style_mut().popup_width = 570.;
             }))
             .unwrap()
     );
@@ -145,7 +142,6 @@ pub fn effect_number_row(
                     .downcast_mut::<eui::TextInput>()
                     .unwrap();
                 input.set_text(value);
-                input.style_mut().min_size = Vec2::new(210., 28.);
             }))
             .unwrap()
     );
@@ -278,6 +274,27 @@ impl EffectBindingForm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effect_rows_keep_form_dimensions_and_theme_colors() {
+        for theme in [Theme::light(), Theme::dark()] {
+            let mut number = effect_number_row(&theme, "偏移 X", "4").unwrap();
+            let field = number.id("effect-number-input").unwrap();
+            assert!(visit_id(number.take_root().as_mut(), field, &mut |w| {
+                let input = w.as_any().downcast_ref::<eui::TextInput>().unwrap();
+                assert_eq!(input.style().min_size, math::Vec2::new(210., 28.));
+                assert_eq!(input.style().background, theme.palette.field);
+            }));
+            let mut choice = effect_choice_row(&theme, "锚点", vec![], None).unwrap();
+            let field = choice.id("effect-choice-select").unwrap();
+            assert!(visit_id(choice.take_root().as_mut(), field, &mut |w| {
+                let select = w.as_any().downcast_ref::<eui::Select>().unwrap();
+                assert_eq!(select.style().size, math::Vec2::new(555., 30.));
+                assert_eq!(select.style().popup_width, 570.);
+                assert_eq!(select.style().popup_background, theme.palette.elevated);
+            }));
+        }
+    }
 
     #[test]
     fn two_dialog_shells_have_disjoint_controls_and_dynamic_slots() {

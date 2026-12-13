@@ -324,6 +324,67 @@ mod debug_projection_tests {
     }
 
     #[test]
+    fn changing_theme_repaints_cached_nodes_and_flow_wires_without_resetting_print() {
+        use blueprint_editor::NodeTemplate;
+        let mut graph = BlueprintEditor::new();
+        let start = graph.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
+        let print = graph.add_node(NodeTemplate::PrintString, Vec2::new(420., 0.));
+        graph.connect(start, 0, print, 0).unwrap();
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(start), String::new());
+        let view = View::new(Kind::Canvas, views.state.clone());
+        view.render_caches
+            .pan_cache
+            .borrow_mut()
+            .toggle_print(print);
+        let mut scene = eui::UiScene::new(view);
+        let epoch = views.state.borrow().epoch;
+        let mut previous = None;
+        for theme in [
+            eui::Theme::default(),
+            eui::Theme::light(),
+            eui::Theme::default(),
+        ] {
+            scene.set_theme(theme).unwrap();
+            let frame = scene.update(Vec2::new(800., 600.), Default::default());
+            let light = theme.mode == eui::ThemeMode::Light;
+            let canvas = if light {
+                theme.palette.canvas
+            } else {
+                Color32::from_rgb(40, 49, 59)
+            };
+            let flow = if light {
+                theme.palette.muted
+            } else {
+                Color32::from_rgb(245, 245, 245)
+            };
+            let ink = if light {
+                theme.palette.text
+            } else {
+                Color32::from_rgb(242, 246, 252)
+            };
+            assert!(frame.mesh.vertices.iter().any(|v| v.color == canvas));
+            assert!(frame.mesh.glyphs.iter().any(|g| g.color == ink));
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let cache = view.render_caches.pan_cache.borrow();
+            assert!(!cache.print_folded(print, &graph));
+            let mesh = cache.mesh();
+            assert!(
+                mesh.vertices
+                    .iter()
+                    .any(|v| v.color == flow && v.pos.x > 250. && v.pos.x < 380.)
+            );
+            if let Some(old) = previous {
+                assert!(!Arc::ptr_eq(&old, mesh));
+            }
+            previous = Some(mesh.clone());
+        }
+        assert_eq!(views.state.borrow().epoch, epoch);
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
     fn execution_transition_animates_wire_pulse_for_one_second() {
         let mut document = BlueprintEditor::new();
         let begin = document.add_node(
@@ -2436,6 +2497,7 @@ mod tests {
         let mut expected = eui::Renderer::new(&mut font, None);
         expected.push_clip(geometry.bounds);
         BlueprintPaint::draw_wire_drag_trimmed(
+            Default::default(),
             &mut expected,
             start,
             visual_tip,

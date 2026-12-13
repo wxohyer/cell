@@ -37,7 +37,7 @@ impl AuthorView {
         Self::draw_dashed_segment(r, bounds.max, Vec2::new(bounds.min.x, bounds.max.y), color);
         Self::draw_dashed_segment(r, Vec2::new(bounds.min.x, bounds.max.y), bounds.min, color);
     }
-    pub(super) fn render_canvas_grid(&self, r: &mut Renderer, s: &State) {
+    pub(super) fn render_canvas_grid(&self, r: &mut Renderer, s: &State, style: &CanvasStyle) {
         let viewport = self.bounds;
         let zoom = s.canvas.zoom;
         if !zoom.is_finite() || zoom <= 0.0 {
@@ -58,9 +58,9 @@ impl AuthorView {
             .clamp(0.0, 512.0)
             .ceil() as usize;
         let origin = viewport.min + s.canvas.pan;
-        let minor = Color32::from_rgb(46, 53, 64).with_alpha(120);
-        let major = Color32::from_rgb(66, 77, 93).with_alpha(170);
-        let axis = Color32::from_rgb(71, 124, 169).with_alpha(190);
+        let minor = style.minor;
+        let major = style.major;
+        let axis = style.axis;
         r.push_clip(viewport);
         for index in 0..=count_x {
             let grid_index = first_x + index as f32;
@@ -120,7 +120,7 @@ impl AuthorView {
         }
         r.pop_clip();
     }
-    pub(super) fn render_canvas_rulers(&self, r: &mut Renderer, s: &State) {
+    pub(super) fn render_canvas_rulers(&self, r: &mut Renderer, s: &State, style: &CanvasStyle) {
         let viewport = self.bounds;
         let zoom = s.canvas.zoom;
         if !zoom.is_finite() || zoom <= 0.0 {
@@ -136,10 +136,10 @@ impl AuthorView {
             viewport.min,
             Vec2::new(viewport.min.x + CANVAS_RULER_SIZE, viewport.max.y),
         );
-        let ruler_fill = Color32::from_rgb(31, 35, 43);
-        let ruler_line = Color32::from_rgb(76, 87, 103).with_alpha(180);
-        let tick = Color32::from_rgb(136, 148, 166).with_alpha(190);
-        let text = Color32::from_rgb(160, 171, 188);
+        let ruler_fill = style.ruler;
+        let ruler_line = style.ruler_line;
+        let tick = style.tick;
+        let text = style.ruler_text;
         r.push_clip(viewport);
         r.draw_rect(top, Some(ruler_fill), None);
         r.draw_rect(left, Some(ruler_fill), None);
@@ -230,6 +230,7 @@ impl AuthorView {
         &self,
         r: &mut Renderer,
         s: &State,
+        style: &CanvasStyle,
         p: &LayoutPreview,
         g: &PreviewGeometry,
     ) {
@@ -242,24 +243,16 @@ impl AuthorView {
             viewport.max,
         );
         let to_screen = |pt: Vec2| viewport.min + s.canvas.pan + pt * s.canvas.zoom;
-        let accent = Color32::from_rgb(86, 157, 255);
+        let accent = style.accent;
         r.push_clip(content_clip);
 
         // 1. 原位置遮罩与虚线占位框：可落入新位置时虚框消失，否则保留虚框占位
         let orig_screen = Rect::from_min_max(to_screen(drag.base.bounds.min), to_screen(drag.base.bounds.max));
         if !drag.can_drop {
-            r.draw_rect(
-                orig_screen,
-                Some(Color32::from_rgb(28, 30, 35).with_alpha(235)),
-                None,
-            );
+            r.draw_rect(orig_screen, Some(style.background.with_alpha(235)), None);
             Self::draw_dashed_rect(r, orig_screen, accent.with_alpha(195));
         } else {
-            r.draw_rect(
-                orig_screen,
-                Some(Color32::from_rgb(28, 30, 35).with_alpha(180)),
-                None,
-            );
+            r.draw_rect(orig_screen, Some(style.background.with_alpha(180)), None);
         }
 
         // 2. 跟随鼠标自由移动的控件视觉副本
@@ -275,7 +268,7 @@ impl AuthorView {
                 floating_screen.min + Vec2::new(3.0, 5.0),
                 floating_screen.max + Vec2::new(3.0, 5.0),
             ),
-            Some(Color32::from_rgb(0, 0, 0).with_alpha(88)),
+            Some(style.drag_shadow),
             None,
         );
         if let Some(node_geo) = g.nodes.get(&drag.base.node) {
@@ -336,13 +329,13 @@ impl AuthorView {
             let pill = Rect::from_min_max(pill_min, pill_min + Vec2::new(pill_w, pill_h));
             r.draw_rect(
                 pill,
-                Some(Color32::from_rgb(24, 29, 38).with_alpha(238)),
+                Some(style.label_fill.with_alpha(238)),
                 Some(StrokeStyle::new(accent.with_alpha(220), 1.0)),
             );
             r.draw_text(
                 pill.min + Vec2::new(6.0, 4.0),
                 &label,
-                Color32::from_rgb(235, 240, 248),
+                style.label_text,
                 11.0,
                 None,
             );
@@ -350,7 +343,7 @@ impl AuthorView {
         r.pop_clip();
     }
 
-    pub(super) fn render_alignment_bar(&self, r: &mut Renderer, s: &State) {
+    pub(super) fn render_alignment_bar(&self, r: &mut Renderer, s: &State, style: &CanvasStyle) {
         let Some((bar_rect, buttons)) = self.alignment_bar_layout(s) else {
             return;
         };
@@ -359,15 +352,8 @@ impl AuthorView {
             self.bounds.max,
         );
         r.push_clip(content_clip);
-        r.draw_rect(
-            bar_rect,
-            Some(Color32::from_rgb(28, 33, 42).with_alpha(238)),
-            Some(StrokeStyle::new(
-                Color32::from_rgb(86, 102, 126).with_alpha(190),
-                1.0,
-            )),
-        );
-        let sep_color = Color32::from_rgb(76, 88, 106).with_alpha(160);
+        style.draw_panel(r, bar_rect, false);
+        let sep_color = style.toolbar_separator;
         for &(op, rect) in &buttons {
             if matches!(op, UiAlignOp::Top | UiAlignOp::DistributeH) {
                 let sep_x = rect.min.x - 4.0;
@@ -382,19 +368,12 @@ impl AuthorView {
             }
             let hovered = self.hovered_align_op == Some(op);
             if hovered {
-                r.draw_rect(
-                    rect,
-                    Some(Color32::from_rgb(86, 157, 255).with_alpha(64)),
-                    Some(StrokeStyle::new(
-                        Color32::from_rgb(86, 157, 255).with_alpha(190),
-                        1.0,
-                    )),
-                );
+                style.draw_hover(r, rect, false);
             }
             let icon_color = if hovered {
-                Color32::from_rgb(238, 244, 255)
+                style.toolbar_hover
             } else {
-                Color32::from_rgb(190, 200, 214)
+                style.toolbar_icon
             };
             draw_align_op_glyph(r, op, rect, icon_color);
         }
@@ -421,16 +400,13 @@ impl AuthorView {
             );
             r.draw_rect(
                 tip,
-                Some(Color32::from_rgb(24, 29, 38).with_alpha(240)),
-                Some(StrokeStyle::new(
-                    Color32::from_rgb(86, 157, 255).with_alpha(180),
-                    1.0,
-                )),
+                Some(style.label_fill.with_alpha(240)),
+                Some(StrokeStyle::new(style.accent.with_alpha(180), 1.0)),
             );
             r.draw_text(
                 tip.min + Vec2::new(6.0, 4.0),
                 label,
-                Color32::from_rgb(232, 238, 248),
+                style.tooltip_text,
                 11.0,
                 None,
             );
@@ -438,7 +414,7 @@ impl AuthorView {
         r.pop_clip();
     }
 
-    pub(super) fn render_zoom_bar(&self, r: &mut Renderer, s: &State) {
+    pub(super) fn render_zoom_bar(&self, r: &mut Renderer, s: &State, style: &CanvasStyle) {
         let Some((bar_rect, buttons)) = self.zoom_bar_layout(s) else {
             return;
         };
@@ -447,15 +423,8 @@ impl AuthorView {
             self.bounds.max,
         );
         r.push_clip(content_clip);
-        r.draw_rect(
-            bar_rect,
-            Some(Color32::from_rgb(28, 33, 42).with_alpha(238)),
-            Some(StrokeStyle::new(
-                Color32::from_rgb(86, 102, 126).with_alpha(190),
-                1.0,
-            )),
-        );
-        let sep_color = Color32::from_rgb(76, 88, 106).with_alpha(160);
+        style.draw_panel(r, bar_rect, false);
+        let sep_color = style.toolbar_separator;
         let pct_label = format_zoom_percentage(s.canvas.zoom);
         for (button, rect) in buttons {
             if button == ZoomBarButton::FitCanvas {
@@ -471,14 +440,7 @@ impl AuthorView {
             }
             let hovered = self.hovered_zoom_button == Some(button);
             if hovered {
-                r.draw_rect(
-                    rect,
-                    Some(Color32::from_rgb(86, 157, 255).with_alpha(64)),
-                    Some(StrokeStyle::new(
-                        Color32::from_rgb(86, 157, 255).with_alpha(190),
-                        1.0,
-                    )),
-                );
+                style.draw_hover(r, rect, false);
             }
             let label = match button {
                 ZoomBarButton::ZoomOut => "-",
@@ -502,9 +464,9 @@ impl AuthorView {
                 (rect.min.y + (rect.height() - layout.bounds.height()) * 0.5).round(),
             );
             let text_color = if hovered {
-                Color32::from_rgb(238, 244, 255)
+                style.toolbar_hover
             } else {
-                Color32::from_rgb(198, 208, 222)
+                style.toolbar_text
             };
             r.draw_text(text_pos, label, text_color, font_size, None);
         }
@@ -515,6 +477,7 @@ impl AuthorView {
         &self,
         r: &mut Renderer,
         s: &State,
+        style: &CanvasStyle,
         g: &PreviewGeometry,
     ) {
         let Some((source, target)) = self.distance_measure_pair(s, g) else {
@@ -530,8 +493,8 @@ impl AuthorView {
             viewport.max,
         );
         let to_screen = |pt: Vec2| viewport.min + s.canvas.pan + pt * s.canvas.zoom;
-        let line_color = Color32::from_rgb(255, 84, 118);
-        let ext_color = Color32::from_rgb(255, 84, 118).with_alpha(120);
+        let line_color = style.measurement;
+        let ext_color = style.measurement.with_alpha(120);
         r.push_clip(content_clip);
         // 高亮目标参考轮廓
         let target_screen = Rect::from_min_max(to_screen(target.min), to_screen(target.max));
@@ -571,19 +534,19 @@ impl AuthorView {
             let pill = Rect::from_min_max(pill_min, pill_min + Vec2::new(pill_w, pill_h));
             r.draw_rect(
                 pill,
-                Some(Color32::from_rgb(28, 22, 30).with_alpha(236)),
+                Some(style.measurement_fill),
                 Some(StrokeStyle::new(line_color.with_alpha(220), 1.0)),
             );
             let text_pos = Vec2::new(
                 (pill.min.x + (pill.width() - layout.bounds.width()) * 0.5).round(),
                 (pill.min.y + (pill.height() - layout.bounds.height()) * 0.5).round(),
             );
-            r.draw_text(text_pos, &label, Color32::from_rgb(255, 228, 234), 10.0, None);
+            r.draw_text(text_pos, &label, style.measurement_text, 10.0, None);
         }
         r.pop_clip();
     }
 
-    pub(super) fn render_context_menu(&self, r: &mut Renderer, s: &State) {
+    pub(super) fn render_context_menu(&self, r: &mut Renderer, s: &State, style: &CanvasStyle) {
         let Some(menu) = self.interaction.context_menu() else {
             return;
         };
@@ -595,25 +558,8 @@ impl AuthorView {
             self.bounds.max,
         );
         r.push_clip(content_clip);
-        // 阴影层
-        r.draw_rect(
-            Rect::from_min_max(
-                menu_rect.min + Vec2::new(2.0, 4.0),
-                menu_rect.max + Vec2::new(2.0, 4.0),
-            ),
-            Some(Color32::from_rgb(0, 0, 0).with_alpha(90)),
-            None,
-        );
-        // 菜单面板
-        r.draw_rect(
-            menu_rect,
-            Some(Color32::from_rgb(28, 33, 42).with_alpha(246)),
-            Some(StrokeStyle::new(
-                Color32::from_rgb(86, 102, 126).with_alpha(200),
-                1.0,
-            )),
-        );
-        let sep_color = Color32::from_rgb(76, 88, 106).with_alpha(150);
+        style.draw_panel(r, menu_rect, true);
+        let sep_color = style.menu_separator;
         for (i, (item, rect)) in menu.items.iter().zip(rows.iter()).enumerate() {
             if item.separator_before && i > 0 {
                 let sep_y = rect.min.y - 4.0;
@@ -628,31 +574,20 @@ impl AuthorView {
             }
             let hovered = menu.hovered_index == Some(i) && item.enabled;
             if hovered {
-                let (fill, border) = if item.danger {
-                    (
-                        Color32::from_rgb(220, 76, 92).with_alpha(64),
-                        Color32::from_rgb(235, 96, 110).with_alpha(190),
-                    )
-                } else {
-                    (
-                        Color32::from_rgb(86, 157, 255).with_alpha(64),
-                        Color32::from_rgb(86, 157, 255).with_alpha(190),
-                    )
-                };
-                r.draw_rect(*rect, Some(fill), Some(StrokeStyle::new(border, 1.0)));
+                style.draw_hover(r, *rect, item.danger);
             }
             let text_color = if !item.enabled {
-                Color32::from_rgb(112, 122, 138)
+                style.menu_disabled
             } else if item.danger {
                 if hovered {
-                    Color32::from_rgb(255, 200, 206)
+                    style.menu_danger_hover
                 } else {
-                    Color32::from_rgb(242, 126, 136)
+                    style.menu_danger
                 }
             } else if hovered {
-                Color32::from_rgb(240, 246, 255)
+                style.menu_hover
             } else {
-                Color32::from_rgb(214, 222, 234)
+                style.menu_text
             };
             r.draw_text(
                 rect.min + Vec2::new(8.0, 5.0),
@@ -669,6 +604,7 @@ impl AuthorView {
         &self,
         r: &mut Renderer,
         s: &State,
+        style: &CanvasStyle,
         g: &PreviewGeometry,
     ) {
         let Some(edit) = self.interaction.inline_text_edit() else {
@@ -687,8 +623,8 @@ impl AuthorView {
         r.push_clip(content_clip);
         r.draw_rect(
             rect,
-            Some(Color32::from_rgb(22, 27, 36).with_alpha(248)),
-            Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.5)),
+            Some(style.input_fill),
+            Some(StrokeStyle::new(style.accent, 1.5)),
         );
         let inner_clip = Rect::from_min_max(
             rect.min + Vec2::new(4.0, 2.0),
@@ -729,14 +665,14 @@ impl AuthorView {
                     Vec2::new(text_x, text_y - 1.0),
                     Vec2::new(text_x + sel_w, text_y + text_h + 1.0),
                 ),
-                Some(Color32::from_rgb(86, 157, 255).with_alpha(96)),
+                Some(style.input_selection),
                 None,
             );
         }
         r.draw_text(
             Vec2::new(text_x, text_y),
             &display,
-            Color32::from_rgb(240, 244, 252),
+            style.input_text,
             font_size,
             None,
         );
@@ -748,7 +684,7 @@ impl AuthorView {
                     Vec2::new(text_x + preedit_start_w, text_y + text_h),
                     Vec2::new(text_x + caret_offset_x, text_y + text_h + 1.5),
                 ),
-                Some(Color32::from_rgb(138, 192, 255)),
+                Some(style.preedit),
                 None,
             );
         }
@@ -758,7 +694,7 @@ impl AuthorView {
                 Vec2::new(caret_x, text_y),
                 Vec2::new(caret_x + 1.5, text_y + text_h),
             ),
-            Some(Color32::from_rgb(240, 246, 255)),
+            Some(style.caret),
             None,
         );
         r.pop_clip();

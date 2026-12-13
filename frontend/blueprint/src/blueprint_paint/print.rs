@@ -1,3 +1,4 @@
+use crate::blueprint_theme::CanvasColors;
 use blueprint_editor::{BlueprintNode, NodeTemplate};
 use eui::{Renderer, StrokeStyle};
 use math::{Color32, Rect, Vec2};
@@ -31,6 +32,7 @@ impl BlueprintPaint {
     }
 
     pub(super) fn draw_print_toggle(
+        colors: CanvasColors,
         r: &mut Renderer,
         rect: Rect,
         scale: f32,
@@ -49,7 +51,7 @@ impl BlueprintPaint {
                 center + Vec2::new(0., dy) * scale,
                 center + Vec2::new(4., -dy) * scale,
             ],
-            StrokeStyle::new(Color32::from_rgb(220, 211, 231), 1.6 * scale),
+            StrokeStyle::new(colors.text(Color32::from_rgb(220, 211, 231)), 1.6 * scale),
         );
     }
 }

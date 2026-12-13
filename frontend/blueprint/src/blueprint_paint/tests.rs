@@ -120,6 +120,7 @@ fn skipped_pin_redraw_preserves_the_marker_and_leaves_the_label_in_place() {
             );
         } else {
             BlueprintPaint::draw_node_with_pin_state_and_header_skipping(
+                Default::default(),
                 &mut renderer,
                 &connected,
                 viewport,

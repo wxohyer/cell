@@ -138,6 +138,25 @@ pub struct ThemePalette {
     pub danger: Color32,
 }
 
+impl ThemePalette {
+    /// 在主题的 sRGB 字节空间内派生色阶。用于不透明令牌，不做绘制时的 alpha 合成。
+    pub fn blend(base: Color32, ink: Color32, amount: f32) -> Color32 {
+        let amount = amount.clamp(0.0, 1.0);
+        let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * amount).round() as u8;
+        Color32::from_rgba_unmultiplied(
+            mix(base.r(), ink.r()),
+            mix(base.g(), ink.g()),
+            mix(base.b(), ink.b()),
+            mix(base.a(), ink.a()),
+        )
+    }
+
+    /// 选中的导航项底色，与普通悬停表面区分。
+    pub fn selection_surface(&self) -> Color32 {
+        Self::blend(self.surface, self.accent, 0.11)
+    }
+}
+
 /// 控件设计语言中共享的尺寸令牌。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThemeMetrics {
@@ -275,18 +294,18 @@ impl ThemeDefinition {
             mode: ThemeMode::Light,
             density: ThemeDensity::Compact,
             palette: ThemePaletteDefinition {
-                canvas: SrgbColor::rgb(0xf4, 0xf7, 0xfa),
+                canvas: SrgbColor::rgb(0xed, 0xf1, 0xf6),
                 surface: SrgbColor::rgb(0xff, 0xff, 0xff),
-                elevated: SrgbColor::rgb(0xf0, 0xf4, 0xf8),
-                field: SrgbColor::rgb(0xf8, 0xfa, 0xfc),
-                border: SrgbColor::rgb(0xc5, 0xcf, 0xda),
-                text: SrgbColor::rgb(0x1b, 0x24, 0x2e),
-                muted: SrgbColor::rgb(0x62, 0x70, 0x80),
-                accent: SrgbColor::rgb(0x00, 0x78, 0xd4),
+                elevated: SrgbColor::rgb(0xe5, 0xeb, 0xf3),
+                field: SrgbColor::rgb(0xf6, 0xf8, 0xfb),
+                border: SrgbColor::rgb(0xca, 0xd3, 0xdf),
+                text: SrgbColor::rgb(0x1c, 0x29, 0x3d),
+                muted: SrgbColor::rgb(0x53, 0x64, 0x7b),
+                accent: SrgbColor::rgb(0x20, 0x5a, 0xce),
                 on_accent: SrgbColor::rgb(0xff, 0xff, 0xff),
-                success: SrgbColor::rgb(0x1f, 0x91, 0x55),
-                warning: SrgbColor::rgb(0xb7, 0x6e, 0x00),
-                danger: SrgbColor::rgb(0xc4, 0x2b, 0x34),
+                success: SrgbColor::rgb(0x11, 0x6e, 0x50),
+                warning: SrgbColor::rgb(0x94, 0x52, 0x07),
+                danger: SrgbColor::rgb(0xb4, 0x26, 0x41),
             },
             metrics: ThemeMetrics::default(),
             typography: ThemeTypography::default(),
@@ -799,6 +818,26 @@ mod tests {
         assert!(contrast_ratio(dark.palette.text, dark.palette.surface) >= 4.5);
         assert!(contrast_ratio(dark.palette.on_accent, dark.palette.accent) >= 4.5);
         assert!(contrast_ratio(light.palette.on_accent, light.palette.accent) >= 4.5);
+    }
+
+    #[test]
+    fn light_editor_roles_stay_legible_on_layered_surfaces() {
+        let p = Theme::light().palette;
+        for bg in [
+            p.surface,
+            p.field,
+            p.canvas,
+            p.elevated,
+            p.selection_surface(),
+        ] {
+            for fg in [p.text, p.muted, p.accent] {
+                assert!(contrast_ratio(fg, bg) >= 4.5, "{fg:?} on {bg:?}");
+            }
+        }
+        for fg in [p.warning, p.danger, p.success] {
+            assert!(contrast_ratio(fg, p.canvas) >= 4.5);
+        }
+        assert_ne!(p.selection_surface(), p.elevated);
     }
 
     #[test]

@@ -67,6 +67,7 @@ pub struct Checkbox {
     interaction_motion: InteractionMotion,
     selection_motion: SelectionMotion,
     mixed_motion: SelectionMotion,
+    theme_style: Option<fn(&crate::Theme, &mut CheckboxStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -107,6 +108,7 @@ impl Checkbox {
             selection_motion: SelectionMotion::default(),
             mixed_motion: SelectionMotion::default(),
             theme_managed,
+            theme_style: None,
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
@@ -213,6 +215,8 @@ impl Checkbox {
     pub fn style(&self) -> &CheckboxStyle {
         &self.style
     }
+
+    theme_style_setter!(CheckboxStyle);
 
     /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut CheckboxStyle {
@@ -700,7 +704,11 @@ impl Widget for Checkbox {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.apply_resolved_style(CheckboxStyle::from_theme(theme));
+            let mut style = CheckboxStyle::from_theme(theme);
+            if let Some(customize) = self.theme_style {
+                customize(theme, &mut style);
+            }
+            self.apply_resolved_style(style);
         }
     }
 

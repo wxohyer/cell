@@ -56,9 +56,11 @@ impl MaterialDocument {
         let viewport_id = viewport.id();
         let mut models = eui::Select::from_options(shape_options(&[]));
         models.set_value(Some("sphere"));
-        models.style_mut().size = Vec2::new(190., 28.);
-        models.style_mut().popup_width = 360.;
-        models.style_mut().font_size = 12.;
+        models.set_theme_style(|_, style| {
+            style.size = Vec2::new(190., 28.);
+            style.popup_width = 360.;
+            style.font_size = 12.;
+        });
         models.set_show_search(true);
         let model_select = models.id();
         let mut ground = eui::Checkbox::new("地面");
@@ -93,7 +95,7 @@ impl MaterialDocument {
         let tools = eui_components::ViewportTools::new(Box::new(viewport), Box::new(toolbar))
             .expect("material preview toolbar");
         let mut status = eui::Label::new("正在读取材质…");
-        status.style_mut().font_size = 11.;
+        status.set_theme_style(|_, style| style.font_size = 11.);
         let status_id = status.id();
         let mut status_scroll = eui::widgets::ScrollView::with_content(Box::new(status));
         status_scroll.set_padding(Vec2::ZERO);

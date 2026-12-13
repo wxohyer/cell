@@ -153,6 +153,7 @@ pub struct Select {
     row_bounds: Vec<(SelectRow, Rect)>,
     available_bounds: Option<Rect>,
     style: SelectStyle,
+    placeholder_override: Option<String>,
     options: Vec<SelectOption>,
     option_semantic_ids: Vec<WidgetId>,
     groups: Vec<SelectGroup>,
@@ -172,6 +173,7 @@ pub struct Select {
     pointer_down: bool,
     focused: bool,
     focus_visible: bool,
+    theme_style: Option<fn(&crate::Theme, &mut SelectStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -264,6 +266,7 @@ impl Select {
             row_bounds: Vec::new(),
             available_bounds: None,
             style,
+            placeholder_override: None,
             options,
             option_semantic_ids,
             groups: Vec::new(),
@@ -284,6 +287,7 @@ impl Select {
             focused: false,
             focus_visible: false,
             theme_managed,
+            theme_style: None,
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
@@ -546,6 +550,23 @@ impl Select {
     pub fn style(&self) -> &SelectStyle {
         &self.style
     }
+
+    /// 无选项时显示的提示文字，优先采用运行时提供的内容。
+    pub fn placeholder(&self) -> &str {
+        self.placeholder_override
+            .as_deref()
+            .unwrap_or(&self.style.placeholder)
+    }
+
+    /// 单独更新提示文字，保留主题与声明式样式所有权。传入 None 恢复样式中的提示。
+    pub fn set_placeholder_override(&mut self, placeholder: Option<String>) {
+        if self.placeholder_override != placeholder {
+            self.placeholder_override = placeholder;
+            self.dirty = true;
+        }
+    }
+
+    theme_style_setter!(SelectStyle);
 
     /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut SelectStyle {
@@ -980,7 +1001,7 @@ impl Select {
         } else if let Some(option) = self.selected_option() {
             (option.label(), self.style.text_color)
         } else {
-            (&self.style.placeholder, self.style.placeholder_color)
+            (self.placeholder(), self.style.placeholder_color)
         }
     }
 
@@ -1190,6 +1211,9 @@ impl Widget for Select {
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.style = SelectStyle::from_theme(theme);
+            if let Some(customize) = self.theme_style {
+                customize(theme, &mut self.style);
+            }
             self.layout_dirty = true;
             self.dirty = true;
         }
@@ -1787,6 +1811,20 @@ mod tests {
     use super::*;
     use crate::widgets::widget::BoundedSemanticsWidget;
     use crate::widgets::widget::PointerState;
+
+    #[test]
+    fn runtime_placeholder_keeps_theme_ownership_and_can_be_cleared() {
+        let mut select = Select::default();
+        select.mark_clean();
+        select.set_placeholder_override(Some("多个值".into()));
+        assert_eq!(select.invalidation(), WidgetInvalidation::Paint);
+        let theme = Theme::light();
+        select.apply_theme(&theme);
+        assert_eq!(select.display_text(), ("多个值", theme.palette.muted));
+        assert_eq!(select.style().background, theme.palette.field);
+        select.set_placeholder_override(None);
+        assert_eq!(select.display_text().0, select.style().placeholder);
+    }
 
     #[test]
     fn select_assistive_actions_use_the_same_selection_event_and_stable_option_keys() {

@@ -32,6 +32,7 @@ pub struct ScrollView {
     dirty: bool,
     layout_dirty: bool,
     in_layout: bool,
+    theme_style: Option<fn(&crate::Theme, &mut PanelStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
 }
@@ -74,6 +75,7 @@ impl ScrollView {
             layout_dirty: true,
             in_layout: false,
             theme_managed: false,
+            theme_style: None,
             declarative_managed: false,
         }
     }
@@ -156,6 +158,8 @@ impl ScrollView {
     pub fn style(&self) -> &PanelStyle {
         &self.style
     }
+
+    theme_style_setter!(PanelStyle);
 
     /// 获取滚动视图样式的可变引用。
     pub fn style_mut(&mut self) -> &mut PanelStyle {
@@ -969,6 +973,9 @@ impl Widget for ScrollView {
                 shadow: None,
                 ..PanelStyle::from_theme(theme)
             };
+            if let Some(customize) = self.theme_style {
+                customize(theme, &mut self.style);
+            }
             self.dirty = true;
             self.layout_dirty = true;
         }

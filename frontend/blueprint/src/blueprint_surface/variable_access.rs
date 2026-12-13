@@ -232,7 +232,7 @@ impl View {
 
     fn open_variable_access_menu(&mut self, drop: BlueprintVariableDrop, position: Vec2) -> bool {
         let mut menu = ContextMenu::themed();
-        menu.apply_theme(&self.inline_editor.event_once_theme);
+        menu.apply_theme(&self.theme);
         menu.set_capture_keyboard(true);
         let get = MenuItem::new(format!("Get {}", drop.label)).with_shortcut("Ctrl / ⌘ 拖放");
         let set = MenuItem::new(format!("Set {}", drop.label)).with_shortcut("Alt / ⌥ 拖放");

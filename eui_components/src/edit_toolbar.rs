@@ -104,13 +104,29 @@ pub fn edit_toolbar_button(label: &str, icon: &'static str) -> eui::Button {
 /// The same compact button style with an already parsed declarative icon.
 pub fn edit_toolbar_button_with_icon_ref(label: &str, icon: eui::IconRef) -> eui::Button {
     let mut button = eui::Button::new(label).with_icon_ref(icon);
-    let style = button.style_mut();
-    style.font_size = 11.;
-    style.padding = Vec2::new(8., 5.);
-    style.min_size = Vec2::new(28., 28.);
-    style.border_width = 0.;
-    style.shadow = None;
-    style.normal.background = math::Color32::from_rgba_unmultiplied(0, 0, 0, 0);
-    style.disabled.background = style.normal.background;
+    button.set_theme_style(|theme, style| {
+        style.font_size = 11.;
+        style.padding = Vec2::new(8., 5.);
+        style.min_size = Vec2::new(28., 28.);
+        style.border_width = 0.;
+        style.shadow = None;
+        style.normal.background = math::Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+        style.disabled.background = style.normal.background;
+        style.hover.background = theme.palette.elevated;
+        style.pressed.background = theme.palette.selection_surface();
+    });
     button
+}
+
+#[test]
+fn toolbar_button_keeps_compact_layout_and_follows_theme() {
+    let mut button = edit_toolbar_button("适应场景", "cell/editor/axis");
+    for theme in [eui::Theme::light(), eui::Theme::dark()] {
+        theme.apply_to_subtree(&mut button);
+        let style = button.style();
+        assert_eq!(style.normal.text_color, theme.palette.text);
+        assert_eq!(style.disabled.text_color, theme.palette.muted);
+        assert_eq!(style.normal.background.a(), 0);
+        assert_eq!(style.min_size, Vec2::splat(28.));
+    }
 }

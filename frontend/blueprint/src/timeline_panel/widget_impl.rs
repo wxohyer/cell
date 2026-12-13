@@ -3,6 +3,12 @@
 use super::*;
 
 impl Widget for BlueprintTimelinePanel {
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        let colors = crate::blueprint_theme::CanvasColors::from_theme(theme);
+        self.dirty |= self.colors != colors;
+        self.colors = colors;
+        crate::blueprint_theme::theme_input(&mut self.rename_input, theme);
+    }
     fn id(&self) -> WidgetId {
         self.id
     }

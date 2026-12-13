@@ -18,16 +18,20 @@ use ui_editor::layout_document::{
     ChildLink, EuiSlotExt, LayoutDocument, StoredAlign, StoredItemLayout, StoredSlot, UiLayoutNode,
 };
 
-fn fixture(
-    parent_tag: &str,
-) -> (
+type InspectorFixture = (
     UiAuthorViews,
     DeclarativeUi,
     UiWidgetInspector,
     Arc<LayoutDocument>,
     UiNodeId,
     (ProjectId, AssetId),
-) {
+);
+
+fn fixture(parent_tag: &str) -> InspectorFixture {
+    fixture_with_theme(parent_tag, Theme::dark())
+}
+
+fn fixture_with_theme(parent_tag: &str, theme: Theme) -> InspectorFixture {
     let views = UiAuthorViews::new();
     let mut document = LayoutDocument::new("Inspector", UiLayoutNode::new(parent_tag));
     let button = UiLayoutNode::new("Button");
@@ -66,7 +70,7 @@ fn fixture(
         crate::INSPECTOR_STYLES,
         &factories,
         BTreeMap::<String, UiValue>::new(),
-        Theme::dark(),
+        theme,
         FontAtlas::default(),
     )
     .unwrap();

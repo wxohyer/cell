@@ -23,7 +23,6 @@ impl ToolButton {
         let mut button = eui_components::edit_toolbar_button_with_icon_ref("", icon.clone());
         button.set_icon_ref(None);
         button.set_enabled(false);
-        button.style_mut().padding = Vec2::splat(6.);
         Self {
             button,
             label,
@@ -41,6 +40,9 @@ impl ToolButton {
     }
 }
 impl Widget for ToolButton {
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.button.apply_theme(theme);
+    }
     fn id(&self) -> WidgetId {
         self.button.id()
     }
@@ -60,7 +62,7 @@ impl Widget for ToolButton {
             renderer.draw_rounded_rect(
                 self.bounds(),
                 CornerRadii::same(4.),
-                Some(Color32::from_rgba_unmultiplied(40, 117, 150, 90)),
+                Some(self.button.style().pressed.background),
                 Some(StrokeStyle::new(
                     self.button
                         .style()

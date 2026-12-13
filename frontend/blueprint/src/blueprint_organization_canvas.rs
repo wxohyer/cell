@@ -53,12 +53,20 @@ impl OrganizationControls {
             visitor(&*self.root);
         }
     }
-    pub(super) fn render(&self, renderer: &mut Renderer) {
+    pub(super) fn render(
+        &self,
+        renderer: &mut Renderer,
+        colors: crate::blueprint_theme::CanvasColors,
+    ) {
         if self.visible {
             renderer.draw_rounded_rect(
                 self.root.bounds(),
                 4.,
-                Some(Color32::from_rgba_unmultiplied(24, 30, 37, 235)),
+                Some(
+                    colors
+                        .surface(Color32::from_rgb(24, 30, 37))
+                        .with_alpha(235),
+                ),
                 None,
             );
             renderer.render_widget(&*self.root);
@@ -743,7 +751,8 @@ impl View {
             origin,
             scale,
         ) {
-            BlueprintPaint::draw_routed_wire(
+            BlueprintPaint::draw_themed_routed_wire(
+                self.colors(),
                 renderer,
                 start,
                 end,
@@ -886,7 +895,7 @@ impl View {
             || (scope_changed && state.read_only && state.author.context.is_none())
         {
             self.org.organization_controls =
-                OrganizationControls::new(state.author.context, &self.inline_editor.event_once_theme);
+                OrganizationControls::new(state.author.context, &self.theme);
         }
         self.org.organization_controls.context = state.author.context;
         self.org.organization_controls.view_key = view_key;
@@ -894,7 +903,13 @@ impl View {
             self.org.presented_layout_generation = state.org.organization_layout_generation;
             self.camera.fitted.set(None);
         }
+        let was_visible = self.org.organization_controls.visible;
         self.org.organization_controls.sync(&state);
+        if !was_visible && self.org.organization_controls.visible {
+            // 未显示的组织工具不在当前画布子树中，首次显示时补齐最新主题。
+            self.theme
+                .apply_to_subtree(&mut *self.org.organization_controls.root);
+        }
         self.org.organization_controls.arrange(self.bounds);
         drop(state);
         self.sync_organization_properties_controls();
@@ -1224,7 +1239,7 @@ impl View {
             return false;
         }
         self.org.organization_menu = eui::ContextMenu::themed();
-        self.org.organization_menu.apply_theme(&self.inline_editor.event_once_theme);
+        self.org.organization_menu.apply_theme(&self.theme);
         let items = Self::organization_menu_items(&state)
             .into_iter()
             .map(|(item, intent)| (self.org.organization_menu.add_item(item), intent))
@@ -1611,8 +1626,17 @@ impl View {
             let header_alpha = c[3].saturating_add(45);
             let luminance =
                 (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.;
+            // 注释色来自作品，标题带叠在正文之上。只根据实际底色选择文字。
+            let alpha = c[3] as f32 / 255.;
+            let body = self.colors().0.map_or(luminance * alpha, |p| {
+                let bg = (0.2126 * p.canvas.r() as f32
+                    + 0.7152 * p.canvas.g() as f32
+                    + 0.0722 * p.canvas.b() as f32)
+                    / 255.;
+                luminance * alpha + bg * (1. - alpha)
+            });
             let header_light = luminance * (header_alpha as f32 / 255.)
-                + 0.16 * (1. - header_alpha as f32 / 255.)
+                + self.colors().0.map_or(0.16, |_| body) * (1. - header_alpha as f32 / 255.)
                 > 0.6;
             let foreground = if header_light {
                 Color32::from_rgb(25, 34, 46)
@@ -1677,7 +1701,7 @@ impl View {
                     renderer,
                     Vec2::new(rect.min.x + 14. * scale, header.max.y + 10. * scale),
                     description,
-                    if luminance * (c[3] as f32 / 255.) > 0.6 {
+                    if body > 0.6 {
                         Color32::from_rgb(51, 62, 78)
                     } else {
                         Color32::from_rgb(170, 188, 208)
@@ -1695,7 +1719,7 @@ impl View {
                 None,
                 Some(stroke(
                     if selected {
-                        Color32::from_rgb(88, 190, 245)
+                        self.colors().accent(Color32::from_rgb(88, 190, 245))
                     } else {
                         Color32::from_rgba_unmultiplied(c[0], c[1], c[2], 130)
                     },
@@ -1729,24 +1753,24 @@ impl View {
             renderer.draw_rounded_rect(
                 rect,
                 7. * scale,
-                Some(Color32::from_rgb(37, 52, 64)),
+                Some(self.colors().surface(Color32::from_rgb(37, 52, 64))),
                 Some(stroke(
                     if state.org.selected_presentation == Some(group.id) {
-                        Color32::white()
+                        self.colors().accent(Color32::white())
                     } else {
-                        Color32::from_rgb(102, 164, 184)
+                        self.colors().outline(Color32::from_rgb(102, 164, 184))
                     },
                     1.5,
                 )),
             );
             renderer.push_clip(rect);
-            text(
+            self.text(
                 renderer,
                 rect.min + Vec2::new(12., 12.) * scale,
                 &group.title,
                 14. * scale,
             );
-            text(
+            self.text(
                 renderer,
                 rect.min + Vec2::new(12., 40.) * scale,
                 &format!("{} 个节点 · 双击进入", group.members.len()),
@@ -1775,7 +1799,7 @@ impl View {
                     renderer.draw_circle(
                         point,
                         (4. * scale).max(2.),
-                        Some(crate::blueprint_paint::pin_color(pin.data_type)),
+                        Some(self.colors().pin(pin.data_type)),
                         None,
                     );
                     let p = if output {
@@ -1784,7 +1808,7 @@ impl View {
                         point + Vec2::new(8., -15.) * scale
                     };
                     renderer.push_clip(rect);
-                    text(
+                    self.text(
                         renderer,
                         p,
                         &format!("{} / {}", node.title, pin.label),
@@ -1800,6 +1824,7 @@ impl View {
                     let rect = projection::interface_rect(document, group, output, origin, scale);
                     let pins = projection::group_pins(document, group, output);
                     BlueprintPaint::draw_interface_card(
+                        self.colors(),
                         renderer,
                         rect,
                         output,
@@ -1837,7 +1862,8 @@ impl View {
                             } else {
                                 (point, inner)
                             };
-                            BlueprintPaint::draw_routed_wire(
+                            BlueprintPaint::draw_themed_routed_wire(
+                                self.colors(),
                                 renderer,
                                 from,
                                 to,
@@ -1848,6 +1874,7 @@ impl View {
                             );
                         }
                         BlueprintPaint::draw_interface_pin(
+                            self.colors(),
                             renderer,
                             point,
                             pin.data_type,
@@ -1855,6 +1882,7 @@ impl View {
                             scale,
                         );
                         BlueprintPaint::draw_interface_pin_label(
+                            self.colors(),
                             renderer,
                             rect,
                             point,
@@ -1879,7 +1907,7 @@ impl View {
             }
             titles.reverse();
             let label = format!("主画布 / {}", titles.join(" / "));
-            text(renderer, self.bounds.min + Vec2::new(12., 12.), &label, 12.);
+            self.text(renderer, self.bounds.min + Vec2::new(12., 12.), &label, 12.);
         }
     }
 }

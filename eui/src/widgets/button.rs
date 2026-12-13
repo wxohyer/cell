@@ -59,6 +59,7 @@ pub struct Button {
     theme: Theme,
     activation_focus_policy: crate::ActivationFocusPolicy,
     motion: InteractionMotion,
+    theme_style: Option<fn(&crate::Theme, &mut ButtonStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -94,6 +95,7 @@ impl Button {
             activation_focus_policy: crate::ActivationFocusPolicy::Default,
             motion: InteractionMotion::default(),
             theme_managed: true,
+            theme_style: None,
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
@@ -141,10 +143,18 @@ impl Button {
     /// 按当前主题重新解析语义外观并保留尺寸等级，不产生用户动作。
     pub fn set_kind(&mut self, kind: ButtonKind) {
         if self.style.kind != kind {
-            let mut style = ButtonStyle::from_theme_kind(&self.theme, kind);
-            self.size.apply(&mut style);
-            self.apply_resolved_style(style);
+            self.refresh_kind_style(kind);
         }
+    }
+    fn refresh_kind_style(&mut self, kind: ButtonKind) {
+        let mut style = ButtonStyle::from_theme_kind(&self.theme, kind);
+        self.size.apply(&mut style);
+        if self.theme_managed
+            && let Some(customize) = self.theme_style
+        {
+            customize(&self.theme, &mut style);
+        }
+        self.apply_resolved_style(style);
     }
     /// 返回当前尺寸等级。
     pub fn size(&self) -> ButtonSize {
@@ -153,6 +163,10 @@ impl Button {
     /// 应用预设高度、字号、内边距与圆角，再按几何差异更新失效。
     pub fn set_size(&mut self, size: ButtonSize) {
         self.size = size;
+        if self.theme_managed && self.theme_style.is_some() {
+            self.refresh_kind_style(self.style.kind);
+            return;
+        }
         let mut style = self.style;
         size.apply(&mut style);
         self.apply_resolved_style(style);
@@ -274,6 +288,8 @@ impl Button {
     pub fn style(&self) -> &ButtonStyle {
         &self.style
     }
+
+    theme_style_setter!(ButtonStyle);
 
     /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut ButtonStyle {
@@ -822,9 +838,7 @@ impl Widget for Button {
         self.theme = theme.clone();
         self.reduced_motion = theme.motion.reduced_motion;
         if self.theme_managed {
-            let mut style = ButtonStyle::from_theme_kind(theme, self.style.kind);
-            self.size.apply(&mut style);
-            self.apply_resolved_style(style);
+            self.refresh_kind_style(self.style.kind);
         }
     }
 

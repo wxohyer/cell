@@ -657,7 +657,6 @@ struct ViewInlineEditorState {
     field_select: eui::Select,
     field_checkbox: eui::Checkbox,
     event_once_menu: eui::ContextMenu,
-    event_once_theme: eui::Theme,
     field: Option<FieldLease>,
     field_inline: Option<Rect>,
     literal_pin: Option<BlueprintPinId>,
@@ -700,6 +699,7 @@ impl ViewRenderCaches {
 
 /// 真实蓝图画布 Widget，持有局部输入草稿、组织控件、相机与绘制缓存，投影共享 State。
 struct View {
+    theme: eui::Theme,
     id: WidgetId,
     bounds: Rect,
     kind: Kind,
@@ -784,14 +784,22 @@ fn node_icon(template: blueprint_editor::NodeTemplate) -> eui::IconRef {
         _ => crate::blueprint_paint::flow_control_icon(template).unwrap_or(icons::FUNCTION),
     }
 }
-fn color() -> Color32 {
-    Color32::from_rgb(204, 211, 224)
-}
 fn stroke(c: Color32, width: f32) -> StrokeStyle {
     StrokeStyle { color: c, width }
 }
-fn text(r: &mut Renderer, p: Vec2, s: &str, size: f32) {
-    r.draw_text(p, s, color(), size, None);
+impl View {
+    fn colors(&self) -> crate::blueprint_theme::CanvasColors {
+        crate::blueprint_theme::CanvasColors::from_theme(&self.theme)
+    }
+    fn text(&self, r: &mut Renderer, p: Vec2, s: &str, size: f32) {
+        r.draw_text(
+            p,
+            s,
+            self.colors().text(Color32::from_rgb(204, 211, 224)),
+            size,
+            None,
+        );
+    }
 }
 
 mod surface_impl;

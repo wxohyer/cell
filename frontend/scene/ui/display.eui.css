@@ -1,8 +1,8 @@
 #scene-display-panel { arrow-size: 10; arrow-stroke-width: 1; }
 .scene-display-body { padding: 2 4; spacing: 4; }
 .scene-display-row { spacing: 6; }
-.scene-display-row-label { font-size: 11; min-width: 78; min-height: 28; color: #ffffff; }
-.scene-display-select { width: 158; height: 28; font-size: 11; popup-width: 220; color: #ffffff; }
-.scene-display-number { width: 158; height: 28; font-size: 11; color: #ffffff; }
-.scene-display-note { font-size: 11; color: #ffffff; }
+.scene-display-row-label { font-size: 11; min-width: 78; min-height: 28; color: token(color.text); }
+.scene-display-select { width: 158; height: 28; font-size: 11; popup-width: 220; color: token(color.text); }
+.scene-display-number { width: 158; height: 28; font-size: 11; color: token(color.text); }
+.scene-display-note { font-size: 11; color: token(color.muted); }
 .scene-display-scroll { border-width: 0; border-color: none; shadow: none; }

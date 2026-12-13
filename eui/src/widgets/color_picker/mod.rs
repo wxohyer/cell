@@ -154,6 +154,9 @@ impl Widget for ColorPicker {
             } else {
                 14.
             };
+            if let Some(customize) = self.model.theme_style {
+                customize(theme, &mut self.style);
+            }
             self.model.layout_dirty = true;
             self.model.dirty = true;
         }

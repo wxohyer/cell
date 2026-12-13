@@ -44,29 +44,34 @@ pub struct ModelHierarchyPanel {
 
 impl ModelHierarchyPanel {
     pub fn new() -> (WidgetRef, Self) {
-        let tree = TreeView::with_style(TreeViewStyle::compact_from_theme(&eui::Theme::default()));
+        let mut tree = TreeView::new();
+        tree.set_theme_style(|theme, style| *style = TreeViewStyle::compact_from_theme(theme));
         let tree_id = tree.id();
         let mut scroll = ScrollView::with_content(Box::new(tree));
         scroll.set_allow_horizontal_scroll(false);
         scroll.set_padding(Vec2::ZERO);
-        let scroll_style = scroll.style_mut();
-        scroll_style.background = None;
-        scroll_style.border_color = None;
-        scroll_style.border_width = 0.;
-        scroll_style.shadow = None;
-        scroll_style.scrollbar.overlay = true;
+        scroll.set_theme_style(|_, style| {
+            style.background = None;
+            style.border_color = None;
+            style.border_width = 0.;
+            style.shadow = None;
+            style.scrollbar.overlay = true;
+        });
         let mut search = TextInput::new();
         search.set_placeholder("搜索节点…");
-        search.style_mut().font_size = 12.;
-        search.style_mut().min_size = Vec2::new(120., 28.);
+        search.set_theme_style(|_, style| {
+            style.font_size = 12.;
+            style.min_size = Vec2::new(120., 28.);
+        });
         search.set_enabled(false);
         search.set_prefix_icon(Some(IconRef::from_static("cell/navigation/search")));
         let mut footer = Label::new("没有模型节点");
-        let footer_style = footer.style_mut();
-        footer_style.font_size = 11.;
-        footer_style.line_height = 1.2;
-        footer_style.padding = Vec2::ZERO;
-        footer_style.text_color = eui::Theme::default().palette.muted;
+        footer.set_theme_style(|theme, style| {
+            style.font_size = 11.;
+            style.line_height = 1.2;
+            style.padding = Vec2::ZERO;
+            style.text_color = theme.palette.muted;
+        });
         let panel = Self {
             tree: tree_id,
             search: search.id(),
@@ -375,6 +380,29 @@ fn project_rows(
         )
     };
     (roots, text)
+}
+
+#[cfg(test)]
+#[test]
+fn model_hierarchy_keeps_compact_rows_and_muted_footer_across_theme_changes() {
+    let (root, panel) = ModelHierarchyPanel::new();
+    let mut scene = UiScene::from_boxed(root);
+    for theme in [eui::Theme::light(), eui::Theme::default()] {
+        scene.set_theme(theme).unwrap();
+        scene
+            .with_widget(panel.tree, |widget| {
+                let tree = widget.as_any().downcast_ref::<TreeView>().unwrap();
+                assert_eq!(*tree.style(), TreeViewStyle::compact_from_theme(&theme));
+            })
+            .unwrap();
+        scene
+            .with_widget(panel.footer, |widget| {
+                let footer = widget.as_any().downcast_ref::<Label>().unwrap();
+                assert_eq!(footer.style().text_color, theme.palette.muted);
+                assert_eq!(footer.style().font_size, 11.);
+            })
+            .unwrap();
+    }
 }
 
 #[cfg(test)]

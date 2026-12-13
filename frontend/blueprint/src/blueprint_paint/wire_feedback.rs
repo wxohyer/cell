@@ -1,11 +1,12 @@
 //! 拖线期间的端点、类型提示和液化叠加层。互斥间距由 repulsion 求解。
+use crate::blueprint_theme::CanvasColors;
 use blueprint_editor::PinType;
 use eui::{Renderer, StrokeStyle, UiLiquifyBulgeBrush};
 use math::{Color32, Rect, Vec2};
 
 use super::{
     BlueprintPaint, REPULSION_TIP_RADIUS, Repulsion, WIRE_RING_WIDTH, is_implicit_conversion,
-    pin::flow_chevron, pin_color, style::blend_color,
+    pin::flow_chevron, style::blend_color,
 };
 use crate::pin_effects::{PinEffectsTuning, PinFusionConfig, PinRepulsionConfig};
 
@@ -113,6 +114,7 @@ impl BlueprintPaint {
 
     /// 在所有引脚覆层之上绘制隐式类型转换提示胶囊，避免被上方引脚或连线遮挡。
     pub(crate) fn draw_wire_conversion_badge(
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         pointer: Vec2,
         endpoint: Vec2,
@@ -126,6 +128,7 @@ impl BlueprintPaint {
         }
         let shape = WireFusion::at_with_config(pointer.distance(endpoint), scale, tuning.fusion);
         draw_implicit_conversion_badge(
+            colors,
             renderer,
             pointer.lerp(endpoint, 0.5),
             from_ty,
@@ -149,6 +152,7 @@ impl BlueprintPaint {
         conversion: Option<(PinType, PinType)>,
     ) {
         Self::draw_wire_fusion_fade_with_tuning(
+            CanvasColors::default(),
             renderer,
             pointer,
             endpoint,
@@ -172,6 +176,7 @@ impl BlueprintPaint {
         opacity: f32,
     ) {
         Self::draw_wire_fusion_fade_with_tuning(
+            CanvasColors::default(),
             renderer,
             pointer,
             endpoint,
@@ -187,6 +192,7 @@ impl BlueprintPaint {
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_wire_fusion_fade_with_tuning(
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         pointer: Vec2,
         endpoint: Vec2,
@@ -203,11 +209,11 @@ impl BlueprintPaint {
         let shape = WireFusion::at_with_config(distance, scale, fusion);
         let clamped_opacity = opacity.clamp(0., 1.);
         if compatible == Some(true) {
-            let base_color = pin_color(data_type);
+            let base_color = colors.pin(data_type);
             let fusion_color = match target_type {
                 Some(target) if target != data_type => blend_color(
                     base_color,
-                    pin_color(target),
+                    colors.pin(target),
                     fusion.target_color_mix * shape.strength,
                 ),
                 _ => base_color,
@@ -229,7 +235,7 @@ impl BlueprintPaint {
             );
             // 执行流引脚为带方向折线的胶囊，融合期间在目标端保留方向箭头避免形态跳变。
             if data_type == PinType::Flow {
-                let interior = Color32::from_rgb(18, 21, 26);
+                let interior = colors.surface(Color32::from_rgb(18, 21, 26));
                 let target_alpha =
                     ((0.55 + 0.45 * shape.strength) * clamped_opacity * 255.).round() as u8;
                 if target_alpha > 0 {
@@ -257,6 +263,7 @@ impl BlueprintPaint {
                 && clamped_opacity > 0.05
             {
                 draw_implicit_conversion_badge(
+                    colors,
                     renderer,
                     pointer.lerp(endpoint, 0.5),
                     from_ty,
@@ -267,6 +274,7 @@ impl BlueprintPaint {
             }
         } else if compatible == Some(false) {
             let _ = Self::draw_wire_repulsion_overlay(
+                colors,
                 renderer,
                 Repulsion::new(
                     pointer,
@@ -281,7 +289,7 @@ impl BlueprintPaint {
                 tuning.repulsion,
             );
         } else {
-            let color = pin_color(data_type);
+            let color = colors.pin(data_type);
             renderer.draw_circle(
                 pointer,
                 shape.cursor_radius,
@@ -296,6 +304,7 @@ impl BlueprintPaint {
 
     /// 线条、端点和液化笔刷共用同一份互斥间距计算结果。
     pub(crate) fn draw_wire_repulsion_overlay(
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         effect: Repulsion,
         scale: f32,
@@ -303,7 +312,7 @@ impl BlueprintPaint {
         opacity: f32,
         config: PinRepulsionConfig,
     ) -> Option<UiLiquifyBulgeBrush> {
-        let color = pin_color(data_type);
+        let color = colors.pin(data_type);
         let opacity = opacity.clamp(0.0, 1.0);
         let radius = REPULSION_TIP_RADIUS * scale;
         let half = Vec2::splat(radius);
@@ -381,6 +390,7 @@ impl BlueprintPaint {
 
 /// 在拖拽隐式转换连线时于液桥上方绘制紧凑类型转换提示胶囊（如「整数 → 字符串」）。
 fn draw_implicit_conversion_badge(
+    colors: CanvasColors,
     renderer: &mut Renderer<'_>,
     anchor: Vec2,
     from: PinType,
@@ -405,10 +415,14 @@ fn draw_implicit_conversion_badge(
     let width = approx_width + pad_x * 2.0 + 4.0 * badge_scale;
     let center = anchor + Vec2::new(0., -(20.0 * badge_scale + height * 0.5));
     let rect = Rect::from_center_size(center, Vec2::new(width, height));
-    let accent = pin_color(to);
-    let bg = Color32::from_rgba_unmultiplied(19, 23, 30, (242. * clamped).round() as u8);
+    let accent = colors.pin(to);
+    let bg = colors
+        .surface(Color32::from_rgb(19, 23, 30))
+        .with_alpha((242. * clamped).round() as u8);
     let border = accent.with_alpha((205. * clamped).round() as u8);
-    let text_color = Color32::from_rgba_unmultiplied(232, 238, 248, (250. * clamped).round() as u8);
+    let text_color = colors
+        .text(Color32::from_rgb(232, 238, 248))
+        .with_alpha((250. * clamped).round() as u8);
     renderer.draw_rounded_rect(
         rect,
         height * 0.45,
@@ -426,6 +440,7 @@ fn draw_implicit_conversion_badge(
 
 #[cfg(test)]
 mod tests {
+    use super::super::pin_color;
     use super::*;
     #[test]
     fn fusion_and_release_keep_the_source_pin_type_color() {
@@ -646,6 +661,7 @@ mod tests {
         let mut draw = |target, tuning: PinEffectsTuning| {
             let mut renderer = Renderer::new(&mut font, None);
             BlueprintPaint::draw_wire_repulsion_overlay(
+                Default::default(),
                 &mut renderer,
                 Repulsion::new(
                     pointer,

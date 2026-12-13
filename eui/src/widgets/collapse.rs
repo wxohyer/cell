@@ -370,6 +370,7 @@ pub struct Collapse {
     focus_visible: bool,
     focused: bool,
     focused_header: Option<String>,
+    theme_style: Option<fn(&crate::Theme, &mut CollapseStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -409,6 +410,7 @@ impl Collapse {
             focused: false,
             focused_header: None,
             theme_managed,
+            theme_style: None,
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
@@ -603,6 +605,8 @@ impl Collapse {
     pub fn style(&self) -> &CollapseStyle {
         &self.style
     }
+
+    theme_style_setter!(CollapseStyle);
 
     pub fn style_mut(&mut self) -> &mut CollapseStyle {
         self.theme_managed = false;
@@ -1189,6 +1193,9 @@ impl Widget for Collapse {
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.style = CollapseStyle::from_theme(theme);
+            if let Some(customize) = self.theme_style {
+                customize(theme, &mut self.style);
+            }
             self.layout_dirty = true;
             self.dirty = true;
         }

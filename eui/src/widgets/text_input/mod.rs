@@ -174,13 +174,7 @@ impl Widget for TextInput {
 
     fn apply_theme(&mut self, theme: &Theme) {
         self.model.theme = *theme;
-        if self.model.theme_managed {
-            self.apply_resolved_style(TextInputStyle::from_theme_with(
-                theme,
-                self.model.size,
-                self.model.variant,
-            ));
-        }
+        self.refresh_theme_style();
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {

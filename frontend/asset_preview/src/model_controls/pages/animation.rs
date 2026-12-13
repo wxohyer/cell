@@ -69,8 +69,21 @@ fn transport(play: &mut Button, data: &ModelControlDetails) {
     play.set_enabled(current(data).1 > 0.);
 }
 
-fn clip_frame(selected: bool) -> Frame {
-    let (fill, outline) = if selected {
+fn muted(t: &eui::Theme) -> Color32 {
+    if t.mode == eui::ThemeMode::Light {
+        t.palette.muted
+    } else {
+        MUTED
+    }
+}
+fn clip_frame(selected: bool, theme: &eui::Theme) -> Frame {
+    let (fill, outline) = if theme.mode == eui::ThemeMode::Light {
+        if selected {
+            (theme.palette.selection_surface(), theme.palette.accent)
+        } else {
+            (theme.palette.field, theme.palette.border)
+        }
+    } else if selected {
         (Color32::from_rgb(57, 46, 35), GOLD)
     } else {
         (Color32::from_rgb(29, 36, 46), Color32::from_rgb(55, 65, 78))
@@ -81,6 +94,53 @@ fn clip_frame(selected: bool) -> Frame {
         .with_rounding(6.)
 }
 
+fn status_style(state: &mut Label, playing: bool) {
+    fn customize<const PLAYING: bool>(t: &eui::Theme, s: &mut eui::widgets::LabelStyle) {
+        label_style(s, 11., true);
+        s.text_color = if PLAYING { accent(t) } else { muted(t) };
+        s.text_align = HorizontalAlignment::Right;
+        s.padding.y = 2.;
+    }
+    state.set_theme_style(if playing {
+        customize::<true>
+    } else {
+        customize::<false>
+    });
+}
+fn play_style(play: &mut Button, active: bool) {
+    fn customize<const ACTIVE: bool>(t: &eui::Theme, s: &mut eui::ButtonStyle) {
+        button_style(s);
+        s.min_size = Vec2::splat(36.);
+        s.shadow = None;
+        s.corner_radii = CornerRadii::same(5.);
+        let (fill, text, ink) = if t.mode == eui::ThemeMode::Light {
+            (
+                t.palette.selection_surface(),
+                t.palette.accent,
+                t.palette.on_accent,
+            )
+        } else {
+            (
+                Color32::from_rgb(68, 52, 34),
+                WARM_TEXT,
+                Color32::from_rgb(43, 32, 20),
+            )
+        };
+        s.normal = ButtonVisual::new(
+            Color32::transparent(),
+            if ACTIVE { accent(t) } else { muted(t) },
+            None,
+        );
+        s.hover = ButtonVisual::new(fill, text, None);
+        s.focus = s.hover;
+        s.pressed = ButtonVisual::new(accent(t), ink, None);
+    }
+    play.set_theme_style(if active {
+        customize::<true>
+    } else {
+        customize::<false>
+    });
+}
 impl Page<'_> {
     pub(super) fn animation(&mut self) {
         if !self.data.clips.is_empty() {
@@ -93,9 +153,9 @@ impl Page<'_> {
                 row.set_padding(Vec2::new(6., 12.));
                 row.set_spacing(10.);
                 let mut icon = Icon::from_ref(IconRef::from_static("cell/resources/animation"));
-                icon.style_mut().color = MUTED;
+                icon.set_theme_style(|t, s| s.color = muted(t));
                 row.push(sized(icon, Some(24.), 24.));
-                flexible(&mut row, label("此模型没有动画片段", 12., false), 16.);
+                flexible(&mut row, label("此模型没有动画片段"), 16.);
                 block(&mut page.body, row, 48.);
             }
             for (index, (name, duration)) in page.data.clips.iter().enumerate() {
@@ -112,14 +172,31 @@ impl Page<'_> {
         let mut play = button("", false);
         play.set_shape(ButtonShape::Circle);
         transport(&mut play, self.data);
-        let ink = Color32::from_rgb(43, 32, 20);
-        let style = play.style_mut();
-        style.min_size = Vec2::splat(40.);
-        style.shadow = None;
-        style.normal = ButtonVisual::new(GOLD, ink, None);
-        style.hover = ButtonVisual::new(WARM_TEXT, ink, None);
-        style.focus = style.hover;
-        style.pressed = ButtonVisual::new(Color32::from_rgb(203, 144, 73), ink, None);
+
+        play.set_theme_style(|theme, style| {
+            button_style(style);
+            let ink = if theme.mode == eui::ThemeMode::Light {
+                theme.palette.on_accent
+            } else {
+                Color32::from_rgb(43, 32, 20)
+            };
+            style.min_size = Vec2::splat(40.);
+            style.shadow = None;
+            style.normal = ButtonVisual::new(accent(theme), ink, None);
+            if theme.mode == eui::ThemeMode::Light {
+                style.hover = ButtonVisual::new(
+                    eui::ThemePalette::blend(theme.palette.accent, theme.palette.text, 0.14),
+                    ink,
+                    None,
+                );
+                style.focus = style.hover;
+                style.pressed = style.hover;
+            } else {
+                style.hover = ButtonVisual::new(WARM_TEXT, ink, None);
+                style.focus = style.hover;
+                style.pressed = ButtonVisual::new(Color32::from_rgb(203, 144, 73), ink, None);
+            }
+        });
         self.bindings.push((play.id(), Binding::ClipTransport));
 
         let mut title = texture_name(current(self.data).0);
@@ -127,17 +204,24 @@ impl Page<'_> {
             strong: true,
             ..Default::default()
         });
-        title.style_mut().font_size = 15.;
-        title.style_mut().color = WARM_TEXT;
+        title.set_theme_style(|t, s| {
+            s.font_size = 15.;
+            s.line_height = 1.3;
+            s.inline_padding = Vec2::ZERO;
+            if t.mode == eui::ThemeMode::Dark {
+                s.color = WARM_TEXT
+            }
+        });
         self.bindings.push((title.id(), Binding::ClipTitle));
-        let mut timing = label(clip_time(self.data), 12., false);
-        timing.style_mut().font_role = FontRole::Monospace;
-        timing.style_mut().text_color = MUTED;
+        let mut timing = Label::new(clip_time(self.data));
+        timing.set_theme_style(|t, s| {
+            label_style(s, 12., false);
+            s.font_role = FontRole::Monospace;
+            s.text_color = muted(t);
+        });
         self.bindings.push((timing.id(), Binding::ClipTime));
-        let mut state = label(status(self.data), 11., true);
-        state.style_mut().text_color = if self.data.playing { GOLD } else { MUTED };
-        state.style_mut().text_align = HorizontalAlignment::Right;
-        state.style_mut().padding.y = 2.;
+        let mut state = Label::new(status(self.data));
+        status_style(&mut state, self.data.playing);
         self.bindings.push((state.id(), Binding::ClipStatus));
         let mut headline = HBox::new();
         headline.set_padding(Vec2::ZERO);
@@ -161,8 +245,12 @@ impl Page<'_> {
         bar.set_value(progress(self.data));
         bar.set_info_text(Some("播放进度".into()))
             .expect("valid progress label");
-        bar.style_mut().fill_color = GOLD;
-        bar.style_mut().background = Color32::from_rgb(62, 72, 86);
+        bar.set_theme_style(|t, s| {
+            s.fill_color = accent(t);
+            if t.mode == eui::ThemeMode::Dark {
+                s.background = Color32::from_rgb(62, 72, 86);
+            }
+        });
         self.bindings.push((bar.id(), Binding::ClipProgress));
         let mut player = VBox::new();
         player.set_padding(Vec2::new(12., 12.));
@@ -179,20 +267,22 @@ impl Page<'_> {
         speed.set_block(true);
         speed.set_selected_index(speed_index(self.data));
         speed.set_semantics_label(Some("播放速度".into()));
-        let style = speed.style_mut();
-        style.min_size = Vec2::new(0., 28.);
-        style.min_segment_size = Vec2::new(0., 24.);
-        style.segment_padding = Vec2::new(1., 0.);
-        style.font_size = 11.;
-        style.visuals.selected.fill = Color32::from_rgb(68, 52, 34);
-        style.visuals.selected.text = WARM_TEXT;
-        style.visuals.selected.border = Some(GOLD);
+        speed.set_theme_style(|t, style| {
+            style.min_size = Vec2::new(0., 28.);
+            style.min_segment_size = Vec2::new(0., 24.);
+            style.segment_padding = Vec2::new(1., 0.);
+            style.font_size = 11.;
+            if t.mode == eui::ThemeMode::Dark {
+                style.visuals.selected.fill = Color32::from_rgb(68, 52, 34);
+                style.visuals.selected.text = WARM_TEXT;
+                style.visuals.selected.border = Some(GOLD);
+            }
+        });
         self.bindings.push((speed.id(), Binding::Speed));
         let mut row = HBox::new();
         row.set_padding(Vec2::ZERO);
         row.set_spacing(6.);
-        let mut caption = label("倍速", 12., false);
-        caption.style_mut().padding.y = 6.;
+        let caption = padded_label("倍速");
         row.push(sized(caption, Some(28.), 28.));
         flexible(&mut row, speed, 28.);
         block(&mut self.body, row, 28.);
@@ -200,13 +290,17 @@ impl Page<'_> {
         let mut looping = Switch::new();
         looping.set_checked(self.data.looping);
         looping.set_semantics_label(Some("循环当前片段".into()));
-        looping.style_mut().background_on = GOLD;
-        looping.style_mut().background_on_hover = WARM_TEXT;
-        looping.style_mut().knob_color_on = Color32::from_rgb(43, 32, 20);
+        looping.set_theme_style(|t, s| {
+            if t.mode == eui::ThemeMode::Dark {
+                s.background_on = GOLD;
+                s.background_on_hover = WARM_TEXT;
+                s.knob_color_on = Color32::from_rgb(43, 32, 20);
+            }
+        });
         self.bindings.push((looping.id(), Binding::Loop));
         let mut row = HBox::new();
         row.set_padding(Vec2::new(0., 2.));
-        flexible(&mut row, label("循环播放", 12., false), 17.);
+        flexible(&mut row, label("循环播放"), 17.);
         row.push(sized(looping, Some(44.), 22.));
         block(&mut self.body, row, 26.);
     }
@@ -216,21 +310,29 @@ impl Page<'_> {
         copy.set_padding(Vec2::new(9., 0.));
         copy.set_spacing(6.);
         let mut number = Typography::text(format!("{:02}", index + 1));
-        let style = number.style_mut();
-        style.font_size = 11.;
-        style.line_height = 1.3;
-        style.font_role = FontRole::Monospace;
-        style.color = MUTED;
-        style.margin_top = 11.;
+        number.set_theme_style(|t, style| {
+            style.font_size = 11.;
+            style.line_height = 1.3;
+            style.font_role = FontRole::Monospace;
+            style.color = muted(t);
+            style.margin_top = 11.;
+        });
         copy.push(sized(number, Some(19.), 36.));
         let mut title = texture_name(name);
-        title.style_mut().font_size = 13.;
+        title.set_theme_style(|_, s| {
+            s.font_size = 13.;
+            s.line_height = 1.3;
+            s.inline_padding = Vec2::ZERO;
+        });
         flexible(&mut copy, title, 17.);
-        let mut length = label(format!("{duration:.2} s"), 11., false);
-        length.style_mut().font_role = FontRole::Monospace;
-        length.style_mut().text_color = MUTED;
-        length.style_mut().text_align = HorizontalAlignment::Right;
-        length.style_mut().padding.y = 11.;
+        let mut length = Label::new(format!("{duration:.2} s"));
+        length.set_theme_style(|t, s| {
+            label_style(s, 11., false);
+            s.font_role = FontRole::Monospace;
+            s.text_color = muted(t);
+            s.text_align = HorizontalAlignment::Right;
+            s.padding.y = 11.;
+        });
         copy.push(sized(length, Some(54.), 36.));
 
         let fill = OverlaySlot {
@@ -240,21 +342,21 @@ impl Page<'_> {
         };
         let mut select = self.command("", None, false, ModelControlAction::SelectClip(index));
         select.set_semantics_label(Some(format!("选择 {name}")));
-        let style = select.style_mut();
-        style.shadow = None;
-        style.normal = ButtonVisual::new(Color32::transparent(), GOLD, None);
-        style.hover = ButtonVisual::new(
-            Color32::from_rgba_unmultiplied(255, 222, 170, 20),
-            GOLD,
-            None,
-        );
-        style.pressed = ButtonVisual::new(
-            Color32::from_rgba_unmultiplied(255, 222, 170, 40),
-            GOLD,
-            None,
-        );
-        style.focus = style.hover;
-        style.focus.border_color = Some(GOLD);
+        select.set_theme_style(|t, s| {
+            button_style(s);
+            s.shadow = None;
+            let ink = accent(t);
+            let hover = if t.mode == eui::ThemeMode::Light {
+                ink
+            } else {
+                Color32::from_rgb(255, 222, 170)
+            };
+            s.normal = ButtonVisual::new(Color32::transparent(), ink, None);
+            s.hover = ButtonVisual::new(hover.with_alpha(20), ink, None);
+            s.pressed = ButtonVisual::new(hover.with_alpha(40), ink, None);
+            s.focus = s.hover;
+            s.focus.border_color = Some(ink);
+        });
         let mut overlay = OverlayPanel::new();
         overlay.push(copy, fill).expect("clip information");
         overlay
@@ -265,25 +367,13 @@ impl Page<'_> {
         let active = self.data.active_clip == Some(index);
         play_icon(&mut play, name, active && self.data.playing);
         play.set_enabled(duration > 0.);
-        let style = play.style_mut();
-        style.min_size = Vec2::splat(36.);
-        style.shadow = None;
-        style.corner_radii = CornerRadii::same(5.);
-        style.normal = ButtonVisual::new(
-            Color32::transparent(),
-            if active { GOLD } else { MUTED },
-            None,
-        );
-        style.hover = ButtonVisual::new(Color32::from_rgb(68, 52, 34), WARM_TEXT, None);
-        style.focus = style.hover;
-        style.pressed = ButtonVisual::new(GOLD, Color32::from_rgb(43, 32, 20), None);
-
+        play_style(&mut play, active);
         let mut row = HBox::new();
         row.set_padding(Vec2::ZERO);
         row.set_spacing(0.);
         flexible(&mut row, overlay, 36.);
         row.push(sized(play, Some(36.), 36.));
-        let card = FrameContainer::new(clip_frame(active), Box::new(row));
+        let card = FrameContainer::new(clip_frame(active, self.theme), Box::new(row));
         self.bindings.push((card.id(), Binding::ClipRow(index)));
         block(&mut self.body, card, 38.);
     }
@@ -296,20 +386,23 @@ impl ModelControlsPanel {
         id: WidgetId,
         binding: Binding,
         data: &ModelControlDetails,
+        palette_changed: bool,
     ) {
+        let theme = scene.theme();
         let old = &self.details;
         let changed = data.active_clip != old.active_clip;
         let playback = changed || data.playing != old.playing;
         let time = changed || data.clip_time != old.clip_time;
         match binding {
             Binding::ClipRow(index)
-                if changed && [old.active_clip, data.active_clip].contains(&Some(index)) =>
+                if palette_changed
+                    || changed && [old.active_clip, data.active_clip].contains(&Some(index)) =>
             {
                 scene.with_widget_mut_preserving_structure(id, |w| {
                     w.as_any_mut()
                         .downcast_mut::<FrameContainer>()
                         .unwrap()
-                        .set_frame(clip_frame(data.active_clip == Some(index)));
+                        .set_frame(clip_frame(data.active_clip == Some(index), &theme));
                 });
             }
             Binding::Button(ModelControlAction::PlayClip(index))
@@ -319,7 +412,8 @@ impl ModelControlsPanel {
                     let play = w.as_any_mut().downcast_mut::<Button>().unwrap();
                     let active = data.active_clip == Some(index);
                     play_icon(play, &data.clips[index].0, active && data.playing);
-                    play.style_mut().normal.text_color = if active { GOLD } else { MUTED };
+                    play_style(play, active);
+                    play.apply_theme(&theme);
                 });
             }
             Binding::ClipTransport if playback => {
@@ -339,7 +433,8 @@ impl ModelControlsPanel {
                 scene.with_widget_mut_preserving_structure(id, |w| {
                     let state = w.as_any_mut().downcast_mut::<Label>().unwrap();
                     state.set_text(status(data));
-                    state.style_mut().text_color = if data.playing { GOLD } else { MUTED };
+                    status_style(state, data.playing);
+                    state.apply_theme(&theme);
                 });
             }
             Binding::ClipProgress if time => {

@@ -33,6 +33,7 @@ pub struct Label {
     text_origin: Vec2,
     dirty: bool,
     layout_dirty: bool,
+    theme_style: Option<fn(&crate::Theme, &mut LabelStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
 }
@@ -58,6 +59,7 @@ impl Label {
             dirty: true,
             layout_dirty: true,
             theme_managed: false,
+            theme_style: None,
             declarative_managed: false,
         };
         label.text = label.format_text(label.text.clone());
@@ -159,6 +161,8 @@ impl Label {
     pub fn style(&self) -> &LabelStyle {
         &self.style
     }
+
+    theme_style_setter!(LabelStyle);
 
     /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut LabelStyle {
@@ -314,7 +318,11 @@ impl Widget for Label {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.apply_resolved_style(LabelStyle::from_theme(theme));
+            let mut style = LabelStyle::from_theme(theme);
+            if let Some(customize) = self.theme_style {
+                customize(theme, &mut style);
+            }
+            self.apply_resolved_style(style);
         }
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {

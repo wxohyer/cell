@@ -43,7 +43,7 @@ Label { font-family: system-ui, sans-serif; }
   background: token(color.field); background-hover: token(color.elevated);
   border-color: token(color.border); color: token(color.text);
 }
-.ce-editor-action.primary { background: token(color.accent); color: token(color.canvas); }
+.ce-editor-action.primary { background: token(color.accent); color: token(color.on-accent); }
 .ce-editor-action.danger { color: token(color.danger); }
 .ce-editor-status { color: token(color.muted); font-size: 12; padding: 6 0; }
 .ce-project-panel { background: token(color.surface); border-color: none; }
@@ -73,9 +73,9 @@ Label { font-family: system-ui, sans-serif; }
   background: token(color.field); background-hover: token(color.elevated);
   border-color: token(color.border); color: token(color.text);
 }
-.ce-project-dialog-button.primary { background: token(color.accent); color: token(color.canvas); }
+.ce-project-dialog-button.primary { background: token(color.accent); color: token(color.on-accent); }
 
-.ce-scene-tabs { outer-padding: 0; content-padding: 0; border-width: 0; background: token(color.canvas); }
+.ce-scene-tabs { outer-padding: 0; content-padding: 0; border-width: 0; background: token(color.surface); }
 .ce-scene-toolbar { spacing: 6; }
 .ce-scene-action {
   min-width: 66; min-height: 28; padding: 5 8; font-size: 11;

@@ -139,10 +139,11 @@ impl View {
             .unwrap_or(&s.selection.selected_nodes);
         let effects = self.canvas_wire_effects(frame);
         self.paint_graph_base(r, frame, selection, &effects);
+        self.paint_retracting_wires(r);
         self.draw_organization_groups(r, d, origin, scale);
         self.paint_debug_overlay(r, frame);
         self.paint_widget_labels(r, frame);
-        self.paint_wire_feedback(r, frame, effects);
+        self.paint_wire_feedback(r, frame, selection, effects);
         s.pin_effects.dissolve.draw(
             r,
             self.bounds,
@@ -303,23 +304,19 @@ impl View {
         } = *frame;
         let release = effects.release;
         let fused_pin = effects.fused_pin;
-        let has_retracting_wires = self
-            .interaction
-            .retracting_wires
-            .iter()
-            .any(|effect| self.retracting_wire_valid(effect));
         let cacheable = !effects.previewing
             && fused_pin.is_none()
             && release.is_none()
-            && !has_retracting_wires
             && s.org.organization_layout.is_none()
             && self.org.organization_region_draft.is_none()
             && !crate::organization_view::organization_active(d);
+        let moving = self.transient_nodes(s);
         if cacheable
             && self.interaction.marquee.is_none()
-            && let Some(moving) = self.transient_node(s)
+            && !moving.is_empty()
+            && moving.iter().all(|id| d.node(*id).is_some())
         {
-            self.draw_cached_node_move(r, d, s, origin, scale, moving);
+            self.draw_cached_node_move(r, d, s, origin, scale, &moving);
             return;
         }
         if cacheable
@@ -327,16 +324,19 @@ impl View {
             && (self.interaction.gesture.is_none()
                 || matches!(
                     self.interaction.gesture,
-                    Some(Gesture::Disconnect { .. } | Gesture::DisconnectWire { .. })
+                    Some(
+                        Gesture::Disconnect { .. }
+                            | Gesture::DisconnectWire { .. }
+                            | Gesture::Wire { .. }
+                    )
                 ))
             && s.pending.pending_field.is_none()
             && s.pending.pending_move.is_none()
             && self.interaction.deferred_drag.is_none()
             && self.interaction.queued_drags.is_empty()
-            && self.inline_editor.field.is_none()
             && !s.pin_effects.manual
             && s.pin_effects.preview.is_none()
-            && self.prepare_pan_cache(r, frame, selection)
+            && self.prepare_pan_cache(r, frame)
         {
             self.paint_pan_cache(r, d, selection, origin, scale);
             return;
@@ -355,6 +355,19 @@ impl View {
                 scale,
             );
         }
+        let skipped = fused_pin.map(|pin| std::collections::BTreeSet::from([pin]));
+        self.draw_nodes_skipping_pins(
+            r,
+            d,
+            selection,
+            origin,
+            scale,
+            0..d.nodes.len(),
+            skipped.as_ref(),
+        );
+    }
+
+    fn paint_retracting_wires(&self, r: &mut Renderer) {
         for effect in &self.interaction.retracting_wires {
             if !self.retracting_wire_valid(effect) {
                 continue;
@@ -370,24 +383,9 @@ impl View {
                 );
             }
         }
-        let skipped = fused_pin.map(|pin| std::collections::BTreeSet::from([pin]));
-        self.draw_nodes_skipping_pins(
-            r,
-            d,
-            selection,
-            origin,
-            scale,
-            0..d.nodes.len(),
-            skipped.as_ref(),
-        );
     }
 
-    fn prepare_pan_cache(
-        &self,
-        r: &mut Renderer,
-        frame: &CanvasFrame<'_>,
-        selection: &[NodeId],
-    ) -> bool {
+    fn prepare_pan_cache(&self, r: &mut Renderer, frame: &CanvasFrame<'_>) -> bool {
         let CanvasFrame {
             state: s,
             document: d,
@@ -400,9 +398,15 @@ impl View {
         let mut cache = self.render_caches.pan_cache.borrow_mut();
         cache.set_colors(self.colors());
         cache.prepare_selection_with_wires(
-            r, d,
-            // 代际用于请求重绘；不可变几何只依赖作者 Arc、选择、缩放、图集和连线投影。
-            0, selection, scale, preview, icons, titles,
+            r,
+            d,
+            // 代际用于请求重绘；选区高亮由动态覆盖层绘制，切换选区不重建静态底图。
+            0,
+            &[],
+            scale,
+            preview,
+            icons,
+            titles,
         )
     }
 
@@ -415,11 +419,22 @@ impl View {
         scale: f32,
     ) {
         self.render_caches.cache_presented.set(true);
-        if self
+        let has_hovered_wire = self
             .hover
             .pin_hover
-            .has_connected_wire(d, self.wire_preview(d))
+            .has_connected_wire(d, self.wire_preview(d));
+        if self
+            .render_caches
+            .pan_gpu
+            .borrow()
+            .ready_for(self.render_caches.pan_cache.borrow().mesh())
         {
+            // Host 将不可变静态图与网格合成到带脏键缓存的目标；悬停连线仅在上方轻量叠绘，不再退回 CPU。
+            self.render_caches.gpu_presented.set(true);
+            if has_hovered_wire {
+                self.draw_connections(r, d, (origin, scale), None, None, WirePaint::PinHover);
+            }
+        } else if has_hovered_wire {
             if !self
                 .render_caches
                 .pan_cache
@@ -433,14 +448,6 @@ impl View {
                 self.draw_connections(r, d, (origin, scale), None, None, WirePaint::PinHover);
                 self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
             }
-        } else if self
-            .render_caches
-            .pan_gpu
-            .borrow()
-            .ready_for(self.render_caches.pan_cache.borrow().mesh())
-        {
-            // Host 先将此不可变 Mesh 绘入已有网格目标，再组合 Workbench；不移动顶点。
-            self.render_caches.gpu_presented.set(true);
         } else {
             // 无窗口绘制和首个 GPU 帧保留 CPU 路径。
             if r.draw_mesh_translated_clipped(

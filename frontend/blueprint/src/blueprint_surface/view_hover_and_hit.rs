@@ -370,12 +370,38 @@ impl View {
         renderer: &mut Renderer,
         document: &BlueprintEditor,
         state: &State,
+        selection: &[NodeId],
         origin: Vec2,
         scale: f32,
     ) {
         self.draw_organized_wire_emphasis(renderer, document, state, origin, scale);
+        // 静态底图缓存命中时，选区亮边在轻量动态层绘制，切换选区无需重建底图或重传 GPU 缓冲。
+        if self.render_caches.cache_presented.get() {
+            let scope = state.org.group_scope;
+            for &id in selection {
+                let Some(node) = document.node(id) else {
+                    continue;
+                };
+                if !crate::organization_view::node_visible(document, scope, id) {
+                    continue;
+                }
+                let rect = self.node_rect(node, origin, scale);
+                if !rects_overlap(rect, self.bounds) {
+                    continue;
+                }
+                let painted = self.previewed_node(node, state);
+                let drawn = painted.as_ref().unwrap_or(node);
+                BlueprintPaint::draw_selection_outline(
+                    self.colors(),
+                    renderer,
+                    drawn,
+                    rect,
+                    scale,
+                );
+            }
+        }
         if let Some(node) = self.hover.hovered_node.and_then(|node| document.node(node))
-            && !state.selection.selected_nodes.contains(&node.id)
+            && !selection.contains(&node.id)
         {
             let rect = self.node_rect(node, origin, scale);
             renderer.draw_rounded_rect(
@@ -425,6 +451,133 @@ impl View {
         }
         // 所选节点在自己的节点绘制阶段、Pin 之前绘制亮边和外发光；
         // 此处不能再加全局边框，否则会破坏文档节点层次顺序。
+    }
+
+    /// 仅重绘受选区/悬停边框或高亮连线覆盖的少数节点引脚，避免每帧扫描全图重建空间索引。
+    pub(super) fn draw_targeted_pin_overlay(
+        &self,
+        renderer: &mut Renderer,
+        document: &Arc<BlueprintEditor>,
+        selection: &[NodeId],
+        origin: Vec2,
+        scale: f32,
+        fused_pin: Option<(NodeId, usize)>,
+    ) {
+        let mut affected: BTreeSet<NodeId> = BTreeSet::new();
+        if self.render_caches.cache_presented.get() {
+            affected.extend(selection.iter().copied());
+        }
+        if let Some(node) = self.hover.hovered_node {
+            affected.insert(node);
+        }
+        if let Some(wire) = self.hover.hovered_wire {
+            affected.insert(wire.from_node);
+            affected.insert(wire.to_node);
+        }
+        if let Some((to_node, pin_id)) = self.state.borrow().selection.selected_wire
+            && let Some(to_pin) = document.node(to_node).and_then(|node| node.pin_index(pin_id))
+            && let Some(edge) = document
+                .connections
+                .iter()
+                .find(|edge| edge.to_node == to_node && edge.to_pin == to_pin)
+        {
+            affected.insert(edge.from_node);
+            affected.insert(edge.to_node);
+        }
+        for &((node, _), motion) in &self.hover.pin_hover.tracks {
+            if motion.hover() > 0. {
+                affected.insert(node);
+            }
+        }
+        if affected.is_empty() {
+            return;
+        }
+        let scope = self.state.borrow().org.group_scope;
+        let cull_margin = (24.0 * scale).max(16.0);
+        let expanded_viewport = Rect::from_min_max(
+            self.bounds.min - Vec2::splat(cull_margin),
+            self.bounds.max + Vec2::splat(cull_margin),
+        );
+        let preview = self.wire_preview(document);
+        let mut fallback_connected: Option<BTreeSet<(NodeId, usize)>> = None;
+        for (index, node) in document.nodes.iter().enumerate() {
+            if !affected.contains(&node.id)
+                || !crate::organization_view::node_visible(document, scope, node.id)
+            {
+                continue;
+            }
+            let rect = self.node_rect(node, origin, scale);
+            if !rects_overlap(rect, expanded_viewport) {
+                continue;
+            }
+            let position = self.node_position(node);
+            let painted = {
+                let state = self.state.borrow();
+                self.previewed_node(node, &state)
+            };
+            let drawn = painted.as_ref().unwrap_or(node);
+            let cached_pins: Option<Vec<usize>> = self
+                .render_caches
+                .pan_cache
+                .borrow()
+                .connected_pins(document, preview, node.id)
+                .map(|pins| pins.to_vec());
+            let connected_set = if cached_pins.is_some() {
+                None
+            } else {
+                Some(fallback_connected.get_or_insert_with(|| {
+                    presented_edges(document, preview)
+                        .flat_map(|edge| [(edge.from_node, edge.from_pin), (edge.to_node, edge.to_pin)])
+                        .collect()
+                }))
+            };
+            for pin_index in 0..drawn.pin_count() {
+                if BlueprintPaint::hidden_print_pin(drawn, pin_index)
+                    || fused_pin == Some((node.id, pin_index))
+                {
+                    continue;
+                }
+                if self.pin_is_covered_by_later_node(
+                    document,
+                    index,
+                    node,
+                    position,
+                    pin_index,
+                    (origin, scale),
+                ) {
+                    continue;
+                }
+                if let Some(pins) = cached_pins.as_ref() {
+                    let is_connected = pins.contains(&pin_index);
+                    if let (Some(pin), Some(center)) = (
+                        drawn.pin(pin_index),
+                        BlueprintPaint::pin_screen_position(drawn, position, pin_index, origin, scale),
+                    ) {
+                        BlueprintPaint::draw_pin_marker(
+                            self.colors(),
+                            renderer,
+                            center,
+                            pin.data_type,
+                            is_connected,
+                            scale,
+                            2.3,
+                            0.,
+                        );
+                    }
+                } else if let Some(connected) = connected_set.as_deref() {
+                    BlueprintPaint::draw_themed_pin_with_pin_state(
+                        self.colors(),
+                        renderer,
+                        connected,
+                        self.bounds,
+                        drawn,
+                        position,
+                        (origin, scale),
+                        pin_index,
+                    );
+                }
+            }
+        }
     }
 
     pub(super) fn draw_pin_overlay(

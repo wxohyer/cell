@@ -536,8 +536,7 @@ impl BlueprintViews {
                             view.render_caches.gpu_presented.set(false);
                             let mut state = self.state.borrow_mut();
                             state.viewport.grid.invalidate();
-                            state.viewport.grid.invalidate();
-                    frame.images.unregister(state.viewport.grid.image);
+                            frame.images.unregister(state.viewport.grid.image);
                             state.epoch = state.epoch.wrapping_add(1);
                             return Ok(());
                         }
@@ -547,15 +546,17 @@ impl BlueprintViews {
                                 .map_err(|error| error.to_string())?;
                         }
                     }
-                    self.state.borrow_mut().viewport.grid.encode_styled(
+                    let gpu_active = view.render_caches.gpu_presented.get();
+                    let mesh_key = gpu_active.then(|| {
+                        gpu.content_key(&font, &images, geometry.origin - geometry.bounds.min)
+                    }).flatten();
+                    self.state.borrow_mut().viewport.grid.encode_styled_with_key(
                         frame,
                         geometry.bounds,
                         geometry.origin,
                         geometry.scale,
-                        view.render_caches
-                            .gpu_presented
-                            .get()
-                            .then(|| gpu.renderer()),
+                        gpu_active.then(|| gpu.renderer()),
+                        mesh_key,
                         view.colors().grid_style(),
                     )?;
                     Ok(())
@@ -565,6 +566,7 @@ impl BlueprintViews {
                     gpu.invalidate();
                     view.render_caches.gpu_presented.set(false);
                     let mut state = self.state.borrow_mut();
+                    state.viewport.grid.invalidate();
                     frame.images.unregister(state.viewport.grid.image);
                     state.epoch = state.epoch.wrapping_add(1);
                 }

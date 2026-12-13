@@ -245,6 +245,29 @@ impl BlueprintPaint {
         }
     }
 
+    /// 在静态底图缓存上方绘制单节点选中高亮描边，与各卡片圆角和线宽保持一致。
+    pub(crate) fn draw_selection_outline(
+        colors: CanvasColors,
+        renderer: &mut Renderer<'_>,
+        node: &BlueprintNode,
+        rect: Rect,
+        scale: f32,
+    ) {
+        let radius = if Self::is_get(node) {
+            rect.height() * 0.5
+        } else if Self::compact_size(node).is_some() {
+            (if Self::is_set(node) { 9.0 } else { 12.0 }) * scale
+        } else {
+            7.0 * scale
+        };
+        renderer.draw_rounded_rect(
+            rect,
+            radius,
+            None,
+            Some(StrokeStyle::new(colors.palette.accent, 2.0 * scale)),
+        );
+    }
+
     fn draw_standard_card(
         colors: CanvasColors,
         renderer: &mut Renderer<'_>,

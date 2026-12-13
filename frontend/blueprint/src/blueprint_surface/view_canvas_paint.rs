@@ -43,10 +43,6 @@ impl View {
         }
         ids
     }
-    pub(super) fn transient_node(&self, state: &State) -> Option<NodeId> {
-        let ids = self.transient_nodes(state);
-        (ids.len() == 1).then(|| *ids.first().unwrap())
-    }
 
     pub(super) fn wire_visible(&self, start: Vec2, end: Vec2) -> bool {
         let handle = (end.x - start.x).abs().max(90.) * 0.52;
@@ -70,7 +66,7 @@ impl View {
         renderer: &mut Renderer,
         document: &BlueprintEditor,
         transform: (Vec2, f32),
-        moving: Option<(NodeId, bool)>,
+        moving: Option<(&BTreeSet<NodeId>, bool)>,
         skip: Option<ReleasedFusion>,
         paint: WirePaint,
     ) {
@@ -86,8 +82,9 @@ impl View {
             if skip.is_some_and(|effect| effect.matches_edge(document, &connection)) {
                 continue;
             }
-            if moving.is_some_and(|(node, include)| {
-                (connection.from_node == node || connection.to_node == node) != include
+            if moving.is_some_and(|(nodes, include)| {
+                (nodes.contains(&connection.from_node) || nodes.contains(&connection.to_node))
+                    != include
             }) {
                 continue;
             }
@@ -166,7 +163,9 @@ impl View {
         scale: f32,
         range: std::ops::Range<usize>,
     ) {
-        self.draw_nodes_skipping_pins(renderer, document, selected, origin, scale, range, None);
+        self.draw_nodes_filtered(
+            renderer, document, selected, origin, scale, range, None, None,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -180,13 +179,32 @@ impl View {
         range: std::ops::Range<usize>,
         skip_pins: Option<&BTreeSet<(NodeId, usize)>>,
     ) {
+        self.draw_nodes_filtered(
+            renderer, document, selected, origin, scale, range, None, skip_pins,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_nodes_filtered(
+        &self,
+        renderer: &mut Renderer,
+        document: &BlueprintEditor,
+        selected: &[NodeId],
+        origin: Vec2,
+        scale: f32,
+        range: std::ops::Range<usize>,
+        skip_nodes: Option<&BTreeSet<NodeId>>,
+        skip_pins: Option<&BTreeSet<(NodeId, usize)>>,
+    ) {
         // 此动态阶段只计算一次连接关联，不按节点重复计算。
         let connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
             .flat_map(|e| [(e.from_node, e.from_pin), (e.to_node, e.to_pin)])
             .collect();
         let hidden = self.state.borrow().pin_effects.dissolve.preview();
         for node in &document.nodes[range] {
-            if hidden == Some(node.id) {
+            if hidden == Some(node.id)
+                || skip_nodes.is_some_and(|skip| skip.contains(&node.id))
+            {
                 continue;
             }
             if !crate::organization_view::node_visible(
@@ -267,8 +285,17 @@ impl View {
         state: &State,
         origin: Vec2,
         scale: f32,
-        moving: NodeId,
+        moving: &BTreeSet<NodeId>,
     ) {
+        let moving_indices: Vec<usize> = document
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, node)| moving.contains(&node.id).then_some(idx))
+            .collect();
+        let Some(&first_moving_index) = moving_indices.first() else {
+            return;
+        };
         let key = CanvasPaintCacheKey {
             document: Arc::as_ptr(document) as usize,
             epoch: state.epoch,
@@ -276,15 +303,10 @@ impl View {
             origin,
             scale,
             selected: state.selection.selected,
-            moving,
+            moving: moving.iter().copied().collect(),
         };
-        let moving_index = document
-            .nodes
-            .iter()
-            .position(|node| node.id == moving)
-            .expect("moving Draft must reference a visible Blueprint node");
         let mut cache = self.render_caches.canvas_cache.borrow_mut();
-        let reusable = cache.key == Some(key)
+        let reusable = cache.key.as_ref() == Some(&key)
             && renderer.mesh_is_reusable(&cache.static_wires)
             && renderer.mesh_is_reusable(&cache.nodes_before_moving)
             && renderer.mesh_is_reusable(&cache.nodes_after_moving);
@@ -301,24 +323,28 @@ impl View {
             cache.static_wires = renderer.end_capture(capture);
 
             let capture = renderer.begin_capture();
-            self.draw_nodes(
+            self.draw_nodes_filtered(
                 renderer,
                 document,
                 &state.selection.selected_nodes,
                 origin,
                 scale,
-                0..moving_index,
+                0..first_moving_index,
+                Some(moving),
+                None,
             );
             cache.nodes_before_moving = renderer.end_capture(capture);
 
             let capture = renderer.begin_capture();
-            self.draw_nodes(
+            self.draw_nodes_filtered(
                 renderer,
                 document,
                 &state.selection.selected_nodes,
                 origin,
                 scale,
-                (moving_index + 1)..document.nodes.len(),
+                (first_moving_index + 1)..document.nodes.len(),
+                Some(moving),
+                None,
             );
             cache.nodes_after_moving = renderer.end_capture(capture);
             cache.key = Some(key);
@@ -354,59 +380,64 @@ impl View {
         renderer
             .draw_mesh(&cache.nodes_before_moving)
             .expect("validated static Blueprint node mesh");
-        let node = &document.nodes[moving_index];
-        let position = self.node_position(node);
-        let painted = self.previewed_node(node, state);
-        let drawn = painted.as_ref().unwrap_or(node);
-        BlueprintPaint::draw_node_with_header(
-            self.colors(),
-            renderer,
-            document,
-            self.bounds,
-            drawn,
-            state.selection.selected_nodes.contains(&node.id),
-            position,
-            (origin, scale),
-            crate::blueprint_paint::NodeHeader {
-                icon: state.input_event_icon(node.id),
-                title: state.variable_access_title(drawn),
-            },
-        );
-        if let Some(preview) = state
-            .inspector
-            .inspector_number_preview
-            .as_ref()
-            .filter(|p| {
-                p.node == node.id
-                    && state.author.context == Some(p.context)
-                    && p.field == Field::Value
-            })
-        {
-            BlueprintPaint::draw_value_label(
+        let connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
+            .flat_map(|e| [(e.from_node, e.from_pin), (e.to_node, e.to_pin)])
+            .collect();
+        for moving_index in moving_indices {
+            let node = &document.nodes[moving_index];
+            let position = self.node_position(node);
+            let painted = self.previewed_node(node, state);
+            let drawn = painted.as_ref().unwrap_or(node);
+            BlueprintPaint::draw_node_with_pin_state_and_header(
                 self.colors(),
                 renderer,
+                &connected,
+                self.bounds,
                 drawn,
+                state.selection.selected_nodes.contains(&node.id),
                 position,
-                origin,
-                scale,
-                &preview.text,
+                (origin, scale),
+                crate::blueprint_paint::NodeHeader {
+                    icon: state.input_event_icon(node.id),
+                    title: state.variable_access_title(drawn),
+                },
             );
-        } else if let Some(pending) = state.pending.pending_field.as_ref().filter(|p| {
-            p.lease.node == node.id
-                && matches!(
-                    p.lease.field,
-                    Field::Value | Field::PrintText | Field::MathExpression
-                )
-        }) {
-            BlueprintPaint::draw_value_label(
-                self.colors(),
-                renderer,
-                drawn,
-                position,
-                origin,
-                scale,
-                &pending.value,
-            );
+            if let Some(preview) = state
+                .inspector
+                .inspector_number_preview
+                .as_ref()
+                .filter(|p| {
+                    p.node == node.id
+                        && state.author.context == Some(p.context)
+                        && p.field == Field::Value
+                })
+            {
+                BlueprintPaint::draw_value_label(
+                    self.colors(),
+                    renderer,
+                    drawn,
+                    position,
+                    origin,
+                    scale,
+                    &preview.text,
+                );
+            } else if let Some(pending) = state.pending.pending_field.as_ref().filter(|p| {
+                p.lease.node == node.id
+                    && matches!(
+                        p.lease.field,
+                        Field::Value | Field::PrintText | Field::MathExpression
+                    )
+            }) {
+                BlueprintPaint::draw_value_label(
+                    self.colors(),
+                    renderer,
+                    drawn,
+                    position,
+                    origin,
+                    scale,
+                    &pending.value,
+                );
+            }
         }
         renderer
             .draw_mesh(&cache.nodes_after_moving)

@@ -157,6 +157,7 @@ struct GridRenderKey {
     zoom: u32,
     dpr: u32,
     style: UiGridStyleKey,
+    mesh_key: Option<u64>,
 }
 
 #[repr(C)]
@@ -472,6 +473,38 @@ impl UiGridTarget {
         style: UiGridStyle,
         mesh: Option<&UiMeshRenderer>,
     ) -> Result<bool, String> {
+        self.encode_with_mesh_key(
+            ctx,
+            encoder,
+            images,
+            image_id,
+            scale_factor,
+            bounds,
+            view_origin,
+            scale,
+            style,
+            mesh,
+            None,
+        )
+    }
+
+    /// Encodes the grid and optional pan mesh into `image_id`, reusing the cached composite texture
+    /// when `mesh_key` and all grid/camera parameters match the previous frame.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_with_mesh_key(
+        &mut self,
+        ctx: &RenderContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        images: &mut ExternalImageRegistry,
+        image_id: ExternalImageId,
+        scale_factor: f32,
+        bounds: Rect,
+        view_origin: Vec2,
+        scale: f32,
+        style: UiGridStyle,
+        mesh: Option<&UiMeshRenderer>,
+        mesh_key: Option<u64>,
+    ) -> Result<bool, String> {
         let size = bounds.size();
         if size.x <= 0.0 || size.y <= 0.0 || !scale.is_finite() || scale <= 0.0 {
             return Ok(false);
@@ -521,6 +554,7 @@ impl UiGridTarget {
         };
 
         let zoom = scale * scale_factor;
+        let effective_mesh_key = if mesh.is_some() { mesh_key } else { None };
         let key = GridRenderKey {
             width,
             height,
@@ -530,9 +564,11 @@ impl UiGridTarget {
             zoom: zoom.to_bits(),
             dpr: scale_factor.to_bits(),
             style: style.cache_key(),
+            mesh_key: effective_mesh_key,
         };
 
-        if mesh.is_none() && reused_target && self.last_static_key == Some(key) {
+        let cacheable_composite = mesh.is_none() || effective_mesh_key.is_some();
+        if cacheable_composite && reused_target && self.last_static_key == Some(key) {
             return Ok(false);
         }
 
@@ -550,13 +586,13 @@ impl UiGridTarget {
         );
 
         if let Some(mesh) = mesh {
-            self.last_static_key = None;
             mesh.encode_to_view_with_grid(
                 encoder,
                 target.view(),
                 wgpu::Color::TRANSPARENT,
                 Some(grid),
             );
+            self.last_static_key = effective_mesh_key.map(|_| key);
             return Ok(true);
         }
 

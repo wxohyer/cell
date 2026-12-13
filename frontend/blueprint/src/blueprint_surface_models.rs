@@ -202,7 +202,7 @@ pub(super) fn node_move_kind(
 }
 
 /// 某节点由草稿表示时捕获的静态画布切片，不含作者数据；展示基线变化即丢弃。
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) struct CanvasPaintCacheKey {
     pub(super) document: usize,
     pub(super) epoch: u64,
@@ -210,7 +210,7 @@ pub(super) struct CanvasPaintCacheKey {
     pub(super) origin: Vec2,
     pub(super) scale: f32,
     pub(super) selected: Option<NodeId>,
-    pub(super) moving: NodeId,
+    pub(super) moving: Vec<NodeId>,
 }
 
 /// 移动节点前后静态节点和连线 Mesh 的可丢弃缓存及命中计数。

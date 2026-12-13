@@ -114,6 +114,36 @@ impl PanGpu {
         Ok(RendererPreparationOutcome::Ready)
     }
 
+    /// 计算当前 GPU 静态图投影与图集版本的组合键，用于复用 `(网格 + 静态图)` 离屏合成纹理。
+    pub fn content_key(
+        &self,
+        font: &eui::SharedFontAtlas,
+        images: &eui::SharedImageAtlas,
+        translation: math::Vec2,
+    ) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let source = self.source.as_ref()?;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (Arc::as_ptr(source) as usize).hash(&mut hasher);
+        self.uploads.hash(&mut hasher);
+        self.format.hash(&mut hasher);
+        translation.x.to_bits().hash(&mut hasher);
+        translation.y.to_bits().hash(&mut hasher);
+        let fv = font.borrow().texture_version();
+        fv.identity.hash(&mut hasher);
+        fv.generation.hash(&mut hasher);
+        fv.content_epoch.hash(&mut hasher);
+        fv.revision.hash(&mut hasher);
+        fv.dimensions.hash(&mut hasher);
+        let iv = images.borrow().texture_version();
+        iv.identity.hash(&mut hasher);
+        iv.generation.hash(&mut hasher);
+        iv.content_epoch.hash(&mut hasher);
+        iv.revision.hash(&mut hasher);
+        iv.dimensions.hash(&mut hasher);
+        Some(hasher.finish())
+    }
+
     pub fn renderer(&self) -> &render::UiMeshRenderer {
         self.renderer.as_ref().unwrap()
     }

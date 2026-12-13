@@ -76,11 +76,25 @@ impl BlueprintGrid {
         mesh: Option<&render::UiMeshRenderer>,
         style: render::UiGridStyle,
     ) -> Result<(), String> {
+        self.encode_styled_with_key(frame, bounds, origin, scale, mesh, None, style)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn encode_styled_with_key(
+        &mut self,
+        frame: &mut BlueprintGpuFrame<'_, '_>,
+        bounds: Rect,
+        origin: Vec2,
+        scale: f32,
+        mesh: Option<&render::UiMeshRenderer>,
+        mesh_key: Option<u64>,
+        style: render::UiGridStyle,
+    ) -> Result<(), String> {
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. || !scale.is_finite() || scale <= 0. {
             return Ok(());
         }
-        let _ = self.target.encode(
+        let _ = self.target.encode_with_mesh_key(
             frame.context,
             frame.encoder,
             frame.images,
@@ -91,6 +105,7 @@ impl BlueprintGrid {
             scale,
             style,
             mesh,
+            mesh_key,
         )?;
         Ok(())
     }

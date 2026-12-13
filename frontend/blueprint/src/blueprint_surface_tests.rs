@@ -1660,6 +1660,140 @@ mod tests {
     }
 
     #[test]
+    fn selection_and_wire_drag_keep_pan_cache_without_rebuilds() {
+        let mut graph = BlueprintEditor::new();
+        let a = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 60.));
+        let b = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(320., 60.));
+        let c = graph.add_node(blueprint_editor::NodeTemplate::PrintString, Vec2::new(600., 60.));
+        graph.connect(a, 0, b, 0).unwrap();
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(a), "select-cache".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(1280., 860.), Default::default());
+        let mut font = eui::FontAtlas::default();
+        let mut paint_once = |scene: &eui::UiScene| {
+            let mut renderer = Renderer::new(&mut font, None);
+            scene.root().render(&mut renderer);
+            renderer.into_mesh()
+        };
+        let mesh_a = paint_once(&scene);
+        let before = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.render_caches.cache_presented.get());
+            view.render_caches.pan_cache.borrow().rebuilds
+        };
+
+        // 切换选区到 b、多选 [a, b, c]、清空选区都不应重建静态平移缓存。
+        views.sync(Some(graph.clone()), Some(b), "select-b".into());
+        let mesh_b = paint_once(&scene);
+        assert_ne!(mesh_a.vertices, mesh_b.vertices, "selection outline must still render dynamically");
+        views.state.borrow_mut().selection.selected_nodes = vec![a, b, c];
+        let _ = paint_once(&scene);
+        views.sync(Some(graph.clone()), None, "select-none".into());
+        let _ = paint_once(&scene);
+        let after_select = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.render_caches.cache_presented.get());
+            (
+                view.render_caches.pan_cache.borrow().rebuilds,
+                view.render_caches.pan_cache.borrow().hits,
+            )
+        };
+        assert_eq!(after_select.0, before, "selection changes must not rebuild PanCache");
+        assert!(after_select.1 >= 3);
+
+        // 拖拽连线手势期间应继续复用 PanCache，不退回全图重绘。
+        let geometry = views.canvas_geometry().unwrap();
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.interaction.gesture = Some(Gesture::Wire {
+                context: geometry.context,
+                node: a,
+                pin: 0,
+                pointer: geometry.origin + Vec2::new(200., 220.) * geometry.scale,
+                origin: geometry.origin,
+                scale: geometry.scale,
+            });
+            view.interaction.gesture_geometry = Some(geometry);
+            view.dirty = true;
+        });
+        let _ = paint_once(&scene);
+        let after_wire_drag = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            (
+                view.render_caches.cache_presented.get(),
+                view.render_caches.pan_cache.borrow().rebuilds,
+            )
+        };
+        assert!(after_wire_drag.0, "wire drag should stay on PanCache");
+        assert_eq!(after_wire_drag.1, before);
+    }
+
+    #[test]
+    fn multi_node_drag_reuses_static_wires_and_node_meshes() {
+        let mut graph = BlueprintEditor::new();
+        let a = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 60.));
+        let b = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 200.));
+        let c = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(320., 120.));
+        let d = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(620., 120.));
+        graph.connect(a, 0, c, 0).unwrap();
+        graph.connect(b, 0, c, 1).unwrap();
+        graph.connect(c, 2, d, 0).unwrap();
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(a), "multi-drag".into());
+        views.state.borrow_mut().selection.selected_nodes = vec![a, b];
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(1280., 860.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        let mut others = BTreeMap::new();
+        others.insert(b, graph.node(b).unwrap().position);
+        let start = geometry.origin + graph.node(a).unwrap().position * geometry.scale;
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.interaction.gesture = Some(Gesture::Node {
+                context: geometry.context,
+                node: a,
+                start: graph.node(a).unwrap().position,
+                position: graph.node(a).unwrap().position + Vec2::new(20., 10.),
+                others: others.clone(),
+                pointer: start,
+                origin: geometry.origin,
+                scale: geometry.scale,
+                dragging: true,
+                value_click: None,
+            });
+            view.interaction.gesture_geometry = Some(geometry);
+            view.dirty = true;
+        });
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        scene.root().render(&mut renderer);
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            if let Some(Gesture::Node { position, .. }) = view.interaction.gesture.as_mut() {
+                *position += Vec2::new(36., 18.);
+            }
+            view.dirty = true;
+        });
+        let mut renderer = Renderer::new(&mut font, None);
+        scene.root().render(&mut renderer);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let cache = view.render_caches.canvas_cache.borrow();
+        assert_eq!(cache.rebuilds, 1);
+        assert_eq!(cache.hits, 1);
+    }
+
+    #[test]
     fn dense_node_drag_reuses_static_wires_and_node_meshes() {
         let mut graph = BlueprintEditor::new();
         let mut first = None;

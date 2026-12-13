@@ -169,6 +169,7 @@ impl View {
         &self,
         r: &mut Renderer,
         frame: &CanvasFrame<'_>,
+        selection: &[NodeId],
         effects: WireEffects,
     ) {
         let CanvasFrame {
@@ -185,14 +186,9 @@ impl View {
             previewing,
         } = effects;
         let wire_overlay = drag.and_then(|drag| self.paint_wire_drag(r, frame, drag));
-        let pin_overlay_needed = release.is_some()
-            || s.selection.selected_wire.is_some()
-            || self.hover.hovered_wire.is_some()
-            || wire_overlay.is_some()
-            || self.hover.hovered_node.is_some()
-            || !s.selection.selected_nodes.is_empty();
+        let full_pin_overlay_needed = release.is_some() || wire_overlay.is_some();
         if !previewing {
-            self.draw_interaction_feedback(r, d, s, origin, scale);
+            self.draw_interaction_feedback(r, d, s, selection, origin, scale);
         }
         if let Some(field) = self.inline_editor.field
             && self.inline_editor.field_inline.is_some()
@@ -237,8 +233,12 @@ impl View {
                 tuning,
             );
         }
-        if pin_overlay_needed && !previewing {
-            self.draw_pin_overlay(r, d, origin, scale, fused_pin);
+        if !previewing {
+            if full_pin_overlay_needed {
+                self.draw_pin_overlay(r, d, origin, scale, fused_pin);
+            } else {
+                self.draw_targeted_pin_overlay(r, d, selection, origin, scale, fused_pin);
+            }
         }
         if let Some(&WireOverlay {
             compatible: Some(fused),

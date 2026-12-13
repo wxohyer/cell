@@ -387,22 +387,63 @@ pub(in super::super::super) fn apply_with_allocation(
             }
         }
         "ui.widget_duplicate" => {
-            let nodes = match request.arguments.get(&name("ui.nodes")) {
-                None => vec![target],
-                Some(SemanticValue::List(values)) => values
-                    .iter()
-                    .map(|value| {
-                        let SemanticValue::Reference(reference) = value else {
-                            return Err(invalid("ui.nodes requires widget references"));
-                        };
-                        reference_widget(reference)
-                    })
-                    .collect::<Result<Vec<_>, ProjectCommandError>>()?,
-                _ => return Err(invalid("ui.nodes must be a list")),
-            };
-            document
-                .duplicate_subtrees(&nodes, &registry, budget)
-                .map_err(adapter_error)?;
+            if let Some(edits_val) = request.arguments.get(&name("ui.edits")) {
+                if request.arguments.contains_key(&name("ui.nodes")) {
+                    return Err(invalid("ui.edits and ui.nodes are mutually exclusive"));
+                }
+                let SemanticValue::List(values) = edits_val else {
+                    return Err(invalid("ui.edits must be a list"));
+                };
+                if values.is_empty() {
+                    return Err(invalid("ui.edits must not be empty"));
+                }
+                let mut nodes = Vec::with_capacity(values.len());
+                let mut overrides = BTreeMap::new();
+                for value in values {
+                    let SemanticValue::Object(fields) = value else {
+                        return Err(invalid("ui.edits entries must be objects"));
+                    };
+                    if fields.len() != 2 {
+                        return Err(invalid(
+                            "each edit requires exactly ui.node and ui.slot",
+                        ));
+                    }
+                    let Some(SemanticValue::Reference(reference)) = fields.get(&name("ui.node"))
+                    else {
+                        return Err(invalid("edit requires ui.node reference"));
+                    };
+                    let slot = fields
+                        .get(&name("ui.slot"))
+                        .ok_or_else(|| invalid("edit requires ui.slot"))?;
+                    let node_id = reference_widget(reference)?;
+                    let stored_slot: StoredSlot =
+                        serde_json::from_value(semantic_json(slot)?).map_err(adapter_error)?;
+                    if overrides.insert(node_id, stored_slot).is_some() {
+                        return Err(invalid("ui.edits contains duplicate ui.node"));
+                    }
+                    nodes.push(node_id);
+                }
+                document
+                    .duplicate_subtrees_with_slots(&nodes, &overrides, &registry, budget)
+                    .map_err(adapter_error)?;
+            } else {
+                let nodes = match request.arguments.get(&name("ui.nodes")) {
+                    None => vec![target],
+                    Some(SemanticValue::List(values)) => values
+                        .iter()
+                        .map(|value| {
+                            let SemanticValue::Reference(reference) = value else {
+                                return Err(invalid("ui.nodes requires widget references"));
+                            };
+                            reference_widget(reference)
+                        })
+                        .collect::<Result<Vec<_>, ProjectCommandError>>()?,
+                    _ => return Err(invalid("ui.nodes must be a list")),
+                };
+                document
+                    .duplicate_subtrees(&nodes, &registry, budget)
+                    .map_err(adapter_error)?;
+            }
         }
         "ui.widget_reorder" => document
             .reorder(target, index(request)?, &registry, budget)

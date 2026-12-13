@@ -821,6 +821,21 @@ impl ProjectController {
         ));
         self.select_created_after(result)
     }
+    pub fn ui_duplicate_nodes_with_slots(
+        &mut self,
+        edits: Vec<(UiNodeId, StoredSlot)>,
+    ) -> ProjectControllerOutcome {
+        let root = self
+            .ui_snapshot()
+            .and_then(|s| s.document.as_ref())
+            .map(|d| d.root);
+        let result = self.ui_apply_plan(UiAuthorCommandPlan::duplicate_nodes_with_slots(
+            self.active_ui_asset(),
+            root,
+            edits,
+        ));
+        self.select_created_after(result)
+    }
     #[cfg(test)]
     pub fn ui_paste_node(
         &mut self,

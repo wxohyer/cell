@@ -204,6 +204,8 @@ mod shared_event_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/spatial_logic_tests.rs"]
 mod spatial_logic_tests;
+#[path = "ui/start_page.rs"]
+mod start_page;
 #[path = "ui/status_fps.rs"]
 mod status_fps;
 #[path = "ui/titlebar.rs"]
@@ -287,6 +289,8 @@ struct CellEditorIds {
     project_browser: WidgetId,
     #[cfg(all(test, not(target_arch = "wasm32")))]
     editor_focus_target: WidgetId,
+    start_page_layer: WidgetId,
+    start_page: WidgetId,
     title_menu: WidgetId,
     project_modal: WidgetId,
     project_settings_modal: WidgetId,
@@ -407,6 +411,7 @@ pub struct CellEditor {
     model_titlebar_owner: Option<eui::ExternalImageId>,
     editor_titlebar: Option<(WidgetId, crate::titlebar_toolbar::ToolbarOwner)>,
     editor_documents: crate::editor_documents::EditorDocuments,
+    start_page_pinned: bool,
     #[cfg(not(target_arch = "wasm32"))]
     saved_open_preview: Option<saved_open_preview::MountedPreview>,
     #[cfg(not(target_arch = "wasm32"))]

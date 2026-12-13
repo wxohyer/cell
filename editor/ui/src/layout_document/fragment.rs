@@ -207,7 +207,8 @@ impl LayoutDocument {
     ) -> Result<Vec<UiNodeId>, LayoutError> {
         fragment.validate(registry, budget)?;
         self.change(registry, budget, |doc| {
-            doc.insert_fragment(fragment, Some(parent), registry, budget)
+            doc.insert_fragment(fragment, Some(parent), None, registry, budget)
+                .map(|pairs| pairs.into_iter().map(|(_, child)| child).collect())
         })
     }
 
@@ -219,7 +220,34 @@ impl LayoutDocument {
     ) -> Result<Vec<UiNodeId>, LayoutError> {
         let fragment = self.copy_fragment(selection, registry, budget)?;
         self.change(registry, budget, |doc| {
-            doc.insert_fragment(&fragment, None, registry, budget)
+            doc.insert_fragment(&fragment, None, None, registry, budget)
+                .map(|pairs| pairs.into_iter().map(|(_, child)| child).collect())
+        })
+    }
+
+    /// 原子复制选中的非根子树，并对指定的根节点应用目标 Slot（如 `Alt + 拖拽复制` 落点位置）。
+    pub fn duplicate_subtrees_with_slots(
+        &mut self,
+        selection: &[UiNodeId],
+        slot_overrides: &BTreeMap<UiNodeId, StoredSlot>,
+        registry: &WidgetFactoryRegistry,
+        budget: LayoutBudget,
+    ) -> Result<Vec<UiNodeId>, LayoutError> {
+        self.duplicate_subtrees_with_slots_pairs(selection, slot_overrides, registry, budget)
+            .map(|pairs| pairs.into_iter().map(|(_, child)| child).collect())
+    }
+
+    /// 与 [`Self::duplicate_subtrees_with_slots`] 相同，但返回 `(source_root_id, cloned_root_id)` 映射。
+    pub fn duplicate_subtrees_with_slots_pairs(
+        &mut self,
+        selection: &[UiNodeId],
+        slot_overrides: &BTreeMap<UiNodeId, StoredSlot>,
+        registry: &WidgetFactoryRegistry,
+        budget: LayoutBudget,
+    ) -> Result<Vec<(UiNodeId, UiNodeId)>, LayoutError> {
+        let fragment = self.copy_fragment(selection, registry, budget)?;
+        self.change(registry, budget, |doc| {
+            doc.insert_fragment(&fragment, None, Some(slot_overrides), registry, budget)
         })
     }
 
@@ -227,9 +255,10 @@ impl LayoutDocument {
         &mut self,
         fragment: &LayoutFragment,
         parent: Option<UiNodeId>,
+        slot_overrides: Option<&BTreeMap<UiNodeId, StoredSlot>>,
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
-    ) -> Result<Vec<UiNodeId>, LayoutError> {
+    ) -> Result<Vec<(UiNodeId, UiNodeId)>, LayoutError> {
         if self.nodes.len().saturating_add(fragment.nodes.len()) > budget.max_nodes {
             return Err(error("nodes", "paste exceeds node budget"));
         }
@@ -339,63 +368,67 @@ impl LayoutDocument {
                 (parent, index)
             };
             let child = identities[&link.child];
-            let previous = link.slot;
-            let slot = if validate_slot_parent(
-                registry,
-                &self.nodes[&parent].tag,
-                if self.nodes[&child].resource_instance.is_some() {
-                    "OverlayPanel"
-                } else {
-                    &self.nodes[&child].tag
-                },
-                previous,
-            )
-            .is_ok()
+            let child_tag = if self.nodes[&child].resource_instance.is_some() {
+                "OverlayPanel"
+            } else {
+                &self.nodes[&child].tag
+            };
+            let slot = if let Some(override_slot) =
+                slot_overrides.and_then(|map| map.get(&link.child)).copied()
             {
-                match previous {
-                    StoredSlot::Grid {
-                        item,
-                        horizontal,
-                        vertical,
-                        ..
-                    } => {
-                        let StoredSlot::Grid { row, column, .. } =
-                            self.default_slot(parent, registry)?
-                        else {
-                            unreachable!("validated grid")
-                        };
+                override_slot.validate()?;
+                validate_slot_parent(registry, &self.nodes[&parent].tag, child_tag, override_slot)?;
+                override_slot
+            } else {
+                let previous = link.slot;
+                if validate_slot_parent(registry, &self.nodes[&parent].tag, child_tag, previous)
+                    .is_ok()
+                {
+                    match previous {
                         StoredSlot::Grid {
-                            row,
-                            column,
                             item,
                             horizontal,
                             vertical,
-                        }
-                    }
-                    StoredSlot::Dock {
-                        item,
-                        horizontal,
-                        vertical,
-                        ..
-                    } => {
-                        let mut slot = self.default_slot(parent, registry)?;
-                        if let StoredSlot::Dock {
-                            item: next,
-                            horizontal: h,
-                            vertical: v,
                             ..
-                        } = &mut slot
-                        {
-                            *next = item;
-                            *h = horizontal;
-                            *v = vertical;
+                        } => {
+                            let StoredSlot::Grid { row, column, .. } =
+                                self.default_slot(parent, registry)?
+                            else {
+                                unreachable!("validated grid")
+                            };
+                            StoredSlot::Grid {
+                                row,
+                                column,
+                                item,
+                                horizontal,
+                                vertical,
+                            }
                         }
-                        slot
+                        StoredSlot::Dock {
+                            item,
+                            horizontal,
+                            vertical,
+                            ..
+                        } => {
+                            let mut slot = self.default_slot(parent, registry)?;
+                            if let StoredSlot::Dock {
+                                item: next,
+                                horizontal: h,
+                                vertical: v,
+                                ..
+                            } = &mut slot
+                            {
+                                *next = item;
+                                *h = horizontal;
+                                *v = vertical;
+                            }
+                            slot
+                        }
+                        _ => previous,
                     }
-                    _ => previous,
+                } else {
+                    self.default_slot(parent, registry)?
                 }
-            } else {
-                self.default_slot(parent, registry)?
             };
             self.nodes
                 .get_mut(&parent)
@@ -409,7 +442,7 @@ impl LayoutDocument {
                         slot,
                     },
                 );
-            roots.push(child);
+            roots.push((link.child, child));
         }
         Ok(roots)
     }

@@ -195,13 +195,21 @@ const OPERATIONS: &[Operation] = &[
     op(
         "ui.widget_duplicate",
         WIDGET,
-        "Current baseline-1: duplicate selected non-root subtrees in document order beside their sources, atomically. Overlapping descendants are included once; Grid/Dock allocate unoccupied placements.",
-        &[p(
-            "ui.nodes",
-            Some(List),
-            false,
-            "Full widget references from the current asset; omitted duplicates target",
-        )],
+        "Current baseline-1: duplicate selected non-root subtrees in document order beside their sources, atomically. Overlapping descendants are included once; Grid/Dock allocate unoccupied placements. Optional ui.edits places each duplicated root at an explicit StoredSlot.",
+        &[
+            p(
+                "ui.nodes",
+                Some(List),
+                false,
+                "Full widget references from the current asset; omitted duplicates target; exclusive with ui.edits",
+            ),
+            p(
+                "ui.edits",
+                Some(List),
+                false,
+                "Optional nonempty list of objects containing ui.node full Reference and ui.slot to place each duplicated root atomically; exclusive with ui.nodes",
+            ),
+        ],
     ),
     op(
         "ui.widget_reorder",

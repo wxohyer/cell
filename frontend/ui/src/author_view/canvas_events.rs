@@ -35,23 +35,63 @@ impl AuthorView {
             self.interaction.clear();
             self.local_dirty = true;
         }
+        if matches!(self.kind, Kind::Canvas)
+            && let Some(pointer_screen) = self
+                .interaction
+                .marquee()
+                .filter(|m| m.active)
+                .map(|m| m.pointer_screen)
+        {
+            let mut s = self.state.borrow_mut();
+            if s.surface == UiAuthorSurface::Layout && s.mode == UiAuthorMode::Design {
+                let delta = marquee_edge_auto_pan_delta(
+                    self.bounds,
+                    s.mode,
+                    pointer_screen,
+                    delta_seconds,
+                );
+                if delta != Vec2::ZERO {
+                    let next_pan = clamp_canvas_pan(
+                        s.canvas.pan + delta,
+                        s.canvas.bounds,
+                        s.canvas.viewport,
+                        s.canvas.zoom,
+                        s.mode,
+                    );
+                    if next_pan != s.canvas.pan {
+                        s.canvas.pan = next_pan;
+                        s.canvas.pan_inertia.cancel();
+                        s.canvas.pan_bounce_velocity = Vec2::ZERO;
+                        s.canvas.pan_target = None;
+                        s.epoch = s.epoch.wrapping_add(1);
+                        let next_world = self.point(pointer_screen, &s);
+                        if let Some(marquee) = self.interaction.marquee_mut() {
+                            marquee.current_world = next_world;
+                        }
+                        self.local_dirty = true;
+                    }
+                }
+            }
+        }
         if self.needs_frame() {
             let mut s = self.state.borrow_mut();
-            let viewport = s.canvas.viewport;
-            let pointer = s.preview_input.pointer;
-            let modifiers = s.preview_input.modifiers;
-            if let Some(p) = &mut s.preview
-                && let Ok(frame) = p.update(
-                    viewport,
-                    eui::UiInput {
-                        pointer,
-                        modifiers,
-                        delta_seconds,
-                        ..Default::default()
-                    },
-                )
-            {
-                s.collect_platform(frame);
+            if s.mode == UiAuthorMode::Preview {
+                let viewport = s.canvas.viewport;
+                let pointer = s.preview_input.pointer;
+                let modifiers = s.preview_input.modifiers;
+                if let Some(p) = &mut s.preview
+                    && let Ok(frame) = p.update(
+                        viewport,
+                        eui::UiInput {
+                            pointer,
+                            modifiers,
+                            delta_seconds,
+                            ..Default::default()
+                        },
+                    )
+                {
+                    s.collect_platform(frame);
+                }
             }
         }
         eui::WidgetUpdate::default()
@@ -72,6 +112,7 @@ impl AuthorView {
         let preview_event = matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Preview;
         if preview_event {
             self.layout_hover_point = None;
+            self.hovered_node = None;
             self.hovered_resize_handle = None;
             self.hovered_align_op = None;
             self.hovered_zoom_button = None;
@@ -367,17 +408,40 @@ impl AuthorView {
         }
         let cancel = key_action(&s, event, UiAuthorKeyAction::Cancel);
         if cancel || matches!(&event.kind,UiEventKind::Focus(f) if f.kind==UiFocusEventKind::Out) {
+            let suppressed = std::mem::take(&mut self.suppress_next_escape_parent);
+            let had_interaction =
+                !matches!(self.interaction, CanvasInteraction::None) || self.space_pan_held;
+            let cancelled_marquee = self.interaction.take_marquee();
+            let cancelled_drag = self.interaction.take_drag().is_some();
             self.interaction.clear();
             self.space_pan_held = false;
             self.alt_measure_held = false;
             self.last_primary_click = None;
             self.last_ruler_corner_click = None;
             s.canvas.pan_dragging = false;
-            if self.interaction.take_drag().is_some() || (cancel && matches!(self.kind, Kind::Canvas)) {
+            if cancelled_drag || (cancel && matches!(self.kind, Kind::Canvas)) {
                 s.set_inspector_draft(&[]);
             }
             if !s.inspector.pending_canvas() {
                 self.clear_transient();
+            }
+            if let Some(marquee) = cancelled_marquee {
+                if marquee.active && cancel {
+                    Self::set_selection_nodes(
+                        &mut s,
+                        marquee.initial_primary,
+                        marquee.initial_selection,
+                    );
+                }
+            } else if cancel
+                && matches!(self.kind, Kind::Canvas)
+                && s.mode == UiAuthorMode::Design
+                && !had_interaction
+                && !suppressed
+                && let Some(selected) = s.selected
+                && let Some(parent) = s.document.as_ref().and_then(|d| d.parent_of(selected))
+            {
+                Self::set_selection_nodes(&mut s, Some(parent), vec![parent]);
             }
             ctx.set_cursor_icon(eui::CursorIcon::Default);
             ctx.release_pointer();
@@ -385,11 +449,39 @@ impl AuthorView {
             return;
         }
         if matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Design {
+            if let UiEventKind::Command(cmd) = &event.kind
+                && cmd.command == eui::UiCommand::SelectAll
+                && self.interaction.drag().is_none()
+                && self.interaction.reorder_drag().is_none()
+                && Self::select_all_in_active_scope(&mut s)
+            {
+                ctx.stop_propagation();
+                return;
+            }
+            if editor_input::duplicate_shortcut(event)
+                && !s.input_actions.author_shortcuts_managed
+                && !s.read_only
+                && !s.busy
+                && self.interaction.drag().is_none()
+                && self.interaction.reorder_drag().is_none()
+                && Self::duplicate_selected_in_canvas(&mut s)
+            {
+                ctx.stop_propagation();
+                return;
+            }
             if let UiEventKind::Modifiers(modifiers) = &event.kind {
+                if let Some(marquee) = self.interaction.marquee_mut()
+                    && marquee.contain_only != modifiers.alt
+                {
+                    marquee.contain_only = modifiers.alt;
+                    self.local_dirty = true;
+                    ctx.request_paint();
+                }
                 let next_alt = modifiers.alt
                     && self.interaction.drag().is_none()
                     && self.interaction.reorder_drag().is_none()
-                    && self.interaction.pan_drag().is_none();
+                    && self.interaction.pan_drag().is_none()
+                    && self.interaction.marquee().is_none();
                 if self.alt_measure_held != next_alt {
                     self.alt_measure_held = next_alt;
                     self.local_dirty = true;
@@ -614,6 +706,7 @@ impl AuthorView {
                 && self.interaction.drag().is_none()
                 && self.interaction.reorder_drag().is_none()
                 && self.interaction.pan_drag().is_none()
+                && self.interaction.marquee().is_none()
                 && !self.space_pan_held;
             if self.alt_measure_held != next_alt {
                 self.alt_measure_held = next_alt;
@@ -637,8 +730,13 @@ impl AuthorView {
                 }
             }
             if self.space_pan_held || self.interaction.pan_drag().is_some() {
+                self.hovered_node = None;
                 ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
+            } else if self.interaction.marquee().is_some_and(|m| m.active) {
+                self.hovered_node = None;
+                ctx.set_cursor_icon(eui::CursorIcon::Crosshair);
             } else if self.interaction.context_menu().is_some() {
+                self.hovered_node = None;
                 self.hovered_zoom_button = None;
                 let next_hover = point.and_then(|pos| self.hit_context_menu(pos));
                 let mut pointer_cursor = false;
@@ -686,6 +784,20 @@ impl AuthorView {
                     self.local_dirty = true;
                     ctx.request_paint();
                 }
+                let next_hovered = if s.mode == UiAuthorMode::Design
+                    && next_align.is_none()
+                    && next_zoom.is_none()
+                    && next_handle.is_none()
+                {
+                    self.hovered_design_node(&s, point)
+                } else {
+                    None
+                };
+                if self.hovered_node != next_hovered {
+                    self.hovered_node = next_hovered;
+                    self.local_dirty = true;
+                    ctx.request_paint();
+                }
                 let ruler_corner_hovered =
                     point.is_some_and(|pos| canvas_ruler_corner_contains(self.bounds, pos));
                 ctx.set_cursor_icon(
@@ -698,15 +810,30 @@ impl AuthorView {
             }
         }
         if pointer.phase == editor_input::PointerPhase::Cancel {
+            if !matches!(self.interaction, CanvasInteraction::None) || self.space_pan_held {
+                self.suppress_next_escape_parent = true;
+            }
+            let cancelled_marquee = self.interaction.take_marquee();
+            let cancelled_drag = self.interaction.take_drag().is_some();
             self.interaction.clear();
             self.space_pan_held = false;
             self.alt_measure_held = false;
             self.last_primary_click = None;
             self.last_ruler_corner_click = None;
             s.canvas.pan_dragging = false;
-            if self.interaction.take_drag().is_some() {
+            if cancelled_drag {
                 s.set_inspector_draft(&[]);
             }
+            if let Some(marquee) = cancelled_marquee
+                && marquee.active
+            {
+                Self::set_selection_nodes(
+                    &mut s,
+                    marquee.initial_primary,
+                    marquee.initial_selection,
+                );
+            }
+            self.hovered_node = None;
             self.hovered_resize_handle = None;
             self.hovered_align_op = None;
             self.hovered_zoom_button = None;
@@ -716,6 +843,7 @@ impl AuthorView {
             return;
         }
         if pointer.phase == editor_input::PointerPhase::Begin {
+            self.suppress_next_escape_parent = false;
             if matches!(self.kind, Kind::Canvas)
                 && s.mode == UiAuthorMode::Design
                 && !canvas_content_contains(self.bounds, pointer.position)
@@ -748,10 +876,28 @@ impl AuthorView {
                 Kind::Hierarchy => {
                     if row >= 0 {
                         let rows = self.rows(&s);
-                        self.keyboard_row = row as usize;
+                        let clicked_idx = row as usize;
+                        self.keyboard_row = clicked_idx;
                         self.keyboard_revision = Some(s.revision);
-                        if let Some((_, id)) = rows.get(row as usize) {
-                            Self::select(&mut s, *id, pointer.modifiers);
+                        if let Some((_, id)) = rows.get(clicked_idx) {
+                            if pointer.modifiers.shift
+                                && !pointer.modifiers.control
+                                && !pointer.modifiers.command
+                                && let Some(anchor_idx) = self.hierarchy_anchor.and_then(|anchor| {
+                                    rows.iter().position(|(_, rid)| *rid == Some(anchor))
+                                })
+                            {
+                                let lo = anchor_idx.min(clicked_idx);
+                                let hi = anchor_idx.max(clicked_idx);
+                                let range_nodes: Vec<UiNodeId> = rows[lo..=hi]
+                                    .iter()
+                                    .filter_map(|(_, rid)| *rid)
+                                    .collect();
+                                Self::set_selection_nodes(&mut s, *id, range_nodes);
+                            } else {
+                                Self::select(&mut s, *id, pointer.modifiers);
+                                self.hierarchy_anchor = *id;
+                            }
                             if let Some(node) = *id {
                                 focus_node_if_outside_viewport_state(&mut s, node);
                             }
@@ -850,6 +996,7 @@ impl AuthorView {
                             && !pointer.modifiers.control
                             && !pointer.modifiers.command;
                         if no_modifiers
+                            && !pointer.modifiers.alt
                             && !s.inspector.pending_canvas()
                             && let Some((node, bounds, generation, slot, handle)) =
                                 self.hit_selected_resize_handle(&s, pointer.position)
@@ -863,6 +1010,8 @@ impl AuthorView {
                                 current: slot,
                                 resize: true,
                                 resize_handle: Some(handle),
+                                duplicate: false,
+                                duplicate_preview_nodes: Vec::new(),
                                 group_current: group.clone(),
                                 group,
                                 selection: s.selected_nodes.clone(),
@@ -871,6 +1020,7 @@ impl AuthorView {
                             ctx.capture_pointer();
                         } else {
                             let initial_selection = s.selected_nodes.clone();
+                            let initial_primary = s.selected;
                             let root_id = s.document.as_ref().map(|d| d.root);
                             let hit = s.preview.as_ref().and_then(|p| p.geometry()).and_then(|g| {
                                 let doc = s.document.as_ref()?;
@@ -878,6 +1028,40 @@ impl AuthorView {
                                 Some((n.node, n.actual_bounds, g.generation))
                             });
                             let hit_is_empty_or_root = hit.is_none() || hit.map(|h| h.0) == root_id;
+                            let hit_container_with_children = hit.and_then(|(node, _, _)| {
+                                let doc = s.document.as_ref()?;
+                                (node != doc.root).then_some(())?;
+                                let doc_node = doc.nodes.get(&node)?;
+                                (Self::is_layout_container(&s, doc_node)
+                                    && !doc_node.children.is_empty())
+                                    .then_some(node)
+                            });
+                            let container_was_selected = hit_container_with_children
+                                .is_some_and(|cid| initial_selection.contains(&cid));
+                            let container_is_movable =
+                                hit_container_with_children.is_some_and(|cid| {
+                                    !s.read_only
+                                        && !s.busy
+                                        && !s.inspector.pending_canvas()
+                                        && s.document
+                                            .as_ref()
+                                            .and_then(|d| d.layout(cid))
+                                            .is_some_and(|slot| {
+                                                matches!(
+                                                    slot,
+                                                    StoredSlot::Anchor { .. }
+                                                        | StoredSlot::Canvas { .. }
+                                                )
+                                            })
+                                });
+                            let start_container_marquee =
+                                hit_container_with_children.is_some_and(|_| {
+                                    !container_was_selected
+                                        || !container_is_movable
+                                        || pointer.modifiers.shift
+                                        || pointer.modifiers.control
+                                        || pointer.modifiers.command
+                                });
                             let double_click_text_node = if no_modifiers
                                 && !pointer.modifiers.alt
                                 && !s.read_only
@@ -920,26 +1104,41 @@ impl AuthorView {
                                 ctx.stop_propagation();
                                 return;
                             }
-                            if hit_is_empty_or_root
-                                && !pointer.modifiers.control
-                                && !pointer.modifiers.command
-                            {
+                            let marquee_mode =
+                                if pointer.modifiers.control || pointer.modifiers.command {
+                                    MarqueeMode::Toggle
+                                } else if pointer.modifiers.shift {
+                                    MarqueeMode::Add
+                                } else {
+                                    MarqueeMode::Replace
+                                };
+                            if hit_is_empty_or_root || start_container_marquee {
+                                let scope_parent = if hit_is_empty_or_root {
+                                    None
+                                } else {
+                                    hit_container_with_children
+                                };
                                 self.interaction = CanvasInteraction::Marquee(MarqueeSelect {
                                     start_world: point,
                                     current_world: point,
-                                    additive: pointer.modifiers.shift,
+                                    pointer_screen: pointer.position,
+                                    mode: marquee_mode,
+                                    contain_only: pointer.modifiers.alt,
+                                    scope_parent,
                                     initial_selection,
+                                    initial_primary,
                                     active: false,
                                 });
                                 ctx.capture_pointer();
-                            }
-                            if let Some((node, bounds, generation)) = hit
+                            } else if let Some((node, bounds, generation)) = hit
                                 && !s.read_only
                                 && !s.busy
                                 && !s.inspector.pending_canvas()
                                 && let Some(slot) = incoming(&s)
                             {
-                                let resize = s.selected_nodes.len() == 1
+                                let duplicate = pointer.modifiers.alt && no_modifiers;
+                                let resize = !duplicate
+                                    && s.selected_nodes.len() == 1
                                     && !ResizeHandle::for_slot(slot).is_empty()
                                     && (point - bounds.max).length() < 12.;
                                 let resize_handle = resize.then_some(ResizeHandle::BottomRight);
@@ -954,6 +1153,9 @@ impl AuthorView {
                                     }) || resize)
                                 {
                                     self.hovered_resize_handle = resize_handle;
+                                    if duplicate {
+                                        self.alt_measure_held = false;
+                                    }
                                     self.interaction = CanvasInteraction::Drag(Drag {
                                         base: DragBaseline::new(
                                             node, &s, generation, point, bounds,
@@ -962,6 +1164,8 @@ impl AuthorView {
                                         current: slot,
                                         resize,
                                         resize_handle,
+                                        duplicate,
+                                        duplicate_preview_nodes: Vec::new(),
                                         group_current: group.clone(),
                                         group,
                                         selection: s.selected_nodes.clone(),
@@ -972,6 +1176,7 @@ impl AuthorView {
                                     ));
                                     ctx.capture_pointer();
                                 } else if no_modifiers
+                                    && !duplicate
                                     && s.selected_nodes.len() == 1
                                     && !resize
                                     && let Some(doc) = s.document.as_ref()
@@ -1037,11 +1242,18 @@ impl AuthorView {
             let point = self.point(pointer.position, &s);
             if let Some(marquee) = self.interaction.marquee_mut() {
                 marquee.current_world = point;
+                marquee.pointer_screen = pointer.position;
+                marquee.contain_only = pointer.modifiers.alt;
                 if !marquee.active
                     && (marquee.current_world - marquee.start_world).length() * s.canvas.zoom >= 4.0
                 {
                     marquee.active = true;
                     self.last_primary_click = None;
+                    self.hovered_node = None;
+                    self.alt_measure_held = false;
+                }
+                if marquee.active {
+                    ctx.set_cursor_icon(eui::CursorIcon::Crosshair);
                 }
             } else if let Some(d) = self.interaction.drag_mut() {
                 let raw_delta = point - d.base.start;
@@ -1094,47 +1306,115 @@ impl AuthorView {
                             .map(|(id, slot)| (*id, translated_slot(*slot, delta)))
                             .collect()
                     };
-                    if let Some(preview) = &mut self.transient
-                        && preview
-                            .apply_layout_slots(&d.group_current, s.canvas.viewport)
-                            .is_err()
-                    {
-                        self.transient = None;
-                        self.transient_revision = None;
-                    }
-                    if self.transient.is_none() {
-                        let mut draft = (**doc).clone();
-                        if draft
-                            .set_layouts(
-                                d.group_current.clone(),
+                    if d.duplicate {
+                        if d.group == d.group_current {
+                            d.duplicate_preview_nodes.clear();
+                            self.clear_transient();
+                        } else {
+                            let mut updated = false;
+                            if let Some(preview) = &mut self.transient
+                                && !d.duplicate_preview_nodes.is_empty()
+                            {
+                                let clone_edits: Vec<(UiNodeId, StoredSlot)> = d
+                                    .duplicate_preview_nodes
+                                    .iter()
+                                    .filter_map(|(src_id, clone_id)| {
+                                        d.group_current
+                                            .iter()
+                                            .find(|(id, _)| id == src_id)
+                                            .map(|(_, slot)| (*clone_id, *slot))
+                                    })
+                                    .collect();
+                                if clone_edits.len() == d.group_current.len()
+                                    && preview
+                                        .apply_layout_slots(&clone_edits, s.canvas.viewport)
+                                        .is_ok()
+                                {
+                                    updated = true;
+                                }
+                            }
+                            if !updated {
+                                let mut draft = (**doc).clone();
+                                let source_ids: Vec<UiNodeId> =
+                                    d.group_current.iter().map(|(id, _)| *id).collect();
+                                let overrides: std::collections::BTreeMap<UiNodeId, StoredSlot> =
+                                    d.group_current.iter().copied().collect();
+                                let Ok(pairs) = draft.duplicate_subtrees_with_slots_pairs(
+                                    &source_ids,
+                                    &overrides,
+                                    &s.resources.registry,
+                                    LayoutBudget::default(),
+                                ) else {
+                                    d.duplicate_preview_nodes.clear();
+                                    self.clear_transient();
+                                    return;
+                                };
+                                self.transient =
+                                    LayoutPreview::build_with_shared_resources_and_theme(
+                                        &draft,
+                                        s.revision,
+                                        &s.resources.registry,
+                                        LayoutBudget::default(),
+                                        s.resources.font.clone(),
+                                        s.resources.images.clone(),
+                                        s.resources.theme,
+                                    )
+                                    .ok()
+                                    .and_then(|mut p| {
+                                        p.arrange(s.canvas.viewport).ok().map(|_| p)
+                                    });
+                                if self.transient.is_some() {
+                                    self.transient_revision = Some(s.revision);
+                                    d.duplicate_preview_nodes = pairs;
+                                } else {
+                                    d.duplicate_preview_nodes.clear();
+                                }
+                            }
+                        }
+                        s.set_inspector_draft(&[]);
+                    } else {
+                        if let Some(preview) = &mut self.transient
+                            && preview
+                                .apply_layout_slots(&d.group_current, s.canvas.viewport)
+                                .is_err()
+                        {
+                            self.transient = None;
+                            self.transient_revision = None;
+                        }
+                        if self.transient.is_none() {
+                            let mut draft = (**doc).clone();
+                            if draft
+                                .set_layouts(
+                                    d.group_current.clone(),
+                                    &s.resources.registry,
+                                    LayoutBudget::default(),
+                                )
+                                .is_err()
+                            {
+                                s.set_inspector_draft(&[]);
+                                self.clear_transient();
+                                return;
+                            }
+                            self.transient = LayoutPreview::build_with_shared_resources_and_theme(
+                                &draft,
+                                s.revision,
                                 &s.resources.registry,
                                 LayoutBudget::default(),
+                                s.resources.font.clone(),
+                                s.resources.images.clone(),
+                                s.resources.theme,
                             )
-                            .is_err()
-                        {
-                            s.set_inspector_draft(&[]);
-                            self.clear_transient();
-                            return;
+                            .ok()
+                            .and_then(|mut p| p.arrange(s.canvas.viewport).ok().map(|_| p));
+                            if self.transient.is_some() {
+                                self.transient_revision = Some(s.revision);
+                            }
                         }
-                        self.transient = LayoutPreview::build_with_shared_resources_and_theme(
-                            &draft,
-                            s.revision,
-                            &s.resources.registry,
-                            LayoutBudget::default(),
-                            s.resources.font.clone(),
-                            s.resources.images.clone(),
-                            s.resources.theme,
-                        )
-                        .ok()
-                        .and_then(|mut p| p.arrange(s.canvas.viewport).ok().map(|_| p));
                         if self.transient.is_some() {
-                            self.transient_revision = Some(s.revision);
+                            s.set_inspector_draft(&d.group_current);
+                        } else {
+                            s.set_inspector_draft(&[]);
                         }
-                    }
-                    if self.transient.is_some() {
-                        s.set_inspector_draft(&d.group_current);
-                    } else {
-                        s.set_inspector_draft(&[]);
                     }
                 }
             } else if let Some(d) = self.interaction.reorder_drag_mut() {
@@ -1180,28 +1460,45 @@ impl AuthorView {
                         s.preview.as_ref().and_then(|p| p.geometry()),
                     )
                 {
-                    let mut nodes = marquee_intersecting_nodes(doc, geometry, marquee.world_rect());
-                    if marquee.additive {
-                        nodes.extend(marquee.initial_selection);
-                        nodes.sort();
-                        nodes.dedup();
-                    }
+                    let matched = marquee_matching_nodes(
+                        doc,
+                        geometry,
+                        marquee.world_rect(),
+                        marquee.scope_parent,
+                        marquee.contain_only,
+                    );
+                    let nodes = apply_marquee_selection(
+                        &marquee.initial_selection,
+                        &matched,
+                        marquee.mode,
+                    );
                     let primary = nodes.first().copied();
-                    if s.selected != primary || s.selected_nodes != nodes {
-                        s.author_target_generation = s.author_target_generation.wrapping_add(1);
-                        s.set_inspector_draft(&[]);
-                        s.inspector.structure();
-                    }
-                    s.selected = primary;
-                    s.selected_nodes = nodes.clone();
-                    s.actions.push(UiAuthorAction::SelectMany { primary, nodes });
+                    Self::set_selection_nodes(&mut s, primary, nodes);
                 }
+                ctx.set_cursor_icon(eui::CursorIcon::Default);
                 ctx.release_pointer();
             } else if let Some(d) = self.interaction.take_drag() {
                 if d.group != d.group_current {
                     self.last_primary_click = None;
                 }
-                if Self::valid_drag(&s, &d)
+                if d.duplicate {
+                    if Self::valid_drag(&s, &d)
+                        && d.group != d.group_current
+                        && d.group_current
+                            .iter()
+                            .all(|(_, slot)| slot.to_eui().is_ok())
+                    {
+                        s.inspector.hand_off_canvas();
+                        s.actions.push(UiAuthorAction::DuplicateWithSlots {
+                            edits: d.group_current,
+                            revision: d.base.revision,
+                            generation: Some(d.base.generation),
+                        });
+                    } else {
+                        s.set_inspector_draft(&[]);
+                        self.clear_transient();
+                    }
+                } else if Self::valid_drag(&s, &d)
                     && d.group != d.group_current
                     && d.group_current
                         .iter()

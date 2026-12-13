@@ -169,7 +169,7 @@ impl CanvasVfxLayer {
         }));
     }
 
-    /// 按下节点并进入可拖动抓握态时触发：首帧即呈现明显抬起、顶栏扫光与角标锁定。
+    /// 按下节点并进入可拖动抓握态时触发：首帧即呈现明显抬起、顶栏扫光与连续描边。
     pub(crate) fn begin_node_grab(
         &mut self,
         primary: NodeId,
@@ -194,7 +194,7 @@ impl CanvasVfxLayer {
         });
     }
 
-    /// 松手或取消手势时平滑回落阴影与锁定角标。
+    /// 松手或取消手势时平滑回落阴影与描边。
     pub(crate) fn end_node_grab(&mut self) {
         if let Some(grab) = self.grab.as_mut() {
             grab.held = false;
@@ -523,47 +523,38 @@ impl CanvasVfxLayer {
                 }
                 renderer.pop_clip();
             }
+        }
+    }
+}
 
-            // 3. 主抓握节点四角精密 L 型锁扣：按下瞬间向内收拢锁定，松手平滑淡出。
-            if id == grab.primary {
-                let lock_t = (grab.glint_elapsed / 0.15).clamp(0.0, 1.0);
-                let lock_eased = 1.0 - (1.0 - lock_t).powi(3);
-                let overshoot = (lock_t * std::f32::consts::PI).sin() * 1.6;
-                let offset = (3.5 + 8.5 * (1.0 - lock_eased) - overshoot).max(2.0)
-                    * scale.clamp(0.7, 1.5);
-                let arm = (9.5 * scale.clamp(0.7, 1.4))
-                    .min(rect.width() * 0.22)
-                    .min(rect.height() * 0.28);
-                let bracket_alpha = (210.0 * lift).round().clamp(0.0, 255.0) as u8;
-                if arm >= 3.0 && bracket_alpha > 0 {
-                    let bw = (1.75 * scale).max(1.1);
-                    let b_stroke = super::stroke(
-                        eui::ThemePalette::blend(grab.color, Color32::white(), 0.2)
-                            .with_alpha(bracket_alpha),
-                        bw,
-                    );
-                    let l = rect.min.x - offset;
-                    let r = rect.max.x + offset;
-                    let t = rect.min.y - offset;
-                    let b = rect.max.y + offset;
-                    renderer.draw_polyline_aa(
-                        &[Vec2::new(l, t + arm), Vec2::new(l, t), Vec2::new(l + arm, t)],
-                        b_stroke,
-                    );
-                    renderer.draw_polyline_aa(
-                        &[Vec2::new(r - arm, t), Vec2::new(r, t), Vec2::new(r, t + arm)],
-                        b_stroke,
-                    );
-                    renderer.draw_polyline_aa(
-                        &[Vec2::new(l, b - arm), Vec2::new(l, b), Vec2::new(l + arm, b)],
-                        b_stroke,
-                    );
-                    renderer.draw_polyline_aa(
-                        &[Vec2::new(r - arm, b), Vec2::new(r, b), Vec2::new(r, b - arm)],
-                        b_stroke,
-                    );
-                }
-            }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn primary_grab_keeps_rim_without_extra_corner_geometry() {
+        // 同一张可见卡片作为主抓握或随组抓握时应得到相同的描边；
+        // 不把阴影、普通选中态或连线几何算进这层断言。
+        let mut graph = BlueprintEditor::new();
+        let visible = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
+        let other = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(800., 800.));
+        let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::splat(500.));
+        let mut font = eui::FontAtlas::default();
+        let mut vertices = |primary, seconds| {
+            let mut layer = CanvasVfxLayer::default();
+            layer.begin_node_grab(primary, vec![visible, other], Color32::white());
+            layer.advance(seconds, eui::MotionTheme::default());
+            let mut renderer = Renderer::new(&mut font, None);
+            layer.paint(&mut renderer, &graph, bounds, Vec2::ZERO, 1., |node| {
+                let min = Vec2::splat(if node.id == visible { 60. } else { 800. });
+                Rect::from_min_max(min, min + Vec2::new(180., 90.))
+            });
+            renderer.into_mesh().vertices
+        };
+        for seconds in [0., 0.1, 0.3] {
+            let primary = vertices(visible, seconds);
+            assert!(!primary.is_empty(), "the grab rim must remain visible");
+            assert_eq!(primary, vertices(other, seconds));
         }
     }
 }

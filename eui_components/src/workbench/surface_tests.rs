@@ -15,6 +15,7 @@ struct SideBarProbe {
     layout_requested: bool,
     request_layout_on_press: bool,
     paint_requested: bool,
+    paint_color: Color32,
     counts: Rc<(Cell<u32>, Cell<u32>)>,
 }
 
@@ -26,6 +27,7 @@ impl SideBarProbe {
             layout_requested: false,
             request_layout_on_press: false,
             paint_requested: false,
+            paint_color: Color32::white(),
             counts: Rc::default(),
         }
     }
@@ -52,7 +54,7 @@ impl Widget for SideBarProbe {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        renderer.draw_rect(self.bounds, Some(Color32::white()), None);
+        renderer.draw_rect(self.bounds, Some(self.paint_color), None);
         self.counts.1.set(self.counts.1.get() + 1);
     }
 
@@ -174,6 +176,82 @@ fn other_sidebar_does_not_layout_or_capture_during_child_layout_animation() {
         assert_eq!(current.generation, primary.generation);
         assert!(current.sampled);
     }
+}
+
+#[test]
+fn active_editor_paint_preserves_static_workbench_surfaces() {
+    let primary = SideBarProbe::new();
+    let secondary = SideBarProbe::new();
+    let panel = SideBarProbe::new();
+    let activity = SideBarProbe::new();
+    let editor = SideBarProbe::new();
+    let editor_id = editor.id();
+    let editor_counts = editor.counts.clone();
+    let neighbors = [&primary, &secondary, &panel, &activity]
+        .map(|widget| (widget.id(), widget.counts.clone()));
+    let mut shell = Workbench::new(
+        Box::new(primary),
+        Box::new(editor),
+        Box::new(secondary),
+        Box::new(panel),
+    );
+    shell.set_activity_bar(Some(Box::new(activity)));
+    let title = shell.title_bar().id();
+    let status = shell.bottom_bar().id();
+    let mut scene = UiScene::new(shell);
+    for owner in neighbors.iter().map(|p| p.0).chain([title, status]) {
+        assert!(scene.set_surface_policy(owner, UiSurfacePolicy::Cached));
+    }
+
+    let size = Vec2::new(1400., 900.);
+    scene.update(size, UiInput::default());
+    let plans = scene.surface_plans().to_vec();
+    assert_eq!(plans.len(), 6);
+    for plan in &plans {
+        assert_ne!(plan.owner, editor_id);
+        assert!(scene.set_surface_ready(plan.image, plan.generation, true));
+    }
+    scene.update(size, UiInput::default());
+    let counts = || neighbors.each_ref().map(|(_, n)| (n.0.get(), n.1.get()));
+    let warm = counts();
+    let editor_paints = editor_counts.1.get();
+    for i in 1..=7 {
+        scene.with_widget_mut_preserving_structure(editor_id, |widget| {
+            let probe = widget.as_any_mut().downcast_mut::<SideBarProbe>().unwrap();
+            probe.paint_color = Color32::from_rgb(i, 12, 34);
+            probe.paint_requested = true;
+        });
+        let frame = scene.update(size, UiInput::default());
+        assert!(frame.mesh_changed);
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert_eq!(editor_counts.1.get(), editor_paints + u32::from(i));
+        assert_eq!(counts(), warm);
+        for plan in &plans {
+            assert!(scene.surface_plans().iter().any(|p| {
+                p.owner == plan.owner
+                    && p.image == plan.image
+                    && p.generation == plan.generation
+                    && p.sampled
+            }));
+        }
+    }
+
+    // A real project/thumbnail update still invalidates that boundary.
+    let panel_id = neighbors[2].0;
+    scene.with_widget_mut_preserving_structure(panel_id, |widget| {
+        let probe = widget.as_any_mut().downcast_mut::<SideBarProbe>().unwrap();
+        probe.paint_color = Color32::from_rgb(100, 31, 21);
+        probe.paint_requested = true;
+    });
+    scene.update(size, UiInput::default());
+    let before = plans.iter().find(|p| p.owner == panel_id).unwrap();
+    let after = scene
+        .surface_plans()
+        .iter()
+        .find(|p| p.owner == panel_id)
+        .unwrap();
+    assert!(!after.sampled);
+    assert_ne!(after.generation, before.generation);
 }
 
 #[test]

@@ -213,11 +213,24 @@ impl CellEditor {
             .ui_surface_cache_enabled(std::env::var("CELL_UI_SURFACE_CACHE").ok().as_deref());
         #[cfg(target_arch = "wasm32")]
         let surface_cache_enabled = preferences.ui_surface_cache_enabled(None);
-        declarative
-            .runtime_mut()
-            .scene_mut()
-            .set_surface_cache_enabled(surface_cache_enabled);
-        log::debug!(target: "cell_ui_surface", "enabled={surface_cache_enabled} hierarchy={:?} inspector={:?}", ids.primary_side_bar, ids.secondary_side_bar);
+        let scene = declarative.runtime_mut().scene_mut();
+        scene.set_surface_cache_enabled(surface_cache_enabled);
+        // TitleBar and BottomBar are owned slots, not standalone XML controls.
+        // Cache their normal paint separately from the live document canvas;
+        // menus/portals, control hover and changing status text still invalidate.
+        let [title, status] = scene
+            .with_widget(ids.workbench, |widget| {
+                let shell = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                [
+                    eui::Widget::id(shell.title_bar()),
+                    eui::Widget::id(shell.bottom_bar()),
+                ]
+            })
+            .expect("mounted workbench");
+        for owner in [title, status] {
+            scene.set_surface_policy(owner, eui::UiSurfacePolicy::Cached);
+        }
+        log::debug!(target: "cell_ui_surface", "enabled={surface_cache_enabled} hierarchy={:?} inspector={:?} panel={:?} activity={:?} title={title:?} status={status:?}", ids.primary_side_bar, ids.secondary_side_bar, ids.panel, ids.activity_bar);
         let project_controller = ProjectController::new();
         declarative.view_model_mut().insert(
             "editor.active-status".into(),

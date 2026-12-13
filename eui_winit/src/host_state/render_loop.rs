@@ -432,14 +432,28 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
         let mut plans = scene.surface_plans().to_vec();
         self.app.gpu_ui_surface_plans(&mut plans);
-        let graph = surface_graph::SurfaceGraph::build(&plans);
+        let resident_limit = self.surface_cache.max_resident_surfaces();
+        let graph = surface_graph::SurfaceGraph::build(&plans, resident_limit);
         let visible = graph
             .order
             .iter()
             .map(|index| plans[*index].image)
             .collect::<std::collections::HashSet<_>>();
+        // Optional residents must not permanently occupy a newly required
+        // spatial producer's slot. Retire logical registrations only: in-flight
+        // encoders continue holding their own pins. No physical limit is raised.
+        let mut optional_slots = resident_limit.saturating_sub(graph.required.len());
         self.surface_cache
-            .retain_surfaces(&mut self.renderer, |id| visible.contains(&id));
+            .retain_surfaces(&mut self.renderer, |id| {
+                if graph.required.contains(&id) {
+                    true
+                } else if optional_slots != 0 && visible.contains(&id) {
+                    optional_slots -= 1;
+                    true
+                } else {
+                    false
+                }
+            });
         self.surface_settling.retain(|id| visible.contains(&id));
         if !plans.is_empty() {
             // Optional surfaces cannot consume pin slots needed by the window itself.
@@ -467,7 +481,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 lost_sampled_surface |= changed;
             }
         }
-        let mut encoded_surface = false;
+        let mut surface_bakes = 0usize;
         let mut frame_pixel_deferred = false;
         for index in graph.order {
             let plan = &plans[index];
@@ -491,7 +505,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 plan.into(),
             ) {
                 Ok(outcome) => {
-                    encoded_surface |= outcome == UiSurfaceOutcome::Encoded;
+                    surface_bakes += usize::from(outcome == UiSurfaceOutcome::Encoded);
                     if outcome == UiSurfaceOutcome::Reused {
                         log::debug!(target: "cell_ui_surface",
                             "reused owner={:?} generation={}", plan.owner, plan.generation);
@@ -530,7 +544,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 }
             }
         }
-        self.animations_active |= frame_pixel_deferred && encoded_surface;
+        self.animations_active |= frame_pixel_deferred && surface_bakes > 0;
         if lost_sampled_surface {
             self.window.request_redraw();
             return Err(HostRenderError::SurfaceRepaint);
@@ -679,6 +693,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let output = Some(output);
         #[cfg(not(target_arch = "wasm32"))]
         let mut pending_screenshot = None;
+        let mut window_work = None;
         if let Some(output) = &output {
             let retained_enabled = self
                 .retained_layer_override
@@ -710,8 +725,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             let view = output
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
-            self.renderer
-                .encode_to_view_with_grid(&mut encoder, &view, self.clear_color, None);
+            window_work =
+                self.renderer
+                    .encode_to_view_with_work(&mut encoder, &view, self.clear_color, None);
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(req) = self.app.take_screenshot_request() {
                 pending_screenshot =
@@ -793,10 +809,13 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
         self.readback_was_pending |= self.submitted_readback_pending();
         let before_present = timestamp();
-        if let Some(output) = output {
+        let window_presented = if let Some(output) = output {
             context.queue().present(output);
             self.app.gpu_frame_presented();
-        }
+            true
+        } else {
+            false
+        };
         let after_present = timestamp();
         #[cfg(target_os = "macos")]
         if let Some(acquired_in) = metal_acquire_duration
@@ -824,21 +843,28 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             return Err(HostRenderError::Surface(error));
         }
         self.complete_font_recovery();
-        if input_trace::InputTrace::enabled() {
+        if window_presented && input_trace::InputTrace::enabled() {
             log::debug!(target: "cell_input_trace", "stage=frame_submitted window={:?} cpu_batch={:?} actual_ui_mesh_batch={:?} frame={} latest_input_hint={:?} ui_preparation_complete={} retained_old_ui_possible={} mono_ms={:.3} input_to_visible=unproven claim=queue_present_not_display_scanout", self.window.id(), self.input_trace.batch, self.mesh_provenance.prepared_batch(), self.input_trace.frame, self.input_trace.last_input_batch, self.has_uploaded_mesh, !self.has_uploaded_mesh, frame_time_seconds() * 1000.0);
         }
-        log::debug!(target: "cell_host_trace", "window={:?} present result=Ok", self.window.id());
+        if window_presented {
+            log::debug!(target: "cell_host_trace", "window={:?} present result=Ok", self.window.id());
+        }
         let stats = HostFrameStats {
             frame_interval_ms: self.current_frame_interval_ms,
             cpu_frame_ms: (frame_time_seconds() - self.last_frame_seconds).max(0.0) * 1_000.0,
             ui: self.renderer.current_frame_stats(false),
             resources: resource_budget.stats(),
         };
-        if log::log_enabled!(target: "cell_ui_surface", log::Level::Debug) {
+        if window_presented && log::log_enabled!(target: "cell_ui_surface", log::Level::Debug) {
             log::debug!(target: "cell_ui_surface",
                 "present mono_ms={:.3} interval_ms={:.3} cpu_ms={:.3} mesh_upload={} atlas_upload={}",
                 frame_time_seconds() * 1000.0, stats.frame_interval_ms, stats.cpu_frame_ms,
                 stats.ui.mesh_upload_bytes, stats.ui.atlas_upload_bytes);
+            if let Some(work) = window_work {
+                log::debug!(target: "cell_ui_surface",
+                    "present_ui_work repaints={} composites={} live_draws={} surface_bakes={} window={:?}",
+                    work.repaints, work.composites, work.live_draws, surface_bakes, self.window.id());
+            }
         }
         self.app.observe_host_frame(stats);
         Ok(stats)

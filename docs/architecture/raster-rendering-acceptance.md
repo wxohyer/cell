@@ -17,6 +17,8 @@
 
 ## Native 采集
 
+Scene 的「显示设置 → 高档工作室 · PBR + IBL」是一个显式预设，仅切换「质量 → 高」不会替换作者灯光。可加 `cell_scene_quality=debug` 查看实际编码的抗锯齿、PBR 过滤、IBL、阴影与纹理尺寸；这是编码证据，不是窗口呈现回执。UI 缓存通过「系统设置 → 渲染 → UI 离屏渲染」启用。
+
 对同一用例执行相同 Release 构建配置。只保留一个编辑器窗口，并避免在测量窗口内输入焦点切换、调整尺寸或打开弹窗。设 `RUST_LOG=cell_ui_surface=debug,cell_host_trace=debug`，为两次运行保存各自的日志；先预热，再截取动作持续的时间段。每组至少 120 个实际 present，建议在同一设备交替重复至少三轮。
 
 每份 JSON 清单如下，尖括号内容替换为实际数据，日志和截图路径相对清单。区间是 Unix 秒，左闭右开：
@@ -53,5 +55,7 @@ python3 scripts/report_render_acceptance.py baseline.json candidate.json > resul
 ```
 
 报告将 CPU 帧耗时、Host present 间隔、布局/构网、上传字节及离屏计数分开。Host present 不代表屏幕完成扫描。候选没有逐帧 UI work 观测时返回 `null`，不能读成零。只有在稳定动作区间里确实有缓存合成，静态 UI 重绘和对应离屏生产者重绘才可判为零；live viewport 绘制不是 UI 重绘。若在基准窗口持续出现 UI 视觉状态变更，单列这些工作，不把它判为缓存失败或通过。
+
+只验证无静态 UI 变化的预热后区间时，加 `--require-warm-ui-cache`。候选每帧必须报告合成，且静态 UI 重绘、离屏生产者重绘均为零；没有观测也会退出失败，仍保留 JSON 报告。当 UI 设计器网格、标尺或蓝图节点随画布改变时，正常 A/B 不使用这个开关。用 `static_surface_work` 单独对照左右侧栏、项目/输出、活动区、标题和状态区域：温热窗口内须实际观测到复用，并且没有这些静态区域的重新捕获、提交新表面或直绘回退；缺少逐区域日志不能判通过。采集两边都固定相同诊断配置，显式验证缓存打开组时使用 `CELL_UI_SURFACE_CACHE=1 CELL_UI_RETAINED_LAYER=1`。
 
 这份日志没有 GPU timestamp。用目标设备的 GPU 抓帧另查 opaque、抗锯齿、UI bake/composite 与体积 pass，并记下对应场景、视口及实际配置。没有报告 GPU 时间时，不能根据 CPU 帧耗时推断 GPU 加速。PathTrace 静帧比较是画质参考，不是等成本性能对比；截图哈希只用于确认是哪张图，不自动给画质打分。

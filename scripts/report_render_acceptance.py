@@ -19,6 +19,7 @@ CASE_KEYS = (
 LINE = re.compile(r"^\[([^ ]+) DEBUG (cell_host_trace|cell_ui_surface)\]\s+(.*)$")
 FIELD = re.compile(r"(\w+)=([^\s]+)")
 WINDOW = re.compile(r"^window=(\S+) ")
+OWNER_ROLES = ("hierarchy", "inspector", "panel", "activity", "title", "status")
 
 
 def fields(message):
@@ -84,6 +85,7 @@ def load_case(manifest, base, minimum):
     timeline, cpu, layout, mesh = [], [], [], []
     uploads, surfaces = Counter(), Counter()
     windows = set()
+    owners, per_owner = {}, {}
     work = []
     for line in raw.decode().splitlines():
         m = LINE.match(line)
@@ -92,10 +94,14 @@ def load_case(manifest, base, minimum):
         stamp = datetime.fromisoformat(m[1])
         if stamp.utcoffset() is None:
             raise ValueError("log timestamps must include a UTC offset")
-        if not start <= stamp.timestamp() < end:
-            continue
         message = m[3]
         f = fields(message)
+        if m[2] == "cell_ui_surface" and message.startswith("enabled="):
+            if stamp.timestamp() < end:
+                owners.update({f[role]: role for role in OWNER_ROLES if role in f})
+            continue
+        if not start <= stamp.timestamp() < end:
+            continue
         if m[2] == "cell_host_trace":
             window = WINDOW.match(message)
             if window:
@@ -109,12 +115,16 @@ def load_case(manifest, base, minimum):
             for key in ("mesh_upload", "atlas_upload"):
                 uploads[key] += count(f[key])
         elif message.startswith("present_ui_work "):
+            if len(timeline) != len(work) + 1:
+                raise ValueError("UI work record is missing its immediately preceding present")
             work.append({key: count(f[key])
                          for key in ("repaints", "composites", "live_draws", "surface_bakes")})
         else:
-            for key in ("submitted", "capture", "reused"):
+            for key in ("submitted", "capture", "reused", "direct"):
                 if message.startswith(f"{key} owner="):
                     surfaces[key] += 1
+                    if f.get("owner") in owners:
+                        per_owner.setdefault(owners[f["owner"]], Counter())[key] += 1
                     break
     if len(windows) != 1:
         raise ValueError(f"need a single traced window, got {len(windows)}")
@@ -141,8 +151,18 @@ def load_case(manifest, base, minimum):
         "surface_submitted": surfaces["submitted"],
         "surface_capture": surfaces["capture"],
         "surface_reuse": surfaces["reused"],
+        "static_surface_work": {
+            role: {key: per_owner.get(role, Counter())[key]
+                   for key in ("submitted", "capture", "reused", "direct")}
+            for role in OWNER_ROLES if role in owners.values()
+        },
         "present_ui_work": {key: sum(row[key] for row in work) for key in work[0]}
                            if work else None,
+        "warm_ui_cache": {
+            "all_presents_composited": all(row["composites"] > 0 for row in work),
+            "repaint_presents": sum(row["repaints"] > 0 for row in work),
+            "surface_bake_presents": sum(row["surface_bakes"] > 0 for row in work),
+        } if work else None,
         "gpu_ms": None,
     }
 
@@ -184,12 +204,20 @@ def main():
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--min-presents", type=int, default=120)
+    parser.add_argument("--require-warm-ui-cache", action="store_true",
+                        help="fail if any candidate present repaints UI, bakes a surface, "
+                             "does not composite, or lacks evidence")
     args = parser.parse_args()
     try:
         result = compare(args.baseline, args.candidate, args.min_presents)
     except (KeyError, OSError, TypeError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+    if args.require_warm_ui_cache:
+        warm = result["candidate"]["warm_ui_cache"]
+        if (warm is None or not warm["all_presents_composited"]
+                or warm["repaint_presents"] or warm["surface_bake_presents"]):
+            parser.exit(1, "Warm UI cache did not pass or lacks evidence.\n")
 
 
 if __name__ == "__main__":

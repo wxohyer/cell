@@ -1,11 +1,16 @@
 //! Integration regressions for the production Host; no parallel author model.
 #[test]
-fn workbench_declares_both_sidebars_as_surface_boundaries() {
+fn workbench_caches_sidebars_and_project_panel_but_not_live_editor_area() {
     use super::*;
     let app = CellEditor::new();
     let policies = app.declarative.output().surface_policies();
-    assert_eq!(policies.len(), 2);
-    for owner in [app.ids.primary_side_bar, app.ids.secondary_side_bar] {
+    assert_eq!(policies.len(), 4);
+    for owner in [
+        app.ids.activity_bar,
+        app.ids.primary_side_bar,
+        app.ids.secondary_side_bar,
+        app.ids.panel,
+    ] {
         assert!(policies.contains(&(owner, eui::UiSurfacePolicy::Cached)));
     }
 }

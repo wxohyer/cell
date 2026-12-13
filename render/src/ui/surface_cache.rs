@@ -262,6 +262,11 @@ impl UiSurfaceCache {
         }
     }
 
+    /// Logical producer slots, not a promise of physical GPU memory or pixels.
+    pub fn max_resident_surfaces(&self) -> usize {
+        self.limits.max_surfaces
+    }
+
     pub fn stats(&self) -> UiSurfaceStats {
         UiSurfaceStats {
             completed_passes: self.completions.passes.load(Ordering::Relaxed),

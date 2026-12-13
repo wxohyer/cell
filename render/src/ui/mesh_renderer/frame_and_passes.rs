@@ -1,5 +1,6 @@
 //! UI 网格渲染器的帧生命周期、绘制计划统计与渲染通道编码。
 
+use super::super::retained_layer::UiWindowWork;
 use super::*;
 
 impl UiMeshRenderer {
@@ -186,9 +187,27 @@ impl UiMeshRenderer {
             return Ok(false);
         }
 
+        let key = RetainedUiKey::new(
+            self.mesh_content_revision,
+            physical_size,
+            self.logical_size,
+            self.translation,
+            clear_color,
+            self.target_format,
+            self.uploaded_font,
+            self.uploaded_images,
+        );
+
+        if self
+            .retained_layer
+            .try_reuse(pins, &key, &self.surface_targets)?
+        {
+            return Ok(true);
+        }
+
         let mut segment_plans: Vec<RetainedSegmentPlan> = Vec::new();
         let mut steps: Vec<RetainedCompositeStep> = Vec::new();
-        let mut surface_target_ptrs: Vec<(ExternalImageId, usize)> = Vec::new();
+        let mut surface_bindings = Vec::new();
         let mut current_start: Option<usize> = None;
         let mut current_indices: u64 = 0;
 
@@ -218,12 +237,9 @@ impl UiMeshRenderer {
         {
             let is_live_external = match image {
                 DrawImage::External(id) => {
-                    if let Some(surface_target) = self.surface_targets.get(*id) {
-                        surface_target_ptrs.push((*id, Arc::as_ptr(surface_target) as usize));
-                        false
-                    } else {
-                        true
-                    }
+                    let surface_target = self.surface_targets.get(*id);
+                    surface_bindings.push((*id, surface_target.map(Arc::downgrade)));
+                    surface_target.is_none()
                 }
                 DrawImage::Atlas | DrawImage::Prepared(_) => false,
             };
@@ -257,28 +273,18 @@ impl UiMeshRenderer {
             return Ok(false);
         }
 
-        let key = RetainedUiKey::new(
-            self.mesh_content_revision,
-            physical_size,
-            self.logical_size,
-            self.translation,
-            clear_color,
-            self.target_format,
-            self.uploaded_font,
-            self.uploaded_images,
-            surface_target_ptrs,
-        );
-
         let bake_plans = self.retained_layer.begin_prepare(
             ctx.device(),
             &self.scope,
             pins,
             key,
+            surface_bindings,
             segment_plans,
             steps,
         )?;
         if let Some(plans) = bake_plans {
             let encoded_clear = self.surface_encoded_clear_color(clear_color);
+            let mut baked_draws = 0;
             for (seg_index, plan) in plans.iter().enumerate() {
                 let target_view = &self
                     .retained_layer
@@ -306,8 +312,11 @@ impl UiMeshRenderer {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                self.draw_main_range(&mut pass, plan.draw_indices.clone());
+                baked_draws += self
+                    .draw_main_range(&mut pass, plan.draw_indices.clone())
+                    .repaints;
             }
+            self.retained_layer.baked_draws = baked_draws;
         }
         Ok(self.retained_layer.is_active_for_frame())
     }
@@ -326,6 +335,19 @@ impl UiMeshRenderer {
         clear_color: Color,
         grid: Option<&UiGridRenderer>,
     ) {
+        let _ = self.encode_to_view_with_work(encoder, view, clear_color, grid);
+    }
+
+    /// Same entry point with actual normal-mode draw counts. A report describes
+    /// encoding only; the host publishes it only after a successful presentation.
+    pub fn encode_to_view_with_work(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &TextureView,
+        clear_color: Color,
+        grid: Option<&UiGridRenderer>,
+    ) -> Option<UiWindowWork> {
+        let mut work = None;
         let post_process_target = if self.debug_mode == UiDebugMode::Normal {
             self.post_process.scene_target_view()
         } else {
@@ -356,11 +378,15 @@ impl UiMeshRenderer {
 
             match self.debug_mode {
                 UiDebugMode::Normal => {
-                    if grid.is_none() && self.retained_layer.is_active_for_frame() {
-                        self.draw_retained_composite(&mut pass);
+                    let mut draws = if grid.is_none() && self.retained_layer.is_active_for_frame() {
+                        self.draw_retained_composite(&mut pass)
                     } else {
-                        self.draw_main(&mut pass);
+                        self.draw_main(&mut pass)
+                    };
+                    if self.retained_layer.is_active_for_frame() {
+                        draws.repaints += self.retained_layer.baked_draws;
                     }
+                    work = Some(draws);
                 }
                 UiDebugMode::Wireframe => {
                     self.draw_wireframe(&mut pass);
@@ -378,6 +404,7 @@ impl UiMeshRenderer {
         if post_process_target.is_some() {
             self.post_process.encode_chain(encoder, view);
         }
+        work
     }
 
     /// Compatibility setter. Failure retains the last complete mode and records the normal
@@ -434,13 +461,18 @@ impl UiMeshRenderer {
         self.debug_mode
     }
 
-    fn draw_main<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
-        self.draw_main_range(pass, 0..self.draw_ranges.len());
+    fn draw_main<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> UiWindowWork {
+        self.draw_main_range(pass, 0..self.draw_ranges.len())
     }
 
-    fn draw_main_range<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, range_slice: Range<usize>) {
+    fn draw_main_range<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        range_slice: Range<usize>,
+    ) -> UiWindowWork {
+        let mut work = UiWindowWork::default();
         if self.num_indices == 0 || range_slice.is_empty() {
-            return;
+            return work;
         }
         if let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer) {
             pass.set_pipeline(&self.pipeline_main);
@@ -475,11 +507,19 @@ impl UiMeshRenderer {
                 });
                 pass.set_bind_group(2, binding, &[]);
                 pass.draw_indexed(range.clone(), 0, 0..1);
+                if matches!(image, DrawImage::External(id) if self.surface_targets.get(*id).is_none())
+                {
+                    work.live_draws += 1;
+                } else {
+                    work.repaints += 1;
+                }
             }
         }
+        work
     }
 
-    fn draw_retained_composite<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+    fn draw_retained_composite<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> UiWindowWork {
+        let mut work = UiWindowWork::default();
         let mut ui_buffers_bound = false;
         for &step in self.retained_layer.steps() {
             match step {
@@ -497,6 +537,7 @@ impl UiMeshRenderer {
                     });
                     pass.set_bind_group(0, &segment.bind_group, &[]);
                     pass.draw(0..3, 0..1);
+                    work.composites += 1;
                     ui_buffers_bound = false;
                 }
                 RetainedCompositeStep::LiveExternalDraw { draw_index } => {
@@ -530,9 +571,11 @@ impl UiMeshRenderer {
                     }
                     pass.set_bind_group(2, binding, &[]);
                     pass.draw_indexed(range.clone(), 0, 0..1);
+                    work.live_draws += 1;
                 }
             }
         }
+        work
     }
 
     fn draw_wireframe<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {

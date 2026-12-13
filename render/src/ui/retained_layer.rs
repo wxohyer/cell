@@ -5,7 +5,10 @@
 //! into offscreen textures matching the swapchain format and blitted in 1 fullscreen triangle each,
 //! while live `ExternalImage` viewports still draw directly at full resolution in exact painter order.
 
-use std::ops::Range;
+use std::{
+    ops::Range,
+    sync::{Arc, Weak},
+};
 
 use cell_graphics::paint_image::ExternalImageId;
 use eui::TextureVersion;
@@ -14,7 +17,9 @@ use wgpu::{
     BindGroup, BindGroupLayout, Color, RenderPipeline, Sampler, Texture, TextureFormat, TextureView,
 };
 
-use super::resources::UiResourceScope;
+use super::{
+    external_image::ExternalImageTarget, resources::UiResourceScope, target_pool::UiTargetPool,
+};
 use crate::core::resource_budget::{FramePins, ResourceBudgetError, ResourceClass, ResourceLease};
 
 pub(super) const MAX_RETAINED_SEGMENTS: usize = 4;
@@ -54,6 +59,23 @@ fn fs_blit(in: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// Draw commands encoded for one normal window pass, not logical mesh ranges.
+/// Excludes separately counted UI surface producers, grid and post-processing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UiWindowWork {
+    /// Static UI draws, either direct or into retained layer targets.
+    pub repaints: usize,
+    /// Fullscreen retained segment blits.
+    pub composites: usize,
+    /// Live external draws in original painter order.
+    pub live_draws: usize,
+}
+
+/// A live viewport has no UI-owned target; its pixels/binding may change at any
+/// time. A UI surface is different: its sampled pixels are baked into a layer.
+/// A weak reference prevents allocator-address reuse without keeping GPU data alive.
+pub(super) type SurfaceBinding = (ExternalImageId, Option<Weak<ExternalImageTarget>>);
+
 /// Diagnostics for the whole-window retained UI layer compositor.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RetainedUiStats {
@@ -75,7 +97,6 @@ pub(super) struct RetainedUiKey {
     pub format: TextureFormat,
     pub font_version: Option<TextureVersion>,
     pub image_version: Option<TextureVersion>,
-    pub surface_target_ptrs: Vec<(ExternalImageId, usize)>,
 }
 
 impl RetainedUiKey {
@@ -89,7 +110,6 @@ impl RetainedUiKey {
         format: TextureFormat,
         font_version: Option<TextureVersion>,
         image_version: Option<TextureVersion>,
-        surface_target_ptrs: Vec<(ExternalImageId, usize)>,
     ) -> Self {
         Self {
             mesh_revision,
@@ -105,7 +125,6 @@ impl RetainedUiKey {
             format,
             font_version,
             image_version,
-            surface_target_ptrs,
         }
     }
 }
@@ -150,6 +169,8 @@ pub(super) struct RetainedUiLayer {
     steps: Vec<RetainedCompositeStep>,
     segments: Vec<RetainedSegmentTarget>,
     static_index_count: u64,
+    surface_bindings: Vec<SurfaceBinding>,
+    pub(super) baked_draws: usize,
     stats: RetainedUiStats,
 }
 
@@ -242,6 +263,8 @@ impl RetainedUiLayer {
             steps: Vec::new(),
             segments: Vec::new(),
             static_index_count: 0,
+            surface_bindings: Vec::new(),
+            baked_draws: 0,
             stats: RetainedUiStats::default(),
         }
     }
@@ -279,6 +302,8 @@ impl RetainedUiLayer {
         self.active_frame = false;
         self.steps.clear();
         self.segments.clear();
+        self.surface_bindings.clear();
+        self.baked_draws = 0;
         self.static_index_count = 0;
     }
 
@@ -319,18 +344,54 @@ impl RetainedUiLayer {
         Ok(())
     }
 
-    /// Evaluate whether this frame should draw directly (frame 0 after change), bake once (frame 1),
-    /// or reuse already-baked segment textures (frame 2+).
+    /// A warm camera-only frame neither allocates a painter plan nor walks static
+    /// ranges. Validate only bindings whose ownership or baked pixels can change
+    /// without a mesh revision. Keep the same pin/admission rules as a cold frame.
+    pub(super) fn try_reuse(
+        &mut self,
+        pins: &mut FramePins,
+        key: &RetainedUiKey,
+        targets: &UiTargetPool,
+    ) -> Result<bool, ResourceBudgetError> {
+        self.active_frame = false;
+        self.staged_key = None;
+        self.baked_draws = 0;
+        let unchanged = self.last_seen_key.as_ref() == Some(key)
+            && self.surface_bindings.iter().all(|(id, previous)| {
+                previous.as_ref().map(Weak::as_ptr) == targets.get(*id).map(Arc::as_ptr)
+            });
+        if !unchanged {
+            self.last_seen_key = None;
+            self.ready_key = None;
+            return Ok(false);
+        }
+        if self.ready_key.as_ref() != Some(key) {
+            return Ok(false);
+        }
+        for segment in &self.segments {
+            pins.retain_resource(&segment.allocation)?;
+        }
+        self.active_frame = true;
+        self.stats.composite_hits = self.stats.composite_hits.saturating_add(1);
+        self.stats.skipped_ui_indices = self
+            .stats
+            .skipped_ui_indices
+            .saturating_add(self.static_index_count);
+        Ok(true)
+    }
+
+    /// Cold path after try_reuse: draw directly (frame 0) or bake once (frame 1).
     ///
     /// Returns `Some(segment_plans)` if the caller should bake the static segments into
-    /// `self.segments` before the swapchain pass; returns `None` when either reusing an already
-    /// baked cache (`self.active_frame == true`) or falling back to direct draw (`active_frame == false`).
+    /// `self.segments` before the swapchain pass; otherwise fall back to direct draw.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn begin_prepare(
         &mut self,
         device: &wgpu::Device,
         scope: &UiResourceScope,
         pins: &mut FramePins,
         key: RetainedUiKey,
+        surface_bindings: Vec<SurfaceBinding>,
         segment_plans: Vec<RetainedSegmentPlan>,
         steps: Vec<RetainedCompositeStep>,
     ) -> Result<Option<Vec<RetainedSegmentPlan>>, ResourceBudgetError> {
@@ -359,20 +420,7 @@ impl RetainedUiLayer {
             return Ok(None);
         }
 
-        // Fast path: cache is already baked and matches this exact key (Frames 2..N).
-        if self.ready_key.as_ref() == Some(&key) && self.segments.len() == segment_plans.len() {
-            for segment in &self.segments {
-                pins.retain_resource(&segment.allocation)?;
-            }
-            self.steps = steps;
-            self.static_index_count = static_indices;
-            self.active_frame = true;
-            self.stats.composite_hits = self.stats.composite_hits.saturating_add(1);
-            self.stats.skipped_ui_indices =
-                self.stats.skipped_ui_indices.saturating_add(static_indices);
-            return Ok(None);
-        }
-
+        self.surface_bindings = surface_bindings;
         // 1-frame settle rule: on the first frame after UI changes (e.g., resizing/dragging),
         // draw directly to the swapchain without spending an extra offscreen bake pass.
         if self.last_seen_key.as_ref() != Some(&key) {
@@ -500,7 +548,7 @@ fn format_bytes_per_pixel(format: TextureFormat) -> u64 {
 mod tests {
     use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
-    use cell_graphics::paint_image::ExternalImageId;
+    use cell_graphics::paint_image::{ExternalImageId, PaintImage};
     use eui::{FontAtlas, Renderer, UiTextureAtlas};
     use math::{Color32, Rect, Vec2};
     use wgpu::{Color, TextureFormat};
@@ -551,7 +599,7 @@ mod tests {
         renderer: &mut UiMeshRenderer,
         use_retained: bool,
         clear: Color,
-    ) -> Vec<u8> {
+    ) -> (Vec<u8>, super::UiWindowWork) {
         let size = wgpu::Extent3d {
             width: W,
             height: H,
@@ -582,12 +630,14 @@ mod tests {
                 .prepare_retained_layer(ctx, &mut encoder, &mut pins, (W, H), clear)
                 .unwrap();
         }
-        renderer.encode_to_view_with_grid(
-            &mut encoder,
-            &output.create_view(&Default::default()),
-            clear,
-            None,
-        );
+        let work = renderer
+            .encode_to_view_with_work(
+                &mut encoder,
+                &output.create_view(&Default::default()),
+                clear,
+                None,
+            )
+            .expect("normal UI pass");
         encoder.copy_texture_to_buffer(
             output.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -615,7 +665,7 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
         let data = readback.slice(..).get_mapped_range().unwrap().to_vec();
         readback.unmap();
-        data
+        (data, work)
     }
 
     #[test]
@@ -680,18 +730,26 @@ mod tests {
                 upload_solid_viewport(&ctx, &viewport_tex, [220, 60, 40, 255]);
 
                 // Reference direct paint for red 3D viewport.
-                let direct_red = render_and_readback(&ctx, &mut renderer, false, clear);
+                let (direct_red, direct_work) =
+                    render_and_readback(&ctx, &mut renderer, false, clear);
 
                 // Frame 0: settles directly without baking yet.
-                let frame0 = render_and_readback(&ctx, &mut renderer, true, clear);
+                let (frame0, work0) = render_and_readback(&ctx, &mut renderer, true, clear);
                 assert_eq!(frame0, direct_red);
+                assert_eq!(work0, direct_work);
+                assert_eq!(work0.live_draws, 1);
+                assert_eq!(work0.composites, 0);
+                assert!(work0.repaints > 0);
                 assert_eq!(renderer.retained_layer_stats().direct_frames, 1);
                 assert_eq!(renderer.retained_layer_stats().bakes, 0);
 
                 // Frame 1: UI unchanged -> bakes 2 static segments (pre-viewport & post-viewport) once.
-                let frame1 = render_and_readback(&ctx, &mut renderer, true, clear);
+                let (frame1, work1) = render_and_readback(&ctx, &mut renderer, true, clear);
                 assert_eq!(renderer.retained_layer_stats().bakes, 1);
                 assert_eq!(renderer.retained_layer_stats().active_segments, 2);
+                assert_eq!(work1.composites, 2);
+                assert_eq!(work1.repaints, direct_work.repaints);
+                assert_eq!(work1.live_draws, 1);
                 let diff1 = frame1
                     .iter()
                     .zip(&direct_red)
@@ -703,7 +761,19 @@ mod tests {
                 // Frame 2: 3D viewport pixels update to bright green while UI stays untouched!
                 // Zero UI re-bake; pure retained blit + live viewport draw!
                 upload_solid_viewport(&ctx, &viewport_tex, [40, 220, 90, 255]);
-                let frame2 = render_and_readback(&ctx, &mut renderer, true, clear);
+                // A caller may conservatively resubmit an equivalent projection.
+                renderer
+                    .prepare_frame(&ctx, &font, &images, Some(&mesh))
+                    .unwrap();
+                let (frame2, work2) = render_and_readback(&ctx, &mut renderer, true, clear);
+                assert_eq!(
+                    work2,
+                    super::UiWindowWork {
+                        repaints: 0,
+                        composites: 2,
+                        live_draws: 1,
+                    }
+                );
                 let stats = renderer.retained_layer_stats();
                 assert_eq!(stats.bakes, 1);
                 assert_eq!(stats.composite_hits, 1);
@@ -711,7 +781,7 @@ mod tests {
                 assert_ne!(frame2, frame1);
 
                 // Verify pixels match a fresh direct paint of the updated green 3D viewport.
-                let direct_green = render_and_readback(&ctx, &mut renderer, false, clear);
+                let (direct_green, _) = render_and_readback(&ctx, &mut renderer, false, clear);
                 let diff2 = frame2
                     .iter()
                     .zip(&direct_green)
@@ -725,6 +795,23 @@ mod tests {
                     diff2 <= tolerance,
                     "{format:?} composite hit diff={diff2} > {tolerance}"
                 );
+
+                // A different external ID leaves compiled vertices and indices
+                // identical but must invalidate the cached painter plan.
+                let mut rebound = mesh.clone();
+                let next_id = ExternalImageId::new();
+                let next = renderer
+                    .external_images_mut()
+                    .create_target(next_id, 64, 40, TextureFormat::Rgba8UnormSrgb)
+                    .unwrap();
+                upload_solid_viewport(&ctx, &next, [30, 40, 240, 255]);
+                rebound.paint_images[0] = PaintImage::External(next_id);
+                renderer
+                    .prepare_frame(&ctx, &font, &images, Some(&rebound))
+                    .unwrap();
+                let (blue, rebound_work) = render_and_readback(&ctx, &mut renderer, true, clear);
+                assert_ne!(blue, direct_green);
+                assert_eq!(rebound_work, direct_work);
 
                 // Abandoned submission safety: a bake whose encoder is dropped (submitted=false)
                 // must NOT be treated as ready on the next frame.

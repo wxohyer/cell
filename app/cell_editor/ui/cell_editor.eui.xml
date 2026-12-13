@@ -87,7 +87,7 @@
       </TitleBar>
       <BottomBar/>
       <ActivityBarSlot>
-        <ActivityBar id="activity-bar" class="ce-activity" selected-key="project">
+        <ActivityBar id="activity-bar" class="ce-activity" selected-key="project" render-surface="cached">
           <ActivityItem key="scene-hierarchy-view" label="Scene Hierarchy" icon-ref="cell/resources/scene-3d"/>
           <ActivityItem key="model-hierarchy-view" label="Model Hierarchy" icon-ref="cell/editor/model-hierarchy"/>
           <ActivityItem key="ui-hierarchy-view" label="UI Hierarchy" icon-ref="cell/editor/ui-hierarchy"/>
@@ -165,7 +165,7 @@
         </SideBarHost>
       </SecondarySideBar>
       <PanelRegion>
-        <SideBarHost id="panel-host" class="ce-project-panel" selected-key="project">
+        <SideBarHost id="panel-host" render-surface="cached" class="ce-project-panel" selected-key="project">
           <SideBarPage key="project" title="PROJECT" movable="true" icon-ref="cell/editor/project-browser">
             <ProjectBrowser id="project-browser" class="ce-project-browser" state="no-project" title="PROJECT" message="尚未打开项目" view-mode="tiles" source-tree-visible="true" asset-view-visible="true"/>
           </SideBarPage>

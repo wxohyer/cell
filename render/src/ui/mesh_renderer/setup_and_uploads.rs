@@ -878,7 +878,18 @@ impl UiMeshRenderer {
             // those same bytes must restore their active counts even though no upload is needed.
             self.num_vertices = vertices.len() as u32;
             self.num_indices = indices.len() as u32;
-            self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
+            // Re-submitting an equivalent projection (e.g. a camera-only update)
+            // must not evict the static UI. Geometry equality alone is insufficient:
+            // identical vertex bytes can refer to different images in the paint list.
+            let same_batches = old_ranges == self.draw_ranges
+                && old_images.len() == self.draw_images.len()
+                && old_images
+                    .iter()
+                    .zip(&self.draw_images)
+                    .all(|(old, new)| old.same_binding(new));
+            if !same_batches {
+                self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
+            }
             self.primitive_ranges = compiled.primitive_ranges;
             self.paint_range_count = compiled.paint_range_count;
             self.mesh_upload_bytes = 0;
@@ -894,6 +905,10 @@ impl UiMeshRenderer {
                 return Err(error);
             }
         };
+        // Invalidate before fallible pin/write/submit steps. A retry can see the
+        // candidate bytes and bindings already installed; that must never make a
+        // previous baked projection look current.
+        self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
         // Pin the complete candidate before writes. Old buffers remain charged until replacement
         // and any earlier submission have both released them.
         for allocation in [
@@ -950,7 +965,6 @@ impl UiMeshRenderer {
         self.mesh_upload_bytes = vertex_upload_bytes.saturating_add(index_upload_bytes);
         self.num_vertices = vertices.len() as u32;
         self.num_indices = indices.len() as u32;
-        self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
         self.resource_error = None;
         Ok(())
     }

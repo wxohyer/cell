@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -24,8 +26,10 @@ class CompareTest(unittest.TestCase):
         host = f"[{stamp} DEBUG cell_host_trace]"
         surface = f"[{stamp} DEBUG cell_ui_surface]"
         lines = [
+            "[2026-12-13T08:55:00Z DEBUG cell_ui_surface] enabled=true hierarchy=4 panel=5",
             f"{host} window=1 update_ui layout_ms=1.5 mesh_ms=3",
             f"{surface} capture owner=4 generation=50",
+            f"{surface} reused owner=5 generation=50",
         ]
         for i, ms in enumerate(stamps if stamps is not None else [0, step, step * 2]):
             lines.append(
@@ -54,10 +58,34 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(r["candidate"]["present_ui_work"], {
             "repaints": 0, "composites": 6, "live_draws": 3, "surface_bakes": 0,
         })
+        self.assertEqual(r["candidate"]["warm_ui_cache"], {
+            "all_presents_composited": True, "repaint_presents": 0, "surface_bake_presents": 0,
+        })
         self.assertEqual(r["candidate"]["mesh_upload_bytes"], 300)
         self.assertEqual(r["candidate"]["ui_layout_samples"], 1)
         self.assertEqual(r["candidate"]["surface_capture"], 1)
+        self.assertEqual(r["candidate"]["static_surface_work"]["panel"], {
+            "submitted": 0, "capture": 0, "reused": 1, "direct": 0,
+        })
         self.assertEqual(r["candidate_minus_baseline_p95_ms"]["present_gap_ms"], -10)
+
+    def test_cli_fails_on_missing_or_actual_repaint_but_keeps_report(self):
+        a = self.make("a", 20)
+        for row, expected in (
+            ([], 1),
+            (["repaints=1 composites=2 live_draws=1 surface_bakes=0"] * 3, 1),
+            (["repaints=0 composites=2 live_draws=1 surface_bakes=0"] * 3, 0),
+        ):
+            with self.subTest(work=row):
+                b = self.make("b", 10, work=row)
+                script = Path(__file__).with_name("report_render_acceptance.py")
+                result = subprocess.run(
+                    [sys.executable, str(script), str(a), str(b), "--min-presents", "3",
+                     "--require-warm-ui-cache"],
+                    text=True, capture_output=True, check=False,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["candidate"]["presents"], 3)
 
     def test_rejects_mismatched_viewport_or_recipe(self):
         a = self.make("a", 20)

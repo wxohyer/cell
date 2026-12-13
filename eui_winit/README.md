@@ -286,7 +286,11 @@ cargo run --locked -p widgets
 Host 在应用普通 GPU 生产者之后处理 EUI 表面。独立布局的 Scene 使用宿主的字体和
 图像图集，应用通过 `gpu_ui_surface_plans` 添加它的计划，经 `gpu_ui_surface_ready`
 转发生效代次。Host 先处理显式导出及其依赖，拒绝循环或缺失代次。首次或失效时窗口
-可使用直绘；连续变化的可选表面等代次稳定一帧后烘焙。
+可使用直绘；连续变化的可选表面等代次稳定一帧后烘焙。先索引所有计划及重复身份，再从显式导出根开始，
+按完整依赖链预留逻辑槽；某一根缺依赖、超深或放不下时，不保留该根独占的部分预留。必要时让可选
+面板让出驻留槽，在途帧仍持有资源租约。有效计划上限 128，默认驻留 16，不提高单帧像素或显存预算。
+这只保证准入顺序，不保证所有导出同时可见；同一内容可供平面、曲面和模型材质消费者复用，
+不把相机或眼位当成内容代次。命中仍由成功呈现的消费视图发布，而非离屏生产者自行发布。
 
 `encode_gpu_frame_after_ui_surfaces` 可在同一 encoder 后续 pass 通过
 `UiSurfaceGpuFrame::ui_surface` 从独立的 `UiTargetPool` 读取目标并保留提交租约。`gpu_frame_presented`
@@ -297,10 +301,25 @@ Host 在应用普通 GPU 生产者之后处理 EUI 表面。独立布局的 Scen
 Host 每次呈现查询 `EuiApplication::ui_retained_layer_enabled()`（trait 默认 `true`）。Cell Editor
 覆盖该方法；桌面与 Web 的「系统设置 → 渲染 → UI 离屏渲染」默认关闭、无需重启，控制整层合成
 和主 Scene 的可选容器缓存门。开关不创建缓存分区，也不修改文档的 `render-surface` 声明。
+工作台左右侧栏、项目/输出面板、活动栏、标题栏、状态栏分别复用各自的表面，不冻结编辑区。
+UI 设计画布、蓝图节点等若改变窗口网格，整层保留段仍需重新收敛，窗口底色、边框、分隔线等
+仍会绘制；应检查相邻静态区域的 `reused owner`、代次及 CPU 是否再次捕获，而非要求整窗计数为零。
+缩略图到达、FPS 文字、反馈动画、焦点/悬停、字体图集或 DPI 改变仍可触发重绘。
+外部实时图像不可安全捕获时回退直绘。
 
 桌面诊断中，`CELL_UI_SURFACE_CACHE=0/1` 覆盖 Editor 偏好（并改变传给 Host 的整层默认值），
 `CELL_UI_RETAINED_LAYER=0/1` 覆盖 Host 最终的整层选择，不改变容器缓存门。第三方 Host 可用
 后者独立对照。`RUST_LOG=cell_ui_surface=debug` 输出离屏计划、回退、提交和缓存统计。
+
+正常模式成功呈现的窗口帧在 `present mono_ms=…` 后另记 `present_ui_work`。
+`repaints` 是窗口静态绘制命令数（直绘或烘焙，含该路径采样的容器四边形）；
+`composites` 是保留段全屏合成次数；`live_draws` 是实时外部纹理绘制次数；
+`surface_bakes` 是单独重新编码的表面数，不把 mip 层重复计入。没有成功呈现的帧不发此记录。
+仅当预热后 `repaints=0`、`surface_bakes=0` 且存在预期的合成和有效内容，才能判定窗口静态 UI
+没有重绘；并非整个 GPU 零工作。结合 `cell_host_trace=debug` 的 `layout_passes`、`mesh_changed`
+和上传量分别核对 CPU 与 GPU。对 3D 相机、UI 设计画布、蓝图平移分别采样，画布内容、选框、
+节点或工具栏自身发生变化时应记录实际绘制，不能当作静止帧。此日志不包含独立生产者内部成本。
+
 [EUI 表面 API](../eui/README.md#容器离屏绘制) · [GPU 纹理合同](../render/README.md#二维容器离屏缓存)
 
 ## GPU 图像生产回调

@@ -84,6 +84,10 @@ impl ParticleSpatialDraft {
 }
 
 impl ParticleWorkbenchDock {
+    pub(super) fn has_open_draft(&self) -> bool {
+        self.attached && (self.spatial_draft.is_some() || self.inspector.has_unconfirmed_draft())
+    }
+
     pub(super) fn new() -> Self {
         let (hierarchy_root, hierarchy) = ParticleHierarchyPanel::new();
         let (inspector_root, inspector) = ParticleInspector::new();
@@ -270,10 +274,11 @@ impl CellEditor {
     pub(super) fn sync_particle_workbench(&mut self) {
         let active_asset = match self.project_controller.active_document() {
             Some((asset, EditorKind::Effect))
-                if self
-                    .editor_documents
-                    .active_effect()
-                    .is_some_and(|effect| effect.is_particle_mode()) =>
+                if !self.author_surface_is_blueprint()
+                    && self
+                        .editor_documents
+                        .active_effect()
+                        .is_some_and(|effect| effect.is_particle_mode()) =>
             {
                 Some(asset)
             }
@@ -657,10 +662,11 @@ impl CellEditor {
         let Some((asset, EditorKind::Effect)) = self.project_controller.active_document() else {
             return false;
         };
-        if !self
-            .editor_documents
-            .active_effect()
-            .is_some_and(|effect| effect.is_particle_mode())
+        if !self.particle_workbench.attached
+            || !self
+                .editor_documents
+                .active_effect()
+                .is_some_and(|effect| effect.is_particle_mode())
         {
             return false;
         }

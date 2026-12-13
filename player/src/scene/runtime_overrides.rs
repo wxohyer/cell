@@ -425,6 +425,28 @@ impl RuntimeSceneState {
     pub fn effects_presented(&mut self) {
         self.presentation_waiting.clear();
     }
+    #[cfg(feature = "hosts")]
+    pub(crate) fn set_effect_controls(
+        &mut self,
+        updates: crate::runtime_effect_host::SceneControlBatch,
+    ) -> Result<bool, String> {
+        self.transaction(|candidate| {
+            let mut changed = false;
+            for (component, control) in updates {
+                if let Some(mut control) = control {
+                    control.scene_tick = candidate.sample().ticks();
+                    if candidate.effects.controls.get(&component) != Some(&control) {
+                        candidate.effects.controls.insert(component, control);
+                        changed = true;
+                    }
+                } else {
+                    changed |= candidate.effects.controls.remove(&component).is_some();
+                }
+            }
+            Ok(changed)
+        })
+    }
+
     pub fn advance(&mut self, elapsed: f64) -> Result<bool, String> {
         if !elapsed.is_finite() || elapsed < 0. {
             return Err("运行时间必须为非负有限数".into());

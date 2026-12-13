@@ -280,3 +280,30 @@ fn caller_reservation_error_survives_preparation_unchanged() {
         CatalogBuildError::Reservation(original)
     );
 }
+
+#[test]
+fn effect_appearance_operations_are_typed_and_emitter_scoped() {
+    use crate::{ValueType, builtin_operation_specs};
+    let specs = builtin_operation_specs();
+    for (operation, id, pin, ty) in [
+        (
+            HostOperation::EffectSetEmitterSize,
+            "effect.set_emitter_size",
+            "size_multiplier",
+            ValueType::Float,
+        ),
+        (
+            HostOperation::EffectSetEmitterTint,
+            "effect.set_emitter_tint",
+            "tint",
+            ValueType::Color,
+        ),
+    ] {
+        assert_eq!(operation.identifier(), id);
+        assert_eq!(id.parse(), Ok(operation));
+        let spec = specs.iter().find(|spec| spec.operation == operation).unwrap();
+        assert_eq!(spec.inputs[0].object_kind, Some(crate::ObjectKind::EffectEmitter));
+        assert_eq!((spec.inputs[1].name.as_str(), &spec.inputs[1].ty), (pin, &ty));
+        assert!(spec.validate().is_ok());
+    }
+}

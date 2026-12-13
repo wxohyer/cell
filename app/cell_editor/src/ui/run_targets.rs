@@ -79,6 +79,12 @@ impl CellEditor {
     ) -> Result<(), String> {
         use crate::application_run_surface::ApplicationRunSurface;
 
+        if !show_canvas
+            && let Some(error) = self.application_run_ui.shared.borrow().as_ref()
+                .and_then(|live| live.effect_presentation_error.clone())
+        {
+            return Err(error);
+        }
         let showing_canvas = self.application_run_ui.graph_trial_canvas_visible();
         let canvas = self
             .application_run_ui

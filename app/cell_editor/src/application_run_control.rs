@@ -23,6 +23,8 @@ pub(crate) struct LiveApplicationUi {
     pub host: ApplicationRuntimeHost,
     pub scene_presentation: crate::runtime_scene_surface::RuntimeScenePresentation,
     pub scene_presentation_owner: Option<OwnerHandle>,
+    pub effect_presentation: Option<crate::runtime_effect_surface::RuntimeEffectPresentation>,
+    pub effect_presentation_error: Option<String>,
     pub bounds: Rect,
     pub regions: BTreeMap<OwnerHandle, Rect>,
     pub focused: Option<OwnerHandle>,
@@ -243,6 +245,12 @@ impl ApplicationRunUi {
                         && live.surface_visible
                         && live.host.scene_host.active_scene().is_some()
                         && live.scene_presentation.needs_frame())
+                    || (live.authorized
+                        && live.surface_visible
+                        && live.run.observe().state == cell_runtime::RunState::Running
+                        && live.effect_presentation.as_ref().is_some_and(|view| !view.failed())
+                        && live.host.effect_host.playback_state(live.run.root_owner())
+                            .is_some_and(|state| state.playing && !state.paused))
             })
     }
     pub fn running(&self) -> bool {

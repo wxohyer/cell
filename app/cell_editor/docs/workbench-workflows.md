@@ -13,7 +13,7 @@
 ## 蓝图
 
 - `Switch on String` 默认忽略大小写，可在属性中开启区分。支持动态分支的节点可在画布添加执行输出，或右键移除动态输出。
-- `Timeline` 双击打开关键帧面板。用 `Time (s)` 驱动 Float 取样；时间需由调用者提供，不是 UE 自主播放节点。见 [Timeline 用法和验收](../../../docs/architecture/blueprint-timeline.md)。
+- `Timeline` 双击打开关键帧面板。由执行输入启动播放，支持 Float、Vector、Color 和 Event 轨道。定位更新取样但不派发跨过的事件。见 [Timeline 用法和验收](../../../docs/architecture/blueprint-timeline.md)。
 
 已有 UI、Scene 和 Prefab 缺少蓝图附件时，在可写工程里第一次点击「逻辑」会为该资源创建可编辑的空图。已有内联图继续打开原图，共享附件继续引用原蓝图库。
 
@@ -50,6 +50,8 @@ Scene 和 Prefab 各有内容与 Logic 表面。Prefab Logic 编辑定义资产�
 聚焦视口后，对允许编辑的对象按 `G` 平移、`R` 旋转、`S` 缩放。按 `X`、`Y`、`Z` 锁轴，同一轴再按一次使用局部轴，第三次解除约束。锁轴时视口用红、绿、蓝线标出 X、Y、Z 方向。平移和缩放时可以用 `Shift` 加轴键约束到另外两轴组成的平面。可移动指针实时预览，也可直接输入距离、角度或比例。选中对象移出画面后，仍可直接用快捷键和数值变换。左键或回车确认一次，`Esc` 或右键取消本次变换。
 
 ## 图片、模型、特效与声音
+
+- 特效资源页的「蓝图」在确认无图且项目可写时创建空图。已有图照常打开。对内置粒子可在「试跑当前图」后切换到「显示运行画面」，看蓝图实际控制的发射器。见 [特效蓝图首版验收](../../../docs/architecture/fx-blueprint-first-pass.md)。
 
 - 图片单击使用临时预览页签，双击或 Enter 固定。画布聚焦时 `F`／Home 适应，`1` 原始大小，`+`／`-` 缩放，方向键平移，`Q`／`E` 旋转，`B` 切换背景。支持静态图片及 HDR 显示；部分多帧格式只预览首帧，部分压缩格式仅支持二维基级。参见[图片资源浏览器](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/image-resource-browser-plan.md)和[渲染合同](../../../render/docs/raster-images.md)。
 - 文件菜单的「导入图片」可多选（至多 32 张、单文件 64 MiB、整批 128 MiB），用选择时的授权项目和目录执行一次命令。「导入 HDR 纹理」是另外的纹理及来源记录入口，不能与图片的 HDR 显示混为一谈；见 [HDR 作者入口](../../../editor/scene/README.md#hdr-纹理导入)。

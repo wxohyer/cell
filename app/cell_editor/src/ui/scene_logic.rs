@@ -18,7 +18,9 @@ impl CellEditor {
         {
             return Err("所属 Scene/Prefab/Effect 文档已改变".into());
         }
-        if self.editor_documents.spatial_author_surface() == Some(surface) {
+        let same_surface = self.editor_documents.spatial_author_surface() == Some(surface);
+        let effect_logic = kind == EditorKind::Effect && surface == SceneAuthorSurface::Logic;
+        if same_surface && !effect_logic {
             return Ok(());
         }
         if self
@@ -31,6 +33,18 @@ impl CellEditor {
             .is_some()
         {
             return Err("请先关闭弹层再切换作者表面".into());
+        }
+        if same_surface {
+            // Explicit retry of *discovery*. A new write still needs the real
+            // owner's missing-attachment result, not a gray/empty canvas.
+            if self.project_controller.retry_effect_blueprint_open() {
+                self.refresh_scene_ui();
+                self.sync_editor_titlebar();
+            }
+            return Ok(());
+        }
+        if effect_logic && self.particle_workbench.has_open_draft() {
+            return Err("请先应用或取消粒子属性修改，再打开蓝图".into());
         }
         if let Some(views) = self.editor_documents.active_blueprint_views() {
             self.inspector_host
@@ -49,6 +63,9 @@ impl CellEditor {
         }
         if surface == SceneAuthorSurface::Logic {
             self.project_controller.open_owned_blueprint_graph();
+        } else if kind == EditorKind::Effect {
+            self.project_controller.cancel_effect_blueprint_discovery();
+            self.leave_blueprint_sidebar();
         }
         self.basic_edits.retire_view_offers();
         self.inspector_owner = InspectorOwner::Editor;
@@ -59,6 +76,9 @@ impl CellEditor {
         } else {
             kind
         });
+        if effect_logic {
+            self.show_blueprint_sidebar_view("blueprint-variables");
+        }
         let focus = if surface == SceneAuthorSurface::Logic {
             self.editor_documents
                 .active_blueprint_views()

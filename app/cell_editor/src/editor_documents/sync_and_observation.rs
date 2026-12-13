@@ -888,6 +888,18 @@ impl EditorDocuments {
                             .flat_map(|s| s.spatial_local_choices.iter())
                             .map(|c| (c.label.clone(), c.reference.clone())),
                         writable && !busy && active,
+                        record.kind == EditorKind::Effect,
+                        if active && record.kind == EditorKind::Effect && snapshot.is_none() {
+                            Some(if controller.blueprint_author_admission_pending() {
+                                "正在打开蓝图…"
+                            } else if !writable {
+                                "只读 · 无可用图"
+                            } else {
+                                "点击蓝图重试"
+                            })
+                        } else {
+                            None
+                        },
                     );
                 }
                 let views = &spatial.logic.views;

@@ -65,11 +65,13 @@ fn author(app: &CellEditor, asset: db::AssetId) -> cell_project::ProjectAuthorDo
     ))
     .unwrap()
 }
-fn run_toolbar(app: &mut CellEditor, action: crate::titlebar_toolbar::PrimaryAction) {
+fn toolbar_id(
+    app: &mut CellEditor,
+    action: crate::titlebar_toolbar::PrimaryAction,
+) -> eui::WidgetId {
     app.sync_editor_titlebar();
     let toolbar = app.editor_titlebar.as_ref().unwrap().0;
-    let id = app
-        .declarative
+    app.declarative
         .runtime()
         .scene()
         .with_widget(toolbar, |widget| {
@@ -80,11 +82,167 @@ fn run_toolbar(app: &mut CellEditor, action: crate::titlebar_toolbar::PrimaryAct
                 .action_id(action)
                 .unwrap()
         })
-        .unwrap();
+        .unwrap()
+}
+fn run_toolbar(app: &mut CellEditor, action: crate::titlebar_toolbar::PrimaryAction) {
+    let id = toolbar_id(app, action);
     assert!(
         app.handle_editor_titlebar_action(&eui::UiAction::new(id, eui::UiActionKind::Activated))
     );
 }
+
+fn click_logic(app: &mut CellEditor) {
+    let button = toolbar_id(app, crate::titlebar_toolbar::PrimaryAction::SpatialLogic);
+    let bounds = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(button, |w| w.bounds())
+        .unwrap();
+    assert!(bounds.width() > 0. && bounds.height() > 0.);
+    let mut input = input::UiInputCollector::default();
+    input.pointer_moved((bounds.min + bounds.max) * 0.5);
+    let size = Vec2::new(1440., 1000.);
+    input.primary_pressed();
+    let frame = app.update(&input.next_frame_with_delta(None, 0.), size);
+    app.process_frame(frame, size);
+    input.primary_released();
+    let frame = app.update(&input.next_frame_with_delta(None, 0.), size);
+    app.process_frame(frame, size);
+    settle(app, None);
+}
+
+#[test]
+fn effect_logic_toolbar_lazily_opens_one_editable_empty_graph() {
+    use crate::titlebar_toolbar::PrimaryAction;
+    let (temp, mut app, _) = fixture();
+    let effect = create_asset(&mut app, ProjectAssetTemplate::ParticleSystem);
+    open(&mut app, effect);
+    let before = author(&app, effect);
+    let session = app.project_controller.automation_session().unwrap();
+    let documents = session.document_session().unwrap();
+    let undo_len = || {
+        let baseline = documents.current_open_document(effect).unwrap().baseline;
+        documents.document_history(baseline).unwrap().undo_len
+    };
+    let before_undo = undo_len();
+    click_logic(&mut app);
+    assert!(app.author_surface_is_blueprint());
+    assert!(app.editor_documents.active_blueprint_views().is_some());
+    let context = app
+        .project_controller
+        .blueprint_edit_context()
+        .unwrap_or_else(|| {
+            panic!(
+                "missing effect context: {}",
+                app.project_controller.blueprint_status()
+            )
+        });
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(snapshot.asset, effect);
+    assert!(snapshot.document.nodes.is_empty());
+    assert!(
+        snapshot
+            .author_definition
+            .as_ref()
+            .unwrap()
+            .handlers
+            .is_empty()
+    );
+    assert_eq!(snapshot.document_revision, before.document.revision + 1);
+    assert_eq!(undo_len(), before_undo + 1);
+    run_toolbar(&mut app, PrimaryAction::SpatialLogic);
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller.blueprint_edit_context(),
+        Some(context)
+    );
+    assert_eq!(undo_len(), before_undo + 1);
+    app.apply_blueprint_action(BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::Create {
+            template: blueprint_editor::NodeTemplate::Float,
+            position: Vec2::new(150., 80.),
+        },
+    });
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .len(),
+        1
+    );
+    run_toolbar(&mut app, PrimaryAction::BlueprintUndo);
+    settle(&mut app, None);
+    assert!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .is_empty()
+    );
+    run_toolbar(&mut app, PrimaryAction::BlueprintRedo);
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .len(),
+        1
+    );
+    run_toolbar(&mut app, PrimaryAction::BlueprintSave);
+    settle(&mut app, None);
+    assert!(!app.project_controller.blueprint_snapshot().unwrap().dirty);
+    drop(session);
+    drop(app);
+    let mut reopened = super::blueprint_tests::app(&temp);
+    let result =
+        reopened
+            .project_controller
+            .open_project(crate::command::ProjectSelection::NativePath(
+                temp.path()
+                    .join("blueprint.cell")
+                    .to_string_lossy()
+                    .into_owned(),
+            ));
+    settle(&mut reopened, Some(result));
+    open(&mut reopened, effect);
+    click_logic(&mut reopened);
+    let persisted = reopened.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(persisted.graph, context.graph);
+    assert_eq!(persisted.document.nodes.len(), 1);
+    assert!(!persisted.dirty);
+}
+
+#[test]
+fn effect_logic_toolbar_readonly_does_not_synthesize_an_attachment() {
+    let (temp, mut app, _) = fixture();
+    let effect = create_asset(&mut app, ProjectAssetTemplate::ParticleSystem);
+    let saved = app.project_controller.save_project();
+    settle(&mut app, Some(saved));
+    drop(app);
+    let mut app = super::blueprint_tests::app(&temp);
+    let opened = app.project_controller.open_project_path_with_access(
+        &temp.path().join("blueprint.cell"),
+        "只读打开特效",
+        cell_project::ProjectAccessMode::ReadOnly,
+    );
+    settle(&mut app, Some(opened));
+    open(&mut app, effect);
+    let before = author(&app, effect);
+    click_logic(&mut app);
+    assert!(app.author_surface_is_blueprint());
+    assert!(app.project_controller.blueprint_edit_context().is_none());
+    assert!(app.project_controller.blueprint_status().contains("只读"));
+    assert_eq!(author(&app, effect), before);
+}
+
 #[test]
 fn new_scene_and_prefab_open_distinct_empty_graphs_without_editing_the_owner() {
     let (_temp, mut app, _) = fixture();

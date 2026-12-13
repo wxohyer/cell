@@ -1628,3 +1628,224 @@ fn graph_trial_print_to_screen_uses_the_visible_canvas_without_the_scene_surface
     advance_trial(&mut editor, 0.1);
     assert!(message_texts(&editor).is_empty());
 }
+
+fn open_effect_blueprint() -> (tempfile::TempDir, CellEditor) {
+    let (temp, mut editor, _) = fixture();
+    let effect = create_asset(&mut editor, ProjectAssetTemplate::ParticleSystem);
+    editor.handle_browser_action(ProjectBrowserAction::Explorer {
+        source_id: "project".into(),
+        action: ProjectExplorerAction::OpenPinned {
+            key: effect.to_string(),
+        },
+    });
+    settle(&mut editor, None);
+    editor
+        .set_spatial_author_surface(crate::spatial_author_document::SceneAuthorSurface::Logic)
+        .unwrap();
+    settle(&mut editor, None);
+    (temp, editor)
+}
+
+#[test]
+fn standalone_effect_trial_keeps_one_instance_across_canvas_and_run_view() {
+    use crate::titlebar_toolbar::{PrimaryAction, TitlebarToolbar};
+    let (_temp, mut editor) = open_effect_blueprint();
+    // A blank graph is intentionally inert. Create the zero-argument event
+    // through the author toolbar and explicitly choose it as the trial entry.
+    click(&mut editor, "就绪逻辑");
+    let entry = editor
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .author_definition
+        .as_ref()
+        .unwrap()
+        .handlers
+        .iter()
+        .find(|h| h.host_event == "effect.ready" && h.target.is_none())
+        .unwrap()
+        .entry;
+    let selected = editor.project_controller.blueprint_select_node(Some(entry));
+    settle(&mut editor, Some(selected));
+    editor.try_current_graph().unwrap();
+    wait_application_trial(&mut editor);
+    advance_trial(&mut editor, 0.10);
+    let run_id = trial_id(&editor);
+    assert!(editor.application_run_ui.graph_trial_canvas_visible());
+    let sample = |editor: &CellEditor| {
+        let shared = editor.application_run_ui.shared.borrow();
+        let live = shared.as_ref().unwrap();
+        assert!(live.effect_presentation.is_some());
+        live.host
+            .effect_host
+            .sample_frame(live.run.root_owner())
+            .unwrap()
+    };
+    assert!(!sample(&editor).particles.is_empty());
+    let switch = |editor: &mut CellEditor, command| {
+        editor.sync_editor_titlebar();
+        let toolbar_id = editor.editor_titlebar.as_ref().unwrap().0;
+        let button = editor
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(toolbar_id, |w| {
+                w.as_any()
+                    .downcast_ref::<TitlebarToolbar>()
+                    .unwrap()
+                    .action_id(command)
+                    .unwrap()
+            })
+            .unwrap();
+        let action = UiAction::new(button, UiActionKind::Activated);
+        assert!(editor.handle_editor_titlebar_action(&action));
+        editor.sync_editor_titlebar();
+        editor
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(toolbar_id, |w| {
+                let bar = w.as_any_mut().downcast_mut::<TitlebarToolbar>().unwrap();
+                assert_eq!(bar.action_id(command), Some(button));
+                assert!(
+                    bar.action(&action).is_none(),
+                    "hidden toggle must reject late input"
+                );
+            })
+            .unwrap();
+    };
+    switch(&mut editor, PrimaryAction::GraphTrialShowRuntime);
+    assert!(!editor.application_run_ui.graph_trial_canvas_visible());
+    activate_trial_view(&mut editor, "application-run");
+    advance_trial(&mut editor, 0.10);
+    assert!(!sample(&editor).particles.is_empty());
+    switch(&mut editor, PrimaryAction::GraphTrialShowCanvas);
+    assert_eq!(trial_id(&editor), run_id);
+    assert!(editor.application_run_ui.graph_trial_canvas_visible());
+    editor.stop_application_run();
+    assert!(editor.application_run_ui.shared.borrow().is_none());
+}
+
+#[test]
+fn standalone_effect_palette_creates_typed_controls_and_timeline() {
+    use ::blueprint::HostOperation;
+    let (_temp, mut editor) = open_effect_blueprint();
+    let canvas = editor
+        .blueprint_views
+        .canvas_geometry()
+        .expect("presented canvas");
+    assert_eq!(
+        Some(canvas.context),
+        editor.project_controller.blueprint_edit_context()
+    );
+    assert!(canvas.bounds.width() > 0. && canvas.bounds.height() > 0.);
+    assert!(editor.blueprint_declaration_visible("blueprint-variables"));
+    editor.open_blueprint_variables().unwrap();
+    assert!(editor.blueprint_variables.is_some());
+    let choose = |editor: &mut CellEditor, picker, index, add| {
+        editor
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(picker, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Select>()
+                    .unwrap()
+                    .set_selected(Some(index));
+            })
+            .unwrap();
+        let outcome = editor
+            .editor_documents
+            .action(
+                &mut editor.declarative,
+                &mut editor.project_controller,
+                &UiAction::new(add, eui::UiActionKind::Activated),
+            )
+            .unwrap();
+        settle(editor, Some(outcome));
+    };
+    let (picker, add) = editor
+        .editor_documents
+        .spatial_local_controls(&editor.declarative);
+    let emitter = editor
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .spatial_local_choices
+        .iter()
+        .position(|choice| choice.label.starts_with("发射器"))
+        .expect("real particle template emitter");
+    choose(&mut editor, picker, emitter, add);
+    assert_eq!(nodes(&editor).len(), 1);
+    let emitter_ref = nodes(&editor)[0];
+    for (index, operation) in [
+        HostOperation::EffectSetEmitterEnabled,
+        HostOperation::EffectSetEmitterRate,
+        HostOperation::EffectSetEmitterSize,
+        HostOperation::EffectSetEmitterTint,
+        HostOperation::EffectSetAnchorTransform,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (picker, _, add) = editor
+            .editor_documents
+            .spatial_operation_controls(&editor.declarative);
+        choose(&mut editor, picker, index, add);
+        let snapshot = editor.project_controller.blueprint_snapshot().unwrap();
+        assert!(snapshot.document.nodes.iter().any(|node| matches!(
+            &node.property,
+            blueprint_editor::NodeProperty::HostCall(call) if call.operation == Some(operation)
+        )));
+    }
+    let timeline = create_node(&mut editor, NodeTemplate::Timeline);
+    assert_eq!(nodes(&editor).len(), 7);
+    let graph = &editor
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document;
+    let size = graph
+        .nodes
+        .iter()
+        .find(|node| {
+            matches!(
+                &node.property, blueprint_editor::NodeProperty::HostCall(call)
+                    if call.operation == Some(HostOperation::EffectSetEmitterSize)
+            )
+        })
+        .unwrap()
+        .id;
+    for (source, output, input) in [
+        (emitter_ref, "out", "target"),
+        (timeline, "track_0", "size_multiplier"),
+        (timeline, "update", "exec"),
+    ] {
+        let graph = &editor
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document;
+        let pin = |id, name: &str| {
+            let node = graph.node(id).unwrap();
+            let index = (0..node.pin_count())
+                .find(|&i| node.pin(i).is_some_and(|p| p.id == name))
+                .unwrap_or_else(|| panic!("missing {name} on {:?}", node.template));
+            node.pin_id(index).unwrap()
+        };
+        let link = BlueprintEditKind::Connect {
+            from_node: source,
+            from_pin: pin(source, output),
+            to_node: size,
+            to_pin: pin(size, input),
+        };
+        edit(&mut editor, link);
+    }
+    let graph = &editor
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document;
+    assert_eq!(graph.connections.len(), 3);
+}

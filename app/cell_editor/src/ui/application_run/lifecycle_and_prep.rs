@@ -83,6 +83,9 @@ impl CellEditor {
             self.application_run_ui
                 .retired_images
                 .push(live.scene_presentation.clear());
+            if let Some(effect) = live.effect_presentation.take() {
+                self.application_run_ui.retired_images.push(effect.image());
+            }
         }
         self.application_run_ui.bound_session_generation = None;
         self.application_run_ui.scene_preview = None;

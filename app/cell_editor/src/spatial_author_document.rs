@@ -1,4 +1,4 @@
-//! App composition only: Scene/Prefab content and its owning author graph.
+//! App composition only: Scene/Prefab/Effect content and its owning author graph.
 use eui::{WidgetExt, WidgetSurface};
 use blueprint_editor_frontend::document::BlueprintDocument;
 use eui::{LayoutConstraints, Renderer, Widget, WidgetId, WidgetRef, WidgetVisibility};
@@ -21,6 +21,7 @@ pub(crate) struct SpatialAuthorView {
     pub surface: SharedSurface,
     pub layout_root: WidgetId,
     local_form: WidgetId,
+    effect: bool,
     local_context: Option<crate::blueprint_actions::BlueprintEditContext>,
     local_choices: Vec<(String, cell_semantics::SemanticRef)>,
 }
@@ -51,6 +52,7 @@ impl SpatialAuthorView {
                 surface,
                 layout_root,
                 local_form,
+                effect: false,
                 local_context: None,
                 local_choices: Vec::new(),
             },
@@ -311,6 +313,37 @@ const HOST_PRESETS: [(&str, &str); 7] = [
     ("设置动画进度", "animator.seek"),
     ("设置动画速度", "animator.set_speed"),
 ];
+// The local-reference picker exposes anchors and emitters, not EffectInstance.
+// Keep the identifiers coupled to the real, typed host signatures.
+const EFFECT_PRESETS: [(&str, &str); 5] = [
+    (
+        "启用 / 停止发射",
+        blueprint::HostOperation::EffectSetEmitterEnabled.identifier(),
+    ),
+    (
+        "设置发射速率",
+        blueprint::HostOperation::EffectSetEmitterRate.identifier(),
+    ),
+    (
+        "设置大小倍率",
+        blueprint::HostOperation::EffectSetEmitterSize.identifier(),
+    ),
+    (
+        "设置颜色倍率",
+        blueprint::HostOperation::EffectSetEmitterTint.identifier(),
+    ),
+    (
+        "设置锚点变换",
+        blueprint::HostOperation::EffectSetAnchorTransform.identifier(),
+    ),
+];
+fn presets(effect: bool) -> &'static [(&'static str, &'static str)] {
+    if effect {
+        &EFFECT_PRESETS
+    } else {
+        &HOST_PRESETS
+    }
+}
 pub(crate) struct LocalReferenceForm {
     id: WidgetId,
     bounds: Rect,
@@ -323,12 +356,11 @@ pub(crate) struct LocalReferenceForm {
     canvas: WidgetRef,
 }
 impl LocalReferenceForm {
-    fn operation_select() -> eui::Select {
+    fn operation_select(effect: bool) -> eui::Select {
         eui::Select::from_options(
-            HOST_PRESETS
+            presets(effect)
                 .iter()
-                .enumerate()
-                .map(|(i, (label, _))| eui::SelectOption::new(i.to_string(), *label))
+                .map(|(label, id)| eui::SelectOption::new(*id, *label))
                 .collect(),
         )
     }
@@ -353,7 +385,7 @@ impl LocalReferenceForm {
                 choice
             },
             add: eui::Button::new("获取实体"),
-            operation: Self::operation_select(),
+            operation: Self::operation_select(false),
             operation_add: eui::Button::new("添加操作"),
             transform_component: Self::component_select(),
             canvas,
@@ -508,8 +540,11 @@ impl SpatialAuthorView {
         context: Option<crate::blueprint_actions::BlueprintEditContext>,
         choices: impl Iterator<Item = (String, cell_semantics::SemanticRef)>,
         writable: bool,
+        effect: bool,
+        open_hint: Option<&str>,
     ) {
-        let changed = self.local_context != context;
+        let changed = self.local_context != context || self.effect != effect;
+        self.effect = effect;
         self.local_context = context;
         if changed {
             self.local_choices = choices.collect();
@@ -544,20 +579,34 @@ impl SpatialAuthorView {
                         .collect(),
                 );
                 form.choice.set_show_search(true);
-                form.add = eui::Button::new("获取实体");
-                form.operation = LocalReferenceForm::operation_select();
+                form.add = eui::Button::new(if effect {
+                    "获取引用"
+                } else {
+                    "获取实体"
+                });
+                form.operation = LocalReferenceForm::operation_select(effect);
                 form.operation_add = eui::Button::new("添加操作");
-                form.transform_component = LocalReferenceForm::component_select();
+                form.transform_component = if effect {
+                    let mut hint = eui::Select::new(Vec::new());
+                    hint.set_placeholder_override(Some("将引用连至目标引脚".into()));
+                    hint
+                } else {
+                    LocalReferenceForm::component_select()
+                };
                 form.choice.apply_theme(&theme);
                 form.add.apply_theme(&theme);
                 form.operation.apply_theme(&theme);
                 form.operation_add.apply_theme(&theme);
                 form.transform_component.apply_theme(&theme);
             }
-            form.label.set_text(if !writable {
+            form.label.set_text(if let Some(hint) = open_hint {
+                hint
+            } else if !writable {
                 "只读/忙碌"
             } else if context.is_none() {
                 "请打开逻辑"
+            } else if effect {
+                "锚点 / 发射器"
             } else if self.local_choices.is_empty() {
                 "没有自有实体"
             } else if form.choice.selected().is_none() {
@@ -565,10 +614,12 @@ impl SpatialAuthorView {
             } else {
                 "获取实体"
             });
-            let partial = form.operation.selected() == Some(1)
+            let partial = !effect
+                && form.operation.selected() == Some(1)
                 && form.transform_component.selected().is_some_and(|i| i > 0);
-            form.transform_component
-                .set_enabled(writable && context.is_some() && form.operation.selected() == Some(1));
+            form.transform_component.set_enabled(
+                !effect && writable && context.is_some() && form.operation.selected() == Some(1),
+            );
             form.operation_add.set_enabled(
                 writable
                     && context.is_some()
@@ -598,7 +649,7 @@ impl SpatialAuthorView {
         {
             return None;
         }
-        let (index, component, target) = ui
+        let (operation, component, target) = ui
             .runtime()
             .scene()
             .with_widget(self.local_form, |w| {
@@ -606,7 +657,7 @@ impl SpatialAuthorView {
                 (form.operation_add.id() == action.source)
                     .then(|| {
                         Some((
-                            form.operation.selected()?,
+                            presets(self.effect).get(form.operation.selected()?)?.1,
                             form.transform_component.selected().unwrap_or(0),
                             form.choice.selected(),
                         ))
@@ -614,14 +665,14 @@ impl SpatialAuthorView {
                     .flatten()
             })
             .flatten()?;
-        let partial = if index == 1 && component > 0 {
+        let partial = if operation == "scene.set_transform" && component > 0 {
             let component =
                 ["translation", "rotation_euler_degrees", "scale"].get(component - 1)?;
             Some((*component, self.local_choices.get(target?)?.1.clone()))
         } else {
             None
         };
-        Some((self.local_context?, HOST_PRESETS.get(index)?.1, partial))
+        Some((self.local_context?, operation, partial))
     }
     pub fn local_reference_action(
         &self,

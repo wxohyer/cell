@@ -19,3 +19,9 @@
 - 命令行与标准 MCP 入口：[Cell Editor CLI](../../app/cell_editor_cli/README.md)
 - 桌面与 Web 工作台：[Cell Editor](../../app/cell_editor/README.md)
 - 架构边界：[模块边界](../../docs/architecture/module-boundaries.md)
+
+## 跨包测试
+
+Cargo 只为正在测试的包启用 `cfg(test)`。工作台在[开发依赖](../../app/cell_editor/Cargo.toml)中启用
+`cell_editor_host/test-support`，以便在测试中控制恢复调度和发布回执交付、构造自包含的 glTF 来源，
+并在桌面验证 Web 的生命周期拒绝回执。该功能默认关闭。

@@ -5,6 +5,8 @@ edition = "2024"
 description = "GUI-free Cell editor project session assembly, automation engine, and headless host"
 
 [features]
+# Cross-crate fixtures and deterministic controls for editor integration tests.
+test-support = []
 default = ["memory-first-authoring", "memory-authoring-test"]
 memory-first-authoring = [
     "cell_project/memory-first-authoring",

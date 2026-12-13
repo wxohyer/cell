@@ -317,7 +317,7 @@ nodes.json 与 section 不一致时拒绝，不能调用 guest describe() 协商
 打包器从这些 section 合并生成 nodes.json；多模块的库级字段必须完全一致，函数 ID 不得重复。
 这样完整签名来自最终静态字节，不需要执行 guest 或另扫源码来补齐描述。
 
-Rust 目标固定项目工具链 `1.99.0` 与 `wasm32-unknown-unknown`，guest 使用 panic=abort。
+Rust 目标固定项目工具链 `1.100.1` 与 `wasm32-unknown-unknown`，guest 使用 panic=abort。
 目标默认启用的 WASM 特性会随 Rust/LLVM 演变，最终字节仍须走上述验证；不能靠 target 名称
 代替可移植性验证。超出 profile 的 std/第三方产物由 SDK 报告或改构建配置，不能 silently 扩大
 允许集。依据：[Rust WASM 目标](https://doc.rust-lang.org/rustc/platform-support/wasm32-unknown-unknown.html)。
@@ -408,7 +408,7 @@ module_digest 为原始 WASM 文件字节的 SHA-256，不先 strip section。�
 ## 8 后端实现、依赖锁与平台矩阵
 
 2026-10-13 M2 已加入 **Wasmtime 49.0.2** 并通过锁定工具链构建，
-官方 tag 的 MSRV 为 1.96.0；版本号低于当前 Rust 1.99.0 仅说明声明层兼容，仍须实际 locked 构建。
+官方 tag 的 MSRV 为 1.96.0；版本号低于当前 Rust 1.100.1 仅说明声明层兼容，仍须实际 locked 构建。
 当前 Cargo features 为 `default-features=false` 加 `std/runtime/cranelift/gc`。
 `gc` 在该版本编译期开关同时支撑 reference-types，并非允许 GC 提案；运行 Config 与前置验证仍
 关闭 GC、typed function references 等 profile 禁止项。不启用 WASI、Component Model、threads、

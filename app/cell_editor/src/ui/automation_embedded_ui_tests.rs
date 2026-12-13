@@ -110,11 +110,7 @@ fn stage(app: &mut CellEditor, request: Request) -> String {
     }
 }
 fn observe(app: &mut CellEditor) -> serde_json::Value {
-    let context = app
-        .project_controller
-        .blueprint_edit_context()
-        .unwrap()
-        .into();
+    let context = edit_context_to_ui(app.project_controller.blueprint_edit_context().unwrap());
     let operation = stage(
         app,
         Request::EditorUiObserve {
@@ -263,11 +259,7 @@ fn fixture_call() -> (tempfile::TempDir, CellEditor, blueprint_editor::NodeId) {
     (directory, app, node)
 }
 fn selection_request(app: &CellEditor, node: blueprint_editor::NodeId) -> Request {
-    let context: EditorUiContext = app
-        .project_controller
-        .blueprint_edit_context()
-        .unwrap()
-        .into();
+    let context = edit_context_to_ui(app.project_controller.blueprint_edit_context().unwrap());
     let session = app.project_controller.automation_session().unwrap();
     let view = pollster::block_on(
         session.query_domain(cell_project::ProjectDomainQuery::new(context.asset)),
@@ -357,11 +349,7 @@ fn scene_logic_bridge_select_and_observe_use_bounded_formal_owner_canvas() {
         serde_json::to_value(asset).unwrap()
     );
     assert_eq!(authority(&app), before);
-    let context = app
-        .project_controller
-        .blueprint_edit_context()
-        .unwrap()
-        .into();
+    let context = edit_context_to_ui(app.project_controller.blueprint_edit_context().unwrap());
     let mut foreign = selection_request(&app, node);
     if let Request::EditorUiSelectNode { target, .. } = &mut foreign {
         use cell_id::{IdGeneratorExt, SystemIdGenerator};

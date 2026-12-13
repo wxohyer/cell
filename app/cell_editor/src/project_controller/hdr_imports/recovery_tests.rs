@@ -880,7 +880,7 @@ fn hdr_rejected_recovery_required_is_never_classified_as_definite_failure() {
                 "PublishIncomplete",
             )],
         };
-        let reply = finish_hdr_apply(
+        let reply = super::async_tasks::finish_hdr_apply(
             &session,
             owner.job,
             owner.command.unwrap(),

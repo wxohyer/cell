@@ -44,7 +44,9 @@ fn hdr_direct_accepted_reply_never_cleans_up_or_overwrites_newer_author_history(
         assert!(session.has_unsaved_author_changes().unwrap());
         // A definite acceptance is terminal success. Calling cancel here
         // would be invalid even though its Published revision did not move.
-        let reply = finish_hdr_apply(&session, job, command, None, Ok(accepted), None).await;
+        let reply =
+            super::async_tasks::finish_hdr_apply(&session, job, command, None, Ok(accepted), None)
+                .await;
         assert!(matches!(&reply, HdrReply::Completed(result)
             if result.command_id == command
                 && result.status == ProjectCommandStatus::AcceptedInSession));

@@ -27,7 +27,7 @@ fn tree<K, V>(len: usize) -> Option<u64> {
     if len == 0 {
         return Some(0);
     }
-    // Rust1.99 B=6，非root至少5KV；包含12条边/parent/len/alignment。
+    // Rust 1.100.1 B=6，非root至少5KV；包含12条边/parent/len/alignment。
     let nodes = 1 + (len as u64 - 1) / 5;
     nodes.checked_mul(
         ((size_of::<K>() + size_of::<V>()) as u64)

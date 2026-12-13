@@ -40,7 +40,7 @@ pub enum HostLifecycleOutcome {
     ProviderOpenFailed {
         error: Value,
     },
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(any(test, feature = "test-support", target_arch = "wasm32"))]
     AdmissionRejected {
         error: BridgeError,
     },
@@ -70,7 +70,7 @@ impl HostLifecycleOutcome {
                 json!({"status":"unknown","outcome_class":"host_completion","retry_safe":false,
                 "host_outcome":{"kind":"activation_unknown","phase":"session_activation","app_accepted":true,"host_task_dispatched":true,"core_create_dispatched":false,"provider_open_dispatched":true,"provider_session_returned":true,"error":error}})
             }
-            #[cfg(any(test, target_arch = "wasm32"))]
+            #[cfg(any(test, feature = "test-support", target_arch = "wasm32"))]
             Self::AdmissionRejected { error } => {
                 json!({"status":"admission_rejected","outcome_class":"host_completion","retry_safe":false,
                 "host_outcome":{"kind":"admission_rejected","phase":"ui_admission","app_accepted":false,"host_task_dispatched":false,"core_create_dispatched":false,"provider_open_dispatched":false,"provider_session_returned":false,"error":error}})
@@ -88,7 +88,7 @@ impl HostLifecycleOutcome {
     ) -> Value {
         let mut value = self.value();
         // No accepted sequence or Core identity exists for initial admission.
-        #[cfg(any(test, target_arch = "wasm32"))]
+        #[cfg(any(test, feature = "test-support", target_arch = "wasm32"))]
         if matches!(self, Self::AdmissionRejected { .. }) {
             return value;
         }

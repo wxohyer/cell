@@ -96,7 +96,7 @@ fn check(
 }
 impl Automation {
     pub(super) fn finish_publication(&mut self, mut completion: Completion, ctx: &HostContext<'_>) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.publication_delivery_held {
             self.publication_pending = Some(completion);
             return;

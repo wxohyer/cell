@@ -278,7 +278,7 @@ impl ProjectChangeSet {
                 .checked_add(2 * size_of::<usize>() as u64)?
                 .checked_add(256)?,
         );
-        // 保留原单次 push 的保守收费：固定 Rust 1.99 的最小容量为 4 或 1。
+        // 保留原单次 push 的保守收费：固定 Rust 1.100.1 的最小容量为 4 或 1。
         // from_domain_delta 已用单元素 Vec；from_domain_edit 仍走原 push。
         // 两种闭合构造均不超过此上界，减少真实分配不改变原预算准入。
         let slots = if size_of::<ProjectResourceOperation>() <= 1024 {

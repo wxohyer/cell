@@ -39,7 +39,7 @@ include 或重复 harness。归档内部的 `docs/source/cargo.toml` 和构建�
 [700 节点实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-progress.md)
 统一列出，源码或 pack／inspect 本身不代替这些运行收据。
 
-需要重新生成时，在仓库根目录使用锁定的 Rust 1.99.0 和现有依赖，将所有运行生成物写入
+需要重新生成时，在仓库根目录使用锁定的 Rust 1.100.1 和现有依赖，将所有运行生成物写入
 独立任务目录。下面命令产生新的模块与归档；它们是新的准确实现，必须另记摘要和验证结果，
 不能静默替换本目录的冻结归档，也不承诺二进制逐字复现：
 
@@ -50,13 +50,13 @@ mkdir -p "$out/tmp"
 export TMPDIR="$out/tmp"
 export CARGO_TARGET_DIR="$out/target"
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS='-C panic=abort -C link-arg=--max-memory=33554432'
-cargo +1.99.0 build --locked --offline -j1 \
+cargo +1.100.1 build --locked --offline -j1 \
   --manifest-path "$fixture/guest/Cargo.toml" --lib --target wasm32-unknown-unknown --release
-cargo +1.99.0 run --locked --offline -j1 -p cell_blueprint_function_wasm \
+cargo +1.100.1 run --locked --offline -j1 -p cell_blueprint_function_wasm \
   --no-default-features --bin cell-function-pack -- \
   seal "$out/target/wasm32-unknown-unknown/release/cell_pin_shape_sdk_qa_fixture.wasm" \
   "$out/pin-shape-sdk-rebuilt.wasm"
-cargo +1.99.0 run --locked --offline -j1 -p cell_blueprint_function_wasm \
+cargo +1.100.1 run --locked --offline -j1 -p cell_blueprint_function_wasm \
   --no-default-features --bin cell-function-pack -- \
   pack "$out/pin-shape-sdk-rebuilt.cellfn" \
   --license "license.txt=$fixture/license.txt" \
@@ -64,6 +64,6 @@ cargo +1.99.0 run --locked --offline -j1 -p cell_blueprint_function_wasm \
   --file "docs/source/lib.rs=$fixture/guest/src/lib.rs" \
   --file "docs/source/cargo.toml=$fixture/guest/Cargo.toml" \
   --file "docs/source/cargo.lock=$fixture/guest/Cargo.lock"
-cargo +1.99.0 run --locked --offline -j1 -p cell_blueprint_function_wasm \
+cargo +1.100.1 run --locked --offline -j1 -p cell_blueprint_function_wasm \
   --no-default-features --bin cell-function-pack -- inspect "$out/pin-shape-sdk-rebuilt.cellfn"
 ```

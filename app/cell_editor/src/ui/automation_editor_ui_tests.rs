@@ -111,11 +111,7 @@ fn stage(app: &mut CellEditor, request: Request) -> String {
     }
 }
 fn observe(app: &mut CellEditor) -> serde_json::Value {
-    let context = app
-        .project_controller
-        .blueprint_edit_context()
-        .unwrap()
-        .into();
+    let context = edit_context_to_ui(app.project_controller.blueprint_edit_context().unwrap());
     let operation = stage(
         app,
         Request::EditorUiObserve {
@@ -226,11 +222,7 @@ fn fixture_call() -> (tempfile::TempDir, CellEditor, blueprint_editor::NodeId) {
     (directory, app, node)
 }
 fn selection_request(app: &CellEditor, node: blueprint_editor::NodeId) -> Request {
-    let context: EditorUiContext = app
-        .project_controller
-        .blueprint_edit_context()
-        .unwrap()
-        .into();
+    let context = edit_context_to_ui(app.project_controller.blueprint_edit_context().unwrap());
     let session = app.project_controller.automation_session().unwrap();
     let view = pollster::block_on(
         session.query_domain(cell_project::ProjectDomainQuery::new(context.asset)),
@@ -673,11 +665,7 @@ fn real_bridge_stale_selection_expiry_and_retiring_do_not_replay() {
     )
     .unwrap();
     assert!(finish(&mut app, replay["operation"].as_str().unwrap()).is_err());
-    let context = app
-        .project_controller
-        .blueprint_edit_context()
-        .unwrap()
-        .into();
+    let context = edit_context_to_ui(app.project_controller.blueprint_edit_context().unwrap());
     let operation = stage(
         &mut app,
         Request::EditorUiObserve {
@@ -758,11 +746,7 @@ fn real_ui_test_focus_mask_rejects_inspector_observe_and_perform() {
             }),
         "the real UI test uses a keyboard focus fence despite pass-through pointers"
     );
-    let context = app
-        .project_controller
-        .blueprint_edit_context()
-        .unwrap()
-        .into();
+    let context = edit_context_to_ui(app.project_controller.blueprint_edit_context().unwrap());
     let started = exchange(
         &mut app,
         Request::EditorUiObserve {

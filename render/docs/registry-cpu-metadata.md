@@ -37,7 +37,7 @@ metadata helper 只读这同一容器，不清理或升级 Weak，不参与查�
 `sizeof(T)` 已在 value Arc 中，Vec/String 等 header 属于它的内联。T 嵌套堆容量不由本查询
 推断，不能把 Unknown 填0。GPU `ResourceInfo.bytes` 不参与 CPU 布局计算。
 
-树节点采用锁定 Rust 1.99 的 B=6 保守公式，包含空表可能保留的根；不是测得的树 capacity。
+树节点采用锁定 Rust 1.100.1 的 B=6 保守公式，包含空表可能保留的根；不是测得的树 capacity。
 Arc 使用两个 AtomicUsize 头和 `Layout::extend` / `pad_to_align`，覆盖高 alignment。
 所有容量转换、计数和字节加乘 checked；溢出返回 `ResourceBudgetError::Overflow`。
 

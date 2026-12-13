@@ -19,7 +19,7 @@ Project/Asset/Revision，再在空普通 Blueprint 上调用 `blueprint.library_
 归档在加入本目录时未重新生成；正式测试同时核对长度与摘要。源码格式化与本地路径不
 作为二进制逐字节复现承诺，重建所得归档应作为新的精确实现，不能静默替换此已冻结样本。
 
-可在仓库根目录按当前 Rust 1.99.0 和锁文件重建，所有构建输出留在任务生成物目录：
+可在仓库根目录按当前 Rust 1.100.1 和锁文件重建，所有构建输出留在任务生成物目录：
 
 ```sh
 out=/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g2-20261101/fixture-rebuild

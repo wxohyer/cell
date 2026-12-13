@@ -101,7 +101,7 @@ impl StyleDeclarationShape {
     /// Cumulative allocation bound for cloning these declaration maps only.
     /// Includes native map slots and one exact String clone per key/value, with
     /// four words of allocation margin. It excludes destination cascade maps.
-    /// The native model follows the workspace's pinned Rust 1.99 BTree B=6:
+    /// The native model follows the workspace's pinned Rust 1.100.1 BTree B=6:
     /// eleven KV slots, twelve child edges, at least five KV per non-root node.
     pub fn clone_staged_bytes_upper(self) -> Result<u64, DeclarativeError> {
         let native = mul(self.btree_nodes_upper, native_map_node::<String, String>()?)?;

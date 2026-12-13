@@ -316,10 +316,9 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
                 },
             ));
             let doc = cell_3d::asset::AssetDocument::new(cell_3d::asset::AssetData::Effect(effect));
-            (
-                AssetKind::Custom("cell.effect".into()),
-                adapter.encode(&doc).unwrap(),
-            )
+            let bytes = doc.encode().unwrap();
+            adapter.validate_document(&bytes).unwrap();
+            (scene_editor::effect_asset_kind(), bytes)
         }
     };
     let key = FrozenAssetKey {

@@ -437,7 +437,7 @@ fn cold_platform_mutex_initialization_is_separate_from_steady_query_allocations(
     #[cfg(target_os = "macos")]
     assert!(
         cold > 0,
-        "locked Rust 1.99 macOS pthread mutex initializes private storage on first lock"
+        "locked Rust 1.100.1 macOS pthread mutex initializes private storage on first lock"
     );
 }
 #[test]

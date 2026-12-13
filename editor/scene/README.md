@@ -52,7 +52,7 @@ RenderRecipe 同步提供 `cell.render_recipe.working` 根，预算为 256 KiB �
 原引用集合，`source_set` 和新增跨资产依赖本阶段未开放。未绑定 source 的配方
 是合法可保存作者正文，实际渲染仍须绑定来源。普通创建、编辑和 Native 的实际
 交付结果由本轮全局验收记录分别列出，源码入口不代替运行证明。
-完整范围、默认项目与 Native 门见 [资源创建与基础编辑](../../docs/development/resource-creation-basic-editing.md)。
+完整范围、默认项目与 Native 门见[资源创建与基础编辑交付记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/resource-creation-basic-editing.md)。
 
 ## 按文档打开的工程
 

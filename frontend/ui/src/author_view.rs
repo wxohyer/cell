@@ -651,12 +651,23 @@ struct Drag {
     group_current: Vec<(UiNodeId, StoredSlot)>,
     selection: Vec<UiNodeId>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MarqueeMode {
+    Replace,
+    Add,
+    Toggle,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct MarqueeSelect {
     start_world: Vec2,
     current_world: Vec2,
-    additive: bool,
+    pointer_screen: Vec2,
+    mode: MarqueeMode,
+    contain_only: bool,
+    scope_parent: Option<UiNodeId>,
     initial_selection: Vec<UiNodeId>,
+    initial_primary: Option<UiNodeId>,
     active: bool,
 }
 
@@ -906,16 +917,19 @@ struct AuthorView {
     scroll: f32,
     keyboard_row: usize,
     keyboard_revision: Option<u64>,
+    hierarchy_anchor: Option<UiNodeId>,
     transient: Option<LayoutPreview>,
     transient_revision: Option<u64>,
     painted_epochs: (u64, u64),
     local_dirty: bool,
     layout_hover_point: Option<Vec2>,
+    hovered_node: Option<UiNodeId>,
     hovered_resize_handle: Option<ResizeHandle>,
     hovered_align_op: Option<UiAlignOp>,
     hovered_zoom_button: Option<ZoomBarButton>,
     space_pan_held: bool,
     alt_measure_held: bool,
+    suppress_next_escape_parent: bool,
     guides: Vec<AlignmentGuide>,
 }
 

@@ -225,6 +225,85 @@ impl Widget for AuthorView {
                                 draw_container(id);
                             }
                         }
+                        let content_clip = Rect::from_min_max(
+                            viewport.min + canvas_ruler_offset(s.mode),
+                            viewport.max,
+                        );
+                        if let Some(hover_id) = self.hovered_node
+                            && !s.selected_nodes.contains(&hover_id)
+                            && self.interaction.drag().is_none()
+                            && self.interaction.reorder_drag().is_none()
+                            && self.interaction.marquee().is_none_or(|m| !m.active)
+                            && let Some(n) = g.nodes.get(&hover_id).filter(|node| node.visible)
+                        {
+                            r.push_clip(Rect::from_min_max(
+                                viewport.min + s.canvas.pan + n.clip_rect.min * s.canvas.zoom,
+                                viewport.min + s.canvas.pan + n.clip_rect.max * s.canvas.zoom,
+                            ));
+                            let b = Rect::from_min_max(
+                                viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
+                                viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
+                            );
+                            r.draw_rect(
+                                b,
+                                None,
+                                Some(StrokeStyle::new(
+                                    Color32::from_rgb(86, 157, 255).with_alpha(135),
+                                    1.0,
+                                )),
+                            );
+                            r.pop_clip();
+                            if let Some(doc_node) =
+                                s.document.as_ref().and_then(|d| d.nodes.get(&hover_id))
+                            {
+                                let label = format!(
+                                    "{} · {:.0}×{:.0}",
+                                    doc_node.name,
+                                    n.actual_bounds.width().max(0.0),
+                                    n.actual_bounds.height().max(0.0),
+                                );
+                                let layout = r.layout_text_with_font(
+                                    &label,
+                                    10.5,
+                                    Vec2::ZERO,
+                                    None,
+                                    eui::FontId::default(),
+                                );
+                                let pill_w = layout.bounds.width().max(36.0) + 10.0;
+                                let pill_h = 18.0;
+                                let mut pill_min = Vec2::new(b.min.x, b.min.y - pill_h - 4.0);
+                                if pill_min.y < content_clip.min.y + 4.0 {
+                                    pill_min.y = (b.max.y + 4.0)
+                                        .min((content_clip.max.y - pill_h - 4.0).max(content_clip.min.y + 4.0));
+                                }
+                                pill_min.x = pill_min.x.clamp(
+                                    content_clip.min.x + 4.0,
+                                    (content_clip.max.x - pill_w - 4.0)
+                                        .max(content_clip.min.x + 4.0),
+                                );
+                                let pill = Rect::from_min_max(
+                                    pill_min,
+                                    pill_min + Vec2::new(pill_w, pill_h),
+                                );
+                                r.push_clip(content_clip);
+                                r.draw_rect(
+                                    pill,
+                                    Some(Color32::from_rgb(24, 29, 38).with_alpha(225)),
+                                    Some(StrokeStyle::new(
+                                        Color32::from_rgb(86, 157, 255).with_alpha(150),
+                                        1.0,
+                                    )),
+                                );
+                                r.draw_text(
+                                    pill.min + Vec2::new(5.0, 3.0),
+                                    &label,
+                                    Color32::from_rgb(218, 226, 238),
+                                    10.5,
+                                    None,
+                                );
+                                r.pop_clip();
+                            }
+                        }
                         let active_reorder_node = self.interaction.reorder_drag()
                             .filter(|d| d.active)
                             .map(|d| d.base.node);
@@ -250,10 +329,6 @@ impl Widget for AuthorView {
                             );
                             r.pop_clip();
                         }
-                        let content_clip = Rect::from_min_max(
-                            viewport.min + canvas_ruler_offset(s.mode),
-                            viewport.max,
-                        );
                         if s.selected_nodes.len() > 1 {
                             let mut union_rect: Option<Rect> = None;
                             for n in s
@@ -287,27 +362,153 @@ impl Widget for AuthorView {
                                     screen_group,
                                     Color32::from_rgb(86, 157, 255).with_alpha(150),
                                 );
+                                if self.interaction.drag().is_some() {
+                                    let label = format!(
+                                        "X {:.0}  Y {:.0} · {} 项",
+                                        group_bounds.min.x,
+                                        group_bounds.min.y,
+                                        s.selected_nodes.len(),
+                                    );
+                                    let layout = r.layout_text_with_font(
+                                        &label,
+                                        11.0,
+                                        Vec2::ZERO,
+                                        None,
+                                        eui::FontId::default(),
+                                    );
+                                    let pill_w = layout.bounds.width().max(56.0) + 12.0;
+                                    let pill_h = 20.0;
+                                    let mut pill_min = Vec2::new(
+                                        (screen_group.min.x + screen_group.max.x - pill_w) * 0.5,
+                                        screen_group.max.y + 8.0,
+                                    );
+                                    if pill_min.y + pill_h > content_clip.max.y - 4.0 {
+                                        pill_min.y = (screen_group.min.y - pill_h - 8.0)
+                                            .max(content_clip.min.y + 4.0);
+                                    }
+                                    pill_min.x = pill_min.x.clamp(
+                                        content_clip.min.x + 4.0,
+                                        (content_clip.max.x - pill_w - 4.0)
+                                            .max(content_clip.min.x + 4.0),
+                                    );
+                                    let pill = Rect::from_min_max(
+                                        pill_min,
+                                        pill_min + Vec2::new(pill_w, pill_h),
+                                    );
+                                    r.draw_rect(
+                                        pill,
+                                        Some(Color32::from_rgb(24, 29, 38).with_alpha(235)),
+                                        Some(StrokeStyle::new(
+                                            Color32::from_rgb(86, 157, 255).with_alpha(210),
+                                            1.0,
+                                        )),
+                                    );
+                                    r.draw_text(
+                                        pill.min + Vec2::new(6.0, 4.0),
+                                        &label,
+                                        Color32::from_rgb(235, 240, 248),
+                                        11.0,
+                                        None,
+                                    );
+                                }
                                 r.pop_clip();
                             }
                         }
                         if let Some(marquee) = self.interaction.marquee().filter(|m| m.active) {
                             r.push_clip(content_clip);
                             let world_rect = marquee.world_rect();
+                            let accent = if marquee.mode == MarqueeMode::Toggle {
+                                Color32::from_rgb(245, 176, 65)
+                            } else if marquee.contain_only {
+                                Color32::from_rgb(64, 196, 170)
+                            } else {
+                                Color32::from_rgb(86, 157, 255)
+                            };
+                            let mut preview_count = 0usize;
                             if let Some(document) = &s.document {
-                                for id in marquee_intersecting_nodes(document, g, world_rect) {
+                                if let Some(scope_id) = marquee.scope_parent
+                                    && let Some(scope_geo) = g.nodes.get(&scope_id).filter(|n| n.visible)
+                                {
+                                    let sb = Rect::from_min_max(
+                                        viewport.min + s.canvas.pan + scope_geo.actual_bounds.min * s.canvas.zoom,
+                                        viewport.min + s.canvas.pan + scope_geo.actual_bounds.max * s.canvas.zoom,
+                                    );
+                                    Self::draw_dashed_rect(r, sb, accent.with_alpha(190));
+                                    if let Some(scope_doc) = document.nodes.get(&scope_id) {
+                                        let scope_label = format!("范围: {}", scope_doc.name);
+                                        let layout = r.layout_text_with_font(
+                                            &scope_label,
+                                            10.5,
+                                            Vec2::ZERO,
+                                            None,
+                                            eui::FontId::default(),
+                                        );
+                                        let pill_w = layout.bounds.width().max(40.0) + 10.0;
+                                        let pill_h = 18.0;
+                                        let pill_min = Vec2::new(
+                                            sb.min.x.clamp(
+                                                content_clip.min.x + 4.0,
+                                                (content_clip.max.x - pill_w - 4.0)
+                                                    .max(content_clip.min.x + 4.0),
+                                            ),
+                                            (sb.min.y - pill_h - 4.0).clamp(
+                                                content_clip.min.y + 4.0,
+                                                (content_clip.max.y - pill_h - 4.0)
+                                                    .max(content_clip.min.y + 4.0),
+                                            ),
+                                        );
+                                        let pill = Rect::from_min_max(
+                                            pill_min,
+                                            pill_min + Vec2::new(pill_w, pill_h),
+                                        );
+                                        r.draw_rect(
+                                            pill,
+                                            Some(Color32::from_rgb(24, 29, 38).with_alpha(232)),
+                                            Some(StrokeStyle::new(accent.with_alpha(200), 1.0)),
+                                        );
+                                        r.draw_text(
+                                            pill.min + Vec2::new(5.0, 3.0),
+                                            &scope_label,
+                                            Color32::from_rgb(230, 238, 248),
+                                            10.5,
+                                            None,
+                                        );
+                                    }
+                                }
+                                let matched = marquee_matching_nodes(
+                                    document,
+                                    g,
+                                    world_rect,
+                                    marquee.scope_parent,
+                                    marquee.contain_only,
+                                );
+                                preview_count = apply_marquee_selection(
+                                    &marquee.initial_selection,
+                                    &matched,
+                                    marquee.mode,
+                                )
+                                .len();
+                                for id in matched {
                                     if let Some(n) = g.nodes.get(&id).filter(|node| node.visible) {
                                         let b = Rect::from_min_max(
                                             viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
                                             viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
                                         );
-                                        r.draw_rect(
-                                            b,
-                                            None,
-                                            Some(StrokeStyle::new(
-                                                Color32::from_rgb(86, 157, 255).with_alpha(180),
-                                                1.0,
-                                            )),
-                                        );
+                                        let will_deselect = marquee.mode == MarqueeMode::Toggle
+                                            && marquee.initial_selection.contains(&id);
+                                        if will_deselect {
+                                            Self::draw_dashed_rect(
+                                                r,
+                                                b,
+                                                Color32::from_rgb(255, 112, 112).with_alpha(220),
+                                            );
+                                        } else {
+                                            r.draw_rect(
+                                                b,
+                                                None,
+                                                Some(StrokeStyle::new(accent.with_alpha(200), 1.25)),
+                                            );
+                                        }
                                     }
                                 }
                             }
@@ -317,11 +518,54 @@ impl Widget for AuthorView {
                             );
                             r.draw_rect(
                                 screen_rect,
-                                Some(Color32::from_rgb(86, 157, 255).with_alpha(38)),
-                                Some(StrokeStyle::new(
-                                    Color32::from_rgb(86, 157, 255).with_alpha(220),
-                                    1.0,
-                                )),
+                                Some(accent.with_alpha(38)),
+                                Some(StrokeStyle::new(accent.with_alpha(220), 1.0)),
+                            );
+                            let mode_prefix = match (marquee.mode, marquee.contain_only) {
+                                (MarqueeMode::Toggle, true) => "反选 · 包含 · ",
+                                (MarqueeMode::Toggle, false) => "反选 · ",
+                                (MarqueeMode::Add, true) => "加选 · 包含 · ",
+                                (MarqueeMode::Add, false) => "加选 · ",
+                                (MarqueeMode::Replace, true) => "包含 · ",
+                                (MarqueeMode::Replace, false) => "",
+                            };
+                            let count_label = format!("{mode_prefix}已选 {preview_count} 项");
+                            let layout = r.layout_text_with_font(
+                                &count_label,
+                                11.0,
+                                Vec2::ZERO,
+                                None,
+                                eui::FontId::default(),
+                            );
+                            let pill_w = layout.bounds.width().max(48.0) + 12.0;
+                            let pill_h = 20.0;
+                            let pill_min = Vec2::new(
+                                (marquee.pointer_screen.x + 12.0).clamp(
+                                    content_clip.min.x + 4.0,
+                                    (content_clip.max.x - pill_w - 4.0)
+                                        .max(content_clip.min.x + 4.0),
+                                ),
+                                (marquee.pointer_screen.y + 14.0).clamp(
+                                    content_clip.min.y + 4.0,
+                                    (content_clip.max.y - pill_h - 4.0)
+                                        .max(content_clip.min.y + 4.0),
+                                ),
+                            );
+                            let pill = Rect::from_min_max(
+                                pill_min,
+                                pill_min + Vec2::new(pill_w, pill_h),
+                            );
+                            r.draw_rect(
+                                pill,
+                                Some(Color32::from_rgb(24, 29, 38).with_alpha(235)),
+                                Some(StrokeStyle::new(accent.with_alpha(210), 1.0)),
+                            );
+                            r.draw_text(
+                                pill.min + Vec2::new(6.0, 4.0),
+                                &count_label,
+                                Color32::from_rgb(235, 240, 248),
+                                11.0,
+                                None,
                             );
                             r.pop_clip();
                         }
@@ -478,6 +722,7 @@ impl Widget for AuthorView {
         };
         let local_before = (
             self.scroll,
+            self.hovered_node,
             self.hovered_resize_handle,
             self.hovered_align_op,
             self.hovered_zoom_button,
@@ -498,6 +743,7 @@ impl Widget for AuthorView {
         );
         let local_after = (
             self.scroll,
+            self.hovered_node,
             self.hovered_resize_handle,
             self.hovered_align_op,
             self.hovered_zoom_button,
@@ -522,14 +768,14 @@ impl Widget for AuthorView {
             focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
             layout_support: LayoutSupport::Slot,
             needs_frame: {
-
         let s = self.state.borrow();
         matches!(self.kind, Kind::Canvas)
             && s.surface == UiAuthorSurface::Layout
-            && s.mode == UiAuthorMode::Preview
-            && s.preview.as_ref().is_some_and(|p| p.scene().needs_frame())
-    
-},
+            && ((s.mode == UiAuthorMode::Preview
+                && s.preview.as_ref().is_some_and(|p| p.scene().needs_frame()))
+                || (s.mode == UiAuthorMode::Design
+                    && self.interaction.marquee().is_some_and(|m| m.active)))
+    },
             ..eui::WidgetPolicy::DEFAULT
         }
     }

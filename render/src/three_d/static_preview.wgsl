@@ -357,7 +357,10 @@ fn shade_material(input: VertexOutput, front: bool) -> ShadedMaterial {
         emission_scale*=sheen_scale;
         radiance=color.rgb*(0.03*ao)*(1.0-material.transmission.x)*coat_scale*sheen_scale+emission*emission_scale;
         if camera.studio.w > 0.0 {
-            radiance=studio_ibl(n,coat_normal,v,color.rgb,metallic,reflection_roughness,dielectric,input.tangent)*ao+emission*emission_scale;
+            // Baked AO and the dominant-lobe approximation overlap; keep the
+            // stronger attenuation instead of darkening the same crease twice.
+            let visibility = min(ao, environment_visibility(input.world,coat_normal,input.receive_shadow));
+            radiance=studio_ibl(n,coat_normal,v,color.rgb,metallic,reflection_roughness,dielectric,input.tangent)*visibility+emission*emission_scale;
         }
         for (var i=0u; i<u32(camera.settings.z); i++) {
             let light = camera.lights[i];

@@ -454,6 +454,9 @@ fn shadow_label(status: Option<DirectionalShadowStatus>, preparing: bool) -> Str
         Some(DirectionalShadowStatus::Active { resolution }) => {
             format!("阴影：已启用 · {resolution}")
         }
+        Some(DirectionalShadowStatus::EnvironmentVisibility { resolution }) => {
+            format!("阴影：环境遮蔽 · {resolution}")
+        }
         Some(DirectionalShadowStatus::NoDirectionalLight) => "阴影：无方向光 · 可选工作室".into(),
         Some(DirectionalShadowStatus::NoCasters) => "阴影：没有投影物体".into(),
         Some(DirectionalShadowStatus::NoReceivers) => "阴影：没有接收物体".into(),

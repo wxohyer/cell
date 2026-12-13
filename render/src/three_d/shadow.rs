@@ -44,6 +44,9 @@ pub enum DirectionalShadowStatus {
     Active {
         resolution: u32,
     },
+    EnvironmentVisibility {
+        resolution: u32,
+    },
     NoDirectionalLight,
     NoCasters,
     NoReceivers,
@@ -205,6 +208,7 @@ pub(super) struct ShadowLighting {
     pub mode: ShadingMode,
     pub scene_lights: bool,
     pub studio_intensity: f32,
+    pub environment_visibility: Option<[f32; 4]>,
 }
 
 pub(super) fn prepare(
@@ -219,6 +223,7 @@ pub(super) fn prepare(
         mode,
         scene_lights,
         studio_intensity,
+        environment_visibility,
     } = lighting;
     if !matches!(mode, ShadingMode::Scene | ShadingMode::MaterialPreview) {
         return Err(DirectionalShadowStatus::Disabled);
@@ -231,8 +236,8 @@ pub(super) fn prepare(
     if u64::from(settings.resolution).pow(2) * 4 > settings.max_map_bytes {
         return Err(DirectionalShadowStatus::Budget);
     }
-    let (direction, index) = if mode == ShadingMode::MaterialPreview && studio_intensity > 0.0 {
-        (unit([-0.4364358, -0.8728716, -0.2182179]).unwrap(), 0)
+    let direct = if mode == ShadingMode::MaterialPreview && studio_intensity > 0.0 {
+        Some((unit([-0.4364358, -0.8728716, -0.2182179]).unwrap(), 0))
     } else if scene_lights {
         let mut candidates: Vec<_> = lights
             .iter()
@@ -250,14 +255,24 @@ pub(super) fn prepare(
                 .then(a.1.id.cmp(&b.1.id))
                 .then(a.0.cmp(&b.0))
         });
-        let (index, light) = candidates
-            .first()
-            .ok_or(DirectionalShadowStatus::NoDirectionalLight)?;
-        (
-            unit(light.world.transform_vector([0., 0., -1.]))
-                .ok_or(DirectionalShadowStatus::InvalidBounds)?,
-            *index,
-        )
+        if let Some((index, light)) = candidates.first() {
+            Some((
+                unit(light.world.transform_vector([0., 0., -1.]))
+                    .ok_or(DirectionalShadowStatus::InvalidBounds)?,
+                *index,
+            ))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    // Nonnegative selects a direct light; a negative value carries the weight
+    // of the environment lobe. No camera or material layout changes.
+    let (direction, selector) = if let Some((direction, index)) = direct {
+        (direction, index as f32)
+    } else if let Some([x, y, z, weight]) = environment_visibility {
+        ([-f64::from(x), -f64::from(y), -f64::from(z)], -weight)
     } else {
         return Err(DirectionalShadowStatus::NoDirectionalLight);
     };
@@ -385,7 +400,7 @@ pub(super) fn prepare(
         uniform: ShadowUniform {
             matrix,
             params: [
-                index as f32,
+                selector,
                 settings.receiver_bias,
                 settings.normal_bias,
                 1. / settings.resolution as f32,

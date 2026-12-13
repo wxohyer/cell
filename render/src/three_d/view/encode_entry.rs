@@ -113,7 +113,7 @@ impl StaticSceneRenderer {
             } else {
                 0
             },
-            if view.shadow_settings.is_some()
+            if (view.shadow_settings.is_some() || view.environment_visibility().is_some())
                 && matches!(
                     view.shading.mode,
                     ShadingMode::Scene | ShadingMode::MaterialPreview
@@ -306,5 +306,4 @@ impl StaticSceneRenderer {
             Some(overlay),
         )
     }
-
 }

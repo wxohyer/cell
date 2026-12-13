@@ -12,6 +12,7 @@ use std::sync::Arc;
 pub(super) struct EnvironmentImageBinding {
     pub resource: Arc<SharedGpuResource<super::studio_environment::StudioTextures>>,
     pub lease: ResourceLease,
+    pub dominant_visibility: Option<[f32; 4]>,
 }
 impl StaticSceneView {
     pub(super) fn retire_environment_image(&mut self) {
@@ -111,6 +112,7 @@ impl StaticSceneRenderer {
         view.environment_image = Some(EnvironmentImageBinding {
             resource: acquire.resource,
             lease: acquire.lease,
+            dominant_visibility: image.dominant_visibility(),
         });
         view.studio = Some(settings);
         Ok(true)

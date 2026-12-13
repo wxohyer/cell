@@ -313,7 +313,11 @@ impl StaticSceneRenderer {
         // A stale or culled selection does not need mask/filter/composition pipelines.
         let highlights =
             highlights.filter(|_| batches.iter().any(|batch| batch.key.highlight.is_some()));
-        let (mut shadow_plan, mut shadow_status) = match view.shadow_settings {
+        let environment_visibility = view.environment_visibility();
+        let shadow_settings = view
+            .shadow_settings
+            .or_else(|| environment_visibility.map(|_| DirectionalShadowSettings::default()));
+        let (mut shadow_plan, mut shadow_status) = match shadow_settings {
             None => (None, DirectionalShadowStatus::Disabled),
             Some(settings) => match super::super::shadow::prepare(
                 self,
@@ -322,17 +326,28 @@ impl StaticSceneRenderer {
                 settings,
                 super::super::shadow::ShadowLighting {
                     mode: view.shading.mode,
-                    scene_lights: view.scene_lights_enabled,
-                    studio_intensity: view.preview_light_intensity,
+                    scene_lights: view.shadow_settings.is_some() && view.scene_lights_enabled,
+                    studio_intensity: if view.shadow_settings.is_some() {
+                        view.preview_light_intensity
+                    } else {
+                        0.
+                    },
+                    environment_visibility,
                 },
                 overlay.map(|o| o.transforms),
             ) {
-                Ok(plan) => (
-                    Some(plan),
-                    DirectionalShadowStatus::Active {
-                        resolution: settings.resolution,
-                    },
-                ),
+                Ok(plan) => {
+                    let status = if plan.uniform.params[0] < 0. {
+                        DirectionalShadowStatus::EnvironmentVisibility {
+                            resolution: settings.resolution,
+                        }
+                    } else {
+                        DirectionalShadowStatus::Active {
+                            resolution: settings.resolution,
+                        }
+                    };
+                    (Some(plan), status)
+                }
                 Err(status) => (None, status),
             },
         };
@@ -493,20 +508,21 @@ impl StaticSceneRenderer {
         // Reserve every candidate before creating a target. Old accepted targets remain intact
         // on any admission failure, including a resize that exceeds the simultaneous peak.
         let transaction = self.resources.allocation_transaction();
-        let reserve_target = |needed: bool, bytes: u64| -> Result<Option<Reservation>, ResourceBudgetError> {
-            if needed {
-                Ok(Some(self.resources.budget().reserve(
-                    self.consumer(),
-                    view_key(),
-                    ResourceInfo {
-                        class: ResourceClass::ViewTarget,
-                        bytes,
-                    },
-                )?))
-            } else {
-                Ok(None)
-            }
-        };
+        let reserve_target =
+            |needed: bool, bytes: u64| -> Result<Option<Reservation>, ResourceBudgetError> {
+                if needed {
+                    Ok(Some(self.resources.budget().reserve(
+                        self.consumer(),
+                        view_key(),
+                        ResourceInfo {
+                            class: ResourceClass::ViewTarget,
+                            bytes,
+                        },
+                    )?))
+                } else {
+                    Ok(None)
+                }
+            };
         let hdr_reservation = reserve_target(replace_hdr, target_bytes[0])?;
         let depth_reservation = reserve_target(replace_depth, target_bytes[1])?;
         let outline_reservation = reserve_target(
@@ -707,10 +723,7 @@ impl StaticSceneRenderer {
                 view_formats: &[],
             });
             let sampled = texture.create_view(&Default::default());
-            Some(charged(
-                (texture, sampled, (width, height)),
-                reservation,
-            )?)
+            Some(charged((texture, sampled, (width, height)), reservation)?)
         } else {
             None
         };
@@ -726,34 +739,33 @@ impl StaticSceneRenderer {
         } else {
             None
         };
-        let shadow_upload = if let (Some(plan), Some(reservation)) =
-            (&shadow_plan, shadow_upload_reservation)
-        {
-            let shadow_camera = camera_uniform(
-                StaticCamera {
-                    view_projection: plan.uniform.matrix,
-                    origin: camera.origin,
-                    forward: plan.direction,
-                },
-                view.shading,
-                LightSlice::Author(&[]),
-                None,
-                0.,
-            )?;
-            let mut bytes = bytemuck::bytes_of(&shadow_camera).to_vec();
-            bytes.extend_from_slice(bytemuck::bytes_of(&plan.uniform));
-            Some(charged(
-                self.device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("shadow.frame.upload"),
-                        contents: &bytes,
-                        usage: wgpu::BufferUsages::COPY_SRC,
-                    }),
-                reservation,
-            )?)
-        } else {
-            None
-        };
+        let shadow_upload =
+            if let (Some(plan), Some(reservation)) = (&shadow_plan, shadow_upload_reservation) {
+                let shadow_camera = camera_uniform(
+                    StaticCamera {
+                        view_projection: plan.uniform.matrix,
+                        origin: camera.origin,
+                        forward: plan.direction,
+                    },
+                    view.shading,
+                    LightSlice::Author(&[]),
+                    None,
+                    0.,
+                )?;
+                let mut bytes = bytemuck::bytes_of(&shadow_camera).to_vec();
+                bytes.extend_from_slice(bytemuck::bytes_of(&plan.uniform));
+                Some(charged(
+                    self.device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("shadow.frame.upload"),
+                            contents: &bytes,
+                            usage: wgpu::BufferUsages::COPY_SRC,
+                        }),
+                    reservation,
+                )?)
+            } else {
+                None
+            };
         let new_instances = if let Some(reservation) = instance_reservation {
             Some(charged(
                 self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -929,12 +941,8 @@ impl StaticSceneRenderer {
                     | Stage::LinearOverlay
             )
         };
-        let is_output_stage = |s: Stage| {
-            matches!(
-                s,
-                Stage::Display | Stage::SelectionComposite | Stage::Gizmo
-            )
-        };
+        let is_output_stage =
+            |s: Stage| matches!(s, Stage::Display | Stage::SelectionComposite | Stage::Gizmo);
         let mut stage_index = 0;
         while stage_index < stages.len() {
             let stage = stages[stage_index];

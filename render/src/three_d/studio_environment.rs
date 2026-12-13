@@ -29,6 +29,7 @@ pub struct PreparedEnvironment {
     digest: [u8; 32],
     images: StudioImages,
     source_bytes: u64,
+    dominant_visibility: Option<[f32; 4]>,
 }
 impl std::fmt::Debug for PreparedEnvironment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -138,7 +139,11 @@ impl PreparedEnvironment {
             digest: hash.finalize().into(),
             images: StudioImages { radiance, diffuse },
             source_bytes,
+            dominant_visibility: dominant_visibility(sample),
         })
+    }
+    pub(super) fn dominant_visibility(&self) -> Option<[f32; 4]> {
+        self.dominant_visibility
     }
     pub fn digest(&self) -> [u8; 32] {
         self.digest
@@ -504,6 +509,53 @@ impl StudioImages {
     }
 }
 type V = [f32; 3];
+
+/// A bounded first spherical moment estimates the direction of dominant
+/// environment energy. Uniform/dark maps have no meaningful single direction.
+fn dominant_visibility(sample: impl Fn(V) -> V) -> Option<[f32; 4]> {
+    let mut energy = 0.;
+    let mut moment = [0.; 3];
+    for y in 0..32 {
+        let up = 1. - 2. * (y as f32 + 0.5) / 32.;
+        let ring = (1. - up * up).sqrt();
+        for x in 0..64 {
+            let (s, c) = ((x as f32 + 0.5) * std::f32::consts::TAU / 64.).sin_cos();
+            let n = [ring * c, up, ring * s];
+            let w = dot(sample(n), [0.2126, 0.7152, 0.0722]);
+            energy += w;
+            for axis in 0..3 {
+                moment[axis] += n[axis] * w;
+            }
+        }
+    }
+    let length = dot(moment, moment).sqrt();
+    if energy < 1e-4 || length < 0.08 * energy {
+        return None;
+    }
+    let [x, y, z] = moment.map(|v| v / length);
+    let strength = (1.1 * length / energy).clamp(0., 0.65);
+    Some([x, y, z, strength])
+}
+
+pub(super) fn studio_dominant_visibility() -> Option<[f32; 4]> {
+    static VALUE: std::sync::OnceLock<Option<[f32; 4]>> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| dominant_visibility(studio))
+}
+
+#[cfg(test)]
+mod visibility_tests {
+    use super::*;
+
+    #[test]
+    fn dominant_environment_visibility_rejects_uniform_maps_and_tracks_direction() {
+        assert_eq!(dominant_visibility(|_| [0.7; 3]), None);
+        assert_eq!(dominant_visibility(|_| [0.; 3]), None);
+        let [x, y, z, strength] = dominant_visibility(|n| [n[2].max(0.).powi(8); 3]).unwrap();
+        assert!(x.abs() < 0.001 && y.abs() < 0.001 && z > 0.999);
+        assert!(strength > 0. && strength <= 0.65);
+    }
+}
+
 fn dot(a: V, b: V) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }

@@ -1,9 +1,11 @@
 //! One source assembly path for runtime pipelines and backend validation tests.
+const NO_SHADOW: &str = "fn direct_shadow(world:vec3<f32>,normal:vec3<f32>,light:vec3<f32>,index:u32,receive:f32)->f32{return 1.0;}
+fn environment_visibility(world:vec3<f32>,normal:vec3<f32>,receive:f32)->f32{return 1.0;}";
 pub fn static_preview_shader_source(shadowed: bool) -> String {
     let shadow = if shadowed {
         include_str!("shadow_sample.wgsl")
     } else {
-        "fn direct_shadow(world:vec3<f32>,normal:vec3<f32>,light:vec3<f32>,index:u32,receive:f32)->f32{return 1.0;}"
+        NO_SHADOW
     };
     format!(
         "{}\n{}\n{}\n{}",
@@ -42,7 +44,7 @@ pub fn static_preview_transmission_shader_source() -> String {
             "\n",
             include_str!("sheen.wgsl")
         ),
-        "fn direct_shadow(world:vec3<f32>,normal:vec3<f32>,light:vec3<f32>,index:u32,receive:f32)->f32{return 1.0;}",
+        NO_SHADOW,
         include_str!("transmission.wgsl")
     )
 }

@@ -180,6 +180,25 @@ impl StaticSceneView {
         self.shadow_settings = settings;
         Ok(())
     }
+    pub(super) fn environment_visibility(&self) -> Option<[f32; 4]> {
+        if self.quality != Some(cell_3d::display::QualityProfile::High)
+            || !matches!(
+                self.shading.mode,
+                ShadingMode::Scene | ShadingMode::MaterialPreview
+            )
+        {
+            return None;
+        }
+        let studio = self.studio.filter(|studio| studio.intensity > 0.)?;
+        let [x, y, z, weight] = match &self.environment_image {
+            Some(binding) => binding.dominant_visibility,
+            None => super::super::studio_environment::studio_dominant_visibility(),
+        }?;
+        // Inverse of WGSL studio_direction, which maps world rays to the HDR.
+        let (s, c) = studio.rotation_radians.sin_cos();
+        Some([c * x - s * z, y, s * x + c * z, weight])
+    }
+
     pub fn shadow_status(&self) -> DirectionalShadowStatus {
         self.shadow_status
     }
@@ -272,7 +291,10 @@ impl StaticSceneView {
         self.preview_lights = lights;
         self.transient_lights = None;
     }
-    pub(super) fn lights<'a>(&'a self, accepted: &'a [cell_3d::projection::ProjectedLight]) -> LightSlice<'a> {
+    pub(super) fn lights<'a>(
+        &'a self,
+        accepted: &'a [cell_3d::projection::ProjectedLight],
+    ) -> LightSlice<'a> {
         self.preview_lights.as_ref().map_or_else(
             || LightSlice::Author(self.transient_lights.as_deref().unwrap_or(accepted)),
             LightSlice::Preview,
@@ -340,4 +362,3 @@ pub(super) struct Batch {
     pub(super) start: u32,
     pub(super) count: u32,
 }
-

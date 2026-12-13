@@ -603,7 +603,14 @@ impl CellEditor {
                     panel.remove_child(id);
                 }
                 panel
-                    .add_child(root, eui::OverlaySlot::default())
+                    .add_child(
+                        root,
+                        eui::OverlaySlot {
+                            horizontal: eui::Align::Stretch,
+                            vertical: eui::Align::Stretch,
+                            ..Default::default()
+                        },
+                    )
                     .map(|_| ())
                     .map_err(|e| e.to_string())
             })

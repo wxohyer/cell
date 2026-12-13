@@ -52,7 +52,7 @@
 | [`member_variables`](src/member_variables.rs) | `MemberVariablesPanel` | 按实例与当前图分组的变量树表。创建、修改、删除以及拖入画布创建 Get / Set 均按来源图和声明身份提交一次命令。切图会丢弃旧图草稿与局部选择 |
 | [`member_functions`](src/member_functions.rs) | `MemberFunctionsPanel` | 可独立挂载的函数树表、签名草稿、精确图导航与删除确认 |
 | [`slot_inspector`](src/slot_inspector.rs) | `SlotInspector`、`SlotTypes`、`SlotRequest` | 嵌套值表单保留真实字段、变体和库类型身份。数组增删只更新末项子树。切换参数或追加元素超出路径预算时，保留原选择、草稿和修改状态 |
-| [`debugger`](src/debugger.rs)、[`debugger_inspection`](src/debugger_inspection.rs) | `DebuggerView`、`DebuggerModel`、`DebugInspectionModel` | 按变量、监视 (Watch)、断点和调用堆栈分区，折叠展示轨迹和故障，输出 `DebuggerIntent` |
+| [`debugger`](src/debugger.rs)、[`debugger_inspection`](src/debugger_inspection.rs) | `DebuggerView`、`DebuggerModel`、`DebugInspectionModel` | 变量、监视、堆栈、断点和现场独立分页，当前页填满调试侧栏，输出 `DebuggerIntent` |
 | [`variable_inspection`](src/variable_inspection.rs) | `BlueprintVariableInspection` | 向独立变量查看器提供已授权调用帧、实例成员、Pin 与故障快照的展示投影 |
 | [`blueprint_debug`](src/blueprint_debug.rs) | `BlueprintDebugContext`、`BlueprintDebugRequest`、`BlueprintBreakpointMarker` | 精确冻结源码上的断点意图及标记，不进入作者历史 |
 | [`blueprint_messages`](src/blueprint_messages.rs) | `BlueprintMessages` | 将 Host 已授权的运行输出投影为消息 |

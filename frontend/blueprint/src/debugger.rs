@@ -6,11 +6,11 @@ pub use crate::variable_inspection::redacted_value;
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::widgets::ScrollView;
 use eui::{
-    Button, Collapse, DeclarativeUi, ListItem, ListView, SelectOption, Theme, TreeGrid,
+    Button, DeclarativeUi, ListItem, ListView, SelectOption, TabView, Theme, TreeGrid,
     TreeGridColumn, UiAction, UiActionKind, UiActionValue, UiScene, Widget, WidgetExt, WidgetId,
     WidgetRef, WidgetVisibility,
 };
-thread_local! {static TEMPLATE:ParsedTemplate=ParsedTemplate::parse("blueprint","runtime-debugger",3,include_str!("../ui/debugger.eui.xml"),"").expect("debugger template");}
+thread_local! {static TEMPLATE:ParsedTemplate=ParsedTemplate::parse("blueprint","runtime-debugger",4,include_str!("../ui/debugger.eui.xml"),"").expect("debugger template");}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DebuggerIntent {
     StartProject,
@@ -77,18 +77,25 @@ pub struct DebuggerModel {
 /// target selections and permissions always come from the new projection.
 #[derive(Debug, PartialEq)]
 pub struct DebuggerLayout {
-    groups: [Option<Vec<String>>; 2],
-    scroll: f32,
+    tab: Option<String>,
+    scroll: [f32; 5],
 }
 
-const COLLAPSES: [&str; 2] = ["debug-sections", "debug-more"];
+// A page retains its own viewport; only the active page has fresh geometry.
+const SCROLL_PANES: [(&str, &str); 5] = [
+    ("variables", "debug-variables"),
+    ("watch", "debug-watch-scroll"),
+    ("stack", "debug-frame-scroll"),
+    ("breakpoints", "debug-breakpoint-scroll"),
+    ("details", "debug-details-scroll"),
+];
 
 /// 保留式调试模板及上次展示缓存，输出意图而不管理运行租约。
 pub struct DebuggerView {
     template: TemplateInstance,
     presented: Option<DebuggerModel>,
     grid_width: f32,
-    pending_scroll: f32,
+    pending_scroll: [f32; SCROLL_PANES.len()],
 }
 impl DebuggerView {
     pub fn new(theme: &Theme) -> (WidgetRef, Self) {
@@ -112,35 +119,72 @@ impl DebuggerView {
         )
     }
     pub fn layout(&self, scene: &UiScene) -> DebuggerLayout {
-        let groups = COLLAPSES.map(|name| {
-            projection::read(scene, self.id(name), |w: &Collapse| {
-                w.active_keys().into_iter().map(str::to_owned).collect()
-            })
+        let tab = self.active_tab(scene);
+        let scroll = std::array::from_fn(|index| {
+            let (key, widget) = SCROLL_PANES[index];
+            let id = self.id(widget);
+            let offset = if key == "variables" {
+                projection::read(scene, id, TreeGrid::scroll_offset)
+            } else {
+                projection::read(scene, id, |w: &ScrollView| w.scroll_offset().y)
+            };
+            offset.unwrap_or_default().max(self.pending_scroll[index])
         });
-        let scroll = projection::read(scene, self.id("debug-scroll"), |w: &ScrollView| {
-            w.scroll_offset().y
-        })
-        .unwrap_or_default();
-        DebuggerLayout {
-            groups,
-            scroll: self.pending_scroll.max(scroll),
-        }
+        DebuggerLayout { tab, scroll }
     }
 
     pub fn restore_layout(&mut self, scene: &mut UiScene, layout: DebuggerLayout) {
-        for (name, keys) in COLLAPSES.into_iter().zip(layout.groups) {
-            // Missing state is different from an explicitly collapsed group.
-            if let Some(keys) = keys {
-                scene.with_widget_mut(self.id(name), |w| {
-                    if let Some(group) = w.as_any_mut().downcast_mut::<Collapse>() {
-                        group.set_active_keys(keys.iter().map(String::as_str));
-                    }
-                });
-            }
+        if let Some(key) = layout.tab {
+            scene.with_widget_mut(self.id("debug-tabs"), |w| {
+                if let Some(tabs) = w.as_any_mut().downcast_mut::<TabView>() {
+                    tabs.set_active_key(&key);
+                }
+            });
         }
-        // Reapply after the new content has a measured viewport. ScrollView
-        // clamps to the new range when a step has shortened the stack.
         self.pending_scroll = layout.scroll;
+    }
+
+    fn active_tab(&self, scene: &UiScene) -> Option<String> {
+        projection::read(scene, self.id("debug-tabs"), |tabs: &TabView| {
+            tabs.active_key().map(str::to_owned)
+        })
+        .flatten()
+    }
+
+    fn restore_active_scroll(&mut self, scene: &mut UiScene) {
+        if self.pending_scroll.iter().all(|&offset| offset == 0.) {
+            return;
+        }
+        let Some(active) = self.active_tab(scene) else {
+            return;
+        };
+        let Some((index, (_, widget))) = SCROLL_PANES
+            .into_iter()
+            .enumerate()
+            .find(|(_, (key, _))| *key == active)
+        else {
+            return;
+        };
+        let offset = self.pending_scroll[index];
+        if offset == 0. {
+            return;
+        }
+        let id = self.id(widget);
+        let restored = if active == "variables" {
+            projection::read(scene, id, |w: &TreeGrid| w.bounds().height() > 0.) == Some(true)
+                && projection::edit(scene, id, |w: &mut TreeGrid| w.set_scroll_offset(offset))
+                    .is_some()
+        } else {
+            projection::read(scene, id, |w: &ScrollView| w.viewport_rect().height() > 0.)
+                == Some(true)
+                && projection::edit(scene, id, |w: &mut ScrollView| {
+                    w.set_scroll_offset(math::Vec2::new(0., offset));
+                })
+                .is_some()
+        };
+        if restored {
+            self.pending_scroll[index] = 0.;
+        }
     }
 
     pub fn output_mut(&mut self) -> &mut eui::BuildOutput {
@@ -215,6 +259,7 @@ impl DebuggerView {
             ("debug-inspect-live", DebuggerIntent::InspectLive),
             ("debug-select-caller", DebuggerIntent::SelectCaller),
             ("debug-reveal-source", DebuggerIntent::RevealSource),
+            ("debug-trace-reveal-source", DebuggerIntent::RevealSource),
             ("debug-breakpoint", DebuggerIntent::ToggleBreakpoint),
             (
                 "debug-breakpoint-toggle",
@@ -266,19 +311,27 @@ impl DebuggerView {
         );
     }
 
-    fn section_count(&self, scene: &mut UiScene, key: &str, count: usize) {
-        let extra = count.to_string();
-        projection::update::<Collapse>(
+    fn section_count(&self, scene: &mut UiScene, key: &str, title: &str, count: usize) {
+        let caption = if count == 0 {
+            title.to_owned()
+        } else {
+            format!("{title} {count}")
+        };
+        projection::update::<TabView>(
             scene,
-            self.id("debug-sections"),
-            |sections| {
-                sections
-                    .item(key)
-                    .is_some_and(|item| item.extra() != Some(&extra))
+            self.id("debug-tabs"),
+            |tabs| {
+                tabs.pages()
+                    .iter()
+                    .any(|page| page.key() == Some(key) && page.title() != caption)
             },
-            |sections| {
-                if let Some(item) = sections.item_mut(key) {
-                    item.set_extra(extra.clone());
+            |tabs| {
+                if let Some(page) = tabs
+                    .pages_mut()
+                    .iter_mut()
+                    .find(|page| page.key() == Some(key))
+                {
+                    page.set_title(&caption);
                 }
             },
         );
@@ -294,19 +347,7 @@ impl DebuggerView {
             self.presented = None;
             return;
         };
-        if self.pending_scroll > 0. {
-            let id = self.id("debug-scroll");
-            let offset = self.pending_scroll;
-            if projection::read(scene, id, |w: &ScrollView| w.viewport_rect().height() > 0.)
-                == Some(true)
-                && projection::edit(scene, id, |w: &mut ScrollView| {
-                    w.set_scroll_offset(math::Vec2::new(0., offset));
-                })
-                .is_some()
-            {
-                self.pending_scroll = 0.;
-            }
-        }
+        self.restore_active_scroll(scene);
         if width > 0. && width != self.grid_width {
             projection::edit(scene, grid, |w: &mut TreeGrid| {
                 w.set_columns(columns(width))
@@ -416,19 +457,10 @@ impl DebuggerView {
             grid.detail = None;
             grid.truncated = true;
         }
-        self.section_count(scene, "variables", grid.count);
-        self.section_count(scene, "watch", model.watches.len());
-        self.section_count(scene, "stack", model.frames.len());
+        self.section_count(scene, "variables", "变量", grid.count);
+        self.section_count(scene, "watch", "监视", model.watches.len());
+        self.section_count(scene, "stack", "堆栈", model.frames.len());
         let empty = row_count == 0;
-        let height = (row_count.min(9) as f32 * ui.theme().metrics.control_height_compact)
-            + ui.theme().metrics.control_height;
-        let scene = ui.runtime_mut().scene_mut();
-        projection::update::<eui::SizeBox>(
-            scene,
-            self.id("debug-variables-size"),
-            |size| size.height() != Some(height),
-            |size| size.set_height(Some(height)),
-        );
         projection::label(
             scene,
             self.id("debug-value-detail"),
@@ -468,6 +500,10 @@ impl DebuggerView {
             (
                 "debug-reveal-visible",
                 model.can_inspect && (frame.is_some() || trace.is_some()),
+            ),
+            (
+                "debug-trace-reveal-visible",
+                model.can_inspect && trace.is_some(),
             ),
             ("debug-watch-visible", !model.watches.is_empty()),
             ("debug-watch-tools", show_picker),
@@ -603,6 +639,10 @@ impl DebuggerView {
                 model.can_select_caller && causal.is_some(),
             ),
             ("debug-reveal-source", model.can_inspect),
+            (
+                "debug-trace-reveal-source",
+                model.can_inspect && trace.is_some(),
+            ),
         ] {
             projection::button(scene, self.id(id), enabled);
         }
@@ -847,7 +887,7 @@ mod inspection_tests {
 
     fn fixture() -> (DeclarativeUi, DebuggerView) {
         let mut ui = DeclarativeUi::new_with_theme(
-            "<VBox id=\"host\"/>",
+            "<OverlayPanel id=\"host\"/>",
             "",
             &eui::WidgetFactoryRegistry::new(),
             std::collections::BTreeMap::new(),
@@ -862,9 +902,17 @@ mod inspection_tests {
             .with_widget_mut(host, |widget| {
                 widget
                     .as_any_mut()
-                    .downcast_mut::<eui::VBox>()
+                    .downcast_mut::<eui::OverlayPanel>()
                     .unwrap()
-                    .add_child(root);
+                    .add_child(
+                        root,
+                        eui::OverlaySlot {
+                            horizontal: eui::Align::Stretch,
+                            vertical: eui::Align::Stretch,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
             })
             .unwrap();
         (ui, view)
@@ -886,7 +934,7 @@ mod inspection_tests {
     }
 
     #[test]
-    fn absent_layout_does_not_collapse_the_new_templates_default_sections() {
+    fn absent_layout_does_not_change_the_default_variables_tab() {
         let (_, old) = fixture();
         let (mut ui, mut view) = fixture();
         let scene = ui.runtime_mut().scene_mut();
@@ -896,34 +944,28 @@ mod inspection_tests {
     }
 
     #[test]
-    fn a_new_lease_preserves_section_choices_and_scroll_without_reusing_actions() {
+    fn a_new_lease_preserves_active_tab_and_scroll_without_reusing_actions() {
         let (mut ui, mut view) = fixture();
         let model = DebuggerModel::default();
-        let size = math::Vec2::new(320., 160.);
+        let size = math::Vec2::new(240., 180.);
         view.sync(&mut ui, &model);
         let scene = ui.runtime_mut().scene_mut();
-        scene.with_widget_mut(view.id("debug-sections"), |w| {
+        scene.with_widget_mut(view.id("debug-tabs"), |w| {
             w.as_any_mut()
-                .downcast_mut::<Collapse>()
+                .downcast_mut::<TabView>()
                 .unwrap()
-                .set_expanded("variables", false);
+                .set_active_key("details");
         });
         scene.update(size, Default::default());
-        scene.with_widget_mut(view.id("debug-scroll"), |w| {
+        scene.with_widget_mut(view.id("debug-details-scroll"), |w| {
             w.as_any_mut()
                 .downcast_mut::<ScrollView>()
                 .unwrap()
                 .set_scroll_offset(math::Vec2::new(0., 24.));
         });
         let saved = view.layout(scene);
-        assert!(
-            !saved.groups[0]
-                .as_ref()
-                .unwrap()
-                .iter()
-                .any(|key| key == "variables")
-        );
-        assert!(saved.scroll > 0.);
+        assert_eq!(saved.tab.as_deref(), Some("details"));
+        assert_eq!(saved.scroll[4], 24.);
         let (mut next_ui, mut next) = fixture();
         next.restore_layout(next_ui.runtime_mut().scene_mut(), view.layout(scene));
         next.sync(&mut next_ui, &model);
@@ -933,12 +975,44 @@ mod inspection_tests {
             .update(size, Default::default());
         next.sync(&mut next_ui, &model);
         assert_eq!(next.layout(next_ui.runtime().scene()), saved);
-        assert_eq!(next.pending_scroll, 0.);
+        assert_eq!(next.pending_scroll, [0.; SCROLL_PANES.len()]);
         assert_ne!(view.id("debug-watch-add"), next.id("debug-watch-add"));
     }
 
+    fn click_tab(ui: &mut DeclarativeUi, view: &DebuggerView, key: &str, size: math::Vec2) {
+        let scene = ui.runtime_mut().scene_mut();
+        let point = projection::read(scene, view.id("debug-tabs"), |w: &TabView| {
+            let tab = w
+                .pages()
+                .iter()
+                .find(|page| page.key() == Some(key))
+                .unwrap();
+            let bounds = w.tab_bounds(tab.id()).unwrap();
+            let center = (bounds.min + bounds.max) * 0.5;
+            let bar = w.tab_bar_bounds();
+            assert!((bar.min.x..=bar.max.x).contains(&center.x));
+            center
+        })
+        .unwrap();
+        for down in [true, false] {
+            scene.update(
+                size,
+                eui::UiInput {
+                    pointer: Some(eui::PointerState {
+                        position: point,
+                        pressed: down,
+                        released: !down,
+                    }),
+                    pointer_pressed: down,
+                    ..Default::default()
+                },
+            );
+        }
+        assert_eq!(view.active_tab(scene).as_deref(), Some(key));
+    }
+
     #[test]
-    fn four_sections_expose_live_lists_and_route_each_activation_once() {
+    fn tabs_fill_the_panel_and_live_lists_route_each_activation_once() {
         let (mut ui, mut view) = fixture();
         let mut model = DebuggerModel {
             run: "已暂停".into(),
@@ -975,54 +1049,65 @@ mod inspection_tests {
             },
             ..Default::default()
         };
-        let size = math::Vec2::new(350., 810.);
-        for _ in 0..3 {
-            view.sync(&mut ui, &model);
-            ui.runtime_mut()
-                .scene_mut()
-                .update(size, eui::UiInput::default());
-        }
-        let scene = ui.runtime().scene();
-        scene
-            .with_widget(view.id("debug-sections"), |widget| {
-                let sections = widget.as_any().downcast_ref::<Collapse>().unwrap();
-                assert_eq!(
-                    sections.active_keys(),
-                    ["variables", "watch", "breakpoints", "stack"]
-                );
-                assert_eq!(sections.item("watch").unwrap().extra(), Some("2"));
-            })
-            .unwrap();
-        scene
-            .with_widget(view.id("debug-more"), |widget| {
+        // On a narrow and a tall workbench the active page gets all remaining
+        // height, not a fixed nine-row table or a stack of competing lists.
+        for size in [math::Vec2::new(240., 320.), math::Vec2::new(480., 720.)] {
+            for _ in 0..3 {
+                view.sync(&mut ui, &model);
+                ui.runtime_mut()
+                    .scene_mut()
+                    .update(size, Default::default());
+            }
+            click_tab(&mut ui, &view, "variables", size);
+            let scene = ui.runtime().scene();
+            let content =
+                projection::read(scene, view.id("debug-tabs"), TabView::content_bounds).unwrap();
+            let values =
+                projection::read(scene, view.id("debug-variables"), TreeGrid::bounds).unwrap();
+            assert!(content.height() > size.y * 0.7, "{content:?}");
+            assert!(
+                values.height() >= content.height() - 1.,
+                "{content:?} {values:?}"
+            );
+            assert!(values.width() >= size.x - 10., "{values:?}");
+            for (key, scroll) in [
+                ("watch", "debug-watch-scroll"),
+                ("stack", "debug-frame-scroll"),
+                ("breakpoints", "debug-breakpoint-scroll"),
+            ] {
+                click_tab(&mut ui, &view, key, size);
+                let viewport = projection::read(
+                    ui.runtime().scene(),
+                    view.id(scroll),
+                    ScrollView::viewport_rect,
+                )
+                .unwrap();
                 assert!(
-                    widget
-                        .as_any()
-                        .downcast_ref::<Collapse>()
-                        .unwrap()
-                        .active_keys()
-                        .is_empty()
+                    viewport.height() > content.height() * 0.55,
+                    "{key}: {viewport:?}"
                 );
-            })
-            .unwrap();
-        let bounds = |key| {
-            scene
-                .with_widget(view.id(key), |widget| widget.bounds())
-                .unwrap()
-        };
-        let values = bounds("debug-variables");
-        let watch = bounds("debug-watch-list");
-        let breaks = bounds("debug-breakpoint-list");
-        let frames = bounds("debug-frame");
-        assert!(values.height() > 0. && values.max.y <= watch.min.y);
-        assert!(watch.height() > 0. && watch.max.y <= breaks.min.y);
-        assert!(breaks.height() > 0. && breaks.max.y <= frames.min.y);
-        assert!(frames.height() > 0. && frames.max.y <= size.y);
-        for (name, expected) in [
-            ("debug-frame", DebuggerIntent::SelectFrame(1)),
-            ("debug-breakpoint-list", DebuggerIntent::SelectBreakpoint(1)),
-            ("debug-watch-list", DebuggerIntent::SelectWatch(1)),
+                assert!(viewport.max.y <= size.y);
+            }
+            click_tab(&mut ui, &view, "details", size);
+            assert_eq!(
+                view.intent(&UiAction::new(
+                    view.id("debug-trace-reveal-source"),
+                    UiActionKind::Activated
+                )),
+                Some(DebuggerIntent::RevealSource)
+            );
+        }
+        let size = math::Vec2::new(480., 720.);
+        for (key, name, expected) in [
+            ("stack", "debug-frame", DebuggerIntent::SelectFrame(1)),
+            (
+                "breakpoints",
+                "debug-breakpoint-list",
+                DebuggerIntent::SelectBreakpoint(1),
+            ),
+            ("watch", "debug-watch-list", DebuggerIntent::SelectWatch(1)),
         ] {
+            click_tab(&mut ui, &view, key, size);
             let id = view.id(name);
             let actions = ui
                 .runtime_mut()

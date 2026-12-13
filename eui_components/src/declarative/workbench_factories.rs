@@ -501,5 +501,12 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         }
         Ok(Box::new(grid))
     })?;
-    Ok(())
+    registry.register_layout_descriptor(
+        "WorkbenchViewGrid",
+        eui::WidgetLayoutDescriptor {
+            capability: eui::WidgetLayoutCapability::Slot,
+            participation: Some(eui::LayoutParticipation::Flow),
+            ..Default::default()
+        },
+    )
 }

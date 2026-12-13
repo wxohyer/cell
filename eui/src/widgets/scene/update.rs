@@ -1375,9 +1375,13 @@ pub(super) fn collect_active_widgets(widget: &dyn Widget, active: &mut HashSet<W
     widget.visit_children(&mut |child| collect_active_widgets(child, active));
 }
 
-pub(super) fn apply_theme_to_tree(widget: &mut dyn Widget, theme: &Theme) {
-    widget.apply_theme(theme);
-    widget.visit_all_children_mut(&mut |child| apply_theme_to_tree(child, theme));
+impl Theme {
+    /// 将当前场景已校验的主题传给新挂载的控件树，包括折叠或隐藏的后代。
+    /// 整个场景换肤仍使用 UI 运行时的 set_theme，以校验令牌并更新声明式样式。
+    pub fn apply_to_subtree(&self, widget: &mut dyn Widget) {
+        widget.apply_theme(self);
+        widget.visit_all_children_mut(&mut |child| self.apply_to_subtree(child));
+    }
 }
 
 #[cfg(test)]

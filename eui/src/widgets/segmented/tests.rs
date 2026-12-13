@@ -83,8 +83,16 @@ fn segmented_theme_uses_shared_track_and_animated_indicator() {
     assert_eq!(control.style().background, Theme::dark().palette.field);
     assert_eq!(
         control.style().visuals.selected.fill,
-        Theme::dark().palette.elevated
+        Theme::dark().palette.selection_surface()
     );
+    assert_eq!(
+        control.style().visuals.selected.text,
+        Theme::dark().palette.accent
+    );
+    let light = Theme::light();
+    let selected = SegmentedStyle::from_theme(&light).visuals.selected;
+    assert_eq!(selected.fill, light.palette.surface);
+    assert_eq!(selected.text, light.palette.text);
 
     control.layout(Vec2::ZERO, Vec2::new(500.0, 100.0));
     control.mark_clean();

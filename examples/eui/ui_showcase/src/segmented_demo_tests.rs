@@ -1,7 +1,7 @@
 use super::*;
 use eui::{
     SegmentId, SegmentedControl, SegmentedOrientation, SegmentedShape, SegmentedSize,
-    SemanticsAction, SemanticsActionRequest, Widget,
+    SemanticsAction, SemanticsActionRequest, WidgetExt,
 };
 use input::{UiInputCollector, UiInputKey};
 
@@ -231,12 +231,12 @@ fn segmented_demo_theme_round_trip_preserves_items_and_layout_configuration() {
         assert!(!segmented(
             &app,
             "segmented-demo-empty",
-            Widget::is_focusable
+            WidgetExt::is_focusable
         ));
         assert!(!segmented(
             &app,
             "segmented-demo-all-disabled",
-            Widget::is_focusable
+            WidgetExt::is_focusable
         ));
         segmented(&app, "segmented-demo-icon-only", |control| {
             assert!(

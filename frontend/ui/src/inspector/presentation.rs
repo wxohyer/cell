@@ -339,12 +339,18 @@ impl UiWidgetInspector {
             if let Some(source_id) = row.id("ui-row-source") { updates.label(ui, source_id, &key.field, label); }
             let enabled = editing && attribute.resettable;
             if let Some(reset_id) = row.id("ui-row-reset") {
+                const RESET_ICON_SIZE: f32 = 13.;
                 updates.patch::<eui::Button>(
                     ui,
                     reset_id,
                     &key.field,
-                    |button| button.is_enabled() != enabled,
-                    |button| button.set_enabled(enabled),
+                    |button| {
+                        button.is_enabled() != enabled || button.icon_size() != RESET_ICON_SIZE
+                    },
+                    |button| {
+                        button.set_icon_size(RESET_ICON_SIZE);
+                        button.set_enabled(enabled);
+                    },
                 );
             }
         }
@@ -377,27 +383,27 @@ impl UiWidgetInspector {
                     updates.patch::<eui::Select>(
                         ui,
                         choice_id,
-                    &key.field,
-                    |select| {
-                        select.options() != options
-                            || select.style().placeholder != placeholder
-                            || select.value()
-                                != value.filter(|value| {
-                                    options.iter().any(|option| option.value() == *value)
-                                })
-                            || select.is_enabled() != editing
-                    },
-                    |select| {
-                        if select.options() != options {
-                            select.set_option_items(options.clone());
-                        }
-                        if select.style().placeholder != placeholder {
-                            select.style_mut().placeholder = placeholder.into();
-                        }
-                        select.set_value(value);
-                        select.set_enabled(editing);
-                    },
-                );
+                        &key.field,
+                        |select| {
+                            select.options() != options
+                                || select.placeholder() != placeholder
+                                || select.value()
+                                    != value.filter(|value| {
+                                        options.iter().any(|option| option.value() == *value)
+                                    })
+                                || select.is_enabled() != editing
+                        },
+                        |select| {
+                            if select.options() != options {
+                                select.set_option_items(options.clone());
+                            }
+                            if select.placeholder() != placeholder {
+                                select.set_placeholder_override(Some(placeholder.into()));
+                            }
+                            select.set_value(value);
+                            select.set_enabled(editing);
+                        },
+                    );
                 }
             }
             "alignment-v1" => {

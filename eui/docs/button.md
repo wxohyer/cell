@@ -37,6 +37,7 @@ Button 是基础 `eui` Widget，不拥有业务异步任务、表单提交或项
 `ActivationFocusPolicy`。新增 `set_kind`、`set_size`、`set_shape`、
 `set_icon_placement`、`set_loading`、`set_danger`、`set_ghost`、`set_block`。
 读取分别为 `kind/size/shape/icon_placement` 和 `is_loading/is_danger/is_ghost/is_block`。
+通过 `Button::set_icon_size` 指定图标边长，默认 16 逻辑像素，按钮仍按父级分配的槽位接收点击。
 现有 `ButtonStyle` 结构体不新增必填字段，显式视觉样式继续可用。
 
 ```xml

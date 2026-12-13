@@ -35,7 +35,9 @@ impl BlueprintDocument {
                 .instantiate(&factories, theme)
                 .expect("Blueprint document build")
         });
-        let root = template.take_root();
+        // 动态挂载发生在 Scene 初始化之后，自定义工厂创建的控件也需取得首帧主题。
+        let mut root = template.take_root();
+        theme.apply_to_subtree(root.as_mut());
         assert_eq!(template.id("blueprint-canvas"), Some(root.id()));
         (root, Self { views, template })
     }

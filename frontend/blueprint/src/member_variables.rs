@@ -24,6 +24,7 @@ use crate::{
     blueprint_actions::BlueprintVariableDrop,
     blueprint_availability::BlueprintAvailability,
     blueprint_surface::CanvasGeometry,
+    blueprint_theme::BlueprintTypePalette,
     form_projection as projection,
 };
 
@@ -209,7 +210,9 @@ impl MemberVariablesPanel {
             p.instantiate(&registry, theme)
                 .expect("member variables panel")
         });
-        let root = template.take_root();
+        // 动态挂载发生在 Scene 初始化之后，自定义工厂创建的控件也需取得首帧主题。
+        let mut root = template.take_root();
+        theme.apply_to_subtree(root.as_mut());
         (
             root,
             Self {
@@ -616,7 +619,8 @@ impl MemberVariablesPanel {
                 let summary = default_caption(value, declaration, &author.definition);
                 let id = key.row(author.context);
                 visible.insert(id, key);
-                let mut row = TreeGridRow::new(id, [name, ty, &summary]);
+                let mut row = TreeGridRow::new(id, [name, ty, &summary])
+                    .with_cell_marker(1, BlueprintTypePalette::marker(data_type));
                 if let Some((instances, scoped)) = groups {
                     let (parent, label) = match key {
                         MemberKey::Instance(_) => (instances, "实例变量"),
@@ -1134,7 +1138,11 @@ fn append_components(
             return;
         }
         let id = TreeGridRowId::new_v5(&parent, name.as_bytes());
-        rows.push(TreeGridRow::new(id, [name, "Float", &value]).with_parent(parent));
+        rows.push(
+            TreeGridRow::new(id, [name, "Float", &value])
+                .with_cell_marker(1, BlueprintTypePalette::marker(PinType::Number))
+                .with_parent(parent),
+        );
     };
     match value {
         AuthorValue::Vector(values) => {
@@ -1175,6 +1183,7 @@ fn append_components(
                 let id = TreeGridRowId::new_v5(&parent, field.id.to_string().as_bytes());
                 rows.push(
                     TreeGridRow::new(id, [field.name.as_str(), label, &caption])
+                        .with_cell_marker(1, BlueprintTypePalette::marker(child_ty))
                         .with_parent(parent),
                 );
                 append_components(rows, id, child, definition, depth + 1, limit);

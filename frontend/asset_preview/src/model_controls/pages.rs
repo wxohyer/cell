@@ -14,9 +14,6 @@ mod animation;
 mod camera;
 mod stage;
 
-const GOLD: Color32 = Color32::from_rgb(237, 184, 110);
-const WARM_TEXT: Color32 = Color32::from_rgb(255, 221, 167);
-
 // Stable preview IDs are shared with model.preview.control. Slot 6 is local HDR.
 const LIGHTS: [(&str, &str); 14] = [
     ("柔光三点", "宽幅主光与冷色补光，显出结构层次"),
@@ -40,22 +37,44 @@ pub(super) struct Page<'a> {
     state: &'a ModelControlState,
     data: &'a ModelControlDetails,
     art: &'a Art,
+    theme: &'a eui::Theme,
     bindings: &'a mut Bindings,
     body: VBox,
     groups: Collapse,
     expansion: &'a BTreeMap<String, bool>,
 }
 
-fn label(text: impl Into<String>, size: f32, semibold: bool) -> Label {
-    let mut label = Label::new(text);
-    let style = label.style_mut();
+fn label_style(style: &mut eui::widgets::LabelStyle, size: f32, semibold: bool) {
     style.font_size = size;
     style.line_height = 1.35;
     style.padding = Vec2::ZERO;
     if semibold {
         style.font_weight = FontWeight::SEMIBOLD;
     }
+}
+
+fn label(text: impl Into<String>) -> Label {
+    let mut label = Label::new(text);
+    label.set_theme_style(|_, s| label_style(s, 12., false));
     label
+}
+
+fn heading_label(text: impl Into<String>) -> Label {
+    let mut label = Label::new(text);
+    label.set_theme_style(|t, s| {
+        label_style(s, 15., true);
+        s.text_color = t.palette.accent;
+    });
+    label
+}
+
+fn padded_label(text: impl Into<String>) -> Label {
+    let mut caption = Label::new(text);
+    caption.set_theme_style(|_, s| {
+        label_style(s, 12., false);
+        s.padding.y = 6.;
+    });
+    caption
 }
 
 fn sized(widget: impl Widget + 'static, width: Option<f32>, height: f32) -> SizeBox {
@@ -93,15 +112,16 @@ fn flexible(row: &mut HBox, widget: impl Widget + 'static, height: f32) {
 fn texture_name(text: &str) -> Typography {
     let mut name = Typography::text(text);
     name.set_ellipsis(Some(TypographyEllipsis::default()));
-    let style = name.style_mut();
-    style.font_size = 12.;
-    style.line_height = 1.3;
-    style.inline_padding = Vec2::ZERO;
+    name.set_theme_style(|_, style| {
+        style.font_size = 12.;
+        style.line_height = 1.3;
+        style.inline_padding = Vec2::ZERO;
+    });
     name
 }
 
 fn field_label(title: &str) -> HBox {
-    field_row(label(title, 12., false))
+    field_row(label(title))
 }
 
 fn field_row(caption: Label) -> HBox {
@@ -112,57 +132,77 @@ fn field_row(caption: Label) -> HBox {
     row
 }
 
-fn button(text: impl Into<String>, selected: bool) -> Button {
-    let mut b = Button::new(text);
-    let style = b.style_mut();
+fn button_style(style: &mut eui::ButtonStyle) {
     style.font_size = 12.;
     style.padding = Vec2::new(4., 2.);
     style.min_size = Vec2::new(0., 24.);
-    set_button_selected(&mut b, selected);
+}
+
+fn button(text: impl Into<String>, selected: bool) -> Button {
+    let mut b = Button::new(text);
+    b.set_theme_style(if selected {
+        |theme, s| {
+            button_style(s);
+            s.normal.background = theme.palette.selection_surface();
+            s.normal.border_color = Some(theme.palette.accent);
+            s.normal.text_color = theme.palette.accent;
+        }
+    } else {
+        |_, s| button_style(s)
+    });
     b
 }
 
-pub(super) fn set_button_selected(b: &mut Button, selected: bool) {
-    let style = b.style_mut();
-    if selected {
-        style.normal.background = Color32::from_rgb(48, 73, 67);
-        style.normal.border_color = Some(Color32::from_rgb(117, 175, 152));
-        style.normal.text_color = Color32::from_rgb(206, 243, 224);
-    } else {
-        style.normal = eui::ButtonStyle::default().normal;
-    }
-}
-
 fn set_card_selected(hit: &mut Button, selected: bool) {
-    let style = hit.style_mut();
-    let border = if selected {
-        GOLD
+    fn card<const ACTIVE: bool>(t: &eui::Theme, s: &mut eui::ButtonStyle) {
+        button_style(s);
+        let border = if ACTIVE {
+            t.palette.accent
+        } else {
+            t.palette.border
+        };
+        s.normal.background = Color32::transparent();
+        s.normal.border_color = Some(border);
+        s.border_width = if ACTIVE { 2. } else { 1. };
+        s.focus = s.normal;
+        s.hover.border_color = Some(t.palette.accent);
+        s.hover.background = t.palette.accent.with_alpha(22);
+        s.pressed.background = t.palette.accent.with_alpha(44);
+        s.shadow = None;
+    }
+    hit.set_theme_style(if selected {
+        card::<true>
     } else {
-        Color32::from_rgb(55, 65, 78)
-    };
-    style.normal.background = Color32::transparent();
-    style.normal.border_color = Some(border);
-    style.border_width = if selected { 2. } else { 1. };
-    style.focus.background = Color32::transparent();
-    style.focus.border_color = Some(border);
-    style.hover.border_color = Some(GOLD);
-    style.hover.background = Color32::from_rgba_unmultiplied(255, 222, 170, 22);
-    style.pressed.background = Color32::from_rgba_unmultiplied(255, 222, 170, 44);
-    style.shadow = None;
+        card::<false>
+    });
 }
 
-fn set_card_caption(caption: &mut Label, selected: bool) {
-    let style = caption.style_mut();
-    style.background = Some(if selected {
-        Color32::from_rgb(68, 52, 34)
+fn set_card_caption<const COMPACT: bool>(caption: &mut Label, selected: bool) {
+    fn card<const ACTIVE: bool, const COMPACT: bool>(
+        t: &eui::Theme,
+        s: &mut eui::widgets::LabelStyle,
+    ) {
+        label_style(s, 11., true);
+        s.padding = if COMPACT {
+            Vec2::new(4., 2.)
+        } else {
+            Vec2::new(0., 3.)
+        };
+        s.text_align = eui::widgets::HorizontalAlignment::Center;
+        let p = t.palette;
+        let (fill, text) = if ACTIVE {
+            (p.selection_surface(), p.accent)
+        } else {
+            (p.field, p.text)
+        };
+        s.background = Some(fill);
+        s.text_color = text;
+    }
+    caption.set_theme_style(if selected {
+        card::<true, COMPACT>
     } else {
-        Color32::from_rgb(29, 36, 46)
+        card::<false, COMPACT>
     });
-    style.text_color = if selected {
-        WARM_TEXT
-    } else {
-        Color32::from_rgb(214, 222, 232)
-    };
 }
 
 pub(super) fn sync_trace_button(
@@ -203,23 +243,23 @@ pub(super) fn trace_size_label(size: Option<[u32; 2]>) -> String {
 }
 
 fn inspector_groups() -> Collapse {
-    let theme = eui::Theme::default();
     let mut groups = Collapse::new();
     groups.set_bordered(false);
-    let style = groups.style_mut();
-    style.min_width = 0.;
-    style.header_height = 30.;
-    style.header_padding = Vec2::new(10., 6.);
-    style.body_padding = Vec2::new(12., 6.);
-    style.font_size = 12.;
-    style.arrow_size = 10.;
-    style.arrow_stroke_width = 1.;
-    style.corner_radii = math::CornerRadii::ZERO;
-    style.border_width = 0.;
-    style.background = Color32::transparent();
-    style.header_background = theme.palette.field;
-    style.header_hover_background = theme.palette.elevated;
-    style.body_background = Color32::transparent();
+    groups.set_theme_style(|theme, style| {
+        style.min_width = 0.;
+        style.header_height = 30.;
+        style.header_padding = Vec2::new(10., 6.);
+        style.body_padding = Vec2::new(12., 6.);
+        style.font_size = 12.;
+        style.arrow_size = 10.;
+        style.arrow_stroke_width = 1.;
+        style.corner_radii = math::CornerRadii::ZERO;
+        style.border_width = 0.;
+        style.background = Color32::transparent();
+        style.header_background = theme.palette.field;
+        style.header_hover_background = theme.palette.elevated;
+        style.body_background = Color32::transparent();
+    });
     groups
 }
 
@@ -228,6 +268,7 @@ impl<'a> Page<'a> {
         state: &'a ModelControlState,
         data: &'a ModelControlDetails,
         art: &'a Art,
+        theme: &'a eui::Theme,
         bindings: &'a mut Bindings,
         expansion: &'a BTreeMap<String, bool>,
     ) -> (WidgetRef, WidgetId) {
@@ -235,15 +276,19 @@ impl<'a> Page<'a> {
         body.set_padding(Vec2::ZERO);
         body.set_spacing(0.);
         if matches!(state.tab, ControlTab::Ray | ControlTab::Material) {
-            let mut title = label(state.tab.labels().1, 12., false);
-            title.style_mut().padding.x = 12.;
-            title.style_mut().text_color = eui::Theme::default().palette.muted;
+            let mut title = Label::new(state.tab.labels().1);
+            title.set_theme_style(|t, s| {
+                label_style(s, 12., false);
+                s.padding.x = 12.;
+                s.text_color = t.palette.muted;
+            });
             block(&mut body, title, 30.);
         }
         let mut page = Self {
             state,
             data,
             art,
+            theme,
             bindings,
             body,
             groups: inspector_groups(),
@@ -271,7 +316,7 @@ impl<'a> Page<'a> {
     }
 
     fn note(&mut self, text: impl Into<String>) {
-        block(&mut self.body, label(text, 12., false), 23.);
+        block(&mut self.body, label(text), 23.);
     }
 
     fn command(
@@ -299,14 +344,14 @@ impl<'a> Page<'a> {
         with_slider: bool,
     ) {
         let val = kind.read(self.state, self.data);
-        let mut caption = label(title, 12., false);
+        let mut caption = label(title);
         let accessible_label = caption.field_label();
         let mut row = field_row(caption);
         if with_slider {
             let mut slider = Slider::new(range.0, range.1);
             slider.set_step(Some(step));
             slider.set_value(val);
-            slider.style_mut().preferred_size = Vec2::new(80., 26.);
+            slider.set_theme_style(|_, s| s.preferred_size = Vec2::new(80., 26.));
             self.bindings.push((slider.id(), Binding::Scalar(kind)));
             flexible(&mut row, slider, 26.);
         }
@@ -317,27 +362,34 @@ impl<'a> Page<'a> {
         number.set_format(format);
         number.set_value(val.into());
         let width = if with_slider { 66. } else { 90. };
-        let style = number.style_mut();
-        style.size = Vec2::new(width, 26.);
-        style.font_size = 12.;
-        style.spinner_width = 12.;
+        fn numeric<const WIDTH: u8>(_: &eui::Theme, style: &mut eui::widgets::InputNumberStyle) {
+            style.size = Vec2::new(WIDTH as f32, 26.);
+            style.font_size = 12.;
+            style.spinner_width = 12.;
+        }
+        number.set_theme_style(if with_slider {
+            numeric::<66>
+        } else {
+            numeric::<90>
+        });
         self.bindings.push((number.id(), Binding::Scalar(kind)));
         row.push(sized(number, Some(width), 26.));
         block(&mut self.body, row, 28.);
     }
 
     fn select(&mut self, title: &str, choices: &[&str], index: usize, binding: Binding) {
-        let mut caption = label(title, 12., false);
+        let mut caption = label(title);
         let accessible_label = caption.field_label();
         let mut row = field_row(caption);
         let mut select = Select::new(choices.iter().map(|s| s.to_string()).collect());
         select.set_field_label(accessible_label);
         select.set_selected(Some(index));
-        let style = select.style_mut();
-        style.size = Vec2::new(190., 26.);
-        style.popup_width = 190.;
-        style.font_size = 12.;
-        style.padding = Vec2::new(5., 2.);
+        select.set_theme_style(|_, style| {
+            style.size = Vec2::new(190., 26.);
+            style.popup_width = 190.;
+            style.font_size = 12.;
+            style.padding = Vec2::new(5., 2.);
+        });
         self.bindings.push((select.id(), binding));
         flexible(&mut row, select, 26.);
         block(&mut self.body, row, 28.);
@@ -379,11 +431,8 @@ impl<'a> Page<'a> {
             image.style_mut().background = Some(Color32::from_rgb(48, 57, 53));
             image.style_mut().desired_size = Some(Vec2::new(512., 51.));
             block(&mut card, image, 51.);
-            let mut caption = label(name, 11., true);
-            let style = caption.style_mut();
-            style.padding = Vec2::new(4., 2.);
-            style.text_align = eui::widgets::HorizontalAlignment::Center;
-            set_card_caption(&mut caption, selected);
+            let mut caption = Label::new(name);
+            set_card_caption::<true>(&mut caption, selected);
             block(&mut card, caption, 21.);
             let overlay = self.preset_card(card, name, selected, ModelControlAction::Light(index));
             flexible(&mut row, overlay, 72.);
@@ -395,8 +444,7 @@ impl<'a> Page<'a> {
         let (name, description) = LIGHTS[self.state.light];
         let mut summary = HBox::new();
         summary.set_padding(Vec2::new(12., 0.));
-        let mut heading = label(name, 15., true);
-        heading.style_mut().text_color = Color32::from_rgb(255, 218, 163);
+        let heading = heading_label(name);
         flexible(&mut summary, heading, 28.);
         let mut reset = self.command(
             "重置",
@@ -407,9 +455,12 @@ impl<'a> Page<'a> {
         reset.set_semantics_label(Some("重置当前布光参数".into()));
         summary.push(sized(reset, Some(66.), 25.));
         block(&mut self.body, summary, 36.);
-        let mut note = label(description, 11., false);
-        note.style_mut().padding.x = 12.;
-        note.style_mut().text_color = eui::Theme::default().palette.muted;
+        let mut note = Label::new(description);
+        note.set_theme_style(|t, s| {
+            label_style(s, 11., false);
+            s.padding.x = 12.;
+            s.text_color = t.palette.muted;
+        });
         block(&mut self.body, note, 23.);
         let names = |start: usize| -> [&str; 3] { std::array::from_fn(|i| LIGHTS[start + i].0) };
         self.group("影棚布光", true, |page| {
@@ -498,7 +549,11 @@ impl<'a> Page<'a> {
         }
         if !self.data.selection.is_empty() {
             let mut selection = texture_name(&self.data.selection);
-            selection.style_mut().inline_padding.x = 12.;
+            selection.set_theme_style(|_, s| {
+                s.inline_padding = Vec2::new(12., 0.);
+                s.font_size = 12.;
+                s.line_height = 1.3;
+            });
             block(&mut self.body, selection, 22.);
         }
         let active = self
@@ -563,21 +618,29 @@ impl<'a> Page<'a> {
             || map.label().to_string(),
             |factor| format!("{} · {factor}", map.label()),
         );
-        block(&mut copy, label(caption, 12., true), 17.);
+        let mut name = Label::new(caption);
+        name.set_theme_style(|_, s| label_style(s, 12., true));
+        block(&mut copy, name, 17.);
         let Some(binding) = &map.binding else {
-            let mut status = label("未绑定贴图", 11., false);
-            status.style_mut().text_color = Color32::from_rgb(133, 160, 151);
+            let mut status = Label::new("未绑定贴图");
+            status.set_theme_style(|t, s| {
+                label_style(s, 11., false);
+                s.text_color = t.palette.muted;
+            });
             block(&mut copy, status, 15.);
             block(&mut self.body, copy, 34.);
             return;
         };
         block(&mut copy, texture_name(&binding.name), 16.);
-        let mut metadata = label(
-            format!("UV{} · {}", binding.uv_set, binding.channel_label()),
-            11.,
-            false,
-        );
-        metadata.style_mut().text_color = Color32::from_rgb(133, 166, 157);
+        let mut metadata = Label::new(format!(
+            "UV{} · {}",
+            binding.uv_set,
+            binding.channel_label()
+        ));
+        metadata.set_theme_style(|t, s| {
+            label_style(s, 11., false);
+            s.text_color = t.palette.muted;
+        });
         block(&mut copy, metadata, 16.);
         let mut row = HBox::new();
         row.set_padding(Vec2::ZERO);
@@ -596,8 +659,11 @@ impl<'a> Page<'a> {
             } else {
                 "缩略图不可用"
             };
-            let mut status = label(msg, 11., false);
-            status.style_mut().text_color = Color32::from_rgb(193, 154, 108);
+            let mut status = Label::new(msg);
+            status.set_theme_style(|t, s| {
+                label_style(s, 11., false);
+                s.text_color = t.palette.warning;
+            });
             block(&mut copy, status, 15.);
             68.
         };
@@ -657,7 +723,7 @@ impl<'a> Page<'a> {
         });
         self.group("采样状态", true, |page| {
             let mut row = field_label("采样进度");
-            let count = label(trace_samples_label(page.data.trace_progress), 12., false);
+            let count = label(trace_samples_label(page.data.trace_progress));
             page.bindings.push((count.id(), Binding::TraceSamples));
             flexible(&mut row, count, 24.);
             block(&mut page.body, row, 24.);
@@ -671,7 +737,7 @@ impl<'a> Page<'a> {
                 .expect("valid progress label");
             page.bindings.push((progress.id(), Binding::TraceProgress));
             block(&mut page.body, progress, 8.);
-            let status = label(&page.data.trace_status, 12., false);
+            let status = label(&page.data.trace_status);
             page.bindings.push((status.id(), Binding::TraceStatus));
             block(&mut page.body, status, 26.);
             let mut controls = HBox::new();
@@ -686,7 +752,7 @@ impl<'a> Page<'a> {
             }
             block(&mut page.body, controls, 26.);
             let mut row = field_label("采样分辨率");
-            let size = label(trace_size_label(page.data.trace_size), 12., false);
+            let size = label(trace_size_label(page.data.trace_size));
             page.bindings.push((size.id(), Binding::TraceSize));
             flexible(&mut row, size, 24.);
             block(&mut page.body, row, 24.);

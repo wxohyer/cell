@@ -8,6 +8,7 @@ use ::blueprint::{
 };
 use blueprint_editor_frontend::debugger::{DebuggerIntent, redacted_value};
 use blueprint_editor_frontend::debugger_inspection::{DebugInspectionModel, DebugValueRow};
+use blueprint_editor_frontend::variable_inspection::debug_type_marker;
 use eui::Widget;
 use std::collections::BTreeMap;
 
@@ -66,7 +67,9 @@ fn type_name(ty: &ValueType) -> &'static str {
         ValueType::Int => "Integer",
         ValueType::Float => "Number",
         ValueType::Bool => "Boolean",
-        ValueType::Str | ValueType::Text | ValueType::Name => "Text",
+        ValueType::Str => "String",
+        ValueType::Text => "Text",
+        ValueType::Name => "Name",
         ValueType::Color => "Color",
         ValueType::Vector => "Vector",
         ValueType::None => "Null",
@@ -453,6 +456,7 @@ fn value_rows(
         group: group.into(),
         name: caption(name),
         type_name: type_name(ty).into(),
+        type_marker: debug_type_marker(ty),
         value: if omitted {
             "[达到快照预算]".into()
         } else {
@@ -991,20 +995,21 @@ impl CellEditor {
         {
             state.selected_pin = state.pins.first().map(|pin| pin.source.clone());
         }
-        model.pin_choices = state
+        (model.pin_choices, model.pin_markers) = state
             .pins
             .iter()
             .map(|pin| {
                 let name = state.names.pin_name(&pin.source, &pin.pin);
-                format!(
+                let label = format!(
                     "{} · {} {} : {}",
                     state.names.node(&pin.source),
                     if pin.input { "输入" } else { "输出" },
                     name,
                     type_name(&pin.ty)
-                )
+                );
+                (label, debug_type_marker(&pin.ty))
             })
-            .collect();
+            .unzip();
         model.selected_pin = state
             .pins
             .iter()

@@ -11,12 +11,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Appearance {
-    /// 当前默认深灰蓝工作台外观。
+    /// 冷灰蓝工作台，天蓝色标记选中与焦点。
     #[default]
     Default,
     /// 明亮中性浅色工作台外观。
     Light,
-    /// 更深沉的炭黑高对比度深色外观。
+    /// 中性石墨灰工作台，浅蓝色标记选中与焦点。
     Dark,
 }
 
@@ -51,24 +51,40 @@ impl Appearance {
 
     pub(crate) fn theme_definition(self) -> ThemeDefinition {
         match self {
-            Self::Default => ThemeDefinition::dark(),
+            Self::Default => {
+                // 工作台有自己的层次，保留 EUI 的状态色、排版和控件尺寸。
+                let mut theme = ThemeDefinition::dark();
+                theme.palette = ThemePaletteDefinition {
+                    canvas: SrgbColor::rgb(0x11, 0x18, 0x20),
+                    field: SrgbColor::rgb(0x19, 0x23, 0x2e),
+                    surface: SrgbColor::rgb(0x22, 0x2c, 0x38),
+                    elevated: SrgbColor::rgb(0x2b, 0x35, 0x40),
+                    border: SrgbColor::rgb(0x3b, 0x4b, 0x5c),
+                    text: SrgbColor::rgb(0xe6, 0xee, 0xf7),
+                    muted: SrgbColor::rgb(0xa6, 0xb8, 0xcc),
+                    accent: SrgbColor::rgb(0x79, 0xce, 0xff),
+                    on_accent: SrgbColor::rgb(0x0b, 0x24, 0x36),
+                    ..theme.palette
+                };
+                theme
+            }
             Self::Light => ThemeDefinition::light(),
             Self::Dark => ThemeDefinition {
                 mode: ThemeMode::Dark,
                 density: ThemeDensity::Compact,
                 palette: ThemePaletteDefinition {
-                    canvas: SrgbColor::rgb(0x09, 0x0a, 0x0d),
-                    surface: SrgbColor::rgb(0x12, 0x13, 0x18),
-                    elevated: SrgbColor::rgb(0x1b, 0x1d, 0x24),
-                    field: SrgbColor::rgb(0x0d, 0x0e, 0x12),
-                    border: SrgbColor::rgb(0x2b, 0x2e, 0x38),
-                    text: SrgbColor::rgb(0xf0, 0xf2, 0xf6),
-                    muted: SrgbColor::rgb(0x92, 0x98, 0xa6),
-                    accent: SrgbColor::rgb(0x4d, 0x9c, 0xff),
-                    on_accent: SrgbColor::rgb(0x09, 0x0a, 0x0d),
-                    success: SrgbColor::rgb(0x4d, 0xd4, 0x86),
-                    warning: SrgbColor::rgb(0xf0, 0xb4, 0x43),
-                    danger: SrgbColor::rgb(0xf0, 0x5a, 0x65),
+                    canvas: SrgbColor::rgb(0x17, 0x18, 0x1c),
+                    surface: SrgbColor::rgb(0x24, 0x25, 0x2b),
+                    elevated: SrgbColor::rgb(0x30, 0x31, 0x37),
+                    field: SrgbColor::rgb(0x1b, 0x1c, 0x21),
+                    border: SrgbColor::rgb(0x3b, 0x3d, 0x46),
+                    text: SrgbColor::rgb(0xed, 0xf0, 0xf5),
+                    muted: SrgbColor::rgb(0xa8, 0xac, 0xb8),
+                    accent: SrgbColor::rgb(0x82, 0xaa, 0xff),
+                    on_accent: SrgbColor::rgb(0x10, 0x19, 0x2d),
+                    success: SrgbColor::rgb(0x68, 0xd3, 0xab),
+                    warning: SrgbColor::rgb(0xf3, 0xbd, 0x72),
+                    danger: SrgbColor::rgb(0xff, 0x83, 0x8f),
                 },
                 ..ThemeDefinition::dark()
             },
@@ -283,6 +299,43 @@ mod tests {
                 assert_eq!(saved.mcp_allow_write, mcp_allow_write);
             }
         }
+    }
+
+    #[test]
+    fn default_workbench_distinguishes_fields_hover_and_selection() {
+        let p = Appearance::Default.theme().palette;
+        for (base, raised) in [
+            (p.canvas, p.field),
+            (p.field, p.surface),
+            (p.surface, p.elevated),
+            (p.elevated, p.selection_surface()),
+        ] {
+            assert!(eui::style::contrast_ratio(base, raised) >= 1.10);
+        }
+    }
+
+    #[test]
+    fn dark_editor_text_and_accent_labels_have_sufficient_contrast() {
+        for appearance in [Appearance::Default, Appearance::Dark] {
+            assert_editor_contrast(appearance.theme().palette);
+        }
+    }
+
+    fn assert_editor_contrast(p: eui::ThemePalette) {
+        use eui::style::contrast_ratio;
+
+        for bg in [
+            p.canvas,
+            p.field,
+            p.surface,
+            p.elevated,
+            p.selection_surface(),
+        ] {
+            for fg in [p.text, p.muted, p.accent] {
+                assert!(contrast_ratio(fg, bg) >= 4.5, "{fg:?} on {bg:?}");
+            }
+        }
+        assert!(contrast_ratio(p.on_accent, p.accent) >= 4.5);
     }
 
     #[test]

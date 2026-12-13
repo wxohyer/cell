@@ -72,7 +72,13 @@ impl EditorDocuments {
             mounted.extend(dialog.template_outputs_mut());
         }
         mounted.extend(additional.iter_mut().map(|output| &mut **output));
-        ui.set_theme_with_mounted_outputs(theme, &mut mounted)
+        ui.set_theme_with_mounted_outputs(theme, &mut mounted)?;
+        for record in self.records.values_mut() {
+            if let Surface::Scene(document) = &mut record.surface {
+                document.preview.set_theme(&theme);
+            }
+        }
+        Ok(())
     }
 
     pub fn new(tabs: WidgetId) -> Self {

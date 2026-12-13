@@ -197,6 +197,7 @@ pub struct Typography {
     copy_feedback_remaining: f32,
     style: TypographyStyle,
     theme: Theme,
+    theme_style: Option<fn(&crate::Theme, &mut TypographyStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
     bounds: Rect,
@@ -250,6 +251,7 @@ impl Typography {
             style: TypographyStyle::from_theme(&theme, variant, TypographyTone::Default),
             theme,
             theme_managed: true,
+            theme_style: None,
             declarative_managed: false,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -442,6 +444,8 @@ impl Typography {
         &self.style
     }
 
+    theme_style_setter!(TypographyStyle);
+
     /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut TypographyStyle {
         self.theme_managed = false;
@@ -453,11 +457,11 @@ impl Typography {
 
     fn refresh_managed_style(&mut self) {
         if self.theme_managed {
-            self.apply_resolved_style(TypographyStyle::from_theme(
-                &self.theme,
-                self.variant,
-                self.tone,
-            ));
+            let mut style = TypographyStyle::from_theme(&self.theme, self.variant, self.tone);
+            if let Some(customize) = self.theme_style {
+                customize(&self.theme, &mut style);
+            }
+            self.apply_resolved_style(style);
         }
     }
 
@@ -997,9 +1001,7 @@ impl Widget for Typography {
 
     fn apply_theme(&mut self, theme: &Theme) {
         self.theme = *theme;
-        if self.theme_managed {
-            self.apply_resolved_style(TypographyStyle::from_theme(theme, self.variant, self.tone));
-        }
+        self.refresh_managed_style();
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {

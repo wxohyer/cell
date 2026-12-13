@@ -42,7 +42,7 @@ Vec 增长与稳定排序 scratch，不得把逻辑长度当作累计分配。
 将 `StyleMatchWork` 字段简单相加就当成整个 matcher／resolve／预检的总 Work。
 
 `StyleDeclarationShape::clone_staged_bytes_upper` 仅闭合这些声明表 `.clone()`：原生
-BTree 节点、每个 String 键和值的长度，以及每次分配的余量。它采用锁定 Rust 1.99 的
+BTree 节点、每个 String 键和值的长度，以及每次分配的余量。它采用锁定 Rust 1.100.1 的
 BTree B=6 模型：每节点十一对 KV、十二条子边、非根至少五对 KV，并额外保留头部、
 对齐及分配余量。该模型按目标 `sizeof`/`alignof` 计算，不假定 64 位指针；升级工具链
 或更换容器实现时需要重新审查。它不是 allocator usable size、峰值 RSS 或完整 resolve

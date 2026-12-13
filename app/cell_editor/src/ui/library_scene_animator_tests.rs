@@ -586,7 +586,7 @@ fn real_project_animator_pending_query_revoke_rechecks_before_any_print_and_new_
         RuntimeIntent::RevokeSceneAnimator {
             run,
             expected_grant_generation: 1,
-            access: SceneAnimatorAccess::Read,
+            access: cell_editor_protocol::wire_types::SceneAnimatorAccess::Read,
         },
     )
     .unwrap();

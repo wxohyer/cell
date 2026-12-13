@@ -493,6 +493,7 @@ impl Widget for VectorLab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eui::WidgetExt;
 
     fn laid_out() -> VectorLab {
         let mut lab = VectorLab::new();

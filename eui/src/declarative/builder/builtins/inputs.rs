@@ -918,6 +918,7 @@ impl Builder<'_> {
             );
         }
         let mut select = Select::from_options(options);
+        select.apply_theme(self.theme);
         if let Some(value) = property(element, style, "value") {
             select.set_value(Some(value));
             if select.value().is_none() {

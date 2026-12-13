@@ -334,6 +334,28 @@ fn managed_text_input_follows_runtime_theme() {
     assert_eq!(explicit.style().background, custom.background);
 }
 
+#[test]
+fn themed_customization_survives_variants_until_explicit_style_takes_over() {
+    let mut input = TextInput::new();
+    input.set_text("未提交草稿");
+    input.set_theme_style(|theme, style| {
+        style.background = theme.palette.surface;
+        style.min_size.y = 27.;
+    });
+    input.apply_theme(&Theme::light());
+    input.set_variant(TextInputVariant::Filled);
+    input.set_size(TextInputSize::Small);
+    assert_eq!(input.style().background, Theme::light().palette.surface);
+    assert_eq!(input.style().min_size.y, 27.);
+    input.apply_theme(&Theme::dark());
+    assert_eq!(input.style().background, Theme::dark().palette.surface);
+    let own_color = Color32::from_rgb(1, 2, 3);
+    input.style_mut().background = own_color;
+    input.apply_theme(&Theme::light());
+    assert_eq!(input.style().background, own_color);
+    assert_eq!(input.text(), "未提交草稿");
+}
+
 #[cfg(test)]
 mod password_tests {
     use crate::widgets::widget::{BoundedSemanticsWidget, ClipboardWidget, WidgetSurface};

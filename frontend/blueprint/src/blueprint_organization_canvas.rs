@@ -53,12 +53,16 @@ impl OrganizationControls {
             visitor(&*self.root);
         }
     }
-    pub(super) fn render(&self, renderer: &mut Renderer) {
+    pub(super) fn render(
+        &self,
+        renderer: &mut Renderer,
+        colors: crate::blueprint_theme::CanvasColors,
+    ) {
         if self.visible {
             renderer.draw_rounded_rect(
                 self.root.bounds(),
                 4.,
-                Some(Color32::from_rgba_unmultiplied(24, 30, 37, 235)),
+                Some(colors.palette.surface.with_alpha(235)),
                 None,
             );
             renderer.render_widget(&*self.root);
@@ -720,38 +724,98 @@ impl View {
         ctx.stop_propagation();
         true
     }
-    pub(super) fn draw_organized_wire_hover(
+    /// 基础连线、选中、悬停和执行流光共用布线点草稿及当前作用域。
+    pub(super) fn presented_wire_route<'a>(
+        &'a self,
+        document: &'a BlueprintEditor,
+        edge: &BlueprintConnection,
+    ) -> Option<&'a WireRoute> {
+        if document.presentation.routes.is_empty()
+            || !projection::edge_inside_scope(document, self.state.borrow().org.group_scope, edge)
+        {
+            return None;
+        }
+        self.org
+            .organization_point_draft
+            .as_ref()
+            .map(|draft| &draft.route)
+            .filter(|route| {
+                projection::connection_data(document, edge).as_ref() == Some(&route.connection)
+            })
+            .or_else(|| projection::route_for_edge(document, edge))
+    }
+
+    pub(super) fn draw_organized_wire_emphasis(
         &self,
         renderer: &mut Renderer,
         document: &BlueprintEditor,
-        edge: &blueprint_editor::BlueprintConnection,
+        state: &State,
         origin: Vec2,
         scale: f32,
     ) {
-        let (Some(from), Some(to)) = (document.node(edge.from_node), document.node(edge.to_node))
-        else {
+        use crate::blueprint_paint::WireEmphasis;
+
+        let selected = state
+            .selection
+            .selected_wire
+            .and_then(|(node, pin)| Some((node, document.node(node)?.pin_index(pin)?)));
+        let hovered = self.hover.hovered_wire;
+        if selected.is_none() && hovered.is_none() {
             return;
-        };
-        let start = self.pin_position(from, edge.from_pin, origin, scale);
-        let end = self.pin_position(to, edge.to_pin, origin, scale);
-        if let Some((start, end)) = projection::wire_endpoints(
-            document,
-            self.state.borrow().org.group_scope,
-            edge,
-            start,
-            end,
-            origin,
-            scale,
-        ) {
-            BlueprintPaint::draw_routed_wire(
+        }
+        let preview = self.wire_preview(document);
+        let positions = self.organization_group_positions(document);
+        let sizes = self.organization_group_size_preview();
+        // 多条执行分支可汇入同一输入。悬停只强调命中的边，选中则标明断开命令影响的全部边。
+        for edge in &document.connections {
+            let emphasis = if Some((edge.to_node, edge.to_pin)) == selected {
+                WireEmphasis::Selected
+            } else if Some(*edge) == hovered {
+                WireEmphasis::Hover
+            } else {
+                continue;
+            };
+            if preview.is_some_and(|p| p.hides(edge)) {
+                continue;
+            }
+            let (Some(from), Some(to)) =
+                (document.node(edge.from_node), document.node(edge.to_node))
+            else {
+                continue;
+            };
+            let start = self.pin_position(from, edge.from_pin, origin, scale);
+            let end = self.pin_position(to, edge.to_pin, origin, scale);
+            let Some((start, end)) = projection::wire_endpoints_with_geometry(
+                document,
+                state.org.group_scope,
+                edge,
+                (start, end),
+                (origin, scale),
+                &positions,
+                &sizes,
+            ) else {
+                continue;
+            };
+            BlueprintPaint::draw_themed_routed_wire(
+                self.colors(),
                 renderer,
                 start,
                 end,
                 edge.data_type,
-                projection::route_for_edge(document, edge),
+                self.presented_wire_route(document, edge),
                 (origin, scale),
-                true,
+                emphasis,
             );
+            if let Some(target) = to.pin(edge.to_pin) {
+                BlueprintPaint::draw_conversion_mark(
+                    self.colors(),
+                    renderer,
+                    end,
+                    edge.data_type,
+                    target.data_type,
+                    scale,
+                );
+            }
         }
     }
     pub(super) fn organization_context_release(
@@ -886,7 +950,7 @@ impl View {
             || (scope_changed && state.read_only && state.author.context.is_none())
         {
             self.org.organization_controls =
-                OrganizationControls::new(state.author.context, &self.inline_editor.event_once_theme);
+                OrganizationControls::new(state.author.context, &self.theme);
         }
         self.org.organization_controls.context = state.author.context;
         self.org.organization_controls.view_key = view_key;
@@ -894,7 +958,13 @@ impl View {
             self.org.presented_layout_generation = state.org.organization_layout_generation;
             self.camera.fitted.set(None);
         }
+        let was_visible = self.org.organization_controls.visible;
         self.org.organization_controls.sync(&state);
+        if !was_visible && self.org.organization_controls.visible {
+            // 未显示的组织工具不在当前画布子树中，首次显示时补齐最新主题。
+            self.theme
+                .apply_to_subtree(&mut *self.org.organization_controls.root);
+        }
         self.org.organization_controls.arrange(self.bounds);
         drop(state);
         self.sync_organization_properties_controls();
@@ -1224,7 +1294,7 @@ impl View {
             return false;
         }
         self.org.organization_menu = eui::ContextMenu::themed();
-        self.org.organization_menu.apply_theme(&self.inline_editor.event_once_theme);
+        self.org.organization_menu.apply_theme(&self.theme);
         let items = Self::organization_menu_items(&state)
             .into_iter()
             .map(|(item, intent)| (self.org.organization_menu.add_item(item), intent))
@@ -1525,7 +1595,11 @@ impl View {
                                     state.stage_wire(context, &kind);
                                     state.edits.push(BlueprintEditAction { context, kind });
                                 }
-                                if self.hover.hovered_wire == Some((node, pin)) {
+                                if self
+                                    .hover
+                                    .hovered_wire
+                                    .is_some_and(|wire| (wire.to_node, wire.to_pin) == (node, pin))
+                                {
                                     self.hover.hovered_wire = None;
                                 }
                                 if !paths.is_empty() {
@@ -1611,8 +1685,18 @@ impl View {
             let header_alpha = c[3].saturating_add(45);
             let luminance =
                 (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.;
+            // 注释色来自作品，标题带叠在正文之上。只根据实际底色选择文字。
+            let alpha = c[3] as f32 / 255.;
+            let body = {
+                let p = self.colors().palette;
+                let bg = (0.2126 * p.canvas.r() as f32
+                    + 0.7152 * p.canvas.g() as f32
+                    + 0.0722 * p.canvas.b() as f32)
+                    / 255.;
+                luminance * alpha + bg * (1. - alpha)
+            };
             let header_light = luminance * (header_alpha as f32 / 255.)
-                + 0.16 * (1. - header_alpha as f32 / 255.)
+                + body * (1. - header_alpha as f32 / 255.)
                 > 0.6;
             let foreground = if header_light {
                 Color32::from_rgb(25, 34, 46)
@@ -1677,7 +1761,7 @@ impl View {
                     renderer,
                     Vec2::new(rect.min.x + 14. * scale, header.max.y + 10. * scale),
                     description,
-                    if luminance * (c[3] as f32 / 255.) > 0.6 {
+                    if body > 0.6 {
                         Color32::from_rgb(51, 62, 78)
                     } else {
                         Color32::from_rgb(170, 188, 208)
@@ -1695,7 +1779,7 @@ impl View {
                 None,
                 Some(stroke(
                     if selected {
-                        Color32::from_rgb(88, 190, 245)
+                        self.colors().palette.accent
                     } else {
                         Color32::from_rgba_unmultiplied(c[0], c[1], c[2], 130)
                     },
@@ -1729,24 +1813,24 @@ impl View {
             renderer.draw_rounded_rect(
                 rect,
                 7. * scale,
-                Some(Color32::from_rgb(37, 52, 64)),
+                Some(self.colors().palette.surface),
                 Some(stroke(
                     if state.org.selected_presentation == Some(group.id) {
-                        Color32::white()
+                        self.colors().palette.accent
                     } else {
-                        Color32::from_rgb(102, 164, 184)
+                        self.colors().outline()
                     },
                     1.5,
                 )),
             );
             renderer.push_clip(rect);
-            text(
+            self.text(
                 renderer,
                 rect.min + Vec2::new(12., 12.) * scale,
                 &group.title,
                 14. * scale,
             );
-            text(
+            self.text(
                 renderer,
                 rect.min + Vec2::new(12., 40.) * scale,
                 &format!("{} 个节点 · 双击进入", group.members.len()),
@@ -1775,7 +1859,7 @@ impl View {
                     renderer.draw_circle(
                         point,
                         (4. * scale).max(2.),
-                        Some(crate::blueprint_paint::pin_color(pin.data_type)),
+                        Some(self.colors().pin(pin.data_type)),
                         None,
                     );
                     let p = if output {
@@ -1784,7 +1868,7 @@ impl View {
                         point + Vec2::new(8., -15.) * scale
                     };
                     renderer.push_clip(rect);
-                    text(
+                    self.text(
                         renderer,
                         p,
                         &format!("{} / {}", node.title, pin.label),
@@ -1800,6 +1884,7 @@ impl View {
                     let rect = projection::interface_rect(document, group, output, origin, scale);
                     let pins = projection::group_pins(document, group, output);
                     BlueprintPaint::draw_interface_card(
+                        self.colors(),
                         renderer,
                         rect,
                         output,
@@ -1837,17 +1922,19 @@ impl View {
                             } else {
                                 (point, inner)
                             };
-                            BlueprintPaint::draw_routed_wire(
+                            BlueprintPaint::draw_themed_routed_wire(
+                                self.colors(),
                                 renderer,
                                 from,
                                 to,
                                 pin.data_type,
                                 None,
                                 (origin, scale),
-                                false,
+                                crate::blueprint_paint::WireEmphasis::Normal,
                             );
                         }
                         BlueprintPaint::draw_interface_pin(
+                            self.colors(),
                             renderer,
                             point,
                             pin.data_type,
@@ -1855,6 +1942,7 @@ impl View {
                             scale,
                         );
                         BlueprintPaint::draw_interface_pin_label(
+                            self.colors(),
                             renderer,
                             rect,
                             point,
@@ -1879,7 +1967,7 @@ impl View {
             }
             titles.reverse();
             let label = format!("主画布 / {}", titles.join(" / "));
-            text(renderer, self.bounds.min + Vec2::new(12., 12.), &label, 12.);
+            self.text(renderer, self.bounds.min + Vec2::new(12., 12.), &label, 12.);
         }
     }
 }

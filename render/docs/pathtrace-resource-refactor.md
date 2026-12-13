@@ -5,7 +5,7 @@
 - 远端基线：Main `27b8704696d42f1467fe773ead6e7f24f585c6a7`。
 - 实施分支：`codex/pathtrace-resource-refactor-20261106`。
 - 本阶段仅修复光源 GPU 测试的失败退出，增加专用 CI，并记录资源布局口径。
-- 工具链沿用根 `rust-toolchain.toml` 的 Rust `1.99.0`；构建和测试使用 `--locked`，
+- 工具链沿用根 `rust-toolchain.toml` 的 Rust `1.100.1`；构建和测试使用 `--locked`，
   不升级依赖、不改变采样、图像质量门、资源上限或生产调度。
 
 本地工作环境只有固定提交的部分源码快照，未安装 `cargo`、`rustc`、`rustfmt`，也不具备
@@ -223,7 +223,7 @@ target、shader 和 WebAssembly 检查。各步骤独立保留失败状态和日
 | 远端 CI 证据 | P03 对应 [run 42081447909](https://github.com/wxohyer/cell/actions/runs/42081447909) 的 Ubuntu job 返回 failure、macOS 返回 cancelled，均没有可取得的测试步骤或日志；不能据此归因到某个源码测试 |
 | 性能与内存 | 只给源码布局推导；未取得同机耗时、GPU 时间、RSS 或实际显存测量，不报告加速倍数 |
 
-分支尚需在具备 Rust 1.99.0、仓库依赖与可用 GPU 的环境中执行上述有界验收。
+分支尚需在具备 Rust 1.100.1、仓库依赖与可用 GPU 的环境中执行上述有界验收。
 运行结果须对应确切提交；不以其它版本通过、ignored 数量或无日志的启动失败替代结果。
 P06 之后的独立改进仍按原计划另行推进，本次没有扩大到这些阶段或修改依赖版本。
 

@@ -122,6 +122,7 @@ web-sys = { workspace = true, features = ["UrlSearchParams", "HtmlInputElement",
 js-sys = { workspace = true }
 
 [dev-dependencies]
+cell_editor_host = { workspace = true, features = ["test-support"] }
 cell_release = { workspace = true }
 blueprint_definition = { workspace = true }
 blueprint_program_codec = { workspace = true }

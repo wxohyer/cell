@@ -28,6 +28,8 @@ mod shared_resources;
 mod studio_environment;
 pub mod ui_surface;
 mod view;
+mod viewport_palette;
+pub use viewport_palette::ViewportPalette;
 
 pub use auxiliary::StaticAuxiliaryStats;
 pub use environment::{GridPlane, StaticEnvironment};

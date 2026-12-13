@@ -127,8 +127,8 @@ impl StaticEnvironment {
             axes: [
                 (-camera.origin[u]).clamp(-1e20, 1e20) as f32,
                 (-camera.origin[v]).clamp(-1e20, 1e20) as f32,
-                0.,
-                0.,
+                1.,
+                1.,
             ],
             viewport: [
                 size.0 as f32,
@@ -137,6 +137,15 @@ impl StaticEnvironment {
                 size.1 as f32 / self.logical_size.y,
             ],
             grid_levels,
+            // Unstyled callers retain the original sRGB sky interpolation and guide colors.
+            sky_top: [0.105, 0.155, 0.22, 1.],
+            horizon: [0.23, 0.29, 0.35, 1.],
+            ground: [0.105, 0.135, 0.17, 1.],
+            grid_ink: [0.46, 0.51, 0.57, 1.].map(math::linear_from_gamma),
+            axis_x: [0.896, 0.467, 0.502, 1.].map(math::linear_from_gamma),
+            axis_y: [0.475, 0.78, 0.612, 1.].map(math::linear_from_gamma),
+            axis_z: [0.475, 0.655, 0.91, 1.].map(math::linear_from_gamma),
+            style: [0.32, 0.56, 0.88, 0.],
         };
         if !bytemuck::cast_slice::<EnvironmentUniform, f32>(&[result])
             .iter()
@@ -209,6 +218,45 @@ pub(super) struct EnvironmentUniform {
     axes: [f32; 4],
     viewport: [f32; 4],
     grid_levels: [[f32; 4]; GRID_LEVEL_COUNT],
+    sky_top: [f32; 4],
+    horizon: [f32; 4],
+    ground: [f32; 4],
+    grid_ink: [f32; 4],
+    axis_x: [f32; 4],
+    axis_y: [f32; 4],
+    axis_z: [f32; 4],
+    style: [f32; 4],
+}
+
+impl EnvironmentUniform {
+    pub(super) fn apply_palette(
+        &mut self,
+        palette: super::ViewportPalette,
+        settings: super::ShadingSettings,
+        profile: cell_3d::render_recipe::RecipeDisplayProfile,
+    ) {
+        let ink = |color| super::viewport_palette::scene_ink(color, settings, profile);
+        self.sky_top = ink(palette.sky_top);
+        self.horizon = ink(palette.horizon);
+        self.ground = ink(palette.ground);
+        self.grid_ink = ink(palette.grid);
+        self.axis_x = ink(palette.axis_x);
+        self.axis_y = ink(palette.axis_y);
+        self.axis_z = ink(palette.axis_z);
+        let [minor, major] = palette.grid_opacity.map(|v| f32::from(v) / 255.);
+        self.style = [minor, major, 1., 1.];
+        if settings.tone_mapping
+            && matches!(
+                settings.mode,
+                super::ShadingMode::Scene | super::ShadingMode::MaterialPreview
+            )
+            && profile == cell_3d::render_recipe::RecipeDisplayProfile::NarkowiczFit
+        {
+            use super::viewport_palette::grid_blend_weight;
+            self.axes[2] = grid_blend_weight(palette.horizon, palette.grid);
+            self.axes[3] = grid_blend_weight(palette.ground, palette.grid);
+        }
+    }
 }
 pub(super) const UNIFORM_BYTES: u64 = std::mem::size_of::<EnvironmentUniform>() as u64;
 
@@ -297,7 +345,7 @@ mod tests {
         let u = settings.prepare(camera, (1600, 1200)).unwrap();
         assert_eq!(&u.grid_levels[7][1..3], &[0.25, 0.5]);
         assert_eq!(u.grid_levels[7][0], 1.);
-        assert_eq!(UNIFORM_BYTES, 592);
+        assert_eq!(UNIFORM_BYTES, 720);
         assert!(u.axes[0] < -1e11 && u.axes[1] > 1e11);
         assert_eq!(&u.viewport[2..], &[2., 2.]);
         camera.view_projection = [[0.; 4]; 4];

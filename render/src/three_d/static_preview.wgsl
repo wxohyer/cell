@@ -343,7 +343,7 @@ fn shade_material(input: VertexOutput, front: bool) -> ShadedMaterial {
 // These model preview overrides keep the shared vertex skinning and instance transforms.
 @fragment fn fs_wire(input: VertexOutput) -> @location(0) vec4<f32> {
     if input.section_distance < 0.0 { discard; }
-    return vec4<f32>(0.25, 0.88, 0.92, 1.0);
+    return camera.wire_color;
 }
 @fragment fn fs_clay(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let geometric = unit(cross(dpdy(input.world), dpdx(input.world)), vec3<f32>(0.0, 0.0, 1.0));

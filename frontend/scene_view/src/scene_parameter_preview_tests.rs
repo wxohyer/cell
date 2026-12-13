@@ -124,6 +124,7 @@ fn generated_scene_preview_pumps_mesh_uploads_and_freezes_pick_and_placement_cam
     use cell_3d::{document::*, parametric::*};
     use cell_graphics::paint_image::ExternalImageId;
     use eui_winit::UiGpuFrame;
+    use render::ui::external_image::ExternalImageRegistry;
     let ctx = pollster::block_on(async {
         let instance = Arc::new(wgpu::Instance::new(
             wgpu::InstanceDescriptor::new_without_display_handle(),
@@ -187,7 +188,7 @@ fn generated_scene_preview_pumps_mesh_uploads_and_freezes_pick_and_placement_cam
     let images = ui.external_images_mut();
     let image = ExternalImageId::new();
     let bounds = math::Rect::from_min_max(Vec2::ZERO, Vec2::splat(256.));
-    let mut one_frame = |preview: &mut ScenePreview| -> Result<(), String> {
+    let one_frame = |preview: &mut ScenePreview, images: &mut ExternalImageRegistry| {
         let mut budget = eui_winit::FrameResourceBudget::new(Default::default());
         let mut encoder = ctx.device().create_command_encoder(&Default::default());
         let mut pins = ctx.device_resources().new_frame().unwrap();
@@ -229,7 +230,7 @@ fn generated_scene_preview_pumps_mesh_uploads_and_freezes_pick_and_placement_cam
         result.map(drop)
     };
     for _ in 0..32 {
-        one_frame(&mut preview).unwrap();
+        one_frame(&mut preview, images).unwrap();
         if preview
             .gpu
             .as_ref()
@@ -244,63 +245,7 @@ fn generated_scene_preview_pumps_mesh_uploads_and_freezes_pick_and_placement_cam
         1,
         "generated Mesh must be accepted by streamed ScenePreview"
     );
-    drop(one_frame);
-    let output = images.get(image).unwrap();
-    let mut encoder = ctx.device().create_command_encoder(&Default::default());
-    let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
-        label: Some("generated ScenePreview pixels"),
-        size: 256 * 256 * 4,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo {
-            texture: output.texture(),
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(256 * 4),
-                rows_per_image: Some(256),
-            },
-        },
-        wgpu::Extent3d {
-            width: 256,
-            height: 256,
-            depth_or_array_layers: 1,
-        },
-    );
-    ctx.device_resources()
-        .submit_tracked(
-            encoder.finish(),
-            ctx.device_resources().new_frame().unwrap(),
-        )
-        .unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    buffer
-        .slice(..)
-        .map_async(wgpu::MapMode::Read, move |result| {
-            let _ = tx.send(result);
-        });
-    ctx.device()
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: Some(std::time::Duration::from_secs(10)),
-        })
-        .unwrap();
-    rx.recv_timeout(std::time::Duration::from_secs(10))
-        .unwrap()
-        .unwrap();
-    let bytes = buffer
-        .slice(..)
-        .get_mapped_range()
-        .expect("GPU readback range must be mapped")
-        .to_vec();
-    buffer.unmap();
+    let bytes = read_preview_pixels(&ctx, images.get(image).unwrap().texture());
     let bright = (88..168)
         .flat_map(|y| (88..168).map(move |x| (y * 256 + x) * 4))
         .filter(|&offset| bytes[offset] > 150 && bytes[offset + 1] > 150 && bytes[offset + 2] > 150)
@@ -310,6 +255,33 @@ fn generated_scene_preview_pumps_mesh_uploads_and_freezes_pick_and_placement_cam
         "real generated surface must appear beyond thin grid/gizmo lines, bright ROI pixels={bright}"
     );
     let captured_view = preview.capture_editor_view().unwrap();
+    let generation = preview.resource_update_generation();
+    let evaluations = preview.scene_evaluations;
+    assert!(preview.set_theme(&eui::Theme::light()));
+    one_frame(&mut preview, images).unwrap();
+    let light = read_preview_pixels(&ctx, images.get(image).unwrap().texture());
+    let changed = bytes
+        .chunks_exact(4)
+        .zip(light.chunks_exact(4))
+        .filter(|(a, b)| (0..3).all(|i| b[i].saturating_sub(a[i]) > 60))
+        .count();
+    assert!(
+        changed > 4096,
+        "light theme must brighten the sky, changed={changed}"
+    );
+    let unchanged_surface = (88..168)
+        .flat_map(|y| (88..168).map(move |x| (y * 256 + x) * 4))
+        .filter(|&offset| {
+            (offset..offset + 3).all(|i| bytes[i] > 150 && bytes[i].abs_diff(light[i]) <= 1)
+        })
+        .count();
+    assert!(
+        unchanged_surface > bright / 2,
+        "theme must preserve the generated surface"
+    );
+    assert_eq!(preview.resource_update_generation(), generation);
+    assert_eq!(preview.scene_evaluations, evaluations);
+    assert_eq!(preview.capture_editor_view().unwrap(), captured_view);
     assert_eq!(
         preview.capture_editor_view_for(&snapshot).unwrap(),
         captured_view
@@ -397,4 +369,64 @@ fn generated_scene_preview_pumps_mesh_uploads_and_freezes_pick_and_placement_cam
     assert_eq!(snapshot.scene, authored);
     preview.parametric_preparation.cancel();
     assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_preview_pixels(ctx: &render::RenderContext<'_>, texture: &wgpu::Texture) -> Vec<u8> {
+    let mut encoder = ctx.device().create_command_encoder(&Default::default());
+    let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("generated ScenePreview pixels"),
+        size: 256 * 256 * 4,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(256 * 4),
+                rows_per_image: Some(256),
+            },
+        },
+        wgpu::Extent3d {
+            width: 256,
+            height: 256,
+            depth_or_array_layers: 1,
+        },
+    );
+    ctx.device_resources()
+        .submit_tracked(
+            encoder.finish(),
+            ctx.device_resources().new_frame().unwrap(),
+        )
+        .unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+    ctx.device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(10)),
+        })
+        .unwrap();
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap()
+        .unwrap();
+    let bytes = buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("GPU readback range must be mapped")
+        .to_vec();
+    buffer.unmap();
+    bytes
 }

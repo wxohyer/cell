@@ -50,6 +50,7 @@ impl Widget for Hierarchy {
         self
     }
     fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.drop_color = Self::drop_color(theme);
         let tree_style = TreeViewStyle::compact_from_theme(theme);
         if self.tree().style() != &tree_style {
             *self.tree_mut().style_mut() = tree_style;
@@ -64,12 +65,11 @@ impl Widget for Hierarchy {
         self.scroll.render(r);
         if let Some(target) = &self.target {
             r.push_clip(self.scroll.viewport_rect());
-            let blue = Color32::from_rgb(76, 151, 240);
             match target.placement {
                 HierarchyPlacement::Inside => r.draw_rect(
                     target.bounds,
-                    Some(Color32::from_rgba_unmultiplied(76, 151, 240, 35)),
-                    Some(eui::StrokeStyle::new(blue, 1.)),
+                    Some(self.drop_color.with_alpha(35)),
+                    Some(eui::StrokeStyle::new(self.drop_color, 1.)),
                 ),
                 side => {
                     let y = if side == HierarchyPlacement::Before {
@@ -82,7 +82,7 @@ impl Widget for Hierarchy {
                             Vec2::new(target.bounds.min.x, y),
                             Vec2::new(target.bounds.max.x, y),
                         ],
-                        eui::StrokeStyle::new(blue, 2.),
+                        eui::StrokeStyle::new(self.drop_color, 2.),
                         false,
                     );
                 }

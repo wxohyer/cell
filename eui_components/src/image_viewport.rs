@@ -315,6 +315,8 @@ pub struct ImageViewport {
     last_pointer: Option<Vec2>,
     secondary_policy: ImageViewportSecondaryPolicy,
     image_aspect_ratio: Option<f32>,
+    theme: eui::Theme,
+    theme_background: Option<fn(&eui::Theme) -> Color32>,
     image_fit_dirty: bool,
     guides: Vec<ViewportGuide>,
 }
@@ -332,10 +334,23 @@ impl ImageViewport {
             last_pointer: None,
             secondary_policy: ImageViewportSecondaryPolicy::Pan,
             image_aspect_ratio: None,
+            theme: eui::Theme::default(),
+            theme_background: None,
             image_fit_dirty: false,
             guides: Vec::new(),
         }
     }
+    /// Optional backing for transparent image content, independent of the producer.
+    pub fn set_theme_background(&mut self, background: Option<fn(&eui::Theme) -> Color32>) {
+        let previous = self.background();
+        self.theme_background = background;
+        self.image_fit_dirty |= previous != self.background();
+    }
+
+    pub fn background(&self) -> Option<Color32> {
+        self.theme_background.map(|color| color(&self.theme))
+    }
+
     pub fn guides(&self) -> &[ViewportGuide] {
         &self.guides
     }
@@ -585,7 +600,16 @@ impl Widget for ImageViewport {
             visitor(menu);
         }
     }
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        let previous = self.background();
+        self.theme = *theme;
+        self.image_fit_dirty |= previous != self.background();
+    }
+
     fn render(&self, renderer: &mut Renderer) {
+        if let Some(background) = self.background() {
+            renderer.draw_rect(self.bounds(), Some(background), None);
+        }
         if self.image_aspect_ratio.is_some() {
             renderer.draw_external_image(
                 self.image_id(),
@@ -963,6 +987,26 @@ mod tests {
     use math::Color32;
 
     const SIZE: Vec2 = Vec2::new(100., 80.);
+
+    #[test]
+    fn theme_backing_only_invalidates_paint_and_can_be_removed() {
+        let mut view = ImageViewport::new(ExternalImageId::new());
+        view.apply_theme(&eui::Theme::dark());
+        view.mark_clean();
+        assert_eq!(view.background(), None);
+        view.set_theme_background(Some(|theme| theme.palette.field));
+        assert_eq!(view.invalidation(), WidgetInvalidation::Paint);
+        view.mark_clean();
+        view.apply_theme(&eui::Theme::light());
+        assert_eq!(view.background(), Some(eui::Theme::light().palette.field));
+        assert_eq!(view.invalidation(), WidgetInvalidation::Paint);
+        view.mark_clean();
+        view.apply_theme(&eui::Theme::light());
+        assert_eq!(view.invalidation(), WidgetInvalidation::Clean);
+        view.set_theme_background(None);
+        assert_eq!(view.background(), None);
+        assert_eq!(view.invalidation(), WidgetInvalidation::Paint);
+    }
 
     #[test]
     fn slot_viewport_preserves_image_identity_and_exact_interaction_bounds() {

@@ -3,253 +3,235 @@ use eui::{Renderer, Shadow, StrokeStyle};
 use math::{Color32, Rect, Vec2};
 
 use super::{BlueprintPaint, style::blend_color};
+use crate::blueprint_theme::{BlueprintCanvasTheme, CanvasColors};
+
+/// 前锋占最后 1/8，尾迹随距离平滑衰减。边框与连线使用同一亮度曲线。
+const CREST: f32 = 0.875;
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+fn intensity(u: f32) -> f32 {
+    if u < CREST {
+        smooth(u.max(0.) / CREST)
+    } else {
+        smooth((1. - u) / (1. - CREST))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FlowLight {
+    base: Color32,
+    halo: Color32,
+    crest: Color32,
+    node_glow: Color32,
+    glint: Color32,
+}
+
+impl FlowLight {
+    fn new(colors: CanvasColors) -> Self {
+        if colors.mode == eui::ThemeMode::Light {
+            // 在浅色画布上用深青轮廓衬托松石色前锋，白色高光会融进背景。
+            Self {
+                base: Color32::from_rgb(0, 115, 115),
+                halo: blend_color(Color32::from_rgb(0, 108, 113), colors.palette.text, 0.15),
+                crest: Color32::from_rgb(0, 166, 150),
+                node_glow: Color32::from_rgb(0, 129, 126),
+                glint: Color32::from_rgb(0, 111, 113),
+            }
+        } else {
+            Self {
+                base: Color32::from_rgb(109, 211, 177),
+                halo: Color32::from_rgb(74, 176, 153),
+                crest: Color32::from_rgb(168, 242, 213),
+                node_glow: Color32::from_rgb(138, 230, 201),
+                glint: Color32::from_rgb(227, 249, 241),
+            }
+        }
+    }
+
+    /// 三层连续渐变共用路径法线，避免逐小段单独绘制产生接缝。
+    fn trail(self, renderer: &mut Renderer<'_>, samples: &[(Vec2, f32)], width: f32, spread: f32) {
+        let mut strip = Vec::with_capacity(samples.len());
+        for (radius, alpha, color, power) in [
+            (4.2, 52., self.halo, 1),
+            (1.8, 220., self.base, 1),
+            (0.0, 250., self.glint, 4),
+        ] {
+            strip.clear();
+            strip.extend(samples.iter().map(|&(position, strength)| {
+                let ink = if power == 1 {
+                    blend_color(color, self.crest, strength)
+                } else {
+                    color
+                };
+                (
+                    position,
+                    ink.with_alpha((strength.powi(power) * alpha).round() as u8),
+                )
+            }));
+            // 单次渐变路径最多 2048 点；极密的手动路由按相邻端点连续绘制。
+            let mut rest = strip.as_slice();
+            while rest.len() > 1 {
+                let count = rest.len().min(2048);
+                renderer.draw_colored_polyline_aa(
+                    &rest[..count],
+                    width + radius * spread,
+                    false,
+                    false,
+                    false,
+                );
+                rest = &rest[count - 1..];
+            }
+        }
+    }
+
+    fn glow(self, renderer: &mut Renderer<'_>, peak: Vec2, scale: f32, opacity: f32, wire: bool) {
+        let radius = (1.55 * scale).clamp(1., 2.8);
+        let tint = if wire { self.crest } else { self.node_glow };
+        renderer.draw_rounded_rect_with_shadow(
+            Rect::from_min_max(peak - Vec2::splat(radius), peak + Vec2::splat(radius)),
+            radius,
+            None,
+            None,
+            Some(Shadow {
+                offset: Vec2::ZERO,
+                spread: (0.7 * scale).clamp(0.5, 1.5),
+                blur: (6.5 * scale).clamp(4., 11.),
+                color: tint.with_alpha((opacity * 124.).round() as u8),
+            }),
+        );
+    }
+}
 
 impl BlueprintPaint {
-    /// 调试当前执行节点的环绕流光边框（参考 Scrolltide 卡片边框流光）：
-    /// 保留柔和底框，沿圆角矩形真实等弧长周长绘制顺时针滑行的高亮光束，
-    /// 尾部平滑拖尾、前锋高光发白并带柔光外晕，拐角处速度严格均匀。
     pub(crate) fn draw_debug_flowing_border(
         renderer: &mut Renderer<'_>,
         rect: Rect,
         corner_radius: f32,
         scale: f32,
-        phase: f32,
+        phase: Option<f32>,
+        colors: CanvasColors,
     ) {
-        if !scale.is_finite() || scale <= 0.0 {
+        if !scale.is_finite()
+            || scale <= 0.
+            || !rect.width().is_finite()
+            || !rect.height().is_finite()
+            || rect.width() <= 1.
+            || rect.height() <= 1.
+        {
             return;
         }
-        let width = rect.width();
-        let height = rect.height();
-        if !width.is_finite() || !height.is_finite() || width <= 1.0 || height <= 1.0 {
-            return;
-        }
-        let radius = corner_radius.max(0.0).min(width * 0.5).min(height * 0.5);
-        let perimeter = rounded_rect_perimeter_length(rect, radius);
-        if perimeter <= 1.0 {
-            return;
-        }
-
-        // 1. 细腻低透明绿色圆角底框，完整勾勒当前调试节点轮廓。
-        let base_width = (1.15 * scale).clamp(1.0, 2.2);
+        let light = FlowLight::new(colors);
+        let radius = corner_radius
+            .max(0.)
+            .min(rect.width().min(rect.height()) * 0.5);
+        let width = (1.35 * scale).clamp(1.2, 2.5);
+        let alpha = if phase.is_none() {
+            230
+        } else if colors.mode == eui::ThemeMode::Light {
+            125
+        } else {
+            56
+        };
         renderer.draw_rounded_rect(
             rect,
             radius,
             None,
-            Some(StrokeStyle::new(
-                Color32::from_rgba_unmultiplied(94, 226, 168, 46),
-                base_width,
-            )),
+            Some(StrokeStyle::new(light.base.with_alpha(alpha), width)),
         );
-
-        // 2. 沿圆角矩形周长等弧长采样一条占比 38% 的顺时针流光弧段。
-        const SEGMENTS: usize = 48;
-        const BEAM_FRACTION: f32 = 0.38;
-        let normalized_phase = if phase.is_finite() {
-            phase.rem_euclid(1.0)
-        } else {
-            0.0
+        let Some(phase) = phase.filter(|p| p.is_finite()) else {
+            return;
         };
-        let head_s = normalized_phase * perimeter;
-        let beam_len = perimeter * BEAM_FRACTION;
-        let tail_s = head_s - beam_len;
-
-        let mut samples = [Vec2::ZERO; SEGMENTS + 1];
-        for (i, slot) in samples.iter_mut().enumerate() {
-            let u = i as f32 / SEGMENTS as f32;
-            let s = (tail_s + u * beam_len).rem_euclid(perimeter);
-            *slot = sample_rounded_rect_perimeter(rect, radius, s);
+        let perimeter = rounded_rect_perimeter_length(rect, radius);
+        if !perimeter.is_finite() || perimeter <= 1. {
+            return;
         }
-
-        let outer_width = (6.4 * scale).clamp(4.4, 12.0);
-        let mid_width = (2.8 * scale).clamp(2.0, 5.0);
-        let core_width = (1.45 * scale).clamp(1.1, 2.6);
-
-        let emerald = Color32::from_rgb(36, 198, 158);
-        let mint = Color32::from_rgb(94, 226, 168);
-        let aqua = Color32::from_rgb(148, 252, 220);
-        let specular = Color32::from_rgb(234, 255, 248);
-
-        // 亮度包络：长拖尾平滑渐亮，前锋峰值后柔和收尖，避免硬切端点。
-        let envelope = |u: f32| -> f32 {
-            let rise = (u / 0.84).clamp(0.0, 1.0).powf(2.0);
-            let tip = if u > 0.84 {
-                let t = ((1.0 - u) / 0.16).clamp(0.0, 1.0);
-                t * t * (3.0 - 2.0 * t)
-            } else {
-                1.0
-            };
-            rise * tip
-        };
-
-        // 逐层绘制：外层柔光 -> 中层主光束 -> 锐利高光核心。
-        for i in 0..SEGMENTS {
-            let u_mid = (i as f32 + 0.5) / SEGMENTS as f32;
-            let intensity = envelope(u_mid);
-            if intensity <= 0.01 {
-                continue;
-            }
-            let seg = [samples[i], samples[i + 1]];
-
-            let outer_alpha = (intensity * 44.0).round() as u8;
-            if outer_alpha > 0 {
-                let color = blend_color(emerald, mint, u_mid).with_alpha(outer_alpha);
-                renderer.draw_polyline_aa(&seg, StrokeStyle::new(color, outer_width));
-            }
-
-            let mid_alpha = (intensity * 198.0).round() as u8;
-            if mid_alpha > 0 {
-                let color = blend_color(mint, aqua, u_mid).with_alpha(mid_alpha);
-                renderer.draw_polyline_aa(&seg, StrokeStyle::new(color, mid_width));
-            }
-
-            if u_mid > 0.30 {
-                let core_t = ((u_mid - 0.30) / 0.70).clamp(0.0, 1.0);
-                let core_alpha = (intensity * 252.0).round() as u8;
-                if core_alpha > 0 {
-                    let color = blend_color(mint, specular, core_t).with_alpha(core_alpha);
-                    renderer.draw_polyline_aa(&seg, StrokeStyle::new(color, core_width));
-                }
-            }
-        }
-
-        // 3. 流光最亮前锋处的局部柔光辉晕，增强边框反光质感。
-        let peak_s = (head_s - 0.14 * beam_len).rem_euclid(perimeter);
-        let peak = sample_rounded_rect_perimeter(rect, radius, peak_s);
-        let dot_radius = (1.6 * scale).clamp(1.0, 3.0);
-        let peak_rect = Rect::from_min_max(
-            peak - Vec2::splat(dot_radius),
-            peak + Vec2::splat(dot_radius),
-        );
-        renderer.draw_rounded_rect_with_shadow(
-            peak_rect,
-            dot_radius,
-            None,
-            None,
-            Some(Shadow {
-                offset: Vec2::ZERO,
-                spread: (0.8 * scale).clamp(0.6, 1.8),
-                blur: (7.5 * scale).clamp(4.5, 13.0),
-                color: Color32::from_rgba_unmultiplied(142, 255, 222, 118),
-            }),
-        );
+        let length = (perimeter * 0.36).min(260. * scale);
+        let head = phase.rem_euclid(1.) * perimeter;
+        let at = |u: f32| sample_rounded_rect_perimeter(rect, radius, head + (u - CREST) * length);
+        let samples = std::array::from_fn::<_, 97, _>(|i| {
+            let u = i as f32 / 96.;
+            (at(u), intensity(u))
+        });
+        light.trail(renderer, &samples, width, (1.4 * scale).clamp(1., 2.5));
+        light.glow(renderer, at(CREST), scale, 1., false);
     }
 
-    /// 在执行跳转连线路径上绘制 0.2s 流光脉冲（`progress` ∈ `[0.0, 1.0]`），
-    /// 光束沿连线真实等弧长从起点引脚高速滑向终点引脚。
+    /// 沿已绘制折线的弧长移动。只在外侧显示高光，最后用原路径和类型色恢复线芯。
     pub(crate) fn draw_wire_execution_pulse(
         renderer: &mut Renderer<'_>,
         points: &[Vec2],
         progress: f32,
         scale: f32,
+        core: Color32,
+        colors: CanvasColors,
     ) {
-        if points.len() < 2 || !progress.is_finite() || !scale.is_finite() || scale <= 0.0 {
+        if points.len() < 2 || !progress.is_finite() || !scale.is_finite() || scale <= 0. {
             return;
         }
         let mut cum = Vec::with_capacity(points.len());
-        cum.push(0.0_f32);
+        let mut total = 0.;
+        cum.push(total);
         for pair in points.windows(2) {
-            let step = pair[0].distance(pair[1]);
-            cum.push(
-                cum.last().copied().unwrap_or(0.0) + if step.is_finite() { step } else { 0.0 },
-            );
+            total += pair[0].distance(pair[1]);
+            cum.push(total);
         }
-        let total_len = *cum.last().unwrap_or(&0.0);
-        if total_len <= 1.0 {
+        if !total.is_finite() || total <= 1. {
             return;
         }
-
-        let p = progress.clamp(0.0, 1.0);
-        let beam_len = (total_len * 0.34)
-            .clamp(18.0 * scale, 180.0 * scale)
-            .min(total_len * 0.75);
-        let head_s = p * (total_len + beam_len);
-        let tail_s = head_s - beam_len;
-        let vis_start = tail_s.max(0.0);
-        let vis_end = head_s.min(total_len);
-        if vis_end - vis_start <= 0.5 {
+        let length = (total * 0.34)
+            .clamp(18. * scale, 180. * scale)
+            .min(total * 0.75);
+        let head = progress.clamp(0., 1.) * (total + length);
+        let tail = head - length;
+        let start = tail.max(0.);
+        let end = head.min(total);
+        if end - start <= 0.5 {
             return;
         }
-
-        const SEGMENTS: usize = 24;
-        let mut samples = [Vec2::ZERO; SEGMENTS + 1];
-        for (i, slot) in samples.iter_mut().enumerate() {
-            let t = i as f32 / SEGMENTS as f32;
-            let s = vis_start + (vis_end - vis_start) * t;
-            *slot = sample_polyline_at_distance(points, &cum, s);
-        }
-
-        let outer_width = (6.2 * scale).clamp(4.0, 11.0);
-        let mid_width = (3.0 * scale).clamp(2.2, 5.2);
-        let core_width = (1.55 * scale).clamp(1.1, 2.8);
-
-        let emerald = Color32::from_rgb(36, 198, 158);
-        let mint = Color32::from_rgb(94, 226, 168);
-        let aqua = Color32::from_rgb(156, 255, 224);
-        let specular = Color32::from_rgb(245, 255, 252);
-
-        let envelope = |u: f32| -> f32 {
-            let rise = (u / 0.84).clamp(0.0, 1.0).powf(2.0);
-            let tip = if u > 0.84 {
-                let t = ((1.0 - u) / 0.16).clamp(0.0, 1.0);
-                t * t * (3.0 - 2.0 * t)
-            } else {
-                1.0
-            };
-            rise * tip
-        };
-
-        for i in 0..SEGMENTS {
-            let s_mid = vis_start + (vis_end - vis_start) * ((i as f32 + 0.5) / SEGMENTS as f32);
-            let u_mid = ((s_mid - tail_s) / beam_len).clamp(0.0, 1.0);
-            let intensity = envelope(u_mid);
-            if intensity <= 0.01 {
-                continue;
-            }
-            let seg = [samples[i], samples[i + 1]];
-
-            let outer_alpha = (intensity * 58.0).round() as u8;
-            if outer_alpha > 0 {
-                let color = blend_color(emerald, mint, u_mid).with_alpha(outer_alpha);
-                renderer.draw_polyline_aa(&seg, StrokeStyle::new(color, outer_width));
-            }
-
-            let mid_alpha = (intensity * 220.0).round() as u8;
-            if mid_alpha > 0 {
-                let color = blend_color(mint, aqua, u_mid).with_alpha(mid_alpha);
-                renderer.draw_polyline_aa(&seg, StrokeStyle::new(color, mid_width));
-            }
-
-            if u_mid > 0.28 {
-                let core_t = ((u_mid - 0.28) / 0.72).clamp(0.0, 1.0);
-                let core_alpha = (intensity * 255.0).round() as u8;
-                if core_alpha > 0 {
-                    let color = blend_color(aqua, specular, core_t).with_alpha(core_alpha);
-                    renderer.draw_polyline_aa(&seg, StrokeStyle::new(color, core_width));
-                }
-            }
-        }
-
-        let peak_s = head_s - 0.14 * beam_len;
-        if peak_s >= 0.0 && peak_s <= total_len {
-            let peak = sample_polyline_at_distance(points, &cum, peak_s);
-            let dot_radius = (1.6 * scale).clamp(1.0, 2.8);
-            let peak_rect = Rect::from_min_max(
-                peak - Vec2::splat(dot_radius),
-                peak + Vec2::splat(dot_radius),
-            );
-            renderer.draw_rounded_rect_with_shadow(
-                peak_rect,
-                dot_radius,
-                None,
-                None,
-                Some(Shadow {
-                    offset: Vec2::ZERO,
-                    spread: (0.7 * scale).clamp(0.5, 1.5),
-                    blur: (6.0 * scale).clamp(3.8, 10.0),
-                    color: Color32::from_rgba_unmultiplied(156, 255, 224, 130),
-                }),
+        let light = FlowLight::new(colors);
+        let peak = tail + CREST * length;
+        let fade = smooth(peak.min(total - peak) / (length * 0.10));
+        if fade > 0. {
+            light.glow(
+                renderer,
+                sample_polyline_at_distance(points, &cum, peak),
+                scale,
+                fade,
+                true,
             );
         }
+        // 合并等弧长亮度采样和原路径拐点；不能让流光斜穿手动布线的转角。
+        let first = cum.partition_point(|&s| s <= start);
+        let last = cum.partition_point(|&s| s < end);
+        let mut corner = first;
+        let mut samples = Vec::with_capacity(41 + last - first);
+        for i in 0..=40 {
+            let distance = start + (end - start) * (i as f32 / 40.);
+            while corner < last && cum[corner] < distance {
+                samples.push((points[corner], intensity((cum[corner] - tail) / length)));
+                corner += 1;
+            }
+            samples.push((
+                sample_polyline_at_distance(points, &cum, distance),
+                intensity((distance - tail) / length),
+            ));
+        }
+        let core_width = BlueprintCanvasTheme::DEFAULT.wire_core_width;
+        let spread = (1.6 * scale).clamp(1.2, 2.);
+        light.trail(renderer, &samples, core_width + 1.8 * spread, spread);
+        // 覆盖辉晕的整个范围，线芯始终保持与执行引脚相同的不透明颜色。
+        let margin = (14. * scale).clamp(9., 24.);
+        let left = cum
+            .partition_point(|&s| s < start - margin)
+            .saturating_sub(1);
+        let right = cum
+            .partition_point(|&s| s < end + margin)
+            .min(points.len() - 1);
+        renderer.draw_polyline_aa(&points[left..=right], StrokeStyle::new(core, core_width));
     }
 }
 
@@ -349,4 +331,79 @@ fn sample_rounded_rect_perimeter(rect: Rect, radius: f32, distance: f32) -> Vec2
         return center + Vec2::new(angle.cos(), angle.sin()) * r;
     }
     Vec2::new(rect.min.x + r, rect.min.y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blueprint_theme::BlueprintTypePalette;
+    use blueprint_editor::PinType;
+
+    #[test]
+    fn pulse_follows_arc_length_and_finishes_with_the_exact_flow_core_on_both_themes() {
+        let mut atlas = eui::FontAtlas::default();
+        let path = [
+            Vec2::new(40., 20.),
+            Vec2::new(100., 20.),
+            Vec2::new(100., 200.),
+        ];
+        for theme in [eui::Theme::dark(), eui::Theme::light()] {
+            let colors = CanvasColors::from_theme(&theme);
+            let core = BlueprintTypePalette::from_theme(&theme).color(PinType::Flow);
+            let mut renderer = Renderer::new(&mut atlas, None);
+            BlueprintPaint::draw_wire_execution_pulse(
+                &mut renderer,
+                &path,
+                0.5,
+                1.,
+                colors.pin(PinType::Flow),
+                colors,
+            );
+            let mesh = renderer.into_mesh();
+            let glow = mesh
+                .vertices
+                .iter()
+                .filter(|v| v.mode == -3.)
+                .collect::<Vec<_>>();
+            assert_eq!(glow.len(), 4);
+            let peak = glow.iter().fold(Vec2::ZERO, |sum, v| sum + v.pos) * 0.25;
+            // 总长 240，脉冲长 81.6。前锋已走过首段 60，落在垂直段上。
+            let expected = Vec2::new(100., 20. + (240. + 81.6) * 0.5 - 81.6 * (1. - CREST) - 60.);
+            assert!(peak.distance(expected) < 0.01);
+            let last_visible = mesh
+                .vertices
+                .iter()
+                .rev()
+                .find(|v| v.color.a() > 0)
+                .unwrap();
+            assert_eq!(last_visible.color, core);
+            assert!(
+                mesh.vertices
+                    .iter()
+                    .any(|v| v.color.a() > 80 && v.color != core && v.mode != -3.)
+            );
+        }
+    }
+
+    #[test]
+    fn flowing_border_keeps_only_the_outline_with_reduced_motion() {
+        let mut atlas = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut atlas, None);
+        let colors = CanvasColors::from_theme(&eui::Theme::light());
+        BlueprintPaint::draw_debug_flowing_border(
+            &mut renderer,
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(180., 80.)),
+            7.,
+            1.,
+            None,
+            colors,
+        );
+        let mesh = renderer.into_mesh();
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|v| v.mode == -2. && v.color.a() > 200)
+        );
+        assert!(!mesh.vertices.iter().any(|v| v.mode == -3.));
+    }
 }

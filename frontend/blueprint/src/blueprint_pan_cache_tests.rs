@@ -389,6 +389,32 @@ fn rejected_byte_budget_is_not_rebuilt_on_each_pan() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn uncached_pan_keeps_visible_port_when_the_card_has_just_left_the_viewport() {
+    let document = graph(1);
+    let mut font = FontAtlas::default();
+    let theme = eui::Theme::light();
+    let mut r = Renderer::new(&mut font, None);
+    // 卡片右边在 x=10，执行引脚仍伸入从 x=16 开始的视口。
+    crate::blueprint_surface::paint_uncached_graph_for_test(
+        &mut r,
+        &document,
+        viewport(),
+        None,
+        (Vec2::new(-520., 0.), 1.),
+        &theme,
+    );
+    let ink = crate::blueprint_theme::BlueprintTypePalette::light()
+        .color(blueprint_editor::PinType::Flow);
+    assert!(
+        r.into_mesh()
+            .vertices
+            .iter()
+            .any(|v| v.color == ink && v.pos.x >= viewport().min.x)
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 mod gpu {
     use super::*;
     use std::time::Duration;
@@ -396,45 +422,6 @@ mod gpu {
     const WIDTH: u32 = 512;
     const HEIGHT: u32 = 320;
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-
-    fn uncached(
-        font: &mut FontAtlas,
-        document: &BlueprintEditor,
-        origin: Vec2,
-        selected: Option<NodeId>,
-        scale: f32,
-    ) -> UiMesh {
-        let mut r = Renderer::new(font, None);
-        r.push_clip(viewport());
-        for edge in &document.connections {
-            let from = document.node(edge.from_node).unwrap();
-            let to = document.node(edge.to_node).unwrap();
-            let a = BlueprintPaint::pin_screen_position(
-                from,
-                from.position,
-                edge.from_pin,
-                origin,
-                scale,
-            )
-            .unwrap();
-            let b =
-                BlueprintPaint::pin_screen_position(to, to.position, edge.to_pin, origin, scale)
-                    .unwrap();
-            BlueprintPaint::draw_wire(&mut r, a, b, edge.data_type, 1.);
-        }
-        for node in &document.nodes {
-            BlueprintPaint::draw_node(
-                &mut r,
-                document,
-                viewport(),
-                node,
-                selected == Some(node.id),
-                node.position,
-                (origin, scale),
-            );
-        }
-        r.into_mesh()
-    }
 
     async fn pixels(
         ctx: &render::RenderContext<'_>,
@@ -539,57 +526,72 @@ mod gpu {
             let document = graph(2);
             let selected = Some(document.nodes[2].id);
             let mut cache = PanCache::default();
-            for scale in [1., 0.5] {
-                for origin in [
-                    Vec2::ZERO,
-                    Vec2::new(-520. * scale, 0.),
-                    Vec2::new(40., 24.),
-                ] {
-                    let actual = paint(
-                        &mut cache,
-                        &mut font.borrow_mut(),
-                        &document,
-                        1,
-                        selected,
-                        origin,
-                        scale,
-                    );
-                    let expected =
-                        uncached(&mut font.borrow_mut(), &document, origin, selected, scale);
-                    let actual = pixels(&ctx, &font, &actual).await;
-                    let expected = pixels(&ctx, &font, &expected).await;
-                    let differing = actual
-                        .iter()
-                        .zip(&expected)
-                        .filter(|(a, b)| a.abs_diff(**b) > 2)
-                        .count();
-                    assert!(
-                        differing < 100,
-                        "cached and uncached differ at {differing} channels; origin={origin:?}, scale={scale}"
-                    );
-                    for y in 0..HEIGHT {
-                        for x in 0..WIDTH {
-                            if !(16..496).contains(&x) || !(16..304).contains(&y) {
-                                let pixel = ((y * WIDTH + x) * 4) as usize;
-                                assert_eq!(
-                                    &actual[pixel..pixel + 3],
-                                    &[0, 0, 0],
-                                    "viewport clip leaked at {x}, {y}"
-                                );
+            for theme in [eui::Theme::dark(), eui::Theme::light()] {
+                cache.set_colors(crate::blueprint_theme::CanvasColors::from_theme(&theme));
+                for scale in [1., 0.5] {
+                    for origin in [
+                        Vec2::ZERO,
+                        Vec2::new(-520. * scale, 0.),
+                        Vec2::new(40., 24.),
+                    ] {
+                        let actual = paint(
+                            &mut cache,
+                            &mut font.borrow_mut(),
+                            &document,
+                            1,
+                            selected,
+                            origin,
+                            scale,
+                        );
+                        let expected = {
+                            let mut atlas = font.borrow_mut();
+                            let mut r = Renderer::new(&mut atlas, None);
+                            crate::blueprint_surface::paint_uncached_graph_for_test(
+                                &mut r,
+                                &document,
+                                viewport(),
+                                selected,
+                                (origin, scale),
+                                &theme,
+                            );
+                            r.into_mesh()
+                        };
+                        let actual = pixels(&ctx, &font, &actual).await;
+                        let expected = pixels(&ctx, &font, &expected).await;
+                        let differing = actual
+                            .iter()
+                            .zip(&expected)
+                            .filter(|(a, b)| a.abs_diff(**b) > 2)
+                            .count();
+                        assert!(
+                            differing < 100,
+                            "cached and uncached differ at {differing} channels; origin={origin:?}, scale={scale}, theme={:?}",
+                            theme.mode
+                        );
+                        for y in 0..HEIGHT {
+                            for x in 0..WIDTH {
+                                if !(16..496).contains(&x) || !(16..304).contains(&y) {
+                                    let pixel = ((y * WIDTH + x) * 4) as usize;
+                                    assert_eq!(
+                                        &actual[pixel..pixel + 3],
+                                        &[0, 0, 0],
+                                        "viewport clip leaked at {x}, {y}"
+                                    );
+                                }
                             }
                         }
+                        assert!(
+                            actual
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .any(|pixel| pixel[0] > 40 && pixel[1] > 40),
+                            "comparison must render visible graph content"
+                        );
                     }
-                    assert!(
-                        actual
-                            .as_chunks::<4>()
-                            .0
-                            .iter()
-                            .any(|pixel| pixel[0] > 40 && pixel[1] > 40),
-                        "comparison must render visible graph content"
-                    );
                 }
             }
-            assert_eq!((cache.rebuilds, cache.hits), (2, 4));
+            assert_eq!((cache.rebuilds, cache.hits), (4, 8));
         });
     }
 }

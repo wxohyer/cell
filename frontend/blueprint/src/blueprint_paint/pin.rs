@@ -1,4 +1,5 @@
 //! 共用的引脚位置、标记与标签。单独重绘端点不覆盖节点标签。
+use crate::blueprint_theme::CanvasColors;
 use blueprint_editor::{BlueprintNode, NodeTemplate, PinDirection, PinType};
 use eui::{Renderer, Shadow, StrokeStyle};
 use math::{Color32, Rect, Vec2};
@@ -6,7 +7,6 @@ use math::{Color32, Rect, Vec2};
 use super::{
     BlueprintPaint, PIN_GAP, PIN_TOP, draw_zoomed_text,
     node::{Card, VisibleNode},
-    pin_color,
 };
 
 impl BlueprintPaint {
@@ -91,10 +91,33 @@ impl BlueprintPaint {
         transform: (Vec2, f32),
         pin_index: usize,
     ) {
+        Self::draw_themed_pin_with_pin_state(
+            CanvasColors::default(),
+            renderer,
+            connected,
+            viewport,
+            node,
+            position,
+            transform,
+            pin_index,
+        );
+    }
+
+    pub(crate) fn draw_themed_pin_with_pin_state(
+        colors: CanvasColors,
+        renderer: &mut Renderer<'_>,
+        connected: &std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>,
+        viewport: Rect,
+        node: &BlueprintNode,
+        position: Vec2,
+        transform: (Vec2, f32),
+        pin_index: usize,
+    ) {
         let Some(view) = VisibleNode::new(viewport, node, position, transform) else {
             return;
         };
         view.draw_pin(
+            colors,
             renderer,
             &|pin| connected.contains(&(node.id, pin)),
             pin_index,
@@ -104,6 +127,7 @@ impl BlueprintPaint {
     }
 
     pub(crate) fn draw_pin_marker(
+        colors: CanvasColors,
         renderer: &mut Renderer,
         center: Vec2,
         data_type: PinType,
@@ -112,13 +136,13 @@ impl BlueprintPaint {
         data_stroke: f32,
         hover: f32,
     ) {
-        let color = pin_color(data_type);
+        let color = colors.pin(data_type);
         if data_type == PinType::Flow {
             if hover > 0. {
                 let rect = flow_pin_rect(center, scale);
                 Self::draw_pin_glow(renderer, rect, FLOW_CORNER * scale, color, scale, hover);
             }
-            draw_flow_pin(renderer, center, scale, color, connected);
+            draw_flow_pin(colors, renderer, center, scale, color, connected);
         } else {
             let radius = 5.5 * scale;
             let rect =
@@ -132,7 +156,7 @@ impl BlueprintPaint {
                 Some(if connected {
                     color
                 } else {
-                    Color32::from_rgb(18, 21, 26)
+                    colors.palette.surface
                 }),
                 Some(StrokeStyle::new(color, data_stroke * scale)),
             );
@@ -165,6 +189,7 @@ impl BlueprintPaint {
 impl VisibleNode<'_> {
     pub(super) fn draw_pins(
         &self,
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         is_connected: impl Fn(usize) -> bool,
         skip_pins: Option<&std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>>,
@@ -176,12 +201,20 @@ impl VisibleNode<'_> {
                 continue;
             }
             let skip_marker = skip_pins.is_some_and(|set| set.contains(&(node.id, pin_index)));
-            self.draw_pin(renderer, &is_connected, pin_index, draw_labels, skip_marker);
+            self.draw_pin(
+                colors,
+                renderer,
+                &is_connected,
+                pin_index,
+                draw_labels,
+                skip_marker,
+            );
         }
     }
 
     fn draw_pin(
         &self,
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         is_connected: &impl Fn(usize) -> bool,
         pin_index: usize,
@@ -206,6 +239,7 @@ impl VisibleNode<'_> {
         };
         if !skip_marker {
             BlueprintPaint::draw_pin_marker(
+                colors,
                 renderer,
                 center,
                 pin.data_type,
@@ -220,6 +254,7 @@ impl VisibleNode<'_> {
         }
         if self.card == Card::Method {
             BlueprintPaint::draw_interface_pin_label(
+                colors,
                 renderer,
                 rect,
                 center,
@@ -236,7 +271,7 @@ impl VisibleNode<'_> {
                         renderer,
                         Vec2::new(center.x + 12.0 * scale, label_y),
                         pin.label.as_ref(),
-                        Color32::from_rgb(184, 191, 202),
+                        colors.palette.text,
                         12.0,
                         scale,
                         Some(rect.width() * 0.72),
@@ -248,7 +283,7 @@ impl VisibleNode<'_> {
                         renderer,
                         Vec2::new(center.x - 10.0 * scale - approximate_width, label_y),
                         pin.label.as_ref(),
-                        Color32::from_rgb(184, 191, 202),
+                        colors.palette.text,
                         12.0,
                         scale,
                         Some(rect.width() * 0.44),
@@ -262,13 +297,14 @@ impl VisibleNode<'_> {
 /// 执行端口绘制为带方向折线的紧凑胶囊；轮廓/实心连接态沿用蓝图惯例，
 /// 圆角胶囊形成独特执行流形状，无需大型三角播放图标。
 fn draw_flow_pin(
+    colors: CanvasColors,
     renderer: &mut Renderer<'_>,
     center: Vec2,
     zoom: f32,
     color: Color32,
     connected: bool,
 ) {
-    let interior = Color32::from_rgb(18, 21, 26);
+    let interior = colors.palette.surface;
     let rect = flow_pin_rect(center, zoom);
     renderer.draw_rounded_rect(
         rect,
@@ -306,6 +342,7 @@ pub(super) fn flow_chevron(center: Vec2, zoom: f32) -> [Vec2; 3] {
 
 #[cfg(test)]
 mod tests {
+    use super::super::pin_color;
     use super::*;
     #[test]
     fn hover_adds_one_type_colored_shadow_behind_the_original_pin() {
@@ -315,6 +352,7 @@ mod tests {
                 let mut draw = |hovered| {
                     let mut renderer = Renderer::new(&mut font, None);
                     BlueprintPaint::draw_pin_marker(
+                        Default::default(),
                         &mut renderer,
                         Vec2::ZERO,
                         kind,

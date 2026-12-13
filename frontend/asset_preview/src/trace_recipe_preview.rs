@@ -422,6 +422,7 @@ pub struct TraceRecipePreview {
     model_display_profile: Option<TraceDisplayProfile>,
     model_denoise: render::pathtrace::GpuDenoiseMode,
     model_sampling: Option<ModelSampling>,
+    model_target: Option<u32>,
     #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
     final_requested: bool,
     active: Option<Active>,
@@ -537,6 +538,33 @@ impl TraceRecipePreview {
         self.model_denoise = mode;
     }
 
+    pub(crate) fn set_model_target(&mut self, target: u32) {
+        self.model_target = Some(target);
+        if let Some(a) = &mut self.active
+            && !a.job.cancelled
+            && a.job.target_spp != target
+        {
+            #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+            a.reset_final();
+            a.job.target_spp = target;
+            // Existing sweeps remain valid when extending the target. A lower
+            // limit cannot undo samples that have already been accumulated.
+            if a.job.completed_spp() > target {
+                a.job.tracer.discard_pending_publication();
+                a.job.reset(a.job.camera, a.job.settings);
+                a.retarget_sampling(
+                    a.job.camera,
+                    a.job.settings,
+                    &a.data.clone(),
+                    a.sampling_size,
+                );
+            }
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+        }
+    }
+
     pub(crate) fn set_model_sampling(
         &mut self,
         controls: &crate::model_controls::ModelControlState,
@@ -584,6 +612,7 @@ impl TraceRecipePreview {
         self.pipelines.unwant_current();
         self.model_camera = None;
         self.model_viewport = None;
+        self.model_target = None;
         self.error = None;
         self.cancelled = false;
         self.waiting_admission = false;
@@ -720,6 +749,7 @@ impl TraceRecipePreview {
         let _ = self.interest.set_data(None);
         self.model_camera = None;
         self.model_viewport = None;
+        self.model_target = None;
         self.error = Some(reason.into());
         self.pending_clear = true;
         self.retire_active();
@@ -880,10 +910,11 @@ impl TraceRecipePreview {
             state,
             desired: self.interest.key().cloned(),
             completed_spp: active.map_or(0, |a| a.job.completed_spp()),
-            target_spp: self
-                .interest
-                .data()
-                .map_or(0, |data| data.output().samples_per_pixel),
+            target_spp: self.model_target.unwrap_or_else(|| {
+                self.interest
+                    .data()
+                    .map_or(0, |data| data.output().samples_per_pixel)
+            }),
             working_epoch: active.map(|a| a.job.tracer.epoch()),
             presented,
             presented_source: active
@@ -1151,7 +1182,7 @@ impl TraceRecipePreview {
                 self.model_camera.unwrap_or_else(|| data.camera()),
                 sampling_size[0],
                 sampling_size[1],
-                data.output().samples_per_pixel,
+                self.model_target.unwrap_or(data.output().samples_per_pixel),
             )?;
             // Model normally stays on the GPU. A final filter must explicitly
             // request an admitted snapshot, never an implicit export on cancel.

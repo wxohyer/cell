@@ -48,6 +48,7 @@ pub(super) struct CameraUniform {
     pub(super) content_rect: [f32; 4],
     pub(super) grounded_dome: [f32; 4],
     pub(super) grounded_center: [f32; 4],
+    pub(super) wire_color: [f32; 4],
     lights: [LightUniform; super::area_lighting::MAX_RENDER_LIGHTS],
 }
 impl CameraUniform {
@@ -103,6 +104,7 @@ pub(super) fn camera_uniform(
         content_rect: [0., 0., -1., -1.],
         grounded_dome: [0.; 4],
         grounded_center: [0.; 4],
+        wire_color: [0.25, 0.88, 0.92, 1.],
         eye,
         forward: [
             camera.forward[0] as f32,

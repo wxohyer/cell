@@ -547,12 +547,16 @@ impl BlueprintViews {
                                 .map_err(|error| error.to_string())?;
                         }
                     }
-                    self.state.borrow_mut().viewport.grid.encode_with_mesh(
+                    self.state.borrow_mut().viewport.grid.encode_styled(
                         frame,
                         geometry.bounds,
                         geometry.origin,
                         geometry.scale,
-                        view.render_caches.gpu_presented.get().then(|| gpu.renderer()),
+                        view.render_caches
+                            .gpu_presented
+                            .get()
+                            .then(|| gpu.renderer()),
+                        view.colors().grid_style(),
                     )?;
                     Ok(())
                 })();

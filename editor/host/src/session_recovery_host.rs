@@ -304,7 +304,7 @@ impl RecoveryProject {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub struct RecoveryDrainObservation {
     pub project: ProjectId,
     pub edit_session: ProjectEditSessionId,
@@ -320,7 +320,7 @@ pub struct RecoveryDrainObservation {
     pub observed_published_seq: Option<u64>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl std::fmt::Debug for RecoveryDrainObservation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RecoveryDrainObservation")
@@ -355,19 +355,19 @@ pub struct SessionRecoveryHost {
     projects: Vec<RecoveryProject>,
     bindings: Vec<RecoveryBinding>,
     pending_restores: Vec<PendingRestoreObservation>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     background_publication_held: bool,
 }
 
 impl SessionRecoveryHost {
     /// Isolate tests of unsaved author state from independent autosave timing.
     /// Recovery work and explicit saves still use their original paths.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn hold_background_publication_for_test(&mut self, hold: bool) {
         self.background_publication_held = hold;
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn background_publication_held_for_test(&self) -> bool {
         self.background_publication_held
     }
@@ -468,7 +468,7 @@ impl SessionRecoveryHost {
         project: ProjectId,
         interaction_active: bool,
     ) -> Option<(ProjectSessionHandle, ProjectEditCursor)> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.background_publication_held {
             return None;
         }
@@ -864,7 +864,7 @@ impl SessionRecoveryHost {
         warning
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn tick_after_for_test(&mut self, elapsed_ms: u64) -> Option<String> {
         let mut warning = None;
         for state in &mut self.projects {
@@ -886,7 +886,7 @@ impl SessionRecoveryHost {
                 .any(|binding| binding.retired && binding.retirement_retry)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn owns_source_for_test(&self, source: &ProjectSessionHandle) -> bool {
         self.projects
             .iter()
@@ -899,7 +899,7 @@ impl SessionRecoveryHost {
 
     /// Observe all original-source records without cloning their authority handles.
     /// No record means no recovery owner, never a saved or synced baseline.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn drain_observations_for_test(&self) -> Vec<RecoveryDrainObservation> {
         self.projects
             .iter()
@@ -920,7 +920,7 @@ impl SessionRecoveryHost {
             .collect()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn synced_seq(
         &self,
         project: ProjectId,

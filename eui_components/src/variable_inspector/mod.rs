@@ -1,6 +1,9 @@
 //! A read-only, source-driven inspection surface for live and captured values.
 
-use std::{any::Any, collections::HashMap};
+use std::{
+    any::Any,
+    collections::{BTreeMap, HashMap},
+};
 
 use eui::{
     BoundedSemanticsWidget, Button, ButtonSize, Checkbox, Label, LayoutSupport, Renderer,
@@ -98,8 +101,19 @@ impl VariableInspector {
         context: VariableInspectorContext,
         rows: Vec<VariableInspectorRow>,
     ) -> Result<(), VariableInspectorModelError> {
+        self.set_context_with_type_markers(context, rows, BTreeMap::new())
+    }
+
+    /// Attach optional type swatches by stable row ID. Only accepted rows receive markers.
+    pub fn set_context_with_type_markers(
+        &mut self,
+        context: VariableInspectorContext,
+        rows: Vec<VariableInspectorRow>,
+        markers: BTreeMap<Uuid, eui::ThemedMarker>,
+    ) -> Result<(), VariableInspectorModelError> {
         context.validate()?;
-        let rows = Rows::new(rows)?;
+        let mut rows = Rows::new(rows)?;
+        rows.attach_markers(0, markers);
         let same_session = self.context.as_ref().is_some_and(|prior| {
             prior.comparison_session == context.comparison_session
                 && prior.kind != VariableInspectorContextKind::Fault
@@ -267,6 +281,16 @@ impl VariableInspector {
         request: &VariableInspectorRequest,
         result: Result<VariableInspectorPage, VariableInspectorReadError>,
     ) -> Result<bool, VariableInspectorModelError> {
+        self.apply_page_with_type_markers(request, result, BTreeMap::new())
+    }
+
+    /// Markers from a retired or rejected page cannot change the current view.
+    pub fn apply_page_with_type_markers(
+        &mut self,
+        request: &VariableInspectorRequest,
+        result: Result<VariableInspectorPage, VariableInspectorReadError>,
+        markers: BTreeMap<Uuid, eui::ThemedMarker>,
+    ) -> Result<bool, VariableInspectorModelError> {
         if self.retained
             || self
                 .context
@@ -283,6 +307,7 @@ impl VariableInspector {
         }
         let applied = match result {
             Ok(page) => {
+                let first = self.rows.entries.len();
                 let result = self.rows.apply_page(*request, page);
                 if let Err(error) = result {
                     self.read_errors.insert(
@@ -294,6 +319,8 @@ impl VariableInspector {
                             _ => VariableInspectorReadError::Failed,
                         },
                     );
+                } else {
+                    self.rows.attach_markers(first, markers);
                 }
                 result
             }
@@ -463,10 +490,13 @@ impl VariableInspector {
                         .get(&row.id)
                         .copied()
                         .unwrap_or(row.default_expanded);
-                let projected =
+                let mut projected =
                     TreeGridRow::new(row.id, [row.name.clone(), value, row.type_name.clone()])
                         .with_expanded(expanded)
                         .with_children(!self.retained && row.read_cursor().is_some());
+                if let Some(&marker) = self.rows.type_markers.get(&row.id) {
+                    projected = projected.with_cell_marker(2, marker);
+                }
                 match row.parent {
                     Some(parent) => projected.with_parent(parent),
                     None => projected,

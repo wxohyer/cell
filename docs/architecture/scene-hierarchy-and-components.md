@@ -121,8 +121,8 @@ TRS 编辑操作的是 Scene 内的实例放置根，不能理解成已经支持
 - [light.rs](../../three_d/src/light.rs)：`PunctualLight`、单位与校验。
 - [effects.rs](../../three_d/src/document/effects.rs)：`EffectComponent`、`EffectTarget`、锚点与时钟。
 - [material_bindings.rs](../../three_d/src/document/material_bindings.rs)：`MeshMaterialBinding` 与 `PrefabMaterialBinding`。
-- [scene_execution.rs](../../frontend/scene/src/scene_execution.rs)：`execution_animation` / `inspect_document` 的运行支持范围。
-- [scene_execution_view.rs](../../frontend/scene/src/scene_execution_view.rs)：运行从显式主相机或内存后备相机生成 Mesh/FX/Gaussian 共用位姿。
+- [runtime_overrides.rs](../../player/src/scene/runtime_overrides.rs) 中的 `RuntimeSceneState` 管理各 Animator 的播放相位与运行时覆盖。
+- [execution_view.rs](../../player/src/scene/execution_view.rs) 通过 `RunCameraPlan` 为 Mesh、FX 和 Gaussian 提供共用的相机位姿。
 - [projection.rs](../../three_d/src/projection.rs)：直接 SkinnedMeshRenderer 归一化、Prefab 展开和绘制组件分支。
 
 当前 Scene/Prefab 仅接受 schema 1 的完整当前格式。旧版本、转换与
@@ -239,7 +239,7 @@ SceneControllerState 管理，切换 Scene 时会清空选择。场景中的 Cam
 | Gizmo 的交互和几何 | [scene_interaction.rs](../../frontend/scene_view/src/scene_interaction.rs)、[scene_gizmo.rs](../../frontend/scene_view/src/scene_gizmo.rs) |
 | 视口相机、拾取、临时覆盖、GPU 准备 | [scene_preview.rs](../../frontend/scene_view/src/scene_preview.rs)：`ScenePreview` |
 | 当前场景如何加载资源 | [resource_snapshot.rs](../../editor/scene/src/resource_snapshot.rs)、[scene_load_plan.rs](../../editor/scene/src/scene_load_plan.rs)、[scene_loading.rs](../../app/cell_editor/src/project_controller/scene_loading.rs) |
-| 场景运行与停止、动画/Effect 采样 | [scene_execution.rs](../../frontend/scene/src/scene_execution.rs)、[scene_effects.rs](../../frontend/scene_view/src/scene_effects.rs)、[runtime_scene_host.rs](../../app/cell_editor/src/runtime_scene_host.rs) |
+| 场景运行与停止、动画/Effect 采样 | [ApplicationRun](../../player/src/application.rs)、[scene_effects.rs](../../player/src/scene/scene_effects.rs)、[runtime_scene_host.rs](../../app/cell_editor/src/runtime_scene_host.rs) |
 | 模型导入后如何成为可放置资源 | [static_import.rs](../../editor/scene/src/static_import.rs)、[prefab_import.rs](../../three_d/src/document/prefab_import.rs) |
 
 建议阅读顺序：`SceneDocument` → `SceneComponentKind` → `PrefabDocument` / `ModelAsset` →

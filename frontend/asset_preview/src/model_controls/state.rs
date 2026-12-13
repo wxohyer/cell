@@ -9,6 +9,7 @@ use eui::ExternalImageId;
 use math::Color32;
 
 pub(crate) const MATERIAL_MAP_COUNT: usize = 14;
+pub(crate) const AUTO_TRACE_BACKGROUND: usize = 5;
 pub(super) const DEFAULT_STAGE_COLOR: Color32 = Color32::from_rgb(80, 88, 84);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -137,7 +138,7 @@ impl TraceField {
             Self::Mask => ("Mask 滤波", &["原有 mip", "基底超采样 · 实验"]),
             Self::Diagnostic => ("显示模式", &["完整渲染", "世界法线", "深度"]),
             Self::Denoise => ("实时降噪", &["关闭", "轻度", "标准", "强力"]),
-            Self::Background => ("背景", &["黑色", "环境", "白色", "18% 灰", "透明"]),
+            Self::Background => ("背景", &["黑色", "环境", "白色", "18% 灰", "透明", "自动"]),
             Self::ClampIndirect => (
                 "间接火萤钳制",
                 &["关闭", "5.0 · 强抑制", "10.0 · 标准", "20.0 · 宽松"],
@@ -178,9 +179,9 @@ impl Default for ModelControlState {
             stage_color: DEFAULT_STAGE_COLOR,
             material_slot: 0,
             // Samples=64, Scale=100%, Batch=262k, Display=Filmic, Sampling=Sobol+BlueNoise,
-            // Normal=0, Mask=0, Diagnostic=Beauty, Denoise=Standard, Background=Env, ClampIndirect=10.0
+            // Normal=0, Mask=0, Diagnostic=Beauty, Denoise=Standard, Background=Auto, ClampIndirect=10.0
             // FinalDenoise=OIDN when available.
-            trace_choices: [1, 3, 2, 2, 1, 0, 0, 0, 2, 1, 2, 1],
+            trace_choices: [1, 3, 2, 2, 1, 0, 0, 0, 2, AUTO_TRACE_BACKGROUND, 2, 1],
             trace_bounces: 6,
             trace_filter_glossy: 0.5,
         }

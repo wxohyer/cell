@@ -4,6 +4,7 @@ struct Camera {
     eye: vec4<f32>, forward: vec4<f32>, settings: vec4<f32>, studio: vec4<f32>,
     display_background: vec4<f32>, content_rect: vec4<f32>,
     grounded_dome: vec4<f32>, grounded_center: vec4<f32>,
+    wire_color: vec4<f32>,
     lights: array<Light, 96>,
 }
 @group(0) @binding(0) var<uniform> camera: Camera;

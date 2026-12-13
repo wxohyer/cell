@@ -21,6 +21,7 @@ pub struct Icon {
     svg_uses_style_color: bool,
     style: IconStyle,
     bounds: Rect,
+    theme_style: Option<fn(&crate::Theme, &mut IconStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
     resource_style: bool,
@@ -56,6 +57,7 @@ impl Icon {
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             theme_managed: false,
+            theme_style: None,
             declarative_managed: false,
             resource_style: false,
             explicit_size: None,
@@ -209,6 +211,8 @@ impl Icon {
     pub fn style(&self) -> &IconStyle {
         &self.style
     }
+    theme_style_setter!(IconStyle);
+
     /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut IconStyle {
         self.theme_managed = false;
@@ -359,7 +363,11 @@ impl Widget for Icon {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.apply_resolved_style(self.resolved_theme_style(theme));
+            let mut style = self.resolved_theme_style(theme);
+            if let Some(customize) = self.theme_style {
+                customize(theme, &mut style);
+            }
+            self.apply_resolved_style(style);
         }
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {

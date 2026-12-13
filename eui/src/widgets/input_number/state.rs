@@ -161,6 +161,7 @@ pub(super) struct InputNumberModel {
     pub(super) enabled: bool,
     pub(super) read_only: bool,
     pub(super) error: Option<String>,
+    pub(super) theme_style: Option<fn(&crate::Theme, &mut InputNumberStyle)>,
     pub(super) theme_managed: bool,
     pub(super) declarative_managed: bool,
     pub(super) dirty: bool,
@@ -326,6 +327,7 @@ impl InputNumber {
                 read_only: false,
                 error: None,
                 theme_managed,
+                theme_style: None,
                 declarative_managed: false,
                 dirty: true,
                 layout_dirty: true,
@@ -620,6 +622,8 @@ impl InputNumber {
     pub fn style(&self) -> &InputNumberStyle {
         &self.style
     }
+
+    theme_style_setter!(InputNumberStyle, model);
 
     /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut InputNumberStyle {

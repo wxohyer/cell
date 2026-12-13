@@ -10,7 +10,19 @@ mod release;
 
 impl Widget for View {
     fn apply_theme(&mut self, theme: &eui::Theme) {
-        self.inline_editor.event_once_theme = *theme;
+        self.sync_debug_motion(theme.motion);
+        let colors = crate::blueprint_theme::CanvasColors::from_theme(theme);
+        if self.colors() != colors {
+            self.dirty = true;
+            self.render_caches.canvas_cache.get_mut().key = None;
+            self.render_caches.pan_gpu.get_mut().invalidate();
+            self.render_caches.cache_presented.set(false);
+            self.render_caches.gpu_presented.set(false);
+        }
+        self.theme = *theme;
+        crate::blueprint_theme::theme_input(&mut self.inline_editor.field_input, theme);
+        self.inline_editor.field_select.apply_theme(theme);
+        self.inline_editor.field_checkbox.apply_theme(theme);
         self.inline_editor.event_once_menu.apply_theme(theme);
         self.node_search.apply_theme(theme);
         self.variable_access_menu.apply_theme(theme);

@@ -105,6 +105,7 @@ fn retained_read_only_preview_repaints_and_resets_without_author_actions() {
     scene.update(viewport, Default::default());
     // At the sensing boundary the droplets are still separate. The SDF
     // replaces both normal marker passes until the target leaves range.
+    let surface = eui::Theme::dark().palette.surface;
     let mut marker_vertices = |distance| {
         views.set_pin_effects_preview(Some(preview(PinType::String, distance)));
         views.invalidate_changed_views(&mut scene);
@@ -112,7 +113,7 @@ fn retained_read_only_preview_repaints_and_resets_without_author_actions() {
             .render(viewport)
             .vertices
             .iter()
-            .filter(|v| v.mode == -1. && v.color == math::Color32::from_rgb(18, 21, 26))
+            .filter(|v| v.mode == -1. && v.color == surface)
             .count()
     };
     let outside = marker_vertices(19.);

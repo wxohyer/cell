@@ -176,6 +176,14 @@ impl Widget for AlignmentStripWidget {
     }
     fn apply_theme(&mut self, theme: &Theme) {
         let mut style = SegmentedStyle::from_theme_size(theme, SegmentedSize::Small);
+        if theme.mode == eui::ThemeMode::Light {
+            // 选中底板滑动期间，图标在轨道和底板上都应清晰可见。
+            style.background = theme.palette.elevated;
+            style.visuals.selected.fill = theme.palette.surface;
+            style.visuals.selected.text = theme.palette.accent;
+            style.visuals.selected.border = Some(theme.palette.accent);
+            style.selected_shadow = None;
+        }
         style.icon_size = 18.;
         style.min_size.x = 144.;
         self.control.set_style(style);

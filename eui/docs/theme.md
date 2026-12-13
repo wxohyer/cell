@@ -3,13 +3,18 @@
 `ThemeDefinition` 是主题作者入口，保存配色方案、语义色、共享尺寸、排版与动效配置；
 `resolve` 会验证并生成运行时 `Theme`。Frame 视觉从当前 `Theme` 的语义色即时派生，不再
 保存一份可能与 Palette 漂移的副本。Typography 提供 `font.ui`、`font.body`、
-`font.title`、`font.code` 与 `font.monospace` 语义角色。深色主题采用控件视觉规范中的
-已批准令牌；浅色主题是保持同等
-语义和对比度的实现，不把视觉稿中没有定义的数值伪装成设计稿要求。
+`font.title`、`font.code` 与 `font.monospace` 语义角色。
+默认深色用冷灰区分画布、面板和浮层。Cell Editor 在[外观偏好](../../app/cell_editor/src/global_preferences.rs)
+中另提供中性石墨灰的「深色」和白色面板的「浅色」。控件从当前主题取色，实心强调色上的
+文字和勾选符号使用 `on_accent`，深色分段控件用 `selection_surface()` 作为强调色文字的背景。
 
 `ThemeTypography` 同时提供 Ant Design 归一化的排版 Token：正文 14 px / 1.5714，
 Title 1–5 为 38/30/24/20/16 px，并分别使用对应行高。`FontRole` 只负责字体族与 fallback；
 Typography Token 负责字号、行高和 `strong_weight`，两者不可混为同一个概念。
+
+列表选项和树表单元格可通过 `SelectOption::with_marker`、`TreeGridRow::with_cell_marker`
+附加 [`ThemedMarker`](../src/widgets/marker.rs)。调用方提供两套颜色，控件按当前主题选色。
+色标只辅助辨认，保留文字、选项 ID 和无障碍名称。空间不足时优先显示文字。
 
 声明式 Label 可用 `font-family` 覆盖语义角色；字体族由 `FontManager` 解析，Widget 不
 接触字体路径。详见[字体系统](fonts.md)。
@@ -37,6 +42,16 @@ fn reduce_motion(runtime: &mut UiRuntime) {
 `Theme::validate` 是主题进入运行时前的统一门槛：尺寸令牌必须为有限有效值，语义色必须
 不透明，正文与次要正文在 Surface/Canvas 上至少达到 4.5:1 对比度。`UiScene`、`UiRuntime`
 和 `DeclarativeUi` 的 `set_theme` 返回 `Result`；失败时保留原主题与当前控件状态。
+
+## 浅色主题与动态控件
+
+浅色模式把工作区（`canvas`）、白色面板（`surface`）、输入表面（`field`）和悬停层（`elevated`）分开。正文使用 `text`，辅助说明使用 `muted`，实心强调色按钮上的文字使用 `on-accent`。活动页签的浅蓝底由 `ThemePalette::selection_surface` 生成。需要在两种不透明令牌间取色阶时可用 `ThemePalette::blend`，混色比例表示第二个颜色的权重。
+
+在已运行的场景中挂载新控件时，使用场景已校验的 `theme.apply_to_subtree(root.as_mut())` 将主题传给整棵新子树，包括隐藏和折叠的子项。工作台页签、属性行和过滤后生成的组件卡片都走这条路径。整窗换肤仍通过运行时的 `set_theme` 或带挂载输出的声明式更新入口，以便重新解析 CSS 令牌和刷新已绘制的内容。
+
+组合控件构建时可用 `set_theme_style` 注册一个无捕获的样式函数，例如 `input.set_theme_style(|_, style| style.min_size.y = 28.)`。它先使用默认主题初始化，挂载和换肤时再基于当前主题的基础样式执行。后一次注册会覆盖前一次。需要完整接管样式时使用 `style_mut` 或 `with_style`。声明式控件通过 CSS 令牌定制，避免混用两种样式来源。
+
+只需临时显示混合值或单位提示时，使用 `Select::set_placeholder_override`，传入 `None` 恢复原样式的提示。这样不会因修改提示文字而接管边框、背景和弹层的主题样式。
 
 ## 颜色空间
 

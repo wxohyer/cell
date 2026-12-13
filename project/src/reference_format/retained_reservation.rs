@@ -7,7 +7,7 @@
 //! controls and owned ledger edge arrays; successful measurement neither clones
 //! nor allocates (overflow uses the existing bounded error diagnostic).
 //!
-//! The BTree bound uses pinned Rust1.99 alloc::collections::btree:11 key/value
+//! The BTree bound uses pinned Rust 1.100.1 alloc::collections::btree:11 key/value
 //! slots,12 child edges, non-root minimum5 keys. At most1+(n-1)/5 nodes; reserve
 //! one possible retained root even when empty. Every modeled node includes all
 //! slots, all child links, four header words, four allocation-slack words and
@@ -182,7 +182,7 @@ pub(crate) fn regular_projection_peak(
     output_metadata = add(output_metadata, mul(index_nodes, arc_control::<u128>()?)?)?;
 
     // 原refs Vec、最终Arc slice及Frame.new_objects Vec可以同时存活。
-    // Vec collect/push沿固定Rust1.99 RawVec策略；以2*(原cap+新增+4)覆盖增长。
+    // Vec collect/push沿固定Rust 1.100.1 RawVec策略；以2*(原cap+新增+4)覆盖增长。
     // 此处是受控capacity政策，不承诺allocator实际分配页/usable-size。
     let ref_vectors = mul(
         2,

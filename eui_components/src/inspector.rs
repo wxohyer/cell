@@ -23,16 +23,14 @@ macro_rules! inspector_styles {
   header-hover-background: token(color.elevated); body-background: #00000000; color: token(color.text);
 }
 .inspector-subgroup { header-height: 28; header-padding: 6 18; header-hover-background: token(color.surface); }
-.inspector-label { font-size: 12; color: #bbc2ce; padding: 0; }
+.inspector-label { font-size: 12; color: token(color.text); padding: 0; }
 .inspector-text {
-  min-height: 24; padding: 3 5; font-size: 12; background: #232933;
-  border-color: #3c4656; border-width: 1; corner-radius: 2; color: #cdd6e2;
+  min-height: 24; padding: 3 5; font-size: 12; border-width: 1; corner-radius: 2;
 }
 .inspector-number {
-  height: 24; padding: 3 5; font-size: 12; background: #232933;
-  border-color: #3c4656; border-width: 1; corner-radius: 2; color: #cdd6e2;
+  height: 24; padding: 3 5; font-size: 12; border-width: 1; corner-radius: 2;
 }
-.inspector-choice { min-height: 24; font-size: 12; background: #232933; border-color: #3c4656; color: #cdd6e2; }
+.inspector-choice { min-height: 24; font-size: 12; }
 .inspector-checkbox { width: 18; height: 18; padding: 0; }
 .inspector-note { font-size: 10; color: token(color.muted); padding: 0; }
 .inspector-reset { font-size: 10; padding: 0; background: token(color.field); color: token(color.muted); border-color: token(color.border); corner-radius: 2; }
@@ -302,6 +300,8 @@ impl<K: Ord + Clone, M> InspectorPanel<K, M> {
                 continue;
             }
             let mut row = build(key)?;
+            // 这些行在 Scene 首次应用主题后才挂载。未声明样式的组合控件也要从首帧跟随当前主题。
+            scene.theme().apply_to_subtree(row.root.as_mut());
             let id = row.root.id();
             row.sources.push(id);
             let mut local = HashSet::new();

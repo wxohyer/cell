@@ -262,6 +262,50 @@ impl UiAuthorCommandPlan {
         })
     }
 
+    pub fn duplicate_nodes_with_slots(
+        asset: Option<AssetId>,
+        root: Option<NodeId>,
+        edits: Vec<(NodeId, StoredSlot)>,
+    ) -> Result<Self, UiAuthorPlanError> {
+        let edits = edits
+            .into_iter()
+            .filter(|(node, _)| Some(*node) != root)
+            .collect::<Vec<_>>();
+        let target = edits.first().map(|(node, _)| *node).ok_or_else(|| {
+            UiAuthorPlanError::new(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请选择可复制的非根 UI 节点",
+            )
+        })?;
+        let asset = asset.ok_or_else(|| {
+            UiAuthorPlanError::new(ProjectSessionErrorCode::InvalidTarget, "未打开 UI 资源")
+        })?;
+        let values = edits
+            .into_iter()
+            .map(|(node, slot)| {
+                let slot = UiProjectAdapter::slot_value(&slot).map_err(|error| {
+                    UiAuthorPlanError::new(
+                        ProjectSessionErrorCode::InvalidRequest,
+                        error.to_string(),
+                    )
+                })?;
+                Ok(SemanticValue::Object(BTreeMap::from([
+                    (
+                        name("ui.node"),
+                        SemanticValue::Reference(Box::new(widget_ref(asset, node))),
+                    ),
+                    (name("ui.slot"), slot),
+                ])))
+            })
+            .collect::<Result<Vec<_>, UiAuthorPlanError>>()?;
+        Ok(Self {
+            asset,
+            target,
+            operation: "ui.widget_duplicate",
+            arguments: BTreeMap::from([(name("ui.edits"), SemanticValue::List(values))]),
+        })
+    }
+
     pub fn reorder(
         asset: Option<AssetId>,
         node: NodeId,

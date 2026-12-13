@@ -1,5 +1,6 @@
 //! 可丢弃的参数手柄；冻结求解器只返回候选，不持有作者状态。
 //! 输入适配器先解析命中与局部位置，再发送编辑器意图。
+use crate::scene_helpers::GuideColors;
 use cell_3d::{
     document::SceneComponentKind,
     parametric::{Curve, CurvePointId, HandleSide, HandleType, SplineType},
@@ -13,9 +14,6 @@ type M4 = [[f64; 4]; 4];
 const MIN_SIZE: f64 = 0.0001;
 const MAX_SIZE: f64 = 100_000.;
 const HIT_RADIUS: f32 = 9.;
-const COLOR: [f32; 4] = [0.94, 0.69, 0.23, 1.];
-const SELECTED_COLOR: [f32; 4] = [1.0, 0.56, 0.14, 1.];
-const ACTIVE_COLOR: [f32; 4] = [1., 0.95, 0.72, 1.];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dimension {
@@ -255,13 +253,15 @@ fn visible_handles(kind: &SceneComponentKind, controls: bool) -> Vec<LocalHandle
 }
 
 /// Blender 贝塞尔手柄 4 色规范。
-fn handle_type_color(handle_type: HandleType) -> [f32; 4] {
+fn handle_type_color(colors: &GuideColors, handle_type: HandleType) -> [f32; 4] {
+    let [red, green, blue] = colors.axes;
     match handle_type {
-        HandleType::Free => [0.75, 0.22, 0.22, 0.9],
-        HandleType::Auto => [0.78, 0.72, 0.24, 0.9],
-        HandleType::Vector => [0.35, 0.72, 0.35, 0.9],
-        HandleType::Aligned => [0.85, 0.42, 0.68, 0.9],
+        HandleType::Free => red,
+        HandleType::Auto => colors.guide,
+        HandleType::Vector => green,
+        HandleType::Aligned => std::array::from_fn(|i| (red[i] + blue[i]) * 0.5),
     }
+    .map(|v| v * 0.9)
 }
 
 /// 设备无关编辑，携带稳定目标和以局部米为单位的位置。
@@ -618,6 +618,23 @@ impl ParameterGeometry {
         active: Option<ParameterHandle>,
         selected_points: &BTreeSet<CurvePointId>,
     ) -> GizmoMesh {
+        self.mesh_with_colors(
+            &GuideColors::default(),
+            candidate,
+            hover,
+            active,
+            selected_points,
+        )
+    }
+
+    pub(crate) fn mesh_with_colors(
+        &self,
+        colors: &GuideColors,
+        candidate: Option<&SceneComponentKind>,
+        hover: Option<ParameterHandle>,
+        active: Option<ParameterHandle>,
+        selected_points: &BTreeSet<CurvePointId>,
+    ) -> GizmoMesh {
         let component = candidate.unwrap_or(&self.original);
         let mut mesh = GizmoMesh::default();
         let handles = visible_handles(component, self.curve_controls);
@@ -636,13 +653,13 @@ impl ParameterGeometry {
                                 &mut mesh,
                                 point.co,
                                 point.handle_left,
-                                handle_type_color(point.handle_left_type),
+                                handle_type_color(colors, point.handle_left_type),
                             );
                             self.local_line(
                                 &mut mesh,
                                 point.co,
                                 point.handle_right,
-                                handle_type_color(point.handle_right_type),
+                                handle_type_color(colors, point.handle_right_type),
                             );
                         }
                     }
@@ -653,7 +670,7 @@ impl ParameterGeometry {
                                 &mut mesh,
                                 [pair[0].co[0], pair[0].co[1], pair[0].co[2]],
                                 [pair[1].co[0], pair[1].co[1], pair[1].co[2]],
-                                [0.50, 0.36, 0.11, 0.65],
+                                colors.guide.map(|v| v * 0.65),
                             );
                         }
                         if spline.use_cyclic_u && pts.len() >= 2 {
@@ -663,7 +680,7 @@ impl ParameterGeometry {
                                 &mut mesh,
                                 [last.co[0], last.co[1], last.co[2]],
                                 [first.co[0], first.co[1], first.co[2]],
-                                [0.50, 0.36, 0.11, 0.65],
+                                colors.guide.map(|v| v * 0.65),
                             );
                         }
                     }
@@ -679,16 +696,16 @@ impl ParameterGeometry {
                 .point_id()
                 .is_some_and(|id| selected_points.contains(&id));
             let color = if active == Some(h.handle) || hover == Some(h.handle) {
-                ACTIVE_COLOR
+                colors.hover
             } else if is_selected {
-                SELECTED_COLOR
+                colors.selection
             } else {
-                COLOR
+                colors.guide
             };
             if let Some(axis) = h.axis {
                 let mut start = h.position;
                 start[axis] = 0.;
-                self.local_line(&mut mesh, start, h.position, [0.70, 0.51, 0.16, 0.8]);
+                self.local_line(&mut mesh, start, h.position, colors.guide.map(|v| v * 0.8));
             }
             let radius = if matches!(h.handle, ParameterHandle::BezierTangent(..)) {
                 4.
@@ -1005,11 +1022,14 @@ impl CurveModalSolver {
     }
     /// 绘制 Blender 风格的轴向/平面锁定辅助线与旋转/缩放枢轴连线。
     pub fn overlay_mesh(&self, cursor: Option<Vec2>) -> GizmoMesh {
-        const AXIS_COLORS: [[f32; 4]; 3] = [
-            [0.92, 0.25, 0.25, 0.85],
-            [0.35, 0.82, 0.28, 0.85],
-            [0.25, 0.55, 0.96, 0.85],
-        ];
+        self.overlay_mesh_with_colors(cursor, &GuideColors::default())
+    }
+
+    pub(crate) fn overlay_mesh_with_colors(
+        &self,
+        cursor: Option<Vec2>,
+        colors: &GuideColors,
+    ) -> GizmoMesh {
         let mut mesh = GizmoMesh::default();
         let draw_axis = |mesh: &mut GizmoMesh, axis: usize| {
             let Some((p0, _)) = self.geometry.project(self.pivot_local) else {
@@ -1032,7 +1052,12 @@ impl CurveModalSolver {
             }
             let dir = delta / len;
             let span = self.geometry.size.x.max(self.geometry.size.y) * 1.5;
-            line(mesh, p0 - dir * span, p0 + dir * span, AXIS_COLORS[axis]);
+            line(
+                mesh,
+                p0 - dir * span,
+                p0 + dir * span,
+                colors.axes[axis].map(|v| v * 0.85),
+            );
         };
         match self.constraint {
             AxisConstraint::Axis(a) if a < 3 => draw_axis(&mut mesh, a),
@@ -1052,9 +1077,14 @@ impl CurveModalSolver {
                 | CurveModalOp::Tilt
                 | CurveModalOp::Radius
         ) {
-            marker(&mut mesh, self.pivot_pixel, 4.5, true, ACTIVE_COLOR);
+            marker(&mut mesh, self.pivot_pixel, 4.5, true, colors.hover);
             if let Some(cursor) = cursor {
-                line(&mut mesh, self.pivot_pixel, cursor, [0.85, 0.85, 0.85, 0.6]);
+                line(
+                    &mut mesh,
+                    self.pivot_pixel,
+                    cursor,
+                    colors.wire.map(|v| v * 0.6),
+                );
             }
         }
         mesh
@@ -1618,7 +1648,22 @@ mod tests {
         assert!((moved.splines[0].points[0].co[0] - curve.splines[0].points[0].co[0]).abs() > 0.05);
         assert!((moved.splines[0].points[0].co[1] - curve.splines[0].points[0].co[1]).abs() < 1e-6);
         assert!((moved.splines[0].points[0].co[2] - curve.splines[0].points[0].co[2]).abs() < 1e-6);
-        assert!(!solver.overlay_mesh(Some(start + Vec2::new(40., -30.))).vertices.is_empty());
+        for palette in [
+            render::three_d::ViewportPalette::dark(),
+            render::three_d::ViewportPalette::light(),
+        ] {
+            let colors = GuideColors::from(palette);
+            let mesh = solver.overlay_mesh_with_colors(Some(start + Vec2::new(40., -30.)), &colors);
+            assert!(!mesh.vertices.is_empty());
+            for vertex in mesh.vertices {
+                assert_eq!(vertex.color, colors.axes[0].map(|v| v * 0.85));
+                assert!(
+                    vertex.color[..3]
+                        .iter()
+                        .all(|v| (0. ..=vertex.color[3]).contains(v))
+                );
+            }
+        }
     }
 
     #[test]

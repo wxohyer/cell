@@ -805,7 +805,7 @@ impl CellEditor {
                         ),
                         item(
                             PrimaryAction::ParticleWhiteBg,
-                            "浅色背景",
+                            "白色背景",
                             "cell/editor/preview",
                             visible,
                             tb.white_background,
@@ -971,7 +971,8 @@ impl CellEditor {
             if self.model_titlebar_owner == Some(owner) {
                 return controls_changed;
             }
-            let modes = document.mount_workbench_mode_switch();
+            let mut modes = document.mount_workbench_mode_switch();
+            self.declarative.theme().apply_to_subtree(&mut modes);
             self.model_titlebar_owner = Some(owner);
             self.editor_titlebar = None;
             self.with_workbench_mut(|w| {

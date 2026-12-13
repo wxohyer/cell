@@ -520,7 +520,14 @@ impl DebuggerView {
                 .map(|(index, text)| {
                     let (text, clipped) = bounded_text(text, 64, 1);
                     truncated |= clipped;
-                    SelectOption::new(index.to_string(), text)
+                    let option = SelectOption::new(index.to_string(), text);
+                    if id == "debug-watch-pin"
+                        && let Some(&Some(marker)) = model.pin_markers.get(index)
+                    {
+                        option.with_marker(marker)
+                    } else {
+                        option
+                    }
                 })
                 .collect();
             projection::select(
@@ -1146,6 +1153,9 @@ mod inspection_tests {
             frames: vec!["frame".into()],
             selected_frame: Some(5),
             pin_choices: vec!["pin".into()],
+            pin_markers: vec![crate::variable_inspection::debug_type_marker(
+                &blueprint::ValueType::Int,
+            )],
             selected_pin: Some(5),
             watches: vec!["watch".into()],
             selected_watch: Some(5),
@@ -1178,7 +1188,14 @@ mod inspection_tests {
                 ui.runtime()
                     .scene()
                     .with_widget(view.template.id(name).unwrap(), |widget| {
-                        widget.as_any().downcast_ref::<Select>().unwrap().selected()
+                        let select = widget.as_any().downcast_ref::<Select>().unwrap();
+                        let marker = if name == "debug-watch-pin" {
+                            inspection.pin_markers[0]
+                        } else {
+                            None
+                        };
+                        assert_eq!(select.options()[0].marker(), marker);
+                        select.selected()
                     }),
                 Some(None)
             );
@@ -1230,6 +1247,9 @@ mod inspection_tests {
                 group: "parameters".into(),
                 name: "count".into(),
                 type_name: "Int".into(),
+                type_marker: crate::variable_inspection::debug_type_marker(
+                    &blueprint::ValueType::Int,
+                ),
                 value: "7".into(),
                 state: "ready".into(),
                 depth: 0,
@@ -1238,6 +1258,9 @@ mod inspection_tests {
                 group: "instance".into(),
                 name: "message".into(),
                 type_name: "Text".into(),
+                type_marker: crate::variable_inspection::debug_type_marker(
+                    &blueprint::ValueType::Text,
+                ),
                 value: "[redacted]".into(),
                 state: "retained".into(),
                 depth: 0,
@@ -1273,6 +1296,10 @@ mod inspection_tests {
                 );
                 tree.perform_semantics_action(count.id, &eui::SemanticsAction::Activate)
                     .unwrap();
+                let selected = tree.selected().unwrap();
+                let marker = inspection.frame_values[0].type_marker.unwrap();
+                assert_eq!(tree.cell_marker(selected, 1), Some(marker));
+                assert_eq!(tree.cell_marker(selected, 2), None);
                 tree.perform_semantics_action(rows[0].id, &eui::SemanticsAction::Collapse)
                     .unwrap();
             })

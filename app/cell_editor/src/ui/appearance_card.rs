@@ -238,84 +238,60 @@ impl Widget for AppearanceCard {
             );
         }
 
-        // 1) 缩略图背景（画布底色）
+        // 预览始终取候选主题，焦点、勾选及按下反馈取当前主题。
         renderer.draw_rounded_rect_aa(preview, radii, Some(palette.canvas), None);
-
-        // 2) 缩略图内部迷你工作台预览（裁剪在缩略图区域内）
-        renderer.push_clip(preview);
-        let p = preview.min;
-        let w = preview.width();
-        let h = preview.height();
-
-        // 顶部细栏
-        let header = Rect::from_min_max(p, Vec2::new(p.x + w, p.y + 11.0));
-        renderer.draw_rect(header, Some(palette.surface), None);
-        // 顶部左上圆点装饰
-        let top_dot = Rect::from_min_max(p + Vec2::new(6.0, 3.5), p + Vec2::new(10.0, 7.5));
-        renderer.draw_rounded_rect_aa(top_dot, CornerRadii::same(2.0), Some(palette.muted), None);
-
-        // 左上浮动工具栏 + 强调色胶囊
-        let bar_rect = Rect::from_min_max(
-            p + Vec2::new(6.0, 14.0),
-            p + Vec2::new((w * 0.62).min(56.0), 30.0),
-        );
-        renderer.draw_rounded_rect_aa(
-            bar_rect,
-            CornerRadii::same(4.0),
-            Some(palette.elevated),
-            Some(StrokeStyle::new(palette.border, 1.0)),
-        );
-        let pill_rect = Rect::from_min_max(
-            bar_rect.min + Vec2::new(5.0, 5.0),
-            bar_rect.max - Vec2::new(5.0, 5.0),
-        );
-        renderer.draw_rounded_rect_aa(
-            pill_rect,
-            CornerRadii::same(3.0),
-            Some(palette.accent),
-            None,
-        );
-
-        // 右下重叠窗口卡片 + 窗口三色圆点
-        let card_rect = Rect::from_min_max(
-            p + Vec2::new(w * 0.30, h * 0.57),
-            p + Vec2::new(w - 3.0, h + 4.0),
-        );
-        renderer.draw_rounded_rect_aa(
-            card_rect,
-            CornerRadii::same(6.0),
-            Some(palette.surface),
-            Some(StrokeStyle::new(palette.border, 1.0)),
-        );
-        let dots = [
-            Color32::from_rgb(0xff, 0x5f, 0x57),
-            Color32::from_rgb(0xfe, 0xbc, 0x2e),
-            Color32::from_rgb(0x28, 0xc8, 0x40),
-        ];
-        for (index, dot_color) in dots.into_iter().enumerate() {
-            let cx = card_rect.min.x + 12.0 + index as f32 * 10.5;
-            let cy = card_rect.min.y + 11.5;
-            let dot = Rect::from_min_max(Vec2::new(cx - 3.0, cy - 3.0), Vec2::new(cx + 3.0, cy + 3.0));
-            renderer.draw_rounded_rect_aa(dot, CornerRadii::same(3.0), Some(dot_color), None);
-        }
-        renderer.pop_clip();
-
-        // 3) 缩略图边框（选中高亮 / 悬停 / 常规）
-        let stroke = if self.selected {
-            StrokeStyle::new(self.active_palette.accent, 2.5)
-        } else if self.hovered {
-            let [r, g, b, _] = self.active_palette.accent.to_rgba();
-            StrokeStyle::new(Color32::from_rgba_unmultiplied(r, g, b, 175), 1.5)
-        } else {
-            StrokeStyle::new(self.active_palette.border, 1.0)
+        let scale = (preview.width() / PREVIEW_WIDTH).min(preview.height() / PREVIEW_HEIGHT);
+        let origin =
+            preview.min + (preview.size() - Vec2::new(PREVIEW_WIDTH, PREVIEW_HEIGHT) * scale) * 0.5;
+        let mut block = |x, y, w, h, color: Color32| {
+            let min = origin + Vec2::new(x, y) * scale;
+            let rect = Rect::from_min_max(min, min + Vec2::new(w, h) * scale);
+            renderer.draw_rounded_rect_aa(rect, CornerRadii::same(1.5 * scale), Some(color), None);
         };
-        renderer.draw_rounded_rect_aa(preview, radii, None, Some(stroke));
+        // 标题栏、左侧层级、画板和右侧字段。用同一布局比较三套实际色板。
+        block(5., 4., 78., 7., palette.surface);
+        block(9., 6., 10., 3., palette.muted);
+        block(24., 6., 16., 3., palette.accent);
+        block(4., 13., 20., 38., palette.surface);
+        block(6., 17., 16., 6., palette.selection_surface());
+        block(8., 19., 11., 2., palette.accent);
+        block(9., 27., 10., 2., palette.muted);
+        block(9., 34., 7., 2., palette.muted);
+        block(30., 22., 28., 19., palette.elevated);
+        block(35., 27., 11., 2., palette.text);
+        block(35., 33., 18., 4., palette.accent);
+        block(64., 13., 20., 38., palette.surface);
+        for y in [17., 25., 33.] {
+            block(67., y, 14., 5., palette.field);
+        }
 
-        // 4) 居中标签文字（默认 / 浅色 / 深色）
+        let active = self.active_palette;
+        let stroke = if self.selected || (self.pressed && self.hovered) {
+            StrokeStyle::new(active.accent, 2.)
+        } else if self.hovered {
+            StrokeStyle::new(ThemePalette::blend(active.border, active.accent, 0.7), 1.5)
+        } else {
+            StrokeStyle::new(active.border, 1.)
+        };
+        let pressed = (self.pressed && self.hovered).then(|| active.accent.with_alpha(32));
+        renderer.draw_rounded_rect_aa(preview, radii, pressed, Some(stroke));
+        if self.selected && scale >= 0.75 {
+            let center = preview.max - Vec2::splat(11.);
+            renderer.draw_circle(center, 7., Some(active.accent), None);
+            renderer.draw_polyline_aa(
+                &[
+                    center + Vec2::new(-3., 0.),
+                    center + Vec2::new(-1., 2.),
+                    center + Vec2::new(3., -2.),
+                ],
+                StrokeStyle::new(active.on_accent, 1.6),
+            );
+        }
+
         let label = self.appearance.label();
         let label_top = preview.max.y + LABEL_GAP;
         let label_color = if self.selected {
-            self.active_palette.text
+            self.active_palette.accent
         } else {
             self.active_palette.muted
         };

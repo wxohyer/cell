@@ -46,6 +46,7 @@ pub struct ParticleTimelineWidget {
     phase: f64,
     tracks: Vec<TimelineTrack>,
     scrubbing: bool,
+    palette: eui::ThemePalette,
     dirty: bool,
 }
 
@@ -58,6 +59,7 @@ impl ParticleTimelineWidget {
             phase: 0.,
             tracks: Vec::new(),
             scrubbing: false,
+            palette: Theme::default().palette,
             dirty: true,
         }
     }
@@ -229,14 +231,15 @@ impl Widget for ParticleTimelineWidget {
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        let palette = self.palette;
         if self.bounds.width() <= LABEL_COL_WIDTH + 16. || self.bounds.height() <= RULER_HEIGHT {
             return;
         }
         // Background
         renderer.draw_rect(
             self.bounds,
-            Some(Color32::from_rgb(16, 20, 26)),
-            Some(StrokeStyle::new(Color32::from_rgb(38, 46, 58), 1.)),
+            Some(palette.field),
+            Some(StrokeStyle::new(palette.border, 1.)),
         );
         let area = self.track_area();
         // Left label column divider
@@ -245,7 +248,7 @@ impl Widget for ParticleTimelineWidget {
                 Vec2::new(area.min.x, self.bounds.min.y),
                 Vec2::new(area.min.x, self.bounds.max.y),
             ],
-            StrokeStyle::new(Color32::from_rgb(42, 50, 62), 1.),
+            StrokeStyle::new(palette.border, 1.),
             false,
         );
         // Ruler background
@@ -253,11 +256,11 @@ impl Widget for ParticleTimelineWidget {
             self.bounds.min,
             Vec2::new(self.bounds.max.x, self.bounds.min.y + RULER_HEIGHT),
         );
-        renderer.draw_rect(ruler_rect, Some(Color32::from_rgb(22, 27, 35)), None);
+        renderer.draw_rect(ruler_rect, Some(palette.elevated), None);
         renderer.draw_text(
             self.bounds.min + Vec2::new(8., 4.),
             "轨道 / 时间轴",
-            Color32::from_rgb(148, 163, 184),
+            palette.muted,
             10.,
             None,
         );
@@ -272,7 +275,7 @@ impl Widget for ParticleTimelineWidget {
                     Vec2::new(x, self.bounds.min.y + RULER_HEIGHT - 5.),
                     Vec2::new(x, self.bounds.max.y),
                 ],
-                StrokeStyle::new(Color32::from_rgba_unmultiplied(148, 163, 184, 34), 1.),
+                StrokeStyle::new(palette.border, 1.),
                 false,
             );
             let label = format!("{:.2}s", dur_sec * f64::from(frac));
@@ -280,7 +283,7 @@ impl Widget for ParticleTimelineWidget {
             renderer.draw_text(
                 Vec2::new(text_x, self.bounds.min.y + 4.),
                 &label,
-                Color32::from_rgb(148, 163, 184),
+                palette.muted,
                 9.5,
                 None,
             );
@@ -298,26 +301,22 @@ impl Widget for ParticleTimelineWidget {
                 Vec2::new(self.bounds.max.x, y0 + TRACK_HEIGHT),
             );
             if track.selected {
-                renderer.draw_rect(
-                    row_rect,
-                    Some(Color32::from_rgba_unmultiplied(56, 189, 248, 28)),
-                    None,
-                );
+                renderer.draw_rect(row_rect, Some(palette.selection_surface()), None);
                 renderer.draw_rect(
                     Rect::from_min_max(
                         Vec2::new(self.bounds.min.x, y0 + 2.),
                         Vec2::new(self.bounds.min.x + 3., y0 + TRACK_HEIGHT - 2.),
                     ),
-                    Some(Color32::from_rgb(56, 189, 248)),
+                    Some(palette.accent),
                     None,
                 );
             }
             let text_color = if !track.visible {
-                Color32::from_rgb(100, 116, 139)
+                palette.muted
             } else if track.selected {
-                Color32::from_rgb(241, 245, 249)
+                palette.accent
             } else {
-                Color32::from_rgb(203, 213, 225)
+                palette.text
             };
             renderer.draw_text(
                 Vec2::new(self.bounds.min.x + 8., y0 + 5.),
@@ -336,19 +335,18 @@ impl Widget for ParticleTimelineWidget {
                 Vec2::new(bar_x0, y0 + 5.),
                 Vec2::new(bar_x1, y0 + TRACK_HEIGHT - 5.),
             );
-            let alpha = if track.visible { 190 } else { 55 };
-            let bar_color = match track.kind {
-                TrackKind::Emitter => Color32::from_rgba_unmultiplied(56, 189, 248, alpha),
-                TrackKind::Surface => Color32::from_rgba_unmultiplied(192, 132, 252, alpha),
-                TrackKind::Volume => Color32::from_rgba_unmultiplied(251, 146, 60, alpha),
+            let ink = match track.kind {
+                TrackKind::Emitter => palette.accent,
+                TrackKind::Surface => eui::ThemePalette::blend(palette.accent, palette.danger, 0.5),
+                TrackKind::Volume => palette.warning,
             };
+            let alpha = if track.visible { 190 } else { 55 };
+            let bar_color = Color32::from_rgba_unmultiplied(ink.r(), ink.g(), ink.b(), alpha);
             renderer.draw_rounded_rect(
                 bar_rect,
                 CornerRadii::same(3.),
                 Some(bar_color),
-                track
-                    .selected
-                    .then(|| StrokeStyle::new(Color32::from_rgb(224, 242, 254), 1.)),
+                track.selected.then(|| StrokeStyle::new(palette.text, 1.)),
             );
 
             // Burst diamond markers
@@ -363,8 +361,8 @@ impl Widget for ParticleTimelineWidget {
                         Vec2::new(bx, cy + d),
                         Vec2::new(bx - d, cy),
                     ],
-                    Some(Color32::from_rgb(251, 191, 36)),
-                    Some(StrokeStyle::new(Color32::from_rgb(15, 23, 42), 1.)),
+                    Some(palette.warning),
+                    Some(StrokeStyle::new(palette.field, 1.)),
                 );
             }
         }
@@ -376,7 +374,7 @@ impl Widget for ParticleTimelineWidget {
                 Vec2::new(px, self.bounds.min.y + 4.),
                 Vec2::new(px, self.bounds.max.y),
             ],
-            StrokeStyle::new(Color32::from_rgb(248, 113, 113), 1.5),
+            StrokeStyle::new(palette.danger, 1.5),
             false,
         );
         renderer.draw_polygon_aa(
@@ -385,7 +383,7 @@ impl Widget for ParticleTimelineWidget {
                 Vec2::new(px + 5., self.bounds.min.y + 2.),
                 Vec2::new(px, self.bounds.min.y + 10.),
             ],
-            Some(Color32::from_rgb(248, 113, 113)),
+            Some(palette.danger),
             None,
         );
     }
@@ -402,8 +400,11 @@ impl Widget for ParticleTimelineWidget {
         self.dirty = false;
     }
 
-    fn apply_theme(&mut self, _theme: &Theme) {
-        self.dirty = true;
+    fn apply_theme(&mut self, theme: &Theme) {
+        if self.palette != theme.palette {
+            self.palette = theme.palette;
+            self.dirty = true;
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

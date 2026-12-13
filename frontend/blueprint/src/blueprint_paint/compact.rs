@@ -1,7 +1,8 @@
 //! Compact data operators and assignment cards. Geometry remains a view concern.
+use crate::blueprint_theme::CanvasColors;
 use blueprint_editor::{BlueprintNode, CompareMode, NodeProperty, NodeTemplate};
 use eui::{Renderer, Shadow, StrokeStyle};
-use math::{Color32, Rect, Vec2};
+use math::{Rect, Vec2};
 
 use super::{BlueprintPaint, draw_zoomed_text};
 
@@ -52,6 +53,7 @@ impl BlueprintPaint {
     }
 
     pub(super) fn draw_get(
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         node: &BlueprintNode,
         min: Vec2,
@@ -61,19 +63,19 @@ impl BlueprintPaint {
     ) {
         let rect = Self::get_rect(node, title, min, scale);
         let stroke = if selected {
-            Color32::from_rgb(81, 202, 237)
+            colors.palette.accent
         } else if node.enabled {
-            Color32::from_rgb(76, 92, 110)
+            colors.outline()
         } else {
-            Color32::from_rgb(64, 68, 76)
+            colors.palette.border
         };
         renderer.draw_rounded_rect_with_shadow(
             rect,
             rect.height() * 0.5,
             Some(if node.enabled {
-                Color32::from_rgb(25, 33, 43)
+                colors.palette.surface
             } else {
-                Color32::from_rgb(31, 32, 36)
+                colors.palette.field
             }),
             Some(StrokeStyle::new(
                 stroke,
@@ -83,7 +85,7 @@ impl BlueprintPaint {
                 offset: Vec2::new(0., 2.) * scale,
                 spread: 0.,
                 blur: 5. * scale,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 88),
+                color: colors.shadow(88),
             }),
         );
         let name = Self::get_name(node, title);
@@ -113,9 +115,9 @@ impl BlueprintPaint {
             rect.min + Vec2::new(x, 6. * scale),
             label,
             if node.enabled {
-                Color32::from_rgb(233, 240, 248)
+                colors.palette.text
             } else {
-                Color32::from_rgb(137, 145, 155)
+                colors.palette.muted
             },
             13.,
             scale,
@@ -163,6 +165,7 @@ impl BlueprintPaint {
     }
 
     pub(super) fn draw_compact(
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         node: &BlueprintNode,
         rect: Rect,
@@ -171,25 +174,25 @@ impl BlueprintPaint {
         scale: f32,
     ) {
         let rim = if selected {
-            Color32::from_rgb(81, 202, 237)
+            colors.palette.accent
         } else if node.enabled {
-            Color32::from_rgb(73, 91, 107)
+            colors.outline()
         } else {
-            Color32::from_rgb(65, 69, 75)
+            colors.palette.border
         };
         let ink = if node.enabled {
-            Color32::from_rgb(228, 238, 245)
+            colors.palette.text
         } else {
-            Color32::from_rgb(135, 143, 154)
+            colors.palette.muted
         };
         let set = Self::is_set(node);
         renderer.draw_rounded_rect_with_shadow(
             rect,
             if set { 9. } else { 12. } * scale,
             Some(if node.enabled {
-                Color32::from_rgb(25, 33, 43)
+                colors.palette.surface
             } else {
-                Color32::from_rgb(31, 32, 36)
+                colors.palette.field
             }),
             Some(StrokeStyle::new(
                 rim,
@@ -199,7 +202,7 @@ impl BlueprintPaint {
                 offset: Vec2::new(0., 2.) * scale,
                 spread: 0.,
                 blur: 5. * scale,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 88),
+                color: colors.shadow(88),
             }),
         );
         if set {
@@ -211,7 +214,7 @@ impl BlueprintPaint {
                 rect.min + Vec2::new(18., 9.) * scale,
                 "SET",
                 if node.enabled {
-                    Color32::from_rgb(131, 189, 209)
+                    colors.palette.accent
                 } else {
                     ink
                 },
@@ -233,7 +236,7 @@ impl BlueprintPaint {
                     rect.min + Vec2::new(12., 30.) * scale,
                     Vec2::new(rect.max.x - 12. * scale, rect.min.y + 31. * scale),
                 ),
-                Some(Color32::from_rgb(48, 61, 75)),
+                Some(colors.palette.border),
                 None,
             );
             if let Some(pin) = node.pin(1) {
@@ -241,7 +244,7 @@ impl BlueprintPaint {
                     renderer,
                     rect.min + Vec2::new(14., 39.) * scale,
                     pin.data_type.label(),
-                    Color32::from_rgb(157, 174, 190),
+                    colors.palette.muted,
                     12.,
                     scale,
                     Some(rect.width() - 28. * scale),
@@ -296,6 +299,7 @@ mod tests {
             let mut font = eui::FontAtlas::default();
             let mut renderer = Renderer::new(&mut font, None);
             BlueprintPaint::draw_node_with_header(
+                Default::default(),
                 &mut renderer,
                 &document,
                 Rect::from_min_max(Vec2::ZERO, Vec2::splat(800.)),
@@ -312,7 +316,7 @@ mod tests {
             assert!(
                 mesh.vertices
                     .iter()
-                    .any(|v| v.color == Color32::from_rgb(81, 202, 237))
+                    .any(|v| v.color == eui::Theme::dark().palette.accent)
             );
             assert!(
                 !mesh

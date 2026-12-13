@@ -205,7 +205,7 @@ impl Tokens {
             // sci[-350,328]，scaled_exp[-1118,328]。pow5两分支均small multiply
             // (初始limbs+最高POW5表项<64)，最终<4739bits，至多75个u64 limb。
             // 两Bigint Vec各自20->40->80，所有增长分配数据2240 bytes；
-            // 另计6次allocation slack和2个Vec头。锁定Rust1.99 splice对
+            // 另计6次allocation slack和2个Vec头。锁定Rust 1.100.1 splice对
             // exact Repeat.take先move_tail/fill，剩余collect为空，不分配第三个Vec。
             let bigint_data = 2 * (20 + 40 + 80) * size_of::<u64>() as u64;
             let bigint_headers = 6 * 32 + 2 * size_of::<Vec<u64>>() as u64;

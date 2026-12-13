@@ -217,17 +217,17 @@ pub(super) fn inspector_event_action(
     source: WidgetId,
     event: InspectorEvent,
     categories: &[InspectorCategory],
-) -> super::UiAction {
+) -> crate::UiAction {
     match event {
         InspectorEvent::ValueChanged { key, value } => {
-            super::UiAction::new(source, UiActionKind::ValueChanged).with_value(
+            crate::UiAction::new(source, UiActionKind::ValueChanged).with_value(
                 UiActionValue::Property {
                     key,
                     value: inspector_action_value(value),
                 },
             )
         }
-        InspectorEvent::CategoryToggled { key, expanded } => super::UiAction::new(
+        InspectorEvent::CategoryToggled { key, expanded } => crate::UiAction::new(
             source,
             if expanded {
                 UiActionKind::Expanded
@@ -243,10 +243,8 @@ pub(super) fn inspector_event_action(
                 .map(|category| category.key.clone())
                 .collect(),
         }),
-        InspectorEvent::Submitted { key } => {
-            super::UiAction::new(source, UiActionKind::Submitted)
-                .with_value(UiActionValue::Text(key))
-        }
+        InspectorEvent::Submitted { key } => crate::UiAction::new(source, UiActionKind::Submitted)
+            .with_value(UiActionValue::Text(key)),
     }
 }
 

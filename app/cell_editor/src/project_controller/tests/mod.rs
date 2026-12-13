@@ -674,6 +674,8 @@ fn browser_state_controller(
         hdr_imports: Default::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(debounce),
+        pending_layout_write: None,
+        layout_write_completion: None,
         debug_breakpoints: Default::default(),
         browser_state_warnings: VecDeque::new(),
         browser_state_poll_pending: false,

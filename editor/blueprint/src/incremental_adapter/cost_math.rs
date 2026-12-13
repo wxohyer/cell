@@ -38,7 +38,7 @@ pub(crate) fn text_bytes(n: usize) -> Result<u64, ProjectCommandError> {
     add(n as u64, 64)
 }
 
-// Rust 1.99 BTreeMap / BTreeSet (B=6). Charge every node as an internal
+// Rust 1.100.1 BTreeMap / BTreeSet (B=6). Charge every node as an internal
 // node, including child links and the existing header/allocator allowance.
 pub(super) const BTREE_MIN_ENTRIES: u64 = 5;
 const BTREE_CAPACITY: usize = 11;

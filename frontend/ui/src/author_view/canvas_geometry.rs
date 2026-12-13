@@ -162,26 +162,192 @@ pub(super) fn rects_intersect(a: Rect, b: Rect) -> bool {
     a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y
 }
 
-pub(super) fn marquee_intersecting_nodes(
+pub(super) fn rect_intersection(a: Rect, b: Rect) -> Option<Rect> {
+    let min = Vec2::new(a.min.x.max(b.min.x), a.min.y.max(b.min.y));
+    let max = Vec2::new(a.max.x.min(b.max.x), a.max.y.min(b.max.y));
+    (max.x > min.x && max.y > min.y).then(|| Rect::from_min_max(min, max))
+}
+
+pub(super) fn rect_contains(outer: Rect, inner: Rect) -> bool {
+    const EPS: f32 = 0.5;
+    outer.min.x <= inner.min.x + EPS
+        && outer.max.x >= inner.max.x - EPS
+        && outer.min.y <= inner.min.y + EPS
+        && outer.max.y >= inner.max.y - EPS
+}
+
+/// 返回节点经可见裁剪 (`clip_rect`) 约束后的有效世界矩形；若被完全裁出或不可见则返回 `None`。
+pub(super) fn visible_node_bounds(node: &PreviewNodeGeometry) -> Option<Rect> {
+    if !node.visible {
+        return None;
+    }
+    let bounds = node.actual_bounds;
+    if node.clip_rect.width() > 0.0 && node.clip_rect.height() > 0.0 {
+        rect_intersection(bounds, node.clip_rect)
+    } else {
+        Some(bounds)
+    }
+}
+
+fn node_matches_marquee(bounds: Rect, marquee_world: Rect, contain_only: bool) -> bool {
+    if contain_only {
+        rect_contains(marquee_world, bounds)
+    } else {
+        rects_intersect(bounds, marquee_world)
+    }
+}
+
+/// 计算框选命中的节点列表：
+/// - 指定 `scope_parent` 时，仅命中该容器的可见直接子节点（如 Canvas 内框选子控件）。
+/// - 未指定 `scope_parent` 时，自动去除父子同选冲突：
+///   - 仅因背景被擦碰（未被完整包含）且已有后代被命中的祖先容器会被过滤；
+///   - 若容器本身已被完整包含，则优先保留顶层容器并去重其内部后代。
+pub(super) fn marquee_matching_nodes(
     document: &LayoutDocument,
     geometry: &PreviewGeometry,
     marquee_world: Rect,
+    scope_parent: Option<UiNodeId>,
+    contain_only: bool,
 ) -> Vec<UiNodeId> {
-    let mut hits: Vec<UiNodeId> = document
+    if let Some(parent_id) = scope_parent {
+        let mut hits: Vec<UiNodeId> = document
+            .nodes
+            .get(&parent_id)
+            .map(|parent| {
+                parent
+                    .children
+                    .iter()
+                    .map(|link| link.child)
+                    .filter(|id| {
+                        geometry
+                            .nodes
+                            .get(id)
+                            .and_then(visible_node_bounds)
+                            .is_some_and(|vis| {
+                                node_matches_marquee(vis, marquee_world, contain_only)
+                            })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        hits.sort();
+        hits.dedup();
+        return hits;
+    }
+
+    let mut raw_hits: Vec<(UiNodeId, Rect)> = document
         .nodes
         .keys()
         .copied()
         .filter(|&id| id != document.root)
-        .filter(|id| {
-            geometry
-                .nodes
-                .get(id)
-                .is_some_and(|n| n.visible && rects_intersect(n.actual_bounds, marquee_world))
+        .filter_map(|id| {
+            let vis = geometry.nodes.get(&id).and_then(visible_node_bounds)?;
+            node_matches_marquee(vis, marquee_world, contain_only).then_some((id, vis))
         })
         .collect();
-    hits.sort();
-    hits.dedup();
-    hits
+    if raw_hits.len() <= 1 {
+        return raw_hits.into_iter().map(|(id, _)| id).collect();
+    }
+
+    let hit_set: std::collections::BTreeSet<UiNodeId> =
+        raw_hits.iter().map(|(id, _)| *id).collect();
+    let has_matched_descendant = |ancestor: UiNodeId| -> bool {
+        hit_set.iter().any(|&candidate| {
+            if candidate == ancestor {
+                return false;
+            }
+            let mut cursor = document.parent_of(candidate);
+            while let Some(p) = cursor {
+                if p == ancestor {
+                    return true;
+                }
+                cursor = document.parent_of(p);
+            }
+            false
+        })
+    };
+
+    // 1. 过滤“仅被擦碰而未完整包含、且已有后代被命中”的背景容器。
+    let mut kept: std::collections::BTreeSet<UiNodeId> = raw_hits
+        .drain(..)
+        .filter(|&(id, vis)| {
+            !(has_matched_descendant(id) && !rect_contains(marquee_world, vis))
+        })
+        .map(|(id, _)| id)
+        .collect();
+
+    // 2. 若某容器仍保留（说明它已被完整包含），则去重其后代，避免父子同选破坏批量拖拽与对齐。
+    let snapshot: Vec<UiNodeId> = kept.iter().copied().collect();
+    for id in snapshot {
+        let mut cursor = document.parent_of(id);
+        while let Some(p) = cursor {
+            if kept.contains(&p) {
+                kept.remove(&id);
+                break;
+            }
+            cursor = document.parent_of(p);
+        }
+    }
+
+    kept.into_iter().collect()
+}
+
+pub(super) fn apply_marquee_selection(
+    initial: &[UiNodeId],
+    matched: &[UiNodeId],
+    mode: MarqueeMode,
+) -> Vec<UiNodeId> {
+    let mut result: std::collections::BTreeSet<UiNodeId> = match mode {
+        MarqueeMode::Replace => matched.iter().copied().collect(),
+        MarqueeMode::Add => initial.iter().chain(matched.iter()).copied().collect(),
+        MarqueeMode::Toggle => {
+            let mut set: std::collections::BTreeSet<UiNodeId> =
+                initial.iter().copied().collect();
+            for &id in matched {
+                if !set.remove(&id) {
+                    set.insert(id);
+                }
+            }
+            set
+        }
+    };
+    result.retain(|_| true);
+    result.into_iter().collect()
+}
+
+/// 框选拖拽靠近画布视口边缘时计算平滑自动平移增量（屏幕像素）。
+pub(super) fn marquee_edge_auto_pan_delta(
+    bounds: Rect,
+    mode: UiAuthorMode,
+    pointer_screen: Vec2,
+    dt: f32,
+) -> Vec2 {
+    if !dt.is_finite() || dt <= 0.0 || !pointer_screen.x.is_finite() || !pointer_screen.y.is_finite() {
+        return Vec2::ZERO;
+    }
+    let content_min = bounds.min + canvas_ruler_offset(mode);
+    let content_max = bounds.max;
+    if content_max.x <= content_min.x || content_max.y <= content_min.y {
+        return Vec2::ZERO;
+    }
+    const EDGE_MARGIN: f32 = 28.0;
+    const MAX_SPEED: f32 = 420.0;
+    let axis = |pos: f32, min_a: f32, max_a: f32| -> f32 {
+        if pos < min_a + EDGE_MARGIN {
+            let t = ((min_a + EDGE_MARGIN - pos) / EDGE_MARGIN).clamp(0.0, 1.5);
+            t * MAX_SPEED
+        } else if pos > max_a - EDGE_MARGIN {
+            let t = ((pos - (max_a - EDGE_MARGIN)) / EDGE_MARGIN).clamp(0.0, 1.5);
+            -t * MAX_SPEED
+        } else {
+            0.0
+        }
+    };
+    let dt = dt.min(0.05);
+    Vec2::new(
+        axis(pointer_screen.x, content_min.x, content_max.x) * dt,
+        axis(pointer_screen.y, content_min.y, content_max.y) * dt,
+    )
 }
 
 pub(super) fn snap_drag_delta(
@@ -199,7 +365,7 @@ pub(super) fn snap_drag_delta(
     } else {
         raw_delta
     };
-    if modifiers.alt {
+    if modifiers.alt && !drag.duplicate {
         return (delta, Vec::new());
     }
 
@@ -226,7 +392,9 @@ pub(super) fn snap_drag_delta(
             }
             if let Some(parent_node) = doc.nodes.get(&pid) {
                 for link in &parent_node.children {
-                    if link.child == drag.base.node || drag.selection.contains(&link.child) {
+                    if !drag.duplicate
+                        && (link.child == drag.base.node || drag.selection.contains(&link.child))
+                    {
                         continue;
                     }
                     if let Some(sib_geo) = geometry.nodes.get(&link.child).filter(|n| n.visible) {
@@ -998,15 +1166,18 @@ impl AuthorView {
             painted_epochs: (0, 0),
             local_dirty: true,
             layout_hover_point: None,
+            hovered_node: None,
             hovered_resize_handle: None,
             hovered_align_op: None,
             hovered_zoom_button: None,
             space_pan_held: false,
             alt_measure_held: false,
+            suppress_next_escape_parent: false,
             guides: Vec::new(),
             scroll: 0.,
             keyboard_row: 0,
             keyboard_revision: None,
+            hierarchy_anchor: None,
         }
     }
     pub(super) fn reveal_row(&mut self, row: usize) {
@@ -1164,6 +1335,131 @@ impl AuthorView {
                     .is_some_and(|node| Self::is_layout_container(state, node))
                     && geometry.nodes.get(id).is_some_and(|node| node.visible)
             })
+    }
+
+    /// 返回设计模式下鼠标悬停的非根、未选中控件，用于轻量悬停轮廓与信息提示。
+    pub(super) fn hovered_design_node(&self, state: &State, point: Option<Vec2>) -> Option<UiNodeId> {
+        let point = point.filter(|pt| canvas_content_contains(self.bounds, *pt))?;
+        let doc = state.document.as_ref()?;
+        let geometry = state.preview.as_ref()?.geometry()?;
+        let hit = Self::hit_preview(doc, geometry, doc.root, self.point(point, state))?;
+        (hit.node != doc.root && !state.selected_nodes.contains(&hit.node)).then_some(hit.node)
+    }
+
+    pub(super) fn set_selection_nodes(
+        s: &mut State,
+        primary: Option<UiNodeId>,
+        mut nodes: Vec<UiNodeId>,
+    ) {
+        nodes.sort();
+        nodes.dedup();
+        let primary = primary
+            .filter(|id| nodes.contains(id))
+            .or_else(|| nodes.first().copied());
+        if s.selected != primary || s.selected_nodes != nodes {
+            s.author_target_generation = s.author_target_generation.wrapping_add(1);
+            s.set_inspector_draft(&[]);
+            s.inspector.structure();
+        }
+        s.selected = primary;
+        s.selected_nodes = nodes.clone();
+        s.actions
+            .push(UiAuthorAction::SelectMany { primary, nodes });
+    }
+
+    /// Cmd/Ctrl + A：选中当前活动容器（若选中容器且含子项则为其直接子项，否则为当前兄弟节点或根的直接子项）。
+    pub(super) fn select_all_in_active_scope(s: &mut State) -> bool {
+        let Some(doc) = s.document.as_ref() else {
+            return false;
+        };
+        let scope_parent = match s.selected {
+            Some(id)
+                if doc.nodes.get(&id).is_some_and(|n| {
+                    Self::is_layout_container(s, n) && !n.children.is_empty()
+                }) =>
+            {
+                id
+            }
+            Some(id) => doc.parent_of(id).unwrap_or(doc.root),
+            None => doc.root,
+        };
+        let nodes: Vec<UiNodeId> = doc
+            .nodes
+            .get(&scope_parent)
+            .map(|parent| parent.children.iter().map(|link| link.child).collect())
+            .unwrap_or_default();
+        if nodes.is_empty() {
+            return false;
+        }
+        let primary = nodes.first().copied();
+        Self::set_selection_nodes(s, primary, nodes);
+        true
+    }
+
+    /// Cmd/Ctrl + D：原地快速复制选中控件；Canvas/Anchor 自由定位控件自动偏移 (+16, +16)。
+    pub(super) fn duplicate_selected_in_canvas(s: &mut State) -> bool {
+        if s.surface != UiAuthorSurface::Layout || s.read_only || s.busy {
+            return false;
+        }
+        let Some(doc) = s.document.as_ref() else {
+            return false;
+        };
+        let mut nodes: Vec<UiNodeId> = s
+            .selected_nodes
+            .iter()
+            .copied()
+            .filter(|&id| id != doc.root && doc.nodes.contains_key(&id))
+            .collect();
+        if nodes.is_empty() {
+            return false;
+        }
+        let selected_set: std::collections::BTreeSet<UiNodeId> = nodes.iter().copied().collect();
+        nodes.retain(|id| {
+            let mut parent = doc.parent_of(*id);
+            while let Some(p) = parent {
+                if selected_set.contains(&p) {
+                    return false;
+                }
+                parent = doc.parent_of(p);
+            }
+            true
+        });
+        if nodes.is_empty() {
+            return false;
+        }
+        const QUICK_DUPLICATE_OFFSET: Vec2 = Vec2::new(16.0, 16.0);
+        let mut has_free_slot = false;
+        let mut edits = Vec::with_capacity(nodes.len());
+        for &id in &nodes {
+            let Some(&slot) = doc.layout(id) else {
+                return false;
+            };
+            let next = if matches!(slot, StoredSlot::Anchor { .. } | StoredSlot::Canvas { .. }) {
+                has_free_slot = true;
+                translated_slot(slot, QUICK_DUPLICATE_OFFSET)
+            } else {
+                slot
+            };
+            edits.push((id, next));
+        }
+        let revision = s.revision;
+        if has_free_slot && edits.iter().all(|(_, slot)| slot.to_eui().is_ok()) {
+            s.actions.push(UiAuthorAction::DuplicateWithSlots {
+                edits,
+                revision,
+                generation: None,
+            });
+        } else if nodes.len() == 1 {
+            s.actions.push(UiAuthorAction::Clone {
+                node: nodes[0],
+                revision,
+            });
+        } else {
+            s.actions
+                .push(UiAuthorAction::DuplicateMany { nodes, revision });
+        }
+        s.epoch = s.epoch.wrapping_add(1);
+        true
     }
 
     pub(super) fn select(s: &mut State, id: Option<UiNodeId>, modifiers: eui::UiModifiers) {

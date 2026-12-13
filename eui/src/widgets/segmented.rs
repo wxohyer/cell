@@ -209,6 +209,7 @@ pub struct SegmentedControl {
     selection_motion: SelectionPositionMotion,
     indicator_from: Option<Rect>,
     indicator_target: Option<Rect>,
+    theme_style: Option<fn(&crate::Theme, &mut SegmentedStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -256,6 +257,7 @@ impl SegmentedControl {
             indicator_from: None,
             indicator_target: None,
             theme_managed: true,
+            theme_style: None,
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
@@ -276,6 +278,8 @@ impl SegmentedControl {
     pub fn style(&self) -> &SegmentedStyle {
         &self.style
     }
+    theme_style_setter!(SegmentedStyle);
+
     /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut SegmentedStyle {
         self.retire_press();
@@ -1264,7 +1268,11 @@ impl Widget for SegmentedControl {
     }
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.apply_resolved_style(SegmentedStyle::from_theme_size(theme, self.size));
+            let mut style = SegmentedStyle::from_theme_size(theme, self.size);
+            if let Some(customize) = self.theme_style {
+                customize(theme, &mut style);
+            }
+            self.apply_resolved_style(style);
         }
     }
     fn as_any(&self) -> &dyn std::any::Any {
@@ -1577,9 +1585,13 @@ impl SegmentedStyle {
             if theme.mode == crate::ThemeMode::Light {
                 palette.surface
             } else {
-                palette.elevated
+                palette.selection_surface()
             },
-            palette.text,
+            if theme.mode == crate::ThemeMode::Dark {
+                palette.accent
+            } else {
+                palette.text
+            },
             None,
         );
         let disabled = SegmentVisual::new(transparent, multiply_alpha(palette.muted, 0.55), None);

@@ -317,7 +317,7 @@ impl View {
             pin.and_then(|(node, index)| Some((node, document.node(node)?.pin_id(index)?)));
         let wire = pin
             .is_none()
-            .then(|| self.hit_wire(document, point, origin, scale))
+            .then(|| self.hit_wire_edge(document, point, origin, scale))
             .flatten();
         let node = document
             .nodes
@@ -373,31 +373,7 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) {
-        if let Some((node, pin)) = state.selection.selected_wire
-            && let Some(pin_index) = document.node(node).and_then(|node| node.pin_index(pin))
-            && let Some(edge) = document.connections.iter().find(|edge| {
-                edge.to_node == node
-                    && edge.to_pin == pin_index
-                    && !self.wire_preview(document).is_some_and(|p| p.hides(edge))
-            })
-            && let (Some(from), Some(to)) =
-                (document.node(edge.from_node), document.node(edge.to_node))
-        {
-            let _ = (from, to);
-            self.draw_organized_wire_hover(renderer, document, edge, origin, scale);
-        }
-        if let Some((node, pin)) = self.hover.hovered_wire
-            && let Some(edge) = document.connections.iter().find(|edge| {
-                edge.to_node == node
-                    && edge.to_pin == pin
-                    && !self.wire_preview(document).is_some_and(|p| p.hides(edge))
-            })
-            && let (Some(from), Some(to)) =
-                (document.node(edge.from_node), document.node(edge.to_node))
-        {
-            let _ = (from, to);
-            self.draw_organized_wire_hover(renderer, document, edge, origin, scale);
-        }
+        self.draw_organized_wire_emphasis(renderer, document, state, origin, scale);
         if let Some(node) = self.hover.hovered_node.and_then(|node| document.node(node))
             && !state.selection.selected_nodes.contains(&node.id)
         {
@@ -407,7 +383,7 @@ impl View {
                 7. * scale,
                 None,
                 Some(stroke(
-                    Color32::from_rgba_unmultiplied(135, 200, 246, 220),
+                    self.colors().palette.accent.with_alpha(220),
                     (1.55 * scale).max(1.),
                 )),
             );
@@ -422,9 +398,9 @@ impl View {
                 renderer.draw_rounded_rect(
                     rect,
                     (4. * scale).max(3.),
-                    Some(Color32::from_rgba_unmultiplied(87, 166, 221, 24)),
+                    Some(self.colors().palette.accent.with_alpha(24)),
                     Some(stroke(
-                        Color32::from_rgba_unmultiplied(142, 211, 250, 230),
+                        self.colors().palette.accent.with_alpha(230),
                         (1.4 * scale).max(1.),
                     )),
                 );
@@ -439,9 +415,9 @@ impl View {
                 renderer.draw_rounded_rect(
                     rect,
                     (4. * scale).max(3.),
-                    Some(Color32::from_rgba_unmultiplied(87, 166, 221, 32)),
+                    Some(self.colors().palette.accent.with_alpha(32)),
                     Some(stroke(
-                        Color32::from_rgba_unmultiplied(142, 211, 250, 230),
+                        self.colors().palette.accent.with_alpha(230),
                         (1.4 * scale).max(1.),
                     )),
                 );
@@ -507,7 +483,8 @@ impl View {
                         continue;
                     }
                 }
-                BlueprintPaint::draw_pin_with_pin_state(
+                BlueprintPaint::draw_themed_pin_with_pin_state(
+                    self.colors(),
                     renderer,
                     &connected,
                     self.bounds,
@@ -622,6 +599,7 @@ impl View {
                 return;
             };
             BlueprintPaint::draw_pin_marker(
+                self.colors(),
                 renderer,
                 center,
                 pin.data_type,
@@ -637,11 +615,12 @@ impl View {
                 let radius = (4. * scale).max(2.);
                 let rect =
                     Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius));
-                let color = crate::blueprint_paint::pin_color(pin.data_type);
+                let color = self.colors().pin(pin.data_type);
                 BlueprintPaint::draw_pin_glow(renderer, rect, radius, color, scale, strength);
                 renderer.draw_circle(center, radius, Some(color), None);
             } else {
                 BlueprintPaint::draw_pin_marker(
+                    self.colors(),
                     renderer,
                     center,
                     pin.data_type,
@@ -710,6 +689,18 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) -> Option<(NodeId, usize)> {
+        // 选择和断开仍以输入 Pin 为单位，悬停单独使用精确命中边。
+        self.hit_wire_edge(document, point, origin, scale)
+            .map(|edge| (edge.to_node, edge.to_pin))
+    }
+
+    fn hit_wire_edge(
+        &self,
+        document: &Arc<BlueprintEditor>,
+        point: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<BlueprintConnection> {
         if !contains(self.bounds, point) {
             return None;
         }

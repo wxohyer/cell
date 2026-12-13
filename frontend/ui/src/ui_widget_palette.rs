@@ -7,20 +7,18 @@ use eui::{Collapse, CollapseItem, CollapseStyle, TextInput};
 use std::cell::Cell;
 
 const PANEL_INSET: f32 = 12.;
-const MIN_CARD_WIDTH: f32 = 120.;
+const MIN_CARD_WIDTH: f32 = 112.;
 const CARD_GAP: f32 = 4.;
 
 fn rect() -> Rect {
     Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
-}
-fn muted() -> Color32 {
-    Color32::from_rgb(143, 153, 171)
 }
 
 /// 组件库面板：组合搜索、滚动和分类卡片，复用文档状态中的控件创建资格。
 pub(super) struct UiWidgetPalette {
     id: WidgetId,
     bounds: Rect,
+    theme: eui::Theme,
     search: TextInput,
     scroll: ScrollView,
     state: Rc<RefCell<State>>,
@@ -35,22 +33,26 @@ impl UiWidgetPalette {
     pub(super) fn new(state: Rc<RefCell<State>>) -> Self {
         let mut search = TextInput::new();
         search.set_placeholder("搜索组件…");
-        search.style_mut().font_size = 12.;
-        search.style_mut().min_size = Vec2::new(120., 30.);
-        search.style_mut().padding = Vec2::new(26., 5.);
+        search.set_theme_style(|_, style| {
+            style.font_size = 12.;
+            style.min_size = Vec2::new(120., 30.);
+            style.padding = Vec2::new(26., 5.);
+        });
+        let theme = state.borrow().resources.theme;
         let mut scroll = ScrollView::new();
+        scroll.set_theme_style(|_, style| {
+            style.background = None;
+            style.border_color = None;
+            style.border_width = 0.;
+            style.shadow = None;
+            style.scrollbar.overlay = true;
+        });
         scroll.set_padding(Vec2::ZERO);
         scroll.set_allow_horizontal_scroll(false);
-        let style = scroll.style_mut();
-        style.background = Some(Color32::from_rgba_unmultiplied(0, 0, 0, 0));
-        style.border_color = None;
-        style.border_width = 0.;
-        style.shadow = None;
-        // 滚动条使用组件卡片外侧的右留白，搜索和列表保持同宽。
-        style.scrollbar.overlay = true;
         let mut result = Self {
             id: WidgetId::new_v4(),
             bounds: rect(),
+            theme,
             search,
             scroll,
             state,
@@ -61,6 +63,7 @@ impl UiWidgetPalette {
             painted_target_gen: 0,
             rendered_target_gen: Cell::new(None),
         };
+        theme.apply_to_subtree(&mut result);
         result.rebuild();
         result
     }
@@ -77,9 +80,8 @@ impl UiWidgetPalette {
             ("当前目标不可添加子节点".to_owned(), false)
         }
     }
-    fn rebuild(&mut self) {
-        self.rendered.set(false);
-        let mut style = CollapseStyle::default();
+    fn group_style(&self) -> CollapseStyle {
+        let mut style = CollapseStyle::from_theme(&self.theme);
         style.min_width = self.bounds.width().max(120.);
         style.header_height = 32.;
         style.header_padding = Vec2::new(PANEL_INSET, 4.);
@@ -90,10 +92,12 @@ impl UiWidgetPalette {
         style.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
         style.body_background = style.background;
         style.header_background = style.background;
-        style.text_color = muted();
-        style.arrow_color = muted();
-        style.header_hover_background = Color32::from_rgb(36, 42, 52);
-        let mut collapse = Collapse::with_style(style);
+        style.header_hover_background = self.theme.palette.field;
+        style
+    }
+    fn rebuild(&mut self) {
+        self.rendered.set(false);
+        let mut collapse = Collapse::with_style(self.group_style());
         let tags = self.state.borrow().resources.palette.clone();
         for (name, tags) in groups(&tags) {
             let rows: Vec<_> = tags
@@ -123,6 +127,8 @@ impl UiWidgetPalette {
             item.set_extra(count.to_string());
             collapse.add_item(item).expect("unique UI palette group");
         }
+        // 搜索创建的新行不会经过上一次 Scene 换肤。
+        self.theme.apply_to_subtree(&mut collapse);
         self.scroll.set_content(Box::new(collapse));
     }
     fn filter(&mut self) -> bool {
@@ -217,6 +223,20 @@ fn description(tag: &str) -> &str {
 }
 
 impl Widget for UiWidgetPalette {
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.theme = *theme;
+        // 组件库只定制布局，切换主题时原地刷新样式，保留查询、滚动、展开和焦点。
+        let style = self.group_style();
+        if let Some(group) = self
+            .scroll
+            .content_mut()
+            .and_then(|w| w.as_any_mut().downcast_mut::<Collapse>())
+        {
+            *group.style_mut() = style;
+        }
+        self.rendered.set(false);
+        self.dirty = true;
+    }
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -291,9 +311,9 @@ impl Widget for UiWidgetPalette {
         if target_rect.width() > 4. && target_rect.height() > 0. {
             let (label, available) = self.target_indicator_text();
             let text_color = if available {
-                Color32::from_rgb(156, 178, 208)
+                self.theme.palette.accent
             } else {
-                muted()
+                self.theme.palette.muted
             };
             r.push_clip(target_rect);
             r.draw_text(target_rect.min + Vec2::new(2., 3.), &label, text_color, 10.5, None);
@@ -306,7 +326,7 @@ impl Widget for UiWidgetPalette {
                 self.bounds.min + Vec2::new(20., 15.),
                 self.bounds.min + Vec2::new(36., 31.),
             ),
-            muted(),
+            self.theme.palette.muted,
         );
         r.pop_clip();
     }
@@ -486,10 +506,12 @@ struct PaletteRow {
     dirty: bool,
     painted: u64,
     rendered_epoch: Cell<Option<u64>>,
-    background: Color32,
+    palette: eui::ThemePalette,
+    mode: eui::ThemeMode,
 }
 impl PaletteRow {
     fn new(tag: String, state: Rc<RefCell<State>>) -> Self {
+        let theme = state.borrow().resources.theme;
         Self {
             id: WidgetId::new_v4(),
             bounds: rect(),
@@ -501,7 +523,8 @@ impl PaletteRow {
             dirty: true,
             painted: 0,
             rendered_epoch: Cell::new(None),
-            background: eui::Theme::default().palette.elevated,
+            palette: theme.palette,
+            mode: theme.mode,
         }
     }
     fn lease(&self) -> Option<Lease> {
@@ -550,7 +573,8 @@ impl Widget for PaletteRow {
     }
     fn apply_theme(&mut self, theme: &eui::Theme) {
         self.rendered_epoch.set(None);
-        self.background = theme.palette.elevated;
+        self.palette = theme.palette;
+        self.mode = theme.mode;
         self.dirty = true;
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -649,30 +673,32 @@ impl Widget for PaletteRow {
     fn render(&self, r: &mut Renderer) {
         self.rendered_epoch.set(Some(self.state.borrow().epoch));
         let enabled = self.lease().is_some();
+        let p = self.palette;
+        let light = self.mode == eui::ThemeMode::Light;
         let (bg, border) = if enabled && self.pressed {
             (
-                Color32::from_rgb(52, 65, 86),
-                Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.0)),
+                eui::ThemePalette::blend(p.surface, p.accent, 0.19),
+                light.then(|| StrokeStyle::new(p.accent, 1.0)),
             )
         } else if enabled && self.hovered {
             (
-                Color32::from_rgb(44, 52, 66),
-                Some(StrokeStyle::new(
-                    Color32::from_rgb(86, 157, 255).with_alpha(150),
-                    1.0,
-                )),
+                p.selection_surface(),
+                light.then(|| StrokeStyle::new(p.accent.with_alpha(150), 1.0)),
             )
         } else {
-            (self.background, None)
+            (if light { p.field } else { p.elevated }, None)
         };
         r.draw_rounded_rect(self.bounds, 5., Some(bg), border);
         r.push_clip(self.bounds);
-        let color = if self.lease().is_some() {
-            Color32::from_rgb(211, 219, 232)
+        let color = if enabled { p.text } else { p.muted };
+        let icon = if !enabled {
+            p.muted
+        } else if light || self.hovered || self.pressed {
+            p.accent
         } else {
-            muted()
+            eui::ThemePalette::blend(p.muted, p.text, 0.35)
         };
-        r.draw_icon(&author_widget_icon(&self.tag), self.icon_rect(), color);
+        r.draw_icon(&author_widget_icon(&self.tag), self.icon_rect(), icon);
         r.draw_text(
             self.bounds.min + Vec2::new(38., 6.),
             &self.tag,
@@ -683,7 +709,7 @@ impl Widget for PaletteRow {
         r.draw_text(
             self.bounds.min + Vec2::new(38., 23.),
             description(&self.tag),
-            muted(),
+            p.muted,
             10.,
             None,
         );
@@ -935,6 +961,41 @@ mod tests {
     }
 
     #[test]
+    fn filtered_rows_and_search_follow_live_theme_without_losing_input() {
+        let views = fixture();
+        let mut palette = UiWidgetPalette::new(views.state.clone());
+        let id = palette.input_id();
+        for theme in [eui::Theme::light(), eui::Theme::dark(), eui::Theme::light()] {
+            theme.apply_to_subtree(&mut palette);
+            assert_eq!(palette.input_id(), id);
+            assert_eq!(palette.search.text(), palette.query);
+            assert_eq!(palette.search.style().background, theme.palette.field);
+            assert_eq!(palette.search.style().text_color, theme.palette.text);
+            for query in ["but", ""] {
+                palette.search.set_text(query);
+                assert!(palette.filter());
+                let group = palette
+                    .scroll
+                    .content()
+                    .unwrap()
+                    .as_any()
+                    .downcast_ref::<Collapse>()
+                    .unwrap();
+                assert_eq!(group.style().text_color, theme.palette.text);
+                let rows = group.items()[0]
+                    .content()
+                    .as_any()
+                    .downcast_ref::<PaletteRows>()
+                    .unwrap();
+                assert_eq!(rows.rows[0].palette, theme.palette);
+                assert_eq!(rows.rows[0].mode, theme.mode);
+            }
+            palette.search.set_text("button");
+            assert!(palette.filter());
+        }
+    }
+
+    #[test]
     fn collapsed_palette_bodies_keep_unpainted_debt_when_visible_chrome_is_cleaned() {
         let views = fixture();
         let mut palette = UiWidgetPalette::new(views.state.clone());
@@ -987,7 +1048,7 @@ mod tests {
 
         let mut palette = UiWidgetPalette::new(views.state.clone());
         // 以搜索栏和卡片共用的可用宽度决定列数。
-        for (width, columns) in [(280., 2), (260., 1), (210., 1)] {
+        for (width, columns) in [(280., 2), (260., 2), (252., 2), (251., 1), (210., 1)] {
             let origin = Vec2::new(32., 96.);
             palette.layout(origin, Vec2::new(width, 500.));
             let collapse = palette

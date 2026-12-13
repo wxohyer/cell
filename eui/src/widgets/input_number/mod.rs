@@ -135,7 +135,11 @@ impl Widget for InputNumber {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.model.theme_managed {
-            self.apply_resolved_style(InputNumberStyle::from_theme(theme));
+            let mut style = InputNumberStyle::from_theme(theme);
+            if let Some(customize) = self.model.theme_style {
+                customize(theme, &mut style);
+            }
+            self.apply_resolved_style(style);
         }
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {

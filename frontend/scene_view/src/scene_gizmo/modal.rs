@@ -189,7 +189,7 @@ impl ModalTransform {
     }
 
     /// 约束期间在对象枢轴处画出轴线，使用当前的全局或局部方向。
-    pub(crate) fn draw_constraint(&self, mesh: &mut GizmoMesh, size: Vec2) {
+    pub(crate) fn draw_constraint(&self, mesh: &mut GizmoMesh, size: Vec2, colors: &GuideColors) {
         let draw = |mesh: &mut GizmoMesh, axis: Axis, local| {
             let direction = self.axis(axis, local);
             let step = mul(direction, self.world_per_pixel * 32.);
@@ -205,7 +205,7 @@ impl ModalTransform {
             }
             let span = (delta / length) * (size.length() + (self.pixel - size * 0.5).length());
             let index = axis.index();
-            let color = handle_color(index, Handle::Axis(index), None, None, 0.9);
+            let color = colors.axes[index].map(|v| v * 0.9);
             line(mesh, self.pixel - span, self.pixel + span, 1.5, color);
         };
         match self.lock {
@@ -478,15 +478,15 @@ mod tests {
         )
         .unwrap();
         let mut mesh = GizmoMesh::default();
-        modal.draw_constraint(&mut mesh, size);
+        modal.draw_constraint(&mut mesh, size, &GuideColors::default());
         assert!(mesh.vertices.is_empty());
         modal.constrain(Axis::X, false);
-        modal.draw_constraint(&mut mesh, size);
+        modal.draw_constraint(&mut mesh, size, &GuideColors::default());
         let one_axis = mesh.vertices.len();
         assert!(one_axis > 0);
         mesh.vertices.clear();
         modal.constrain(Axis::Z, true);
-        modal.draw_constraint(&mut mesh, size);
+        modal.draw_constraint(&mut mesh, size, &GuideColors::default());
         assert_eq!(mesh.vertices.len(), 2 * one_axis);
     }
 
@@ -510,10 +510,10 @@ mod tests {
             .unwrap();
             let mut global = GizmoMesh::default();
             modal.constrain(axis, false);
-            modal.draw_constraint(&mut global, size);
+            modal.draw_constraint(&mut global, size, &GuideColors::default());
             let mut local = GizmoMesh::default();
             modal.constrain(axis, false);
-            modal.draw_constraint(&mut local, size);
+            modal.draw_constraint(&mut local, size, &GuideColors::default());
             assert!(!global.vertices.is_empty());
             assert_eq!(global.vertices.len(), local.vertices.len());
             assert_eq!(global.vertices[0].color, local.vertices[0].color);
@@ -521,7 +521,7 @@ mod tests {
 
             let mut plane = GizmoMesh::default();
             modal.constrain(axis, true);
-            modal.draw_constraint(&mut plane, size);
+            modal.draw_constraint(&mut plane, size, &GuideColors::default());
             assert_eq!(plane.vertices.len(), 2 * global.vertices.len());
             assert_ne!(
                 plane.vertices[0].color,

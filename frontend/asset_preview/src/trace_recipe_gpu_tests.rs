@@ -212,6 +212,23 @@ fn model_bounce_edits_only_restart_sampling_on_actual_changes() {
         front = next;
     }
     assert_eq!(output_pixels(&context, &images), original);
+    for target in [4, 2] {
+        preview.set_model_target(target);
+        pump_complete(&context, &mut images, &mut preview, &mut admitted);
+        assert_eq!(preview.status().target_spp, target);
+        assert_eq!(preview.status().completed_spp, target);
+        assert!(Arc::ptr_eq(preview.retained_inputs()[0], &data));
+        assert_eq!(
+            preview
+                .active
+                .as_ref()
+                .unwrap()
+                .job
+                .tracer
+                .preparation_progress(),
+            uploaded
+        );
+    }
 }
 
 #[test]

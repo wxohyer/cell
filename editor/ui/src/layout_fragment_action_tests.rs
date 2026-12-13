@@ -1,5 +1,7 @@
 use super::*;
+use crate::author_commands::UiAuthorCommandPlan;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use cell_ui::StoredLength;
 
 fn action(
     asset: AssetId,
@@ -130,13 +132,135 @@ fn ui_fragment_discovery_advertises_paste_and_batch_duplicate() {
                 .iter()
                 .any(|item| item.action.operation.as_str() == operation)
         );
-        assert!(
-            UiProjectAdapter::new()
-                .operation_schema()
-                .unwrap()
-                .operations
-                .iter()
-                .any(|item| item.action.operation.as_str() == operation)
-        );
     }
+}
+
+#[test]
+fn ui_widget_duplicate_with_slot_overrides_commits_atomically_and_rejects_invalid_requests() {
+    let adapter = UiProjectAdapter::new();
+    let registry = WidgetFactoryRegistry::default();
+    let budget = LayoutBudget::default();
+    let mut ids = SequenceIdGenerator::new(600);
+    let asset = ids.generate();
+
+    let mut doc = LayoutDocument::new("Canvas Duplicate", UiLayoutNode::new("Canvas"));
+    let root = doc.root;
+    let first = doc
+        .add_node(
+            root,
+            0,
+            UiLayoutNode::new("Button"),
+            StoredSlot::Canvas {
+                x: 20.,
+                y: 30.,
+                width: StoredLength::Pixels(100.),
+                height: StoredLength::Pixels(40.),
+                z_index: 1,
+            },
+            &registry,
+            budget,
+        )
+        .unwrap();
+    let second = doc
+        .add_node(
+            root,
+            1,
+            UiLayoutNode::new("Label"),
+            StoredSlot::Canvas {
+                x: 160.,
+                y: 30.,
+                width: StoredLength::Pixels(80.),
+                height: StoredLength::Pixels(30.),
+                z_index: 2,
+            },
+            &registry,
+            budget,
+        )
+        .unwrap();
+    let bytes = adapter.encode_layout(&doc).unwrap();
+
+    let first_target = StoredSlot::Canvas {
+        x: 60.,
+        y: 90.,
+        width: StoredLength::Pixels(100.),
+        height: StoredLength::Pixels(40.),
+        z_index: 1,
+    };
+    let second_target = StoredSlot::Canvas {
+        x: 200.,
+        y: 90.,
+        width: StoredLength::Pixels(80.),
+        height: StoredLength::Pixels(30.),
+        z_index: 2,
+    };
+    let plan = UiAuthorCommandPlan::duplicate_nodes_with_slots(
+        Some(asset),
+        Some(root),
+        vec![(first, first_target), (second, second_target)],
+    )
+    .unwrap();
+    let request = SemanticActionRequest {
+        request_id: ids.generate(),
+        target: widget_ref(asset, plan.target),
+        operation: name(plan.operation),
+        arguments: plan.arguments,
+        expected_revision: Some(3),
+        dry_run: false,
+    };
+    let result = adapter.apply_action(asset, &bytes, 3, &request).unwrap();
+    let updated = adapter.decode_layout(&result.bytes).unwrap();
+    let children = &updated.nodes[&root].children;
+    assert_eq!(children.len(), 4);
+    assert_eq!(updated.layout(first), doc.layout(first));
+    assert_eq!(updated.layout(second), doc.layout(second));
+    let clone_slots: Vec<StoredSlot> = children
+        .iter()
+        .filter(|link| link.child != first && link.child != second)
+        .map(|link| link.slot)
+        .collect();
+    assert_eq!(clone_slots, vec![first_target, second_target]);
+
+    // ui.edits 与 ui.nodes 互斥
+    let mut both = request.clone();
+    both.arguments.insert(
+        name("ui.nodes"),
+        SemanticValue::List(vec![SemanticValue::Reference(Box::new(widget_ref(
+            asset, first,
+        )))]),
+    );
+    assert!(adapter.apply_action(asset, &bytes, 3, &both).is_err());
+
+    // 重复的 ui.node 项被拒绝
+    let dup_plan = UiAuthorCommandPlan::duplicate_nodes_with_slots(
+        Some(asset),
+        Some(root),
+        vec![(first, first_target), (first, second_target)],
+    )
+    .unwrap();
+    let dup_req = SemanticActionRequest {
+        request_id: ids.generate(),
+        target: widget_ref(asset, dup_plan.target),
+        operation: name(dup_plan.operation),
+        arguments: dup_plan.arguments,
+        expected_revision: Some(3),
+        dry_run: false,
+    };
+    assert!(adapter.apply_action(asset, &bytes, 3, &dup_req).is_err());
+
+    // 与父容器不匹配的 slot 被原子拒绝
+    let bad_plan = UiAuthorCommandPlan::duplicate_nodes_with_slots(
+        Some(asset),
+        Some(root),
+        vec![(first, StoredSlot::Content {})],
+    )
+    .unwrap();
+    let bad_req = SemanticActionRequest {
+        request_id: ids.generate(),
+        target: widget_ref(asset, bad_plan.target),
+        operation: name(bad_plan.operation),
+        arguments: bad_plan.arguments,
+        expected_revision: Some(3),
+        dry_run: false,
+    };
+    assert!(adapter.apply_action(asset, &bytes, 3, &bad_req).is_err());
 }

@@ -39,6 +39,7 @@ pub struct Button {
     label: String,
     semantics_label: Option<String>,
     icon: Option<IconRef>,
+    icon_size: f32,
     icon_bounds: Rect,
     style: ButtonStyle,
     bounds: Rect,
@@ -59,6 +60,7 @@ pub struct Button {
     theme: Theme,
     activation_focus_policy: crate::ActivationFocusPolicy,
     motion: InteractionMotion,
+    theme_style: Option<fn(&crate::Theme, &mut ButtonStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -73,6 +75,7 @@ impl Button {
             label: label.into(),
             semantics_label: None,
             icon: None,
+            icon_size: 16.,
             icon_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             style: ButtonStyle::from_theme(&Theme::default()),
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
@@ -94,6 +97,7 @@ impl Button {
             activation_focus_policy: crate::ActivationFocusPolicy::Default,
             motion: InteractionMotion::default(),
             theme_managed: true,
+            theme_style: None,
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
@@ -127,9 +131,26 @@ impl Button {
         }
     }
 
+    /// 图标边长（逻辑像素）。与按钮的槽位和点击范围独立。
+    pub fn icon_size(&self) -> f32 {
+        self.icon_size
+    }
+
+    pub fn set_icon_size(&mut self, size: f32) {
+        if size.is_finite() && size > 0. && self.icon_size != size {
+            self.icon_size = size;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    fn symbol_size(&self) -> f32 {
+        if self.loading { 16. } else { self.icon_size }
+    }
+
     fn icon_width(&self) -> f32 {
         if self.icon.is_some() || self.loading {
-            16. + if self.label.is_empty() { 0. } else { 8. }
+            self.symbol_size() + if self.label.is_empty() { 0. } else { 8. }
         } else {
             0.
         }
@@ -141,10 +162,18 @@ impl Button {
     /// 按当前主题重新解析语义外观并保留尺寸等级，不产生用户动作。
     pub fn set_kind(&mut self, kind: ButtonKind) {
         if self.style.kind != kind {
-            let mut style = ButtonStyle::from_theme_kind(&self.theme, kind);
-            self.size.apply(&mut style);
-            self.apply_resolved_style(style);
+            self.refresh_kind_style(kind);
         }
+    }
+    fn refresh_kind_style(&mut self, kind: ButtonKind) {
+        let mut style = ButtonStyle::from_theme_kind(&self.theme, kind);
+        self.size.apply(&mut style);
+        if self.theme_managed
+            && let Some(customize) = self.theme_style
+        {
+            customize(&self.theme, &mut style);
+        }
+        self.apply_resolved_style(style);
     }
     /// 返回当前尺寸等级。
     pub fn size(&self) -> ButtonSize {
@@ -153,6 +182,10 @@ impl Button {
     /// 应用预设高度、字号、内边距与圆角，再按几何差异更新失效。
     pub fn set_size(&mut self, size: ButtonSize) {
         self.size = size;
+        if self.theme_managed && self.theme_style.is_some() {
+            self.refresh_kind_style(self.style.kind);
+            return;
+        }
         let mut style = self.style;
         size.apply(&mut style);
         self.apply_resolved_style(style);
@@ -274,6 +307,8 @@ impl Button {
     pub fn style(&self) -> &ButtonStyle {
         &self.style
     }
+
+    theme_style_setter!(ButtonStyle);
 
     /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut ButtonStyle {
@@ -410,6 +445,7 @@ impl Button {
             start_x + if leading { icon_width } else { 0. },
             rect.min.y + (text_area_size.y - text_size.y) * 0.5,
         );
+        let icon_size = self.symbol_size();
         let icon_origin = Vec2::new(
             start_x
                 + if leading {
@@ -417,9 +453,9 @@ impl Button {
                 } else {
                     text_size.x + if self.label.is_empty() { 0. } else { 8. }
                 },
-            rect.min.y + (text_area_size.y - 16.) * 0.5,
+            rect.min.y + (text_area_size.y - icon_size) * 0.5,
         );
-        self.icon_bounds = Rect::from_min_max(icon_origin, icon_origin + Vec2::splat(16.));
+        self.icon_bounds = Rect::from_min_max(icon_origin, icon_origin + Vec2::splat(icon_size));
         if self.text_origin != new_origin {
             self.text_origin = new_origin;
             self.dirty = true;
@@ -587,7 +623,8 @@ impl Widget for Button {
             } else {
                 (self.icon_width() + self.style.padding.x * 2.0).max(self.style.min_size.y)
             };
-            let height = (16.0 + self.style.padding.y * 2.0).max(self.style.min_size.y);
+            let height =
+                (self.symbol_size() + self.style.padding.y * 2.0).max(self.style.min_size.y);
             return Vec2::new(width, height);
         }
         Vec2::new(
@@ -596,8 +633,11 @@ impl Widget for Button {
             if self.theme_managed {
                 self.style.min_size.y
             } else {
-                (text_size.y.max(if self.icon.is_some() { 16. } else { 0. })
-                    + self.style.padding.y * 2.0)
+                (text_size.y.max(if self.icon.is_some() {
+                    self.symbol_size()
+                } else {
+                    0.
+                }) + self.style.padding.y * 2.0)
                     .max(self.style.min_size.y)
             },
         )
@@ -822,9 +862,7 @@ impl Widget for Button {
         self.theme = theme.clone();
         self.reduced_motion = theme.motion.reduced_motion;
         if self.theme_managed {
-            let mut style = ButtonStyle::from_theme_kind(theme, self.style.kind);
-            self.size.apply(&mut style);
-            self.apply_resolved_style(style);
+            self.refresh_kind_style(self.style.kind);
         }
     }
 
@@ -1017,7 +1055,7 @@ impl ButtonStyle {
                     &mut style.pressed,
                 ] {
                     state.background = theme.palette.accent;
-                    state.text_color = Color32::white();
+                    state.text_color = theme.palette.on_accent;
                     state.border_color = Some(theme.palette.accent);
                 }
                 style.hover.background = lerp_color(theme.palette.accent, Color32::white(), 0.12);
@@ -1063,7 +1101,15 @@ impl ButtonStyle {
 
         Self {
             normal: ButtonVisual::new(palette.surface, palette.text, Some(palette.border)),
-            hover: ButtonVisual::new(palette.surface, palette.accent, Some(palette.accent)),
+            hover: ButtonVisual::new(
+                if theme.mode == crate::ThemeMode::Dark {
+                    palette.elevated
+                } else {
+                    palette.surface
+                },
+                palette.accent,
+                Some(palette.accent),
+            ),
             focus: ButtonVisual::new(palette.surface, palette.accent, Some(palette.accent)),
             pressed: ButtonVisual::new(palette.field, palette.accent, Some(palette.accent)),
             disabled: ButtonVisual::new(palette.surface, palette.muted, Some(palette.border)),
@@ -1164,6 +1210,20 @@ mod tests {
     use crate::widgets::widget::{WidgetExt, WidgetSurface};
     use super::*;
     use math::Vec2;
+
+    #[test]
+    fn compact_icon_keeps_its_full_button_slot_across_themes() {
+        let mut button = Button::new("").with_icon_ref(IconRef::from_static("cell/actions/reset"));
+        let slot = Rect::from_min_max(Vec2::ZERO, Vec2::new(28., 24.));
+        button.set_icon_size(13.);
+        for theme in [Theme::dark(), Theme::light()] {
+            button.apply_theme(&theme);
+            button.arrange_in_slot(slot);
+            assert_eq!(button.bounds(), slot);
+            assert_eq!(button.icon_bounds.size(), Vec2::splat(13.));
+            assert_eq!(button.icon_bounds.min, Vec2::new(7.5, 5.5));
+        }
+    }
 
     #[test]
     fn leading_icon_reserves_space_and_collects_only_when_present() {

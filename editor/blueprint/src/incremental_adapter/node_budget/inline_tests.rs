@@ -10,7 +10,7 @@ mod tests {
         let value =
             serde_json::Value::Array((0..4096).map(|_| serde_json::json!({"":0})).collect());
         let wire = serde_json::to_vec(&value).unwrap().len() as u64;
-        // Actual Rust 1.99 BTree leaves reserve eleven inline key/value slots,
+        // Actual Rust 1.100.1 BTree leaves reserve eleven inline key/value slots,
         // even with one short entry. Header/allocator overhead is omitted here.
         let native_lower = 4096u64
             * (size_of::<serde_json::Value>()

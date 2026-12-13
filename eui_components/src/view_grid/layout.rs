@@ -1,7 +1,7 @@
 //! Internal split-tree layout nodes, geometry computation, and drag/drop state types.
 
-use eui::{TabId, TabPage, TabStyle, TabView, Theme, Widget};
 use super::WorkbenchViewGridStyle;
+use eui::{TabId, TabPage, TabStyle, TabView, Widget};
 use math::{Rect, Vec2};
 
 use super::model::{
@@ -119,11 +119,6 @@ pub(super) enum ViewDragOutcome {
     TransferRequested,
 }
 
-
-pub(super) fn apply_content_theme(widget: &mut dyn Widget, theme: &Theme) {
-    widget.apply_theme(theme);
-    widget.visit_all_children_mut(&mut |child| apply_content_theme(child, theme));
-}
 
 pub(super) fn compute_layout(
     node: &ViewLayoutNode,

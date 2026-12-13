@@ -1,14 +1,16 @@
 //! 行内值和动态执行引脚按钮。画布命中与绘制使用同一份字段资格和区域。
+use crate::blueprint_theme::CanvasColors;
 use blueprint_editor::inspector_schema::{self, Field, FieldSpec};
 use blueprint_editor::{BlueprintNode, NodeTemplate, PinDirection, PinType};
 use eui::{Renderer, StrokeStyle};
-use math::{Color32, Rect, Vec2};
+use math::{Rect, Vec2};
 
 use super::{BlueprintPaint, HEADER_HEIGHT, draw_zoomed_text};
 
 impl BlueprintPaint {
     /// 节点内属性展示与命中共享此几何，避免画布接纳绘制值范围之外的编辑。
     pub(crate) fn draw_value_label(
+        colors: CanvasColors,
         renderer: &mut Renderer,
         node: &BlueprintNode,
         position: Vec2,
@@ -20,8 +22,8 @@ impl BlueprintPaint {
             renderer.draw_rounded_rect(
                 pill,
                 4.0 * scale,
-                Some(Color32::from_rgb(17, 19, 24)),
-                Some(StrokeStyle::new(Color32::from_rgb(53, 58, 67), scale)),
+                Some(colors.palette.field),
+                Some(StrokeStyle::new(colors.palette.border, scale)),
             );
             let color_inset = crate::node_color_preview::paint(renderer, node, pill, scale);
             draw_zoomed_text(
@@ -31,7 +33,7 @@ impl BlueprintPaint {
                     pill.min.y + 4.0 * scale,
                 ),
                 label,
-                Color32::from_rgb(190, 198, 210),
+                colors.palette.text,
                 12.0,
                 scale,
                 Some(pill.width() - 16.0 * scale - color_inset),
@@ -127,6 +129,7 @@ impl BlueprintPaint {
 
     /// 在动态输出流程节点右下角绘制与 UE 一致的「+ 添加引脚」按钮。
     pub(super) fn draw_flow_add_pin_button(
+        colors: CanvasColors,
         renderer: &mut Renderer,
         node: &BlueprintNode,
         position: Vec2,
@@ -137,19 +140,15 @@ impl BlueprintPaint {
             return;
         };
         let fill = if node.enabled {
-            Color32::from_rgb(34, 41, 52)
+            colors.palette.elevated
         } else {
-            Color32::from_rgb(33, 35, 39)
+            colors.palette.field
         };
-        let border = if node.enabled {
-            Color32::from_rgb(76, 90, 110)
-        } else {
-            Color32::from_rgb(64, 67, 73)
-        };
+        let border = colors.palette.border;
         let foreground = if node.enabled {
-            Color32::from_rgb(220, 229, 240)
+            colors.palette.accent
         } else {
-            Color32::from_rgb(148, 152, 160)
+            colors.palette.muted
         };
         renderer.draw_rounded_rect(
             rect,

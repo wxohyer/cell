@@ -27,6 +27,7 @@ pub struct SelectOption {
     value: String,
     label: String,
     group: Option<String>,
+    marker: Option<super::ThemedMarker>,
     disabled: bool,
 }
 
@@ -37,6 +38,7 @@ impl SelectOption {
             value: value.into(),
             label: label.into(),
             group: None,
+            marker: None,
             disabled: false,
         }
     }
@@ -45,6 +47,16 @@ impl SelectOption {
     pub fn from_label(label: impl Into<String>) -> Self {
         let label = label.into();
         Self::new(label.clone(), label)
+    }
+
+    /// 在选项和选中值文字前显示辅助色标，不影响值、分组或检索。
+    pub fn with_marker(mut self, marker: super::ThemedMarker) -> Self {
+        self.marker = Some(marker);
+        self
+    }
+
+    pub fn marker(&self) -> Option<super::ThemedMarker> {
+        self.marker
     }
 
     pub fn with_disabled(mut self, disabled: bool) -> Self {
@@ -153,6 +165,7 @@ pub struct Select {
     row_bounds: Vec<(SelectRow, Rect)>,
     available_bounds: Option<Rect>,
     style: SelectStyle,
+    placeholder_override: Option<String>,
     options: Vec<SelectOption>,
     option_semantic_ids: Vec<WidgetId>,
     groups: Vec<SelectGroup>,
@@ -172,7 +185,9 @@ pub struct Select {
     pointer_down: bool,
     focused: bool,
     focus_visible: bool,
+    theme_style: Option<fn(&crate::Theme, &mut SelectStyle)>,
     theme_managed: bool,
+    marker_mode: crate::ThemeMode,
     declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
@@ -264,6 +279,7 @@ impl Select {
             row_bounds: Vec::new(),
             available_bounds: None,
             style,
+            placeholder_override: None,
             options,
             option_semantic_ids,
             groups: Vec::new(),
@@ -284,6 +300,8 @@ impl Select {
             focused: false,
             focus_visible: false,
             theme_managed,
+            marker_mode: crate::ThemeMode::Dark,
+            theme_style: None,
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
@@ -546,6 +564,23 @@ impl Select {
     pub fn style(&self) -> &SelectStyle {
         &self.style
     }
+
+    /// 无选项时显示的提示文字，优先采用运行时提供的内容。
+    pub fn placeholder(&self) -> &str {
+        self.placeholder_override
+            .as_deref()
+            .unwrap_or(&self.style.placeholder)
+    }
+
+    /// 单独更新提示文字，保留主题与声明式样式所有权。传入 None 恢复样式中的提示。
+    pub fn set_placeholder_override(&mut self, placeholder: Option<String>) {
+        if self.placeholder_override != placeholder {
+            self.placeholder_override = placeholder;
+            self.dirty = true;
+        }
+    }
+
+    theme_style_setter!(SelectStyle);
 
     /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut SelectStyle {
@@ -980,7 +1015,7 @@ impl Select {
         } else if let Some(option) = self.selected_option() {
             (option.label(), self.style.text_color)
         } else {
-            (&self.style.placeholder, self.style.placeholder_color)
+            (self.placeholder(), self.style.placeholder_color)
         }
     }
 
@@ -1087,6 +1122,7 @@ impl Widget for Select {
         } else {
             self.style.disabled_text_color
         };
+        let mut content = self.field_bounds;
         let mut origin_x = self.field_bounds.min.x + self.style.padding.x;
         if let (Some(icon), Some(rect)) = (self.selected_group_icon(), self.field_icon_rect()) {
             let color = if self.enabled {
@@ -1095,7 +1131,20 @@ impl Widget for Select {
                 self.style.disabled_text_color
             };
             renderer.draw_icon(icon, rect, color);
+            content.min.x = rect.max.x;
             origin_x = rect.max.x + 5.0;
+        }
+        if !(self.open && self.show_search && !self.search_query.is_empty())
+            && let Some(marker) = self.selected_option().and_then(SelectOption::marker)
+        {
+            content.max.x -= self.style.padding.x + self.field_action_space();
+            origin_x = content.min.x
+                + marker.paint(
+                    renderer,
+                    self.marker_mode,
+                    content,
+                    origin_x - content.min.x,
+                );
         }
         let base = renderer.layout_text(text, self.style.font_size, Vec2::new(origin_x, 0.), None);
         let ink = base
@@ -1188,8 +1237,15 @@ impl Widget for Select {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
+        if self.marker_mode != theme.mode {
+            self.marker_mode = theme.mode;
+            self.dirty = true;
+        }
         if self.theme_managed {
             self.style = SelectStyle::from_theme(theme);
+            if let Some(customize) = self.theme_style {
+                customize(theme, &mut self.style);
+            }
             self.layout_dirty = true;
             self.dirty = true;
         }
@@ -1579,11 +1635,15 @@ pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) 
                 let grouped = option
                     .group()
                     .is_some_and(|key| select.groups.iter().any(|group| group.key() == key));
-                (
-                    option.label(),
-                    color,
-                    if grouped { group_inset + 4.0 } else { 0.0 },
-                )
+                let mut inset = if grouped { group_inset + 4.0 } else { 0.0 };
+                if let Some(marker) = option.marker() {
+                    let mut content = rect;
+                    content.min.x += inset;
+                    content.max.x -= select.style.option_padding.x + 20.;
+                    let padding = select.style.option_padding.x;
+                    inset += marker.paint(renderer, select.marker_mode, content, padding) - padding;
+                }
+                (option.label(), color, inset)
             }
         };
         let origin = Vec2::new(
@@ -1787,6 +1847,54 @@ mod tests {
     use super::*;
     use crate::widgets::widget::BoundedSemanticsWidget;
     use crate::widgets::widget::PointerState;
+
+    #[test]
+    fn markers_follow_theme_in_selected_value_and_open_popup_without_replacing_options() {
+        let marker = crate::ThemedMarker {
+            light: Color32::from_rgb(2, 85, 47),
+            dark: Color32::from_rgb(126, 235, 64),
+        };
+        let mut select = Select::from_options(vec![
+            SelectOption::new("a", "Marked").with_marker(marker),
+            SelectOption::new("b", "Plain"),
+        ]);
+        select.set_value(Some("a"));
+        select.set_open(true);
+        let ids = select.option_semantic_ids.clone();
+        let mut font = crate::font::FontAtlas::default();
+        for theme in [Theme::light(), Theme::default()] {
+            select.apply_theme(&theme);
+            select.layout(Vec2::ZERO, Vec2::new(180., 28.));
+            let mut renderer = Renderer::new(&mut font, None);
+            select.render(&mut renderer);
+            render_select_popup(&select, &mut renderer);
+            let mesh = renderer.into_mesh();
+            let marked = |rect: Rect| {
+                mesh.vertices
+                    .iter()
+                    .any(|v| v.color == marker.color(theme.mode) && rect_contains(rect, v.pos))
+            };
+            assert!(marked(select.field_bounds));
+            assert!(marked(select.row_bounds[0].1));
+            assert!(!marked(select.row_bounds[1].1));
+            assert_eq!(select.option_semantic_ids, ids);
+            assert_eq!(select.value(), Some("a"));
+        }
+    }
+
+    #[test]
+    fn runtime_placeholder_keeps_theme_ownership_and_can_be_cleared() {
+        let mut select = Select::default();
+        select.mark_clean();
+        select.set_placeholder_override(Some("多个值".into()));
+        assert_eq!(select.invalidation(), WidgetInvalidation::Paint);
+        let theme = Theme::light();
+        select.apply_theme(&theme);
+        assert_eq!(select.display_text(), ("多个值", theme.palette.muted));
+        assert_eq!(select.style().background, theme.palette.field);
+        select.set_placeholder_override(None);
+        assert_eq!(select.display_text().0, select.style().placeholder);
+    }
 
     #[test]
     fn select_assistive_actions_use_the_same_selection_event_and_stable_option_keys() {

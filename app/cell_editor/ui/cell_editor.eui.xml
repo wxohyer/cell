@@ -78,6 +78,7 @@
               <MenuItem key="view.output-console" icon-ref="cell/editor/output" label="输出控制台"/>
             </SubMenu>
             <SubMenu key="menu.help" label="帮助">
+              <MenuItem key="help.start-page" icon-ref="cell/resources/project-book" label="开始页面"/>
               <MenuItem key="help.documentation" icon-ref="cell/status/documentation" label="Cell 文档"/>
               <MenuItem key="help.about" icon-ref="cell/status/about" label="关于 Cell Editor"/>
             </SubMenu>
@@ -131,7 +132,12 @@
         </SideBarHost>
       </PrimarySideBar>
       <EditorArea>
-        <WorkbenchViewGrid id="editor-document-grid"><ViewGroup key="main"/></WorkbenchViewGrid>
+        <OverlayPanel id="editor-area-stack" padding="0">
+          <WorkbenchViewGrid id="editor-document-grid" slot-align-x="stretch" slot-align-y="stretch"><ViewGroup key="main"/></WorkbenchViewGrid>
+          <Visibility id="start-page-layer" state="visible" slot-align-x="stretch" slot-align-y="stretch">
+            <StartPage id="start-page"/>
+          </Visibility>
+        </OverlayPanel>
       </EditorArea>
       <SecondarySideBar>
         <SideBarHost id="secondary-side-bar" render-surface="cached" selected-key="properties">

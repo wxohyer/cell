@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::Uuid;
 
@@ -191,6 +191,7 @@ pub enum VariableInspectorModelError {
 pub(super) struct Rows {
     pub(super) entries: Vec<VariableInspectorRow>,
     pub(super) by_id: HashMap<Uuid, usize>,
+    pub(super) type_markers: HashMap<Uuid, eui::ThemedMarker>,
     text_bytes: usize,
 }
 
@@ -202,8 +203,26 @@ impl Rows {
         Ok(Self {
             entries,
             by_id,
+            type_markers: HashMap::new(),
             text_bytes,
         })
+    }
+
+    pub(super) fn attach_markers(
+        &mut self,
+        first: usize,
+        markers: BTreeMap<Uuid, eui::ThemedMarker>,
+    ) {
+        if markers.is_empty() {
+            return;
+        }
+        for row in &self.entries[first..] {
+            if !row.type_name.is_empty()
+                && let Some(&marker) = markers.get(&row.id)
+            {
+                self.type_markers.insert(row.id, marker);
+            }
+        }
     }
 
     pub(super) fn get(&self, id: Uuid) -> Option<&VariableInspectorRow> {

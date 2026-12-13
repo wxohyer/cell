@@ -105,7 +105,7 @@ impl Coordinates {
         if self.0.is_none() {
             return Some(0);
         }
-        // 锁定 Rust1.99 alloc/src/sync.rs:393-419,437-445：repr(C,align(2)) ArcInner
+        // 锁定 Rust 1.100.1 alloc/src/sync.rs:399-426：repr(C,align(2)) ArcInner
         // 先存两个 Atomic<usize> 计数，再存 T；Native/wasm usize 原子对齐至少为 2。
         // 这里计算请求的块布局，不计分配器取整。
         let header = std::alloc::Layout::array::<std::sync::atomic::AtomicUsize>(2).ok()?;

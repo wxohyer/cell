@@ -185,7 +185,7 @@ fn scene_templates_follow_theme_across_open_tabs_without_changing_widget_ids() {
                         .style()
                         .text_color
                 }),
-            Some(math::Color32::white())
+            Some(eui::Theme::light().palette.text)
         );
     }
     assert_eq!(

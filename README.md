@@ -37,5 +37,6 @@ macOS 打包、Web 开发及平台差异见[桌面与 Web](docs/development/desk
 - **项目与存储**：[Project](project/README.md) 拥有项目会话、作者状态、历史与保存；[DB](db/README.md) 提供格式及资源基础；[Storage](storage/README.md) 隔离平台字节存储。
 - **执行与发布**：[Blueprint](blueprint/README.md)、[Runtime](runtime/README.md) 和 [Player](player/README.md) 负责执行与宿主；[Publish](publish/README.md) 处理发布准备，[Release](release/README.md) 定义发布容器。
 - **界面、输入与渲染**：[Input](input/README.md)、[EUI](eui/README.md)、[EUI Components](eui_components/README.md) 与 [Render](render/README.md) 分别处理输入解释、基础控件、组合控件及 GPU 绘制。
+- [一束光的旅程 · Cell 光追优化手记](docs/pathtrace/index.html) 收录 32 个阶段的实测图、交互对照、中文源码讲解和数学推导。用本地浏览器打开后，可以调节参数，逐帧观察 33 个数学实验。
 
 完整入口见[文档中心](docs/README.md)。新增作者操作先读[输入、Command 与作品权威契约](docs/architecture/editor-interaction-command-contract.md)；找旧版方案、性能对照或验收证据时，从[历史索引](docs/history/README.md)进入，勿将旧提交的结果当作当前能力。

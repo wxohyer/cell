@@ -601,6 +601,9 @@ impl CellEditor {
                 } | UiAuthorAction::SetSlots {
                     generation: Some(_),
                     ..
+                } | UiAuthorAction::DuplicateWithSlots {
+                    generation: Some(_),
+                    ..
                 }
             );
             let valid = |node, revision| {
@@ -669,6 +672,22 @@ impl CellEditor {
                     .ui_create_widget_from_palette(&tag, parent),
                 UiAuthorAction::Clone { node, revision } if valid(node, revision) => {
                     self.project_controller.ui_clone_node(node)
+                }
+                UiAuthorAction::DuplicateMany { nodes, revision }
+                    if !nodes.is_empty() && nodes.iter().all(|node| valid(*node, revision)) =>
+                {
+                    self.project_controller.ui_duplicate_nodes(nodes)
+                }
+                UiAuthorAction::DuplicateWithSlots {
+                    edits,
+                    revision,
+                    generation,
+                } if !edits.is_empty()
+                    && edits.iter().all(|(node, _)| valid(*node, revision))
+                    && generation
+                        .is_none_or(|g| self.author_views.geometry_generation() == Some(g)) =>
+                {
+                    self.project_controller.ui_duplicate_nodes_with_slots(edits)
                 }
                 UiAuthorAction::Reorder {
                     node,

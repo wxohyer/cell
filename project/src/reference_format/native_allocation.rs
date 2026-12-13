@@ -12,7 +12,7 @@ impl Native {
         self.add(u64::try_from(text.len()).ok()?.checked_add(32)?)
     }
     pub(crate) fn tree<K, V>(&mut self, count: usize) -> Option<()> {
-        // 固定 Rust 1.99 的 BTree 节点 B=6：11个KV、12条子边；
+        // 固定 Rust 1.100.1 的 BTree 节点 B=6：11个KV、12条子边；
         // 非root节点至少5个KV，因此非空节点数≤1+(len-1)/5。
         // 空map的Clone直接new_in，不克隆源可能持有的空leaf root。
         let count = u64::try_from(count).ok()?;

@@ -4,6 +4,39 @@ use eui::{SemanticsAction, SemanticsActionRequest, UiActionKind, UiRuntime, UiSc
 const SIZE: Vec2 = Vec2::new(200., 40.);
 
 #[test]
+fn newly_mounted_alignment_uses_the_live_inspector_theme() {
+    use crate::inspector::{InspectorPanel, InspectorRow};
+
+    let group = eui::VBox::new();
+    let mut rows = InspectorPanel::new(group.id());
+    let mut scene = UiScene::new(group);
+    let theme = Theme::light();
+    scene.set_theme(theme).unwrap();
+    rows.reconcile(&mut scene, &[0], |_| {
+        let mut strip = AlignmentStripWidget::new(AlignmentAxis::Horizontal);
+        strip.set_selected(Some(AlignmentChoice::Start));
+        let id = strip.id();
+        Ok(InspectorRow::new(Box::new(strip), vec![], id))
+    })
+    .unwrap();
+    let id = *rows.row(&0).unwrap();
+    scene
+        .with_widget(id, |widget| {
+            let strip = widget
+                .as_any()
+                .downcast_ref::<AlignmentStripWidget>()
+                .unwrap();
+            assert_eq!(strip.control.style().background, theme.palette.elevated);
+            assert_eq!(
+                strip.control.style().visuals.selected.text,
+                theme.palette.accent
+            );
+            assert_eq!(strip.selected(), Some(AlignmentChoice::Start));
+        })
+        .unwrap();
+}
+
+#[test]
 fn adapter_keeps_one_retained_identity_four_options_and_original_text_protocol() {
     let widget = AlignmentStripWidget::new(AlignmentAxis::Horizontal);
     let id = widget.id();
@@ -106,18 +139,18 @@ fn axis_projection_uses_physical_icons_or_neutral_labels_and_preserves_item_iden
     }
     widget.set_selected(None);
     assert_eq!(widget.control.selected_index(), None);
-    for theme in [Theme::light(), Theme::dark()] {
-        widget.apply_theme(&theme);
-        assert_eq!(
-            widget.control.style().visuals.selected.text,
-            SegmentedStyle::from_theme_size(&theme, SegmentedSize::Small)
-                .visuals
-                .selected
-                .text
-        );
-        assert_eq!(widget.control.style().icon_size, 18.);
-        assert_eq!(widget.selected(), None);
-    }
+    let dark = *widget.control.style();
+    let light = Theme::light();
+    widget.apply_theme(&light);
+    let style = widget.control.style();
+    assert_eq!(style.background, light.palette.elevated);
+    assert_eq!(style.visuals.selected.fill, light.palette.surface);
+    assert_eq!(style.visuals.selected.text, light.palette.accent);
+    assert_eq!(style.visuals.selected.border, Some(light.palette.accent));
+    assert_eq!(style.icon_size, 18.);
+    assert_eq!(widget.selected(), None);
+    widget.apply_theme(&Theme::dark());
+    assert_eq!(widget.control.style(), &dark);
 }
 
 #[test]

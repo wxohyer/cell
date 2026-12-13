@@ -171,11 +171,28 @@ pub struct ViewNavigation {
     viewport: Rect,
     hover: Option<usize>,
     palette: eui::ThemePalette,
+    axis_palette: fn(&eui::Theme) -> [Color32; 3],
+    colors: [Color32; 3],
     dirty: bool,
     layout_dirty: bool,
 }
 impl ViewNavigation {
     pub fn new(model: ViewNavigationModel) -> Self {
+        Self::with_axis_palette(model, &eui::Theme::default(), |theme| {
+            [
+                theme.palette.danger,
+                theme.palette.success,
+                theme.palette.accent,
+            ]
+        })
+    }
+
+    /// Keep native buttons and orientation stems in sync with the host's X, Y, Z ink.
+    pub fn with_axis_palette(
+        model: ViewNavigationModel,
+        theme: &eui::Theme,
+        axis_palette: fn(&eui::Theme) -> [Color32; 3],
+    ) -> Self {
         let mut this = Self {
             id: WidgetId::new_v4(),
             axes: std::array::from_fn(|i| AxisButton {
@@ -188,12 +205,14 @@ impl ViewNavigation {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             viewport: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             hover: None,
-            palette: eui::Theme::default().palette,
+            palette: theme.palette,
+            axis_palette,
+            colors: axis_palette(theme),
             dirty: true,
             layout_dirty: true,
         };
         this.set_model(model);
-        this.style_buttons();
+        this.apply_theme(theme);
         this.update_axis_labels();
         this
     }
@@ -244,27 +263,18 @@ impl ViewNavigation {
         self.arrange_in_slot(self.bounds);
         self.dirty = true;
     }
-    fn color(i: usize) -> Color32 {
-        [
-            Color32::from_rgb(233, 92, 105),
-            Color32::from_rgb(113, 201, 98),
-            Color32::from_rgb(84, 149, 240),
-        ][i / 2]
-    }
     fn style_buttons(&mut self) {
         for (i, axis) in self.axes.iter_mut().enumerate() {
-            let color = Self::color(i);
+            let color = self.colors[i / 2];
             let style = axis.button.style_mut();
             style.min_size = Vec2::ZERO;
             style.padding = Vec2::ZERO;
             style.font_size = 10.;
             style.corner_radii = CornerRadii::same(20.);
-            style.normal.background = color;
-            style.normal.text_color = if i % 2 == 0 {
-                Color32::from_rgb(20, 25, 33)
-            } else {
-                color
-            };
+            let face = self.palette.surface;
+            let positive = i % 2 == 0;
+            style.normal.background = if positive { color } else { face };
+            style.normal.text_color = if positive { face } else { color };
             style.normal.border_color = Some(if self.model.selected == Some(axis.axis) {
                 self.palette.text
             } else {
@@ -278,8 +288,10 @@ impl ViewNavigation {
             for visual in [&mut style.hover, &mut style.focus, &mut style.pressed] {
                 *visual = style.normal;
                 visual.border_color = Some(self.palette.text);
-                visual.text_color = self.palette.text;
+                visual.text_color = face;
+                visual.background = color;
             }
+            style.pressed.background = self.palette.text;
         }
         let style = self.projection.style_mut();
         style.min_size = Vec2::ZERO;
@@ -383,8 +395,10 @@ impl Widget for ViewNavigation {
             let b = &self.axes[i];
             let end = (b.bounds().min + b.bounds().max) * 0.5;
             if i % 2 == 0 {
-                renderer
-                    .draw_polyline_aa(&[self.center(), end], StrokeStyle::new(Self::color(i), 2.));
+                renderer.draw_polyline_aa(
+                    &[self.center(), end],
+                    StrokeStyle::new(self.colors[i / 2], 2.),
+                );
             }
             renderer.render_widget(b);
         }
@@ -404,6 +418,8 @@ impl Widget for ViewNavigation {
     }
     fn apply_theme(&mut self, theme: &eui::Theme) {
         self.palette = theme.palette;
+        self.colors = (self.axis_palette)(theme);
+        *self.projection.style_mut() = eui::widgets::ButtonStyle::from_theme(theme);
         self.style_buttons();
         self.arrange_in_slot(self.bounds);
         self.dirty = true;
@@ -511,6 +527,24 @@ mod tests {
     use super::*;
     use eui::{PointerState, UiInput, UiScene};
     const SIZE: Vec2 = Vec2::new(104., 104.);
+
+    #[test]
+    fn orientation_ink_and_projection_button_follow_the_same_theme() {
+        let mut nav = ViewNavigation::new(ViewNavigationModel::default());
+        for theme in [eui::Theme::light(), eui::Theme::dark()] {
+            nav.apply_theme(&theme);
+            let face = theme.palette.surface;
+            assert_eq!(nav.projection.style().normal.background, face);
+            for i in 0..3 {
+                let positive = nav.axes[i * 2].button.style().normal;
+                let negative = nav.axes[i * 2 + 1].button.style().normal;
+                assert_eq!(positive.background, nav.colors[i]);
+                assert_eq!(positive.text_color, face);
+                assert_eq!(negative.background, face);
+                assert_eq!(negative.border_color, Some(nav.colors[i]));
+            }
+        }
+    }
     fn pointer(point: Vec2, down: bool, up: bool) -> UiInput {
         UiInput {
             pointer: Some(PointerState {

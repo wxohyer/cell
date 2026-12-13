@@ -14,8 +14,8 @@ pub use restore::ViewGridRestoreError;
 pub use split_view::{WorkbenchSplitView, WorkbenchSplitViewStyle};
 
 use layout::{
-    ViewGroup, ViewLayoutNode, apply_content_theme, expand_group_path,
-    internal_layout_from_state, normalize_ratio, remove_group_from_layout, split_layout_group,
+    ViewGroup, ViewLayoutNode, expand_group_path, internal_layout_from_state, normalize_ratio,
+    remove_group_from_layout, split_layout_group,
 };
 use state::{ViewGridGeometry, ViewGridGestureState, ViewGridModel};
 
@@ -63,10 +63,13 @@ impl WorkbenchViewGridStyle {
         tabs.close_button_padding = 4.0;
         tabs.close_icon_thickness = 1.25;
         tabs.bar_background = theme.palette.surface;
-        tabs.active_tab_color = theme.palette.canvas;
+        tabs.active_tab_color = theme.palette.selection_surface();
         tabs.inactive_tab_color = theme.palette.surface;
         tabs.hover_tab_color = theme.palette.elevated;
-        tabs.active_text_color = theme.palette.text;
+        tabs.active_text_color = match theme.mode {
+            eui::ThemeMode::Dark => theme.palette.accent,
+            eui::ThemeMode::Light => theme.palette.text,
+        };
         tabs.inactive_text_color = theme.palette.muted;
         tabs.hover_text_color = theme.palette.text;
 
@@ -202,7 +205,7 @@ impl WorkbenchViewGrid {
         let mut page = view.into_page();
         // A split wrapper may be created here after the scene's last theme
         // pass, or content may arrive from a differently themed window.
-        apply_content_theme(page.content_mut(), &self.theme);
+        self.theme.apply_to_subtree(page.content_mut());
         if page.is_preview() {
             let existing = self.model.groups[index]
                 .tabs
@@ -751,6 +754,13 @@ impl Widget for WorkbenchViewGrid {
 
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::layout::LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
     }
 
     fn preferred_size(&self) -> Vec2 {

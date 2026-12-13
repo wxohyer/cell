@@ -815,3 +815,74 @@ async fn editor_grid_filtering_quality() {
 fn editor_grid_filtering_quality_native() {
     pollster::block_on(editor_grid_filtering_quality());
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn editor_palette_rebinds_sky_grid_and_axes_without_changing_camera() {
+    pollster::block_on(async {
+        let ctx = context().await;
+        let mut harness = Harness::new(&ctx);
+        let camera = perspective([4., 2., 4.]);
+        let sky = StaticEnvironment {
+            sky: true,
+            ..environment()
+        };
+        let legacy = harness.render(camera, sky, 1).await;
+        for (name, palette) in [
+            ("light", ViewportPalette::light()),
+            ("dark", ViewportPalette::dark()),
+        ] {
+            harness.view.set_viewport_palette(Some(palette));
+            let mut previous = None;
+            for exposure in [1., 4.] {
+                harness.view.set_shading(ShadingSettings {
+                    mode: ShadingMode::Scene,
+                    exposure,
+                    tone_mapping: true,
+                });
+                let pixels = harness.render(camera, sky, 2).await;
+                if let Some(reference) = previous {
+                    assert!(pixels.max_byte_difference(&reference) <= 1);
+                } else {
+                    pixels.capture(&format!("scene-{name}"));
+                }
+                previous = Some(pixels);
+            }
+            // Align axes with pixel centers. In the top view X runs horizontally,
+            // Z vertically, and non-axis lines must be quieter than either axis.
+            let top = orthographic(3., [0.5 / 64., 1., 0.5 / 64.]);
+            let mapped = harness.render(top, sky, 1).await;
+            harness.view.set_shading(ShadingSettings::default());
+            let pixels = harness.render(camera, sky, 2).await;
+            pixels.capture(&format!("prefab-{name}"));
+
+            let pixels = harness.render(top, sky, 1).await;
+            pixels.capture(&format!("top-{name}"));
+            let at = |x: usize, y: usize| {
+                let i = (y * WIDTH as usize + x) * 4;
+                &pixels.rgba[i..i + 3]
+            };
+            let red = at(100, 192);
+            let blue = at(255, 100);
+            assert!(red[0] > red[1] && red[0] > red[2], "{red:?}");
+            assert!(blue[2] > blue[0] && blue[2] > blue[1], "{blue:?}");
+            let bg = at(100, 100);
+            for (actual, expected) in bg.iter().zip(palette.ground.to_rgba()) {
+                assert!(actual.abs_diff(expected) <= 2, "{bg:?}");
+            }
+            // Regression: the fitted curve used to wash out thin lines on the light ground.
+            let contrast = |image: &Pixels| {
+                let green = |y: usize| image.rgba[(y * WIDTH as usize + 100) * 4 + 1];
+                green(128).abs_diff(green(100))
+            };
+            let (flat, fitted) = (contrast(&pixels), contrast(&mapped));
+            assert!(
+                flat >= 5 && fitted >= 5 && flat.abs_diff(fitted) <= 5,
+                "{name} grid contrast: flat={flat}, fitted={fitted}"
+            );
+            assert!(flat < red[1].abs_diff(bg[1]) && flat < blue[1].abs_diff(bg[1]));
+        }
+        harness.view.set_viewport_palette(None);
+        assert_eq!(harness.render(camera, sky, 1).await.rgba, legacy.rgba);
+    });
+}

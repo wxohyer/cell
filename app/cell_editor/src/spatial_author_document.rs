@@ -468,39 +468,37 @@ impl eui::BoundedSemanticsWidget for LocalReferenceForm {
 impl eui::WidgetSurface for LocalReferenceForm {
     fn arrange_in_slot(&mut self, rect: Rect) {
         self.bounds = rect;
-        let rows = 3.;
-        let height = 36f32.min(rect.height().max(0.) / rows);
         let width = rect.width().max(0.);
-        let label = 64f32.min(width * 0.2);
-        let button = 84f32.min(width * 0.25);
-        self.label.arrange_in_slot(Rect::from_min_max(
-            rect.min,
-            rect.min + Vec2::new(label, height),
-        ));
-        (&mut self.choice as &mut dyn Widget).arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(label, 0.),
-            rect.min + Vec2::new(width - button, height),
-        ));
-        self.add.arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(width - button, 0.),
-            rect.min + Vec2::new(width, height),
-        ));
-        (&mut self.operation as &mut dyn Widget).arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(0., height),
-            rect.min + Vec2::new(width - button, height * 2.),
-        ));
-        self.operation_add.arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(width - button, height),
-            rect.min + Vec2::new(width, height * 2.),
-        ));
-        self.canvas.arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(0., height * 3.),
-            rect.max,
-        ));
-        (&mut self.transform_component as &mut dyn Widget).arrange_in_slot(Rect::from_min_max(
-            rect.min + Vec2::new(0., height * 2.),
-            rect.min + Vec2::new(width, height * 3.),
-        ));
+        let compact = width < 480.;
+        let rows = if compact { 3. } else { 2. };
+        let pitch = 40f32.min(rect.height().max(0.) / rows);
+        let gap = 8f32.min(width / 8.);
+        let button = 92f32.min(width * 0.28);
+        // Select 按自身首选宽度排列，按钮跟随实际列宽，避免被推到视口另一端。
+        let available = width - button - 4. * gap;
+        let first = if compact { 108. } else { 180f32 }.min(available * 0.5);
+        let second = (available - first).min(self.choice.preferred_size().x);
+        let middle = first + gap;
+        let action = middle + second + gap;
+        let slot = |x: f32, row: f32, w: f32| {
+            let min = rect.min + Vec2::new(gap + x, pitch * row + pitch * 0.1);
+            Rect::from_min_max(min, min + Vec2::new(w, pitch * 0.8))
+        };
+        self.label.arrange_in_slot(slot(0., 0., first));
+        (&mut self.choice as &mut dyn Widget).arrange_in_slot(slot(middle, 0., second));
+        self.add.arrange_in_slot(slot(action, 0., button));
+        let operation_width = if compact { action - gap } else { first };
+        (&mut self.operation as &mut dyn Widget).arrange_in_slot(slot(0., 1., operation_width));
+        self.operation_add.arrange_in_slot(slot(action, 1., button));
+        let component = if compact {
+            slot(0., 2., operation_width)
+        } else {
+            slot(middle, 1., second)
+        };
+        (&mut self.transform_component as &mut dyn Widget).arrange_in_slot(component);
+        let top = (rect.min.y + rows * pitch).min(rect.max.y);
+        self.canvas
+            .arrange_in_slot(Rect::from_min_max(Vec2::new(rect.min.x, top), rect.max));
     }
 }
 impl SpatialAuthorView {
@@ -516,6 +514,7 @@ impl SpatialAuthorView {
         if changed {
             self.local_choices = choices.collect();
         }
+        let theme = ui.theme();
         let update = |widget: &mut dyn Widget| {
             let form = widget
                 .as_any_mut()
@@ -549,6 +548,11 @@ impl SpatialAuthorView {
                 form.operation = LocalReferenceForm::operation_select();
                 form.operation_add = eui::Button::new("添加操作");
                 form.transform_component = LocalReferenceForm::component_select();
+                form.choice.apply_theme(&theme);
+                form.add.apply_theme(&theme);
+                form.operation.apply_theme(&theme);
+                form.operation_add.apply_theme(&theme);
+                form.transform_component.apply_theme(&theme);
             }
             form.label.set_text(if !writable {
                 "只读/忙碌"
@@ -741,6 +745,28 @@ mod local_reference_form_layout_tests {
             );
         }
     }
+    #[test]
+    fn reference_toolbar_keeps_the_longest_hint_clear_of_inputs() {
+        let mut form = LocalReferenceForm::new(Box::new(eui::Label::new("canvas")));
+        form.label.set_text("没有自有实体");
+        for width in [320., 460., 480., 900.] {
+            let rect = Rect::from_min_max(Vec2::new(12., 8.), Vec2::new(12. + width, 500.));
+            form.arrange_in_slot(rect);
+            assert!(form.label.bounds().width() >= form.label.preferred_size().x);
+            assert!(form.label.bounds().max.x < form.choice.bounds().min.x);
+            assert!(form.choice.bounds().max.x < form.add.bounds().min.x);
+            assert!(form.add.bounds().max.x <= rect.max.x);
+            let component = form.transform_component.bounds();
+            assert!(component.max.y < form.canvas.bounds().min.y);
+            if width < 480. {
+                assert!(component.min.y > form.operation.bounds().max.y);
+            } else {
+                assert!(component.min.x > form.operation.bounds().max.x);
+                assert!(component.max.x < form.operation_add.bounds().min.x);
+            }
+        }
+    }
+
     #[test]
     fn tiny_host_reference_slots_keep_canvas_rect_ordered() {
         let mut form = LocalReferenceForm::new(Box::new(eui::Label::new("canvas")));

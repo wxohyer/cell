@@ -3,7 +3,7 @@
     <Label id="ui-row-label" class="inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 5px)"/>
     <TextInput id="ui-row-text" class="inspector-text" submit-on-blur="true" slot-x="stretch(0, 1, 104px, 38px)" slot-y="point(0, 0px)" slot-height="24px"/>
     <Tooltip title="重置" placement="left" slot-x="point(1, -33px)" slot-y="point(0, 0px)" slot-width="28px" slot-height="24px">
-      <Button id="ui-row-reset" icon-ref="cell/actions/reset" semantics-label="重置" class="inspector-reset" focus-policy="none"/>
+      <Button id="ui-row-reset" icon-ref="cell/actions/reset" semantics-label="重置" class="ui-inspector-reset" focus-policy="none"/>
     </Tooltip>
     <Label id="ui-row-source" class="inspector-note" slot-x="point(0, 12px)" slot-y="point(0, 28px)"/>
   </AnchorPanel>

@@ -109,7 +109,7 @@ impl StaticSceneRenderer {
                 .and_then(|o| o.highlights)
                 .is_some_and(|h| !h.is_empty())
             {
-                16
+                super::super::outline::UNIFORM_BYTES
             } else {
                 0
             },

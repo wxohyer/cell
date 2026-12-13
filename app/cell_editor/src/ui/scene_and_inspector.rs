@@ -207,6 +207,9 @@ impl CellEditor {
                 self.leave_blueprint_sidebar();
             }
             self.presented_document = document;
+            if document.is_some() {
+                self.start_page_pinned = false;
+            }
             if let Some((_, _, kind)) = document {
                 self.show_author_hierarchy(kind);
                 if matches!(
@@ -326,6 +329,7 @@ impl CellEditor {
         self.sync_application_output();
         self.sync_editor_titlebar();
         self.refresh_scene_drop_target();
+        self.sync_start_page_visibility();
     }
 
     pub(super) fn editor_area_visible(&self) -> bool {

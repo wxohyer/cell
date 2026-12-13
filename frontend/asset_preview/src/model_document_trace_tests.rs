@@ -168,6 +168,54 @@ fn a_new_model_tab_starts_in_material_with_trace_available() {
 }
 
 #[test]
+fn automatic_trace_background_tracks_theme_without_restarting_sampling() {
+    use crate::model_controls::{AUTO_TRACE_BACKGROUND, ModelControlAction::TraceChoice};
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    port.setting = Ok(Some(true));
+    doc.sync(&mut ui, &mut port, asset, true);
+    let generation = doc.trace.generation;
+    let viewport = doc.viewport;
+    let background = |ui: &DeclarativeUi| {
+        ui.runtime()
+            .scene()
+            .with_widget(viewport, |w| {
+                w.as_any()
+                    .downcast_ref::<ImageViewport>()
+                    .unwrap()
+                    .background()
+            })
+            .unwrap()
+    };
+    for theme in [eui::Theme::light(), eui::Theme::dark()] {
+        ui.runtime_mut().scene_mut().set_theme(theme).unwrap();
+        assert_eq!(background(&ui), Some(studio_background(&theme)));
+        doc.sync(&mut ui, &mut port, asset, true);
+        assert_eq!(doc.trace.generation, generation);
+        assert_eq!(
+            port.requests.last().unwrap().0.trace.background,
+            RecipeBackground::Transparent
+        );
+    }
+    for (choice, expected) in [
+        (4, RecipeBackground::Transparent),
+        (1, RecipeBackground::Environment),
+        (0, RecipeBackground::Black),
+        (2, RecipeBackground::White),
+        (3, RecipeBackground::Gray),
+        (AUTO_TRACE_BACKGROUND, RecipeBackground::Transparent),
+    ] {
+        assert!(doc.handle_control_action(
+            &mut ui,
+            TraceChoice(TraceField::Background, choice),
+            &mut port,
+            asset,
+        ));
+        assert_eq!(port.requests.last().unwrap().0.trace.background, expected);
+        assert_eq!(background(&ui).is_some(), choice == AUTO_TRACE_BACKGROUND);
+    }
+}
+
+#[test]
 fn model_viewport_scroll_zooms_in_the_reversed_direction() {
     let (mut ui, mut doc, mut port, asset) = fixture();
     let distance = doc.preview.orbit.distance();
@@ -966,6 +1014,10 @@ fn replacing_the_same_named_panorama_restarts_sampling_with_the_new_linear_pixel
         first.clone(),
     );
     let (first_parameters, first_generation) = port.requests.last().unwrap().clone();
+    assert_eq!(
+        first_parameters.trace.background,
+        RecipeBackground::Environment
+    );
     assert!(matches!(first_parameters.lighting, RecipeLighting::None));
     assert_eq!(
         port.panoramas.last(),
@@ -1162,6 +1214,31 @@ fn model_sampling_and_denoise_controls_reuse_qualified_scene() {
     doc.sync(&mut ui, &mut port, asset, true);
     assert!(doc.trace.view.qualified);
     let request_count = port.requests.len();
+
+    for (field, index) in [
+        (TraceField::Samples, 0),
+        (TraceField::Scale, 1),
+        (TraceField::Scale, 3),
+        (TraceField::Samples, 1),
+    ] {
+        assert!(doc.handle_control_action(
+            &mut ui,
+            ModelControlAction::TraceChoice(field, index),
+            &mut port,
+            asset
+        ));
+        assert!(doc.trace.view.qualified);
+        assert_eq!(doc.trace.generation, generation);
+        assert_eq!(port.requests.len(), request_count);
+        assert_eq!(
+            doc.trace.view.producer.status().target_spp,
+            doc.controls.trace_samples()
+        );
+        assert!(Arc::ptr_eq(
+            doc.trace.view.producer.retained_inputs()[0],
+            &data
+        ));
+    }
 
     for depth in [3, 3, 1, 32, 6] {
         assert!(doc.handle_control_action(

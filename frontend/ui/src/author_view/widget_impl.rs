@@ -3,7 +3,6 @@
 use super::*;
 
 impl Widget for AuthorView {
-
     fn apply_theme(&mut self, theme: &eui::Theme) {
         if let Err(error) = (UiAuthorViews {
             state: self.state.clone(),
@@ -11,6 +10,13 @@ impl Widget for AuthorView {
         .set_theme(*theme)
         {
             self.state.borrow_mut().error = Some(error);
+            return;
+        }
+        // 画布拖动的临时预览属于当前视图，不在共享的 UiAuthorViews 中。
+        if let Some(preview) = &mut self.transient
+            && let Err(error) = preview.set_theme(*theme)
+        {
+            self.state.borrow_mut().error = Some(error.to_string());
         }
     }
     fn id(&self) -> WidgetId {
@@ -61,7 +67,13 @@ impl Widget for AuthorView {
             return;
         }
         let s = self.state.borrow();
-        r.draw_rect(self.bounds, Some(Color32::from_rgb(28, 30, 35)), None);
+        let style = CanvasStyle::new(&s.resources.theme);
+        let background = if matches!(self.kind, Kind::Canvas) {
+            style.background
+        } else {
+            style.panel
+        };
+        r.draw_rect(self.bounds, Some(background), None);
         r.push_clip(self.bounds);
         if !matches!(self.kind, Kind::Canvas) {
             let title = if matches!(self.kind, Kind::Hierarchy) {
@@ -81,13 +93,13 @@ impl Widget for AuthorView {
             r.draw_text(
                 self.bounds.min + Vec2::new(34., 9.),
                 &title,
-                Color32::from_rgb(225, 228, 235),
+                style.title,
                 13.,
                 None,
             );
         }
         for (icon, bounds) in self.header_icons() {
-            r.draw_icon(&icon, bounds, Color32::from_rgb(187, 194, 206));
+            r.draw_icon(&icon, bounds, style.row_text);
         }
         let row_icons = self.hierarchy_row_icons(&s);
         let draw_row = |r: &mut Renderer, index: usize, label: &str, selected: bool| {
@@ -107,17 +119,13 @@ impl Widget for AuthorView {
                         Vec2::new(self.bounds.min.x + 4., y - 3.),
                         Vec2::new(self.bounds.max.x - 4., y + 22.),
                     ),
-                    Some(Color32::from_rgb(48, 66, 93)),
+                    Some(style.row_selection),
                     None,
                 );
             }
             let icon = row_icons.get(index);
             if let Some(icon) = icon {
-                r.draw_icon(
-                    icon,
-                    self.row_icon_bounds(index),
-                    Color32::from_rgb(187, 194, 206),
-                );
+                r.draw_icon(icon, self.row_icon_bounds(index), style.row_text);
             }
             r.draw_text(
                 Vec2::new(
@@ -125,7 +133,7 @@ impl Widget for AuthorView {
                     y,
                 ),
                 &label.replace(['\n', '\r'], " "),
-                Color32::from_rgb(187, 194, 206),
+                style.row_text,
                 12.,
                 None,
             );
@@ -160,9 +168,6 @@ impl Widget for AuthorView {
             Kind::Canvas => {
                 let viewport = self.bounds;
                 let design_mode = s.mode == UiAuthorMode::Design;
-                if design_mode {
-                    self.render_canvas_grid(r, &s);
-                }
                 let displayed = self
                     .transient
                     .as_ref()
@@ -174,6 +179,22 @@ impl Widget for AuthorView {
                             .map(|p| &p.preview)
                     })
                     .or(s.preview.as_ref());
+                let to_screen = |rect: Rect| {
+                    Rect::from_min_max(
+                        viewport.min + s.canvas.pan + rect.min * s.canvas.zoom,
+                        viewport.min + s.canvas.pan + rect.max * s.canvas.zoom,
+                    )
+                };
+                if design_mode {
+                    // 画板衬底位于网格和作品下方，使用当前可见预览的实际根边界。
+                    if let Some(document) = &s.document
+                        && let Some(g) = displayed.and_then(|p| p.geometry())
+                        && let Some(root) = g.nodes.get(&document.root)
+                    {
+                        style.draw_artboard(r, to_screen(root.actual_bounds));
+                    }
+                    self.render_canvas_grid(r, &s, &style);
+                }
                 if let Some(p) = displayed {
                     let _ = r.render_scaled_translated_clipped(
                         viewport,
@@ -183,17 +204,11 @@ impl Widget for AuthorView {
                     );
                     if design_mode && let Some(g) = p.geometry() {
                         if let Some(document) = &s.document {
-                            let to_screen = |rect: Rect| {
-                                Rect::from_min_max(
-                                    viewport.min + s.canvas.pan + rect.min * s.canvas.zoom,
-                                    viewport.min + s.canvas.pan + rect.max * s.canvas.zoom,
-                                )
-                            };
                             if let Some(root) = g.nodes.get(&document.root) {
                                 r.draw_rect(
                                     to_screen(root.actual_bounds),
                                     None,
-                                    Some(StrokeStyle::new(Color32::from_rgb(109, 126, 149), 1.)),
+                                    Some(StrokeStyle::new(style.root, 1.)),
                                 );
                             }
                             let hover = (!s.canvas.show_layout_bounds)
@@ -210,7 +225,7 @@ impl Widget for AuthorView {
                                     Self::draw_dashed_rect(
                                         r,
                                         to_screen(node.actual_bounds),
-                                        Color32::from_rgb(122, 142, 168).with_alpha(145),
+                                        style.container,
                                     );
                                     r.pop_clip();
                                 }
@@ -225,9 +240,92 @@ impl Widget for AuthorView {
                                 draw_container(id);
                             }
                         }
-                        let active_reorder_node = self.interaction.reorder_drag()
+                        let content_clip = Rect::from_min_max(
+                            viewport.min + canvas_ruler_offset(s.mode),
+                            viewport.max,
+                        );
+                        if let Some(hover_id) = self.hovered_node
+                            && !s.selected_nodes.contains(&hover_id)
+                            && self.interaction.drag().is_none()
+                            && self.interaction.reorder_drag().is_none()
+                            && self.interaction.marquee().is_none_or(|m| !m.active)
+                            && let Some(n) = g.nodes.get(&hover_id).filter(|node| node.visible)
+                        {
+                            r.push_clip(Rect::from_min_max(
+                                viewport.min + s.canvas.pan + n.clip_rect.min * s.canvas.zoom,
+                                viewport.min + s.canvas.pan + n.clip_rect.max * s.canvas.zoom,
+                            ));
+                            let b = Rect::from_min_max(
+                                viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
+                                viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
+                            );
+                            r.draw_rect(
+                                b,
+                                None,
+                                Some(StrokeStyle::new(style.accent.with_alpha(135), 1.0)),
+                            );
+                            r.pop_clip();
+                            if let Some(doc_node) =
+                                s.document.as_ref().and_then(|d| d.nodes.get(&hover_id))
+                            {
+                                let label = format!(
+                                    "{} · {:.0}×{:.0}",
+                                    doc_node.name,
+                                    n.actual_bounds.width().max(0.0),
+                                    n.actual_bounds.height().max(0.0),
+                                );
+                                let layout = r.layout_text_with_font(
+                                    &label,
+                                    10.5,
+                                    Vec2::ZERO,
+                                    None,
+                                    eui::FontId::default(),
+                                );
+                                let pill_w = layout.bounds.width().max(36.0) + 10.0;
+                                let pill_h = 18.0;
+                                let mut pill_min = Vec2::new(b.min.x, b.min.y - pill_h - 4.0);
+                                if pill_min.y < content_clip.min.y + 4.0 {
+                                    pill_min.y = (b.max.y + 4.0).min(
+                                        (content_clip.max.y - pill_h - 4.0)
+                                            .max(content_clip.min.y + 4.0),
+                                    );
+                                }
+                                pill_min.x = pill_min.x.clamp(
+                                    content_clip.min.x + 4.0,
+                                    (content_clip.max.x - pill_w - 4.0)
+                                        .max(content_clip.min.x + 4.0),
+                                );
+                                let pill = Rect::from_min_max(
+                                    pill_min,
+                                    pill_min + Vec2::new(pill_w, pill_h),
+                                );
+                                r.push_clip(content_clip);
+                                r.draw_rect(
+                                    pill,
+                                    Some(style.label_fill.with_alpha(225)),
+                                    Some(StrokeStyle::new(style.accent.with_alpha(150), 1.0)),
+                                );
+                                r.draw_text(
+                                    pill.min + Vec2::new(5.0, 3.0),
+                                    &label,
+                                    style.label_text,
+                                    10.5,
+                                    None,
+                                );
+                                r.pop_clip();
+                            }
+                        }
+                        let active_reorder_node = self
+                            .interaction
+                            .reorder_drag()
                             .filter(|d| d.active)
                             .map(|d| d.base.node);
+                        let dup_accent = style.duplicate;
+                        let dup_preview_nodes = self
+                            .interaction
+                            .drag()
+                            .filter(|d| d.duplicate && !d.duplicate_preview_nodes.is_empty())
+                            .map(|d| d.duplicate_preview_nodes.as_slice());
                         for n in s
                             .selected_nodes
                             .iter()
@@ -243,21 +341,45 @@ impl Widget for AuthorView {
                                 viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
                                 viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
                             );
-                            r.draw_rect(
-                                b,
-                                None,
-                                Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.)),
-                            );
+                            if dup_preview_nodes.is_some() {
+                                Self::draw_dashed_rect(r, b, style.accent.with_alpha(135));
+                            } else {
+                                r.draw_rect(b, None, Some(StrokeStyle::new(style.accent, 1.)));
+                            }
                             r.pop_clip();
                         }
-                        let content_clip = Rect::from_min_max(
-                            viewport.min + canvas_ruler_offset(s.mode),
-                            viewport.max,
-                        );
+                        if let Some(pairs) = dup_preview_nodes {
+                            for (_, clone_id) in pairs {
+                                if let Some(n) = g.nodes.get(clone_id).filter(|node| node.visible) {
+                                    r.push_clip(Rect::from_min_max(
+                                        viewport.min
+                                            + s.canvas.pan
+                                            + n.clip_rect.min * s.canvas.zoom,
+                                        viewport.min
+                                            + s.canvas.pan
+                                            + n.clip_rect.max * s.canvas.zoom,
+                                    ));
+                                    let b = Rect::from_min_max(
+                                        viewport.min
+                                            + s.canvas.pan
+                                            + n.actual_bounds.min * s.canvas.zoom,
+                                        viewport.min
+                                            + s.canvas.pan
+                                            + n.actual_bounds.max * s.canvas.zoom,
+                                    );
+                                    r.draw_rect(b, None, Some(StrokeStyle::new(dup_accent, 1.5)));
+                                    r.pop_clip();
+                                }
+                            }
+                        }
                         if s.selected_nodes.len() > 1 {
                             let mut union_rect: Option<Rect> = None;
-                            for n in s
-                                .selected_nodes
+                            let group_ids: Vec<UiNodeId> = if let Some(pairs) = dup_preview_nodes {
+                                pairs.iter().map(|(_, clone_id)| *clone_id).collect()
+                            } else {
+                                s.selected_nodes.clone()
+                            };
+                            for n in group_ids
                                 .iter()
                                 .filter_map(|id| g.nodes.get(id))
                                 .filter(|node| node.visible)
@@ -278,36 +400,183 @@ impl Widget for AuthorView {
                             }
                             if let Some(group_bounds) = union_rect {
                                 r.push_clip(content_clip);
+                                let is_dup_drag =
+                                    self.interaction.drag().is_some_and(|d| d.duplicate);
+                                let accent = if is_dup_drag {
+                                    dup_accent
+                                } else {
+                                    style.accent
+                                };
                                 let screen_group = Rect::from_min_max(
                                     viewport.min + s.canvas.pan + group_bounds.min * s.canvas.zoom,
                                     viewport.min + s.canvas.pan + group_bounds.max * s.canvas.zoom,
                                 );
-                                Self::draw_dashed_rect(
-                                    r,
-                                    screen_group,
-                                    Color32::from_rgb(86, 157, 255).with_alpha(150),
-                                );
+                                Self::draw_dashed_rect(r, screen_group, accent.with_alpha(175));
+                                if self.interaction.drag().is_some() {
+                                    let label = if is_dup_drag {
+                                        format!(
+                                            "+ 复制 · {} 项 · X {:.0}  Y {:.0}",
+                                            group_ids.len(),
+                                            group_bounds.min.x,
+                                            group_bounds.min.y,
+                                        )
+                                    } else {
+                                        format!(
+                                            "X {:.0}  Y {:.0} · {} 项",
+                                            group_bounds.min.x,
+                                            group_bounds.min.y,
+                                            s.selected_nodes.len(),
+                                        )
+                                    };
+                                    let layout = r.layout_text_with_font(
+                                        &label,
+                                        11.0,
+                                        Vec2::ZERO,
+                                        None,
+                                        eui::FontId::default(),
+                                    );
+                                    let pill_w = layout.bounds.width().max(56.0) + 12.0;
+                                    let pill_h = 20.0;
+                                    let mut pill_min = Vec2::new(
+                                        (screen_group.min.x + screen_group.max.x - pill_w) * 0.5,
+                                        screen_group.max.y + 8.0,
+                                    );
+                                    if pill_min.y + pill_h > content_clip.max.y - 4.0 {
+                                        pill_min.y = (screen_group.min.y - pill_h - 8.0)
+                                            .max(content_clip.min.y + 4.0);
+                                    }
+                                    pill_min.x = pill_min.x.clamp(
+                                        content_clip.min.x + 4.0,
+                                        (content_clip.max.x - pill_w - 4.0)
+                                            .max(content_clip.min.x + 4.0),
+                                    );
+                                    let pill = Rect::from_min_max(
+                                        pill_min,
+                                        pill_min + Vec2::new(pill_w, pill_h),
+                                    );
+                                    r.draw_rect(
+                                        pill,
+                                        Some(style.label_fill.with_alpha(235)),
+                                        Some(StrokeStyle::new(accent.with_alpha(215), 1.0)),
+                                    );
+                                    r.draw_text(
+                                        pill.min + Vec2::new(6.0, 4.0),
+                                        &label,
+                                        style.label_text,
+                                        11.0,
+                                        None,
+                                    );
+                                }
                                 r.pop_clip();
                             }
                         }
                         if let Some(marquee) = self.interaction.marquee().filter(|m| m.active) {
                             r.push_clip(content_clip);
                             let world_rect = marquee.world_rect();
+                            let accent = if marquee.mode == MarqueeMode::Toggle {
+                                style.toggle
+                            } else if marquee.contain_only {
+                                style.contain
+                            } else {
+                                style.accent
+                            };
+                            let mut preview_count = 0usize;
                             if let Some(document) = &s.document {
-                                for id in marquee_intersecting_nodes(document, g, world_rect) {
-                                    if let Some(n) = g.nodes.get(&id).filter(|node| node.visible) {
-                                        let b = Rect::from_min_max(
-                                            viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
-                                            viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
+                                if let Some(scope_id) = marquee.scope_parent
+                                    && let Some(scope_geo) =
+                                        g.nodes.get(&scope_id).filter(|n| n.visible)
+                                {
+                                    let sb = Rect::from_min_max(
+                                        viewport.min
+                                            + s.canvas.pan
+                                            + scope_geo.actual_bounds.min * s.canvas.zoom,
+                                        viewport.min
+                                            + s.canvas.pan
+                                            + scope_geo.actual_bounds.max * s.canvas.zoom,
+                                    );
+                                    Self::draw_dashed_rect(r, sb, accent.with_alpha(190));
+                                    if let Some(scope_doc) = document.nodes.get(&scope_id) {
+                                        let scope_label = format!("范围: {}", scope_doc.name);
+                                        let layout = r.layout_text_with_font(
+                                            &scope_label,
+                                            10.5,
+                                            Vec2::ZERO,
+                                            None,
+                                            eui::FontId::default(),
+                                        );
+                                        let pill_w = layout.bounds.width().max(40.0) + 10.0;
+                                        let pill_h = 18.0;
+                                        let pill_min = Vec2::new(
+                                            sb.min.x.clamp(
+                                                content_clip.min.x + 4.0,
+                                                (content_clip.max.x - pill_w - 4.0)
+                                                    .max(content_clip.min.x + 4.0),
+                                            ),
+                                            (sb.min.y - pill_h - 4.0).clamp(
+                                                content_clip.min.y + 4.0,
+                                                (content_clip.max.y - pill_h - 4.0)
+                                                    .max(content_clip.min.y + 4.0),
+                                            ),
+                                        );
+                                        let pill = Rect::from_min_max(
+                                            pill_min,
+                                            pill_min + Vec2::new(pill_w, pill_h),
                                         );
                                         r.draw_rect(
-                                            b,
-                                            None,
-                                            Some(StrokeStyle::new(
-                                                Color32::from_rgb(86, 157, 255).with_alpha(180),
-                                                1.0,
-                                            )),
+                                            pill,
+                                            Some(style.label_fill.with_alpha(232)),
+                                            Some(StrokeStyle::new(accent.with_alpha(200), 1.0)),
                                         );
+                                        r.draw_text(
+                                            pill.min + Vec2::new(5.0, 3.0),
+                                            &scope_label,
+                                            style.label_text,
+                                            10.5,
+                                            None,
+                                        );
+                                    }
+                                }
+                                let matched = marquee_matching_nodes(
+                                    document,
+                                    g,
+                                    world_rect,
+                                    marquee.scope_parent,
+                                    marquee.contain_only,
+                                );
+                                preview_count = apply_marquee_selection(
+                                    &marquee.initial_selection,
+                                    &matched,
+                                    marquee.mode,
+                                )
+                                .len();
+                                for id in matched {
+                                    if let Some(n) = g.nodes.get(&id).filter(|node| node.visible) {
+                                        let b = Rect::from_min_max(
+                                            viewport.min
+                                                + s.canvas.pan
+                                                + n.actual_bounds.min * s.canvas.zoom,
+                                            viewport.min
+                                                + s.canvas.pan
+                                                + n.actual_bounds.max * s.canvas.zoom,
+                                        );
+                                        let will_deselect = marquee.mode == MarqueeMode::Toggle
+                                            && marquee.initial_selection.contains(&id);
+                                        if will_deselect {
+                                            Self::draw_dashed_rect(
+                                                r,
+                                                b,
+                                                style.deselect.with_alpha(220),
+                                            );
+                                        } else {
+                                            r.draw_rect(
+                                                b,
+                                                None,
+                                                Some(StrokeStyle::new(
+                                                    accent.with_alpha(200),
+                                                    1.25,
+                                                )),
+                                            );
+                                        }
                                     }
                                 }
                             }
@@ -317,35 +586,89 @@ impl Widget for AuthorView {
                             );
                             r.draw_rect(
                                 screen_rect,
-                                Some(Color32::from_rgb(86, 157, 255).with_alpha(38)),
-                                Some(StrokeStyle::new(
-                                    Color32::from_rgb(86, 157, 255).with_alpha(220),
-                                    1.0,
-                                )),
+                                Some(accent.with_alpha(38)),
+                                Some(StrokeStyle::new(accent.with_alpha(220), 1.0)),
+                            );
+                            let mode_prefix = match (marquee.mode, marquee.contain_only) {
+                                (MarqueeMode::Toggle, true) => "反选 · 包含 · ",
+                                (MarqueeMode::Toggle, false) => "反选 · ",
+                                (MarqueeMode::Add, true) => "加选 · 包含 · ",
+                                (MarqueeMode::Add, false) => "加选 · ",
+                                (MarqueeMode::Replace, true) => "包含 · ",
+                                (MarqueeMode::Replace, false) => "",
+                            };
+                            let count_label = format!("{mode_prefix}已选 {preview_count} 项");
+                            let layout = r.layout_text_with_font(
+                                &count_label,
+                                11.0,
+                                Vec2::ZERO,
+                                None,
+                                eui::FontId::default(),
+                            );
+                            let pill_w = layout.bounds.width().max(48.0) + 12.0;
+                            let pill_h = 20.0;
+                            let pill_min = Vec2::new(
+                                (marquee.pointer_screen.x + 12.0).clamp(
+                                    content_clip.min.x + 4.0,
+                                    (content_clip.max.x - pill_w - 4.0)
+                                        .max(content_clip.min.x + 4.0),
+                                ),
+                                (marquee.pointer_screen.y + 14.0).clamp(
+                                    content_clip.min.y + 4.0,
+                                    (content_clip.max.y - pill_h - 4.0)
+                                        .max(content_clip.min.y + 4.0),
+                                ),
+                            );
+                            let pill =
+                                Rect::from_min_max(pill_min, pill_min + Vec2::new(pill_w, pill_h));
+                            r.draw_rect(
+                                pill,
+                                Some(style.label_fill.with_alpha(235)),
+                                Some(StrokeStyle::new(accent.with_alpha(210), 1.0)),
+                            );
+                            r.draw_text(
+                                pill.min + Vec2::new(6.0, 4.0),
+                                &count_label,
+                                style.label_text,
+                                11.0,
+                                None,
                             );
                             r.pop_clip();
                         }
                         if !self.guides.is_empty() {
                             r.push_clip(content_clip);
-                            let guide_color = Color32::from_rgb(255, 92, 138);
+                            let guide_color = style.guide;
                             for guide in &self.guides {
                                 let (start, end) = match guide.axis {
                                     GuideAxis::Vertical => {
-                                        let x = viewport.min.x + s.canvas.pan.x + guide.pos * s.canvas.zoom;
-                                        let y0 =
-                                            viewport.min.y + s.canvas.pan.y + guide.span_start * s.canvas.zoom;
-                                        let y1 = viewport.min.y + s.canvas.pan.y + guide.span_end * s.canvas.zoom;
+                                        let x = viewport.min.x
+                                            + s.canvas.pan.x
+                                            + guide.pos * s.canvas.zoom;
+                                        let y0 = viewport.min.y
+                                            + s.canvas.pan.y
+                                            + guide.span_start * s.canvas.zoom;
+                                        let y1 = viewport.min.y
+                                            + s.canvas.pan.y
+                                            + guide.span_end * s.canvas.zoom;
                                         (Vec2::new(x, y0), Vec2::new(x, y1))
                                     }
                                     GuideAxis::Horizontal => {
-                                        let y = viewport.min.y + s.canvas.pan.y + guide.pos * s.canvas.zoom;
-                                        let x0 =
-                                            viewport.min.x + s.canvas.pan.x + guide.span_start * s.canvas.zoom;
-                                        let x1 = viewport.min.x + s.canvas.pan.x + guide.span_end * s.canvas.zoom;
+                                        let y = viewport.min.y
+                                            + s.canvas.pan.y
+                                            + guide.pos * s.canvas.zoom;
+                                        let x0 = viewport.min.x
+                                            + s.canvas.pan.x
+                                            + guide.span_start * s.canvas.zoom;
+                                        let x1 = viewport.min.x
+                                            + s.canvas.pan.x
+                                            + guide.span_end * s.canvas.zoom;
                                         (Vec2::new(x0, y), Vec2::new(x1, y))
                                     }
                                 };
-                                r.draw_polyline_aa(&[start, end], StrokeStyle::new(guide_color, 1.0));
+                                r.draw_polyline_aa(
+                                    &[start, end],
+                                    StrokeStyle::new(guide_color, 1.0),
+                                );
                             }
                             r.pop_clip();
                         }
@@ -354,13 +677,29 @@ impl Widget for AuthorView {
                             && let Some(n) = g.nodes.get(&selected_id).filter(|node| node.visible)
                             && let Some(slot) = incoming(&s)
                         {
-                            let handles = ResizeHandle::for_slot(slot);
+                            let is_dup_drag = self.interaction.drag().is_some_and(|d| d.duplicate);
+                            let target_node = dup_preview_nodes
+                                .and_then(|pairs| pairs.first())
+                                .and_then(|(_, clone_id)| g.nodes.get(clone_id))
+                                .filter(|node| node.visible)
+                                .unwrap_or(n);
+                            let handles = if is_dup_drag {
+                                &[][..]
+                            } else {
+                                ResizeHandle::for_slot(slot)
+                            };
                             let b = Rect::from_min_max(
-                                viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
-                                viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
+                                viewport.min
+                                    + s.canvas.pan
+                                    + target_node.actual_bounds.min * s.canvas.zoom,
+                                viewport.min
+                                    + s.canvas.pan
+                                    + target_node.actual_bounds.max * s.canvas.zoom,
                             );
                             if !handles.is_empty() || self.interaction.drag().is_some() {
-                                let active_handle = self.interaction.drag()
+                                let active_handle = self
+                                    .interaction
+                                    .drag()
                                     .and_then(|d| d.resize_handle)
                                     .or(self.hovered_resize_handle);
                                 r.push_clip(content_clip);
@@ -371,12 +710,12 @@ impl Widget for AuthorView {
                                     let rect = handle.screen_rect(b);
                                     let highlighted = active_handle == Some(handle);
                                     let fill = if highlighted {
-                                        Color32::from_rgb(86, 157, 255)
+                                        style.accent
                                     } else {
-                                        Color32::from_rgb(245, 248, 255)
+                                        style.handle_fill
                                     };
                                     let stroke = StrokeStyle::new(
-                                        Color32::from_rgb(56, 132, 244),
+                                        style.handle_stroke,
                                         if highlighted { 1.5 } else { 1.25 },
                                     );
                                     r.draw_rect(rect, Some(fill), Some(stroke));
@@ -385,15 +724,26 @@ impl Widget for AuthorView {
                                     let label = if drag.resize {
                                         format!(
                                             "{:.0} × {:.0}",
-                                            n.actual_bounds.width().max(0.0),
-                                            n.actual_bounds.height().max(0.0)
+                                            target_node.actual_bounds.width().max(0.0),
+                                            target_node.actual_bounds.height().max(0.0)
+                                        )
+                                    } else if drag.duplicate {
+                                        format!(
+                                            "+ 复制 · X {:.0}  Y {:.0}",
+                                            target_node.actual_bounds.min.x,
+                                            target_node.actual_bounds.min.y
                                         )
                                     } else {
                                         format!(
                                             "X {:.0}  Y {:.0}",
-                                            n.actual_bounds.min.x,
-                                            n.actual_bounds.min.y
+                                            target_node.actual_bounds.min.x,
+                                            target_node.actual_bounds.min.y
                                         )
+                                    };
+                                    let pill_border = if drag.duplicate {
+                                        dup_accent.with_alpha(215)
+                                    } else {
+                                        style.accent.with_alpha(210)
                                     };
                                     let layout = r.layout_text_with_font(
                                         &label,
@@ -409,8 +759,8 @@ impl Widget for AuthorView {
                                         b.max.y + 8.0,
                                     );
                                     if pill_min.y + pill_h > content_clip.max.y - 4.0 {
-                                        pill_min.y = (b.min.y - pill_h - 8.0)
-                                            .max(content_clip.min.y + 4.0);
+                                        pill_min.y =
+                                            (b.min.y - pill_h - 8.0).max(content_clip.min.y + 4.0);
                                     }
                                     pill_min.x = pill_min.x.clamp(
                                         content_clip.min.x + 4.0,
@@ -423,16 +773,13 @@ impl Widget for AuthorView {
                                     );
                                     r.draw_rect(
                                         pill,
-                                        Some(Color32::from_rgb(24, 29, 38).with_alpha(235)),
-                                        Some(StrokeStyle::new(
-                                            Color32::from_rgb(86, 157, 255).with_alpha(210),
-                                            1.0,
-                                        )),
+                                        Some(style.label_fill.with_alpha(235)),
+                                        Some(StrokeStyle::new(pill_border, 1.0)),
                                     );
                                     r.draw_text(
                                         pill.min + Vec2::new(6.0, 4.0),
                                         &label,
-                                        Color32::from_rgb(235, 240, 248),
+                                        style.label_text,
                                         11.0,
                                         None,
                                     );
@@ -440,18 +787,18 @@ impl Widget for AuthorView {
                                 r.pop_clip();
                             }
                         }
-                        self.render_linear_reorder_overlay(r, &s, p, g);
-                        self.render_distance_measurements(r, &s, g);
-                        self.render_inline_text_edit(r, &s, g);
+                        self.render_linear_reorder_overlay(r, &s, &style, p, g);
+                        self.render_distance_measurements(r, &s, &style, g);
+                        self.render_inline_text_edit(r, &s, &style, g);
                     }
                 } else {
                     draw_row(r, 1, "在 Project 中打开 UI 布局资源", false);
                 }
                 if design_mode {
-                    self.render_alignment_bar(r, &s);
-                    self.render_zoom_bar(r, &s);
-                    self.render_canvas_rulers(r, &s);
-                    self.render_context_menu(r, &s);
+                    self.render_alignment_bar(r, &s, &style);
+                    self.render_zoom_bar(r, &s, &style);
+                    self.render_canvas_rulers(r, &s, &style);
+                    self.render_context_menu(r, &s, &style);
                 }
             }
         }
@@ -478,6 +825,7 @@ impl Widget for AuthorView {
         };
         let local_before = (
             self.scroll,
+            self.hovered_node,
             self.hovered_resize_handle,
             self.hovered_align_op,
             self.hovered_zoom_button,
@@ -498,6 +846,7 @@ impl Widget for AuthorView {
         );
         let local_after = (
             self.scroll,
+            self.hovered_node,
             self.hovered_resize_handle,
             self.hovered_align_op,
             self.hovered_zoom_button,
@@ -519,17 +868,21 @@ impl Widget for AuthorView {
     }
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
-            focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            focus_policy: if true {
+                eui::FocusPolicy::Strong
+            } else {
+                eui::FocusPolicy::None
+            },
             layout_support: LayoutSupport::Slot,
             needs_frame: {
-
-        let s = self.state.borrow();
-        matches!(self.kind, Kind::Canvas)
-            && s.surface == UiAuthorSurface::Layout
-            && s.mode == UiAuthorMode::Preview
-            && s.preview.as_ref().is_some_and(|p| p.scene().needs_frame())
-    
-},
+                let s = self.state.borrow();
+                matches!(self.kind, Kind::Canvas)
+                    && s.surface == UiAuthorSurface::Layout
+                    && ((s.mode == UiAuthorMode::Preview
+                        && s.preview.as_ref().is_some_and(|p| p.scene().needs_frame()))
+                        || (s.mode == UiAuthorMode::Design
+                            && self.interaction.marquee().is_some_and(|m| m.active)))
+            },
             ..eui::WidgetPolicy::DEFAULT
         }
     }

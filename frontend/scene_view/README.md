@@ -20,15 +20,18 @@
 | [参数手柄](src/parametric_gizmo.rs) | `ParameterHandle`、`ParameterDraft`、`ParameterDrag` | 尺寸、曲线控制点及手柄交互 |
 | [候选准备](src/parametric_preparation.rs) | `ParametricPreparation`（内部） | 合并和取消派生几何准备，丢弃旧代次结果 |
 | [辅助图形](src/scene_helpers.rs) | `ProjectedHelpers` | 灯光、相机、音源图标及范围线；仅返回真实作者实体目标 |
-| [相机合同](src/scene_camera.rs) | `EditorViewSnapshot`、`RunCameraPlan`（Player 重导出） | 最后已呈现编辑视角与显式运行相机选择 |
-| [运行状态](src/runtime_overrides.rs) | `RuntimeSceneState`（Player 重导出） | 冻结来源上的 TRS/Active、Animator、场景时钟和原子运行投影 |
-| [动画与特效](src/scene_effects.rs) | `SceneEffects`、`SceneEffectsFrame`（Player 重导出） | 共用动画/特效采样，不另写一份仿真 |
+| [相机合同](../../player/src/scene/camera.rs) | `EditorViewSnapshot`、`RunCameraPlan` | 最后已呈现编辑视角与显式运行相机选择 |
+| [运行状态](../../player/src/scene/runtime_overrides.rs) | `RuntimeSceneState` | 冻结来源上的 TRS/Active、Animator、场景时钟和原子运行投影 |
+| [动画与特效](../../player/src/scene/scene_effects.rs) | `SceneEffects`、`SceneEffectsFrame` | 共用动画/特效采样，不另写一份仿真 |
 
 优先读 `ScenePreview` 理解画面从何而来，读 `SceneInteraction` 理解交互租约；
 运行语义的正式实现见 [`cell_player::scene`](../../player/README.md)。
 
 ## 预览与交互合同
 
+- Scene 和 Prefab 通过 `ScenePreview::set_theme` 同步工作台主题。背景、网格、轴线、选中轮廓、
+  灯光和相机等辅助图形只在视口绘制时取色。显式启用的摄影棚环境背景仍优先显示。
+  切换主题保留相机、动画进度、显示设置和编辑草稿，运行画面与作品颜色保持独立。
 - 编辑快照只从最后成功呈现帧导出，包含姿态、roll、透视/正交参数、裁剪及视口；等待中的导航或候选不覆盖它。
   无主 Camera 的运行必须显式提供该快照，不能在初始化时自动 fit 或猜测默认视角。
 - 参数候选保持作者正文、修订和历史不变。Native 最多一个可取消后台 worker，更新合并到最新值；
@@ -43,7 +46,7 @@
 
 ## 共享运行接入
 
-`scene_camera`、`scene_effects`、`runtime_overrides` 是 Player 兼容重导出，以下是所接入的合同：
+上述相机、运行状态和动画特效由 `cell_player::scene` 提供。共享运行合同如下。
 
 - `RuntimeSceneState` 持有冻结来源、运行覆盖、各 Animator 相位和场景时钟；renderer 只消费已采样投影。
   候选失败保留此前相位、帧和 sample epoch，不部分安装。

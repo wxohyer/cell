@@ -88,12 +88,19 @@ pub struct TreeGridRow {
     id: TreeGridRowId,
     parent: Option<TreeGridRowId>,
     cells: Vec<String>,
+    marker: Option<(usize, super::ThemedMarker)>,
     emphasized: bool,
     expanded: bool,
     has_children: bool,
 }
 
 impl TreeGridRow {
+    /// 为本行指定一个带色标的列。重复调用会移动色标，空缺列不绘制。
+    pub fn with_cell_marker(mut self, column: usize, marker: super::ThemedMarker) -> Self {
+        self.marker = (column < self.cells.len()).then_some((column, marker));
+        self
+    }
+
     /// Emphasize a row independently of keyboard focus and selection.
     pub fn with_emphasis(mut self, emphasized: bool) -> Self {
         self.emphasized = emphasized;
@@ -106,6 +113,7 @@ impl TreeGridRow {
             id,
             parent: None,
             cells: cells.into_iter().map(Into::into).collect(),
+            marker: None,
             emphasized: false,
             expanded: false,
             has_children: false,
@@ -311,6 +319,7 @@ pub struct TreeGrid {
     rows: Rows,
     style: TreeGridStyle,
     theme_managed: bool,
+    marker_mode: crate::ThemeMode,
     bounds: Rect,
     offset: f32,
     selected: Option<TreeGridRowId>,
@@ -350,6 +359,7 @@ impl TreeGrid {
             rows: Rows::default(),
             style: style.normalized(),
             theme_managed,
+            marker_mode: crate::ThemeMode::Dark,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             offset: 0.0,
             selected: None,
@@ -493,6 +503,12 @@ impl TreeGrid {
         self.press = None;
         self.rebuild_visible(anchor, previous_active);
         Ok(())
+    }
+
+    /// 读取这一列的色标，不要求该行已展开或位于可见区域。
+    pub fn cell_marker(&self, id: TreeGridRowId, column: usize) -> Option<super::ThemedMarker> {
+        let (index, marker) = self.rows.get(id)?.data.marker?;
+        (index == column).then_some(marker)
     }
 
     /// 读取分支展开状态；叶行或未知身份返回 None。
@@ -812,6 +828,10 @@ impl Widget for TreeGrid {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
+        if self.marker_mode != theme.mode {
+            self.marker_mode = theme.mode;
+            self.request_paint();
+        }
         if self.theme_managed {
             let anchor = self.scroll_anchor();
             self.style = TreeGridStyle::from_theme(theme).normalized();

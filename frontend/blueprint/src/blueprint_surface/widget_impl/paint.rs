@@ -29,7 +29,7 @@ impl View {
             Kind::Canvas => {
                 r.draw_rect(
                     self.bounds,
-                    Some(crate::blueprint_paint::grid_style().background),
+                    Some(self.colors().grid_style().background),
                     None,
                 );
                 r.draw_external_image(s.viewport.grid.image, self.bounds, Color32::white());
@@ -49,10 +49,10 @@ impl View {
                     r.draw_icon(
                         &cell_icons::builtin::editor::PIN_DISCONNECT,
                         disconnect_icon_rect(point),
-                        Color32::white(),
+                        self.colors().palette.danger,
                     );
                 }
-                self.org.organization_controls.render(r);
+                self.org.organization_controls.render(r, self.colors());
                 self.draw_organization_properties_controls(r);
                 self.paint_operation_feedback(r, &s);
             }
@@ -61,9 +61,9 @@ impl View {
     }
 
     fn paint_hierarchy(&self, r: &mut Renderer, s: &State) {
-        r.draw_rect(self.bounds, Some(Color32::from_rgb(24, 27, 33)), None);
+        r.draw_rect(self.bounds, Some(self.colors().palette.surface), None);
         let p = self.bounds.min;
-        text(r, p + Vec2::new(14., 12.), &s.status, 12.);
+        self.text(r, p + Vec2::new(14., 12.), &s.status, 12.);
         if let Some(d) = &s.author.document {
             for (i, n) in d.nodes.iter().enumerate() {
                 let y = 42. + i as f32 * 28. - self.camera.scroll;
@@ -79,11 +79,11 @@ impl View {
                             p + Vec2::new(4., y - 3.),
                             Vec2::new(self.bounds.max.x - 4., p.y + y + 23.),
                         ),
-                        Some(Color32::from_rgb(43, 62, 89)),
+                        Some(self.colors().selection()),
                         None,
                     );
                 }
-                text(r, p + Vec2::new(38., y), &n.title, 13.);
+                self.text(r, p + Vec2::new(38., y), &n.title, 13.);
             }
         }
         for (icon, rect, tint) in self.icons(s) {
@@ -101,11 +101,20 @@ impl View {
                 Vec2::new(self.bounds.min.x + 8., self.bounds.max.y - 42.),
                 self.bounds.max - Vec2::new(8., 8.),
             );
-            r.draw_rounded_rect(box_rect, 4., Some(Color32::from_rgb(65, 40, 40)), None);
+            r.draw_rounded_rect(
+                box_rect,
+                4.,
+                Some(eui::ThemePalette::blend(
+                    self.theme.palette.surface,
+                    self.theme.palette.danger,
+                    0.07,
+                )),
+                None,
+            );
             r.draw_text(
                 box_rect.min + Vec2::new(9., 7.),
                 error,
-                Color32::from_rgb(255, 214, 198),
+                self.colors().palette.danger,
                 12.,
                 Some((box_rect.width() - 18.).max(0.)),
             );
@@ -134,14 +143,19 @@ impl View {
         self.paint_debug_overlay(r, frame);
         self.paint_widget_labels(r, frame);
         self.paint_wire_feedback(r, frame, effects);
-        s.pin_effects
-            .dissolve
-            .draw(r, self.bounds, origin, scale, s.pin_effects.tuning.dissolve);
+        s.pin_effects.dissolve.draw(
+            r,
+            self.bounds,
+            origin,
+            scale,
+            s.pin_effects.tuning.dissolve,
+            self.colors(),
+        );
         if let Some(marquee) = &self.interaction.marquee {
             r.draw_rect(
                 marquee.rect(),
-                Some(Color32::from_rgba_unmultiplied(65, 142, 220, 36)),
-                Some(stroke(Color32::from_rgb(80, 167, 240), 1.)),
+                Some(self.colors().palette.accent.with_alpha(36)),
+                Some(stroke(self.colors().palette.accent, 1.)),
             );
         }
         self.paint_focus_pulse(r, d, origin, scale);
@@ -179,7 +193,7 @@ impl View {
             pulse_rect,
             10.0 * scale.clamp(0.6, 1.4),
             None,
-            Some(stroke(Color32::from_rgba_unmultiplied(110, 185, 255, alpha), 2.0)),
+            Some(stroke(self.colors().palette.accent.with_alpha(alpha), 2.0)),
         );
     }
 
@@ -193,7 +207,7 @@ impl View {
             let alpha = (20.0 + strength * 52.0).round() as u8;
             r.draw_rect(
                 rect,
-                Some(Color32::from_rgba_unmultiplied(92, 174, 255, alpha)),
+                Some(self.colors().palette.accent.with_alpha(alpha)),
                 None,
             );
         };
@@ -250,20 +264,25 @@ impl View {
             return;
         }
         let bg = if self.camera.hovered_return_pill {
-            Color32::from_rgba_unmultiplied(46, 70, 102, 236)
+            self.colors().selection().with_alpha(236)
         } else {
-            Color32::from_rgba_unmultiplied(28, 34, 44, 224)
+            self.colors().palette.surface.with_alpha(224)
         };
         let border = if self.camera.hovered_return_pill {
-            Color32::from_rgba_unmultiplied(120, 190, 255, 220)
+            self.colors().palette.accent.with_alpha(220)
         } else {
-            Color32::from_rgba_unmultiplied(90, 130, 178, 165)
+            self.colors().outline().with_alpha(165)
         };
-        r.draw_rounded_rect(pill, pill.height() * 0.5, Some(bg), Some(stroke(border, 1.0)));
+        r.draw_rounded_rect(
+            pill,
+            pill.height() * 0.5,
+            Some(bg),
+            Some(stroke(border, 1.0)),
+        );
         r.draw_text(
             pill.min + Vec2::new(22.0, 6.0),
             "回到节点 (F)",
-            Color32::from_rgb(230, 238, 248),
+            self.colors().palette.text,
             12.0,
             Some((pill.width() - 28.0).max(0.0)),
         );
@@ -326,7 +345,15 @@ impl View {
         self.draw_connections(r, d, (origin, scale), None, release, WirePaint::PinHover);
         if let Some(effect) = release {
             let (from, to) = effect.wire_ends();
-            BlueprintPaint::draw_wire_at_scale(r, from, to, effect.data_type, 1., scale);
+            BlueprintPaint::draw_themed_wire_at_scale(
+                self.colors(),
+                r,
+                from,
+                to,
+                effect.data_type,
+                1.,
+                scale,
+            );
         }
         for effect in &self.interaction.retracting_wires {
             if !self.retracting_wire_valid(effect) {
@@ -334,7 +361,13 @@ impl View {
             }
             let opacity = effect.opacity();
             for path in effect.retracted_paths() {
-                BlueprintPaint::draw_wire_polyline(r, &path, effect.data_type, opacity);
+                BlueprintPaint::draw_wire_polyline(
+                    self.colors(),
+                    r,
+                    &path,
+                    effect.data_type,
+                    opacity,
+                );
             }
         }
         let skipped = fused_pin.map(|pin| std::collections::BTreeSet::from([pin]));
@@ -364,14 +397,13 @@ impl View {
         let preview = self.wire_preview(d);
         let icons = s.input_event_icons();
         let titles = s.variable_access_titles();
-        self.render_caches
-            .pan_cache
-            .borrow_mut()
-            .prepare_selection_with_wires(
-                r, d,
-                // 代际用于请求重绘；不可变几何只依赖作者 Arc、选择、缩放、图集和连线投影。
-                0, selection, scale, preview, icons, titles,
-            )
+        let mut cache = self.render_caches.pan_cache.borrow_mut();
+        cache.set_colors(self.colors());
+        cache.prepare_selection_with_wires(
+            r, d,
+            // 代际用于请求重绘；不可变几何只依赖作者 Arc、选择、缩放、图集和连线投影。
+            0, selection, scale, preview, icons, titles,
+        )
     }
 
     fn paint_pan_cache(
@@ -458,9 +490,9 @@ impl View {
                         label_origin,
                         &display,
                         if *missing {
-                            Color32::from_rgb(235, 145, 125)
+                            self.colors().palette.danger
                         } else {
-                            Color32::from_rgb(165, 184, 201)
+                            self.colors().palette.muted
                         },
                         11. * scale,
                         Some(label_width),

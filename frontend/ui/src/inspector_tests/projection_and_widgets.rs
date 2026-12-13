@@ -1,6 +1,92 @@
 use super::*;
 
 #[test]
+fn mounted_inspector_theme_switch_keeps_draft_and_updates_controls_and_popup() {
+    let (views, mut ui, mut rows, _, _, owner) = fixture_with_theme("OverlayPanel", Theme::light());
+    let name = control(&mut rows, "widget.name", "ui-row-text");
+    let label = control(&mut rows, "widget.name", "ui-row-label");
+    let number = control(&mut rows, "slot.item.margin.left", "ui-row-text");
+    let choice = control(&mut rows, "attribute.type", "ui-row-choice");
+    let event = control(&mut rows, "behavior.event:ui.activate", "ui-row-toggle");
+    let more = control(&mut rows, "behavior.event:ui.activate", "ui-row-more");
+    ui.runtime_mut().scene_mut().request_focus(name);
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(360., 600.), Default::default());
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(name, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::TextInput>()
+                .unwrap()
+                .set_text("未提交");
+        });
+
+    // 首轮直接检查浅色启动时动态挂载的行，后两轮检查原地换肤。
+    for theme in [Theme::light(), Theme::dark(), Theme::light()] {
+        if ui.theme().mode != theme.mode {
+            ui.set_theme_with_mounted_outputs(theme, &mut rows.outputs_mut())
+                .unwrap();
+            rows.sync(&mut ui, &views, Some(owner)).unwrap();
+        }
+        let scene = ui.runtime().scene();
+        let palette = theme.palette;
+        assert_eq!(scene.focused_widget(), Some(name));
+        assert_eq!(text(&ui, name).0, "未提交");
+        scene
+            .with_widget(name, |w| {
+                let style = w.as_any().downcast_ref::<eui::TextInput>().unwrap().style();
+                assert_eq!(style.background, palette.field);
+                assert_eq!(style.text_color, palette.text);
+                assert_eq!(style.border_focus, palette.accent);
+            })
+            .unwrap();
+        scene
+            .with_widget(label, |w| {
+                let style = w.as_any().downcast_ref::<eui::Label>().unwrap().style();
+                assert_eq!(style.text_color, palette.text);
+            })
+            .unwrap();
+        scene
+            .with_widget(number, |w| {
+                let style = w
+                    .as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .unwrap()
+                    .style();
+                assert_eq!(style.background_color, palette.field);
+                assert_eq!(style.border_color, palette.border);
+                assert_eq!(style.text_color, palette.text);
+            })
+            .unwrap();
+        scene
+            .with_widget(choice, |w| {
+                let select = w.as_any().downcast_ref::<eui::Select>().unwrap();
+                assert_eq!(select.placeholder(), "secondary");
+                assert_eq!(select.style().background, palette.field);
+                assert_eq!(select.style().text_color, palette.text);
+                assert_eq!(select.style().popup_background, palette.elevated);
+                assert_eq!(select.style().focus_border, palette.accent);
+            })
+            .unwrap();
+        scene
+            .with_widget(event, |w| {
+                let style = w.as_any().downcast_ref::<eui::Button>().unwrap().style();
+                assert_eq!(style.normal.text_color, palette.text);
+            })
+            .unwrap();
+        scene
+            .with_widget(more, |w| {
+                let style = w.as_any().downcast_ref::<eui::Dropdown>().unwrap().style();
+                assert_eq!(style.text_color, palette.text);
+            })
+            .unwrap();
+        assert!(views.drain_actions().is_empty());
+    }
+}
+
+#[test]
 fn unchanged_inspector_projection_keeps_layout_and_mesh_clean() {
     let (views, mut ui, mut rows, _, _, owner) = fixture("OverlayPanel");
     let size = Vec2::new(360., 600.);
@@ -101,7 +187,7 @@ fn projection_cache_refreshes_mixed_choice_author_changes_and_undo() {
             .scene()
             .with_widget(mixed, |w| {
                 let select = w.as_any().downcast_ref::<eui::Select>().unwrap();
-                select.value().is_none() && select.style().placeholder == "多个值"
+                select.value().is_none() && select.placeholder() == "多个值"
             })
             .unwrap()
     );
@@ -145,7 +231,7 @@ fn projection_cache_refreshes_mixed_choice_author_changes_and_undo() {
             let select = w.as_any().downcast_ref::<eui::Select>().unwrap();
             (
                 select.value().map(str::to_owned),
-                select.style().placeholder.clone(),
+                select.placeholder().to_owned(),
             )
         }),
         Some((Some("secondary".into()), "secondary".into()))

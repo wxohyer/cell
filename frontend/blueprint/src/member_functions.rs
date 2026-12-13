@@ -20,6 +20,7 @@ use crate::{
         INTERFACE_DELETE, MemberCategory, MemberFormEvent, PANEL_TYPES, TASK_CREATE,
     },
     blueprint_availability::BlueprintAvailability,
+    blueprint_theme::BlueprintTypePalette,
     form_projection as projection,
 };
 
@@ -137,7 +138,9 @@ impl MemberFunctionsPanel {
             p.instantiate(&registry, theme)
                 .expect("member functions panel")
         });
-        let root = template.take_root();
+        // 动态挂载发生在 Scene 初始化之后，自定义工厂创建的控件也需取得首帧主题。
+        let mut root = template.take_root();
+        theme.apply_to_subtree(root.as_mut());
         (
             root,
             Self {
@@ -860,6 +863,7 @@ impl MemberFunctionsPanel {
                         ports.insert(port_id, (output, index));
                         rows.push(
                             TreeGridRow::new(port_id, [port.name.as_str(), ty(port)])
+                                .with_cell_marker(1, BlueprintTypePalette::marker(port.data_type))
                                 .with_parent(group),
                         );
                     }

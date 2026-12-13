@@ -39,6 +39,7 @@ pub struct ActivityBar {
     sidebar_visible: bool,
     viewport: Rect,
     theme_managed: bool,
+    inset_highlights: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -95,6 +96,7 @@ impl ActivityBar {
             sidebar_visible: true,
             viewport: zero,
             theme_managed,
+            inset_highlights: theme_managed,
             dirty: true,
             layout_dirty: true,
         }
@@ -110,6 +112,7 @@ impl ActivityBar {
 
     pub fn style_mut(&mut self) -> &mut ActivityBarStyle {
         self.theme_managed = false;
+        self.inset_highlights = false;
         self.layout_dirty = true;
         self.dirty = true;
         &mut self.style

@@ -74,7 +74,7 @@ impl<K: Ord, V> AppendOnlyReuseMap<K, V> {
             .0
             .checked_mul(levels)
             .ok_or_else(|| budget("append-only tree insertion work"))?;
-        // Rust1.99 B=6：任意prefix活节点数≤1+(len-1)/5。insert只新增右节点/
+        // Rust 1.100.1 B=6：任意prefix活节点数≤1+(len-1)/5。insert只新增右节点/
         // 新root，旧root保为child；无删除/clone/临时heap节点，故累计alloc=活节点。
         // 早先prefix已付的余量可覆盖后续split；每次真正Vacant.insert前累计至少
         // 付N(len+1)，不是逐次重收所有可能路径，也不是Drop/epoch时退回费用。
@@ -275,7 +275,7 @@ impl<T> ScratchVec<T> {
                     let additional = target - self.values.len();
                     grow(&mut self.values, additional)?;
                     let actual = self.values.capacity();
-                    // pinned Rust1.99 RawVec::grow_exact以len+additional设置cap，Global不
+                    // pinned Rust 1.100.1 RawVec::grow_exact以len+additional设置cap，Global不
                     // 把malloc usable_size带入Vec。旧cap只可能来自本拥有者先前成功付款。
                     require(
                         actual >= old && actual == target && actual <= slots,

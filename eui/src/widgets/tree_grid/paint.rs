@@ -280,13 +280,23 @@ impl TreeGrid {
             if intersect(cell_rect, clip).is_none() {
                 continue;
             }
-            let inset = if index == 0 {
-                disclosure.map_or(self.style.cell_padding, |disclosure| {
-                    disclosure.max.x - cell_rect.min.x + 3.0
-                })
+            let mut content = cell_rect;
+            let padding = if index == 0
+                && let Some(disclosure) = disclosure
+            {
+                content.min.x = disclosure.max.x;
+                3.
             } else {
                 self.style.cell_padding
             };
+            content.max.x -= self.style.cell_padding;
+            let inset = content.min.x - cell_rect.min.x
+                + match row.data.marker {
+                    Some((column, marker)) if index == column => {
+                        marker.paint(renderer, self.marker_mode, content, padding)
+                    }
+                    _ => padding,
+                };
             if self.paint_text(
                 renderer,
                 cell_rect,

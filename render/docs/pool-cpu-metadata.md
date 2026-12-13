@@ -43,7 +43,7 @@ wgpu handle 的 Rust 内联可计，不代表 driver/shader compiler 的内部�
 该查询不创建临时 Vec/BTree、不 clone/upgrade resource Arc、不调用旧 `budget.stats()`。
 平台 mutex 首次初始化可能分配私有存储，因此不声称所有平台的首次调用零分配。
 allocator、平台同步/runtime、backend/driver 内部始终是明确排除项，结果不是 RSS。
-BTree 使用锁定 Rust 1.99 的 B=6 保守节点公式，包含 len=0 时的潜在空根；它不是实测 capacity。
+BTree 使用锁定 Rust 1.100.1 的 B=6 保守节点公式，包含 len=0 时的潜在空根；它不是实测 capacity。
 Arc 采用两个 AtomicUsize 头和 `Layout::extend` / `pad_to_align`，覆盖高 alignment。
 所有加乘检查 overflow。
 

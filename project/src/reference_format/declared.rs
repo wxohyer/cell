@@ -138,7 +138,7 @@ pub(crate) async fn verify_declared<S: AsyncStorage>(
     for reference in declared {
         reference.check(project, reference.role)?;
     }
-    // 只借用D，不复制每个key到BTree节点。reserve_exact使用固定Rust1.99
+    // 只借用D，不复制每个key到BTree节点。reserve_exact使用固定Rust 1.100.1
     // Global Vec容量策略，无push几何扩容；slots/header及分配slack先收费。
     let header = std::mem::size_of::<Vec<&ObjectRef>>() as u64;
     let slack = if declared.is_empty() {

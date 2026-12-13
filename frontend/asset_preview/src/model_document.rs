@@ -27,6 +27,10 @@ mod trace;
 mod controls;
 use controls::DisplayMode;
 
+fn studio_background(theme: &eui::Theme) -> math::Color32 {
+    scene_view::viewport_palette(theme).studio
+}
+
 /// 模型/Gaussian 文档的视口、导航、动画回放和可选暂停姿态光追协调者。
 pub struct ModelDocument {
     #[cfg(feature = "pathtrace")]
@@ -79,11 +83,13 @@ impl ModelDocument {
                 .map(|mode| mode.segment(available(mode))),
         );
         modes.set_size(eui::SegmentedSize::Small);
-        modes.style_mut().icon_size = 15.;
-        modes.style_mut().icon_gap = 3.;
-        modes.style_mut().font_size = 12.;
-        modes.style_mut().min_segment_size.x = 54.;
-        modes.style_mut().segment_padding = Vec2::new(4., 4.);
+        modes.set_theme_style(|_, style| {
+            style.icon_size = 15.;
+            style.icon_gap = 3.;
+            style.font_size = 12.;
+            style.min_segment_size.x = 54.;
+            style.segment_padding = Vec2::new(4., 4.);
+        });
         modes.set_semantics_label(Some("视口显示模式".into()));
         modes.set_selected_index(selected as usize);
         modes
@@ -100,6 +106,7 @@ impl ModelDocument {
     fn new_with_local_toolbar(local_toolbar: bool) -> (WidgetRef, Self) {
         let image = ExternalImageId::new();
         let mut viewport = ImageViewport::new(image);
+        viewport.set_theme_background(Some(studio_background));
         viewport.set_blender_navigation(true);
         viewport.set_alt("模型预览 · 中键环绕，Shift + 中键平移，滚轮缩放");
         let viewport_id = viewport.id();
@@ -135,6 +142,7 @@ impl ModelDocument {
             toolbar.push(modes);
             let mut layout = eui::DockPanel::new();
             let style = &mut layout.style_mut().container;
+            style.background = None;
             style.border_color = None;
             style.corner_radii = math::CornerRadii::ZERO;
             layout
@@ -373,7 +381,7 @@ impl ModelDocument {
     fn apply_settings(&mut self) {
         self.preview.set_stage(self.controls.stage_surface());
         self.preview.set_exposure(2_f32.powf(self.exposure));
-        // 零强度环境仍可一致地提供黑色背景。
+        // 棚拍底色只在最终显示时合成，独立于环境照明强度。
         self.preview.set_environment(Some(StudioEnvironment {
             intensity: self.environment_intensity,
             rotation_radians: self.environment_rotation,
@@ -494,9 +502,9 @@ impl ModelDocument {
             frame.images.unregister(self.image);
             return;
         };
-        let bounds = ui
-            .runtime()
-            .scene()
+        let scene = ui.runtime().scene();
+        self.preview.viewport_palette = Some(scene_view::viewport_palette(&scene.theme()));
+        let bounds = scene
             .with_widget(self.viewport, |w| w.bounds())
             .unwrap_or(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
         let (source, animation) = match data {

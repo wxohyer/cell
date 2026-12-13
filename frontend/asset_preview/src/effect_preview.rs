@@ -1,7 +1,8 @@
 //! 窗口持有的不可变特效资源与采样帧组合。
 use crate::fire_effect_preview::{FireEffectPreview, MAX_SIZE};
 use crate::particle_editor::{
-    ParticleSelection, ParticleTransformTarget, ParticleVisibilityFilter, build_particle_guides,
+    ParticleSelection, ParticleTransformTarget, ParticleVisibilityFilter,
+    guides::build_particle_guides_with_palette,
 };
 #[cfg(test)]
 use cell_3d::asset::*;
@@ -21,11 +22,13 @@ pub struct EffectPreview {
     pub ground: bool,
     pub white_background: bool,
     pub guides: bool,
+    pub(super) viewport_palette: ViewportPalette,
     source: Option<Arc<AssetResourceSnapshot>>,
     program: Option<EffectProgram>,
     spatial_draft: Option<EffectProgram>,
     resources: EffectRenderResources,
     frame: EffectFrame,
+    guide_palette: ViewportPalette,
     guide_frame: EffectFrame,
     guide_resources: EffectRenderResources,
     bounds: Option<WorldBounds>,
@@ -55,11 +58,13 @@ impl Default for EffectPreview {
             ground: true,
             white_background: false,
             guides: false,
+            viewport_palette: ViewportPalette::dark(),
             source: None,
             program: None,
             spatial_draft: None,
             resources: Default::default(),
             frame: Default::default(),
+            guide_palette: ViewportPalette::dark(),
             guide_frame: Default::default(),
             guide_resources: Default::default(),
             bounds: None,
@@ -147,13 +152,18 @@ impl EffectPreview {
         // 移动过程复用已授权的资源和取景范围，只重新采样当前播放时刻。
         self.spatial_draft = program;
         self.sampled = None;
-        if let Some(program) = self.spatial_draft.as_ref().or(self.program.as_ref()) {
-            let (guide_frame, guide_resources) =
-                build_particle_guides(program.asset(), self.bounds, &self.selected);
-            self.guide_frame = guide_frame;
-            self.guide_resources = guide_resources;
-        }
+        self.refresh_guides();
         Ok(())
+    }
+    fn refresh_guides(&mut self) {
+        if let Some(program) = self.spatial_draft.as_ref().or(self.program.as_ref()) {
+            (self.guide_frame, self.guide_resources) = build_particle_guides_with_palette(
+                program.asset(),
+                self.bounds,
+                &self.selected,
+                self.guide_palette,
+            );
+        }
     }
     pub fn set_visibility_and_selection(
         &mut self,
@@ -164,12 +174,7 @@ impl EffectPreview {
             self.visibility = visibility;
             self.selected = selected;
             self.sampled = None;
-            if let Some(program) = &self.program {
-                let (guide_frame, guide_resources) =
-                    build_particle_guides(program.asset(), self.bounds, &self.selected);
-                self.guide_frame = guide_frame;
-                self.guide_resources = guide_resources;
-            }
+            self.refresh_guides();
         }
     }
     pub fn is_ready(&self) -> bool {
@@ -225,7 +230,6 @@ impl EffectPreview {
             &snapshot.prepared,
         )?;
         let bounds = program_bounds(&program, &resources)?;
-        let (guide_frame, guide_resources) = build_particle_guides(asset, bounds, &self.selected);
         let metadata = (
             f64::from(asset.duration_ticks) / 120.,
             asset.play_mode == PlayMode::Periodic,
@@ -240,8 +244,7 @@ impl EffectPreview {
         self.sampled = None;
         self.resources = resources;
         self.bounds = bounds;
-        self.guide_frame = guide_frame;
-        self.guide_resources = guide_resources;
+        self.refresh_guides();
         Ok(metadata)
     }
 
@@ -292,14 +295,12 @@ impl EffectPreview {
             )?)
         };
         let bounds = program_bounds(&program, resources.as_ref().unwrap_or(&self.resources))?;
-        let (guide_frame, guide_resources) = build_particle_guides(asset, bounds, &self.selected);
         self.program = Some(program);
         if let Some(resources) = resources {
             self.resources = resources;
         }
         self.bounds = bounds;
-        self.guide_frame = guide_frame;
-        self.guide_resources = guide_resources;
+        self.refresh_guides();
         self.sampled = None;
         Ok(())
     }
@@ -351,13 +352,10 @@ impl EffectPreview {
         }
         let program = candidate.compile().map_err(|e| e.to_string())?;
         let bounds = program_bounds(&program, &self.resources)?;
-        let (guide_frame, guide_resources) =
-            build_particle_guides(candidate, bounds, &self.selected);
         self.program = Some(program);
         self.sampled = None;
         self.bounds = bounds;
-        self.guide_frame = guide_frame;
-        self.guide_resources = guide_resources;
+        self.refresh_guides();
         self.candidate_key = Some(key);
         Ok(())
     }
@@ -421,6 +419,23 @@ impl EffectPreview {
             ..Default::default()
         }
     }
+    fn prepare_viewport(&mut self) -> (ViewportPalette, [f64; 4]) {
+        let (palette, clear) = if self.white_background {
+            (ViewportPalette::light(), [0.9, 0.9, 0.9, 1.])
+        } else {
+            let palette = self.viewport_palette;
+            (
+                palette,
+                ViewportPalette::linear(palette.particle).map(f64::from),
+            )
+        };
+        // 换肤也适用于暂停帧，保留当前空间草稿、采样与播放时刻。
+        if self.guide_palette != palette {
+            self.guide_palette = palette;
+            self.refresh_guides();
+        }
+        (palette, clear)
+    }
     pub fn encode(
         &mut self,
         frame: &mut UiGpuFrame<'_>,
@@ -482,7 +497,9 @@ impl EffectPreview {
                 effects,
             });
         }
+        let (palette, clear) = self.prepare_viewport();
         let gpu = self.gpu.as_mut().unwrap();
+        gpu.view.set_viewport_palette(Some(palette));
         let raw = size * frame.scale_factor;
         let down = if self.fire.is_some() {
             (MAX_SIZE[0] / raw.x.max(1.))
@@ -555,11 +572,6 @@ impl EffectPreview {
                 .map_err(|e| e.to_string())?,
         };
 
-        let clear = if self.white_background {
-            [0.9, 0.9, 0.9, 1.]
-        } else {
-            [0.018, 0.021, 0.028, 1.]
-        };
         prepared.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         let scene_frame = render::three_d::StaticSceneFrame {

@@ -564,11 +564,12 @@ impl ParticleInspector {
         let mut scroll = eui::widgets::ScrollView::with_content(Box::new(root));
         scroll.set_padding(Vec2::ZERO);
         scroll.set_allow_horizontal_scroll(false);
-        let scroll_style = scroll.style_mut();
-        scroll_style.background = None;
-        scroll_style.border_color = None;
-        scroll_style.border_width = 0.;
-        scroll_style.shadow = None;
+        scroll.set_theme_style(|_, style| {
+            style.background = None;
+            style.border_color = None;
+            style.border_width = 0.;
+            style.shadow = None;
+        });
 
         (
             Box::new(scroll),
@@ -2459,10 +2460,21 @@ impl ParticleInspector {
         }
 
         // Refresh all numeric fields
+        let palette = scene.theme().palette;
         for (spec, id) in &self.numbers {
             let val = self.read_number(spec.field);
             scene.with_widget_mut_preserving_structure(*id, |w| {
                 let input = w.as_any_mut().downcast_mut::<eui::InputNumber>().unwrap();
+                let prefix = match input.prefix() {
+                    "X" | "R" => Some(palette.danger),
+                    "Y" | "G" => Some(palette.success),
+                    "Z" | "B" => Some(palette.accent),
+                    "" => None,
+                    _ => Some(palette.muted),
+                };
+                if let Some(color) = prefix {
+                    input.set_prefix_color(color);
+                }
                 if !input.has_unconfirmed_edit() {
                     input.set_value(val.unwrap_or(0.));
                 }
@@ -2571,14 +2583,6 @@ fn path_field_coords(field: NumField) -> Option<(usize, usize)> {
 
 const INSPECTOR_LABEL_WIDTH: f32 = 74.;
 const INSPECTOR_ROW_HEIGHT: f32 = 32.;
-const FIELD_BG: Color32 = Color32::from_rgb(0x23, 0x29, 0x33);
-const FIELD_BORDER: Color32 = Color32::from_rgb(0x3c, 0x46, 0x56);
-const FIELD_TEXT: Color32 = Color32::from_rgb(0xcd, 0xd6, 0xe2);
-const LABEL_TEXT: Color32 = Color32::from_rgb(0xbb, 0xc2, 0xce);
-const PREFIX_MUTED: Color32 = Color32::from_rgb(0x8b, 0x95, 0xa5);
-const AXIS_X_COLOR: Color32 = Color32::from_rgb(0xe0, 0x6c, 0x75);
-const AXIS_Y_COLOR: Color32 = Color32::from_rgb(0x98, 0xc3, 0x79);
-const AXIS_Z_COLOR: Color32 = Color32::from_rgb(0x61, 0xaf, 0xef);
 
 fn inspector_vbox() -> eui::VBox {
     let mut v = eui::VBox::new();
@@ -2600,61 +2604,72 @@ fn push_stretch(parent: &mut eui::VBox, child: WidgetRef) {
 }
 
 fn inspector_title_label(text: &str) -> eui::Label {
-    let theme = eui::Theme::default();
     let mut label = eui::Label::new(text);
-    let s = label.style_mut();
-    s.font_size = 12.;
-    s.text_color = theme.palette.muted;
-    s.padding = Vec2::ZERO;
+    label.set_theme_style(|theme, s| {
+        s.font_size = 12.;
+        s.text_color = theme.palette.muted;
+        s.padding = Vec2::ZERO;
+    });
     label
 }
 
 fn inspector_note_label(text: &str) -> eui::Label {
-    let theme = eui::Theme::default();
     let mut label = eui::Label::new(text);
-    let s = label.style_mut();
-    s.font_size = 10.;
-    s.text_color = theme.palette.muted;
-    s.padding = Vec2::ZERO;
+    label.set_theme_style(|theme, s| {
+        s.font_size = 10.;
+        s.text_color = theme.palette.muted;
+        s.padding = Vec2::ZERO;
+    });
     label
 }
 
 fn inspector_row_label(text: &str) -> eui::Label {
     let mut label = eui::Label::new(text);
-    let s = label.style_mut();
-    s.font_size = 12.;
-    s.text_color = LABEL_TEXT;
-    s.padding = Vec2::ZERO;
+    label.set_theme_style(|_, s| {
+        s.font_size = 12.;
+        s.padding = Vec2::ZERO;
+    });
     label
 }
 
 fn inspector_collapse() -> eui::Collapse {
-    let theme = eui::Theme::default();
     let mut collapse = eui::Collapse::new();
     collapse.set_bordered(false);
-    let s = collapse.style_mut();
-    s.min_width = 0.;
-    s.header_height = 30.;
-    s.header_padding = Vec2::new(10., 6.);
-    s.body_padding = Vec2::ZERO;
-    s.font_size = 12.;
-    s.arrow_size = 10.;
-    s.arrow_stroke_width = 1.;
-    s.arrow_gap = 8.;
-    s.corner_radii = CornerRadii::same(0.);
-    s.border_width = 0.;
-    s.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
-    s.header_background = theme.palette.field;
-    s.header_hover_background = theme.palette.elevated;
-    s.body_background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
-    s.text_color = theme.palette.text;
+    collapse.set_theme_style(|theme, s| {
+        s.min_width = 0.;
+        s.header_height = 30.;
+        s.header_padding = Vec2::new(10., 6.);
+        s.body_padding = Vec2::ZERO;
+        s.font_size = 12.;
+        s.arrow_size = 10.;
+        s.arrow_stroke_width = 1.;
+        s.arrow_gap = 8.;
+        s.corner_radii = CornerRadii::same(0.);
+        s.border_width = 0.;
+        s.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+        s.header_background = theme.palette.field;
+        s.header_hover_background = theme.palette.elevated;
+        s.body_background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+        s.text_color = theme.palette.text;
+    });
     collapse
+}
+
+fn number_style<const COMPACT: bool>(_: &eui::Theme, style: &mut eui::InputNumberStyle) {
+    style.size = Vec2::new(0., 24.);
+    style.font_size = 12.;
+    style.padding = if COMPACT {
+        Vec2::splat(3.)
+    } else {
+        Vec2::new(5., 3.)
+    };
+    style.spinner_width = if COMPACT { 12. } else { 22. };
+    style.corner_radii = CornerRadii::same(2.);
 }
 
 fn inspector_number_widget(
     spec: &FieldSpec,
-    compact: bool,
-    prefix: Option<(&str, Color32)>,
+    prefix: Option<&str>,
     suffix: Option<&str>,
 ) -> eui::InputNumber {
     let mut input = eui::InputNumber::new();
@@ -2662,75 +2677,43 @@ fn inspector_number_widget(
     input.set_step(spec.step);
     input.set_format(if spec.integer { "#" } else { "#.###" });
     input.set_drag_to_adjust(true);
-    if let Some((p, color)) = prefix {
-        input.set_prefix(p);
-        input.set_prefix_color(color);
+    if let Some(prefix) = prefix {
+        input.set_prefix(prefix);
     }
     if let Some(suf) = suffix {
         input.set_suffix(suf);
     }
-    let s = input.style_mut();
-    s.size = Vec2::new(0., 24.);
-    s.font_size = 12.;
-    s.padding = if compact {
-        Vec2::splat(3.)
+    if prefix.is_some() {
+        input.set_theme_style(number_style::<true>);
     } else {
-        Vec2::new(5., 3.)
-    };
-    s.spinner_width = if compact { 12. } else { 22. };
-    s.background_color = FIELD_BG;
-    s.border_color = FIELD_BORDER;
-    s.border_width = 1.;
-    s.corner_radii = CornerRadii::same(2.);
-    s.text_color = FIELD_TEXT;
+        input.set_theme_style(number_style::<false>);
+    }
     input
 }
 
 fn inspector_select_widget() -> eui::Select {
     let mut select = eui::Select::new(vec![]);
-    let s = select.style_mut();
-    s.size = Vec2::new(360., 24.);
-    s.font_size = 12.;
-    s.padding = Vec2::new(6., 0.);
-    s.action_width = 22.;
-    s.background = FIELD_BG;
-    s.border = FIELD_BORDER;
-    s.border_width = 1.;
-    s.corner_radii = CornerRadii::same(2.);
-    s.text_color = FIELD_TEXT;
-    s.option_height = 26.;
+    select.set_theme_style(|_, s| {
+        s.size = Vec2::new(360., 24.);
+        s.font_size = 12.;
+        s.padding = Vec2::new(6., 0.);
+        s.action_width = 22.;
+        s.border_width = 1.;
+        s.corner_radii = CornerRadii::same(2.);
+        s.option_height = 26.;
+    });
     select
 }
 
 fn inspector_button_widget(label: &str) -> eui::Button {
     let mut btn = eui::Button::new(label);
-    let s = btn.style_mut();
-    s.min_size = Vec2::new(0., 24.);
-    s.padding = Vec2::new(8., 2.);
-    s.font_size = 12.;
-    s.border_width = 1.;
-    s.corner_radii = CornerRadii::same(3.);
-    s.normal = eui::ButtonVisual::new(
-        Color32::from_rgb(0x30, 0x38, 0x44),
-        Color32::from_rgb(0xff, 0xff, 0xff),
-        Some(Color32::from_rgb(0x18, 0x1e, 0x27)),
-    );
-    s.hover = eui::ButtonVisual::new(
-        Color32::from_rgb(0x3b, 0x45, 0x54),
-        Color32::from_rgb(0xff, 0xff, 0xff),
-        Some(FIELD_BORDER),
-    );
-    s.focus = s.hover;
-    s.pressed = eui::ButtonVisual::new(
-        Color32::from_rgb(0x26, 0x2d, 0x37),
-        Color32::from_rgb(0xff, 0xff, 0xff),
-        Some(Color32::from_rgb(0x18, 0x1e, 0x27)),
-    );
-    s.disabled = eui::ButtonVisual::new(
-        FIELD_BG,
-        Color32::from_rgb(0x6d, 0x77, 0x86),
-        Some(Color32::from_rgb(0x2d, 0x35, 0x42)),
-    );
+    btn.set_theme_style(|_, s| {
+        s.min_size = Vec2::new(0., 24.);
+        s.padding = Vec2::new(8., 2.);
+        s.font_size = 12.;
+        s.border_width = 1.;
+        s.corner_radii = CornerRadii::same(3.);
+    });
     btn
 }
 
@@ -2783,10 +2766,11 @@ fn add_select_row(parent: &mut eui::VBox, label: &str) -> WidgetId {
 
 fn add_checkbox_row(parent: &mut eui::VBox, label: &str) -> WidgetId {
     let mut cb = eui::Checkbox::new("");
-    let s = cb.style_mut();
-    s.padding = Vec2::ZERO;
-    s.box_size = Vec2::splat(16.);
-    s.min_size = Vec2::splat(18.);
+    cb.set_theme_style(|_, s| {
+        s.padding = Vec2::ZERO;
+        s.box_size = Vec2::splat(16.);
+        s.min_size = Vec2::splat(18.);
+    });
     let id = cb.id();
     let mut holder = eui::HBox::new();
     holder.set_padding(Vec2::ZERO);
@@ -2811,7 +2795,7 @@ fn add_num_row(
     spec: FieldSpec,
     suffix: Option<&str>,
 ) -> WidgetId {
-    let input = inspector_number_widget(&spec, false, None, suffix);
+    let input = inspector_number_widget(&spec, None, suffix);
     let id = input.id();
     numbers.push((spec, id));
     push_inspector_row(parent, label, Box::new(input));
@@ -2829,7 +2813,7 @@ fn add_pair_row(
     hbox.set_padding(Vec2::ZERO);
     hbox.set_spacing(6.);
     for (prefix, spec) in [(prefix_a, spec_a), (prefix_b, spec_b)] {
-        let input = inspector_number_widget(&spec, true, Some((prefix, PREFIX_MUTED)), None);
+        let input = inspector_number_widget(&spec, Some(prefix), None);
         let id = input.id();
         numbers.push((spec, id));
         hbox.add_child_with_slot(
@@ -2849,13 +2833,13 @@ fn add_triple_row(
     parent: &mut eui::VBox,
     numbers: &mut Vec<(FieldSpec, WidgetId)>,
     label: &str,
-    fields: [(&str, Color32, FieldSpec); 3],
+    fields: [(&str, FieldSpec); 3],
 ) {
     let mut hbox = eui::HBox::new();
     hbox.set_padding(Vec2::ZERO);
     hbox.set_spacing(4.);
-    for (prefix, color, spec) in fields {
-        let input = inspector_number_widget(&spec, true, Some((prefix, color)), None);
+    for (prefix, spec) in fields {
+        let input = inspector_number_widget(&spec, Some(prefix), None);
         let id = input.id();
         numbers.push((spec, id));
         hbox.add_child_with_slot(
@@ -2879,16 +2863,7 @@ fn add_xyz_row(
     y: FieldSpec,
     z: FieldSpec,
 ) {
-    add_triple_row(
-        parent,
-        numbers,
-        label,
-        [
-            ("X", AXIS_X_COLOR, x),
-            ("Y", AXIS_Y_COLOR, y),
-            ("Z", AXIS_Z_COLOR, z),
-        ],
-    );
+    add_triple_row(parent, numbers, label, [("X", x), ("Y", y), ("Z", z)]);
 }
 
 fn add_rgb_row(
@@ -2899,16 +2874,7 @@ fn add_rgb_row(
     g: FieldSpec,
     b: FieldSpec,
 ) {
-    add_triple_row(
-        parent,
-        numbers,
-        label,
-        [
-            ("R", AXIS_X_COLOR, r),
-            ("G", AXIS_Y_COLOR, g),
-            ("B", AXIS_Z_COLOR, b),
-        ],
-    );
+    add_triple_row(parent, numbers, label, [("R", r), ("G", g), ("B", b)]);
 }
 
 fn add_action_row<const N: usize>(parent: &mut eui::VBox, labels: [&str; N]) -> [WidgetId; N] {

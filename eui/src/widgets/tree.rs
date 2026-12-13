@@ -267,6 +267,7 @@ pub struct TreeView {
     press_modifiers: UiModifiers,
     focus_visible: bool,
     motion: InteractionMotion,
+    theme_style: Option<fn(&crate::Theme, &mut TreeViewStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
     cached_preferred_size: Cell<Option<Vec2>>,
@@ -338,6 +339,7 @@ impl TreeView {
             focus_visible: false,
             motion: InteractionMotion::default(),
             theme_managed,
+            theme_style: None,
             declarative_managed: false,
             cached_preferred_size: Cell::new(None),
             layout_dirty: true,
@@ -349,6 +351,8 @@ impl TreeView {
     pub fn style(&self) -> &TreeViewStyle {
         &self.style
     }
+
+    theme_style_setter!(TreeViewStyle);
 
     /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut TreeViewStyle {
@@ -1470,6 +1474,9 @@ impl Widget for TreeView {
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.style = TreeViewStyle::from_theme(theme);
+            if let Some(customize) = self.theme_style {
+                customize(theme, &mut self.style);
+            }
             self.cached_preferred_size.set(None);
             self.layout_dirty = true;
             self.dirty = true;

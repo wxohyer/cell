@@ -397,7 +397,7 @@ impl UiScene {
             clipboard_completions: Vec::new(),
             overlay_keyboard_owner: None,
         };
-        apply_theme_to_tree(scene.root.as_mut(), &theme);
+        theme.apply_to_subtree(scene.root.as_mut());
         scene.rebuild_widget_index();
         scene
     }
@@ -863,7 +863,7 @@ impl UiScene {
         self.surfaces.block_all_reuse();
         self.surface_composition_dirty |= self.surfaces.has_boundaries();
         self.theme = theme;
-        apply_theme_to_tree(self.root.as_mut(), &theme);
+        theme.apply_to_subtree(self.root.as_mut());
         self.dirty = true;
         Ok(())
     }

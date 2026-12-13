@@ -64,7 +64,7 @@ ResourceInfo/GPU physical bytes、来源/图像payload、pool/registry/PathTrace
 此首阶段内。allocator、平台同步/runtime及wgpu/backend/driver私有分配也不冒充已知布局或RSS。
 
 查询不创建临时BTree/Vec/payload，不upgrade弱引用，也不调用会分配统计树的旧 `stats()`。
-这不是“任何平台首调用均零分配”：锁定Rust 1.99的macOS mutex可能在首次lock初始化私有Box。
+这不是“任何平台首调用均零分配”：锁定Rust 1.100.1的macOS mutex可能在首次lock初始化私有Box。
 纯CPU计数回归分别观察cold lock和steady query；后者无查询容器/负载分配。平台mutex私有堆
 属于明确排除项，构造器没有为了该测试被改成预热。
 

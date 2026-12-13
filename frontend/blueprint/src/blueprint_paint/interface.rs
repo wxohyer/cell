@@ -1,9 +1,10 @@
 //! 方法和折叠区块共享的边界卡片、端口布局和双列标签。
+use crate::blueprint_theme::CanvasColors;
 use blueprint_editor::{BlueprintNode, NodeTemplate, PinType};
 use eui::{Renderer, Shadow, StrokeStyle};
-use math::{Color32, Rect, Vec2};
+use math::{Rect, Vec2};
 
-use super::{BlueprintPaint, draw_zoomed_text, template_color};
+use super::{BlueprintPaint, draw_zoomed_text};
 use crate::blueprint_theme::BlueprintCanvasTheme;
 
 struct BoundaryCardSpec<'a> {
@@ -59,6 +60,7 @@ impl BlueprintPaint {
 
     /// 折叠区块接口使用同一边界表面；它只是原图 Pin 的展示，不创建方法或运行节点。
     pub(crate) fn draw_interface_card(
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         rect: Rect,
         output: bool,
@@ -66,6 +68,7 @@ impl BlueprintPaint {
         scale: f32,
     ) {
         Self::draw_boundary_card(
+            colors,
             renderer,
             BoundaryCardSpec {
                 rect,
@@ -81,17 +84,21 @@ impl BlueprintPaint {
 
     /// 单个接口端口沿用规范类型颜色和执行端口形状。
     pub(crate) fn draw_interface_pin(
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         center: Vec2,
         data_type: PinType,
         connected: bool,
         scale: f32,
     ) {
-        Self::draw_pin_marker(renderer, center, data_type, connected, scale, 2.0, 0.);
+        Self::draw_pin_marker(
+            colors, renderer, center, data_type, connected, scale, 2.0, 0.,
+        );
     }
 
     /// 名称、类型和端口分列；单行裁剪防止长名称覆盖下一行或另一列。
     pub(crate) fn draw_interface_pin_label(
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         rect: Rect,
         center: Vec2,
@@ -121,7 +128,7 @@ impl BlueprintPaint {
             renderer,
             row.min,
             label,
-            Color32::from_rgb(214, 222, 234),
+            colors.palette.text,
             12.0,
             scale,
             None,
@@ -132,7 +139,7 @@ impl BlueprintPaint {
             renderer,
             Vec2::new(type_left, y + 1.0 * scale),
             data_type.label(),
-            Color32::from_rgb(145, 159, 179),
+            colors.palette.muted,
             10.5,
             scale,
             None,
@@ -142,6 +149,7 @@ impl BlueprintPaint {
     }
 
     pub(super) fn draw_method_card(
+        colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         node: &BlueprintNode,
         rect: Rect,
@@ -155,6 +163,7 @@ impl BlueprintPaint {
             .or_else(|| node.title.strip_prefix("函数返回："))
             .unwrap_or(&node.title);
         Self::draw_boundary_card(
+            colors,
             renderer,
             BoundaryCardSpec {
                 rect,
@@ -172,7 +181,11 @@ impl BlueprintPaint {
         );
     }
 
-    fn draw_boundary_card(renderer: &mut Renderer<'_>, spec: BoundaryCardSpec<'_>) {
+    fn draw_boundary_card(
+        colors: CanvasColors,
+        renderer: &mut Renderer<'_>,
+        spec: BoundaryCardSpec<'_>,
+    ) {
         let BoundaryCardSpec {
             rect,
             output,
@@ -195,15 +208,15 @@ impl BlueprintPaint {
             rect,
             6.0 * scale,
             Some(if enabled {
-                Color32::from_rgb(25, 29, 37)
+                colors.palette.surface
             } else {
-                Color32::from_rgb(29, 30, 34)
+                colors.palette.field
             }),
             Some(StrokeStyle::new(
                 if selected {
-                    Color32::from_rgb(91, 190, 241)
+                    colors.palette.accent
                 } else {
-                    Color32::from_rgb(66, 73, 86)
+                    colors.outline()
                 },
                 border_width,
             )),
@@ -211,7 +224,7 @@ impl BlueprintPaint {
                 offset: Vec2::new(0.0, 3.0) * scale,
                 spread: 0.0,
                 blur: 6.0 * scale,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 85),
+                color: colors.shadow(85),
             }),
         );
         let header_height = Self::interface_header_height(rect.height() / scale) * scale;
@@ -223,7 +236,7 @@ impl BlueprintPaint {
             header,
             6.0 * scale,
             border_width,
-            template_color(template, enabled),
+            colors.header(template, enabled),
         );
         // 历史极小尺寸仅保留表面和真实端口，不以反向裁剪矩形绘制标题。
         if header_height < 24.0 * scale || rect.width() < 64.0 * scale {
@@ -232,9 +245,9 @@ impl BlueprintPaint {
         }
         renderer.push_clip(header);
         let foreground = if enabled {
-            Color32::from_rgb(241, 237, 248)
+            colors.palette.text
         } else {
-            Color32::from_rgb(151, 151, 164)
+            colors.palette.muted
         };
         let (icon, icon_rect) = Self::boundary_icon(rect, output, scale);
         renderer.draw_icon(&icon, icon_rect, foreground);
@@ -262,7 +275,7 @@ impl BlueprintPaint {
             renderer,
             Vec2::new(text_left, rect.min.y + 31.0 * scale),
             title,
-            Color32::from_rgb(184, 173, 207),
+            colors.palette.text,
             11.0,
             scale,
             None,

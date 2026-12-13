@@ -219,15 +219,19 @@ pub struct ActivityBarStyle {
 
 impl ActivityBarStyle {
     pub fn from_theme(theme: &eui::Theme) -> Self {
+        let active = theme.palette.accent;
         Self {
             width: 48.0,
             item_height: 48.0,
             icon_size: 24.0,
             indicator_width: 2.0,
-            background: theme.palette.surface,
+            background: match theme.mode {
+                eui::ThemeMode::Dark => theme.palette.field,
+                eui::ThemeMode::Light => theme.palette.surface,
+            },
             hover_background: theme.palette.elevated,
             pressed_background: theme.palette.field,
-            active_foreground: theme.palette.text,
+            active_foreground: active,
             inactive_foreground: theme.palette.muted,
             disabled_foreground: Color32::from_rgba_unmultiplied(
                 theme.palette.muted.r(),
@@ -235,7 +239,7 @@ impl ActivityBarStyle {
                 theme.palette.muted.b(),
                 90,
             ),
-            indicator: theme.palette.text,
+            indicator: active,
             focus: theme.palette.accent,
             badge_background: theme.palette.accent,
             badge_foreground: theme.palette.on_accent,

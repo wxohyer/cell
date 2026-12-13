@@ -33,6 +33,7 @@ pub struct ProgressBar {
     bounds: Rect,
     dirty: bool,
     layout_dirty: bool,
+    theme_style: Option<fn(&crate::Theme, &mut ProgressBarStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
     rust_font_explicit: bool,
@@ -76,6 +77,7 @@ impl ProgressBar {
             dirty: true,
             layout_dirty: true,
             theme_managed: false,
+            theme_style: None,
             declarative_managed: false,
             rust_font_explicit: true,
             declarative_font_explicit: false,
@@ -262,6 +264,8 @@ impl ProgressBar {
     pub fn style(&self) -> &ProgressBarStyle {
         &self.style
     }
+
+    theme_style_setter!(ProgressBarStyle);
 
     /// 完整接管样式并退出默认及声明式样式管理；立即请求布局与重绘。
     pub fn style_mut(&mut self) -> &mut ProgressBarStyle {
@@ -501,7 +505,11 @@ impl Widget for ProgressBar {
         }
         self.dirty |= self.motion.apply_theme(self.progress(), theme.motion);
         if self.theme_managed {
-            self.apply_resolved_style(ProgressBarStyle::from_theme(theme));
+            let mut style = ProgressBarStyle::from_theme(theme);
+            if let Some(customize) = self.theme_style {
+                customize(theme, &mut style);
+            }
+            self.apply_resolved_style(style);
         }
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {

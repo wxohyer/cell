@@ -147,6 +147,7 @@ pub(super) struct Hierarchy {
     pub(super) context_keys: Vec<String>,
     pub(super) drag: Option<Drag>,
     pub(super) target: Option<Target>,
+    pub(super) drop_color: Color32,
     pub(super) release_pending: bool,
     pub(super) pressed: bool,
     pub(super) suppress_pointer: bool,
@@ -182,6 +183,13 @@ pub(super) fn search_style(theme: &eui::Theme) -> eui::TextInputStyle {
 }
 
 impl Hierarchy {
+    pub(super) fn drop_color(theme: &eui::Theme) -> Color32 {
+        match theme.mode {
+            eui::ThemeMode::Dark => theme.palette.accent,
+            eui::ThemeMode::Light => Color32::from_rgb(76, 151, 240),
+        }
+    }
+
     pub(super) fn new(kind: HierarchyKind, shared: Rc<RefCell<Shared>>) -> Self {
         let theme = eui::Theme::default();
         let tree_style = TreeViewStyle::compact_from_theme(&theme);
@@ -233,6 +241,7 @@ impl Hierarchy {
             context_keys: Vec::new(),
             drag: None,
             target: None,
+            drop_color: Self::drop_color(&theme),
             release_pending: false,
             pressed: false,
             suppress_pointer: false,

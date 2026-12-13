@@ -214,6 +214,7 @@ pub enum ModelTraceBackground {
     White,
     MidGray,
     Transparent,
+    Auto,
 }
 
 impl ModelTraceBackground {
@@ -223,6 +224,7 @@ impl ModelTraceBackground {
             2 => Self::White,
             3 => Self::MidGray,
             4 => Self::Transparent,
+            5 => Self::Auto,
             _ => Self::Environment,
         }
     }
@@ -234,6 +236,7 @@ impl ModelTraceBackground {
             Self::White => 2,
             Self::MidGray => 3,
             Self::Transparent => 4,
+            Self::Auto => 5,
         }
     }
 }
@@ -539,7 +542,7 @@ pub fn action_schema() -> Value {
             object(json!({"action":{"const":"set_trace_batch"},"preset":{"enum":["preview","interactive","balanced","throughput"]}}), &["action","preset"]),
             object(json!({"action":{"const":"set_trace_display"},"mode":{"enum":["highlight_compress","linear_inspect","filmic"]}}), &["action","mode"]),
             object(json!({"action":{"const":"set_trace_diagnostic"},"mode":{"enum":["beauty","normal","depth"]}}), &["action","mode"]),
-            object(json!({"action":{"const":"set_trace_background"},"mode":{"enum":["black","environment","white","mid_gray","transparent"]}}), &["action","mode"]),
+            object(json!({"action":{"const":"set_trace_background"},"mode":{"enum":["black","environment","white","mid_gray","transparent","auto"]}}), &["action","mode"]),
             object(json!({"action":{"const":"trace_pause_toggle"}}), &["action"]),
             object(json!({"action":{"const":"trace_cancel"}}), &["action"]),
             object(json!({"action":{"const":"set_exposure"},"value":{"type":"number","minimum":-4.0,"maximum":4.0}}), &["action","value"]),
@@ -624,6 +627,25 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
 mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    #[test]
+    fn model_background_choices_roundtrip_with_the_automatic_studio_option() {
+        let schema = action_schema();
+        let modes = schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["properties"]["action"]["const"] == "set_trace_background")
+            .unwrap()["properties"]["mode"]["enum"]
+            .as_array()
+            .unwrap();
+        assert_eq!(modes.len(), 6);
+        for (index, mode) in modes.iter().enumerate() {
+            let background = ModelTraceBackground::from_choice(index);
+            assert_eq!(json!(background), *mode);
+            assert_eq!(background.choice_index(), index);
+        }
+    }
 
     #[test]
     fn final_denoise_accepts_only_a_boolean_and_no_library_selector() {

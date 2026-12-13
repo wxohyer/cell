@@ -15,7 +15,7 @@ pub struct GltfSource {
 }
 
 impl GltfSource {
-    #[cfg(any(test, not(any(unix, windows))))]
+    #[cfg(any(test, feature = "test-support", not(any(unix, windows))))]
     pub fn self_contained(bytes: Vec<u8>, name: String) -> Self {
         Self {
             bytes,
@@ -62,7 +62,7 @@ impl GltfSource {
 }
 
 pub enum SourceDependencies {
-    #[cfg(any(test, not(any(unix, windows))))]
+    #[cfg(any(test, feature = "test-support", not(any(unix, windows))))]
     None,
     #[cfg(unix)]
     Directory(std::fs::File),
@@ -74,7 +74,7 @@ impl SourceResolver for SourceDependencies {
     fn resolve<'a>(&'a mut self, request: &'a DependencyRequest) -> ImportFuture<'a, Arc<[u8]>> {
         Box::pin(async move {
             match self {
-                #[cfg(any(test, not(any(unix, windows))))]
+                #[cfg(any(test, feature = "test-support", not(any(unix, windows))))]
                 Self::None => Err(ImportError::Resolver(format!(
                     "没有授权的外部来源：{}；请选择完整来源包",
                     request.path

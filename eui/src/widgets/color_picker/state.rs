@@ -280,6 +280,7 @@ pub(super) struct ColorPickerModel {
     pub(super) enabled: bool,
     pub(super) open: bool,
     pub(super) inline_palette: bool,
+    pub(super) theme_style: Option<fn(&crate::Theme, &mut ColorPickerStyle)>,
     pub(super) theme_managed: bool,
     pub(super) declarative_managed: bool,
     pub(super) dirty: bool,
@@ -420,6 +421,7 @@ impl ColorPicker {
                 open: false,
                 inline_palette: false,
                 theme_managed,
+                theme_style: None,
                 declarative_managed: false,
                 dirty: true,
                 layout_dirty: true,
@@ -693,6 +695,8 @@ impl ColorPicker {
     pub fn style(&self) -> &ColorPickerStyle {
         &self.style
     }
+
+    theme_style_setter!(ColorPickerStyle, model);
 
     /// 取得完整可变样式并退出主题与声明式样式管理；访问即请求布局与绘制，即使调用方不改值。
     pub fn style_mut(&mut self) -> &mut ColorPickerStyle {

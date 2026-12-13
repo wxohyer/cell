@@ -391,7 +391,12 @@ impl Geometry {
         Ok(result)
     }
 
-    pub(crate) fn mesh(&self, hover: Option<Handle>, active: Option<Handle>) -> GizmoMesh {
+    pub(crate) fn mesh(
+        &self,
+        hover: Option<Handle>,
+        active: Option<Handle>,
+        colors: &GuideColors,
+    ) -> GizmoMesh {
         let mut mesh = GizmoMesh::default();
         let Some((start, _)) = self.projection.project(self.pivot) else {
             return mesh;
@@ -400,9 +405,15 @@ impl Geometry {
             for axis in 0..3 {
                 let handle = Handle::RotateAxis(axis);
                 for (a, b, back) in self.ring_segments(axis) {
-                    let color =
-                        handle_color(axis, handle, hover, active, if back { 0.36 } else { 1. });
-                    outlined_line(&mut mesh, a, b, 1.8, color);
+                    let color = handle_color(
+                        colors,
+                        axis,
+                        handle,
+                        hover,
+                        active,
+                        if back { 0.36 } else { 1. },
+                    );
+                    outlined_line(colors, &mut mesh, a, b, 1.8, color);
                 }
                 if (hover == Some(handle) || active == Some(handle))
                     && let Some((point, _)) = self
@@ -410,10 +421,11 @@ impl Geometry {
                         .project(self.ring_point(axis, std::f64::consts::FRAC_PI_4))
                 {
                     axis_label(
+                        colors,
                         &mut mesh,
                         axis,
                         point + Vec2::new(7., -12.),
-                        handle_color(axis, handle, hover, active, 1.),
+                        handle_color(colors, axis, handle, hover, active, 1.),
                     );
                 }
             }
@@ -422,12 +434,12 @@ impl Geometry {
             for (a, b) in PLANES {
                 if let Some(p) = self.plane_pixels(a, b) {
                     let handle = Handle::Plane(a, b);
-                    let color = handle_color(3 - a - b, handle, hover, active, 0.32);
+                    let color = handle_color(colors, 3 - a - b, handle, hover, active, 0.32);
                     triangle(&mut mesh, [p[0], p[1], p[2]], color);
                     triangle(&mut mesh, [p[0], p[2], p[3]], color);
-                    let border = handle_color(3 - a - b, handle, hover, active, 0.8);
+                    let border = handle_color(colors, 3 - a - b, handle, hover, active, 0.8);
                     for i in 0..4 {
-                        outlined_line(&mut mesh, p[i], p[(i + 1) % 4], 1.2, border);
+                        outlined_line(colors, &mut mesh, p[i], p[(i + 1) % 4], 1.2, border);
                     }
                 }
             }
@@ -455,25 +467,20 @@ impl Geometry {
                     base.x + (direction[1] * 4.5) as f32,
                     base.y - (direction[0] * 4.5) as f32,
                 );
-                let color = handle_color(axis, Handle::Axis(axis), hover, active, 1.);
-                outlined_line(&mut mesh, start, base, 2., color);
+                let color = handle_color(colors, axis, Handle::Axis(axis), hover, active, 1.);
+                outlined_line(colors, &mut mesh, start, base, 2., color);
                 for (a, b) in [(end, left), (left, right), (right, end)] {
                     line(
                         &mut mesh,
                         a,
                         b,
                         2.,
-                        [
-                            0.008 * color[3],
-                            0.012 * color[3],
-                            0.02 * color[3],
-                            0.7 * color[3],
-                        ],
+                        colors.outline.map(|v| v * color[3] * 0.7),
                     );
                 }
                 triangle(&mut mesh, [end, left, right], color);
                 if hover == Some(Handle::Axis(axis)) || active == Some(Handle::Axis(axis)) {
-                    axis_label(&mut mesh, axis, end + Vec2::new(8., -12.), color);
+                    axis_label(colors, &mut mesh, axis, end + Vec2::new(8., -12.), color);
                 }
             }
             for (a, b) in PLANES {
@@ -482,9 +489,9 @@ impl Geometry {
                     && let Some(p) = self.plane_pixels(a, b)
                 {
                     let center = (p[0] + p[2]) * 0.5 + Vec2::new(-6., -14.);
-                    let color = handle_color(3 - a - b, handle, hover, active, 1.);
-                    axis_label(&mut mesh, a, center, color);
-                    axis_label(&mut mesh, b, center + Vec2::new(8., 0.), color);
+                    let color = handle_color(colors, 3 - a - b, handle, hover, active, 1.);
+                    axis_label(colors, &mut mesh, a, center, color);
+                    axis_label(colors, &mut mesh, b, center + Vec2::new(8., 0.), color);
                 }
             }
         }
@@ -497,13 +504,13 @@ impl Geometry {
                     continue;
                 }
                 let handle = Handle::ScaleAxis(axis);
-                let color = handle_color(axis, handle, hover, active, 1.);
+                let color = handle_color(colors, axis, handle, hover, active, 1.);
                 if self.tool == Tool::Scale {
-                    outlined_line(&mut mesh, start, end, 2., color);
+                    outlined_line(colors, &mut mesh, start, end, 2., color);
                 }
-                square(&mut mesh, end, 5., color);
+                square(colors, &mut mesh, end, 5., color);
                 if hover == Some(handle) || active == Some(handle) {
-                    axis_label(&mut mesh, axis, end + Vec2::new(8., 5.), color);
+                    axis_label(colors, &mut mesh, axis, end + Vec2::new(8., 5.), color);
                 }
             }
             let opacity = if active.is_some() && active != Some(Handle::ScaleUniform) {
@@ -511,22 +518,18 @@ impl Geometry {
             } else {
                 1.
             };
-            let intensity =
+            let color =
                 if active == Some(Handle::ScaleUniform) || hover == Some(Handle::ScaleUniform) {
-                    0.96
+                    colors.hover
                 } else {
-                    0.65
-                };
-            let color = [
-                intensity * opacity,
-                intensity * opacity,
-                intensity * opacity,
-                opacity,
-            ];
-            square(&mut mesh, start, 5.5, color);
+                    colors.wire
+                }
+                .map(|v| v * opacity);
+            square(colors, &mut mesh, start, 5.5, color);
             if hover == Some(Handle::ScaleUniform) || active == Some(Handle::ScaleUniform) {
                 for axis in 0..3 {
                     axis_label(
+                        colors,
                         &mut mesh,
                         axis,
                         start + Vec2::new(10. + axis as f32 * 8., 9.),

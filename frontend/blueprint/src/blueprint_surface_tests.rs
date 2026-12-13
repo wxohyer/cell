@@ -201,7 +201,7 @@ mod debug_projection_tests {
         let mut r_idle = Renderer::new(&mut font, None);
         view.render(&mut r_idle);
         let mesh_idle = r_idle.into_mesh();
-        let red_fill = Color32::from_rgb(235, 64, 76);
+        let red_fill = eui::Theme::dark().palette.danger;
         let circle_fill: Vec<_> = mesh_idle
             .vertices
             .iter()
@@ -243,7 +243,7 @@ mod debug_projection_tests {
         let mut r_paused = Renderer::new(&mut font, None);
         view.render(&mut r_paused);
         let mesh_paused = r_paused.into_mesh();
-        let yellow_border = Color32::from_rgb(255, 205, 82);
+        let yellow_border = eui::Theme::dark().palette.warning;
         let rounded_yellow_border = mesh_paused
             .vertices
             .iter()
@@ -285,7 +285,7 @@ mod debug_projection_tests {
         // 应包含流光底框（圆角绿色描边 mode == -2）与流光峰值柔光阴影（mode == -3）。
         assert!(
             mesh0.vertices.iter().any(|v| {
-                v.mode == -2. && v.color.r() == 94 && v.color.g() == 226 && v.color.b() == 168
+                v.mode == -2. && v.color == Color32::from_rgb(109, 211, 177).with_alpha(v.color.a())
             }),
             "调试节点应绘制圆角底框"
         );
@@ -302,9 +302,7 @@ mod debug_projection_tests {
                     .iter()
                     .filter(|v| {
                         v.mode == -3.
-                            && v.color.r() == 142
-                            && v.color.g() == 255
-                            && v.color.b() == 222
+                            && v.color == Color32::from_rgb(138, 230, 201).with_alpha(v.color.a())
                     })
                     .collect();
                 assert_eq!(verts.len(), 4, "流光前锋应绘制 1 个柔光阴影 Quad");
@@ -321,6 +319,62 @@ mod debug_projection_tests {
             !view.widget_policy().needs_frame,
             "清除调试当前节点后应停止逐帧刷新"
         );
+    }
+
+    #[test]
+    fn changing_theme_repaints_cached_nodes_and_flow_wires_without_resetting_print() {
+        use blueprint_editor::NodeTemplate;
+        let mut graph = BlueprintEditor::new();
+        let start = graph.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
+        let print = graph.add_node(NodeTemplate::PrintString, Vec2::new(420., 0.));
+        graph.connect(start, 0, print, 0).unwrap();
+        let value = graph.add_node(NodeTemplate::Float, Vec2::new(0., 180.));
+        graph.connect(value, 0, print, 1).unwrap();
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(start), String::new());
+        let view = View::new(Kind::Canvas, views.state.clone());
+        view.render_caches
+            .pan_cache
+            .borrow_mut()
+            .toggle_print(print);
+        let mut scene = eui::UiScene::new(view);
+        let epoch = views.state.borrow().epoch;
+        let mut previous = None;
+        for theme in [
+            eui::Theme::default(),
+            eui::Theme::light(),
+            eui::Theme::default(),
+        ] {
+            scene.set_theme(theme).unwrap();
+            let frame = scene.update(Vec2::new(800., 600.), Default::default());
+            let canvas = theme.palette.canvas;
+            let palette = crate::blueprint_theme::BlueprintTypePalette::from_theme(&theme);
+            let ink = theme.palette.text;
+            assert!(frame.mesh.vertices.iter().any(|v| v.color == canvas));
+            assert!(frame.mesh.glyphs.iter().any(|g| g.color == ink));
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let cache = view.render_caches.pan_cache.borrow();
+            assert!(!cache.print_folded(print, &graph));
+            let mesh = cache.mesh();
+            for ty in [
+                blueprint_editor::PinType::Flow,
+                blueprint_editor::PinType::Number,
+            ] {
+                let ink = palette.color(ty);
+                assert!(
+                    mesh.vertices
+                        .iter()
+                        .any(|v| v.color == ink && v.pos.x > 250. && v.pos.x < 380.)
+                );
+            }
+            if let Some(old) = previous {
+                assert!(!Arc::ptr_eq(&old, mesh));
+            }
+            previous = Some(mesh.clone());
+        }
+        assert_eq!(views.state.borrow().epoch, epoch);
+        assert!(views.take_edit_actions().is_empty());
     }
 
     #[test]
@@ -373,15 +427,13 @@ mod debug_projection_tests {
         let xs: Vec<f32> = [&m0, &m1]
             .into_iter()
             .map(|mesh| {
-                // 仅筛选连线流光峰值辉晕（rgb(156, 255, 224)）。
+                // 仅筛选连线流光峰值辉晕。
                 let verts: Vec<_> = mesh
                     .vertices
                     .iter()
                     .filter(|v| {
                         v.mode == -3.
-                            && v.color.r() == 156
-                            && v.color.g() == 255
-                            && v.color.b() == 224
+                            && v.color == Color32::from_rgb(168, 242, 213).with_alpha(v.color.a())
                     })
                     .collect();
                 assert_eq!(verts.len(), 4, "连线流光进行中应绘制 1 个前锋辉晕 Quad");
@@ -401,7 +453,7 @@ mod debug_projection_tests {
         let m_done = r_done.into_mesh();
         assert!(
             !m_done.vertices.iter().any(|v| {
-                v.mode == -3. && v.color.r() == 156 && v.color.g() == 255 && v.color.b() == 224
+                v.mode == -3. && v.color == Color32::from_rgb(168, 242, 213).with_alpha(v.color.a())
             }),
             "超过 1.0s 后连线流光应消失"
         );
@@ -2436,6 +2488,7 @@ mod tests {
         let mut expected = eui::Renderer::new(&mut font, None);
         expected.push_clip(geometry.bounds);
         BlueprintPaint::draw_wire_drag_trimmed(
+            Default::default(),
             &mut expected,
             start,
             visual_tip,
@@ -2838,7 +2891,7 @@ mod tests {
                 .downcast_ref::<View>()
                 .unwrap()
                 .hover.hovered_wire,
-            Some((add, 0))
+            Some(graph.connections[0])
         );
         let wire_point = points[points.len() / 2];
         pointer_event(&mut scene, wire_point, PointerEventKind::Down, false);

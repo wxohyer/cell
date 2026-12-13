@@ -4,9 +4,17 @@ struct Environment {
     plane_uv: array<vec4<f32>, 3>,
     grid: vec4<f32>,
     phase: vec4<f32>,
-    axes: vec4<f32>,
+    axes: vec4<f32>, // axis coordinates, horizon/ground coverage weights
     viewport: vec4<f32>,
     grid_levels: array<vec4<f32>, 22>,
+    sky_top: vec4<f32>,
+    horizon: vec4<f32>,
+    ground: vec4<f32>,
+    grid_ink: vec4<f32>,
+    axis_x: vec4<f32>,
+    axis_y: vec4<f32>,
+    axis_z: vec4<f32>,
+    style: vec4<f32>, // minor, major and axis coverage, linear sky flag
 };
 @group(0) @binding(0) var<uniform> env: Environment;
 @vertex fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -30,11 +38,10 @@ fn linear(c: vec3<f32>) -> vec3<f32> {
 @fragment fn sky_fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let ray = ray_at(position);
     let height = normalize(ray.far - ray.near).y;
-    let horizon = vec3<f32>(0.23, 0.29, 0.35);
-    let top = vec3<f32>(0.105, 0.155, 0.22);
-    let bottom = vec3<f32>(0.105, 0.135, 0.17);
-    let sky = mix(horizon, top, smoothstep(0., 0.85, max(height, 0.)));
-    return vec4<f32>(linear(mix(sky, bottom, smoothstep(0., 0.8, max(-height, 0.)))), 1.);
+    let sky = mix(env.horizon.rgb, env.sky_top.rgb, smoothstep(0., 0.85, max(height, 0.)));
+    let color = mix(sky, env.ground.rgb, smoothstep(0., 0.8, max(-height, 0.)));
+    if env.style.w > 0.5 { return vec4<f32>(color, 1.); }
+    return vec4<f32>(linear(color), 1.);
 }
 fn coordinates(p: vec3<f32>) -> vec3<f32> {
     // u, v, normal; XZ ground, XY front, ZY side.
@@ -120,8 +127,8 @@ fn grid_family(
     let middle_major = grid_coverage(uv, axis_distance, dx, dy, physical, logical, b, phase_component, 1.1);
     let middle_minor = grid_coverage(uv, axis_distance, dx, dy, physical, logical, b, phase_component, 0.75);
     let coarse = grid_coverage(uv, axis_distance, dx, dy, physical, logical, c, phase_component, 1.1);
-    let lower_pair = max(fine * 0.32, middle_major * 0.56);
-    let upper_pair = max(middle_minor * 0.32, coarse * 0.56);
+    let lower_pair = max(fine * env.style.x, middle_major * env.style.y);
+    let upper_pair = max(middle_minor * env.style.x, coarse * env.style.y);
     return mix(lower_pair, upper_pair, transition);
 }
 struct GridOutput { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
@@ -155,21 +162,24 @@ struct GridOutput { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f
         grid_family(uv.y, axis_distance.y, dx.y, dy.y, physical.y, logical.y, 2u)
     );
     var alpha = families.x + families.y - families.x * families.y;
-    var premultiplied = linear(vec3<f32>(0.46, 0.51, 0.57)) * alpha;
+    var premultiplied = env.grid_ink.rgb * alpha;
 
-    let axes = bands(axis_distance, logical * 1.35, dx, dy) * 0.88;
-    let red = linear(vec3<f32>(0.896, 0.467, 0.502));
-    let green = linear(vec3<f32>(0.475, 0.78, 0.612));
-    let blue = linear(vec3<f32>(0.475, 0.655, 0.91));
-    var u_color = red;
-    var v_color = blue;
-    if env.grid.w > 0.5 { v_color = green; }
-    if env.grid.w > 1.5 { u_color = blue; }
+    let axes = bands(axis_distance, logical * 1.35, dx, dy) * env.style.z;
+    var u_color = env.axis_x.rgb;
+    var v_color = env.axis_z.rgb;
+    if env.grid.w > 0.5 { v_color = env.axis_y.rgb; }
+    if env.grid.w > 1.5 { u_color = env.axis_z.rgb; }
     premultiplied = v_color * axes.x + premultiplied * (1. - axes.x);
     alpha = axes.x + alpha * (1. - axes.x);
     premultiplied = u_color * axes.y + premultiplied * (1. - axes.y);
     alpha = axes.y + alpha * (1. - axes.y);
 
     let fade = 1. - smoothstep(env.grid.y * 0.25, env.grid.y, distance);
-    return GridOutput(vec4<f32>(premultiplied * fade, alpha * fade), depth);
+    var coverage = fade;
+    if env.axes.z != 1. || env.axes.w != 1. {
+        let down = -normalize(ray.far - ray.near).y;
+        let weight = mix(env.axes.z, env.axes.w, smoothstep(0., 0.8, down));
+        coverage /= mix(weight, 1., alpha * fade);
+    }
+    return GridOutput(vec4<f32>(premultiplied * coverage, alpha * coverage), depth);
 }

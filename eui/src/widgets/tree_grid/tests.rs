@@ -77,6 +77,31 @@ fn action_rows(frame: &UiFrame, kind: UiActionKind) -> Vec<TreeGridRowId> {
 }
 
 #[test]
+fn cell_marker_follows_theme_and_selection_without_replacing_rows() {
+    let marker = crate::ThemedMarker {
+        light: math::Color32::from_rgb(3, 77, 55),
+        dark: math::Color32::from_rgb(88, 219, 91),
+    };
+    let (mut runtime, mut input) = mount(vec![member(1, "Speed").with_cell_marker(1, marker)]);
+    change_grid(&mut runtime, |grid| {
+        grid.set_selected(Some(id(1)));
+    });
+    for theme in [crate::Theme::light(), crate::Theme::default()] {
+        runtime.set_theme(theme).unwrap();
+        let frame = update(&mut runtime, &mut input);
+        assert_eq!(grid(&runtime).selected(), Some(id(1)));
+        assert_eq!(grid(&runtime).cell_marker(id(1), 0), None);
+        assert!(
+            frame
+                .mesh
+                .vertices
+                .iter()
+                .any(|vertex| { vertex.color == marker.color(theme.mode) && vertex.pos.x >= 180. })
+        );
+    }
+}
+
+#[test]
 fn hundred_thousand_rows_paint_only_viewport_work_across_wheel_scroll() {
     const ROWS: u128 = 100_000;
     let (mut runtime, mut input) = mount(

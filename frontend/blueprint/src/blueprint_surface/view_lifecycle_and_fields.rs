@@ -27,6 +27,7 @@ impl View {
         let seen_debug_transition_seq = state.borrow().debug_surface.debug.transition_seq;
         let node_search = NodeSearch::new(state.clone());
         Self {
+            theme: eui::Theme::default(),
             id,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             kind,
@@ -63,7 +64,6 @@ impl View {
                 field_select,
                 field_checkbox,
                 event_once_menu,
-                event_once_theme: eui::Theme::default(),
                 field: None,
                 field_inline: None,
                 literal_pin: None,
@@ -513,7 +513,7 @@ impl View {
         self.camera.pan_inertia.cancel();
         // 每次打开使用新 ID，使先前打开的迟到动作失效，即使节点相同。
         self.inline_editor.event_once_menu = eui::ContextMenu::themed();
-        self.inline_editor.event_once_menu.apply_theme(&self.inline_editor.event_once_theme);
+        self.inline_editor.event_once_menu.apply_theme(&self.theme);
         let (item, get_value, get_text) = if geometry.is_none() {
             (eui::MenuItemId::new_v4(), None, None)
         } else if let Some(label) = self
@@ -890,25 +890,25 @@ impl View {
         renderer.draw_rounded_rect_with_shadow(
             popup,
             7.,
-            Some(Color32::from_rgb(25, 29, 36)),
-            Some(stroke(Color32::from_rgb(74, 151, 211), 1.)),
+            Some(self.colors().palette.surface),
+            Some(stroke(self.colors().palette.accent, 1.)),
             Some(eui::Shadow {
                 offset: Vec2::new(0., 7.),
                 spread: 1.,
                 blur: 18.,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 165),
+                color: self.colors().shadow(165),
             }),
         );
         let label = self
             .field_kind(field)
             .map(field_editor_label)
             .unwrap_or("输入");
-        text(renderer, popup.min + Vec2::new(8., 6.), label, 11.);
+        self.text(renderer, popup.min + Vec2::new(8., 6.), label, 11.);
         if self.inline_editor.field_error.is_none() {
             renderer.draw_text(
                 popup.min + Vec2::new(8., popup.height() - 18.),
                 "Enter 确认 · 失焦保存 · Esc 取消",
-                Color32::from_rgb(145, 156, 172),
+                self.colors().palette.muted,
                 10.5,
                 Some((popup.width() - 16.).max(0.)),
             );

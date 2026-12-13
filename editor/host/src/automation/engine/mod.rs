@@ -71,7 +71,7 @@ pub struct Automation {
     editor_ui_lane: Option<editor_ui_engine::EditorUiLane>,
     private_reads_in_flight: usize,
     publication_pending: Option<Completion>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     publication_delivery_held: bool,
     publication_active: Option<(SourceLease, cell_storage::OperationContext)>,
     tombstones: HashMap<String, Tombstone>,
@@ -142,7 +142,7 @@ impl Automation {
             editor_ui_lane: None,
             private_reads_in_flight: 0,
             publication_pending: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             publication_delivery_held: false,
             publication_active: None,
             tombstones: HashMap::new(),
@@ -173,7 +173,7 @@ impl Automation {
         self.headless_runtime_enabled = enabled;
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn hold_publication_delivery_for_test(&mut self, hold: bool) {
         self.publication_delivery_held = hold;
         if !hold {

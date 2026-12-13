@@ -339,7 +339,10 @@ impl Acceptance {
             projection.set_members(members)
         });
         let rows = projection.rows();
-        self.inspector(|inspector| inspector.set_context(context.clone(), rows))?;
+        let markers = projection.take_type_markers();
+        self.inspector(|inspector| {
+            inspector.set_context_with_type_markers(context, rows, markers)
+        })?;
         self.view = Some(projection);
         Ok(())
     }
@@ -445,7 +448,14 @@ impl Acceptance {
             let page = self
                 .fetch_page(&request)
                 .map_err(|_| VariableInspectorReadError::Unavailable);
-            self.inspector(|inspector| inspector.apply_page(&request, page))?;
+            let markers = self
+                .view
+                .as_mut()
+                .map(BlueprintVariableInspection::take_type_markers)
+                .unwrap_or_default();
+            self.inspector(|inspector| {
+                inspector.apply_page_with_type_markers(&request, page, markers)
+            })?;
         }
         Ok(())
     }

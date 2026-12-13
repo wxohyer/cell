@@ -59,6 +59,7 @@ pub struct ModelPreview {
     ground: bool,
     stage: Option<StageSurface>,
     shading: ModelPreviewShading,
+    pub(super) viewport_palette: Option<ViewportPalette>,
     exposure: f32,
     light_intensity: f32,
     environment: Option<StudioEnvironment>,
@@ -79,6 +80,7 @@ impl Default for ModelPreview {
             ground: true,
             stage: None,
             shading: ModelPreviewShading::Material,
+            viewport_palette: None,
             exposure: 1.,
             light_intensity: 1.,
             environment: Some(StudioEnvironment {
@@ -198,6 +200,21 @@ impl ModelPreview {
     pub fn set_view_lighting(&mut self, index: usize, image: Option<Arc<ModelEnvironment>>) {
         self.lighting_index = Some(index);
         self.lighting_image = image;
+    }
+    fn raster_display(&self) -> (Option<ViewportPalette>, PreviewDisplay) {
+        if let Some(recipe) = &self.recipe {
+            return (None, recipe.display);
+        }
+        // Only the built-in studio backdrop belongs to the editor. A selected
+        // panorama remains visible and the studio light still shades the model.
+        let mut display = PreviewDisplay::default();
+        if let Some(palette) = self.viewport_palette
+            && self.lighting_image.is_none()
+        {
+            let [r, g, b, _] = ViewportPalette::linear(palette.studio);
+            display.background = Some(PreviewBackground::Opaque([r, g, b]));
+        }
+        (self.viewport_palette, display)
     }
     pub fn set_recipe_raster(&mut self, value: Option<ModelRecipeRaster>) -> Result<(), String> {
         if let Some(r) = &value {
@@ -372,6 +389,7 @@ impl ModelPreview {
                 needs_resource_update: true,
             });
         }
+        let (palette, display) = self.raster_display();
         let gpu = self.gpu.as_mut().unwrap();
         let source_changed = gpu.prepared.as_ref().is_none_or(|p| !p.matches(source));
         if source_changed {
@@ -477,15 +495,16 @@ impl ModelPreview {
             return Ok(());
         };
         gpu.view.set_mesh_preview_shading(shading);
+        gpu.view.set_viewport_palette(palette);
+        gpu.view
+            .set_preview_display(display)
+            .map_err(|e| e.to_string())?;
         let mut camera = if let Some(r) = &self.recipe {
             gpu.view.set_shading(ShadingSettings {
                 mode: ShadingMode::Scene,
                 exposure: r.exposure,
                 tone_mapping: true,
             });
-            gpu.view
-                .set_preview_display(r.display)
-                .map_err(|e| e.to_string())?;
             gpu.view
                 .set_transient_lights(if r.source_lights { None } else { Some(vec![]) })
                 .map_err(|e| e.to_string())?;
@@ -508,10 +527,12 @@ impl ModelPreview {
             fixed_camera_from_recipe(&r.camera, Vec2::new(size.0 as f32, size.1 as f32))
                 .map_err(|e| e.to_string())?
         } else {
-            gpu.view
-                .set_preview_display(PreviewDisplay::default())
-                .map_err(|e| e.to_string())?;
             let mut environment = self.environment;
+            if display.background.is_some()
+                && let Some(settings) = &mut environment
+            {
+                settings.background = false;
+            }
             let mode = if let Some(index) = self.lighting_index {
                 let studio = crate::model_lighting::studio_profile(index);
                 let rig = match (studio, prepared.subject_bounds, environment) {
@@ -635,11 +656,9 @@ impl ModelPreview {
         gpu.renderer
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
-        let clear = if self
-            .recipe
-            .as_ref()
-            .is_some_and(|r| r.display.background == Some(PreviewBackground::Transparent))
-        {
+        // Display backgrounds are composed after tone mapping, so their HDR
+        // inputs need zero alpha even for an opaque output.
+        let clear = if display.background.is_some() {
             [0.; 4]
         } else if self.recipe.is_some() {
             [0., 0., 0., 1.]

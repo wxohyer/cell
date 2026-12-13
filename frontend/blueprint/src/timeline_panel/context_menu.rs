@@ -9,6 +9,7 @@ impl BlueprintTimelinePanel {
         s: &TimelinePanelState,
         menu: ContextMenuState,
     ) {
+        let colors = self.colors;
         let mut mhits = self.menu_hits.borrow_mut();
         let mut mrects = self.menu_rects.borrow_mut();
         mhits.clear();
@@ -29,27 +30,13 @@ impl BlueprintTimelinePanel {
         mrects.push(main_rect);
 
         // 阴影与面板背景
-        r.draw_rounded_rect(
-            Rect::from_min_max(
-                main_rect.min + Vec2::new(2.0, 3.0),
-                main_rect.max + Vec2::new(2.0, 3.0),
-            ),
-            6.0,
-            Some(Color32::from_rgba_unmultiplied(0, 0, 0, 120)),
-            None,
-        );
-        r.draw_rounded_rect(
-            main_rect,
-            6.0,
-            Some(Color32::from_rgb(32, 34, 39)),
-            Some(stroke(Color32::from_rgb(66, 70, 82), 1.0)),
-        );
+        draw_menu_panel_bg(colors, r, main_rect);
 
         // 标题栏 F-Curve
         r.draw_text(
             Vec2::new(main_rect.min.x + 12.0, main_rect.min.y + 5.0),
             "F-Curve",
-            Color32::from_rgb(142, 148, 162),
+            colors.palette.muted,
             11.0,
             None,
         );
@@ -58,7 +45,7 @@ impl BlueprintTimelinePanel {
             r,
             Vec2::new(main_rect.min.x + 6.0, y),
             Vec2::new(main_rect.max.x - 6.0, y),
-            stroke(Color32::from_rgb(52, 56, 66), 1.0),
+            stroke(colors.palette.border, 1.0),
         );
         y += 3.0;
 
@@ -83,14 +70,12 @@ impl BlueprintTimelinePanel {
             );
             let hovered = menu.hovered_main == Some(idx) || active_sub;
             if hovered && enabled {
-                r.draw_rounded_rect(row_rect, 4.0, Some(Color32::from_rgb(64, 96, 146)), None);
+                r.draw_rounded_rect(row_rect, 4.0, Some(colors.selection()), None);
             }
             let fg = if !enabled {
-                Color32::from_rgb(104, 110, 122)
-            } else if hovered {
-                Color32::from_rgb(248, 250, 255)
+                colors.palette.muted
             } else {
-                Color32::from_rgb(224, 228, 238)
+                colors.palette.text
             };
             r.draw_text(
                 Vec2::new(row_rect.min.x + 10.0, row_rect.min.y + 5.0),
@@ -104,9 +89,9 @@ impl BlueprintTimelinePanel {
                     Vec2::new(row_rect.max.x - 42.0, row_rect.min.y + 5.5),
                     shortcut,
                     if hovered && enabled {
-                        Color32::from_rgb(220, 232, 252)
+                        colors.palette.text
                     } else {
-                        Color32::from_rgb(138, 144, 158)
+                        colors.palette.muted
                     },
                     10.5,
                     Some(40.0),
@@ -129,7 +114,7 @@ impl BlueprintTimelinePanel {
                 r,
                 Vec2::new(main_rect.min.x + 8.0, sy),
                 Vec2::new(main_rect.max.x - 8.0, sy),
-                stroke(Color32::from_rgb(52, 56, 66), 1.0),
+                stroke(colors.palette.border, 1.0),
             );
             *y += MENU_SEP_H;
         };
@@ -267,7 +252,7 @@ impl BlueprintTimelinePanel {
                 let sub_rect =
                     place_submenu_rect(self.bounds, main_rect, submenu_trigger_y, sub_w, sub_h);
                 mrects.push(sub_rect);
-                draw_menu_panel_bg(r, sub_rect);
+                draw_menu_panel_bg(colors, r, sub_rect);
                 let cur_ht = sel_key.map(|k| k.handle_right_type);
                 for (i, ht) in TimelineHandleType::ALL.into_iter().enumerate() {
                     let ry = sub_rect.min.y + 4.0 + i as f32 * MENU_ITEM_H;
@@ -276,16 +261,17 @@ impl BlueprintTimelinePanel {
                         Vec2::new(sub_rect.max.x - 4.0, ry + MENU_ITEM_H),
                     );
                     draw_curve_menu_row(
+                        colors,
                         r,
                         item_r,
                         menu.hovered_item == Some(MenuAction::SetHandleType(ht)),
                         cur_ht == Some(ht),
                     );
-                    draw_handle_menu_icon(r, item_r, ht);
+                    draw_handle_menu_icon(colors, r, item_r, ht);
                     r.draw_text(
                         Vec2::new(item_r.min.x + 27.0, item_r.min.y + 5.0),
                         &format!("{} ({})", ht.label(), ht.english_label()),
-                        Color32::from_rgb(230, 234, 244),
+                        colors.palette.text,
                         11.0,
                         Some(item_r.width() - 30.0),
                     );
@@ -306,7 +292,7 @@ impl BlueprintTimelinePanel {
                 let sub_rect =
                     place_submenu_rect(self.bounds, main_rect, submenu_trigger_y, sub_w, sub_h);
                 mrects.push(sub_rect);
-                draw_menu_panel_bg(r, sub_rect);
+                draw_menu_panel_bg(colors, r, sub_rect);
                 let cur_mode = sel_key.map(|k| k.interp);
 
                 let columns: [(&str, &[TimelineInterpMode]); 3] = [
@@ -319,7 +305,7 @@ impl BlueprintTimelinePanel {
                     r.draw_text(
                         Vec2::new(cx + 8.0, sub_rect.min.y + 5.0),
                         header,
-                        Color32::from_rgb(144, 152, 168),
+                        colors.palette.muted,
                         10.5,
                         Some(col_w - 8.0),
                     );
@@ -327,7 +313,7 @@ impl BlueprintTimelinePanel {
                         r,
                         Vec2::new(cx + 4.0, sub_rect.min.y + MENU_HEADER_H),
                         Vec2::new(cx + col_w - 4.0, sub_rect.min.y + MENU_HEADER_H),
-                        stroke(Color32::from_rgb(52, 56, 66), 1.0),
+                        stroke(colors.palette.border, 1.0),
                     );
                     for (ri, &mode) in items.iter().enumerate() {
                         let ry = sub_rect.min.y + MENU_HEADER_H + 4.0 + ri as f32 * MENU_ITEM_H;
@@ -336,16 +322,17 @@ impl BlueprintTimelinePanel {
                             Vec2::new(cx + col_w - 2.0, ry + MENU_ITEM_H),
                         );
                         draw_curve_menu_row(
+                            colors,
                             r,
                             item_r,
                             menu.hovered_item == Some(MenuAction::SetInterpMode(mode)),
                             cur_mode == Some(mode),
                         );
-                        draw_curve_menu_icon(r, item_r, mode, TimelineEasingType::EaseIn);
+                        draw_curve_menu_icon(colors, r, item_r, mode, TimelineEasingType::EaseIn);
                         r.draw_text(
                             Vec2::new(item_r.min.x + 27.0, item_r.min.y + 5.0),
                             &format!("{} {}", mode.label(), mode.english_label()),
-                            Color32::from_rgb(230, 234, 244),
+                            colors.palette.text,
                             11.0,
                             Some(item_r.width() - 30.0),
                         );
@@ -364,7 +351,7 @@ impl BlueprintTimelinePanel {
                 let sub_rect =
                     place_submenu_rect(self.bounds, main_rect, submenu_trigger_y, sub_w, sub_h);
                 mrects.push(sub_rect);
-                draw_menu_panel_bg(r, sub_rect);
+                draw_menu_panel_bg(colors, r, sub_rect);
                 let cur_easing = sel_key.map(|k| k.easing);
                 for (i, easing) in TimelineEasingType::ALL.into_iter().enumerate() {
                     let ry = sub_rect.min.y + 4.0 + i as f32 * MENU_ITEM_H;
@@ -373,16 +360,17 @@ impl BlueprintTimelinePanel {
                         Vec2::new(sub_rect.max.x - 4.0, ry + MENU_ITEM_H),
                     );
                     draw_curve_menu_row(
+                        colors,
                         r,
                         item_r,
                         menu.hovered_item == Some(MenuAction::SetEasingType(easing)),
                         cur_easing == Some(easing),
                     );
-                    draw_curve_menu_icon(r, item_r, TimelineInterpMode::Quad, easing);
+                    draw_curve_menu_icon(colors, r, item_r, TimelineInterpMode::Quad, easing);
                     r.draw_text(
                         Vec2::new(item_r.min.x + 27.0, item_r.min.y + 5.0),
                         &format!("{} ({})", easing.label(), easing.english_label()),
-                        Color32::from_rgb(230, 234, 244),
+                        colors.palette.text,
                         11.0,
                         Some(item_r.width() - 30.0),
                     );
@@ -410,31 +398,41 @@ pub(super) fn place_submenu_rect(bounds: Rect, main: Rect, trigger_y: f32, w: f3
     Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + w, y + h))
 }
 
-pub(super) fn draw_menu_panel_bg(r: &mut Renderer, rect: Rect) {
+pub(super) fn draw_menu_panel_bg(
+    colors: crate::blueprint_theme::CanvasColors,
+    r: &mut Renderer,
+    rect: Rect,
+) {
     r.draw_rounded_rect(
         Rect::from_min_max(
             rect.min + Vec2::new(2.0, 3.0),
             rect.max + Vec2::new(2.0, 3.0),
         ),
         6.0,
-        Some(Color32::from_rgba_unmultiplied(0, 0, 0, 120)),
+        Some(colors.shadow(120)),
         None,
     );
     r.draw_rounded_rect(
         rect,
         6.0,
-        Some(Color32::from_rgb(32, 34, 39)),
-        Some(stroke(Color32::from_rgb(66, 70, 82), 1.0)),
+        Some(colors.palette.surface),
+        Some(stroke(colors.palette.border, 1.0)),
     );
 }
 
 /// 悬停和当前关键帧设置分别显示，便于对照即将选择的类型。
-pub(super) fn draw_curve_menu_row(r: &mut Renderer, row: Rect, hovered: bool, selected: bool) {
+pub(super) fn draw_curve_menu_row(
+    colors: crate::blueprint_theme::CanvasColors,
+    r: &mut Renderer,
+    row: Rect,
+    hovered: bool,
+    selected: bool,
+) {
     if hovered || selected {
         let color = if hovered {
-            Color32::from_rgb(60, 105, 161)
+            colors.selection()
         } else {
-            Color32::from_rgb(48, 70, 103)
+            colors.palette.elevated
         };
         r.draw_rounded_rect(row, 4.0, Some(color), None);
     }
@@ -442,6 +440,7 @@ pub(super) fn draw_curve_menu_row(r: &mut Renderer, row: Rect, hovered: bool, se
 
 /// 图标直接展示 Cell 实际使用的插值或缓动曲线。
 pub(super) fn draw_curve_menu_icon(
+    colors: crate::blueprint_theme::CanvasColors,
     r: &mut Renderer,
     row: Rect,
     interp: TimelineInterpMode,
@@ -456,18 +455,18 @@ pub(super) fn draw_curve_menu_icon(
         let t = f64::from(step) / 16.0;
         let y = sample_float_keys(&keys, t).clamp(-0.25, 1.25) as f32;
         let point = base + Vec2::new(14.0 * t as f32, -10.0 * y);
-        draw_line(
-            r,
-            previous,
-            point,
-            stroke(Color32::from_rgb(154, 203, 248), 1.15),
-        );
+        draw_line(r, previous, point, stroke(colors.palette.accent, 1.15));
         previous = point;
     }
 }
 
 /// 标出关键帧及两侧控制点，区分对齐、折线和自动手柄。
-pub(super) fn draw_handle_menu_icon(r: &mut Renderer, row: Rect, kind: TimelineHandleType) {
+pub(super) fn draw_handle_menu_icon(
+    colors: crate::blueprint_theme::CanvasColors,
+    r: &mut Renderer,
+    row: Rect,
+    kind: TimelineHandleType,
+) {
     let center = row.min + Vec2::new(14.0, 12.0);
     let (left, right) = match kind {
         TimelineHandleType::Free => (Vec2::new(-7., 4.), Vec2::new(7., 2.)),
@@ -476,7 +475,7 @@ pub(super) fn draw_handle_menu_icon(r: &mut Renderer, row: Rect, kind: TimelineH
         TimelineHandleType::Auto => (Vec2::new(-6., 3.), Vec2::new(6., -3.)),
         TimelineHandleType::AutoClamped => (Vec2::new(-7., 0.), Vec2::new(7., 0.)),
     };
-    let color = handle_type_color(kind);
+    let color = colors.tint(handle_type_color(kind));
     draw_line(r, center + left, center, stroke(color, 1.0));
     draw_line(r, center, center + right, stroke(color, 1.0));
     for point in [center + left, center, center + right] {

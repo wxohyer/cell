@@ -1,5 +1,5 @@
 use super::*;
-use eui::Widget;
+use eui::{Widget, WidgetExt};
 use eui_components::{Plot, PlotStatus, PlotView};
 use math::plot::PlotPoint;
 
@@ -232,7 +232,7 @@ fn plot_source_switch_after_idle_advances_through_the_actual_host_frame_loop() {
                 .declarative
                 .runtime()
                 .scene()
-                .with_widget(id, Widget::needs_frame)
+                .with_widget(id, WidgetExt::needs_frame)
                 .unwrap()
         );
     }
@@ -274,7 +274,7 @@ fn quadratic_presets_publish_independent_expected_geometry_and_valid_formula_in_
                     .declarative
                     .runtime()
                     .scene()
-                    .with_widget(plot_id, Widget::needs_frame)
+                    .with_widget(plot_id, WidgetExt::needs_frame)
                     .unwrap()
                 {
                     break;

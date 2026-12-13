@@ -11,6 +11,8 @@ pub struct DebugValueRow {
     pub group: String,
     pub name: String,
     pub type_name: String,
+    /// 来自已授权类型的两套展示色。组头和无类型行没有色标。
+    pub type_marker: Option<eui::ThemedMarker>,
     pub value: String,
     pub state: String,
 }
@@ -28,6 +30,8 @@ pub struct DebugInspectionModel {
     pub frame_values: Vec<DebugValueRow>,
     pub instance_values: Vec<DebugValueRow>,
     pub pin_choices: Vec<String>,
+    /// 与 pin_choices 顺序相同，未提供时指示器留空。
+    pub pin_markers: Vec<Option<eui::ThemedMarker>>,
     pub selected_pin: Option<usize>,
     pub watches: Vec<String>,
     pub selected_watch: Option<usize>,
@@ -179,11 +183,13 @@ impl ValueGrid {
                 } else {
                     value
                 };
-                self.rows.push(
-                    TreeGridRow::new(id, [name, ty, display])
-                        .with_parent(parent)
-                        .with_emphasis(changed),
-                );
+                let mut projected = TreeGridRow::new(id, [name, ty, display])
+                    .with_parent(parent)
+                    .with_emphasis(changed);
+                if let Some(marker) = row.type_marker {
+                    projected = projected.with_cell_marker(1, marker);
+                }
+                self.rows.push(projected);
             }
         }
     }

@@ -2,8 +2,8 @@
 //! come from the same authorized resource snapshot used to render the viewport.
 use super::*;
 use crate::model_controls::{
-    ControlMaterialMap, ControlTextureBinding, MATERIAL_MAP_COUNT, ModelControlAction,
-    ModelControlDetails, TraceField,
+    AUTO_TRACE_BACKGROUND, ControlMaterialMap, ControlTextureBinding, MATERIAL_MAP_COUNT,
+    ModelControlAction, ModelControlDetails, TraceField,
 };
 use crate::model_lighting::{SKY_PRESET, is_builtin_panorama};
 use crate::model_preview::ModelPreviewShading;
@@ -263,11 +263,25 @@ impl ModelDocument {
         let _ = ui;
     }
 
+    fn sync_viewport_background(&self, ui: &mut DeclarativeUi) {
+        // Automatic trace output uses coverage over the themed backing. Explicit
+        // backgrounds, including transparent, keep their original composition.
+        let themed = self.mode != DisplayMode::Trace
+            || self.controls.trace_choice(TraceField::Background) == AUTO_TRACE_BACKGROUND;
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.viewport, |widget| {
+                let viewport = widget.as_any_mut().downcast_mut::<ImageViewport>().unwrap();
+                viewport.set_theme_background(themed.then_some(studio_background));
+            });
+    }
+
     pub(super) fn set_display_mode(&mut self, ui: &mut DeclarativeUi, mode: DisplayMode) {
         if self.mode != mode {
             self.render_error = None;
         }
         self.mode = mode;
+        self.sync_viewport_background(ui);
         let shading = match mode {
             DisplayMode::Wire => ModelPreviewShading::Wireframe,
             DisplayMode::Clay => ModelPreviewShading::Clay,
@@ -635,8 +649,11 @@ impl ModelDocument {
                 }
                 return true;
             }
-            A::TraceChoice(..) => {
+            A::TraceChoice(field, _) => {
                 self.controls.apply(&action);
+                if field == TraceField::Background {
+                    self.sync_viewport_background(ui);
+                }
                 #[cfg(feature = "pathtrace")]
                 if self.mode == DisplayMode::Trace {
                     self.sync_model_trace(ui, _port, _asset);

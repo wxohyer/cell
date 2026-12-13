@@ -607,8 +607,8 @@ impl ViewCameraState {
 /// 调试执行从一个节点流向下一个节点时，沿连线路径走动 1s 的流光脉冲。
 #[derive(Clone, Copy)]
 struct DebugWirePulse {
-    from_node: NodeId,
-    to_node: NodeId,
+    sequence: u64,
+    edge: BlueprintConnection,
     elapsed: f32,
 }
 
@@ -657,7 +657,6 @@ struct ViewInlineEditorState {
     field_select: eui::Select,
     field_checkbox: eui::Checkbox,
     event_once_menu: eui::ContextMenu,
-    event_once_theme: eui::Theme,
     field: Option<FieldLease>,
     field_inline: Option<Rect>,
     literal_pin: Option<BlueprintPinId>,
@@ -673,7 +672,7 @@ struct ViewHoverState {
     hovered_value: Option<NodeId>,
     hovered_flow_add: Option<NodeId>,
     hovered_pin: Option<(NodeId, usize)>,
-    hovered_wire: Option<(NodeId, usize)>,
+    hovered_wire: Option<BlueprintConnection>,
     pin_hover: PinHover,
 }
 
@@ -700,6 +699,7 @@ impl ViewRenderCaches {
 
 /// 真实蓝图画布 Widget，持有局部输入草稿、组织控件、相机与绘制缓存，投影共享 State。
 struct View {
+    theme: eui::Theme,
     id: WidgetId,
     bounds: Rect,
     kind: Kind,
@@ -784,14 +784,16 @@ fn node_icon(template: blueprint_editor::NodeTemplate) -> eui::IconRef {
         _ => crate::blueprint_paint::flow_control_icon(template).unwrap_or(icons::FUNCTION),
     }
 }
-fn color() -> Color32 {
-    Color32::from_rgb(204, 211, 224)
-}
 fn stroke(c: Color32, width: f32) -> StrokeStyle {
     StrokeStyle { color: c, width }
 }
-fn text(r: &mut Renderer, p: Vec2, s: &str, size: f32) {
-    r.draw_text(p, s, color(), size, None);
+impl View {
+    fn colors(&self) -> crate::blueprint_theme::CanvasColors {
+        crate::blueprint_theme::CanvasColors::from_theme(&self.theme)
+    }
+    fn text(&self, r: &mut Renderer, p: Vec2, s: &str, size: f32) {
+        r.draw_text(p, s, self.colors().palette.text, size, None);
+    }
 }
 
 mod surface_impl;
@@ -805,3 +807,38 @@ mod widget_impl;
 #[cfg(test)]
 #[path = "blueprint_surface_tests.rs"]
 mod blueprint_surface_tests;
+
+/// GPU 等价测试直接走无缓存的画布路径，包含折叠布局、类型标记和相机缩放。
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn paint_uncached_graph_for_test(
+    renderer: &mut Renderer,
+    document: &Arc<BlueprintEditor>,
+    viewport: Rect,
+    selected: Option<NodeId>,
+    (origin, scale): (Vec2, f32),
+    theme: &eui::Theme,
+) {
+    let views = BlueprintViews::new();
+    views.sync(Some(document.clone()), selected, String::new());
+    let mut view = View::new(Kind::Canvas, views.state.clone());
+    view.apply_theme(theme);
+    view.layout(viewport.min, viewport.max - viewport.min);
+    renderer.push_clip(viewport);
+    view.draw_connections(
+        renderer,
+        document,
+        (origin, scale),
+        None,
+        None,
+        WirePaint::Base,
+    );
+    view.draw_nodes(
+        renderer,
+        document,
+        selected.as_slice(),
+        origin,
+        scale,
+        0..document.nodes.len(),
+    );
+    renderer.pop_clip();
+}

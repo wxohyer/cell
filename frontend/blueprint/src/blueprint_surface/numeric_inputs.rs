@@ -81,8 +81,8 @@ impl View {
             renderer.draw_rounded_rect(
                 rect,
                 4. * scale,
-                Some(Color32::from_rgb(16, 22, 29)),
-                Some(stroke(Color32::from_rgb(75, 99, 119), scale)),
+                Some(self.colors().palette.field),
+                Some(stroke(self.colors().outline(), scale)),
             );
             let NodeProperty::PrintString(settings) = &node.property else {
                 let center = (rect.min + rect.max) * 0.5;
@@ -90,7 +90,7 @@ impl View {
                     renderer.draw_circle(
                         center + Vec2::new(dx * scale, 0.),
                         1.05 * scale,
-                        Some(Color32::from_rgb(158, 188, 210)),
+                        Some(self.colors().palette.accent),
                         None,
                     );
                 }
@@ -101,7 +101,7 @@ impl View {
                 renderer,
                 rect.min + Vec2::new(7., 1.) * scale,
                 &value,
-                Color32::from_rgb(180, 205, 224),
+                self.colors().palette.text,
                 11.,
                 scale,
                 Some(rect.width() - 10. * scale),

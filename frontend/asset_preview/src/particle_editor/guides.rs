@@ -8,7 +8,7 @@ use cell_3d::{
     },
     projection::WorldBounds,
 };
-use render::effects::EffectRenderResources;
+use render::{effects::EffectRenderResources, three_d::ViewportPalette};
 use std::sync::Arc;
 
 pub fn build_particle_guides(
@@ -16,6 +16,23 @@ pub fn build_particle_guides(
     bounds: Option<WorldBounds>,
     selected: &ParticleSelection,
 ) -> (EffectFrame, EffectRenderResources) {
+    build_particle_guides_with_palette(asset, bounds, selected, ViewportPalette::dark())
+}
+
+pub(crate) fn build_particle_guides_with_palette(
+    asset: &EffectAsset,
+    bounds: Option<WorldBounds>,
+    selected: &ParticleSelection,
+    palette: ViewportPalette,
+) -> (EffectFrame, EffectRenderResources) {
+    // 辅助点和作品粒子分别合成。颜色为未预乘的线性 RGB，选中时保持实色。
+    let marker = |color, selected: bool| {
+        let mut rgba = ViewportPalette::linear(color);
+        if !selected {
+            rgba[3] *= 0.68;
+        }
+        rgba
+    };
     let id = LocalId::new("guide").unwrap();
     let mut resources = EffectRenderResources::default();
     resources.textures.insert(
@@ -68,11 +85,7 @@ pub fn build_particle_guides(
         match &e.motion {
             Motion::Path { path, .. } => {
                 if let Some(p) = asset.paths.iter().find(|p| p.id == *path) {
-                    let color = if is_selected {
-                        [0.35, 1.0, 0.78, 0.95]
-                    } else {
-                        [0.4, 0.9, 0.7, 0.65]
-                    };
+                    let color = marker(palette.axis_y, is_selected);
                     for segment in &p.segments {
                         for k in 0..=8 {
                             let t = k as f64 / 8.;
@@ -89,11 +102,7 @@ pub fn build_particle_guides(
                 }
             }
             Motion::Ballistic { cone_degrees, .. } => {
-                let color = if is_selected {
-                    [0.35, 0.78, 1.0, 0.95]
-                } else {
-                    [0.35, 0.78, 1.0, 0.45]
-                };
+                let color = marker(palette.axis_z, is_selected);
                 // Emitter origin
                 push_dot(transform_point(matrix, [0., 0., 0.]), dot_size * 1.8, color);
                 // Cone ring (+Z is ballistic forward axis in evaluate.rs)
@@ -123,16 +132,8 @@ pub fn build_particle_guides(
     // Anchor origin markers
     for (idx, a) in asset.anchors.iter().enumerate() {
         let is_selected = matches!(selected, ParticleSelection::Anchor(i) if *i == idx);
-        let color = if is_selected {
-            [1.0, 0.85, 0.3, 1.0]
-        } else {
-            [0.95, 0.75, 0.25, 0.55]
-        };
-        push_dot(
-            a.preview_transform.translation,
-            dot_size * 1.6,
-            color,
-        );
+        let color = marker(palette.selection, is_selected);
+        push_dot(a.preview_transform.translation, dot_size * 1.6, color);
     }
 
     (frame, resources)

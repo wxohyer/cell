@@ -262,7 +262,10 @@ impl ProjectBrowserStyle {
             tile_height: 108.0,
             gap: 8.0,
             padding: 8.0,
-            background: theme.palette.canvas,
+            background: match theme.mode {
+                eui::ThemeMode::Light => theme.palette.field,
+                eui::ThemeMode::Dark => theme.palette.canvas,
+            },
             header_background: theme.palette.surface,
             source_background: theme.palette.surface,
             field: theme.palette.field,

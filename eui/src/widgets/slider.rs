@@ -85,6 +85,7 @@ pub struct Slider {
     hovered: bool,
     focus_visible: bool,
     motion: InteractionMotion,
+    theme_style: Option<fn(&crate::Theme, &mut SliderStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -138,6 +139,7 @@ impl Slider {
             focus_visible: false,
             motion: InteractionMotion::default(),
             theme_managed,
+            theme_style: None,
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
@@ -348,6 +350,8 @@ impl Slider {
     pub fn style(&self) -> &SliderStyle {
         &self.style
     }
+    theme_style_setter!(SliderStyle);
+
     /// 取得样式的可变引用，转为调用方完整拥有，退出默认主题及声明式管理；立即请求 Layout 和重绘。
     pub fn style_mut(&mut self) -> &mut SliderStyle {
         self.theme_managed = false;
@@ -1377,6 +1381,9 @@ impl Widget for Slider {
             let mut style = SliderStyle::from_theme(theme);
             if self.orientation == SliderOrientation::Vertical {
                 style.preferred_size = Vec2::new(style.preferred_size.y, style.preferred_size.x);
+            }
+            if let Some(customize) = self.theme_style {
+                customize(theme, &mut style);
             }
             self.apply_resolved_style(style);
         }

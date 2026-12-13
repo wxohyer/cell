@@ -38,7 +38,7 @@ Web 目标把同一 Rust 运行层编译为 WASM，外加薄 JS 接口；不把 
 | `.cellpack` 资源交换 | [resource_package](../../project/src/resource_package.rs) | 保持现有作者资源语义 |
 | VM 与程序准备、调度、Owner、事件、任务预算 | [blueprint](../../blueprint/README.md)、[runtime](../../runtime/README.md) | 保持核心职责 |
 | 应用运行和 UI/Scene/函数 Host | [application_run](../../app/cell_editor/src/application_run.rs)、[application_runtime_host](../../app/cell_editor/src/application_runtime_host.rs) | 提取共享应用运行层 |
-| UI 实例、Scene 状态与运行呈现 | [UI 实例](../../frontend/ui/src/runtime_instance.rs)、[Scene 状态](../../frontend/scene_view/src/runtime_overrides.rs) | 迁移既有实现，解除 editor/frontend 依赖 |
+| UI 实例、Scene 状态与运行呈现 | [UI 实例](../../frontend/ui/src/runtime_instance.rs)、[实施起点的 Scene 状态](https://github.com/wxohyer/cell/blob/14fb6ae1cffe88022de4958e95076b16bd3e016d/frontend/scene_view/src/runtime_overrides.rs) | 迁移既有实现，解除 editor/frontend 依赖 |
 | 纯蓝图编译、UI 模型与运行转换 | [编译器](../../editor/blueprint/src/program_compiler.rs)、[UI 文档](../../editor/ui/src/layout_document.rs) | 与编辑操作、Project Adapter 分离 |
 | 资源缓存与逐步场景加载 | [资源缓存](../../editor/resources/README.md)、[场景快照](../../editor/scene/src/resource_snapshot.rs) | 提取中立输入、预算和读取接口 |
 

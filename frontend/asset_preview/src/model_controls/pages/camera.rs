@@ -1,6 +1,6 @@
 //! The selected view is derived from the orbit. Moving off a preset clears its highlight.
 use super::*;
-use eui::widgets::{HorizontalAlignment, SliderHandleShape, SliderMark};
+use eui::widgets::{SliderHandleShape, SliderMark};
 
 fn selected_preset(camera: [f32; 5]) -> Option<usize> {
     CAMERA_PRESETS.iter().position(|&(_, yaw, pitch)| {
@@ -20,8 +20,7 @@ impl Page<'_> {
         let selected = selected_preset(self.data.camera);
         let mut summary = HBox::new();
         summary.set_padding(Vec2::new(12., 6.));
-        let mut title = label(heading(selected), 15., true);
-        title.style_mut().text_color = Color32::from_rgb(255, 218, 163);
+        let title = heading_label(heading(selected));
         self.bindings.push((title.id(), Binding::CameraHeading));
         flexible(&mut summary, title, 21.);
         let mut reset = self.command(
@@ -67,10 +66,8 @@ impl Page<'_> {
             style.background = Some(Color32::from_rgb(29, 36, 46));
             style.desired_size = Some(Vec2::new(512., 62.));
             block(&mut card, image, 62.);
-            let mut caption = label(format!("{name} {yaw}°"), 11., true);
-            caption.style_mut().padding.y = 3.;
-            caption.style_mut().text_align = HorizontalAlignment::Center;
-            set_card_caption(&mut caption, active);
+            let mut caption = Label::new(format!("{name} {yaw}°"));
+            set_card_caption::<false>(&mut caption, active);
             self.bindings
                 .push((caption.id(), Binding::CameraCaption(index)));
             block(&mut card, caption, 23.);
@@ -90,45 +87,52 @@ impl Page<'_> {
         let mut row = HBox::new();
         row.set_padding(Vec2::ZERO);
         row.set_spacing(4.);
-        let mut caption = label(title, 12., false);
+        let mut caption = label(title);
         let mut number = InputNumber::new();
         number.set_field_label(caption.field_label());
         number.set_bounds(Some(min.into()), Some(max.into()));
         number.set_step(step.into());
         number.set_format(if angular { "0.0" } else { "0.0000" });
         number.set_value(value.into());
-        let style = number.style_mut();
-        style.size = Vec2::new(width, 25.);
-        style.padding = Vec2::new(5., 3.);
-        style.font_size = 12.;
-        style.spinner_width = 15.;
-        style.focused_border_color = GOLD;
+        fn numeric<const WIDTH: u8>(
+            theme: &eui::Theme,
+            style: &mut eui::widgets::InputNumberStyle,
+        ) {
+            style.size = Vec2::new(WIDTH as f32, 25.);
+            style.padding = Vec2::new(5., 3.);
+            style.font_size = 12.;
+            style.spinner_width = 15.;
+            style.focused_border_color = theme.palette.accent;
+        }
+        number.set_theme_style(if angular {
+            numeric::<94>
+        } else {
+            numeric::<138>
+        });
         self.bindings.push((number.id(), binding));
         flexible(&mut row, caption, 17.);
         row.push(sized(number, Some(width), 25.));
 
         let mut slider = Slider::new(min, max);
-        let style = slider.style_mut();
-        style.preferred_size = Vec2::new(180., 22.);
-        style.padding.x = 12.;
-        style.track_height = 2.;
-        style.track_color = Color32::from_rgb(74, 85, 99);
-        style.rail_hover_color = Color32::from_rgb(95, 107, 122);
-        style.fill_color = Color32::from_rgb(182, 139, 84);
-        style.fill_hover_color = GOLD;
-        style.handle_color = GOLD;
-        style.handle_hover_color = Color32::from_rgb(255, 222, 170);
-        style.handle_drag_color = style.handle_hover_color;
-        style.handle_border_color = None;
-        style.handle_shape = SliderHandleShape::Rect {
-            size: Vec2::new(5., 14.),
-            corner_radii: math::CornerRadii::same(1.5),
-        };
-        style.focus_ring_color = GOLD;
-        style.dot_size = 5.;
-        style.mark_font_size = 10.;
-        style.mark_color = Color32::from_rgb(162, 173, 187);
-        style.mark_active_color = Color32::from_rgb(226, 195, 152);
+        slider.set_theme_style(|theme, style| {
+            style.preferred_size = Vec2::new(180., 22.);
+            style.padding.x = 12.;
+            style.track_height = 2.;
+            if theme.mode == eui::ThemeMode::Dark {
+                // The rectangular grip has no outline to separate it from the rail.
+                style.handle_color = theme.palette.accent;
+                style.handle_hover_color = theme.palette.text;
+                style.handle_drag_color = theme.palette.text;
+            }
+            style.handle_border_color = None;
+            style.handle_shape = SliderHandleShape::Rect {
+                size: Vec2::new(5., 14.),
+                corner_radii: math::CornerRadii::same(1.5),
+            };
+            style.focus_ring_color = theme.palette.accent;
+            style.dot_size = 5.;
+            style.mark_font_size = 10.;
+        });
         slider.set_step(Some(step));
         if angular {
             slider.set_marks(
@@ -159,6 +163,7 @@ impl ModelControlsPanel {
         scene: &mut UiScene,
         camera: [f32; 5],
     ) {
+        let theme = scene.theme();
         let old = selected_preset(self.details.camera);
         let next = selected_preset(camera);
         if old == next {
@@ -184,8 +189,9 @@ impl ModelControlsPanel {
                         if let Some(hit) = widget.as_any_mut().downcast_mut::<Button>() {
                             set_card_selected(hit, active);
                         } else if let Some(caption) = widget.as_any_mut().downcast_mut::<Label>() {
-                            set_card_caption(caption, active);
+                            set_card_caption::<false>(caption, active);
                         }
+                        widget.apply_theme(&theme);
                     });
                 }
                 _ => {}
@@ -269,8 +275,7 @@ mod tests {
                                         }
                                         _ => format!("{:.1}", number.value()),
                                     };
-                                    let needed =
-                                        label(text, style.font_size, false).preferred_size().x;
+                                    let needed = label(text).preferred_size().x;
                                     assert!(
                                         needed > 0. && available >= needed,
                                         "{field:?} {needed} in {available}"

@@ -12,7 +12,9 @@ use crate::{blueprint_actions::BlueprintEditContext, blueprint_surface::CanvasGe
 use blueprint_editor::function_library_contract::{
     CallableKind, CallableSpec, ImplementationRef, LibraryTarget,
 };
-use blueprint_editor::{BlueprintNodeRegistry, LibraryCatalogEntry, NodeTemplate};
+use blueprint_editor::{
+    BlueprintNodeRegistry, LibraryCatalogEntry, NodeTemplate, PinDirection, PinType,
+};
 use eui::widgets::ScrollView;
 use eui::{
     Collapse, CollapseItem, CollapseStyle, DeclarativeError, EventContext, IconRef, Renderer,
@@ -421,35 +423,42 @@ fn library_matches(entry: &LibraryCatalogEntry, query: &str) -> bool {
     let text = text.to_lowercase();
     query.split_whitespace().all(|word| text.contains(word))
 }
+/// A pure template with one declared output has an unambiguous result type.
+/// Dynamic variables, library calls and flow nodes stay untyped until bound.
+pub(crate) fn template_result_type(template: NodeTemplate) -> Option<PinType> {
+    let mut result = None;
+    for pin in template.pins() {
+        if pin.data_type == PinType::Flow {
+            return None;
+        }
+        if pin.direction == PinDirection::Output && result.replace(pin.data_type).is_some() {
+            return None;
+        }
+    }
+    result
+}
+
 fn icon(template: NodeTemplate) -> (IconRef, Color32) {
     use cell_icons::builtin::editor as i;
     match template {
         NodeTemplate::BeginPlay => (i::EVENT, Color32::from_rgb(213, 122, 135)),
         NodeTemplate::InputEvent => (i::INPUT_KEYBOARD, Color32::from_rgb(213, 122, 135)),
         NodeTemplate::PrintString => (i::FUNCTION, Color32::from_rgb(142, 201, 243)),
-        NodeTemplate::Boolean => (i::BOOLEAN, Color32::from_rgb(206, 102, 118)),
-        NodeTemplate::FormatText => (i::FUNCTION, Color32::from_rgb(216, 154, 205)),
+        NodeTemplate::Boolean => (i::BOOLEAN, muted()),
         NodeTemplate::Branch => (i::BRANCH, muted()),
         NodeTemplate::HostTask | NodeTemplate::CallTask => (i::FUNCTION_ASYNC, muted()),
         NodeTemplate::Delay | NodeTemplate::WaitEvent => (i::DELAY, muted()),
-        NodeTemplate::GetVariable | NodeTemplate::SetVariable => {
-            (i::INSTANCE_VARIABLE, Color32::from_rgb(74, 174, 42))
-        }
-        NodeTemplate::GetLocal | NodeTemplate::SetLocal => {
-            (i::VARIABLE, Color32::from_rgb(74, 174, 42))
-        }
+        NodeTemplate::GetVariable | NodeTemplate::SetVariable => (i::INSTANCE_VARIABLE, muted()),
+        NodeTemplate::GetLocal | NodeTemplate::SetLocal => (i::VARIABLE, muted()),
         NodeTemplate::EventParameter
         | NodeTemplate::EmitEvent
         | NodeTemplate::SubscribePublicSignal => (i::EVENT, Color32::from_rgb(213, 122, 135)),
         NodeTemplate::Compare | NodeTemplate::Not => (i::BRANCH, muted()),
-        NodeTemplate::GetPublicProperty | NodeTemplate::SetPublicProperty => {
-            (i::FUNCTION, Color32::from_rgb(74, 174, 42))
-        }
-        NodeTemplate::SelfValue | NodeTemplate::OwnerValue | NodeTemplate::GetBinding => {
-            (i::FUNCTION, Color32::from_rgb(166, 120, 226))
-        }
+        NodeTemplate::GetPublicProperty
+        | NodeTemplate::SetPublicProperty
+        | NodeTemplate::GetBinding => (i::FUNCTION, muted()),
         NodeTemplate::PublicCall => (i::FUNCTION, Color32::from_rgb(142, 201, 243)),
-        NodeTemplate::MathExpression => (i::MATH_EXPRESSION, Color32::from_rgb(74, 174, 42)),
+        NodeTemplate::MathExpression => (i::MATH_EXPRESSION, muted()),
         _ => (
             crate::blueprint_paint::flow_control_icon(template).unwrap_or(i::FUNCTION),
             muted(),
@@ -464,6 +473,7 @@ fn empty_rect() -> Rect {
 }
 /// 组合搜索框、滚动区和节点行的节点库 Widget，管理本地过滤与绘制状态。
 struct Palette {
+    theme: eui::Theme,
     id: WidgetId,
     bounds: Rect,
     search: TextInput,
@@ -493,6 +503,7 @@ impl Palette {
         scroll.style_mut().border_color = None;
         scroll.style_mut().shadow = None;
         let mut p = Self {
+            theme: Default::default(),
             id,
             bounds: empty_rect(),
             search,
@@ -556,8 +567,11 @@ impl Palette {
         self.rebuild();
         self.dirty = true;
     }
-    fn rebuild(&mut self) {
-        let style = CollapseStyle {
+    fn colors(&self) -> crate::blueprint_theme::CanvasColors {
+        crate::blueprint_theme::CanvasColors::from_theme(&self.theme)
+    }
+    fn group_style(&self) -> CollapseStyle {
+        CollapseStyle {
             min_width: 120.,
             header_height: 32.,
             header_padding: Vec2::new(8., 4.),
@@ -568,11 +582,14 @@ impl Palette {
             background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
             body_background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
             header_background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
-            text_color: muted(),
-            arrow_color: muted(),
-            header_hover_background: Color32::from_rgb(36, 42, 52),
-            ..CollapseStyle::default()
-        };
+            text_color: self.colors().palette.muted,
+            arrow_color: self.colors().palette.muted,
+            header_hover_background: self.colors().palette.elevated,
+            ..CollapseStyle::from_theme(&self.theme)
+        }
+    }
+    fn rebuild(&mut self) {
+        let style = self.group_style();
         let mut collapse = Collapse::with_style(style);
         for (key, templates) in groups() {
             let templates: Vec<_> = templates
@@ -591,6 +608,7 @@ impl Palette {
                     .map(|template| {
                         let mut row = Row::new(template, self.state.clone());
                         row.owner = self.id;
+                        row.colors = self.colors();
                         row
                     })
                     .collect(),
@@ -637,6 +655,7 @@ impl Palette {
                     .map(|entry| {
                         let mut row = Row::library(entry, self.state.clone());
                         row.owner = self.id;
+                        row.colors = self.colors();
                         row
                     })
                     .collect(),
@@ -659,6 +678,23 @@ impl Drop for Palette {
     }
 }
 impl Widget for Palette {
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.theme = *theme;
+        crate::blueprint_theme::theme_input(&mut self.search, theme);
+        let mut style = self.group_style();
+        style.min_width = self.collapse().style().min_width;
+        if *self.collapse().style() != style {
+            let collapse = self
+                .scroll
+                .content_mut()
+                .unwrap()
+                .as_any_mut()
+                .downcast_mut::<Collapse>()
+                .unwrap();
+            *collapse.style_mut() = style;
+            self.dirty = true;
+        }
+    }
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -721,14 +757,14 @@ impl Widget for Palette {
                 self.bounds.min + Vec2::new(15., 15.),
                 self.bounds.min + Vec2::new(29., 29.),
             ),
-            muted(),
+            self.colors().palette.muted,
         );
         self.scroll.render(r);
         if let Some(reason) = self.blocked_reason() {
             r.draw_text(
                 self.bounds.min + Vec2::new(8., 45.),
                 &reason,
-                muted(),
+                self.colors().palette.muted,
                 11.,
                 Some((self.bounds.width() - 16.).max(0.)),
             );
@@ -782,14 +818,14 @@ impl eui::OverlayWidget for Palette {
         r.draw_rounded_rect(
             bounds,
             5.,
-            Some(Color32::from_rgb(38, 46, 60)),
-            Some(eui::StrokeStyle::new(Color32::from_rgb(89, 126, 174), 1.)),
+            Some(self.colors().palette.surface),
+            Some(eui::StrokeStyle::new(self.colors().palette.accent, 1.)),
         );
         let (icon, tint) = icon(template);
         r.draw_icon(
             &icon,
             Rect::from_min_max(p + Vec2::new(22., 22.), p + Vec2::new(40., 40.)),
-            tint,
+            self.colors().tint(tint),
         );
         r.draw_text(
             p + Vec2::new(48., 23.),
@@ -798,7 +834,7 @@ impl eui::OverlayWidget for Palette {
                 .preview_label
                 .as_deref()
                 .unwrap_or(template.title()),
-            Color32::from_rgb(220, 228, 240),
+            self.colors().palette.text,
             12.,
             None,
         );
@@ -920,6 +956,7 @@ struct Drag {
 }
 /// 节点模板或库调用的保留卡片，负责命中、绘制及拖动候选。
 struct Row {
+    colors: crate::blueprint_theme::CanvasColors,
     id: WidgetId,
     owner: WidgetId,
     bounds: Rect,
@@ -938,6 +975,7 @@ impl Row {
             id: WidgetId::new_v4(),
             bounds: empty_rect(),
             template,
+            colors: Default::default(),
             library: None,
             subtitle: None,
             catalog_revision: 0,
@@ -1087,6 +1125,11 @@ impl Row {
     }
 }
 impl Widget for Row {
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        let colors = crate::blueprint_theme::CanvasColors::from_theme(theme);
+        self.dirty |= self.colors != colors;
+        self.colors = colors;
+    }
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -1121,7 +1164,9 @@ impl Widget for Row {
     fn render(&self, r: &mut Renderer) {
         r.push_clip(self.bounds);
         let (icon, tint) = icon(self.visual_template());
-        r.draw_icon(&icon, self.icon_rect(), tint);
+        let color = template_result_type(self.template)
+            .map_or_else(|| self.colors.tint(tint), |ty| self.colors.pin(ty));
+        r.draw_icon(&icon, self.icon_rect(), color);
         r.push_clip(Rect::from_min_max(
             self.bounds.min,
             Vec2::new(
@@ -1133,9 +1178,9 @@ impl Widget for Row {
             self.bounds.min + Vec2::new(42., 9.),
             self.title(),
             if self.visually_enabled() {
-                Color32::from_rgb(205, 213, 225)
+                self.colors.palette.text
             } else {
-                muted()
+                self.colors.palette.muted
             },
             12.,
             None,
@@ -1145,13 +1190,17 @@ impl Widget for Row {
             r.draw_text(
                 self.bounds.min + Vec2::new(42., 29.),
                 diagnostic.unwrap_or(subtitle),
-                muted(),
+                self.colors.palette.muted,
                 10.,
                 None,
             );
         }
         r.pop_clip();
-        r.draw_icon(&cell_icons::builtin::actions::ADD, self.add_rect(), muted());
+        r.draw_icon(
+            &cell_icons::builtin::actions::ADD,
+            self.add_rect(),
+            self.colors.palette.muted,
+        );
         r.pop_clip();
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -1380,6 +1429,60 @@ mod tests {
         assert!(matches(NodeTemplate::PrintString, "print string"));
         assert!(!matches(NodeTemplate::Float, "print"));
     }
+    #[test]
+    fn only_unambiguous_value_templates_advertise_a_result_type() {
+        for (template, ty) in [
+            (NodeTemplate::Boolean, PinType::Boolean),
+            (NodeTemplate::Integer, PinType::Integer),
+            (NodeTemplate::Float, PinType::Number),
+            (NodeTemplate::FormatText, PinType::String),
+            (NodeTemplate::Compare, PinType::Boolean),
+        ] {
+            assert_eq!(template_result_type(template), Some(ty));
+        }
+        for template in [
+            NodeTemplate::GetVariable,
+            NodeTemplate::SetLocal,
+            NodeTemplate::LibraryCall,
+            NodeTemplate::PrintString,
+            NodeTemplate::InputEvent,
+        ] {
+            assert_eq!(template_result_type(template), None);
+        }
+    }
+
+    #[test]
+    fn palette_theme_preserves_search_and_groups_and_styles_filtered_rows() {
+        let mut widget = Palette::new(Default::default());
+        widget.search.set_text("print");
+        let search = widget.search.id();
+        let group = widget.collapse().id();
+        let theme = eui::Theme::light();
+        theme.apply_to_subtree(&mut widget);
+        assert_eq!(widget.search.id(), search);
+        assert_eq!(widget.search.text(), "print");
+        assert_eq!(widget.search.style().background, theme.palette.field);
+        assert_eq!(widget.collapse().id(), group);
+        assert_eq!(widget.collapse().style().text_color, theme.palette.muted);
+        widget.filter("print");
+        assert_eq!(widget.collapse().style().text_color, theme.palette.muted);
+        let mut found = false;
+        (widget.collapse() as &dyn Widget).visit_all_children(&mut |body| {
+            let rows = body.as_any().downcast_ref::<Rows>().unwrap();
+            for row in &rows.rows {
+                assert_eq!(row.colors.palette, theme.palette);
+                found = true;
+            }
+        });
+        assert!(found);
+        eui::Theme::default().apply_to_subtree(&mut widget);
+        assert_eq!(
+            widget.collapse().style().text_color,
+            eui::Theme::dark().palette.muted
+        );
+        assert_eq!(widget.search.text(), "print");
+    }
+
     #[test]
     fn drag_freezes_geometry_and_context_and_cancels_on_change_or_readonly() {
         let palette = BlueprintPalette::new();

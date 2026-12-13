@@ -23,6 +23,18 @@ impl Candidate {
         template.pins().iter().find(|p| p.id == key)
     }
 
+    fn marker_type(self, search: &NodeSearch) -> Option<PinType> {
+        match self {
+            Self::Variable(index) => Some(search.variables.get(index)?.data_type),
+            Self::Pin(..) => Some(self.pin()?.data_type),
+            Self::Template(template) => match search.wire {
+                Some(wire) => (wire.promotion() == Some(template)).then_some(wire.ty),
+                None => crate::blueprint_palette::template_result_type(template),
+            },
+            Self::InputEvent => None,
+        }
+    }
+
     fn matches(self, query: &str) -> bool {
         match self {
             Self::Template(template) => crate::blueprint_palette::matches(template, query),
@@ -418,19 +430,21 @@ impl NodeSearch {
                 };
                 let mut caption = match (self.wire, candidate) {
                     (_, Candidate::Variable(index)) => self.variables[*index].caption.clone(),
-                    (Some(_), Candidate::Template(NodeTemplate::GetVariable)) => {
-                        "提升为实例变量 · Get".into()
+                    (Some(wire), Candidate::Template(NodeTemplate::GetVariable)) => {
+                        format!("提升为实例变量 · Get · {}", wire.ty.label())
                     }
-                    (Some(_), Candidate::Template(NodeTemplate::SetVariable)) => {
-                        "提升为实例变量 · Set（需连接执行线）".into()
+                    (Some(wire), Candidate::Template(NodeTemplate::SetVariable)) => {
+                        format!("提升为实例变量 · Set · {}（需连接执行线）", wire.ty.label())
                     }
                     (Some(_), Candidate::Pin(..)) => {
                         let mut title = candidate.caption(registry);
-                        if let Some(pin) = candidate.pin()
-                            && !pin.label.is_empty()
-                        {
+                        if let Some(pin) = candidate.pin() {
+                            if !pin.label.is_empty() {
+                                title.push_str(" · ");
+                                title.push_str(&pin.label);
+                            }
                             title.push_str(" · ");
-                            title.push_str(&pin.label);
+                            title.push_str(pin.data_type.label());
                         }
                         title
                     }
@@ -448,8 +462,8 @@ impl NodeSearch {
                     }
                 });
                 b.set_enabled(allowed);
+                b.set_theme_style(|_, style| style.font_size = 13.);
                 b.apply_theme(&self.theme);
-                b.style_mut().font_size = 13.;
                 b
             })
             .collect();
@@ -867,8 +881,25 @@ impl eui::OverlayWidget for NodeSearch {
             Some(StrokeStyle::new(self.theme.palette.border, 1.)),
         );
         r.render_widget(&self.search);
-        for b in self.buttons.iter().skip(self.start).take(self.rows()) {
-            r.render_widget(b);
+        let palette = crate::blueprint_theme::BlueprintTypePalette::from_theme(&self.theme);
+        for (candidate, button) in self
+            .candidates
+            .iter()
+            .zip(&self.buttons)
+            .skip(self.start)
+            .take(self.rows())
+        {
+            r.render_widget(button);
+            // The existing gutter keeps the marker off the selected button background.
+            if let Some(ty) = candidate.marker_type(self) {
+                let origin = button.bounds().min + Vec2::new(-7., 9.);
+                r.draw_rounded_rect(
+                    Rect::from_min_max(origin, origin + Vec2::new(4., 10.)),
+                    math::CornerRadii::same(2.),
+                    Some(palette.color(ty)),
+                    None,
+                );
+            }
         }
         let text = if self.buttons.is_empty() {
             "没有匹配的节点"
@@ -1046,6 +1077,45 @@ mod tests {
         key(&mut scene, eui::UiKey::Enter);
         assert!(views.take_edit_actions().is_empty());
     }
+    #[test]
+    fn matching_port_uses_its_own_type_even_when_the_source_needs_conversion() {
+        let (views, _scene) = fixture();
+        let graph = views.state.borrow().author.document.clone().unwrap();
+        let mut popup = NodeSearch::new(views.state.clone());
+        popup.open(views.canvas_geometry().unwrap(), Vec2::new(320., 120.));
+        popup.restrict_to_pin(&graph.nodes[0], 0);
+        let value = Candidate::Pin(NodeTemplate::PrintString, "value");
+        let duration = Candidate::Pin(NodeTemplate::PrintString, "duration");
+        assert!(popup.candidates.contains(&value));
+        assert!(popup.candidates.contains(&duration));
+        assert_eq!(value.marker_type(&popup), Some(PinType::String));
+        assert_eq!(duration.marker_type(&popup), Some(PinType::Number));
+        assert_eq!(
+            Candidate::Template(NodeTemplate::SetVariable).marker_type(&popup),
+            Some(PinType::Number)
+        );
+        popup.search.set_text("print duration");
+        assert!(popup.sync_query());
+        assert_eq!(popup.candidates[popup.highlight], duration);
+        let row = popup.buttons[popup.highlight].id();
+        let mut font = eui::FontAtlas::default();
+        for theme in [eui::Theme::light(), eui::Theme::default()] {
+            popup.apply_theme(&theme);
+            let mut renderer = Renderer::new(&mut font, None);
+            popup.render_overlay(&mut renderer);
+            let color = crate::blueprint_theme::BlueprintTypePalette::from_theme(&theme)
+                .color(PinType::Number);
+            let button = &popup.buttons[popup.highlight];
+            assert_eq!(button.id(), row);
+            assert_eq!(popup.search.text(), "print duration");
+            assert!(
+                renderer.into_mesh().vertices.iter().any(|vertex| {
+                    vertex.color == color && vertex.pos.x < button.bounds().min.x
+                })
+            );
+        }
+    }
+
     #[test]
     fn operator_shortcuts_and_wire_targets_use_real_pin_offsets() {
         let (views, _) = fixture();
@@ -1233,6 +1303,14 @@ mod tests {
         let end = Vec2::new(540., 420.);
         open(&mut scene, end);
         query(&mut scene, "get speed local");
+        let popup = &scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .node_search;
+        let candidate = popup.candidates[popup.highlight];
+        assert_eq!(candidate.marker_type(popup), Some(PinType::Number));
         key(&mut scene, eui::UiKey::Enter);
         let expected = blueprint_editor::local_authoring::local_ref(
             context.asset.into_raw(),
@@ -1831,6 +1909,7 @@ mod tests {
             Vec2::new(bounds.min.x + 8., bounds.max.y - 42.),
             bounds.max - Vec2::new(8., 8.),
         );
+        let p = eui::Theme::dark().palette;
         let expanded = Rect::from_min_max(band.min - Vec2::splat(2.), band.max + Vec2::splat(2.));
         assert!(scene.root().semantics().description.is_none());
         assert!(
@@ -1847,21 +1926,15 @@ mod tests {
             scene.root().semantics().description.as_deref(),
             Some("无法连接：引脚类型不兼容")
         );
-        assert!(
-            frame
-                .mesh
-                .vertices
-                .iter()
-                .any(|v| v.color == Color32::from_rgb(65, 40, 40) && contains(expanded, v.pos))
-        );
+        assert!(frame.mesh.vertices.iter().any(|v| v.color
+            == eui::ThemePalette::blend(p.surface, p.danger, 0.07)
+            && contains(expanded, v.pos)));
         assert!(
             frame
                 .mesh
                 .glyphs
                 .iter()
-                .any(|g| g.color == Color32::from_rgb(255, 214, 198)
-                    && g.min.y >= band.min.y
-                    && g.max.y <= band.max.y)
+                .any(|g| g.color == p.danger && g.min.y >= band.min.y && g.max.y <= band.max.y)
         );
         views.set_operation_feedback(Some(context), None);
         views.invalidate_changed_views(&mut scene);

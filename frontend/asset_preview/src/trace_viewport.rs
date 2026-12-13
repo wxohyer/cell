@@ -134,6 +134,7 @@ impl<K: Clone + PartialEq> TraceViewport<K> {
         origin_hint: [f64; 3],
         orbit: OrbitCamera,
         exposure: f32,
+        transparent_backdrop: bool,
         target: &ExternalImageTarget,
         capture: impl FnOnce([f64; 3]) -> Result<ProjectedTraceScene, String>,
     ) -> bool {
@@ -157,7 +158,15 @@ impl<K: Clone + PartialEq> TraceViewport<K> {
         self.budget_deferred = false;
         let origin = *self.origin.get_or_insert(origin_hint);
         match self.encode_current(
-            frame, &domain, &key, origin, orbit, exposure, target, capture,
+            frame,
+            &domain,
+            &key,
+            origin,
+            orbit,
+            exposure,
+            transparent_backdrop,
+            target,
+            capture,
         ) {
             Ok(resolved) => resolved,
             Err(error) if is_frame_exhausted(&error) => {
@@ -181,6 +190,7 @@ impl<K: Clone + PartialEq> TraceViewport<K> {
         origin: [f64; 3],
         orbit: OrbitCamera,
         exposure: f32,
+        transparent_backdrop: bool,
         target: &ExternalImageTarget,
         capture: impl FnOnce([f64; 3]) -> Result<ProjectedTraceScene, String>,
     ) -> Result<bool, String> {
@@ -188,6 +198,7 @@ impl<K: Clone + PartialEq> TraceViewport<K> {
             max_bounces: 4,
             diffuse_bounces: 3,
             glossy_bounces: 3,
+            background_mode: if transparent_backdrop { 4 } else { 0 },
             ..Default::default()
         };
         let dimensions = render_extent(target.size());

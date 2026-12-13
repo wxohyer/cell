@@ -190,15 +190,16 @@ fn canvas_keeps_root_frame_and_only_shows_container_guides_on_hover_or_request()
     let mut canvas = AuthorView::new(Kind::Canvas, views.state.clone());
     canvas.layout(Vec2::ZERO, Vec2::new(900., 700.));
     let mut font = eui::FontAtlas::default();
+    let style = CanvasStyle::new(&views.state.borrow().resources.theme);
     let mut colors = |canvas: &AuthorView| {
         let mut renderer = Renderer::new(&mut font, None);
         canvas.render(&mut renderer);
         let mesh = renderer.into_mesh();
         let has_color = |color| mesh.vertices.iter().any(|vertex| vertex.color == color);
         (
-            has_color(Color32::from_rgb(109, 126, 149)),
-            has_color(Color32::from_rgb(122, 142, 168).with_alpha(145)),
-            has_color(Color32::from_rgb(86, 157, 255)),
+            has_color(style.root),
+            has_color(style.container),
+            has_color(style.accent),
         )
     };
     assert_eq!(colors(&canvas), (true, false, false));
@@ -212,6 +213,48 @@ fn canvas_keeps_root_frame_and_only_shows_container_guides_on_hover_or_request()
     views.activate_titlebar_mode(UiAuthorMode::Preview);
     assert_eq!(colors(&canvas), (false, false, false));
     assert!(views.drain_actions().is_empty());
+}
+
+#[test]
+fn canvas_theme_switch_repaints_guides_and_tools_without_recoloring_authored_text() {
+    let (views, mut scene, node) = canvas_fixture();
+    let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let label = document.nodes.get_mut(&node).unwrap();
+    label.tag = "Label".into();
+    label.text = "Custom".into();
+    label.attributes.insert("color".into(), "#892F73".into());
+    let original = Arc::new(document);
+    views.set_document(Some(original.clone()), 8);
+    views.set_selection(Some(node));
+    let size = Vec2::new(600., 400.);
+    scene.update(size, Default::default());
+    let mut light = eui::Theme::light();
+    light.palette.accent = Color32::from_rgb(32, 71, 181);
+    let mut dark = eui::Theme::dark();
+    dark.palette.accent = Color32::from_rgb(138, 197, 246);
+    dark.palette.canvas = Color32::from_rgb(23, 24, 25);
+    for theme in [light, dark] {
+        scene.set_theme(theme).unwrap();
+        let frame = scene.update(size, Default::default());
+        assert!(frame.mesh_changed);
+        let has_color = |color| frame.mesh.vertices.iter().any(|v| v.color == color);
+        let has_text = |color| frame.mesh.glyphs.iter().any(|g| g.color == color);
+        let p = theme.palette;
+        assert!(has_color(p.canvas));
+        assert!(has_color(p.border.with_alpha(64)));
+        assert!(has_color(p.border.with_alpha(132)));
+        assert!(has_color(p.field));
+        assert!(has_color(p.surface));
+        assert!(has_color(p.accent));
+        assert!(has_text(p.muted), "ruler labels");
+        assert!(has_text(p.text), "zoom toolbar");
+        assert!(has_text(Color32::from_rgb(0x89, 0x2f, 0x73)));
+        let state = views.state.borrow();
+        assert_eq!(state.selected, Some(node));
+        assert_eq!(state.revision, 8);
+        assert!(Arc::ptr_eq(&original, state.document.as_ref().unwrap()));
+        assert!(state.actions.is_empty());
+    }
 }
 
 #[test]
@@ -238,13 +281,13 @@ fn canvas_guides_render_at_the_actual_content_scale() {
     let mut font = eui::FontAtlas::default();
     for ruler in [false, true] {
         let mut renderer = Renderer::new(&mut font, None);
+        let style = CanvasStyle::new(&state.resources.theme);
         if ruler {
-            canvas.render_canvas_rulers(&mut renderer, &state);
+            canvas.render_canvas_rulers(&mut renderer, &state, &style);
         } else {
-            canvas.render_canvas_grid(&mut renderer, &state);
+            canvas.render_canvas_grid(&mut renderer, &state, &style);
         }
         let mesh = renderer.into_mesh();
-        let tick = Color32::from_rgb(136, 148, 166).with_alpha(190);
         assert!(
             mesh.vertices.chunks_exact(4).any(|quad| {
                 let min_x = quad.iter().map(|v| v.pos.x).fold(f32::INFINITY, f32::min);
@@ -259,7 +302,7 @@ fn canvas_guides_render_at_the_actual_content_scale() {
                     .fold(f32::NEG_INFINITY, f32::max);
                 max_x - min_x <= 1.51
                     && max_y - min_y >= 4.9
-                    && (!ruler || quad[0].color == tick)
+                    && (!ruler || quad[0].color == style.tick)
                     && ((min_x + max_x) * 0.5 - expected).abs() < 0.001
             }),
             "ruler={ruler}: guides must use the exact same scale as content and hit testing"
@@ -277,7 +320,7 @@ fn canvas_ruler_large_negative_values_stay_on_one_line() {
     s.canvas.pan = Vec2::new(24., 3400.);
     let mut font = eui::FontAtlas::default();
     let mut renderer = Renderer::new(&mut font, None);
-    canvas.render_canvas_rulers(&mut renderer, &s);
+    canvas.render_canvas_rulers(&mut renderer, &s, &CanvasStyle::new(&s.resources.theme));
     let mesh = renderer.into_mesh();
     // -1650 主刻度位于 y=100；五个字符必须保持在同一标签行，
     // 不能将“50”换到第二行。

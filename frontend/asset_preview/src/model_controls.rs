@@ -223,6 +223,7 @@ impl Art {
 
 pub struct ModelControlsPanel {
     tabs: WidgetId,
+    palette: Option<eui::ThemePalette>,
     scroll: WidgetId,
     groups: Option<WidgetId>,
     expansion: [BTreeMap<String, bool>; ControlTab::ALL.len()],
@@ -256,26 +257,29 @@ impl ModelControlsPanel {
         tabs.set_selected_index(ControlTab::Light as usize);
         tabs.set_enabled(false);
         tabs.set_semantics_label(Some("模型控制页".into()));
-        let style = tabs.style_mut();
-        style.min_segment_size = Vec2::new(22., 32.);
-        style.min_size = Vec2::new(0., 34.);
-        style.control_padding = Vec2::splat(1.);
-        style.segment_padding = Vec2::new(0.5, 2.);
-        style.segment_spacing = 0.;
-        style.font_size = 11.;
-        style.icon_size = 12.;
-        style.icon_gap = 2.;
+        tabs.set_theme_style(|_, style| {
+            style.min_segment_size = Vec2::new(22., 32.);
+            style.min_size = Vec2::new(0., 34.);
+            style.control_padding = Vec2::splat(1.);
+            style.segment_padding = Vec2::new(0.5, 2.);
+            style.segment_spacing = 0.;
+            style.font_size = 11.;
+            style.icon_size = 12.;
+            style.icon_gap = 2.;
+        });
         let mut scroll = ScrollView::with_content(Box::new(Label::new("打开模型以查看控制面板")));
         scroll.set_allow_horizontal_scroll(false);
         scroll.set_padding(Vec2::ZERO);
-        let scroll_style = scroll.style_mut();
-        scroll_style.background = None;
-        scroll_style.border_color = None;
-        scroll_style.border_width = 0.;
-        scroll_style.corner_radii = math::CornerRadii::ZERO;
-        scroll_style.shadow = None;
+        scroll.set_theme_style(|_, scroll_style| {
+            scroll_style.background = None;
+            scroll_style.border_color = None;
+            scroll_style.border_width = 0.;
+            scroll_style.corner_radii = math::CornerRadii::ZERO;
+            scroll_style.shadow = None;
+        });
         let panel = Self {
             tabs: tabs.id(),
+            palette: None,
             scroll: scroll.id(),
             groups: None,
             expansion: Default::default(),
@@ -352,7 +356,15 @@ impl ModelControlsPanel {
         details: ModelControlDetails,
     ) {
         let new_doc = self.document != id;
-        if !new_doc && self.state == state && self.details == details {
+        let theme = scene.theme();
+        let palette_changed = self.palette != Some(theme.palette);
+        if palette_changed {
+            // Detached sidebars may have missed a Workbench theme change.
+            scene.with_widget_mut_preserving_structure(self.tabs, |w| w.apply_theme(&theme));
+            scene.with_widget_mut_preserving_structure(self.scroll, |w| theme.apply_to_subtree(w));
+            self.palette = Some(theme.palette);
+        }
+        if !palette_changed && !new_doc && self.state == state && self.details == details {
             return;
         }
         let new_tab = new_doc || state.tab != self.state.tab;
@@ -405,11 +417,12 @@ impl ModelControlsPanel {
                 });
             }
             self.bindings.clear();
-            let content = if id.is_some() {
+            let mut content = if id.is_some() {
                 let (content, groups) = Page::build(
                     &state,
                     &details,
                     &self.art,
+                    &theme,
                     &mut self.bindings,
                     &self.expansion[state.tab as usize],
                 );
@@ -419,6 +432,7 @@ impl ModelControlsPanel {
                 self.groups = None;
                 Box::new(Label::new("打开模型以查看控制面板")) as WidgetRef
             };
+            theme.apply_to_subtree(content.as_mut());
             scene.with_widget_mut(self.scroll, |w| {
                 if let Some(scroll) = w.as_any_mut().downcast_mut::<ScrollView>() {
                     scroll.set_content(content);
@@ -432,11 +446,14 @@ impl ModelControlsPanel {
                 self.sync_camera_preset(scene, details.camera);
             }
             for &(id, binding) in &self.bindings {
-                if state.tab == ControlTab::Stage && state.stage_color != self.state.stage_color {
+                if state.tab == ControlTab::Stage
+                    && (state.stage_color != self.state.stage_color
+                        || (palette_changed && matches!(binding, Binding::StageSwatch(_))))
+                {
                     self.sync_stage_widget(scene, id, binding, state.stage_color);
                 }
                 if state.tab == ControlTab::Animation {
-                    self.sync_animation_widget(scene, id, binding, &details);
+                    self.sync_animation_widget(scene, id, binding, &details, palette_changed);
                 }
                 if let Binding::Button(
                     action @ (ModelControlAction::TracePause | ModelControlAction::TraceCancel),
@@ -553,6 +570,44 @@ impl ModelControlsPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_controls_retheme_mounted_and_new_pages_in_place() {
+        let (root, mut panel) = ModelControlsPanel::new();
+        let mut scene = UiScene::from_boxed(root);
+        let doc = Some(ExternalImageId::new());
+        let state = ModelControlState {
+            tab: ControlTab::Ray,
+            ..Default::default()
+        };
+        scene.set_theme(eui::Theme::light()).unwrap();
+        panel.sync_view(&mut scene, doc, state.clone(), Default::default());
+        let groups = panel.groups.unwrap();
+        let number = panel
+            .bindings
+            .iter()
+            .find_map(|&(id, b)| matches!(b, Binding::Scalar(Scalar::Bounces)).then_some(id))
+            .unwrap();
+        for theme in [eui::Theme::light(), eui::Theme::dark()] {
+            scene.set_theme(theme).unwrap();
+            panel.sync_view(&mut scene, doc, state.clone(), Default::default());
+            assert_eq!(panel.groups, Some(groups));
+            scene
+                .with_widget(groups, |w| {
+                    let s = w.as_any().downcast_ref::<eui::Collapse>().unwrap().style();
+                    assert_eq!(s.header_background, theme.palette.field);
+                    assert_eq!(s.text_color, theme.palette.text);
+                })
+                .unwrap();
+            scene
+                .with_widget(number, |w| {
+                    let s = w.as_any().downcast_ref::<InputNumber>().unwrap().style();
+                    assert_eq!(s.background_color, theme.palette.field);
+                    assert_eq!(s.size, Vec2::new(90., 26.));
+                })
+                .unwrap();
+        }
+    }
 
     #[test]
     fn model_inspector_retains_folded_sections_through_rebuild_and_tab_switch() {

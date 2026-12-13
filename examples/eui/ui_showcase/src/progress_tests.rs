@@ -1,6 +1,6 @@
 //! 专用 Progress 展示使用正式按钮、模型绑定和保留场景，不能由进度控件自行发出用户修改。
 use super::*;
-use eui::{ProgressBar, ProgressStatus, SemanticsAction, SemanticsActionRequest, Widget};
+use eui::{ProgressBar, ProgressStatus, SemanticsAction, SemanticsActionRequest, WidgetExt};
 use input::UiInputCollector;
 
 const SIZE: Vec2 = Vec2::new(1600., 1000.);

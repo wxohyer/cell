@@ -90,6 +90,7 @@ impl CellEditor {
             SavedOpenDocument::Scene(document) => {
                 let viewport = super::saved_scene_preview::scene_viewport(
                     &mut self.saved_scene_gpu,
+                    &host.theme(),
                     generation,
                     document.clone(),
                 );

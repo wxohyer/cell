@@ -4,6 +4,21 @@
 //! `Widget` 接口，但仍从 `layout` 模块统一导出，方便调用端组合。
 //! 控件保留自身展示与交互状态，场景统一路由输入和浮层；产品级展示模型与工作区组合
 //! 位于 `eui_components`，作品事务与持久化由宿主接入 ProjectSession。
+// 组合控件在构建期指定一个无捕获的样式函数。保留控件原本的主题解析、
+// 状态和失效逻辑，显式 style_mut / 声明式样式仍可接管完整样式。
+macro_rules! theme_style_setter {
+    ($style:ty $(, $model:ident)?) => {
+        /// 在构建控件时设置样式定制函数。先按默认主题初始化，挂载和换肤时
+        /// 在当前主题的基础样式上重新应用。动态挂载请用 Theme::apply_to_subtree。
+        pub fn set_theme_style(&mut self, customize: fn(&$crate::Theme, &mut $style)) {
+            self$(.$model)?.theme_style = Some(customize);
+            self$(.$model)?.theme_managed = true;
+            self$(.$model)?.declarative_managed = false;
+            $crate::Widget::apply_theme(self, &$crate::Theme::default());
+        }
+    };
+}
+
 pub mod action;
 pub mod application_layer_host;
 pub mod auto_complete;
@@ -37,6 +52,7 @@ pub mod inspector;
 mod inspector_composite;
 pub mod label;
 pub mod list;
+mod marker;
 #[cfg(feature = "math-formula")]
 pub mod math_formula;
 pub mod menu;
@@ -141,6 +157,7 @@ pub use inspector::{
 };
 pub use label::{Label, LabelStyle};
 pub use list::{ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle};
+pub use marker::ThemedMarker;
 #[cfg(feature = "math-formula")]
 pub use math_formula::{
     MATH_FORMULA_MAX_FONT_SIZE, MATH_FORMULA_MAX_SEMANTICS_LABEL_BYTES, MATH_FORMULA_MIN_FONT_SIZE,

@@ -253,7 +253,10 @@ impl Widget for RetainerPanel {
                 .draw_mesh(&cache.mesh)
                 .expect("retainer validated before reuse");
         }
-        self.rendered_since_clean.set(true);
+        // 嵌入预览先在源 Scene 清脏，再由宿主绘制。宿主可刷新网格，
+        // 但不能替源 Scene 的下一轮 mark_clean 确认尚未发生的变化。
+        self.rendered_since_clean
+            .set(!renderer.is_painting_embedded_scene());
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
@@ -452,6 +455,40 @@ mod tests {
                 .base_mesh_reused
         );
         assert_eq!(renders.get(), before.1 + 1);
+    }
+
+    #[test]
+    fn delegated_host_paint_cannot_acknowledge_the_next_source_update() {
+        use crate::{SizeBox, TreeGrid, TreeGridColumn, TreeGridRow, TreeGridRowId, TreeGridStyle};
+
+        let row = TreeGridRowId::from_u128(1);
+        let mut grid = TreeGrid::new(vec![TreeGridColumn::new("Name", 160.)]);
+        grid.set_rows(vec![TreeGridRow::new(row, ["Speed"])])
+            .unwrap();
+        let grid_id = grid.id();
+        let content = SizeBox::new().with_child(grid);
+        let mut source = crate::UiScene::new(RetainerPanel::new(Box::new(content)));
+        source.set_surface_paint_delegated(true);
+        let selection = TreeGridStyle::from_theme(&source.theme()).selection;
+        let size = Vec2::new(260., 160.);
+        let mut font = FontAtlas::default();
+        for selected in [false, true, false] {
+            source
+                .with_widget_mut_preserving_structure(grid_id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<TreeGrid>()
+                        .unwrap()
+                        .set_selected(selected.then_some(row));
+                })
+                .unwrap();
+            let frame = source.update_for_embedded_paint(size, crate::UiInput::default());
+            assert!(frame.mesh.is_empty());
+            let mut host = Renderer::new(&mut font, None);
+            host.render_scene_root(&source);
+            let mesh = host.into_mesh();
+            assert_eq!(mesh.vertices.iter().any(|v| v.color == selection), selected);
+        }
     }
 
     #[test]

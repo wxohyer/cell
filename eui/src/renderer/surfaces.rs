@@ -18,6 +18,7 @@ impl<'a> Renderer<'a> {
             imported_surfaces: None,
             paint_resource_revision: 0,
             inside_surface: false,
+            painting_embedded_scene: false,
             surface_depth: 0,
             surface_replacements: None,
             transformed_paint_depth: 0,
@@ -161,7 +162,9 @@ impl<'a> Renderer<'a> {
                 self.transformed_paint_depth,
             ));
         }
+        let previous_embedding = std::mem::replace(&mut self.painting_embedded_scene, true);
         self.render_widget(root);
+        self.painting_embedded_scene = previous_embedding;
         self.imported_surfaces = previous;
     }
 
@@ -339,6 +342,12 @@ impl<'a> Renderer<'a> {
         true
     }
 
+    /// 嵌入场景由源 Scene 自行清脏，宿主绘制不属于它的更新周期。
+    #[cfg(feature = "retainer")]
+    pub(crate) fn is_painting_embedded_scene(&self) -> bool {
+        self.painting_embedded_scene
+    }
+
     /// CPU-retained meshes may outlive the host's GPU surface residency.
     #[cfg(feature = "retainer")]
     pub(crate) fn without_surface_capture(&mut self, paint: impl FnOnce(&mut Self)) {
@@ -436,6 +445,7 @@ impl<'a> Renderer<'a> {
     pub fn capture_unclipped(&mut self, paint: impl FnOnce(&mut Renderer<'_>)) -> UiMesh {
         let mut capture = Renderer::new(&mut *self.font, self.images);
         capture.icons = self.icons;
+        capture.painting_embedded_scene = self.painting_embedded_scene;
         capture.portal_owners.clone_from(&self.portal_owners);
         capture.forced_portal_root = self.forced_portal_root;
         paint(&mut capture);

@@ -128,6 +128,7 @@ pub struct Renderer<'a> {
     )>,
     paint_resource_revision: u64,
     inside_surface: bool,
+    painting_embedded_scene: bool,
     surface_depth: usize,
     surface_replacements: Option<SurfaceReplacements>,
     transformed_paint_depth: usize,

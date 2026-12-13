@@ -24,6 +24,15 @@ CELL_MODEL_TRACE_ENGINE_GLB=/path/to/FourStroke_R21_Cutaway_5Clips.glb \
   cargo test --locked -p cell_editor --lib model_raster_r21_tier_readbacks -- --ignored --nocapture
 ```
 
+## 同配方高档光栅 / PathTrace 截图
+
+```sh
+CELL_MODEL_TRACE_ENGINE_GLB=/path/to/FourStroke_R21_Cutaway_5Clips.glb \
+  cargo test --locked -p cell_editor --lib model_r21_matched_raster_pathtrace -- --ignored --nocapture
+```
+
+这个用例用正视正交相机、同一个程序化 HDR 环境、0 EV 和同一个 sRGB 输出曲线，在 `Cycle_720` 的 3 秒处输出一对 512×512 PNG。PathTrace 使用 24 SPP，不降噪；光栅先用正式采样函数把当前姿态冻结在独立测试描述符中，不修改作品。输出目录由 `R21_MATCHED_COMPLETE` 标明，`matched.json` 记录相机、光照摘要、采样和图片哈希。这是无定向灯、无展示台的画质诊断，不是模型预览默认灯组的最终艺术效果，不包含帧耗时。
+
 ## Native 采集
 
 Scene 的「显示设置 → 高档工作室 · PBR + IBL」是一个显式预设，仅切换「质量 → 高」不会替换作者灯光。可加 `cell_scene_quality=debug` 查看实际编码的抗锯齿、PBR 过滤、IBL、阴影与纹理尺寸；这是编码证据，不是窗口呈现回执。UI 缓存通过「系统设置 → 渲染 → UI 离屏渲染」启用。

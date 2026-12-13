@@ -171,6 +171,46 @@ fn context() -> RenderContext<'static> {
     })
 }
 impl ModelPreview {
+    /// One same-recipe diagnostic readback. Kept under gpu-acceptance.
+    pub fn capture_fixed_raster_on_gpu(
+        snapshot: &Arc<AssetResourceSnapshot>,
+        clip: &AnimationClip,
+        time: f64,
+        recipe: ModelRecipeRaster,
+    ) -> (StaticViewStats, Vec<u8>) {
+        const SIDE: u32 = 512;
+        assert_eq!(recipe.display.content_size, Some((SIDE, SIDE)));
+        // Fixed recipes accept static input. Freeze into a disposable descriptor
+        // using the canonical sampler rather than bypassing the renderer guard.
+        let mut frozen = snapshot.as_ref().clone();
+        let mut posed = frozen.models[&frozen.root].as_ref().clone();
+        clip.apply_model_pose(&mut posed, time).unwrap();
+        frozen.models.insert(frozen.root, Arc::new(posed));
+        let frozen = Arc::new(frozen);
+        let context = context();
+        let mut ui =
+            render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let mut preview = ModelPreview::default();
+        preview.set_ground(false);
+        preview.set_raster_quality(QualityProfile::High);
+        preview.set_recipe_raster(Some(recipe)).unwrap();
+        let (_, rgba) = pixels_at::<SIDE>(
+            &context,
+            ui.external_images_mut(),
+            &mut preview,
+            ExternalImageId::new(),
+            ModelPreviewSource::Mesh(&frozen),
+            None,
+        );
+        let stats = preview
+            .last_encoded_stats()
+            .expect("no raster frame encoded");
+        assert_eq!(stats.quality, Some(QualityProfile::High));
+        assert_eq!(stats.target_size, (SIDE, SIDE));
+        assert!(stats.studio_ibl && stats.triangles > 0);
+        (stats, rgba)
+    }
+
     /// Opt-in native GPU fixture only. Capture real raster outputs for one
     /// immutable pose; do not fold readback/wait cost into frame timing.
     pub fn capture_raster_tiers_on_gpu(

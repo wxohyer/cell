@@ -234,6 +234,7 @@ fn imported_animation_controller(
     name: &str,
 ) -> (tempfile::TempDir, ProjectController, AssetId) {
     let (dir, mut controller) = super::super::tests::controller_fixture(name);
+    controller.set_user_state_root_for_test(dir.path().join("qa-user-state"));
     // Publish the fixture through the explicit Save below, without a concurrent background publish.
     #[cfg(feature = "memory-authoring-test")]
     controller.hold_background_publication_for_test(true);
@@ -724,6 +725,255 @@ fn model_raster_r21_tier_readbacks() {
         frames.windows(2).all(|pair| pair[0].1 != pair[1].1),
         "tier toggle did not affect pixels"
     );
+}
+
+/// Fixed-pose paired raster+trace diagnostic, not a performance benchmark.
+#[test]
+#[ignore = "requires original R21 cutaway GLB and a supported native GPU adapter"]
+fn model_r21_matched_raster_pathtrace() {
+    use asset_preview::model_lighting::ModelEnvironment;
+    use asset_preview::model_preview::ModelRecipeRaster;
+    use cell_3d::render_recipe::*;
+    use render::{
+        RenderContext,
+        core::{
+            device_profile::{self, GpuRequirements},
+            frame_resources::FrameResourceBudget,
+            gpu_work::{GpuWorkPriority, GpuWorkScheduler},
+        },
+        pathtrace::job::RenderJob,
+        three_d::{PreviewBackground, PreviewDisplay, StudioEnvironment},
+    };
+    use sha2::{Digest, Sha256};
+
+    const SIZE: u32 = 512;
+    const TIME: f64 = 3.;
+    const SPP: u32 = 24;
+    let file = std::env::var_os("CELL_MODEL_TRACE_ENGINE_GLB").expect("set the pinned asset");
+    let bytes = std::fs::read(file).unwrap();
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    assert_eq!(
+        digest, "90504037581d8c8a16e0d2c5bd8e982040555adc3a57cd079c19e90a0cba9f56",
+        "expected author's R21 cutaway"
+    );
+    let (_dir, mut controller, asset) =
+        imported_animation_controller(bytes, "R21PairedCalibration");
+    let model = animation_model(&mut controller, asset);
+    let ModelPreviewData::Mesh {
+        snapshot,
+        animations,
+    } = model.as_ref()
+    else {
+        panic!("expected a mesh");
+    };
+    let animation = animations
+        .iter()
+        .find(|a| a.clip.clip.name == "Cycle_720")
+        .expect("missing named clip");
+    let environment = ModelEnvironment::procedural(3, &|| false).unwrap();
+    let mut p = pose_parameters();
+    p.lighting = RecipeLighting::None;
+    p.camera = RecipeCamera {
+        origin: [0.; 3],
+        position: [0., 2.416_295, 9.],
+        target: [0., 2.416_295, 0.],
+        up: [0., 1., 0.],
+        projection: RecipeProjection::Orthographic { half_height: 2.8 },
+        fov_y_degrees: 45.,
+        aspect_ratio: Some(1.),
+        near: 0.1,
+        far: Some(30.),
+    };
+    p.trace.environment_intensity = 1.;
+    p.trace.environment_rotation_radians = 0.;
+    p.trace.background = RecipeBackground::Gray;
+    p.trace.grounded_background = None;
+    p.trace.shadow_catcher = None;
+    p.trace.diagnostic = RecipeDiagnostic::Beauty;
+    p.output.size = [SIZE; 2];
+    p.output.samples_per_pixel = SPP;
+    p.output.batch_pixels = 4096;
+    p.output.exposure_ev = 0.;
+    p.output.denoise = RecipeDenoise::Off;
+    p.output.display_profile = RecipeDisplayProfile::NarkowiczFit;
+    p.validate().unwrap();
+
+    let out = tempfile::Builder::new()
+        .prefix("cell-r21-paired-")
+        .tempdir()
+        .unwrap()
+        .keep();
+    let opts = ModelRecipeRaster {
+        camera: p.camera.clone(),
+        environment: environment.prepared().clone(),
+        environment_settings: StudioEnvironment {
+            intensity: 1.,
+            rotation_radians: 0.,
+            background: false,
+        },
+        display: PreviewDisplay {
+            display_profile: p.output.display_profile,
+            content_size: Some((SIZE, SIZE)),
+            background: Some(PreviewBackground::Opaque([0.18; 3])),
+            grounded_environment: None,
+        },
+        exposure: 1.,
+        source_lights: false,
+    };
+    let before = controller.image_authority_for_test();
+    let (raster_stats, raster) = crate::model_preview::ModelPreview::capture_fixed_raster_on_gpu(
+        snapshot,
+        &animation.clip.clip,
+        TIME,
+        opts,
+    );
+    image::save_buffer(
+        out.join("high-raster.png"),
+        &raster,
+        SIZE,
+        SIZE,
+        image::ColorType::Rgba8,
+    )
+    .unwrap();
+    eprintln!("R21_MATCHED_DIR {}", out.display());
+    controller.set_model_preview_ray_tracing_enabled(true);
+    let pose = ModelTracePose {
+        clip: Some(animation.version),
+        time: TIME,
+        ..Default::default()
+    };
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let input = loop {
+        controller.request_model_trace_preview(asset, &p, &pose, 1, Some(&environment));
+        controller.poll_async();
+        if let Some(data) = controller.model_trace_preview_data(asset) {
+            break data;
+        }
+        assert!(
+            controller.model_trace_preview_error(asset).is_none(),
+            "trace input: {:?}",
+            controller.model_trace_preview_error(asset)
+        );
+        assert!(Instant::now() < deadline, "trace input timed out");
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(
+        input.configured().scene().environment.pixels,
+        environment.pixels()
+    );
+    assert!(input.configured().scene().lights.is_empty());
+    assert_eq!(input.definition().settings.camera, p.camera);
+    assert_eq!(before, controller.image_authority_for_test());
+
+    let (context, backend) = pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .unwrap();
+        let backend = format!("{:?}", adapter.get_info());
+        let profile = device_profile::for_adapter(
+            &adapter,
+            GpuRequirements {
+                required_compute_storage_buffers: 4,
+                preferred_compute_storage_buffers: 8,
+            },
+        )
+        .unwrap();
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: profile.limits,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        (
+            RenderContext::new(instance, device, queue, None, None),
+            backend,
+        )
+    });
+    let domain = context.device_resources().clone();
+    let mut job = RenderJob::new(
+        domain.clone(),
+        input.prepared().clone(),
+        input.camera(),
+        SIZE,
+        SIZE,
+        SPP,
+    )
+    .unwrap();
+    job.settings = input.settings();
+    job.tile_pixels = p.output.batch_pixels;
+    let scheduler = domain.shared(GpuWorkScheduler::default);
+    let admission = scheduler.register(GpuWorkPriority::Interactive);
+    let deadline = Instant::now() + Duration::from_secs(240);
+    while !job.is_complete() {
+        assert!(
+            Instant::now() < deadline,
+            "trace incomplete: {} spp",
+            job.completed_spp()
+        );
+        domain.device().poll(wgpu::PollType::Poll).unwrap();
+        job.retire_completed().unwrap();
+        if job.needs_encode()
+            && domain.has_submission_capacity()
+            && let Some(permit) = admission.try_acquire()
+        {
+            let mut encoder = domain.device().create_command_encoder(&Default::default());
+            let mut pins = domain.new_frame().unwrap();
+            let mut budget = FrameResourceBudget::default();
+            if let Some(batch) = job
+                .encode_next(&mut encoder, &mut pins, &mut budget)
+                .unwrap()
+            {
+                domain.submit_tracked(encoder.finish(), pins).unwrap();
+                let complete = batch.into_completion();
+                domain.queue().on_submitted_work_done(move || {
+                    complete();
+                    drop(permit);
+                });
+            }
+        } else if !job.needs_encode() {
+            admission.withdraw();
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let frame = job.image.as_ref().expect("missing final pixels");
+    assert_eq!(frame.samples.len(), (SIZE * SIZE) as usize);
+    assert!(frame.samples.iter().all(|n| *n == SPP));
+    let (rgba, ()) = frame
+        .tone_mapped_rgba8_profile_admitted(0., p.output.display_profile, |_| Ok(()))
+        .unwrap();
+    image::save_buffer(
+        out.join("pathtrace.png"),
+        &rgba,
+        SIZE,
+        SIZE,
+        image::ColorType::Rgba8,
+    )
+    .unwrap();
+    let report = serde_json::json!({
+        "glb_sha256":digest,
+        "clip":"Cycle_720",
+        "seconds":TIME,
+        "raster_triangles":raster_stats.triangles,
+        "environment":"procedural panorama 3",
+        "environment_digest":format!("{:?}", environment.prepared().digest()),
+        "camera":p.camera,
+        "output":p.output,
+        "trace_adapter":backend,
+        "raster_png_sha256":format!("{:x}", Sha256::digest(std::fs::read(out.join("high-raster.png")).unwrap())),
+        "pathtrace_png_sha256":format!("{:x}", Sha256::digest(std::fs::read(out.join("pathtrace.png")).unwrap())),
+        "scope":"same-pose diagnostic readback; no performance result"
+    });
+    std::fs::write(
+        out.join("matched.json"),
+        serde_json::to_vec_pretty(&report).unwrap(),
+    )
+    .unwrap();
+    eprintln!("R21_MATCHED_COMPLETE {}", out.display());
 }
 
 #[test]

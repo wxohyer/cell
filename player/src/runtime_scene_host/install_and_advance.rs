@@ -123,6 +123,90 @@ impl RuntimeSceneHost {
         );
         Ok(keys)
     }
+    /// Distinct mounted owners even when several components share one frozen
+    /// asset. Only autonomous clocks can safely run forward-only birth history.
+    pub(crate) fn effect_child_plans(
+        &mut self,
+        owner: OwnerHandle,
+    ) -> Result<
+        Vec<(
+            OwnerHandle,
+            ProjectedComponentId,
+            ResourceVersion,
+            FrozenAssetKey,
+        )>,
+    > {
+        let record = self
+            .records
+            .get(&owner)
+            .ok_or(RuntimeSceneHostError::InvalidHandle)?;
+        if record.children_prepared || self.input.effects.is_empty() {
+            return Ok(Vec::new());
+        }
+        let prepared = record.prepared.clone();
+        let instances = cell_resources::scene_effects::SceneEffectView::new(&prepared.source)
+            .effect_instances()
+            .map_err(preparation)?;
+        let mut plans = Vec::new();
+        for instance in instances {
+            let Some(&key) = prepared.versions.get(&instance.effect) else {
+                if self
+                    .input
+                    .programs
+                    .keys()
+                    .any(|k| k.asset == instance.effect.asset)
+                {
+                    return Err(RuntimeSceneHostError::InvalidHandle);
+                }
+                continue;
+            };
+            if !self.input.programs.contains_key(&key) {
+                continue;
+            }
+            if key.asset != instance.effect.asset
+                || key
+                    .pinned
+                    .is_some_and(|rev| rev != instance.effect.revision)
+                || !self.input.effects.contains_key(&key)
+            {
+                return Err(RuntimeSceneHostError::InvalidHandle);
+            }
+            if instance.animator.is_some() || instance.binding.phase_offset_ticks != 0 {
+                self.diagnose(format!(
+                    "特效 {:?} 使用机械时钟或相位偏移，保留原采样，不运行自主蓝图",
+                    instance.component
+                ));
+                continue;
+            }
+            let parent = match instance.component {
+                ProjectedComponentId::Author(_) => owner,
+                ProjectedComponentId::Prefab { instance, .. } => self
+                    .records
+                    .iter()
+                    .find(|(_, child)| {
+                        child.model_owner == owner
+                            && child.prefix == Some(instance)
+                            && child.mounted
+                    })
+                    .map(|(id, _)| *id)
+                    .ok_or(RuntimeSceneHostError::NotReady)?,
+            };
+            plans.push((parent, instance.component, instance.effect, key));
+        }
+        Ok(plans)
+    }
+
+    pub(crate) fn apply_effect_controls(
+        &mut self,
+        owner: OwnerHandle,
+        updates: crate::runtime_effect_host::SceneControlBatch,
+    ) -> Result<()> {
+        if !self.records.contains_key(&owner) && updates.values().all(Option::is_none) {
+            return Ok(());
+        }
+        self.mutate_state(owner, |state| state.set_effect_controls(updates))
+    }
+
     pub fn static_child_plans(&self, parent: OwnerHandle) -> Result<Vec<StaticPrefabChildPlan>> {
         let record = self
             .records

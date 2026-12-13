@@ -64,6 +64,8 @@ pub enum HostOperation {
     EffectSetEmitterEnabled,
     EffectSetEmitterRate,
     RuntimeLog,
+    EffectSetEmitterSize,
+    EffectSetEmitterTint,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -113,7 +115,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 61] = [
+    pub const ALL: [Self; 63] = [
         Self::BlueprintCreate,
         Self::BlueprintStart,
         Self::BlueprintClose,
@@ -175,6 +177,8 @@ impl HostOperation {
         Self::EffectSetEmitterEnabled,
         Self::EffectSetEmitterRate,
         Self::RuntimeLog,
+        Self::EffectSetEmitterSize,
+        Self::EffectSetEmitterTint,
     ];
     pub const fn is_plot(self) -> bool {
         matches!(
@@ -255,6 +259,8 @@ impl HostOperation {
             Self::EffectSetEmitterEnabled => "effect.set_emitter_enabled",
             Self::EffectSetEmitterRate => "effect.set_emitter_rate",
             Self::RuntimeLog => "runtime.log",
+            Self::EffectSetEmitterSize => "effect.set_emitter_size",
+            Self::EffectSetEmitterTint => "effect.set_emitter_tint",
         }
     }
 }

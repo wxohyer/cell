@@ -7,8 +7,10 @@ use blueprint::{
 };
 use cell_3d::asset::LocalId;
 use cell_3d::effects::{
-    EffectAsset, PlayMode, effect_anchor_object_id, effect_emitter_object_id,
+    EffectAsset, EffectControls, EffectFrame, EffectInstance, EffectProgram, EffectTransform,
+    PlayMode, TICK_RATE, effect_anchor_object_id, effect_emitter_object_id,
 };
+use cell_3d::{projection::ProjectedComponentId, runtime::TimeSample};
 use cell_resources::RuntimeAssetKey;
 use cell_runtime::{OwnerKind, RunSession, RunState};
 use std::{collections::BTreeMap, sync::Arc};
@@ -43,12 +45,71 @@ struct EffectOwnerRecord {
     anchors: BTreeMap<RuntimeObjectHandle, LocalId>,
     emitters: BTreeMap<RuntimeObjectHandle, LocalId>,
     playback: EffectPlaybackState,
+    program: Option<Arc<EffectProgram>>,
+    controls: EffectControls,
+    // Public elapsed_seconds remains cycle-relative. Birth identity must not wrap.
+    absolute_seconds: f64,
+    generation: u64,
+    completion_pending: bool,
+    completion_retries: u8,
+    scene: Option<(
+        OwnerHandle,
+        ProjectedComponentId,
+        cell_3d::projection::ResourceVersion,
+    )>,
+    scene_dirty: bool,
 }
+
+impl EffectOwnerRecord {
+    fn time(&self) -> Result<TimeSample, String> {
+        let ticks = self.absolute_seconds * f64::from(TICK_RATE);
+        // Snap away arithmetic noise near an integer tick before quantizing writes.
+        let ticks = if (ticks - ticks.round()).abs() < 1e-8 {
+            ticks.round()
+        } else {
+            ticks
+        };
+        TimeSample::from_ticks(ticks, self.generation).map_err(|e| e.to_string())
+    }
+
+    fn reset(&mut self) {
+        self.playback.elapsed_seconds = 0.;
+        self.playback.completed = false;
+        self.playback.paused = false;
+        self.playback.anchor_transforms.clear();
+        if let Some(effect) = &self.effect {
+            for e in &effect.emitters {
+                self.playback.emitter_enabled.insert(e.id.clone(), true);
+                self.playback
+                    .emitter_rates
+                    .insert(e.id.clone(), f64::from(e.rate_per_second));
+            }
+        }
+        self.absolute_seconds = 0.;
+        self.controls = EffectControls::default();
+        self.generation = self.generation.wrapping_add(1);
+        self.completion_pending = false;
+        self.completion_retries = 0;
+    }
+
+    fn emit(&mut self, id: &LocalId, enabled: bool, rate: f64) -> Result<(), String> {
+        let time = self.time()?;
+        let asset = self.effect.as_ref().ok_or("特效资源未准备")?;
+        self.controls
+            .set_emission(asset, id, time, enabled, rate)
+            .map_err(|e| format!("特效发射器 {id:?} 参数无效：{e}"))
+    }
+}
+
+pub(crate) type SceneControlBatch =
+    BTreeMap<ProjectedComponentId, Option<crate::scene::scene_effects::SceneEffectControl>>;
 
 pub struct RuntimeEffectHost {
     input: Arc<PreparedPlayerInput>,
     owners: BTreeMap<OwnerHandle, EffectOwnerRecord>,
     gate: RunState,
+    retiring: BTreeMap<OwnerHandle, SceneControlBatch>,
+    programs: BTreeMap<RuntimeAssetKey, std::sync::Weak<EffectProgram>>,
 }
 
 impl RuntimeEffectHost {
@@ -57,6 +118,8 @@ impl RuntimeEffectHost {
             input,
             owners: BTreeMap::new(),
             gate: RunState::Running,
+            retiring: Default::default(),
+            programs: Default::default(),
         }
     }
 
@@ -73,6 +136,28 @@ impl RuntimeEffectHost {
 
     pub fn playback_state(&self, owner: OwnerHandle) -> Option<&EffectPlaybackState> {
         self.owners.get(&owner).map(|record| &record.playback)
+    }
+
+    /// Read-only: repeated previews never tick the VM, replay events, or change author state.
+    pub fn sample_controls(
+        &self,
+        owner: OwnerHandle,
+    ) -> Result<(TimeSample, EffectControls), String> {
+        let record = self.owners.get(&owner).ok_or("特效运行宿主已失效")?;
+        let mut controls = record.controls.clone();
+        controls.stopped = !record.mounted || !record.playback.playing;
+        Ok((record.time()?, controls))
+    }
+
+    pub fn sample_frame(&self, owner: OwnerHandle) -> Result<EffectFrame, String> {
+        let (time, controls) = self.sample_controls(owner)?;
+        let program = self.owners[&owner]
+            .program
+            .as_ref()
+            .ok_or("特效快照未准备")?;
+        program
+            .evaluate_controlled(time, &EffectInstance::default(), &controls)
+            .map_err(|e| format!("特效运行采样失败：{e}"))
     }
 
     pub fn prepare_owner(
@@ -173,22 +258,40 @@ impl RuntimeEffectHost {
             .get_mut(&owner)
             .ok_or_else(|| "特效运行宿主未准备".to_owned())?;
         let owner_asset = asset.key.asset.into_raw();
+        let program = if let Some(program) = self
+            .programs
+            .get(&asset.key)
+            .and_then(std::sync::Weak::upgrade)
+        {
+            program
+        } else {
+            let program = Arc::new(
+                effect
+                    .compile()
+                    .map_err(|e| format!("特效运行快照无效：{e}"))?,
+            );
+            self.programs.insert(asset.key, Arc::downgrade(&program));
+            program
+        };
+        *record = EffectOwnerRecord::default();
+        record.program = Some(program);
         record.key = Some(asset.key);
         record.effect = Some(effect.clone());
-        record.anchor_ids.clear();
-        record.emitter_ids.clear();
-        record.playback = EffectPlaybackState::default();
         for anchor in &effect.anchors {
-            record
-                .anchor_ids
-                .insert(effect_anchor_object_id(owner_asset, &anchor.id), anchor.id.clone());
+            record.anchor_ids.insert(
+                effect_anchor_object_id(owner_asset, &anchor.id),
+                anchor.id.clone(),
+            );
         }
         for emitter in &effect.emitters {
             record.emitter_ids.insert(
                 effect_emitter_object_id(owner_asset, &emitter.id),
                 emitter.id.clone(),
             );
-            record.playback.emitter_enabled.insert(emitter.id.clone(), true);
+            record
+                .playback
+                .emitter_enabled
+                .insert(emitter.id.clone(), true);
             record
                 .playback
                 .emitter_rates
@@ -283,7 +386,15 @@ impl RuntimeEffectHost {
     }
 
     pub fn retire_owner(&mut self, owner: OwnerHandle) {
-        self.owners.remove(&owner);
+        self.retiring.remove(&owner);
+        if let Some((scene, component, _)) =
+            self.owners.remove(&owner).and_then(|record| record.scene)
+        {
+            self.retiring
+                .entry(scene)
+                .or_default()
+                .insert(component, None);
+        }
     }
 
     pub fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
@@ -296,6 +407,8 @@ impl RuntimeEffectHost {
                 | HostOperation::EffectSetAnchorTransform
                 | HostOperation::EffectSetEmitterEnabled
                 | HostOperation::EffectSetEmitterRate
+                | HostOperation::EffectSetEmitterSize
+                | HostOperation::EffectSetEmitterTint
         )
         .then(|| {
             builtin_operation_specs()
@@ -305,12 +418,18 @@ impl RuntimeEffectHost {
         .flatten()
     }
 
-    pub fn advance(&mut self, session: &mut RunSession, delta_seconds: f64) -> Result<bool, String> {
+    pub fn advance(
+        &mut self,
+        session: &mut RunSession,
+        delta_seconds: f64,
+    ) -> Result<bool, String> {
         if self.gate != RunState::Running || delta_seconds <= 0.0 {
             return Ok(false);
         }
         let mut changed = false;
-        let mut completed_instances = Vec::new();
+        if !delta_seconds.is_finite() {
+            return Err("特效运行时间必须为有限数".into());
+        }
         for record in self.owners.values_mut() {
             if !record.mounted
                 || !record.playback.playing
@@ -322,19 +441,17 @@ impl RuntimeEffectHost {
             let Some(effect) = &record.effect else {
                 continue;
             };
+            record.absolute_seconds += delta_seconds;
             record.playback.elapsed_seconds += delta_seconds;
             changed = true;
-            let duration =
-                f64::from(effect.duration_ticks) / f64::from(effect.tick_rate.max(1));
+            let duration = f64::from(effect.duration_ticks) / f64::from(effect.tick_rate.max(1));
             if duration > 0.0 && record.playback.elapsed_seconds >= duration {
                 match effect.play_mode {
                     PlayMode::Once => {
                         record.playback.elapsed_seconds = duration;
                         record.playback.playing = false;
                         record.playback.completed = true;
-                        if let Some(instance) = record.instance {
-                            completed_instances.push(instance);
-                        }
+                        record.completion_pending = record.instance.is_some();
                     }
                     PlayMode::Periodic => {
                         record.playback.elapsed_seconds %= duration;
@@ -342,21 +459,88 @@ impl RuntimeEffectHost {
                 }
             }
         }
-        for instance in completed_instances {
-            let _ = session.emit_host_event(
-                instance,
-                "effect.completed",
-                None,
-                Default::default(),
-            );
-        }
+        self.pump_completions(session)?;
         Ok(changed)
+    }
+
+    pub(crate) fn pump_completions(&mut self, session: &mut RunSession) -> Result<(), String> {
+        if self.gate != RunState::Running {
+            return Ok(());
+        }
+        for record in self.owners.values_mut().filter(|r| r.completion_pending) {
+            let instance = record.instance.ok_or("特效完成事件缺少实例")?;
+            // emit_host_event is all-or-nothing; a rejected group cannot have
+            // delivered a partial event. Cancel any pending retry at reset/retire.
+            match session.emit_host_event(instance, "effect.completed", None, Default::default()) {
+                Ok(_) => record.completion_pending = false,
+                Err(error)
+                    if error.kind == cell_runtime::RuntimeErrorKind::Budget
+                        && record.completion_retries < 4 =>
+                {
+                    record.completion_retries += 1;
+                }
+                Err(error) => {
+                    return Err(format!("effect.completed 未交付 ({instance:?})：{error}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn bind_scene(
+        &mut self,
+        owner: OwnerHandle,
+        scene: OwnerHandle,
+        component: ProjectedComponentId,
+        version: cell_3d::projection::ResourceVersion,
+    ) -> Result<(), String> {
+        let record = self.owners.get_mut(&owner).ok_or("特效运行宿主未准备")?;
+        if owner.run != scene.run || record.scene.is_some() || record.mounted {
+            return Err("特效挂载身份或阶段不合法".into());
+        }
+        record.scene = Some((scene, component, version));
+        Ok(())
+    }
+
+    /// One transactional resample per changed Scene per VM turn. Continuous writes
+    /// coalesce, but the owner-local birth history has already recorded each tick.
+    pub(crate) fn flush_scene_controls(
+        &mut self,
+        scene_host: &mut crate::runtime_scene_host::RuntimeSceneHost,
+    ) -> Result<(), String> {
+        let mut batches = std::mem::take(&mut self.retiring);
+        for (&owner, record) in self.owners.iter().filter(|(_, record)| record.scene_dirty) {
+            let Some((scene, component, version)) = record.scene else {
+                continue;
+            };
+            let (origin, controls) = self.sample_controls(owner)?;
+            let control = crate::scene::scene_effects::SceneEffectControl {
+                version,
+                controls,
+                origin,
+                paused: record.playback.paused,
+                scene_tick: 0.,
+            };
+            batches
+                .entry(scene)
+                .or_default()
+                .insert(component, Some(control));
+        }
+        for (scene, controls) in batches {
+            scene_host
+                .apply_effect_controls(scene, controls)
+                .map_err(|e| e.to_string())?;
+        }
+        for record in self.owners.values_mut() {
+            record.scene_dirty = false;
+        }
+        Ok(())
     }
 
     pub fn command(
         &mut self,
-        _scope: &InvocationScope,
-        _call: &EffectCallId,
+        scope: &InvocationScope,
+        call: &EffectCallId,
         operation: HostOperation,
         arguments: HostValues,
     ) -> Result<HostValues, String> {
@@ -364,12 +548,16 @@ impl RuntimeEffectHost {
             Some(Value::Handle(RuntimeHandle::Object(handle))) => *handle,
             _ => return Err("特效宿主操作缺少有效目标句柄".into()),
         };
+        scope.validate()?;
+        if target.owner != scope.owner || scope.invocation != call.invocation {
+            return Err("特效操作无权访问其他实例".into());
+        }
         let record = self
             .owners
             .get_mut(&target.owner)
             .ok_or_else(|| "特效目标所属运行宿主已失效".to_owned())?;
-        if !record.mounted {
-            return Err("特效运行宿主尚未挂载".into());
+        if !record.mounted || record.instance != Some(scope.instance) {
+            return Err("特效运行宿主尚未挂载或实例已失效".into());
         }
         match operation {
             HostOperation::EffectPlay => {
@@ -377,8 +565,7 @@ impl RuntimeEffectHost {
                     return Err("目标句柄不是有效的特效实例".into());
                 }
                 if record.playback.completed {
-                    record.playback.elapsed_seconds = 0.0;
-                    record.playback.completed = false;
+                    record.reset();
                 }
                 record.playback.playing = true;
                 record.playback.paused = false;
@@ -394,18 +581,14 @@ impl RuntimeEffectHost {
                     return Err("目标句柄不是有效的特效实例".into());
                 }
                 record.playback.playing = false;
-                record.playback.paused = false;
-                record.playback.elapsed_seconds = 0.0;
-                record.playback.completed = false;
+                record.reset();
             }
             HostOperation::EffectRestart => {
                 if record.self_object != Some(target) {
                     return Err("目标句柄不是有效的特效实例".into());
                 }
                 record.playback.playing = true;
-                record.playback.paused = false;
-                record.playback.elapsed_seconds = 0.0;
-                record.playback.completed = false;
+                record.reset();
             }
             HostOperation::EffectSetAnchorTransform => {
                 let anchor_id = record
@@ -416,6 +599,22 @@ impl RuntimeEffectHost {
                 let translation = expect_vec3(&arguments, "translation")?;
                 let rotation_euler_degrees = expect_vec3(&arguments, "rotation_euler_degrees")?;
                 let scale = expect_vec3(&arguments, "scale")?;
+                let rotation = math::core::quaternion_from_euler_xyz_f64(
+                    rotation_euler_degrees.map(f64::to_radians),
+                )
+                .ok_or("特效锚点旋转无效")?;
+                record
+                    .controls
+                    .set_anchor(
+                        record.effect.as_ref().ok_or("特效资源未准备")?,
+                        &anchor_id,
+                        EffectTransform {
+                            translation,
+                            rotation,
+                            scale,
+                        },
+                    )
+                    .map_err(|e| e.to_string())?;
                 record.playback.anchor_transforms.insert(
                     anchor_id,
                     EffectAnchorTransformOverride {
@@ -435,6 +634,11 @@ impl RuntimeEffectHost {
                     Some(Value::Bool(value)) => *value,
                     _ => return Err("effect.set_emitter_enabled 需要布尔参数 value".into()),
                 };
+                record.emit(
+                    &emitter_id,
+                    value,
+                    record.playback.emitter_rates[&emitter_id],
+                )?;
                 record.playback.emitter_enabled.insert(emitter_id, value);
             }
             HostOperation::EffectSetEmitterRate => {
@@ -447,10 +651,47 @@ impl RuntimeEffectHost {
                     Some(Value::Float(value)) if value.is_finite() && *value >= 0.0 => *value,
                     _ => return Err("effect.set_emitter_rate 需要非负有限浮点数 value".into()),
                 };
+                record.emit(
+                    &emitter_id,
+                    record.playback.emitter_enabled[&emitter_id],
+                    value,
+                )?;
                 record.playback.emitter_rates.insert(emitter_id, value);
+            }
+            HostOperation::EffectSetEmitterSize | HostOperation::EffectSetEmitterTint => {
+                let id = record
+                    .emitters
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的特效发射器")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                match operation {
+                    HostOperation::EffectSetEmitterSize => {
+                        let Some(Value::Float(value)) = arguments.get("size_multiplier") else {
+                            return Err(
+                                "effect.set_emitter_size 需要浮点参数 size_multiplier".into()
+                            );
+                        };
+                        record
+                            .controls
+                            .set_emitter_size(asset, id, *value)
+                            .map_err(|e| e.to_string())?;
+                    }
+                    _ => {
+                        let Some(Value::Color(tint)) = arguments.get("tint") else {
+                            return Err(
+                                "effect.set_emitter_tint 需要线性 RGBA 颜色参数 tint".into()
+                            );
+                        };
+                        record
+                            .controls
+                            .set_emitter_tint(asset, id, *tint)
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
             }
             _ => return Err("不支持的特效宿主操作".into()),
         }
+        record.scene_dirty = record.scene.is_some();
         Ok(HostValues::new())
     }
 }
@@ -493,8 +734,11 @@ mod tests {
         };
         let mut effect = ParticlePreset::Fountain.build("Runtime FX");
         effect.play_mode = PlayMode::Once;
-        effect.tick_rate = 100;
-        effect.duration_ticks = 50; // 0.5s
+        effect.duration_ticks = 60; // 0.5 s, valid 120 Hz analytical effect
+        effect.emitters.truncate(1);
+        effect.emitters[0].window = [0, 30];
+        effect.emitters[0].lifetime_ticks = [30, 30];
+        effect.emitters[0].bursts.clear();
         let anchor_id = effect.anchors[0].id.clone();
         let emitter_id = effect.emitters[0].id.clone();
 
@@ -567,7 +811,12 @@ mod tests {
         let ready_entry_key = EntryKey::Handler(ids.generate());
         let mut ready_graph = Graph::new();
         ready_graph.add_node(Node::new("begin", NodeKind::BeginPlay));
-        ready_graph.add_node(Node::new("one", NodeKind::Const { value: Value::Int(1) }));
+        ready_graph.add_node(Node::new(
+            "one",
+            NodeKind::Const {
+                value: Value::Int(1),
+            },
+        ));
         ready_graph.add_node(Node::new(
             "set_ready",
             NodeKind::SetVariable {
@@ -657,7 +906,9 @@ mod tests {
         ready_graph
             .connect_execution("begin", "then", "set_ready")
             .unwrap();
-        ready_graph.connect("one", "out", "set_ready", "value").unwrap();
+        ready_graph
+            .connect("one", "out", "set_ready", "value")
+            .unwrap();
         ready_graph
             .connect_execution("set_ready", "then", "set_anchor")
             .unwrap();
@@ -709,7 +960,12 @@ mod tests {
         let completed_event = ids.generate();
         let mut completed_graph = Graph::new();
         completed_graph.add_node(Node::new("begin", NodeKind::BeginPlay));
-        completed_graph.add_node(Node::new("one", NodeKind::Const { value: Value::Int(1) }));
+        completed_graph.add_node(Node::new(
+            "one",
+            NodeKind::Const {
+                value: Value::Int(1),
+            },
+        ));
         completed_graph.add_node(Node::new(
             "set_done",
             NodeKind::SetVariable {
@@ -750,7 +1006,12 @@ mod tests {
         let closed_event = ids.generate();
         let mut closed_graph = Graph::new();
         closed_graph.add_node(Node::new("begin", NodeKind::BeginPlay));
-        closed_graph.add_node(Node::new("one", NodeKind::Const { value: Value::Int(1) }));
+        closed_graph.add_node(Node::new(
+            "one",
+            NodeKind::Const {
+                value: Value::Int(1),
+            },
+        ));
         closed_graph.add_node(Node::new(
             "set_closed",
             NodeKind::SetVariable {
@@ -862,6 +1123,30 @@ mod tests {
         let instance = run.root_instance().unwrap();
 
         let mut epochs = crate::functions::diagnostics::LibraryAdvanceDriver::default();
+        assert!(
+            !host
+                .effect_host
+                .sample_frame(owner)
+                .unwrap()
+                .particles
+                .is_empty()
+        );
+        epochs.begin_frame();
+        run.drive_frame(
+            &mut host,
+            Duration::ZERO,
+            AdvanceOptions::default(),
+            epochs.work_epoch(),
+        )
+        .unwrap();
+        epochs.end_frame();
+        assert!(
+            host.effect_host
+                .sample_frame(owner)
+                .unwrap()
+                .particles
+                .is_empty()
+        );
         epochs.begin_frame();
         run.drive_frame(
             &mut host,
@@ -872,7 +1157,10 @@ mod tests {
         .unwrap();
         epochs.end_frame();
 
-        assert_eq!(run.session().variable(instance, ready_var).unwrap(), Value::Int(1));
+        assert_eq!(
+            run.session().variable(instance, ready_var).unwrap(),
+            Value::Int(1)
+        );
         assert_eq!(
             run.session().variable(instance, completed_var).unwrap(),
             Value::Int(1)
@@ -893,3 +1181,6 @@ mod tests {
         assert!(host.effect_host.playback_state(owner).is_none());
     }
 }
+
+#[cfg(test)]
+mod scene_tests;

@@ -9,7 +9,7 @@ impl HostCatalogSource for BuiltinHostCatalog {
     fn identity(&self) -> HostCatalogIdentity<'_> {
         HostCatalogIdentity {
             namespace: "cell.host.builtin",
-            generation: 1,
+            generation: 2,
             schema: 1,
             rules: 1,
         }
@@ -389,6 +389,20 @@ fn operation_view(
             &[
                 effect_emitter(),
                 param("value", Existing(&ValueType::Float), None),
+            ],
+            &[],
+        ),
+        EffectSetEmitterSize => (
+            &[
+                effect_emitter(),
+                param("size_multiplier", Existing(&ValueType::Float), None),
+            ],
+            &[],
+        ),
+        EffectSetEmitterTint => (
+            &[
+                effect_emitter(),
+                param("tint", Existing(&ValueType::Color), None),
             ],
             &[],
         ),

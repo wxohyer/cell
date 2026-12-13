@@ -432,6 +432,7 @@ impl ApplicationRuntimeHost {
     pub fn pump(&mut self, session: &mut RunSession) -> Result<(), String> {
         self.synchronize_gate(session.observe().state)
             .map_err(|error| error.to_string())?;
+        self.effect_host.pump_completions(session)?;
         self.scene_host
             .pump_audio(session)
             .map_err(|e| e.to_string())?;
@@ -442,6 +443,8 @@ impl ApplicationRuntimeHost {
         session: &mut RunSession,
         identity: Option<&DebugInstallIdentity>,
     ) -> Result<(), String> {
+        self.effect_host
+            .flush_scene_controls(&mut self.scene_host)?;
         self.pump_blueprints(session, identity)?;
         let ui_plans = match identity {
             Some(identity) => self.ui.take_plans_for_debug(session, identity),
@@ -840,6 +843,29 @@ impl ApplicationHost<crate::prepared::PlayerRunAsset> for ApplicationRuntimeHost
                 .map_err(|e| e.to_string())?;
             if let Some(instance) = instance {
                 session.start_startup(instance).map_err(|e| e.to_string())?;
+            }
+        }
+        for (parent, component, version, key) in self
+            .scene_host
+            .effect_child_plans(owner)
+            .map_err(|e| e.to_string())?
+        {
+            let child = session
+                .create_owner(OwnerKind::Effect, Some(parent))
+                .map_err(|e| e.to_string())?;
+            let prepared = (|| {
+                let instance = prepare_runtime_instance(input.as_ref(), key, session, self, child)?
+                    .ok_or("特效蓝图缺少运行实例")?;
+                self.effect_host
+                    .bind_scene(child, owner, component, version)?;
+                session
+                    .mount_owner(child, self)
+                    .map_err(|e| e.to_string())?;
+                session.start_startup(instance).map_err(|e| e.to_string())
+            })();
+            if let Err(error) = prepared {
+                let _ = session.destroy_owner(child, self);
+                return Err(error);
             }
         }
         self.scene_host

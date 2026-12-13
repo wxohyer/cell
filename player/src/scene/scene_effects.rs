@@ -17,6 +17,15 @@ pub struct ExecutionAnimationSampling {
     pub held: BTreeSet<ProjectedComponentId>,
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) struct SceneEffectControl {
+    pub(crate) version: ResourceVersion,
+    pub(crate) controls: EffectControls,
+    pub(crate) origin: TimeSample,
+    pub(crate) scene_tick: f64,
+    pub(crate) paused: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct SceneEffects {
     cache_owner: Option<std::sync::Arc<cell_resources::resource_cache::ResourceCache>>,
@@ -25,6 +34,7 @@ pub struct SceneEffects {
     pub bounds: Option<WorldBounds>,
     key: Option<(db::ProjectId, db::AssetId, Option<SceneSourceIdentity>)>,
     instances: Vec<SceneEffectInstance>,
+    pub(super) controls: BTreeMap<ProjectedComponentId, SceneEffectControl>,
     programs: BTreeMap<ResourceVersion, EffectProgram>,
     resources: Arc<BTreeMap<ResourceVersion, EffectRenderResources>>,
     residency: Option<(u64, cell_3d::display::ResourceDemand)>,
@@ -68,6 +78,13 @@ impl SceneEffects {
             SceneEffectView::new(snapshot).effect_instances()
         }
         .map_err(|e| e.to_string())?;
+        if self.key != Some(key) {
+            self.controls.clear();
+        }
+        self.controls.retain(|component, control| {
+            !matches!(component, ProjectedComponentId::Prefab { instance, .. } if retired.contains(instance))
+                && snapshot.scene_snapshot().effects.contains_key(&control.version)
+        });
         if self.key == Some(key)
             && self
                 .instances
@@ -509,9 +526,26 @@ impl SceneEffects {
                     bounds = Some(b);
                 }
             }
-            let frame = program
-                .evaluate(sample, &evaluated)
-                .map_err(|e| e.to_string())?;
+            let frame = if let Some(c) = self.controls.get(&instance.component).filter(|c| {
+                c.version == instance.effect
+                    && instance.animator.is_none()
+                    && instance.binding.phase_offset_ticks == 0
+            }) {
+                // Playback time is anchored only when a VM write occurs. Between
+                // writes it advances with the scene, not with the render FPS.
+                let delta = if c.paused {
+                    0.
+                } else {
+                    time.ticks() - c.scene_tick
+                };
+                let local =
+                    TimeSample::from_ticks(c.origin.ticks() + delta, c.origin.request_generation)
+                        .map_err(|e| e.to_string())?;
+                program.evaluate_controlled(local, &evaluated, &c.controls)
+            } else {
+                program.evaluate(sample, &evaluated)
+            }
+            .map_err(|e| e.to_string())?;
             let budget_error = || "场景特效累计样本超过预算".to_owned();
             particles = particles
                 .checked_add(frame.particles.len())

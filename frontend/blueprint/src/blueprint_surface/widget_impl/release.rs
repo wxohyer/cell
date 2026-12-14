@@ -141,10 +141,10 @@ impl View {
                     || (point - start).length_squared() >= 16.
                     || !contains(self.bounds, point)
                     || !self.blank_canvas_point(document, point)
-                    || self.state.borrow().operation_reason(NODE_CREATE).is_some()
                 {
                     return None;
                 }
+                let candidate = self.state.borrow().quick_create_candidate(template)?;
                 if template == blueprint_editor::NodeTemplate::BeginPlay {
                     // 入口属于事件图。主图已带启动入口时，定位它而不是新增第二个。
                     if document.nodes.iter().any(|n| {
@@ -176,7 +176,7 @@ impl View {
                         return None;
                     }
                 }
-                Some(BlueprintEditKind::Create { template, position })
+                Some(candidate.edit(position))
             }
             Gesture::DisconnectWire { node, pin, .. } => {
                 let (origin, scale) = self.transform(document);

@@ -1982,6 +1982,7 @@ fn ue_quick_create_routes_every_flow_chord_through_the_workbench() {
         ("m", NodeTemplate::MultiGate),
         ("n", NodeTemplate::DoN),
         ("o", NodeTemplate::DoOnce),
+        ("i", NodeTemplate::InputEvent),
         ("p", NodeTemplate::BeginPlay),
     ] {
         let (_temporary, mut editor, _) = fixture();
@@ -2044,6 +2045,10 @@ fn ue_quick_create_routes_every_flow_chord_through_the_workbench() {
                 (added[0].position - (point - geometry.origin) / geometry.scale).length() < 0.01,
                 "{key}"
             );
+            if template == NodeTemplate::InputEvent {
+                click(&mut editor, "撤销");
+                assert_eq!(nodes(&editor), before);
+            }
         }
     }
 }

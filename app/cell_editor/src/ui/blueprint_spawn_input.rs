@@ -27,6 +27,7 @@ fn creation_key(event: &UiInputEvent) -> Option<QuickCreateIntent> {
         b'm' => MultiGate,
         b'n' => DoN,
         b'o' => DoOnce,
+        b'i' => InputEvent,
         b'p' => BeginPlay,
         b'c' => return Some(QuickCreateIntent::Comment),
         _ => return None,

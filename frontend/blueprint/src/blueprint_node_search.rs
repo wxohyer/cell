@@ -8,7 +8,7 @@ use blueprint_editor::{
 use eui::{Button, ButtonKind, OverlayWidget, TextInput, WidgetExt};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Candidate {
+pub(super) enum Candidate {
     Template(NodeTemplate),
     Pin(NodeTemplate, &'static str),
     Variable(usize),
@@ -73,7 +73,7 @@ impl Candidate {
         }
     }
 
-    fn edit(self, position: Vec2) -> BlueprintEditKind {
+    pub(super) fn edit(self, position: Vec2) -> BlueprintEditKind {
         match self {
             Self::Template(template) => BlueprintEditKind::Create { template, position },
             Self::Pin(..) | Self::Variable(_) => unreachable!("contextual result without lease"),
@@ -95,6 +95,19 @@ struct SearchAdmission {
 }
 
 impl State {
+    /// 复用搜索的准入与命令。输入事件需要专用权限，不是普通 node_create。
+    pub(super) fn quick_create_candidate(&self, template: NodeTemplate) -> Option<Candidate> {
+        if template == NodeTemplate::InputEvent {
+            self.node_search_admission()
+                .input_event
+                .then_some(Candidate::InputEvent)
+        } else {
+            self.operation_reason(NODE_CREATE)
+                .is_none()
+                .then_some(Candidate::Template(template))
+        }
+    }
+
     fn node_search_admission(&self) -> SearchAdmission {
         let input_graph = self.qualified_inspector_metadata().is_some_and(|metadata| {
             let GraphTarget::Definition { graph, .. } = metadata.context.graph;
@@ -1354,11 +1367,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn node_search_adds_one_input_event_for_new_and_legacy_searches() {
+    fn input_event_fixture(on_main: bool) -> (BlueprintViews, eui::UiScene, BlueprintEditContext) {
         use blueprint_editor::{BlueprintDefinition, GraphDefinition};
+        use cell_id::IdGeneratorExt;
 
-        let (views, mut scene) = fixture();
+        let (views, scene) = fixture();
         let (context, graph) = {
             let state = views.state.borrow();
             (
@@ -1377,6 +1390,16 @@ mod tests {
             locals: Vec::new(),
             data: graph.to_graph_data().unwrap(),
         });
+        if !on_main {
+            let main = cell_id::SystemIdGenerator.generate();
+            definition.graphs.push(GraphDefinition {
+                id: main,
+                name: "Main".into(),
+                locals: Vec::new(),
+                data: Default::default(),
+            });
+            definition.main_event_graph = Some(main);
+        }
         views.sync_author_snapshot(graph, context, None, String::new());
         views
             .set_author_metadata_source(context, Some(Arc::new(definition)), vec![], None)
@@ -1394,6 +1417,12 @@ mod tests {
             ..Default::default()
         });
 
+        (views, scene, context)
+    }
+
+    #[test]
+    fn node_search_adds_one_input_event_for_new_and_legacy_searches() {
+        let (views, mut scene, context) = input_event_fixture(true);
         let point = Vec2::new(760., 520.);
         for query_text in ["InputEvent", "KeyEvent Pressed", "按键事件 释放"] {
             scene.update(SIZE, Default::default());
@@ -1416,6 +1445,67 @@ mod tests {
             ));
         }
     }
+    #[test]
+    fn input_event_quick_create_checks_graph_and_capability_on_both_edges() {
+        use eui::PointerButton::Primary;
+        use eui::PointerEventKind::{Down, Move, Up};
+
+        let point = Vec2::new(760., 520.);
+        let down = |views: &BlueprintViews, scene: &mut eui::UiScene| {
+            views.set_quick_create_input(Some(NodeTemplate::InputEvent), false, false);
+            pointer(scene, point, Down, Primary);
+            views.set_quick_create_input(None, false, false);
+            assert!(views.take_edit_actions().is_empty());
+        };
+        let (views, mut scene, context) = input_event_fixture(true);
+        scene.update(SIZE, Default::default());
+        let geometry = views.canvas_geometry().unwrap();
+        // This host grants input_event_create but not generic node_create.
+        down(&views, &mut scene);
+        pointer(&mut scene, point, Up, Primary);
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction {
+                context: accepted,
+                kind: BlueprintEditKind::CreateInputEvent {
+                    input: BlueprintInput::Keyboard(BlueprintKey::Enter),
+                    position,
+                },
+            }] if *accepted == context
+                && (*position - (point - geometry.origin) / geometry.scale).length() < 0.01
+        ));
+
+        down(&views, &mut scene);
+        pointer(&mut scene, point + Vec2::new(20., 0.), Move, Primary);
+        pointer(&mut scene, point, Up, Primary);
+        assert!(views.take_edit_actions().is_empty());
+
+        down(&views, &mut scene);
+        views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+            context: Some(context),
+            operations: [(
+                NODE_CREATE.into(),
+                crate::blueprint_availability::BlueprintOperationState {
+                    enabled: true,
+                    reason: None,
+                },
+            )]
+            .into(),
+            ..Default::default()
+        });
+        pointer(&mut scene, point, Up, Primary);
+        assert!(views.take_edit_actions().is_empty());
+        down(&views, &mut scene);
+        pointer(&mut scene, point, Up, Primary);
+        assert!(views.take_edit_actions().is_empty());
+
+        let (other, mut scene, _) = input_event_fixture(false);
+        scene.update(SIZE, Default::default());
+        down(&other, &mut scene);
+        pointer(&mut scene, point, Up, Primary);
+        assert!(other.take_edit_actions().is_empty());
+    }
+
     #[test]
     fn node_search_escape_outside_and_secondary_drag_cancel_without_author_actions() {
         let (views, mut scene) = fixture();

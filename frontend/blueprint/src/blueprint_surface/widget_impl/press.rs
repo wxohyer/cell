@@ -83,7 +83,7 @@ impl View {
                 || self.node_search.visible()
                 || self.inline_editor.field.is_some()
                 || state.org.organization_layout.is_some()
-                || state.operation_reason(NODE_CREATE).is_some()
+                || state.quick_create_candidate(template).is_none()
             {
                 return false;
             }

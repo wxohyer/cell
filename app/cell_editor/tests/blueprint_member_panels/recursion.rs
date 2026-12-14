@@ -148,12 +148,7 @@ fn exercise(test: &str, case: Case) {
         let log = visible_labels(a);
         match case {
             Case::Unbounded => {
-                log.contains("调用深度达到上限")
-                    && log.contains("调用 Factorial")
-                    && log.contains("64 帧")
-                    && log.contains("#1 · Factorial")
-                    && log.contains("#64 · main")
-                    && log.contains("TreeItem Operand")
+                log.contains("TreeItem Operand")
                     && log.contains("TreeItem Product")
                     && log.contains("已暂停")
             }
@@ -161,7 +156,19 @@ fn exercise(test: &str, case: Case) {
         }
     });
     if matches!(case, Case::Unbounded) {
-        click(&mut app, &mut input, "定位源码");
+        click(&mut app, &mut input, "堆栈");
+        wait_for(&mut app, &mut input, "recursive call stack", |a| {
+            visible_labels(a).contains("#1 · Factorial")
+        });
+        click(&mut app, &mut input, "现场");
+        wait_for(&mut app, &mut input, "recursive fault details", |a| {
+            let log = visible_labels(a);
+            log.contains("调用深度达到上限")
+                && log.contains("调用 Factorial")
+                && log.contains("64 个已捕获调用帧")
+                && control(a, "定位故障节点").is_some_and(|button| button.enabled)
+        });
+        click(&mut app, &mut input, "定位故障节点");
         wait_for(&mut app, &mut input, "fault source", |a| {
             visible_labels(a).contains("调试现场 · Factorial · 只读")
         });

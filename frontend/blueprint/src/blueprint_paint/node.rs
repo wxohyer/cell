@@ -123,6 +123,7 @@ impl BlueprintPaint {
             transform,
             header,
             None,
+            |_, _| {},
         );
     }
 
@@ -178,6 +179,27 @@ impl BlueprintPaint {
         header: NodeHeader<'_>,
         skip_pins: Option<&std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>>,
     ) {
+        Self::draw_node_with_pin_state_layers(
+            colors, renderer, connected, viewport, node, selected, position, transform, header,
+            skip_pins, |_, _| {},
+        );
+    }
+
+    /// 节点局部的反馈在卡片和引脚之间绘制，不提升整个节点的层次。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_node_with_pin_state_layers(
+        colors: CanvasColors,
+        renderer: &mut Renderer<'_>,
+        connected: &std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>,
+        viewport: Rect,
+        node: &BlueprintNode,
+        selected: bool,
+        position: Vec2,
+        transform: (Vec2, f32),
+        header: NodeHeader<'_>,
+        skip_pins: Option<&std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>>,
+        before_pins: impl FnOnce(&mut Renderer<'_>, Rect),
+    ) {
         Self::draw_node_with_connectivity(
             colors,
             renderer,
@@ -189,6 +211,7 @@ impl BlueprintPaint {
             transform,
             header,
             skip_pins,
+            before_pins,
         );
     }
 
@@ -204,6 +227,7 @@ impl BlueprintPaint {
         transform: (Vec2, f32),
         heading: NodeHeader<'_>,
         skip_pins: Option<&std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>>,
+        before_pins: impl FnOnce(&mut Renderer<'_>, Rect),
     ) {
         let Some(view) = VisibleNode::new(viewport, node, position, transform) else {
             return;
@@ -229,6 +253,7 @@ impl BlueprintPaint {
                 Self::draw_standard_card(colors, renderer, &view, selected, heading, &is_connected)
             }
         }
+        before_pins(renderer, rect);
         view.draw_pins(colors, renderer, is_connected, skip_pins);
 
         // 普通卡片的禁用提示位于引脚上方。

@@ -234,7 +234,7 @@ impl View {
                 .filter(|p| p.node == node.id && state.author.context == Some(p.context));
             let painted = self.previewed_node(node, &state);
             let drawn = painted.as_ref().unwrap_or(node);
-            BlueprintPaint::draw_node_with_pin_state_and_header_skipping(
+            BlueprintPaint::draw_node_with_pin_state_layers(
                 self.colors(),
                 renderer,
                 &connected,
@@ -248,6 +248,12 @@ impl View {
                     title: state.variable_access_title(drawn),
                 },
                 skip_pins,
+                |renderer, rect| {
+                    // Static parts of the drag cache never bake an animated rim.
+                    if skip_nodes.is_none() {
+                        self.vfx.paint_node_grab_decoration(renderer, drawn, rect, scale);
+                    }
+                },
             );
             if let Some(preview) = preview.filter(|p| p.field == Field::Value) {
                 BlueprintPaint::draw_value_label(
@@ -392,7 +398,7 @@ impl View {
                 let rect = self.node_rect(node, origin, scale);
                 self.vfx.paint_node_grab_underlay(renderer, drawn, rect, scale);
             }
-            BlueprintPaint::draw_node_with_pin_state_and_header(
+            BlueprintPaint::draw_node_with_pin_state_layers(
                 self.colors(),
                 renderer,
                 &connected,
@@ -404,6 +410,10 @@ impl View {
                 crate::blueprint_paint::NodeHeader {
                     icon: state.input_event_icon(node.id),
                     title: state.variable_access_title(drawn),
+                },
+                None,
+                |renderer, rect| {
+                    self.vfx.paint_node_grab_decoration(renderer, drawn, rect, scale);
                 },
             );
             if let Some(preview) = state

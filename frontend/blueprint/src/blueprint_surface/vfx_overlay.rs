@@ -109,11 +109,19 @@ pub(crate) struct CanvasVfxLayer {
 
 impl CanvasVfxLayer {
     pub(crate) fn is_active(&self) -> bool {
-        !self.effects.is_empty() || self.grab.as_ref().is_some_and(NodeGrabFeedback::needs_frame)
+        !self.effects.is_empty()
+            || self
+                .grab
+                .as_ref()
+                .is_some_and(NodeGrabFeedback::needs_frame)
     }
 
     pub(crate) fn has_node_grab(&self) -> bool {
         self.grab.is_some()
+    }
+
+    pub(crate) fn grabbed_nodes(&self) -> &[NodeId] {
+        self.grab.as_ref().map_or(&[], |grab| grab.nodes.as_slice())
     }
 
     #[cfg(test)]
@@ -321,10 +329,9 @@ impl CanvasVfxLayer {
     ) where
         F: Fn(&BlueprintNode) -> Rect,
     {
-        if self.effects.is_empty() && self.grab.is_none() {
+        if self.effects.is_empty() {
             return;
         }
-        self.paint_node_grab_overlay(renderer, document, bounds, scale, &node_rect);
         for effect in &self.effects {
             match *effect {
                 CanvasVfx::ClickRipple(ripple) => {
@@ -350,9 +357,8 @@ impl CanvasVfxLayer {
                         center,
                         radius,
                         (fill_alpha > 0).then_some(ripple.color.with_alpha(fill_alpha)),
-                        (ring_alpha > 0).then(|| {
-                            super::stroke(ripple.color.with_alpha(ring_alpha), width)
-                        }),
+                        (ring_alpha > 0)
+                            .then(|| super::stroke(ripple.color.with_alpha(ring_alpha), width)),
                     );
                 }
                 CanvasVfx::PinBurst(burst) => {
@@ -427,102 +433,87 @@ impl CanvasVfxLayer {
         }
     }
 
-    fn paint_node_grab_overlay<F>(
+    pub(crate) fn paint_node_grab_decoration(
         &self,
         renderer: &mut Renderer,
-        document: &BlueprintEditor,
-        bounds: Rect,
+        node: &BlueprintNode,
+        rect: Rect,
         scale: f32,
-        node_rect: &F,
-    ) where
-        F: Fn(&BlueprintNode) -> Rect,
-    {
+    ) {
         let Some(grab) = self.grab.as_ref() else {
             return;
         };
+        if !grab.contains(node.id) {
+            return;
+        }
         let lift = grab.eased_lift();
         if lift <= 0.01 {
             return;
         }
         let header_h = BlueprintCanvasTheme::DEFAULT.node_header_height * scale;
         let glint_t = (grab.glint_elapsed / GRAB_GLINT_DURATION).clamp(0.0, 1.0);
+        let radius = BlueprintPaint::node_corner_radius(node, rect, scale);
 
-        for &id in &grab.nodes {
-            let Some(node) = document.node(id) else {
-                continue;
-            };
-            let rect = node_rect(node);
-            let pad = (18.0 * scale).max(12.0);
-            if rect.max.x + pad < bounds.min.x
-                || rect.min.x - pad > bounds.max.x
-                || rect.max.y + pad < bounds.min.y
-                || rect.min.y - pad > bounds.max.y
-            {
-                continue;
-            }
-            let radius = BlueprintPaint::node_corner_radius(node, rect, scale);
+        // 1. 抓握激活描边：比常规选区更亮一层，明确传达"已抓住可拖动"。
+        let rim_color = eui::ThemePalette::blend(grab.color, Color32::white(), 0.28)
+            .with_alpha((225.0 * lift).round().clamp(0.0, 255.0) as u8);
+        renderer.draw_rounded_rect(
+            rect,
+            radius,
+            None,
+            Some(super::stroke(rim_color, (2.1 * scale).max(1.2))),
+        );
 
-            // 1. 抓握激活描边：比常规选区更亮一层，明确传达"已抓住可拖动"。
-            let rim_color = eui::ThemePalette::blend(grab.color, Color32::white(), 0.28)
-                .with_alpha((225.0 * lift).round().clamp(0.0, 255.0) as u8);
-            renderer.draw_rounded_rect(
-                rect,
-                radius,
-                None,
-                Some(super::stroke(rim_color, (2.1 * scale).max(1.2))),
+        // 2. 标准卡片顶栏抓握提亮 + 顶部高光棱线 + 按下瞬间一次顺滑扫光。
+        if BlueprintPaint::has_standard_header(node) && rect.height() >= header_h + 6.0 * scale {
+            let header_rect = Rect::from_min_max(
+                rect.min,
+                Vec2::new(rect.max.x, (rect.min.y + header_h).min(rect.max.y)),
             );
-
-            // 2. 标准卡片顶栏抓握提亮 + 顶部高光棱线 + 按下瞬间一次顺滑扫光。
-            if BlueprintPaint::has_standard_header(node) && rect.height() >= header_h + 6.0 * scale {
-                let header_rect = Rect::from_min_max(
-                    rect.min,
-                    Vec2::new(rect.max.x, (rect.min.y + header_h).min(rect.max.y)),
+            renderer.push_clip(header_rect);
+            let tint_alpha = (30.0 * lift).round().clamp(0.0, 255.0) as u8;
+            if tint_alpha > 0 {
+                renderer.draw_rounded_rect(
+                    rect,
+                    radius,
+                    Some(grab.color.with_alpha(tint_alpha)),
+                    None,
                 );
-                renderer.push_clip(header_rect);
-                let tint_alpha = (30.0 * lift).round().clamp(0.0, 255.0) as u8;
-                if tint_alpha > 0 {
-                    renderer.draw_rounded_rect(
-                        rect,
-                        radius,
-                        Some(grab.color.with_alpha(tint_alpha)),
+            }
+            let top_rim_alpha = (135.0 * lift).round().clamp(0.0, 255.0) as u8;
+            if top_rim_alpha > 0 && rect.width() > 14.0 * scale {
+                let inset = (radius * 0.7).min(rect.width() * 0.25);
+                let y = rect.min.y + (1.0 * scale).max(0.75);
+                renderer.draw_polyline_aa(
+                    &[
+                        Vec2::new(rect.min.x + inset, y),
+                        Vec2::new(rect.max.x - inset, y),
+                    ],
+                    super::stroke(
+                        Color32::white().with_alpha(top_rim_alpha),
+                        (1.25 * scale).max(1.0),
+                    ),
+                );
+            }
+            if glint_t < 1.0 {
+                let eased = 1.0 - (1.0 - glint_t).powi(3);
+                let band_w = (rect.width() * 0.26).clamp(18.0 * scale, 56.0 * scale);
+                let x = rect.min.x - band_w + (rect.width() + band_w * 2.0) * eased;
+                let sheen_alpha =
+                    ((glint_t * std::f32::consts::PI).sin() * 88.0 * lift).round() as u8;
+                if sheen_alpha > 0 {
+                    let sheen_rect = Rect::from_min_max(
+                        Vec2::new(x, header_rect.min.y),
+                        Vec2::new(x + band_w, header_rect.max.y),
+                    );
+                    renderer.draw_rect(
+                        sheen_rect,
+                        Some(Color32::white().with_alpha(sheen_alpha)),
                         None,
                     );
                 }
-                let top_rim_alpha = (135.0 * lift).round().clamp(0.0, 255.0) as u8;
-                if top_rim_alpha > 0 && rect.width() > 14.0 * scale {
-                    let inset = (radius * 0.7).min(rect.width() * 0.25);
-                    let y = rect.min.y + (1.0 * scale).max(0.75);
-                    renderer.draw_polyline_aa(
-                        &[
-                            Vec2::new(rect.min.x + inset, y),
-                            Vec2::new(rect.max.x - inset, y),
-                        ],
-                        super::stroke(
-                            Color32::white().with_alpha(top_rim_alpha),
-                            (1.25 * scale).max(1.0),
-                        ),
-                    );
-                }
-                if glint_t < 1.0 {
-                    let eased = 1.0 - (1.0 - glint_t).powi(3);
-                    let band_w = (rect.width() * 0.26).clamp(18.0 * scale, 56.0 * scale);
-                    let x = rect.min.x - band_w + (rect.width() + band_w * 2.0) * eased;
-                    let sheen_alpha =
-                        ((glint_t * std::f32::consts::PI).sin() * 88.0 * lift).round() as u8;
-                    if sheen_alpha > 0 {
-                        let sheen_rect = Rect::from_min_max(
-                            Vec2::new(x, header_rect.min.y),
-                            Vec2::new(x + band_w, header_rect.max.y),
-                        );
-                        renderer.draw_rect(
-                            sheen_rect,
-                            Some(Color32::white().with_alpha(sheen_alpha)),
-                            None,
-                        );
-                    }
-                }
-                renderer.pop_clip();
             }
+            renderer.pop_clip();
         }
     }
 }
@@ -538,17 +529,14 @@ mod tests {
         let mut graph = BlueprintEditor::new();
         let visible = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
         let other = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(800., 800.));
-        let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::splat(500.));
+        let rect = Rect::from_min_max(Vec2::splat(60.), Vec2::new(240., 150.));
         let mut font = eui::FontAtlas::default();
         let mut vertices = |primary, seconds| {
             let mut layer = CanvasVfxLayer::default();
             layer.begin_node_grab(primary, vec![visible, other], Color32::white());
             layer.advance(seconds, eui::MotionTheme::default());
             let mut renderer = Renderer::new(&mut font, None);
-            layer.paint(&mut renderer, &graph, bounds, Vec2::ZERO, 1., |node| {
-                let min = Vec2::splat(if node.id == visible { 60. } else { 800. });
-                Rect::from_min_max(min, min + Vec2::new(180., 90.))
-            });
+            layer.paint_node_grab_decoration(&mut renderer, graph.node(visible).unwrap(), rect, 1.);
             renderer.into_mesh().vertices
         };
         for seconds in [0., 0.1, 0.3] {

@@ -10,9 +10,29 @@ fn fixture(
     selected: bool,
     zoom: f32,
 ) -> (BlueprintViews, eui::UiRuntime, Arc<BlueprintEditor>, NodeId) {
+    fixture_with_template(selected, zoom, blueprint_editor::NodeTemplate::Float, false)
+}
+
+fn fixture_with_template(
+    selected: bool,
+    zoom: f32,
+    template: blueprint_editor::NodeTemplate,
+    with_comment: bool,
+) -> (BlueprintViews, eui::UiRuntime, Arc<BlueprintEditor>, NodeId) {
     let mut graph = BlueprintEditor::new();
-    let node = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 40.));
+    let node = graph.add_node(template, Vec2::new(40., 40.));
     graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(400., 80.));
+    if with_comment {
+        let id = blueprint_editor::organization::new_presentation_id();
+        graph.presentation.comments.insert(id, blueprint_editor::CommentBox {
+            id,
+            title: "Uncached graph".into(),
+            position: [400., 360.],
+            size: [220., 120.],
+            color: [0.2, 0.2, 0.2, 0.2],
+            members: Vec::new(),
+        });
+    }
     let graph = Arc::new(graph);
     let views = BlueprintViews::new();
     views.sync(
@@ -523,5 +543,72 @@ fn dragging_an_existing_wire_in_either_direction_ends_without_an_edit() {
             presented_edges(&graph, view(&runtime).wire_preview(&graph)).collect::<Vec<_>>(),
             edges
         );
+    }
+}
+
+#[test]
+fn timeline_grab_rim_stays_below_pins_during_press_and_drag() {
+    for with_comment in [false, true] {
+        let (views, mut runtime, graph, node) = fixture_with_template(
+            true,
+            1.,
+            blueprint_editor::NodeTemplate::Timeline,
+            with_comment,
+        );
+        let timeline = graph.node(node).unwrap();
+        let geometry = views.canvas_geometry().unwrap();
+        let down = geometry.origin + (timeline.position + Vec2::new(82., 15.)) * geometry.scale;
+        let mut input = UiInputCollector::default();
+        input.pointer_moved(down);
+        input.primary_pressed();
+        frame(&mut runtime, &mut input);
+        assert!(view(&runtime).vfx.has_node_grab());
+        let mark = Color32::from_rgba_unmultiplied(230, 30, 165, 255);
+        let rim = eui::ThemePalette::blend(mark, Color32::white(), 0.28).with_alpha(225);
+        let id = view(&runtime).id;
+        runtime
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |w| {
+                let canvas = w.as_any_mut().downcast_mut::<View>().unwrap();
+                canvas.vfx.begin_node_grab(node, vec![node], mark);
+                canvas.vfx.advance(0.2, eui::MotionTheme::default());
+                canvas.dirty = true;
+            });
+        for drag in [false, true] {
+            if drag {
+                input.pointer_moved(down + Vec2::new(50., 30.));
+                frame(&mut runtime, &mut input);
+            }
+            let g = views.canvas_geometry().unwrap();
+            let position = view(&runtime).node_position(timeline);
+            let colors = view(&runtime).colors();
+            let mesh = runtime.render(SIZE);
+            let vertices = || mesh.indices.iter().map(|i| &mesh.vertices[*i as usize]);
+            let end_of_rim = vertices()
+                .enumerate()
+                .filter_map(|(i, v)| (v.mode == -2. && v.color == rim).then_some(i))
+                .last()
+                .expect("pressed outline stays visible");
+            for index in 0..timeline.pin_count() {
+                let pin = timeline.pin(index).unwrap();
+                let center = BlueprintPaint::pin_screen_position(
+                    timeline, position, index, g.origin, g.scale,
+                )
+                .unwrap();
+                let first_pin_stroke = vertices()
+                    .position(|v| {
+                        v.mode == -2.
+                            && v.color == colors.pin(pin.data_type)
+                            && v.pos.distance(center) < 18. * g.scale
+                    })
+                    .unwrap_or_else(|| {
+                        panic!("visible pin missing: {index}, comment={with_comment}, drag={drag}")
+                    });
+                assert!(
+                    end_of_rim < first_pin_stroke,
+                    "pin {index} painted under the grab rim (comment={with_comment}, drag={drag})"
+                );
+            }
+        }
     }
 }

@@ -312,7 +312,9 @@ impl View {
             && s.org.organization_layout.is_none()
             && self.org.organization_region_draft.is_none()
             && !crate::organization_view::organization_active(d);
-        let moving = self.transient_nodes(s);
+        let mut moving = self.transient_nodes(s);
+        // 松手淡出期间也保留这些卡片的动态绘制，不能把亮框烘进静态缓存。
+        moving.extend(self.vfx.grabbed_nodes().iter().copied().filter(|id| d.node(*id).is_some()));
         if cacheable
             && self.interaction.marquee.is_none()
             && !moving.is_empty()

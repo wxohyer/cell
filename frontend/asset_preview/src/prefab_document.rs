@@ -59,6 +59,8 @@ impl PrefabDocument {
         let toolbar_id = toolbar.id();
         let tools = eui_components::ViewportTools::new(Box::new(viewport), Box::new(toolbar))
             .expect("Prefab preview toolbar");
+        let mut preview = ScenePreview::default();
+        preview.set_fire_view_options(render::fire_scene::FireViewOptions::interactive());
         (
             Box::new(tools),
             Self {
@@ -67,7 +69,7 @@ impl PrefabDocument {
                 image,
                 status: status_id,
                 commands,
-                preview: ScenePreview::default(),
+                preview,
                 data: None,
                 active: false,
                 error: None,

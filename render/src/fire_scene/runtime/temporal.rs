@@ -10,6 +10,7 @@ use crate::{
 };
 use cell_3d::{asset::LocalId, document::SceneComponentId, effects::FireDraw};
 use cell_fire::library::fire_simulation::SimulationBackend;
+use cell_fire::library::scene_volume_renderer::joint::{JointCameraStats, JointMedium};
 use math::core::{Affine3d, Mat4, Vec4};
 use std::sync::Arc;
 
@@ -19,6 +20,9 @@ mod gpu;
 pub struct FireViewOptions {
     pub lod: bool,
     pub temporal: bool,
+    /// Projected domain samples per frame for the joint camera only.
+    /// None (or lod=false) preserves the original fixed resolution policy.
+    pub joint_sample_target: Option<u64>,
     /// Optional target ceiling, still subject to the device and consumer budgets.
     pub max_history_bytes: u64,
 }
@@ -28,7 +32,19 @@ impl Default for FireViewOptions {
         Self {
             lod: true,
             temporal: true,
+            joint_sample_target: None,
             max_history_bytes: 128 << 20,
+        }
+    }
+}
+
+impl FireViewOptions {
+    /// Editor viewports can reduce only joint camera work under high load.
+    /// Fixed-output captures and unconfigured Player views keep Default.
+    pub fn interactive() -> Self {
+        Self {
+            joint_sample_target: Some(96_000_000),
+            ..Self::default()
         }
     }
 }
@@ -38,6 +54,9 @@ pub struct FireLayerStats {
     pub instance: u64,
     pub system: LocalId,
     pub simulation_step: u32,
+    /// Tier and distance cap, before the optional joint-camera budget.
+    pub lod_ray_limit: u32,
+    /// Actual cap encoded for this medium, not a count of GPU samples.
     pub ray_limit: u32,
     pub projected_pixels: f32,
     pub lod: u8,
@@ -51,6 +70,7 @@ pub struct FireViewStats {
     pub requested: QualityProfile,
     pub effective: QualityProfile,
     pub layers: Vec<FireLayerStats>,
+    pub joint: Option<JointCameraStats>,
     pub scattering_orders: u32,
     /// Zero if disabled, unsupported or denied by budget.
     pub history_bytes: u64,
@@ -86,11 +106,16 @@ struct Frame {
 }
 
 impl Frame {
-    fn find(&self, layer: &Layer) -> Option<(&Record, &FireLayerStats)> {
-        self.records
+    fn index(&self, layer: &Layer) -> Option<usize> {
+        self.stats
+            .layers
             .iter()
-            .zip(&self.stats.layers)
-            .find(|(_, s)| s.instance == layer.instance && s.system == layer.draw.system)
+            .position(|s| s.instance == layer.instance && s.system == layer.draw.system)
+    }
+
+    fn find(&self, layer: &Layer) -> Option<(&Record, &FireLayerStats)> {
+        let i = self.index(layer)?;
+        Some((&self.records[i], &self.stats.layers[i]))
     }
 
     fn continuity(&self, previous: &Self) -> Option<&'static str> {
@@ -340,6 +365,7 @@ impl History {
                 requested,
                 effective,
                 layers: vec![],
+                joint: None,
                 scattering_orders: 0,
                 history_bytes: 0,
                 estimated_bytes: 0,
@@ -370,7 +396,9 @@ impl History {
                     && r.draw.seed == layer.draw.seed
                     && r.draw.definition == layer.draw.definition
             });
-            let limits = prior.map(|(_, s)| (s.lod, s.ray_limit));
+            // Never feed the joint reduction back into LOD. In particular a
+            // stationary redraw must not progressively lower its own budget.
+            let limits = prior.map(|(_, s)| (s.lod, s.lod_ray_limit));
             let (level, limit) = if !options.lod {
                 (0, cap)
             } else if prior.is_some_and(|(r, s)| {
@@ -396,6 +424,7 @@ impl History {
                 instance: layer.instance,
                 system: layer.draw.system.clone(),
                 simulation_step: layer.step,
+                lod_ray_limit: limit,
                 ray_limit: limit,
                 projected_pixels: pixels,
                 lod: level,
@@ -442,13 +471,60 @@ impl History {
         current
     }
 
-    pub(super) fn budget(&self, layer: &Layer) -> FireRayBudget {
-        self.pending
+    pub(super) fn budget(&self, layer: &Layer) -> (usize, FireRayBudget) {
+        let frame = self.pending.as_ref().expect("prepared fire frame");
+        let i = frame.index(layer).expect("prepared fire layer");
+        (i, frame.records[i].budget)
+    }
+
+    /// Match actual prepared media, not all candidates: empty fields have
+    /// no joint slot. The last *presented* frame alone supplies hysteresis.
+    pub(super) fn plan_joint(
+        &mut self,
+        media: &mut [JointMedium],
+        slots: &[usize],
+    ) -> Result<(), String> {
+        if media.is_empty() {
+            return Ok(());
+        }
+        let frame = self.pending.as_mut().expect("prepared fire frame");
+        let target = self
+            .binding
             .as_ref()
-            .and_then(|f| f.find(layer))
-            .expect("prepared fire layer")
-            .0
-            .budget
+            .filter(|b| b.options.lod)
+            .and_then(|b| b.options.joint_sample_target);
+        let previous = self
+            .previous
+            .as_ref()
+            .filter(|p| {
+                target.is_some() && matches!(frame.continuity(p), None | Some("stationary"))
+            })
+            .and_then(|p| p.stats.joint)
+            .map(|j| j.requested_divisor);
+        let mut coverage = [0.; super::MAX_MEDIA];
+        for (v, &slot) in coverage.iter_mut().zip(slots) {
+            *v = frame.stats.layers[slot].projected_pixels;
+        }
+        frame.stats.joint = Some(
+            JointMedium::plan_camera(
+                media,
+                frame.stats.size,
+                &coverage[..slots.len()],
+                target,
+                previous,
+            )
+            .map_err(|e| e.to_string())?,
+        );
+        for (m, &slot) in media.iter().zip(slots) {
+            let s = &mut frame.stats.layers[slot];
+            s.ray_limit = m.ray_limit();
+            if s.ray_limit < s.lod_ray_limit {
+                let budget = &mut frame.records[slot].budget;
+                budget.ray_step_limit = Some(s.ray_limit);
+                budget.joint_limited = true;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn finish(
@@ -463,6 +539,13 @@ impl History {
         let Some(frame) = &mut self.pending else {
             return;
         };
+        if frame.stats.history_reset.is_none()
+            && self.previous.as_ref().is_some_and(|p| {
+                p.stats.joint.map(|j| j.divisor) != frame.stats.joint.map(|j| j.divisor)
+            })
+        {
+            frame.stats.history_reset = Some("joint_resolution");
+        }
         if let Some(gpu) = &mut self.gpu {
             gpu.resolve(encoder, hdr, depth, layers, frame, self.previous.as_ref());
         }
@@ -515,6 +598,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fire_joint_budget_is_specific_to_interactive_views() {
+        assert_eq!(FireViewOptions::default().joint_sample_target, None);
+        let interactive = FireViewOptions::interactive();
+        assert!(interactive.lod);
+        assert_eq!(interactive.joint_sample_target, Some(96_000_000));
+        assert_eq!(
+            FireViewOptions {
+                joint_sample_target: None,
+                ..interactive
+            },
+            FireViewOptions::default()
+        );
+    }
+
+    #[test]
     fn fire_lod_hysteresis_is_bounded_and_under_the_effective_cap() {
         assert_eq!(lod(160., Some((0, 128)), 128), (0, 128));
         assert_eq!(lod(160., Some((1, 64)), 128), (1, 64));
@@ -540,6 +638,7 @@ mod tests {
                 requested: QualityProfile::High,
                 effective: QualityProfile::High,
                 layers: vec![],
+                joint: None,
                 scattering_orders: 0,
                 history_bytes: 1024,
                 estimated_bytes: 1024,

@@ -49,6 +49,7 @@ struct FireRayBudget {
     effective: QualityProfile,
     authored_steps: u32,
     ray_step_limit: Option<u32>,
+    joint_limited: bool,
 }
 
 impl FireRayBudget {
@@ -63,6 +64,7 @@ impl FireRayBudget {
             effective,
             authored_steps,
             ray_step_limit,
+            joint_limited: false,
         }
     }
 
@@ -71,6 +73,7 @@ impl FireRayBudget {
             .ray_step_limit
             .unwrap_or(self.authored_steps);
         let reason = match (self.requested == self.effective, self.ray_step_limit) {
+            _ if self.joint_limited => "joint_sample_target",
             (false, _) => "resolved_view_policy",
             (true, Some(limit)) if limit < profile_cap => "projected_lod",
             (true, Some(limit)) if limit >= self.authored_steps => "authored_minimum",
@@ -112,6 +115,10 @@ impl Layer {
 
     fn rewind(&self) -> bool {
         self.cycle != self.draw.cycle || self.target() < self.step
+    }
+
+    fn camera_candidate(&self) -> bool {
+        self.step != 0 && !self.rewind() && self.draw.tint[3] != 0.
     }
 
     fn presented(&mut self) -> Result<bool, String> {
@@ -459,6 +466,7 @@ impl SceneFireRenderer {
             transport.encode(encoder);
         }
         let mut media = Vec::new();
+        let mut slots = [0usize; MAX_MEDIA];
         let (requested, effective) = self
             .quality
             .unwrap_or((QualityProfile::High, QualityProfile::High));
@@ -471,14 +479,11 @@ impl SceneFireRenderer {
             &self.layers,
         );
         let hdr = target.as_ref().unwrap_or(destination);
-        for layer in &mut self.layers {
-            if layer.step == 0 || layer.rewind() || layer.draw.tint[3] == 0. {
-                continue;
-            }
+        for layer in self.layers.iter_mut().filter(|l| l.camera_candidate()) {
             layer
                 .gpu
                 .set_history_target(target.is_some() && self.joint.is_none());
-            let budget = self.history.budget(layer);
+            let (slot, budget) = self.history.budget(layer);
             if self.joint.is_some() {
                 if let Some(domain) = layer
                     .gpu
@@ -494,6 +499,7 @@ impl SceneFireRenderer {
                     )
                     .map_err(|e| e.to_string())?
                 {
+                    slots[media.len()] = slot;
                     media.push(domain);
                 }
             } else {
@@ -511,17 +517,22 @@ impl SceneFireRenderer {
                     )
                     .map_err(|e| e.to_string())?;
             }
-            if layer.last_ray_budget != Some(budget) {
-                budget.log(layer.instance, layer.step);
-                layer.last_ray_budget = Some(budget);
-            }
         }
         if let Some(joint) = &mut self.joint {
+            let indices = &slots[..media.len()];
+            self.history.plan_joint(&mut media, indices)?;
             joint.set_history_target(target.is_some());
             let inverse = crate::fire_preview::scene_inverse(camera).map_err(|e| e.to_string())?;
             joint
                 .encode(encoder, inverse.to_cols_array_2d(), hdr, depth, &media)
                 .map_err(|e| e.to_string())?;
+        }
+        for layer in self.layers.iter_mut().filter(|l| l.camera_candidate()) {
+            let (_, budget) = self.history.budget(layer);
+            if layer.last_ray_budget != Some(budget) {
+                budget.log(layer.instance, layer.step);
+                layer.last_ray_budget = Some(budget);
+            }
         }
         self.history.finish(
             encoder,

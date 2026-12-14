@@ -65,6 +65,7 @@ pub struct SceneDocumentView {
 impl SceneDocumentView {
     pub fn new_with_theme(theme: &Theme) -> (WidgetRef, Self) {
         let mut preview = ScenePreview::default();
+        preview.set_fire_view_options(render::fire_scene::FireViewOptions::interactive());
         preview.set_theme(theme);
         let mut display = cell_3d::display::DisplayRequest::preset(
             cell_3d::display::DisplayPreset::EditPreview,

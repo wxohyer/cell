@@ -44,10 +44,12 @@ impl RuntimeScenePresentation {
         viewport.set_secondary_policy(
             eui_components::ImageViewportSecondaryPolicy::ContextMenuShiftPan,
         );
+        let mut view = SceneExecutionView::default();
+        view.set_fire_view_options(render::fire_scene::FireViewOptions::interactive());
         Self {
             image,
             observer: OrbitCamera::default(),
-            view: SceneExecutionView::default(),
+            view,
             viewport,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             capturing: false,

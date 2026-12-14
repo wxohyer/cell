@@ -994,3 +994,73 @@ fn delete_explains_calls_and_rejects_without_removing_rows() {
     assert!(panel.row_id(function).is_none());
     assert!(panel.control_id("function-confirm-delete").is_none());
 }
+
+#[test]
+fn inline_function_click_escape_and_enter_keep_a_single_creation_request() {
+    use input::UiInputKey;
+    let (mut panel, mut ui, author) = fixture();
+    let mut input = UiInputCollector::default();
+    let frame =
+        |panel: &mut MemberFunctionsPanel, ui: &mut DeclarativeUi, input: &mut UiInputCollector| {
+            ui.runtime_mut()
+                .update_with_input(
+                    Vec2::new(328., 340.),
+                    &input.next_frame_with_delta(None, 0.),
+                )
+                .actions
+                .iter()
+                .filter_map(|action| match panel.action(ui, action) {
+                    MemberFunctionsEvent::Submit(s) => Some(s),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+    let key = |input: &mut UiInputCollector, key: UiInputKey| {
+        input.key_input(key.clone(), true, false);
+        input.key_input(key, false, false);
+    };
+    for cancel in [true, false] {
+        frame(&mut panel, &mut ui, &mut input);
+        let add = assert_reachable(&ui, panel.id("function-add"), "new function");
+        input.pointer_moved(add);
+        input.primary_pressed();
+        input.primary_released();
+        assert!(frame(&mut panel, &mut ui, &mut input).is_empty());
+        frame(&mut panel, &mut ui, &mut input);
+        let field = panel.control_id("member-name").unwrap();
+        let scene = ui.runtime().scene();
+        assert_eq!(scene.navigation_modal_scope(), None);
+        assert_eq!(scene.focused_widget(), Some(field));
+        let name = scene.with_widget(field, |w| w.bounds()).unwrap();
+        let body = projection::read::<TreeGrid, _>(
+            scene,
+            panel.id("function-grid"),
+            TreeGrid::body_bounds,
+        )
+        .unwrap();
+        assert!(name.min.y >= body.min.y && name.max.y <= body.max.y && name.width() > 0.);
+        assert_reachable(&ui, field, "typed inline name");
+        key(&mut input, UiInputKey::Enter);
+        assert!(frame(&mut panel, &mut ui, &mut input).is_empty());
+        assert!(label(&panel, &ui, "member-status").contains("名称"));
+        input.insert_text("Measure");
+        assert!(frame(&mut panel, &mut ui, &mut input).is_empty());
+        assert!(author.definition.interfaces.is_empty() && panel.pending.is_none());
+        if cancel {
+            key(&mut input, UiInputKey::Escape);
+            assert!(frame(&mut panel, &mut ui, &mut input).is_empty());
+            assert!(panel.dialog.is_none() && panel.pending.is_none());
+        } else {
+            key(&mut input, UiInputKey::Enter);
+            let receipts = frame(&mut panel, &mut ui, &mut input);
+            assert_eq!(receipts.len(), 1);
+            assert_eq!(receipts[0].request.operation.as_str(), FUNCTION_CREATE);
+            assert_eq!(
+                receipts[0].request.arguments.get("behavior.name"),
+                Some(&SemanticValue::Text("Measure".into()))
+            );
+            key(&mut input, UiInputKey::Enter);
+            assert!(frame(&mut panel, &mut ui, &mut input).is_empty());
+        }
+    }
+}

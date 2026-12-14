@@ -36,7 +36,9 @@ impl BlueprintAuthorForm {
     pub(super) fn refresh_choices(&mut self) {
         if !matches!(
             self.layout,
-            FormLayout::MemberVariable | FormLayout::MemberDefault | FormLayout::MemberFunction
+            FormLayout::MemberVariable
+                | FormLayout::MemberDefault
+                | FormLayout::MemberFunction { .. }
         ) {
             self.member_tree = crate::hierarchy::member_roots(self.context, &self.definition);
             let allowed: &[&str] = match self.layout {
@@ -49,7 +51,9 @@ impl BlueprintAuthorForm {
         }
         self.types = if matches!(
             self.layout,
-            FormLayout::MemberVariable | FormLayout::MemberDefault | FormLayout::MemberFunction
+            FormLayout::MemberVariable
+                | FormLayout::MemberDefault
+                | FormLayout::MemberFunction { .. }
         ) {
             PANEL_TYPES
                 .iter()
@@ -286,7 +290,9 @@ impl BlueprintAuthorForm {
     pub fn install_rows(&mut self, ui: &mut DeclarativeUi) {
         if matches!(
             self.layout,
-            FormLayout::MemberVariable | FormLayout::MemberDefault | FormLayout::MemberFunction
+            FormLayout::MemberVariable
+                | FormLayout::MemberDefault
+                | FormLayout::MemberFunction { .. }
         ) {
             let scene = ui.runtime_mut().scene_mut();
             for (caption, field) in [
@@ -317,7 +323,7 @@ impl BlueprintAuthorForm {
         }
         let theme = ui.theme();
         let row_template = match self.layout {
-            FormLayout::MemberFunction => &MEMBER_FUNCTION_ROW,
+            FormLayout::MemberFunction { .. } => &MEMBER_FUNCTION_ROW,
             _ => &ROW,
         };
         for (output, values) in [(false, &self.draft.inputs), (true, &self.draft.outputs)] {
@@ -654,6 +660,25 @@ impl BlueprintAuthorForm {
                     )
                 || key == "member-initial" && !scalar_default;
             projection::input(scene, id, value, read_only);
+        }
+        for (heading, rows) in [
+            ("member-inputs-heading", &self.draft.inputs),
+            ("member-outputs-heading", &self.draft.outputs),
+        ] {
+            if let Some(id) = self.template.id(heading) {
+                use eui::WidgetExt;
+                let visibility = if rows.is_empty() {
+                    eui::WidgetVisibility::Collapsed
+                } else {
+                    eui::WidgetVisibility::Visible
+                };
+                projection::update::<eui::Visibility>(
+                    scene,
+                    id,
+                    |w| w.visibility() != visibility,
+                    |w| w.set_visibility(visibility),
+                );
+            }
         }
         for (output, index, row) in &self.rows {
             let draft = if *output {

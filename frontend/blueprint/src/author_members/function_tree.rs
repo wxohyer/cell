@@ -2,8 +2,18 @@
 use super::*;
 
 impl BlueprintAuthorForm {
+    pub(crate) fn is_inline_submit(&self, action: &UiAction) -> bool {
+        matches!(self.layout, FormLayout::MemberFunction { inline: true })
+            && action.kind == UiActionKind::Submitted
+            && (self.template.id("member-name") == Some(action.source)
+                || self
+                    .rows
+                    .iter()
+                    .any(|(_, _, row)| row.id("row-name") == Some(action.source)))
+    }
+
     fn original_function(&self) -> Option<&Draft> {
-        if self.layout != FormLayout::MemberFunction {
+        if !matches!(self.layout, FormLayout::MemberFunction { .. }) {
             return None;
         }
         self.choices
@@ -48,7 +58,7 @@ impl BlueprintAuthorForm {
         }
         let mut index = rows.len() + 1;
         let mut default_name = format!("value{index}");
-        if self.layout == FormLayout::MemberFunction {
+        if matches!(self.layout, FormLayout::MemberFunction { .. }) {
             while rows.iter().any(|row| row.name == default_name) {
                 index += 1;
                 default_name = format!("value{index}");

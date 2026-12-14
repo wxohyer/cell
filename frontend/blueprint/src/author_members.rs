@@ -17,6 +17,7 @@ thread_local! {
  static FUNCTIONS:ParsedTemplate=ParsedTemplate::parse("blueprint","author-functions",1,include_str!("../ui/author-functions.eui.xml"),"").expect("functions form");
  static MEMBER_VARIABLE:ParsedTemplate=ParsedTemplate::parse("blueprint","member-variable",1,include_str!("../ui/member-variable.eui.xml"),"").expect("member variable form");
  static MEMBER_DEFAULT:ParsedTemplate=ParsedTemplate::parse("blueprint","member-default",1,include_str!("../ui/member-default.eui.xml"),"").expect("member default form");
+ static MEMBER_FUNCTION_INLINE:ParsedTemplate=ParsedTemplate::parse("blueprint","member-function-inline",1,include_str!("../ui/member-function-inline.eui.xml"),"").expect("inline function creation");
  static MEMBER_FUNCTION:ParsedTemplate=ParsedTemplate::parse("blueprint","member-function",2,include_str!("../ui/member-function.eui.xml"),"").expect("member function form");
  static ROW:ParsedTemplate=ParsedTemplate::parse("blueprint","author-member-row",1,include_str!("../ui/author-member-row.eui.xml"),"#row-type { width: 80; }").expect("members row");
  static MEMBER_FUNCTION_ROW: ParsedTemplate = ParsedTemplate::parse(
@@ -183,7 +184,7 @@ enum FormLayout {
     Functions,
     MemberVariable,
     MemberDefault,
-    MemberFunction,
+    MemberFunction { inline: bool },
 }
 impl FormLayout {
     fn template(self) -> &'static std::thread::LocalKey<ParsedTemplate> {
@@ -193,7 +194,8 @@ impl FormLayout {
             Self::Functions => &FUNCTIONS,
             Self::MemberVariable => &MEMBER_VARIABLE,
             Self::MemberDefault => &MEMBER_DEFAULT,
-            Self::MemberFunction => &MEMBER_FUNCTION,
+            Self::MemberFunction { inline: true } => &MEMBER_FUNCTION_INLINE,
+            Self::MemberFunction { inline: false } => &MEMBER_FUNCTION,
         }
     }
     fn categories(self) -> &'static [MemberCategory] {
@@ -204,7 +206,7 @@ impl FormLayout {
                 MemberCategory::Local,
                 MemberCategory::Function,
             ],
-            Self::Functions | Self::MemberFunction => {
+            Self::Functions | Self::MemberFunction { .. } => {
                 &[MemberCategory::Function, MemberCategory::Task]
             }
             Self::MemberVariable | Self::MemberDefault => {

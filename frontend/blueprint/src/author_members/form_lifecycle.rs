@@ -560,8 +560,14 @@ impl BlueprintAuthorForm {
         if definition.id != context.definition {
             return Err("声明所属蓝图已改变".into());
         }
-        let (root, mut form) =
-            Self::new_form(context, definition, FormLayout::MemberFunction, theme);
+        let (root, mut form) = Self::new_form(
+            context,
+            definition,
+            FormLayout::MemberFunction {
+                inline: target.is_none() && category == MemberCategory::Function,
+            },
+            theme,
+        );
         form.select_member(&AuthorMemberSelection {
             context,
             category,

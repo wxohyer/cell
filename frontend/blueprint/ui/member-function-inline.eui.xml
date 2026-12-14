@@ -1,0 +1,35 @@
+<VBox padding="2" spacing="3">
+  <ScrollView id="member-form-scroll" padding="0" horizontal-scroll="false" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch">
+    <VBox padding="0" spacing="3">
+      <HBox padding="0" spacing="4" slot-cross-align="stretch">
+        <TextInput id="member-name" placeholder="函数名" height="26" font-size="12" slot-grow="1" slot-min-width="0px"/>
+        <Checkbox id="member-pure" text="纯函数" slot-cross-align="center"/>
+      </HBox>
+      <HBox padding="0" spacing="3" slot-cross-align="stretch">
+        <Button id="member-add-input" text="输入" semantics-label="添加输入参数" size="small" icon-ref="cell/actions/add"/>
+        <Button id="member-add-output" text="输出" semantics-label="添加输出参数" size="small" icon-ref="cell/actions/add"/>
+        <Collapse id="member-advanced" bordered="false" header-height="24" header-padding="3" body-padding="2" font-size="12" slot-grow="1" slot-min-width="0px" slot-cross-align="stretch">
+          <CollapseItem key="advanced" label="高级选项">
+            <VBox padding="0" spacing="2">
+              <Label text="可见性" font-size="11"/>
+              <Select id="member-visibility" height="26" font-size="12" slot-cross-align="stretch"/>
+            </VBox>
+          </CollapseItem>
+        </Collapse>
+      </HBox>
+      <Visibility id="member-inputs-heading" state="collapsed" slot-cross-align="stretch">
+        <Label text="输入参数" font-size="11" color="token(color.muted)"/>
+      </Visibility>
+      <VBox id="member-inputs" padding="0" spacing="3" slot-cross-align="stretch"/>
+      <Visibility id="member-outputs-heading" state="collapsed" slot-cross-align="stretch">
+        <Label text="输出参数" font-size="11" color="token(color.muted)"/>
+      </Visibility>
+      <VBox id="member-outputs" padding="0" spacing="3" slot-cross-align="stretch"/>
+    </VBox>
+  </ScrollView>
+  <HBox padding="0" spacing="4" slot-cross-align="stretch">
+    <Label id="member-status" font-size="11" color="token(color.muted)" slot-grow="1" slot-min-width="0px" slot-cross-align="center"/>
+    <Button id="member-cancel" text="取消" size="small"/>
+    <Button id="member-apply" text="创建" kind="primary" size="small"/>
+  </HBox>
+</VBox>

@@ -98,6 +98,7 @@ impl DialogContent {
 }
 
 struct Dialog {
+    error: Option<String>,
     baseline: DeclarationContext,
     content: DialogContent,
 }
@@ -456,23 +457,40 @@ impl MemberFunctionsPanel {
         action: &UiAction,
     ) -> Result<MemberFunctionsEvent, String> {
         use MemberFunctionsEvent::{Handled, Ignored};
-        if self.pending.is_some() {
-            return Ok(Handled);
-        }
+        let content = &self.dialog.as_ref().unwrap().content;
+        let inline = content.operation() == FUNCTION_CREATE;
+        let enter = matches!(content, DialogContent::Signature { form, .. } if form.is_inline_submit(action));
         let activated = action.kind == UiActionKind::Activated;
-        let cancel = activated && Some(action.source) == self.control_id("member-cancel")
-            || action.source == self.id("function-modal") && action.kind == UiActionKind::Dismissed;
+        let cancel = inline
+            && action.source == self.id("function-grid")
+            && action.kind == UiActionKind::EditCancelled
+            || activated && Some(action.source) == self.control_id("member-cancel")
+            || !inline
+                && action.source == self.id("function-modal")
+                && action.kind == UiActionKind::Dismissed;
+        let apply = enter
+            || activated
+                && ["member-apply", "function-confirm-delete"]
+                    .iter()
+                    .any(|key| self.control_id(key) == Some(action.source));
+        if self.pending.is_some() {
+            return Ok(if apply || cancel || !inline {
+                Handled
+            } else {
+                Ignored
+            });
+        }
         if cancel {
             self.close_dialog(ui)?;
             self.sync(ui);
             return Ok(Handled);
         }
-        let apply = activated
-            && ["member-apply", "function-confirm-delete"]
-                .iter()
-                .any(|key| self.control_id(key) == Some(action.source));
         if let Some(reason) = self.dialog_reason() {
-            return if apply { Err(reason) } else { Ok(Handled) };
+            return if apply {
+                Err(reason)
+            } else {
+                Ok(if inline { Ignored } else { Handled })
+            };
         }
         if apply
             && let Some(Dialog {
@@ -500,7 +518,11 @@ impl MemberFunctionsPanel {
                 {
                     return Ok(Ignored);
                 }
-                let action = form.action(action)?;
+                let action = if enter {
+                    Some(MemberFormEvent::Submit(form.request(false)?))
+                } else {
+                    form.action(action)?
+                };
                 if matches!(action, Some(MemberFormEvent::Rebuild)) {
                     form.rebuild_port_rows(ui);
                 }
@@ -522,6 +544,7 @@ impl MemberFunctionsPanel {
         match event {
             Some(MemberFormEvent::Submit(request)) => Ok(self.submit(ui, request)),
             Some(MemberFormEvent::Changed | MemberFormEvent::Rebuild) => {
+                dialog.error = None;
                 self.sync(ui);
                 Ok(Handled)
             }
@@ -658,7 +681,11 @@ impl MemberFunctionsPanel {
             if form.public_function_signature() {
                 focus = None;
             }
-            self.mount_dialog(ui, Some(root))?;
+            if operation == FUNCTION_CREATE {
+                projection::inline_editor(ui, self.id("function-grid"), None, Some(root))?;
+            } else {
+                self.mount_dialog(ui, Some(root))?;
+            }
             form.install_rows(ui);
             if task {
                 let scene = ui.runtime_mut().scene_mut();
@@ -692,12 +719,18 @@ impl MemberFunctionsPanel {
                 },
             )
         };
-        self.dialog = Some(Dialog { baseline, content });
-        projection::label(
-            ui.runtime_mut().scene_mut(),
-            self.id("function-dialog-title"),
-            title,
-        );
+        self.dialog = Some(Dialog {
+            baseline,
+            content,
+            error: None,
+        });
+        if operation != FUNCTION_CREATE {
+            projection::label(
+                ui.runtime_mut().scene_mut(),
+                self.id("function-dialog-title"),
+                title,
+            );
+        }
         self.sync_dialog(ui);
         if let Some(field) = focus
             .and_then(|(output, index)| self.port_control_id(output, index, "row-name"))
@@ -712,6 +745,9 @@ impl MemberFunctionsPanel {
         if let Some(dialog) = self.dialog.take() {
             if let DialogContent::Signature { mut form, .. } = dialog.content {
                 form.retire_input_composition(ui);
+                if form.declaration_operation(false) == FUNCTION_CREATE {
+                    return projection::inline_editor(ui, self.id("function-grid"), None, None);
+                }
             }
             self.mount_dialog(ui, None)?;
             projection::update::<Modal>(
@@ -948,7 +984,11 @@ impl MemberFunctionsPanel {
         let selected = self.selected_function();
         let task = selected.is_some_and(|item| item.kind == InterfaceKind::Task);
         let update = self.operation_reason(INTERFACE_SET);
-        let editable = selected.is_some() && update.is_none();
+        let idle = !self
+            .dialog
+            .as_ref()
+            .is_some_and(|d| d.content.operation() == FUNCTION_CREATE);
+        let editable = idle && selected.is_some() && update.is_none();
         let public = selected.is_some_and(|item| item.visibility == InterfaceVisibility::Public);
         let scene = ui.runtime_mut().scene_mut();
         let grid = self.id("function-grid");
@@ -999,17 +1039,22 @@ impl MemberFunctionsPanel {
             self.id("function-add-output"),
             editable && !public && selected.is_some_and(|item| item.outputs.len() < 256),
         );
-        projection::button(scene, self.id("function-add"), create.is_none());
-        projection::button(scene, self.id("function-add-task"), create_task.is_none());
+        projection::button(scene, self.id("function-toggle-search"), idle);
+        projection::button(scene, self.id("function-add"), idle && create.is_none());
+        projection::button(
+            scene,
+            self.id("function-add-task"),
+            idle && create_task.is_none(),
+        );
         projection::button(
             scene,
             self.id("function-open"),
-            self.pending.is_none() && self.selected_graph().is_some(),
+            idle && self.pending.is_none() && self.selected_graph().is_some(),
         );
         projection::button(
             scene,
             self.id("function-remove"),
-            selected.is_some() && !public && delete.is_none(),
+            idle && selected.is_some() && !public && delete.is_none(),
         );
         let remove = if task {
             "删除选中任务"
@@ -1051,10 +1096,10 @@ impl MemberFunctionsPanel {
         };
         projection::label(scene, self.id("function-panel-status"), status);
         for (key, show) in [
-            ("function-search-visible", self.searching),
-            ("function-signature-visible", selected.is_some()),
+            ("function-search-visible", idle && self.searching),
+            ("function-signature-visible", idle && selected.is_some()),
             ("function-pure-visible", !task),
-            ("function-panel-status-visible", !status.is_empty()),
+            ("function-panel-status-visible", idle && !status.is_empty()),
         ] {
             let visibility = if show {
                 WidgetVisibility::Visible
@@ -1077,7 +1122,15 @@ impl MemberFunctionsPanel {
         };
         let reason = self.dialog_reason();
         let pending = self.pending.is_some();
-        let status = reason.as_deref().unwrap_or("");
+        let inline = dialog.content.operation() == FUNCTION_CREATE;
+        let status = reason
+            .as_deref()
+            .or(dialog.error.as_deref())
+            .unwrap_or(if inline {
+                "Enter 创建 · Esc 取消"
+            } else {
+                ""
+            });
         match &dialog.content {
             DialogContent::Signature { form, existing } => {
                 let hint = if status.is_empty() && form.public_function_signature() {
@@ -1110,6 +1163,9 @@ impl MemberFunctionsPanel {
         }
         let scene = ui.runtime_mut().scene_mut();
         projection::button(scene, dialog.content.id("member-cancel").unwrap(), !pending);
+        if inline {
+            return;
+        }
         projection::update::<Modal>(
             scene,
             self.id("function-modal"),
@@ -1129,7 +1185,13 @@ impl MemberFunctionsPanel {
         projection::input(scene, search, "", false);
     }
 
-    fn show_error(&self, ui: &mut DeclarativeUi, error: &str) {
+    fn show_error(&mut self, ui: &mut DeclarativeUi, error: &str) {
+        if let Some(dialog) = &mut self.dialog
+            && dialog.content.operation() == FUNCTION_CREATE
+        {
+            dialog.error = Some(error.into());
+            return;
+        }
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut(self.id("function-feedback"), |widget| {

@@ -186,6 +186,14 @@ pub mod resources {
     pub const MESH_TORUS: IconRef = IconRef::from_static("cell/resources/mesh-torus");
     pub const MESH_UV_SPHERE: IconRef = IconRef::from_static("cell/resources/mesh-uv-sphere");
     pub const MODEL: IconRef = IconRef::from_static("cell/resources/model");
+    pub const PARTICLE_EMITTER: IconRef = IconRef::from_static("cell/resources/particle-emitter");
+    pub const FIRE_EMITTER: IconRef = IconRef::from_static("cell/resources/fire-emitter");
+    pub const FORCE_FIELD: IconRef = IconRef::from_static("cell/resources/force-field");
+    pub const PARTICLE_CLASSIC: IconRef = IconRef::from_static("cell/resources/particle-classic");
+    pub const PARTICLE_FIRE: IconRef = IconRef::from_static("cell/resources/particle-fire");
+    pub const PARTICLE_ANCHOR: IconRef = IconRef::from_static("cell/resources/particle-anchor");
+    pub const PARTICLE_FLUID: IconRef = IconRef::from_static("cell/resources/particle-fluid");
+    pub const PARTICLE_SYSTEM: IconRef = IconRef::from_static("cell/resources/particle-system");
     pub const PARTICLE_EFFECT: IconRef = IconRef::from_static("cell/resources/particle-effect");
     pub const PREFAB: IconRef = IconRef::from_static("cell/resources/prefab");
     pub const PROJECT_BOOK: IconRef = IconRef::from_static("cell/resources/project-book");
@@ -1439,6 +1447,54 @@ pub fn pack() -> Result<IconPack, IconError> {
                 include_bytes!("../packs/cell/assets/resources/model.svg")
             }
             // sha256: 463723e4ad67292a88694905badc2fe4cf49197535e8e1f008d31f1f86cbdfaa
+            "assets/resources/particle-emitter.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-emitter.svg")
+            }
+            "assets/resources/particle-emitter-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-emitter-16.svg")
+            }
+            "assets/resources/fire-emitter.svg" => {
+                include_bytes!("../packs/cell/assets/resources/fire-emitter.svg")
+            }
+            "assets/resources/fire-emitter-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/fire-emitter-16.svg")
+            }
+            "assets/resources/force-field.svg" => {
+                include_bytes!("../packs/cell/assets/resources/force-field.svg")
+            }
+            "assets/resources/force-field-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/force-field-16.svg")
+            }
+            "assets/resources/particle-classic.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-classic.svg")
+            }
+            "assets/resources/particle-classic-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-classic-16.svg")
+            }
+            "assets/resources/particle-fire.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-fire.svg")
+            }
+            "assets/resources/particle-fire-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-fire-16.svg")
+            }
+            "assets/resources/particle-anchor.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-anchor.svg")
+            }
+            "assets/resources/particle-anchor-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-anchor-16.svg")
+            }
+            "assets/resources/particle-fluid.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-fluid.svg")
+            }
+            "assets/resources/particle-fluid-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-fluid-16.svg")
+            }
+            "assets/resources/particle-system.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-system.svg")
+            }
+            "assets/resources/particle-system-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-system-16.svg")
+            }
             "assets/resources/particle-effect.svg" => {
                 include_bytes!("../packs/cell/assets/resources/particle-effect.svg")
             }

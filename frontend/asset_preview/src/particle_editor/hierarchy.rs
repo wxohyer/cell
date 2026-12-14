@@ -1036,7 +1036,7 @@ fn build_tree_nodes(
             .with_id(eui::virtual_semantics_id(owner, "global"))
             .with_key("global")
             .with_icon(TreeNodeIcon::reference(IconRef::from_static(
-                "cell/resources/mesh-box",
+                "cell/resources/particle-system",
             )));
         node.secondary = Some(format!("{:.2}s", f64::from(asset.duration_ticks) / 120.));
         roots.push(node);
@@ -1069,7 +1069,7 @@ fn build_tree_nodes(
                         .with_id(eui::virtual_semantics_id(owner, &key))
                         .with_key(&key)
                         .with_icon(TreeNodeIcon::reference(IconRef::from_static(
-                            "cell/editor/model-mesh-node",
+                            "cell/resources/particle-emitter",
                         )))
                         .with_row_action(
                             IconRef::from_static(if visible {
@@ -1115,10 +1115,12 @@ fn build_tree_nodes(
                 .objects
                 .iter()
                 .filter_map(|object| {
-                    let label = match &object.kind {
-                        FireObjectKind::Emitter(_) => "发射器",
-                        FireObjectKind::Force(_) => "力场",
-                        FireObjectKind::Collider(_) => "碰撞体",
+                    let (label, icon) = match &object.kind {
+                        FireObjectKind::Emitter(_) => {
+                            ("发射器", Some("cell/resources/fire-emitter"))
+                        }
+                        FireObjectKind::Force(_) => ("力场", Some("cell/resources/force-field")),
+                        FireObjectKind::Collider(_) => ("碰撞体", None),
                     };
                     if !show_all && !matches(&object.name) && !matches(label) {
                         return None;
@@ -1127,6 +1129,9 @@ fn build_tree_nodes(
                     let mut row = TreeNode::new(&object.name)
                         .with_id(eui::virtual_semantics_id(owner, &key))
                         .with_key(&key);
+                    if let Some(icon) = icon {
+                        row = row.with_icon(TreeNodeIcon::reference(IconRef::from_static(icon)));
+                    }
                     row.secondary = Some(if object.enabled {
                         label.into()
                     } else {
@@ -1144,11 +1149,11 @@ fn build_tree_nodes(
         let mut row = group_node(owner, &key, &system.name, String::new(), children)
             .with_icon_beside_toggle(TreeNodeIcon::reference(IconRef::from_static(
                 if fluid.is_some() {
-                    "cell/resources/mesh-grid"
+                    "cell/resources/particle-fluid"
                 } else if is_fire {
-                    "cell/resources/fire-simulation"
+                    "cell/resources/particle-fire"
                 } else {
-                    "cell/resources/particle-effect"
+                    "cell/resources/particle-classic"
                 },
             )))
             .with_row_action(
@@ -1198,6 +1203,7 @@ fn build_tree_nodes(
     }
 
     // Anchors group
+    let anchor_icon = IconRef::from_static("cell/resources/particle-anchor");
     let anchor_nodes: Vec<TreeNode> = asset
         .anchors
         .iter()
@@ -1205,18 +1211,22 @@ fn build_tree_nodes(
         .map(|a| {
             let key = format!("anchor:{}", a.id.as_str());
             TreeNode::new(a.id.as_str())
+                .with_icon(TreeNodeIcon::reference(anchor_icon.clone()))
                 .with_id(eui::virtual_semantics_id(owner, &key))
                 .with_key(&key)
         })
         .collect();
     if !anchor_nodes.is_empty() {
-        roots.push(group_node(
-            owner,
-            "group:anchors",
-            "锚点",
-            format!("{}/8", asset.anchors.len()),
-            anchor_nodes,
-        ));
+        roots.push(
+            group_node(
+                owner,
+                "group:anchors",
+                "锚点",
+                format!("{}/8", asset.anchors.len()),
+                anchor_nodes,
+            )
+            .with_icon_beside_toggle(TreeNodeIcon::reference(anchor_icon)),
+        );
     }
 
     // Surfaces group
@@ -1354,9 +1364,9 @@ mod layout_tests {
         asset.systems[0].name = "上升火星".into();
         let owner = TreeView::new().id();
         for (index, icon) in [
-            (fluid, "cell/resources/mesh-grid"),
-            (fire, "cell/resources/fire-simulation"),
-            (0, "cell/resources/particle-effect"),
+            (fluid, "cell/resources/particle-fluid"),
+            (fire, "cell/resources/particle-fire"),
+            (0, "cell/resources/particle-classic"),
         ] {
             let name = &asset.systems[index].name;
             let rows = build_tree_nodes(

@@ -508,7 +508,7 @@ impl ProjectBrowser {
                         IconRef::from_static("cell/resources/mesh-box")
                     }
                     ProjectBrowserAssetTemplate::ParticleSystem => {
-                        IconRef::from_static("cell/resources/particle-effect")
+                        IconRef::from_static("cell/resources/particle-system")
                     }
                 };
                 item.id = id;

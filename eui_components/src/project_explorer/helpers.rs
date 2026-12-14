@@ -106,7 +106,7 @@ pub(super) fn item_icon_ref(kind: &ProjectExplorerItemKind) -> Option<IconRef> {
         ProjectExplorerItemKind::Model => "cell/resources/model",
         ProjectExplorerItemKind::Prefab => "cell/resources/prefab",
         ProjectExplorerItemKind::Custom(kind) if kind == "cell.effect" => {
-            "cell/resources/particle-effect"
+            "cell/resources/particle-system"
         }
         _ => return None,
     }))

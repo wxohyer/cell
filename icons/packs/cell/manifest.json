@@ -3329,6 +3329,190 @@
       "license": "Cell-owned"
     },
     {
+      "name": "resources/particle-emitter",
+      "category": "resources",
+      "tags": ["emitter", "particle", "effect"],
+      "description": "Particle Emitter",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/particle-emitter.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/particle-emitter-16.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/fire-emitter",
+      "category": "resources",
+      "tags": ["emitter", "fire", "effect"],
+      "description": "Fire Emitter",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/fire-emitter.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/fire-emitter-16.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/force-field",
+      "category": "resources",
+      "tags": ["force", "wind", "vortex", "effect"],
+      "description": "Force Field",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/force-field.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/force-field-16.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/particle-classic",
+      "category": "resources",
+      "tags": ["classic", "particle", "effect"],
+      "description": "Classic Particle System",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/particle-classic.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/particle-classic-16.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/particle-fire",
+      "category": "resources",
+      "tags": ["fire", "particle", "effect"],
+      "description": "Fire Simulation System",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/particle-fire.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/particle-fire-16.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/particle-anchor",
+      "category": "resources",
+      "tags": ["anchor", "particle", "effect"],
+      "description": "Effect Anchor",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/particle-anchor.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/particle-anchor-16.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/particle-fluid",
+      "category": "resources",
+      "tags": ["fluid", "water", "effect"],
+      "description": "Fluid System",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/particle-fluid.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/particle-fluid-16.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/particle-system",
+      "category": "resources",
+      "tags": ["particle", "effect", "fx"],
+      "description": "Effect system container",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/particle-system.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/particle-system-16.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "resources/particle-effect",
       "category": "resources",
       "tags": ["particle", "effect"],

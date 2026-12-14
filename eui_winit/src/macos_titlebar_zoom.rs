@@ -292,6 +292,41 @@ impl Drop for Registration {
     }
 }
 
+// Winit does not include coordinates in DroppedFile. During an external drag
+// CursorMoved can be stale, so sample AppKit in the flipped winit view.
+pub(crate) fn pointer_in_view(window: &Window) -> Option<Vec2> {
+    let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else {
+        return None;
+    };
+    let view = handle.ns_view.as_ptr();
+    // SAFETY: called on the event loop thread with a live NSView. Both selectors
+    // return NSPoint and the nil source view denotes window coordinates.
+    unsafe {
+        let window = objc_msgSend(view, sel_registerName(c"window".as_ptr()));
+        if window.is_null() {
+            return None;
+        }
+        let point: unsafe extern "C" fn(*mut c_void, *mut c_void) -> NativePoint =
+            std::mem::transmute(objc_msgSend as *const ());
+        let convert: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            NativePoint,
+            *mut c_void,
+        ) -> NativePoint = std::mem::transmute(objc_msgSend as *const ());
+        let local = convert(
+            view,
+            sel_registerName(c"convertPoint:fromView:".as_ptr()),
+            point(
+                window,
+                sel_registerName(c"mouseLocationOutsideOfEventStream".as_ptr()),
+            ),
+            std::ptr::null_mut(),
+        );
+        Some(Vec2::new(local.x as f32, local.y as f32))
+    }
+}
+
 pub(crate) fn register(window: &Window) -> anyhow::Result<Registration> {
     install_delegate_method()?;
     let handle = window.window_handle()?;

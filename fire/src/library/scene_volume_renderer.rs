@@ -5,7 +5,8 @@ use bytemuck::{Pod, Zeroable};
 
 use super::{
     options::{DebugField, SimulationGrid, SimulationOptions},
-    scene_lights::{LightAnchor, SceneLights},
+    scene_lights::{LightAnchor, LightSums, SceneLights},
+    smoke_shadow::{SmokeGrid, SmokeParams},
 };
 use crate::engine::volume_lighting::{OpticalParameters, RenderSource, VolumeLighting};
 use crate::gpu_timing::GpuTiming;
@@ -41,6 +42,29 @@ pub struct VolumeView<'a> {
     pub material_params: [f32; 4],
 }
 
+fn optical_parameters(
+    source: &RenderSource<'_>,
+    grid: SimulationGrid,
+    options: SimulationOptions,
+    sunlight: [f32; 4],
+) -> OpticalParameters {
+    let shift = source.brick_cells.ilog2() as f32;
+    let [r, g, b] = options.flame.color;
+    let [sr, sg, sb] = options.smoke.color;
+    OpticalParameters {
+        grid: [grid.voxel_size, shift, 32.0, options.flame.opacity],
+        optical: [
+            options.smoke.density,
+            options.flame.brightness,
+            options.smoke.shadow_density,
+            options.smoke.scattering,
+        ],
+        light: sunlight,
+        smoke: [sr, sg, sb, options.flame.soot_glow],
+        fire: [r, g, b, options.flame.temperature],
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct SliceUniform {
@@ -63,6 +87,7 @@ struct FrameUniform {
     viewport: [f32; 4],
     display: [f32; 4],
     divisors: [f32; 4],
+    tint: [f32; 4],
 }
 
 struct VolumeGroups {
@@ -72,7 +97,15 @@ struct VolumeGroups {
     composite: wgpu::BindGroup,
 }
 
+/// 同一步的发光归约和烟密度。无发光的烟雾也能遮挡其他系统的火光。
+#[derive(Default)]
+pub struct SceneLighting {
+    pub lights: Option<LightSums>,
+    pub smoke: Option<SmokeGrid>,
+}
+
 pub struct SceneVolumeRenderer {
+    smoke_params: Option<SmokeParams>,
     device: wgpu::Device,
     volume: wgpu::RenderPipeline,
     slice_pipeline: wgpu::ComputePipeline,
@@ -84,6 +117,7 @@ pub struct SceneVolumeRenderer {
     lights: SceneLights,
     debug: DebugField,
     debug_bricks: bool,
+    tint: [f32; 4],
     timing: Option<GpuTiming>,
 }
 
@@ -101,6 +135,23 @@ impl SceneVolumeRenderer {
         queue: &wgpu::Queue,
         target_format: wgpu::TextureFormat,
         material_shader: Option<&str>,
+    ) -> Result<Self> {
+        Self::with_write_mask(
+            device,
+            queue,
+            target_format,
+            material_shader,
+            wgpu::ColorWrites::ALL,
+        )
+    }
+
+    /// 宿主可以保留场景 alpha，同时让体积的预乘 alpha 参与 RGB 合成。
+    pub fn with_write_mask(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_format: wgpu::TextureFormat,
+        material_shader: Option<&str>,
+        write_mask: wgpu::ColorWrites,
     ) -> Result<Self> {
         let material = material_shader.unwrap_or(DEFAULT_MATERIAL);
         let make_shader = |label, parts: &[&str]| {
@@ -176,7 +227,7 @@ impl SceneVolumeRenderer {
                 targets: &[Some(wgpu::ColorTargetState {
                     format: target_format,
                     blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
+                    write_mask,
                 })],
             }),
             primitive: Default::default(),
@@ -258,6 +309,7 @@ impl SceneVolumeRenderer {
             device: device.clone(),
             volume,
             slice_pipeline,
+            smoke_params: None,
             frame_uniform: uniform(size_of::<FrameUniform>() as u64, "体积帧参数"),
             slice_uniform: uniform(size_of::<SliceUniform>() as u64, "体积切片参数"),
             slices: None,
@@ -266,12 +318,18 @@ impl SceneVolumeRenderer {
             lights: SceneLights::new(device)?,
             debug: DebugField::Beauty,
             debug_bricks: false,
+            tint: [1.; 4],
             timing: GpuTiming::new(device, queue, &["体积光照", "射线切片", "体积合成"]),
         })
     }
 
     pub fn set_debug(&mut self, field: DebugField) {
         self.debug = field;
+    }
+
+    /// RGB 调制辐亮度，alpha 淡出整个预乘体积。该参数不改变模拟场或光照缓存。
+    pub fn set_instance_tint(&mut self, tint: [f32; 4]) {
+        self.tint = tint;
     }
 
     pub fn show_bricks(&mut self, enabled: bool) {
@@ -293,6 +351,20 @@ impl SceneVolumeRenderer {
         self.lights.reset();
     }
 
+    /// Request scene fire scattering for the next volume pass only.
+    pub fn scattering_target(&mut self) -> crate::engine::scattering::ScatteringTarget {
+        self.lighting.set_transport(None);
+        self.lighting.scattering_target()
+    }
+
+    pub fn transport_target(
+        &mut self,
+        transport: &crate::engine::scattering::transport::SmokeTransport,
+    ) -> crate::engine::scattering::ScatteringTarget {
+        self.lighting.set_transport(Some(transport));
+        self.lighting.scattering_target()
+    }
+
     pub fn lights(&self) -> &SceneLights {
         &self.lights
     }
@@ -301,6 +373,7 @@ impl SceneVolumeRenderer {
         self.lighting.memory_bytes()
             + self.lights.memory_bytes()
             + self.frame_uniform.size()
+            + self.smoke_params.as_ref().map_or(0, |p| p.buffer.size())
             + self.slice_uniform.size()
             + self.slices.as_ref().map_or(0, |slices| {
                 u64::from(slices.width())
@@ -308,6 +381,56 @@ impl SceneVolumeRenderer {
                     * u64::from(slices.depth_or_array_layers())
                     * 8
             })
+    }
+
+    /// 在场景几何绘制前准备本步的同一套页表和光学参数。
+    /// 合成时复用页表和平滑烟密度，实际入射光等场景灯位确定后再计算。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn encode_scene_lighting(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &RenderSource<'_>,
+        anchors: &[LightAnchor],
+        grid: SimulationGrid,
+        options: SimulationOptions,
+        sunlight: [f32; 4],
+        smoke_slot: Option<u32>,
+    ) -> Result<SceneLighting> {
+        if source.boxes.is_empty() || (anchors.is_empty() && smoke_slot.is_none()) {
+            return Ok(SceneLighting::default());
+        }
+        let optics = optical_parameters(source, grid, options, sunlight);
+        self.lighting.prepare_fields(
+            queue,
+            encoder,
+            source,
+            optics,
+            options.rendering.lighting_divisor,
+        )?;
+        let smoke = smoke_slot.and_then(|slot| {
+            SmokeGrid::prepare(
+                &self.device,
+                &mut self.smoke_params,
+                source,
+                &self.lighting,
+                grid,
+                slot,
+            )
+        });
+        let lights = if anchors.is_empty() {
+            None
+        } else {
+            self.lights.encode_sums(
+                queue,
+                encoder,
+                source,
+                &self.lighting,
+                anchors,
+                grid.voxel_size,
+            )?
+        };
+        Ok(SceneLighting { lights, smoke })
     }
 
     /// 在模拟之后编码光照、半分辨率切片和合成。编码器必须实际提交。
@@ -324,6 +447,8 @@ impl SceneVolumeRenderer {
         view: &VolumeView<'_>,
     ) -> Result<()> {
         if source.boxes.is_empty() {
+            // No march will consume the pending light slots on this frame.
+            self.lighting.invalidate();
             return Ok(());
         }
         if let Some(timing) = &mut self.timing {
@@ -332,16 +457,15 @@ impl SceneVolumeRenderer {
         let viewport = view.size;
         let limit = self.device.limits().max_texture_dimension_3d;
         ensure!(viewport.iter().all(|&value| value > 0), "体积视口不能为空");
-        let half = options.rendering.half_resolution && self.debug == DebugField::Beauty;
+        // 大视口可能超过三维切片上限，此时直接在最终像素上积分。
+        let half = options.rendering.half_resolution
+            && self.debug == DebugField::Beauty
+            && viewport.iter().all(|edge| edge.div_ceil(2) <= limit);
         let [width, height, depth] = if half {
             [viewport[0].div_ceil(2), viewport[1].div_ceil(2), 8]
         } else {
             [1; 3]
         };
-        ensure!(
-            width <= limit && height <= limit,
-            "半分辨率体积纹理超过设备限制"
-        );
         if self.slices.as_ref().is_none_or(|slices| {
             [
                 slices.width(),
@@ -365,21 +489,9 @@ impl SceneVolumeRenderer {
                 view_formats: &[],
             }));
         }
-        let shift = source.brick_cells.ilog2() as f32;
-        let [r, g, b] = options.flame.color;
+        let optics = optical_parameters(source, grid, options, view.sunlight);
         let [sr, sg, sb] = options.smoke.color;
-        let optics = OpticalParameters {
-            grid: [grid.voxel_size, shift, 32.0, options.flame.opacity],
-            optical: [
-                options.smoke.density,
-                options.flame.brightness,
-                options.smoke.shadow_density,
-                options.smoke.scattering,
-            ],
-            light: view.sunlight,
-            smoke: [sr, sg, sb, options.flame.soot_glow],
-            fire: [r, g, b, options.flame.temperature],
-        };
+        let scene_lit = self.lighting.has_scene_lighting();
         self.lighting.encode(
             queue,
             encoder,
@@ -406,11 +518,17 @@ impl SceneVolumeRenderer {
             fire: optics.fire,
             grid: [
                 grid.voxel_size,
-                shift,
+                optics.grid[1],
                 source.boxes.len() as f32,
                 options.flame.opacity,
             ],
-            scene_light: view.sunlight_color,
+            // The scene key is already integrated into incident RGB. Empty
+            // bricks have unit directional visibility, so suppress the preview key here.
+            scene_light: if scene_lit {
+                [0.; 4]
+            } else {
+                view.sunlight_color
+            },
             ambient_light: view.ambient,
             sampling: [
                 options.rendering.ray_steps as f32,
@@ -423,6 +541,7 @@ impl SceneVolumeRenderer {
         let (range, signed, _) = self.debug.scale();
         let frame = FrameUniform {
             slice,
+            tint: self.tint,
             viewport: [viewport[0] as f32, viewport[1] as f32, 0.0, 0.0],
             display: [
                 self.debug as u8 as f32,

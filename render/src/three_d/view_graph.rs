@@ -1,9 +1,12 @@
 //! Executable feature template consumed by StaticSceneView; no camera/time in graph structure.
+use super::super::shadow::{SMOKE_EDGE, ShadowMaps};
 use crate::graph::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Stage {
     ShadowDepth,
+    PointShadowDepth,
+    SmokeDensity,
     Clear,
     Background,
     Opaque,
@@ -25,7 +28,7 @@ pub(super) enum Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Features {
     pub size: (u32, u32),
-    pub shadow_resolution: Option<u32>,
+    pub shadows: ShadowMaps,
     pub background: bool,
     pub opaque: bool,
     pub grid: bool,
@@ -42,7 +45,7 @@ pub(super) struct ViewGraph {
     pub compiled: CompiledGraph,
     stages: Vec<Stage>,
     aa_resource: Option<usize>,
-    shadow_resource: Option<usize>,
+    shadow_resources: Vec<usize>,
     transmission_resources: Vec<usize>,
     overlay_depth_resource: Option<usize>,
 }
@@ -58,8 +61,9 @@ impl ViewGraph {
         let mut bytes = [0; 6];
         for slot in &self.compiled.transient_slots {
             if self
-                .shadow_resource
-                .is_some_and(|r| slot.resources.contains(&r))
+                .shadow_resources
+                .iter()
+                .any(|r| slot.resources.contains(r))
             {
                 continue;
             }
@@ -142,14 +146,23 @@ impl ViewGraph {
         let mut hdr = graph.texture(hdr_desc.clone(), ResourceLifetime::Transient, false)?;
         let mut depth = graph.texture(depth_desc.clone(), ResourceLifetime::Transient, false)?;
         let mut output = graph.texture(out_desc.clone(), ResourceLifetime::External, false)?;
-        let shadow = if let Some(resolution) = features.shadow_resolution {
+        let mut shadows = Vec::new();
+        let maps = features.shadows;
+        for (stage, resolution, layers) in [
+            (Stage::ShadowDepth, maps.directional, 1),
+            (Stage::PointShadowDepth, maps.point_size, maps.layers()),
+        ] {
+            if resolution == 0 {
+                continue;
+            }
             let mut d = depth_desc.clone();
             d.extent.width = resolution;
             d.extent.height = resolution;
+            d.extent.layers = layers;
             d.usages.insert(TextureUsage::Sampled);
             let h = graph.texture(d.clone(), ResourceLifetime::Transient, false)?;
-            let p = pass(&mut graph, &mut stages, Stage::ShadowDepth)?;
-            Some((
+            let p = pass(&mut graph, &mut stages, stage)?;
+            shadows.push((
                 graph.write_texture(
                     p,
                     h,
@@ -157,10 +170,25 @@ impl ViewGraph {
                     WriteMode::Discard,
                 )?,
                 d,
-            ))
-        } else {
-            None
-        };
+            ));
+        }
+        if maps.smoke > 0 {
+            let mut d = descriptor(
+                TextureFormat::R16Float,
+                &[TextureUsage::Storage, TextureUsage::Sampled],
+            );
+            d.extent = Extent {
+                width: SMOKE_EDGE,
+                height: SMOKE_EDGE,
+                layers: SMOKE_EDGE * maps.smoke,
+            };
+            let h = graph.texture(d.clone(), ResourceLifetime::Transient, false)?;
+            let p = pass(&mut graph, &mut stages, Stage::SmokeDensity)?;
+            shadows.push((
+                graph.write_texture(p, h, d.binding(TextureUsage::Storage), WriteMode::Discard)?,
+                d,
+            ));
+        }
         let clear = pass(&mut graph, &mut stages, Stage::Clear)?;
         hdr = graph.write_texture(
             clear,
@@ -305,10 +333,10 @@ impl ViewGraph {
                 continue;
             }
             let p = pass(&mut graph, &mut stages, stage)?;
-            if matches!(stage, Stage::Opaque | Stage::Transparent)
-                && let Some((h, d)) = &shadow
-            {
-                graph.read_texture(p, *h, d.binding(TextureUsage::Sampled))?;
+            if matches!(stage, Stage::Opaque | Stage::Transparent) {
+                for (h, d) in &shadows {
+                    graph.read_texture(p, *h, d.binding(TextureUsage::Sampled))?;
+                }
             }
             hdr = graph.write_texture(
                 p,
@@ -409,7 +437,7 @@ impl ViewGraph {
             compiled: graph.compile()?,
             stages,
             aa_resource: aa.map(|(h, _)| h.resource_index()),
-            shadow_resource: shadow.map(|(h, _)| h.resource_index()),
+            shadow_resources: shadows.iter().map(|(h, _)| h.resource_index()).collect(),
             transmission_resources,
             overlay_depth_resource: overlay_depth.map(|(h, _)| h.resource_index()),
         })
@@ -421,7 +449,7 @@ mod tests {
     fn features() -> Features {
         Features {
             size: (64, 64),
-            shadow_resolution: None,
+            shadows: Default::default(),
             background: false,
             opaque: false,
             grid: false,
@@ -563,7 +591,10 @@ mod tests {
         let off = ViewGraph::compile(features()).unwrap();
         let on = ViewGraph::compile(Features {
             opaque: true,
-            shadow_resolution: Some(512),
+            shadows: ShadowMaps {
+                directional: 512,
+                ..Default::default()
+            },
             ..features()
         })
         .unwrap();
@@ -573,5 +604,61 @@ mod tests {
             off.compiled.transient_slots.len() + 1
         );
         assert_eq!(on.target_bytes(), off.target_bytes());
+    }
+    #[test]
+    fn smoke_without_geometry_needs_no_depth_pass() {
+        let graph = ViewGraph::compile(Features {
+            opaque: true,
+            shadows: ShadowMaps {
+                points: 1,
+                smoke: 2,
+                ..Default::default()
+            },
+            ..features()
+        })
+        .unwrap();
+        assert_eq!(graph.stages().next(), Some(Stage::SmokeDensity));
+        assert!(
+            !graph
+                .stages()
+                .any(|s| matches!(s, Stage::ShadowDepth | Stage::PointShadowDepth))
+        );
+        assert!(graph.compiled.transient_slots.iter().any(|slot| matches!(
+            &slot.descriptor,
+            ResourceDescriptor::Texture(t) if t.format==TextureFormat::R16Float
+                && t.extent.layers == 2*SMOKE_EDGE && t.extent.width == SMOKE_EDGE
+                && t.usages.contains(&TextureUsage::Storage) && t.usages.contains(&TextureUsage::Sampled)
+        )));
+        assert_eq!(graph.features.shadows.bytes(), 1024 * 1024 + 4);
+    }
+
+    #[test]
+    fn point_shadow_layers_are_independent_of_the_main_light() {
+        let base = ViewGraph::compile(features()).unwrap();
+        for directional in [0, 2048] {
+            let graph = ViewGraph::compile(Features {
+                opaque: true,
+                shadows: ShadowMaps {
+                    directional,
+                    points: 2,
+                    point_size: 256,
+                    smoke: 2,
+                },
+                ..features()
+            })
+            .unwrap();
+            let stages = graph.stages().collect::<Vec<_>>();
+            assert_eq!(stages.contains(&Stage::ShadowDepth), directional != 0);
+            assert_eq!(
+                stages[usize::from(directional != 0)],
+                Stage::PointShadowDepth
+            );
+            assert!(stages.contains(&Stage::SmokeDensity));
+            assert_eq!(graph.target_bytes(), base.target_bytes());
+            assert!(graph.compiled.transient_slots.iter().any(|slot| matches!(
+                &slot.descriptor,
+                ResourceDescriptor::Texture(t) if t.extent.layers == 12 && t.extent.width == 256
+            )));
+        }
     }
 }

@@ -47,8 +47,7 @@ impl EffectAsset {
     pub fn max_particle_candidates(&self) -> AssetResult<usize> {
         self.validate()?;
         Ok(self
-            .emitters
-            .iter()
+            .emitters()
             .map(|e| particle_bound(e, self.duration_ticks, self.play_mode))
             .sum())
     }
@@ -70,26 +69,39 @@ impl EffectAsset {
             return Err(AssetError::Unsupported);
         }
         require((1..=7200).contains(&self.duration_ticks), "effect duration")?;
-        let has_analytical_layers =
-            !(self.emitters.is_empty() && self.surfaces.is_empty() && self.volumes.is_empty());
         if self.resources.len() > 32
             || !(1..=8).contains(&self.anchors.len())
             || self.paths.len() > 8
-            || self.emitters.len() > 8
+            || self.systems.len() > MAX_EFFECT_SYSTEMS
+            || self.fire_count() > MAX_FIRE_SYSTEMS
+            || self.emitter_count() > MAX_EFFECT_EMITTERS
             || self.surfaces.len() > 4
             || self.volumes.len() > MAX_VOLUMES
-            || !has_analytical_layers && self.fire.is_none()
         {
             return Err(AssetError::Budget);
         }
-        if let Some(fire) = &self.fire {
-            require(!has_analytical_layers, "实时烟火 Effect 不能包含解析层")?;
-            fire.validate()?;
+        require(
+            self.wind
+                .0
+                .iter()
+                .all(|value| (-25.0..=25.0).contains(value)),
+            "effect wind",
+        )?;
+        ids(self.systems.iter().map(|s| &s.id))?;
+        for system in &self.systems {
+            require(
+                crate::asset::text_valid(&system.name, 128),
+                "effect system name",
+            )?;
+            if let Some(fire) = system.fire() {
+                self.anchor(&fire.anchor)?;
+                fire.validate()?;
+            }
         }
         ids(self.resources.iter().map(|v| &v.id))?;
         ids(self.anchors.iter().map(|v| &v.id))?;
         ids(self.paths.iter().map(|v| &v.id))?;
-        ids(self.emitters.iter().map(|v| &v.id))?;
+        ids(self.emitters().map(|v| &v.id))?;
         ids(self.surfaces.iter().map(|v| &v.id))?;
         ids(self.volumes.iter().map(|v| &v.id))?;
         for r in &self.resources {
@@ -134,7 +146,7 @@ impl EffectAsset {
             return Err(AssetError::Budget);
         }
         let mut candidates = 0usize;
-        for e in &self.emitters {
+        for e in self.emitters() {
             self.anchor(&e.anchor)?;
             e.transform.validate()?;
             self.window(e.window)?;

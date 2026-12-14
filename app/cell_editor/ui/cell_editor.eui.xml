@@ -72,7 +72,7 @@
               <MenuItem key="view.model-hierarchy" icon-ref="cell/editor/model-hierarchy" label="模型层级"/>
               <MenuItem key="view.ui-hierarchy" icon-ref="cell/editor/ui-hierarchy" label="UI 层级"/>
               <MenuItem key="view.blueprint-hierarchy" icon-ref="cell/editor/blueprint-hierarchy" label="蓝图层级"/>
-              <MenuItem key="view.particle-hierarchy" icon-ref="cell/resources/mesh-box" label="粒子层级"/>
+              <MenuItem key="view.particle-hierarchy" icon-ref="cell/resources/mesh-box" label="特效层级"/>
               <MenuItem key="view.blueprint-functions" icon-ref="cell/editor/function" label="当前蓝图函数"/>
               <MenuItem key="view.blueprint-variables" icon-ref="cell/editor/instance-variable" label="当前蓝图变量"/>
               <MenuItem key="view.blueprint-maximize" icon-ref="cell/navigation/fullscreen" label="蓝图全屏 / 恢复"/>
@@ -92,7 +92,7 @@
           <ActivityItem key="scene-hierarchy-view" label="Scene Hierarchy" icon-ref="cell/resources/scene-3d"/>
           <ActivityItem key="model-hierarchy-view" label="Model Hierarchy" icon-ref="cell/editor/model-hierarchy"/>
           <ActivityItem key="ui-hierarchy-view" label="UI Hierarchy" icon-ref="cell/editor/ui-hierarchy"/>
-          <ActivityItem key="particle-hierarchy" label="粒子层级" icon-ref="cell/editor/particle-hierarchy" visible="false"/>
+          <ActivityItem key="particle-hierarchy" label="特效层级" icon-ref="cell/editor/particle-hierarchy" visible="false"/>
           <ActivityItem key="blueprint-hierarchy-view" label="Blueprint Hierarchy" icon-ref="cell/editor/blueprint-hierarchy"/>
           <ActivityItem key="ui-resource-author" label="UI 资源组合" icon-ref="cell/navigation/layout-grid"/>
           <ActivityItem key="blueprint-variables" label="当前蓝图变量" icon-ref="cell/editor/instance-variable"/>

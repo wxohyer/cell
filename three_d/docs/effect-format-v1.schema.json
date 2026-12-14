@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Cell Effect v1",
-  "description": "Structural schema. Core validation additionally checks strict duplicate keys, nesting, UTF-8 byte limits, unique IDs, resource kinds, path continuity/tangents, curve order/endpoints, once lifetime closure and worst-case particle budget. Committed resources must use AssetRef; aliases are candidates only. Volume validation additionally checks mask coverage/layout, anchors, positive box extents, monotone radial/compression tables, deformation continuity, inverse consistency, 8192 aggregate curve/table/deformation entries and 65536 aggregate ray-step lookup work units.",
+  "description": "Structural schema. Core validation additionally checks strict duplicate keys, nesting, UTF-8 byte limits, unique IDs, resource kinds, path continuity/tangents, curve order/endpoints, once lifetime closure and worst-case particle budget. Committed resources must use AssetRef; aliases are candidates only. Volume validation additionally checks mask coverage/layout, anchors, positive box extents, monotone radial/compression tables, deformation continuity, inverse consistency, 8192 aggregate curve/table/deformation entries and 65536 aggregate ray-step lookup work units. System validation additionally checks aggregate limits of four fire simulations and eight particle emitters. Fire validation checks a complete brick fits the voxel budget, unique identities, nonzero directions, continuous emitter targets within the same simulation and at most two million surface sample visits per step.",
   "x-cell-profile": "teaching_v1",
   "type": "object",
   "properties": {
@@ -131,7 +131,12 @@
               "properties": {
                 "builtin": {
                   "enum": [
-                    "soft_circle"
+                    "soft_circle",
+                    "hard_circle",
+                    "spark_streak",
+                    "star_glow",
+                    "ring_wave",
+                    "smoke_puff"
                   ]
                 }
               },
@@ -806,42 +811,6 @@
       "required": [],
       "additionalProperties": false
     },
-    "fire": {
-      "type": "object",
-      "properties": {
-        "grid": {
-          "type": "object",
-          "properties": {
-            "voxel_size": { "type": "number", "minimum": 0.02, "maximum": 4 },
-            "max_voxels": { "type": "integer", "minimum": 4096, "maximum": 262144 }
-          },
-          "required": ["voxel_size", "max_voxels"],
-          "additionalProperties": false
-        },
-        "emitter": {
-          "type": "object",
-          "properties": {
-            "shape": { "enum": ["sphere", "disk"] },
-            "position": {
-              "type": "array",
-              "items": { "type": "number", "minimum": -100, "maximum": 100 },
-              "minItems": 3,
-              "maxItems": 3
-            },
-            "radius": { "type": "number", "minimum": 0.01, "maximum": 16 },
-            "flame": { "type": "number", "minimum": 0, "maximum": 1 },
-            "heat": { "type": "number", "minimum": 0, "maximum": 100 },
-            "smoke": { "type": "number", "minimum": 0, "maximum": 100 }
-          },
-          "required": ["shape", "position", "radius", "flame", "heat", "smoke"],
-          "additionalProperties": false
-        },
-        "buoyancy": { "type": "number", "minimum": 0, "maximum": 20 },
-        "flame_brightness": { "type": "number", "minimum": 0, "maximum": 20 }
-      },
-      "required": ["grid", "emitter", "buoyancy", "flame_brightness"],
-      "additionalProperties": false
-    },
     "effect": {
       "type": "object",
       "properties": {
@@ -872,6 +841,12 @@
           "minimum": 0,
           "maximum": 4294967295
         },
+        "wind": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "type": "number", "minimum": -25, "maximum": 25 }
+        },
         "resources": {
           "type": "array",
           "items": {
@@ -896,14 +871,6 @@
           "minItems": 0,
           "maxItems": 8
         },
-        "emitters": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/emitter"
-          },
-          "minItems": 0,
-          "maxItems": 8
-        },
         "surfaces": {
           "type": "array",
           "items": {
@@ -918,9 +885,6 @@
         "attachment": {
           "type": "object"
         },
-        "fire": {
-          "$ref": "#/$defs/fire"
-        },
         "volumes": {
           "type": "array",
           "items": {
@@ -928,6 +892,13 @@
           },
           "minItems": 0,
           "maxItems": 2
+        },
+        "systems": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "$ref": "#/$defs/system"
+          }
         }
       },
       "required": [
@@ -940,47 +911,10 @@
         "resources",
         "anchors",
         "paths",
-        "emitters",
+        "systems",
         "surfaces"
       ],
-      "additionalProperties": false,
-      "if": { "required": ["fire"] },
-      "then": {
-        "properties": {
-          "emitters": { "maxItems": 0 },
-          "surfaces": { "maxItems": 0 },
-          "volumes": { "maxItems": 0 }
-        }
-      },
-      "anyOf": [
-        {
-          "properties": {
-            "emitters": {
-              "minItems": 1
-            }
-          }
-        },
-        {
-          "properties": {
-            "surfaces": {
-              "minItems": 1
-            }
-          }
-        },
-        {
-          "required": [
-            "volumes"
-          ],
-          "properties": {
-            "volumes": {
-              "minItems": 1
-            }
-          }
-        },
-        {
-          "required": ["fire"]
-        }
-      ]
+      "additionalProperties": false
     },
     "volumeUnitCurve": {
       "type": "array",
@@ -1933,6 +1867,838 @@
       ],
       "additionalProperties": false,
       "description": "Finite analytical chamber/duct gas; all phase curves use full Effect phase u=t/duration, including layers with smaller active windows. Curves are linear with strict 0 and 1 endpoints. Null is invalid for every optional field. Volume frame transforms geometry; rendering performs density ray integration, never simulation or source IO."
+    },
+    "system": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/localId"
+        },
+        "name": {
+          "$ref": "#/$defs/localId"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "kind": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "particle_system"
+                },
+                "definition": {
+                  "$ref": "#/$defs/particleSystem"
+                }
+              },
+              "required": [
+                "type",
+                "definition"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "fire_simulation"
+                },
+                "definition": {
+                  "$ref": "#/$defs/fireSimulation"
+                }
+              },
+              "required": [
+                "type",
+                "definition"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "enabled",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "particleSystem": {
+      "type": "object",
+      "properties": {
+        "emitters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/emitter"
+          },
+          "minItems": 0,
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "emitters"
+      ],
+      "additionalProperties": false
+    },
+    "fireSimulation": {
+      "type": "object",
+      "properties": {
+        "anchor": {
+          "$ref": "#/$defs/localId"
+        },
+        "grid": {
+          "type": "object",
+          "properties": {
+            "voxel_size": {
+              "type": "number",
+              "minimum": 0.005,
+              "maximum": 4
+            },
+            "brick_size": {
+              "enum": [
+                "eight",
+                "sixteen",
+                "thirty_two"
+              ]
+            },
+            "velocity_divisor": {
+              "enum": [
+                "full",
+                "half",
+                "quarter"
+              ]
+            },
+            "smoke_divisor": {
+              "enum": [
+                "full",
+                "half",
+                "quarter"
+              ]
+            },
+            "scalar_correction": {
+              "type": "boolean"
+            },
+            "max_voxels": {
+              "type": "integer",
+              "minimum": 4096,
+              "maximum": 262144
+            },
+            "cutoff": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "ground": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "voxel_size",
+            "brick_size",
+            "velocity_divisor",
+            "smoke_divisor",
+            "scalar_correction",
+            "max_voxels",
+            "cutoff",
+            "ground"
+          ],
+          "additionalProperties": false
+        },
+        "flame": {
+          "type": "object",
+          "properties": {
+            "lifespan": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 5
+            },
+            "heat_rate": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "smoke_rate": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "expansion_rate": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "cooling": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "color": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "brightness": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "opacity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "temperature": {
+              "type": "number",
+              "minimum": 800,
+              "maximum": 10000
+            },
+            "soot_glow": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 5
+            }
+          },
+          "required": [
+            "lifespan",
+            "heat_rate",
+            "smoke_rate",
+            "expansion_rate",
+            "cooling",
+            "color",
+            "brightness",
+            "opacity",
+            "temperature",
+            "soot_glow"
+          ],
+          "additionalProperties": false
+        },
+        "smoke": {
+          "type": "object",
+          "properties": {
+            "dissipation": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "color": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "density": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "scattering": {
+              "type": "number",
+              "minimum": -0.9,
+              "maximum": 0.9
+            },
+            "shadow_density": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            }
+          },
+          "required": [
+            "dissipation",
+            "color",
+            "density",
+            "scattering",
+            "shadow_density"
+          ],
+          "additionalProperties": false
+        },
+        "motion": {
+          "type": "object",
+          "properties": {
+            "buoyancy": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "smoke_weight": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "damping": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "vorticity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            }
+          },
+          "required": [
+            "buoyancy",
+            "smoke_weight",
+            "damping",
+            "vorticity"
+          ],
+          "additionalProperties": false
+        },
+        "fuel": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "ignition_heat": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "burn_rate": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "enabled",
+            "ignition_heat",
+            "burn_rate"
+          ],
+          "additionalProperties": false
+        },
+        "lighting": {
+          "type": "object",
+          "properties": {
+            "illuminate_scene": {
+              "type": "boolean"
+            },
+            "intensity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            }
+          },
+          "required": [
+            "illuminate_scene",
+            "intensity"
+          ],
+          "additionalProperties": false
+        },
+        "rendering": {
+          "type": "object",
+          "properties": {
+            "lighting_divisor": {
+              "enum": [
+                "full",
+                "half",
+                "quarter"
+              ]
+            },
+            "filter": {
+              "enum": [
+                "trilinear",
+                "quadratic",
+                "cubic"
+              ]
+            },
+            "ray_steps": {
+              "type": "integer",
+              "minimum": 8,
+              "maximum": 1024
+            },
+            "half_resolution": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "lighting_divisor",
+            "filter",
+            "ray_steps",
+            "half_resolution"
+          ],
+          "additionalProperties": false
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fireObject"
+          },
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "anchor",
+        "grid",
+        "flame",
+        "smoke",
+        "motion",
+        "fuel",
+        "lighting",
+        "rendering",
+        "objects"
+      ],
+      "additionalProperties": false
+    },
+    "fireObject": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/localId"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "kind": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/fireEmitter"
+            },
+            {
+              "$ref": "#/$defs/fireForce"
+            },
+            {
+              "$ref": "#/$defs/fireCollider"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "enabled",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "fireEmission": {
+      "type": "object",
+      "properties": {
+        "flame": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "heat": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "smoke": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "fuel": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "flame",
+        "heat",
+        "smoke",
+        "fuel"
+      ],
+      "additionalProperties": false
+    },
+    "fireEmitter": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "emitter"
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -100,
+            "maximum": 100
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotation": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "shape": {
+          "enum": [
+            "sphere",
+            "box",
+            "disk",
+            "torus"
+          ]
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 16
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 16
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "emission": {
+          "$ref": "#/$defs/fireEmission"
+        },
+        "velocity": {
+          "type": "object",
+          "properties": {
+            "direction": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "speed": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 50
+            }
+          },
+          "required": [
+            "direction",
+            "speed"
+          ],
+          "additionalProperties": false
+        },
+        "burst_mode": {
+          "type": "boolean"
+        },
+        "burst": {
+          "type": "object",
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 16
+            },
+            "charge": {
+              "$ref": "#/$defs/fireEmission"
+            },
+            "outward_speed": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 50
+            },
+            "variation_period": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 32
+            },
+            "variation_strength": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "radius",
+            "charge",
+            "outward_speed",
+            "variation_period",
+            "variation_strength"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "type",
+        "position",
+        "rotation",
+        "shape",
+        "radius",
+        "size",
+        "emission",
+        "burst_mode",
+        "burst"
+      ],
+      "additionalProperties": false
+    },
+    "fireForce": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "force"
+        },
+        "field": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "wind"
+                },
+                "direction": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "strength": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 50
+                }
+              },
+              "required": [
+                "type",
+                "direction",
+                "strength"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "turbulence"
+                },
+                "strength": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 50
+                },
+                "scale": {
+                  "type": "number",
+                  "minimum": 0.01,
+                  "maximum": 32
+                }
+              },
+              "required": [
+                "type",
+                "strength",
+                "scale"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "vortex"
+                },
+                "center": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "axis": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "strength": {
+                  "type": "number",
+                  "minimum": -50,
+                  "maximum": 50
+                },
+                "radius": {
+                  "type": "number",
+                  "minimum": 0.01,
+                  "maximum": 32
+                },
+                "lift": {
+                  "type": "number",
+                  "minimum": -50,
+                  "maximum": 50
+                },
+                "inward": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 50
+                }
+              },
+              "required": [
+                "type",
+                "center",
+                "axis",
+                "strength",
+                "radius",
+                "lift",
+                "inward"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "radial"
+                },
+                "center": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "strength": {
+                  "type": "number",
+                  "minimum": -50,
+                  "maximum": 50
+                },
+                "radius": {
+                  "type": "number",
+                  "minimum": 0.01,
+                  "maximum": 32
+                }
+              },
+              "required": [
+                "type",
+                "center",
+                "strength",
+                "radius"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/localId"
+          },
+          "maxItems": 32,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "type",
+        "field"
+      ],
+      "additionalProperties": false
+    },
+    "fireCollider": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "collider"
+        },
+        "position": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -100,
+            "maximum": 100
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotation": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -360,
+            "maximum": 360
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "shape": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "sphere"
+                },
+                "radius": {
+                  "type": "number",
+                  "minimum": 0.01,
+                  "maximum": 32
+                }
+              },
+              "required": [
+                "type",
+                "radius"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "box"
+                },
+                "size": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 64
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "required": [
+                "type",
+                "size"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "position",
+        "rotation",
+        "shape"
+      ],
+      "additionalProperties": false
     }
   },
   "x-cell-rng": {

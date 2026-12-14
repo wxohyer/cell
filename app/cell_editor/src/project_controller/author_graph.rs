@@ -303,20 +303,20 @@ pub(super) fn spatial_local_choices(
                 "目标资源不是特效文档",
             ));
         };
-        if effect.anchors.len() + effect.emitters.len() > 8192 {
+        if effect.anchors.len() + effect.emitter_count() > 8192 {
             return Err(error(
                 ProjectSessionErrorCode::BudgetExceeded,
                 "局部目标选择器超出预算",
             ));
         }
-        let mut choices = Vec::with_capacity(effect.anchors.len() + effect.emitters.len());
+        let mut choices = Vec::with_capacity(effect.anchors.len() + effect.emitter_count());
         for anchor in &effect.anchors {
             choices.push(SpatialLocalChoice {
                 label: format!("锚点 · {}", anchor.id.as_str()),
                 reference: scene_editor::effect_anchor_ref(asset, &anchor.id),
             });
         }
-        for emitter in &effect.emitters {
+        for emitter in effect.emitters() {
             choices.push(SpatialLocalChoice {
                 label: format!("发射器 · {}", emitter.id.as_str()),
                 reference: scene_editor::effect_emitter_ref(asset, &emitter.id),

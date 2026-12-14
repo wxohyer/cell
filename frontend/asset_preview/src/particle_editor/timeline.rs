@@ -1,4 +1,4 @@
-//! 粒子编辑器底部多轨时间轴控件（显示各发射器/表面/体积时间窗、Burst 菱形标记与实时播放头）。
+//! 特效工作台的共用时间轴，按系统顺序展示粒子、烟火及其他轨道。
 use super::hierarchy::{ParticleSelection, ParticleVisibilityFilter};
 use cell_3d::effects::EffectAsset;
 use eui::{
@@ -12,10 +12,10 @@ use uuid::Uuid;
 const LABEL_COL_WIDTH: f32 = 112.;
 const RULER_HEIGHT: f32 = 20.;
 const TRACK_HEIGHT: f32 = 22.;
-const MAX_VISIBLE_TRACKS: usize = 5;
 
 #[derive(Clone, Debug, PartialEq)]
 enum TrackKind {
+    Fire,
     Emitter,
     Surface,
     Volume,
@@ -75,16 +75,32 @@ impl ParticleTimelineWidget {
         let (duration_ticks, tracks) = match asset {
             Some(a) => {
                 let mut rows = Vec::new();
-                for (i, e) in a.emitters.iter().enumerate() {
-                    rows.push(TimelineTrack {
-                        key: format!("emitter:{}", e.id.as_str()),
-                        label: e.id.as_str().to_owned(),
-                        kind: TrackKind::Emitter,
-                        window: e.window,
-                        bursts: e.bursts.iter().map(|b| b.tick).collect(),
-                        visible: visibility.is_emitter_visible(&e.id, selected, a),
-                        selected: *selected == ParticleSelection::Emitter(i),
-                    });
+                let mut emitter_index = 0;
+                for (i, system) in a.systems.iter().enumerate() {
+                    if let Some(particles) = system.particles() {
+                        for e in &particles.emitters {
+                            rows.push(TimelineTrack {
+                                key: format!("emitter:{}", e.id.as_str()),
+                                label: super::hierarchy::emitter_name(a, &e.id),
+                                kind: TrackKind::Emitter,
+                                window: e.window,
+                                bursts: e.bursts.iter().map(|b| b.tick).collect(),
+                                visible: visibility.is_emitter_visible(&e.id, selected, a),
+                                selected: *selected == ParticleSelection::Emitter(emitter_index),
+                            });
+                            emitter_index += 1;
+                        }
+                    } else {
+                        rows.push(TimelineTrack {
+                            key: ParticleSelection::System(i).key(a),
+                            label: system.name.clone(),
+                            kind: TrackKind::Fire,
+                            window: [0, a.duration_ticks],
+                            bursts: Vec::new(),
+                            visible: visibility.is_system_visible(i, selected, a),
+                            selected: selected.system_index(a) == Some(i),
+                        });
+                    }
                 }
                 for (i, s) in a.surfaces.iter().enumerate() {
                     rows.push(TimelineTrack {
@@ -149,6 +165,18 @@ impl ParticleTimelineWidget {
         }
     }
 
+    // Keep the selected track in view when a short dock cannot fit every system.
+    fn visible_tracks(&self) -> std::ops::Range<usize> {
+        let count = (((self.bounds.height() - RULER_HEIGHT) / TRACK_HEIGHT).floor() as usize)
+            .min(self.tracks.len());
+        let start = self
+            .tracks
+            .iter()
+            .position(|track| track.selected)
+            .map_or(0, |index| (index + 1).saturating_sub(count));
+        start..start + count
+    }
+
     fn track_area(&self) -> Rect {
         Rect::from_min_max(
             Vec2::new(self.bounds.min.x + LABEL_COL_WIDTH, self.bounds.min.y),
@@ -206,7 +234,9 @@ impl Widget for ParticleTimelineWidget {
                 let local_y = pointer.position.y - self.bounds.min.y;
                 if local_x < LABEL_COL_WIDTH && local_y >= RULER_HEIGHT {
                     let row = ((local_y - RULER_HEIGHT) / TRACK_HEIGHT).floor() as usize;
-                    if let Some(track) = self.tracks.get(row) {
+                    if let Some(row) = self.visible_tracks().nth(row)
+                        && let Some(track) = self.tracks.get(row)
+                    {
                         ctx.emit_action_value(
                             UiActionKind::SelectionChanged,
                             UiActionValue::Selection {
@@ -290,11 +320,8 @@ impl Widget for ParticleTimelineWidget {
         }
 
         // Tracks
-        let visible_rows = (((self.bounds.height() - RULER_HEIGHT) / TRACK_HEIGHT).floor() as usize)
-            .min(MAX_VISIBLE_TRACKS)
-            .min(self.tracks.len());
         let dur_f = f32::from(self.duration_ticks.min(u16::MAX as u32) as u16).max(1.);
-        for (row, track) in self.tracks.iter().take(visible_rows).enumerate() {
+        for (row, track) in self.tracks[self.visible_tracks()].iter().enumerate() {
             let y0 = self.bounds.min.y + RULER_HEIGHT + row as f32 * TRACK_HEIGHT;
             let row_rect = Rect::from_min_max(
                 Vec2::new(self.bounds.min.x, y0),
@@ -320,7 +347,7 @@ impl Widget for ParticleTimelineWidget {
             };
             renderer.draw_text(
                 Vec2::new(self.bounds.min.x + 8., y0 + 5.),
-                &truncate_label(&track.label, 13),
+                &truncate_label(&track.label, if track.label.is_ascii() { 16 } else { 9 }),
                 text_color,
                 10.5,
                 None,
@@ -338,7 +365,7 @@ impl Widget for ParticleTimelineWidget {
             let ink = match track.kind {
                 TrackKind::Emitter => palette.accent,
                 TrackKind::Surface => eui::ThemePalette::blend(palette.accent, palette.danger, 0.5),
-                TrackKind::Volume => palette.warning,
+                TrackKind::Volume | TrackKind::Fire => palette.warning,
             };
             let alpha = if track.visible { 190 } else { 55 };
             let bar_color = Color32::from_rgba_unmultiplied(ink.r(), ink.g(), ink.b(), alpha);

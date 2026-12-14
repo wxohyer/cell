@@ -273,11 +273,23 @@ fn incidentLight(box: FireProBox, p: vec3f) -> vec4f {
   if localField.x + fireProGlow(localField.z) < .00001 {
     return vec4f(0, 0, 0, 1);
   }
+  // A lit scene supplies its own key and view-dependent fire scattering.
+  // Only use the six-direction local estimate for unrepresented emitters.
+  let scene = scattering.attenuation.z > 0.;
+  var incident = vec3f(0.);
+  if scene {
+    if localField.x > .00001 && u.optical.x > 0. {
+      incident = scatteredFire(box,p);
+    }
+    if any(scattering.kinds == vec4u(2u)) {
+      return vec4f(incident, 0.);
+    }
+  }
   let sun = normalize(u.light.xyz);
   let count = u32(u.grid.z);
   let ds = exitDistance(box, p, sun) / f32(count);
   var opticalDepth = 0.0;
-  if u.light.w > 0.0 {
+  if !scene && u.light.w > 0.0 {
     for (var i = 0u; i < count; i++) {
       let f = sampleWorld(box, p + sun * ((f32(i) + .5) * ds));
       opticalDepth += (max(0.0, f.x) * u.optical.z + fireProFlameAbsorption(f, u.grid.w)) * ds;
@@ -312,7 +324,7 @@ fn incidentLight(box: FireProBox, p: vec3f) -> vec4f {
       }
     }
   }
-  return vec4f(glow, exp(-opticalDepth));
+  return vec4f(glow + incident, select(exp(-opticalDepth), 0., scene));
 }
 
 // Light a brick's slot of the selected lighting lattice, with an apron

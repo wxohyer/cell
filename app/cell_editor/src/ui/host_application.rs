@@ -215,6 +215,10 @@ impl EuiApplication for CellEditor {
     }
 
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((path, position)) = input.dropped_file() {
+            self.open_start_page_drop(path, position);
+        }
         self.input_state = EditorInputState {
             delete: input.just_triggered("editor.delete"),
             rename: input.just_triggered("editor.rename"),
@@ -376,6 +380,7 @@ impl EuiApplication for CellEditor {
             || self.ui_resource_author.needs_frame()
             || self.plot_author.needs_frame()
             || self.editor_documents.scene_animation_playing()
+            || (self.editor_area_visible() && self.editor_documents.scene_fire_needs_redraw())
             || self.basic_edits.needs_frame()
             || self.author_views.pan_inertia_active()
             || self.blueprint_views.pan_inertia_active()

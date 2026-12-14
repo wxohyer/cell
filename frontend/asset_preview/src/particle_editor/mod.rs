@@ -1,6 +1,4 @@
-//! 独立粒子资源编辑浏览器模块（归类在 `asset_preview` / AssetView 体系中）。
-//! 与实时烟火编辑器（`fire_editor`）完全解耦，专注解析型粒子发射器、路径、锚点、表面与体积层。
-
+//! 共用的特效层级、属性、粒子曲线和时间轴。
 pub mod curve_panel;
 pub mod curve_preview;
 pub mod guides;
@@ -61,7 +59,7 @@ mod tests {
                 }
             }],
             "paths": [],
-            "emitters": [{
+            "systems":[{"id":"particles","name":"ParticleSystem","enabled":true,"kind":{"type":"particle_system","definition":{"emitters": [{
                 "id": "core_sparks",
                 "anchor": "origin",
                 "transform": {
@@ -93,13 +91,13 @@ mod tests {
                     { "u": 0.0, "value": [1.0, 0.9, 0.5, 1.0] },
                     { "u": 1.0, "value": [0.5, 0.1, 0.0, 0.0] }
                 ]
-            }],
+            }]}}}],
             "surfaces": []
         }))
         .unwrap()
     }
 
-    fn inspector_fixture() -> (
+    pub(super) fn inspector_fixture() -> (
         DeclarativeUi,
         ParticleInspector,
         ProjectAuthorDocument,
@@ -241,7 +239,13 @@ mod tests {
                 .with_value(UiActionValue::Number(180.)),
         );
         assert_eq!(
-            inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
+            inspector
+                .preview_candidate()
+                .unwrap()
+                .2
+                .emitter(0)
+                .unwrap()
+                .rate_per_second,
             180
         );
 
@@ -258,7 +262,14 @@ mod tests {
         let add_btn = inspector.burst_add_button();
         inspector.action(&mut ui, &UiAction::new(add_btn, UiActionKind::Activated));
         assert_eq!(
-            inspector.preview_candidate().unwrap().2.emitters[0].bursts.len(),
+            inspector
+                .preview_candidate()
+                .unwrap()
+                .2
+                .emitter(0)
+                .unwrap()
+                .bursts
+                .len(),
             2
         );
 
@@ -267,10 +278,10 @@ mod tests {
         let Some(EffectAuthorDecision::Apply(req)) = inspector.apply(&mut ui) else {
             panic!("expected Apply decision");
         };
-        assert_eq!(req.definition.emitters[0].rate_per_second, 180);
-        assert_eq!(req.definition.emitters[0].bursts.len(), 2);
+        assert_eq!(req.definition.emitter(0).unwrap().rate_per_second, 180);
+        assert_eq!(req.definition.emitter(0).unwrap().bursts.len(), 2);
         assert!(matches!(
-            req.definition.emitters[0].motion,
+            req.definition.emitter(0).unwrap().motion,
             cell_3d::effects::Motion::Ballistic { cone_degrees, .. } if (cone_degrees - 55.).abs() < 1e-6
         ));
         assert!(
@@ -280,7 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn particle_inspector_ignores_live_fire_assets_and_cancel_restores_emitter() {
+    fn effect_inspector_accepts_fire_assets_and_cancel_restores_emitter() {
         let (mut ui, mut inspector, mut author, lease) = inspector_fixture();
         // Cancel restores emitter draft
         inspector.sync(
@@ -307,12 +318,18 @@ mod tests {
         assert!(inspector.can_cancel());
         assert!(inspector.cancel(&mut ui));
         assert_eq!(
-            inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
+            inspector
+                .preview_candidate()
+                .unwrap()
+                .2
+                .emitter(0)
+                .unwrap()
+                .rate_per_second,
             80
         );
         assert!(!inspector.has_unconfirmed_draft());
 
-        // Switching to a live fire asset clears the particle inspector (fire is separate!)
+        // A Fire-only document uses the same inspector and draft lifecycle.
         author.document.revision += 1;
         author.document.bytes = Arc::new(
             include_bytes!("../../../../three_d/src/effects/fixtures/campfire.fx").to_vec(),
@@ -332,7 +349,7 @@ mod tests {
                 error: None,
             }),
         );
-        assert!(inspector.preview_candidate().is_none());
+        assert!(inspector.preview_candidate().unwrap().2.has_fire());
     }
 
     #[test]
@@ -438,7 +455,7 @@ mod tests {
                 revision: Some(ids.generate()),
             });
         }
-        assert!(effect.fire.is_none());
+        assert!(!effect.has_fire());
         let (guide_frame, _) = build_particle_guides(effect, None, &ParticleSelection::Global);
         assert!(!guide_frame.particles.is_empty());
     }
@@ -482,27 +499,27 @@ mod tests {
             inspector.sync(&mut ui, Some(frame(&next, renewed)));
             assert!(parked.is_none());
             if changed {
-                assert_eq!(inspector.draft().unwrap().emitters.len(), 1);
+                assert_eq!(inspector.draft().unwrap().emitter_count(), 1);
                 assert!(!inspector.has_unconfirmed_draft());
                 assert!(!inspector.can_undo());
                 continue;
             }
             assert_eq!(inspector.selected(), &ParticleSelection::Emitter(1));
             assert!(inspector.undo(&mut ui));
-            assert_eq!(inspector.draft().unwrap().emitters.len(), 1);
+            assert_eq!(inspector.draft().unwrap().emitter_count(), 1);
             assert!(inspector.redo(&mut ui));
             let Some(EffectAuthorDecision::Apply(request)) = inspector.apply(&mut ui) else {
                 panic!("expected a single apply");
             };
             assert_eq!(request.lease, renewed);
             assert_eq!(request.version.project_revision, next.project_revision);
-            assert_eq!(request.definition.emitters.len(), 2);
+            assert_eq!(request.definition.emitter_count(), 2);
             assert!(inspector.apply(&mut ui).is_none());
         }
     }
 
     #[test]
-    fn emitter_add_duplicate_delete_and_last_layer_guard() {
+    fn emitter_add_duplicate_delete_and_empty_system() {
         let (mut ui, mut inspector, author, lease) = inspector_fixture();
         inspector.sync(
             &mut ui,
@@ -519,27 +536,29 @@ mod tests {
             }),
         );
 
-        // Cannot delete the sole analytical layer
+        // An empty system remains a valid editing target.
         let del_btn = inspector.emit_delete_button();
         inspector.action(&mut ui, &UiAction::new(del_btn, UiActionKind::Activated));
-        assert_eq!(inspector.draft().unwrap().emitters.len(), 1);
+        assert_eq!(inspector.draft().unwrap().emitter_count(), 0);
+        inspector.draft().unwrap().validate_committed().unwrap();
+        assert!(inspector.add_emitter(&mut ui));
 
         // Add a new emitter -> selected and valid
         assert!(inspector.add_emitter(&mut ui));
-        assert_eq!(inspector.draft().unwrap().emitters.len(), 2);
+        assert_eq!(inspector.draft().unwrap().emitter_count(), 2);
         assert_eq!(inspector.selected(), &ParticleSelection::Emitter(1));
         assert!(inspector.draft().unwrap().validate_committed().is_ok());
 
         // Duplicate emitter -> unique ID and valid
         let dup_btn = inspector.emit_duplicate_button();
         inspector.action(&mut ui, &UiAction::new(dup_btn, UiActionKind::Activated));
-        assert_eq!(inspector.draft().unwrap().emitters.len(), 3);
+        assert_eq!(inspector.draft().unwrap().emitter_count(), 3);
         assert_eq!(inspector.selected(), &ParticleSelection::Emitter(2));
         assert!(inspector.draft().unwrap().validate_committed().is_ok());
 
         // Delete the duplicated emitter
         inspector.action(&mut ui, &UiAction::new(del_btn, UiActionKind::Activated));
-        assert_eq!(inspector.draft().unwrap().emitters.len(), 2);
+        assert_eq!(inspector.draft().unwrap().emitter_count(), 2);
         assert!(inspector.draft().unwrap().validate_committed().is_ok());
     }
 
@@ -595,7 +614,7 @@ mod tests {
             ),
         );
         assert!(matches!(
-            inspector.draft().unwrap().emitters[0].motion,
+            inspector.draft().unwrap().emitter(0).unwrap().motion,
             cell_3d::effects::Motion::Path { .. }
         ));
         assert!(inspector.draft().unwrap().validate_committed().is_ok());
@@ -668,7 +687,16 @@ mod tests {
         if let Some(act) = curve_panel.action(&UiAction::new(size_rm, UiActionKind::Activated)) {
             inspector.apply_curve_action(&mut ui, act);
         }
-        assert_eq!(inspector.draft().unwrap().emitters[0].size_over_life.len(), 2);
+        assert_eq!(
+            inspector
+                .draft()
+                .unwrap()
+                .emitter(0)
+                .unwrap()
+                .size_over_life
+                .len(),
+            2
+        );
 
         // Add an interior size keyframe at u=0.5, move it to u=0.35, then remove it
         let size_add = curve_panel.size_key_add_button();
@@ -677,7 +705,16 @@ mod tests {
             .unwrap();
         inspector.apply_curve_action(&mut ui, act);
         sync_curves(&mut ui, &inspector, &mut curve_panel);
-        assert_eq!(inspector.draft().unwrap().emitters[0].size_over_life.len(), 3);
+        assert_eq!(
+            inspector
+                .draft()
+                .unwrap()
+                .emitter(0)
+                .unwrap()
+                .size_over_life
+                .len(),
+            3
+        );
 
         let size_u = curve_panel.size_key_u_widget();
         curve_panel.action(&UiAction::new(size_u, UiActionKind::EditStarted));
@@ -689,7 +726,16 @@ mod tests {
             .unwrap();
         inspector.apply_curve_action(&mut ui, act);
         assert!(
-            (inspector.draft().unwrap().emitters[0].size_over_life[1].u - 0.35).abs() < 1e-9
+            (inspector
+                .draft()
+                .unwrap()
+                .emitter(0)
+                .unwrap()
+                .size_over_life[1]
+                .u
+                - 0.35)
+                .abs()
+                < 1e-9
         );
         assert!(inspector.draft().unwrap().validate_committed().is_ok());
 
@@ -699,7 +745,16 @@ mod tests {
             .action(&UiAction::new(color_add, UiActionKind::Activated))
             .unwrap();
         inspector.apply_curve_action(&mut ui, act);
-        assert_eq!(inspector.draft().unwrap().emitters[0].color_over_life.len(), 3);
+        assert_eq!(
+            inspector
+                .draft()
+                .unwrap()
+                .emitter(0)
+                .unwrap()
+                .color_over_life
+                .len(),
+            3
+        );
         assert!(inspector.draft().unwrap().validate_committed().is_ok());
 
         // Remove the interior size keyframe
@@ -707,7 +762,16 @@ mod tests {
             .action(&UiAction::new(size_rm, UiActionKind::Activated))
             .unwrap();
         inspector.apply_curve_action(&mut ui, act);
-        assert_eq!(inspector.draft().unwrap().emitters[0].size_over_life.len(), 2);
+        assert_eq!(
+            inspector
+                .draft()
+                .unwrap()
+                .emitter(0)
+                .unwrap()
+                .size_over_life
+                .len(),
+            2
+        );
     }
 
     #[test]
@@ -889,7 +953,7 @@ mod tests {
         assert!(inspector.add_emitter(&mut ui));
         assert!(inspector.add_path(&mut ui));
         assert!(inspector.can_undo());
-        assert_eq!(inspector.draft().unwrap().emitters.len(), 2);
+        assert_eq!(inspector.draft().unwrap().emitter_count(), 2);
         assert_eq!(inspector.draft().unwrap().paths.len(), 1);
         assert_eq!(
             inspector.diff_summary().as_deref(),
@@ -899,20 +963,20 @@ mod tests {
         // Undo path -> back to 0 paths, still dirty
         assert!(inspector.undo(&mut ui));
         assert!(inspector.draft().unwrap().paths.is_empty());
-        assert_eq!(inspector.draft().unwrap().emitters.len(), 2);
+        assert_eq!(inspector.draft().unwrap().emitter_count(), 2);
         assert!(inspector.can_redo());
         assert_eq!(inspector.diff_summary().as_deref(), Some("发射器 +1"));
 
         // Undo emitter -> back to baseline, no longer dirty
         assert!(inspector.undo(&mut ui));
-        assert_eq!(inspector.draft().unwrap().emitters.len(), 1);
+        assert_eq!(inspector.draft().unwrap().emitter_count(), 1);
         assert!(!inspector.has_unconfirmed_draft());
         assert!(!inspector.can_undo());
         assert_eq!(inspector.diff_summary().as_deref(), Some("无变更"));
 
         // Redo emitter -> restored cleanly
         assert!(inspector.redo(&mut ui));
-        assert_eq!(inspector.draft().unwrap().emitters.len(), 2);
+        assert_eq!(inspector.draft().unwrap().emitter_count(), 2);
         assert!(inspector.has_unconfirmed_draft());
     }
 
@@ -947,7 +1011,13 @@ mod tests {
         let gen1 = inspector.preview_candidate().unwrap().1;
         assert!(gen1 > gen0);
         assert_eq!(
-            inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
+            inspector
+                .preview_candidate()
+                .unwrap()
+                .2
+                .emitter(0)
+                .unwrap()
+                .rate_per_second,
             120
         );
         assert!(!inspector.can_undo());
@@ -960,7 +1030,13 @@ mod tests {
         let gen2 = inspector.preview_candidate().unwrap().1;
         assert!(gen2 > gen1);
         assert_eq!(
-            inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
+            inspector
+                .preview_candidate()
+                .unwrap()
+                .2
+                .emitter(0)
+                .unwrap()
+                .rate_per_second,
             140
         );
         assert!(!inspector.can_undo());
@@ -971,7 +1047,13 @@ mod tests {
                 .with_value(UiActionValue::Number(150.)),
         );
         assert_eq!(
-            inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
+            inspector
+                .preview_candidate()
+                .unwrap()
+                .2
+                .emitter(0)
+                .unwrap()
+                .rate_per_second,
             150
         );
         assert!(inspector.can_undo());
@@ -984,19 +1066,37 @@ mod tests {
                 .with_value(UiActionValue::Number(300.)),
         );
         assert_eq!(
-            inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
+            inspector
+                .preview_candidate()
+                .unwrap()
+                .2
+                .emitter(0)
+                .unwrap()
+                .rate_per_second,
             300
         );
         inspector.action(&mut ui, &UiAction::new(rate_id, UiActionKind::EditCancelled));
         assert_eq!(
-            inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
+            inspector
+                .preview_candidate()
+                .unwrap()
+                .2
+                .emitter(0)
+                .unwrap()
+                .rate_per_second,
             150
         );
 
         // Single undo reverts the first confirmed edit cleanly back to baseline (80)
         assert!(inspector.undo(&mut ui));
         assert_eq!(
-            inspector.preview_candidate().unwrap().2.emitters[0].rate_per_second,
+            inspector
+                .preview_candidate()
+                .unwrap()
+                .2
+                .emitter(0)
+                .unwrap()
+                .rate_per_second,
             80
         );
         assert!(!inspector.can_undo());

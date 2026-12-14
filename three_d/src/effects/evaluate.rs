@@ -3,7 +3,7 @@ use crate::{
     asset::{AssetError, AssetResult, require},
     runtime::TimeSample,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ParticleId {
     pub emitter: LocalId,
@@ -43,8 +43,22 @@ pub struct AtlasFrame {
     pub index: u32,
     pub padding_pixels: u32,
 }
+/// Immutable solver request. The GPU field belongs to a view, never to a snapshot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FireDraw {
+    pub system: LocalId,
+    pub definition: Arc<FireSimulationDefinition>,
+    pub local_to_world: [[f64; 4]; 4],
+    pub local_wind: EffectWind,
+    pub seed: u32,
+    pub tint: [f32; 4],
+    pub phase_ticks: f64,
+    pub cycle: i64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EffectFrame {
+    pub fire: Vec<FireDraw>,
     pub particles: Vec<ParticleDraw>,
     pub surfaces: Vec<SurfaceDraw>,
     pub volumes: Vec<VolumeDraw>,
@@ -72,6 +86,7 @@ impl Default for EffectInstance {
 pub struct EffectProgram {
     asset: EffectAsset,
     paths: BTreeMap<LocalId, CompiledPath>,
+    fire: Vec<(LocalId, Arc<FireSimulationDefinition>)>,
 }
 #[derive(Clone, Debug)]
 struct PathPoint {
@@ -97,6 +112,15 @@ impl EffectAsset {
             .collect();
         Ok(EffectProgram {
             asset: self.clone(),
+            fire: self
+                .systems
+                .iter()
+                .filter(|s| s.enabled)
+                .filter_map(|s| {
+                    s.fire()
+                        .map(|definition| (s.id.clone(), Arc::new(definition.clone())))
+                })
+                .collect(),
             paths,
         })
     }
@@ -185,7 +209,30 @@ impl EffectProgram {
             0
         };
         let seed = instance.seed_override.unwrap_or(self.asset.seed);
-        for e in &self.asset.emitters {
+        for (system, definition) in &self.fire {
+            let local_to_world = self.anchor(&definition.anchor, instance);
+            frame.fire.push(FireDraw {
+                system: system.clone(),
+                definition: definition.clone(),
+                local_to_world,
+                local_wind: self.asset.wind.in_local_space(local_to_world)?,
+                seed,
+                tint: std::array::from_fn(|i| {
+                    let gain = if i == 3 { 1. } else { instance.intensity };
+                    (instance.tint[i] * gain) as f32
+                }),
+                phase_ticks: phase,
+                cycle,
+            });
+        }
+        for e in self
+            .asset
+            .systems
+            .iter()
+            .filter(|system| system.enabled)
+            .filter_map(EffectSystem::particles)
+            .flat_map(|system| &system.emitters)
+        {
             let matrix = matrix_mul(self.anchor(&e.anchor, instance), e.transform.matrix());
             let first_particle = frame.particles.len();
             let history = controls.and_then(|c| c.emitters.get(&e.id));
@@ -372,6 +419,13 @@ impl EffectProgram {
         let scale = (0..3)
             .map(|i| matrix[i][0].hypot(matrix[i][1]).hypot(matrix[i][2]))
             .fold(0., f64::max);
+        let mut position = transform_point(matrix, local);
+        if matches!(e.motion, Motion::Ballistic { .. }) && !self.asset.wind.is_calm() {
+            let seconds = age / f64::from(TICK_RATE);
+            for (point, wind) in position.iter_mut().zip(self.asset.wind.0) {
+                *point += 0.5 * f64::from(wind) * seconds * seconds;
+            }
+        }
         frame.particles.push(ParticleDraw {
             id: ParticleId {
                 emitter: e.id.clone(),
@@ -379,7 +433,7 @@ impl EffectProgram {
                 kind,
                 index,
             },
-            position: transform_point(matrix, local),
+            position,
             size: sample_scalar(&e.size_over_life, u) * scale,
             color: color(sample_array(&e.color_over_life, u), instance.tint),
             output: output(&e.output, age / 120., u, instance.intensity),

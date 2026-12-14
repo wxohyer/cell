@@ -8,7 +8,9 @@ use crate::particle_editor::{
 use cell_3d::asset::*;
 use cell_3d::{effects::*, projection::WorldBounds, runtime::TimeSample};
 use cell_graphics::paint_image::ExternalImageId;
-use effect_render_shared::{build_render_resources, program_bounds, resolve};
+use effect_render_shared::{
+    build_render_resources, program_bounds, resolve, simulation_bounds, transformed_bounds, union,
+};
 use eui_winit::UiGpuFrame;
 use math::{Rect, Vec2};
 use render::{effects::*, three_d::*};
@@ -39,7 +41,7 @@ pub struct EffectPreview {
     sampled: Option<(TimeSample, usize)>,
     visibility: ParticleVisibilityFilter,
     selected: ParticleSelection,
-    pub(super) fire: Option<FireEffectPreview>,
+    pub(super) fire: FireEffectPreview,
     #[cfg(test)]
     sample_evaluations: u64,
 }
@@ -75,7 +77,7 @@ impl Default for EffectPreview {
             sampled: None,
             visibility: ParticleVisibilityFilter::default(),
             selected: ParticleSelection::Global,
-            fire: None,
+            fire: FireEffectPreview::default(),
             #[cfg(test)]
             sample_evaluations: 0,
         }
@@ -85,10 +87,12 @@ impl EffectPreview {
     /// Install render data from the runtime's frozen, supplied Effect. This
     /// path never advances time or reads the author's currently open document.
     pub fn set_frozen_builtin_effect(&mut self, asset: &EffectAsset) -> Result<(), String> {
-        if !Self::uses_builtin_resources(asset) {
-            return Err("当前独立蓝图试跑只支持内置粒子资源；资产引用和程序火焰请使用作者预览".into());
+        if asset.has_fire() || !Self::uses_builtin_resources(asset) {
+            return Err(
+                "当前独立蓝图试跑只支持内置粒子资源；资产引用和程序火焰请使用作者预览".into(),
+            );
         }
-        self.install_builtin_particle_program(asset)
+        self.install_builtin_program(asset)
     }
 
     /// Present an already evaluated runtime sample without resampling defaults.
@@ -113,7 +117,8 @@ impl EffectPreview {
         self.guide_frame = Default::default();
         self.guide_resources = Default::default();
         self.gpu = None;
-        self.fire = None;
+        self.fire = FireEffectPreview::default();
+        self.bounds = None;
     }
     pub fn volume_count(&self) -> usize {
         self.frame.volumes.len()
@@ -143,6 +148,25 @@ impl EffectPreview {
         let bounds = self
             .asset()
             .and_then(|asset| {
+                if let ParticleSelection::System(i) = self.selected {
+                    let system = asset.systems.get(i)?;
+                    if let Some(fire) = system.fire() {
+                        let anchor = asset.anchors.iter().find(|a| a.id == fire.anchor)?;
+                        return Some(transformed_bounds(
+                            simulation_bounds(fire)?,
+                            anchor.preview_transform.matrix(),
+                        ));
+                    }
+                    return system
+                        .particles()?
+                        .emitters
+                        .iter()
+                        .filter_map(|e| {
+                            ParticleTransformTarget::Emitter(e.id.clone())
+                                .focus_bounds(asset, self.bounds)
+                        })
+                        .reduce(union);
+                }
                 ParticleTransformTarget::selected(asset, &self.selected)?
                     .focus_bounds(asset, self.bounds)
             })
@@ -169,6 +193,9 @@ impl EffectPreview {
             None => None,
         };
         // 移动过程复用已授权的资源和取景范围，只重新采样当前播放时刻。
+        if let Some(active) = program.as_ref().or(self.program.as_ref()) {
+            self.fire.update(active.asset())?;
+        }
         self.spatial_draft = program;
         self.sampled = None;
         self.refresh_guides();
@@ -176,11 +203,14 @@ impl EffectPreview {
     }
     fn refresh_guides(&mut self) {
         if let Some(program) = self.spatial_draft.as_ref().or(self.program.as_ref()) {
+            self.fire
+                .set_visibility(program.asset(), &self.visibility, &self.selected);
             (self.guide_frame, self.guide_resources) = build_particle_guides_with_palette(
                 program.asset(),
                 self.bounds,
                 &self.selected,
                 self.guide_palette,
+                &self.visibility,
             );
         }
     }
@@ -197,7 +227,7 @@ impl EffectPreview {
         }
     }
     pub fn is_ready(&self) -> bool {
-        self.program.is_some() || self.fire.is_some()
+        self.program.is_some()
     }
     pub fn is_once(&self) -> bool {
         self.program
@@ -248,7 +278,6 @@ impl EffectPreview {
             |b| snapshot.blocks.get(&b.blob).map(AsRef::as_ref),
             &snapshot.prepared,
         )?;
-        let bounds = program_bounds(&program, &resources)?;
         let metadata = (
             f64::from(asset.duration_ticks) / 120.,
             asset.play_mode == PlayMode::Periodic,
@@ -256,23 +285,25 @@ impl EffectPreview {
         if self.source.as_ref().map(|s| s.root) != Some(snapshot.root) {
             self.fit_requested = true;
         }
+        if self
+            .source
+            .as_ref()
+            .is_some_and(|s| s.project != snapshot.project || s.root.asset != snapshot.root.asset)
+        {
+            self.clear_resources();
+        }
+        self.install_program(program, Some(resources))?;
         self.candidate_key = None;
         self.source = Some(snapshot);
         self.builtin_author = None;
-        self.program = Some(program);
-        self.sampled = None;
-        self.resources = resources;
-        self.bounds = bounds;
-        self.refresh_guides();
         Ok(metadata)
     }
 
     pub(super) fn uses_builtin_resources(asset: &EffectAsset) -> bool {
-        asset.fire.is_none()
-            && asset
-                .resources
-                .iter()
-                .all(|resource| matches!(resource.source, EffectResourceSource::Builtin { .. }))
+        asset
+            .resources
+            .iter()
+            .all(|resource| matches!(resource.source, EffectResourceSource::Builtin { .. }))
     }
 
     pub(super) fn set_builtin_author(
@@ -280,8 +311,15 @@ impl EffectPreview {
         version: crate::effect_author_inspector::EffectAuthorVersion,
         asset: &EffectAsset,
     ) -> Result<(), String> {
+        if self
+            .builtin_author
+            .is_some_and(|old| old.asset != version.asset || old.project != version.project)
+        {
+            self.clear_resources();
+            self.fit_requested = true;
+        }
         if self.builtin_author.is_none() || self.asset() != Some(asset) {
-            self.install_builtin_particle_program(asset)?;
+            self.install_builtin_program(asset)?;
         }
         self.source = None;
         self.candidate_key = None;
@@ -289,7 +327,7 @@ impl EffectPreview {
         Ok(())
     }
 
-    fn install_builtin_particle_program(&mut self, asset: &EffectAsset) -> Result<(), String> {
+    fn install_builtin_program(&mut self, asset: &EffectAsset) -> Result<(), String> {
         if !Self::uses_builtin_resources(asset) {
             return Err("粒子特效的项目资源引用需要先授权加载".into());
         }
@@ -313,7 +351,21 @@ impl EffectPreview {
                 &Default::default(),
             )?)
         };
+        self.install_program(program, resources)
+    }
+
+    fn install_program(
+        &mut self,
+        program: EffectProgram,
+        resources: Option<EffectRenderResources>,
+    ) -> Result<(), String> {
         let bounds = program_bounds(&program, resources.as_ref().unwrap_or(&self.resources))?;
+        let asset = program.asset();
+        let had_fire = self.fire.is_active();
+        self.fire.update(asset)?;
+        self.spatial_draft = None;
+        self.fit_requested |=
+            self.bounds.is_none() && bounds.is_some() || !had_fire && self.fire.is_active();
         self.program = Some(program);
         if let Some(resources) = resources {
             self.resources = resources;
@@ -335,22 +387,9 @@ impl EffectPreview {
         if self.candidate_key == Some(key) {
             return Ok(());
         }
-        if candidate.fire.is_some() {
-            if self.fire.is_none()
-                || self.candidate_key.is_some_and(|(old, _)| {
-                    old.project != version.project || old.asset != version.asset
-                })
-            {
-                self.clear_resources();
-            }
-            // 烟火只消费已授权的当前定义。拖动时直接更新数值，复用 GPU 场。
-            self.bounds = self.update_fire(candidate)?;
-            self.candidate_key = Some(key);
-            return Ok(());
-        }
         if self.builtin_author == Some(version) {
             if self.asset() != Some(candidate) {
-                self.install_builtin_particle_program(candidate)?;
+                self.install_builtin_program(candidate)?;
             }
             self.candidate_key = Some(key);
             return Ok(());
@@ -370,26 +409,9 @@ impl EffectPreview {
             return Err("Effect 资源引用已改变，等待重新授权加载；未套用旧纹理".into());
         }
         let program = candidate.compile().map_err(|e| e.to_string())?;
-        let bounds = program_bounds(&program, &self.resources)?;
-        self.program = Some(program);
-        self.sampled = None;
-        self.bounds = bounds;
-        self.refresh_guides();
+        self.install_program(program, None)?;
         self.candidate_key = Some(key);
         Ok(())
-    }
-    fn update_fire(&mut self, asset: &EffectAsset) -> Result<Option<WorldBounds>, String> {
-        let Some(settings) = &asset.fire else {
-            self.fire = None;
-            return Ok(None);
-        };
-        if let Some(preview) = &mut self.fire {
-            preview.update(settings, asset.seed)?;
-        } else {
-            self.fire = Some(FireEffectPreview::new(settings, asset.seed)?);
-            self.fit_requested = true;
-        }
-        Ok(Some(FireEffectPreview::bounds(settings)))
     }
     pub fn sample(&mut self, time: TimeSample) -> Result<usize, String> {
         if let Some((sample, count)) = self.sampled
@@ -421,9 +443,7 @@ impl EffectPreview {
             gpu.effects.cancel_pending_uploads();
         }
         self.deferred = false;
-        if let Some(fire) = &mut self.fire {
-            fire.suspend();
-        }
+        self.fire.suspend();
     }
     pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         eui_winit::FrameDemand {
@@ -462,9 +482,7 @@ impl EffectPreview {
         bounds: Rect,
     ) -> Result<(), String> {
         self.deferred = false;
-        if let Some(fire) = &mut self.fire {
-            fire.mark_encoded(false);
-        }
+        self.fire.mark_encoded(false);
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. {
             return Ok(());
@@ -520,7 +538,8 @@ impl EffectPreview {
         let gpu = self.gpu.as_mut().unwrap();
         gpu.view.set_viewport_palette(Some(palette));
         let raw = size * frame.scale_factor;
-        let down = if self.fire.is_some() {
+        self.fire.prepare(frame.context)?;
+        let down = if self.fire.is_active() {
             (MAX_SIZE[0] / raw.x.max(1.))
                 .min(MAX_SIZE[1] / raw.y.max(1.))
                 .min(1.)
@@ -599,28 +618,25 @@ impl EffectPreview {
             clear,
         };
         let mut overlay_error = None;
-        if let Some(fire) = &mut self.fire {
-            fire.prepare(frame.context)?;
-        }
-        let result = if prepared.has_volumes() || self.fire.is_some() {
+        let result = if prepared.has_volumes() || self.fire.is_active() {
             gpu.scene.encode_with_linear_depth_overlay(
                 &mut gpu.view,
                 frame.encoder,
                 scene_frame,
                 environment.as_ref(),
                 |encoder, hdr, depth| {
+                    // 依系统顺序叠加烟火，随后再画粒子、表面与选中轮廓。
+                    if self.fire.is_active()
+                        && let Err(error) = self.fire.encode(encoder, camera, hdr, depth)
+                    {
+                        overlay_error = Some(error);
+                        return;
+                    }
                     if let Err(error) = gpu
                         .effects
                         .encode_with_depth(&prepared, encoder, hdr, depth)
                     {
                         overlay_error = Some(error.to_string());
-                    }
-                    if overlay_error.is_none()
-                        && let Some(fire) = &mut self.fire
-                        && let Err(error) =
-                            fire.encode(encoder, camera, [width, height], hdr, depth)
-                    {
-                        overlay_error = Some(error);
                     }
                 },
             )
@@ -637,11 +653,7 @@ impl EffectPreview {
         .and_then(|()| overlay_error.map_or(Ok(()), Err));
         gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
-        if result.is_ok()
-            && let Some(fire) = &mut self.fire
-        {
-            fire.mark_encoded(true);
-        }
+        self.fire.mark_encoded(result.is_ok());
         result
     }
 }

@@ -11,7 +11,11 @@ pub(crate) enum SavedOpenDocument {
 }
 
 impl SavedOpenDocument {
-    fn decode(source: &ProjectDocumentSnapshot) -> Result<Self, ProjectTaskFailure> {
+    async fn decode(
+        documents: &cell_project::ProjectDocumentProjectHandle,
+        source: &ProjectDocumentSnapshot,
+        selected_at: std::time::Instant,
+    ) -> Result<Self, ProjectTaskFailure> {
         let unsupported = || {
             ProjectTaskFailure::Session(ProjectSessionPortError::new(
                 ProjectSessionErrorCode::Unsupported,
@@ -33,14 +37,48 @@ impl SavedOpenDocument {
                         error.to_string(),
                     ))
                 }),
-            db::AssetKind::Scene => document_project::scene_projection(
-                source,
-                cell_3d::display::ResourceDemand::FULL,
-                true,
-                &|| false,
-            )
-            .map(|scene| Self::Scene(Arc::new(scene)))
-            .map_err(ProjectTaskFailure::Session),
+            db::AssetKind::Scene | db::AssetKind::Prefab => {
+                let scene = if source.working.referenced_assets().is_empty() {
+                    document_project::standalone_scene_projection(
+                        source,
+                        cell_3d::display::ResourceDemand::FULL,
+                        true,
+                        &|| false,
+                    )
+                } else {
+                    // Disposable read port only. A Saved snapshot must never become
+                    // the controller's editable document or seed an author root.
+                    let port =
+                        SelectedDocumentPort::mount(documents.clone(), None, None, selected_at)
+                            .map_err(ProjectTaskFailure::Session)?;
+                    let version = cell_3d::projection::ResourceVersion {
+                        asset: source.asset.id,
+                        revision: source.asset.current_revision.ok_or_else(unsupported)?,
+                    };
+                    document_project::saved_scene_projection(
+                        &port,
+                        version,
+                        source.asset.kind.clone(),
+                        scene_editor::SceneSnapshotRequest {
+                            project: source.baseline.project(),
+                            revision: documents
+                                .current_revision()
+                                .map_err(ProjectTaskFailure::Session)?,
+                            limits: SceneSnapshotLimits {
+                                projection: document_project::preview_projection_limits(),
+                                max_resource_bytes: 96 * 1024 * 1024,
+                                ..Default::default()
+                            },
+                            context: OperationContext::default().with_budget(128 * 1024 * 1024),
+                        },
+                        None,
+                    )
+                    .await
+                };
+                scene
+                    .map(|scene| Self::Scene(Arc::new(scene)))
+                    .map_err(ProjectTaskFailure::Session)
+            }
             _ => Err(unsupported()),
         }
     }
@@ -71,12 +109,17 @@ pub(crate) struct DocumentOpenFrame {
 pub(super) struct SavedOpenProof {
     source: std::sync::Weak<dyn cell_project::ProjectDocumentSessionPort + Send + Sync>,
     baseline: cell_project::ProjectDocumentBaseline,
+    resources: Vec<AssetId>,
 }
 
 impl SavedOpenProof {
     pub(super) fn valid(&self) -> bool {
         self.source.upgrade().is_some_and(|source| {
             pollster::block_on(source.recheck_saved_document(self.baseline)).is_ok()
+                && self
+                    .resources
+                    .iter()
+                    .all(|asset| source.authorize_asset_view(*asset).is_ok())
         })
     }
 }
@@ -211,7 +254,15 @@ impl NativeOpen {
             .await
             .map_err(ProjectTaskFailure::Session)?;
         trace_stage(selected_at, "source_read");
-        let document = SavedOpenDocument::decode(&saved)?;
+        let document = SavedOpenDocument::decode(source, &saved, selected_at).await?;
+        let resources = match &document {
+            SavedOpenDocument::Scene(scene) => scene
+                .resource_provenances()
+                .into_iter()
+                .flat_map(|origins| origins.keys().map(|version| version.asset))
+                .collect(),
+            _ => Vec::new(),
+        };
         trace_stage(selected_at, "domain_decoded");
         Ok(SavedOpenPreview {
             generation,
@@ -224,6 +275,7 @@ impl NativeOpen {
             proof: SavedOpenProof {
                 source: Arc::downgrade(source),
                 baseline: saved.baseline,
+                resources,
             },
             selected_at,
             presented: false,
@@ -403,6 +455,9 @@ impl ProjectController {
         }
     }
 }
+
+#[cfg(all(test, feature = "memory-authoring-test"))]
+mod mixed_effect_tests;
 
 #[cfg(all(test, feature = "memory-authoring-test"))]
 mod document_open_tests {

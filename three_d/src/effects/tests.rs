@@ -58,9 +58,9 @@ fn periodic_boundary_has_canonical_smoke_tail() {
 #[test]
 fn fractional_rate_birth_and_death_are_half_open() {
     let mut a = asset();
-    a.emitters.truncate(1);
+    a.systems[0].particles_mut().unwrap().emitters.truncate(1);
     a.surfaces.clear();
-    let e = &mut a.emitters[0];
+    let e = a.emitter_mut(0).unwrap();
     e.window = [0, 240];
     e.rate_per_second = 160;
     e.lifetime_ticks = [12, 12];
@@ -75,7 +75,7 @@ fn once_rejects_truncated_lifetime_and_does_not_wrap_negative() {
     let mut a = asset();
     a.play_mode = PlayMode::Once;
     assert!(a.validate().is_err());
-    a.emitters.truncate(1);
+    a.systems[0].particles_mut().unwrap().emitters.truncate(1);
     a.surfaces.clear();
     let p = a.compile().unwrap();
     assert!(sample(&p, -1.).particles.is_empty());
@@ -86,14 +86,14 @@ fn once_rejects_truncated_lifetime_and_does_not_wrap_negative() {
 fn invalid_ranges_refs_paths_and_budget_rejected() {
     let base = asset();
     let mut a = base.clone();
-    a.emitters[0].anchor = LocalId::new("missing").unwrap();
+    a.emitter_mut(0).unwrap().anchor = LocalId::new("missing").unwrap();
     assert!(a.validate().is_err());
     a = base.clone();
     a.paths[0].segments[0] = [[0.; 3]; 4];
     assert!(a.validate().is_err());
     a = base.clone();
-    a.emitters[0].rate_per_second = 4096;
-    a.emitters[0].lifetime_ticks = [960, 960];
+    a.emitter_mut(0).unwrap().rate_per_second = 4096;
+    a.emitter_mut(0).unwrap().lifetime_ticks = [960, 960];
     assert!(matches!(a.validate(), Err(AssetError::Budget)));
     a = base;
     a.anchors[0].preview_transform.rotation = [0.; 4];
@@ -132,14 +132,14 @@ fn parser_rejects_unknown_duplicate_and_nested_fields() {
 #[test]
 fn emitter_transform_and_anchor_are_both_applied() {
     let mut a = asset();
-    a.emitters.truncate(1);
+    a.systems[0].particles_mut().unwrap().emitters.truncate(1);
     a.surfaces.clear();
-    a.emitters[0].motion = Motion::Ballistic {
+    a.emitter_mut(0).unwrap().motion = Motion::Ballistic {
         speed: [0., 0.],
         cone_degrees: 0.,
         acceleration: [0.; 3],
     };
-    a.emitters[0].transform.translation = [1., 2., 3.];
+    a.emitter_mut(0).unwrap().transform.translation = [1., 2., 3.];
     a.anchors[0].preview_transform.translation = [4., 5., 6.];
     let f = sample(&a.compile().unwrap(), 0.);
     assert_eq!(f.particles[0].position, [5., 7., 9.]);
@@ -147,9 +147,9 @@ fn emitter_transform_and_anchor_are_both_applied() {
 #[test]
 fn flipbook_uses_age_not_global_time_and_validates_padding() {
     let mut a = asset();
-    a.emitters.truncate(1);
+    a.systems[0].particles_mut().unwrap().emitters.truncate(1);
     a.surfaces.clear();
-    a.emitters[0].output.flipbook = Some(Flipbook {
+    a.emitter_mut(0).unwrap().output.flipbook = Some(Flipbook {
         columns: 4,
         rows: 4,
         first_frame: 2,
@@ -163,7 +163,7 @@ fn flipbook_uses_age_not_global_time_and_validates_padding() {
     });
     let f = sample(&a.compile().unwrap(), 10.);
     assert_eq!(f.particles[0].output.frame.unwrap().index, 7);
-    let atlas = a.emitters[0].output.flipbook.unwrap();
+    let atlas = a.emitter(0).unwrap().output.flipbook.unwrap();
     assert!(atlas.validate_dimensions(16, 16).is_err());
     atlas.validate_dimensions(128, 128).unwrap();
 }
@@ -229,9 +229,9 @@ fn stable_resource_bind_reference_discovery_and_copy() {
 #[test]
 fn maximal_single_burst_is_accepted_and_bounded() {
     let mut a = asset();
-    a.emitters.truncate(1);
+    a.systems[0].particles_mut().unwrap().emitters.truncate(1);
     a.surfaces.clear();
-    let e = &mut a.emitters[0];
+    let e = a.emitter_mut(0).unwrap();
     e.rate_per_second = 0;
     e.bursts = vec![Burst {
         tick: 0,
@@ -244,9 +244,9 @@ fn maximal_single_burst_is_accepted_and_bounded() {
 #[test]
 fn maximal_continuous_rate_is_bounded_at_death_boundary() {
     let mut a = asset();
-    a.emitters.truncate(1);
+    a.systems[0].particles_mut().unwrap().emitters.truncate(1);
     a.surfaces.clear();
-    let e = &mut a.emitters[0];
+    let e = a.emitter_mut(0).unwrap();
     e.rate_per_second = 4096;
     e.window = [0, 960];
     e.lifetime_ticks = [120, 120];
@@ -295,6 +295,11 @@ fn sample_particle_effects_validate_and_evaluate() {
             include_bytes!("../../../examples/particles/06_fireworks.fx"),
             120.0,
         ),
+        (
+            "07_campfire_sparks",
+            include_bytes!("../../../examples/particles/07_campfire_sparks.fx"),
+            120.0,
+        ),
     ];
     for (name, bytes, tick) in samples {
         let doc = AssetDocument::decode(bytes)
@@ -302,10 +307,7 @@ fn sample_particle_effects_validate_and_evaluate() {
         let AssetData::Effect(effect) = doc.data else {
             panic!("sample {name} is not an Effect");
         };
-        assert!(
-            effect.fire.is_none(),
-            "sample {name} must not set live fire config"
-        );
+        assert_eq!(effect.has_fire(), *name == "07_campfire_sparks");
         effect
             .validate_committed()
             .unwrap_or_else(|e| panic!("sample {name} failed validate_committed: {e:?}"));
@@ -318,4 +320,57 @@ fn sample_particle_effects_validate_and_evaluate() {
             "sample {name} produced 0 particles at tick {tick}"
         );
     }
+}
+
+#[test]
+fn mixed_system_samples_bind_by_anchor_id_and_share_phase_appearance_and_wind() {
+    let AssetData::Effect(mut a) = AssetDocument::decode(include_bytes!(
+        "../../../examples/particles/07_campfire_sparks.fx"
+    ))
+    .unwrap()
+    .data
+    else {
+        unreachable!()
+    };
+    let other = ops::add_default_anchor(&mut a).unwrap();
+    a.anchors[other].preview_transform.translation = [55., 0., 0.];
+    a.anchors.swap(0, other);
+    assert!(ops::delete_anchor(&mut a, other).is_err());
+    let mut instance = EffectInstance {
+        tint: [0.25, 0.75, 1., 0.5],
+        intensity: 2.,
+        seed_override: Some(99),
+        ..Default::default()
+    };
+    let pose = EffectTransform {
+        translation: [2., 3., 4.],
+        scale: [2., 1., 1.],
+        ..Default::default()
+    };
+    instance
+        .anchors
+        .insert(a.anchors[other].id.clone(), pose.matrix());
+    instance.anchors.insert(
+        a.anchors[0].id.clone(),
+        a.anchors[0].preview_transform.matrix(),
+    );
+    let program = a.compile().unwrap();
+    let time = TimeSample::from_ticks(1080.5, 33).unwrap();
+    let f = program.evaluate(time, &instance).unwrap();
+    let layer = &f.fire[0];
+    assert_eq!(layer.local_to_world, pose.matrix());
+    assert_eq!(layer.tint, [0.5, 1.5, 2., 0.5]);
+    assert_eq!(layer.local_wind.0, [0.21, 0., 0.]);
+    assert_eq!((layer.cycle, layer.phase_ticks, layer.seed), (1, 120.5, 99));
+    assert!(!f.particles.is_empty());
+    instance.enabled = false;
+    assert_eq!(
+        program.evaluate(time, &instance).unwrap(),
+        EffectFrame::default()
+    );
+    a.systems[0].enabled = false;
+    let f = sample(&a.compile().unwrap(), 120.);
+    assert!(f.fire.is_empty() && !f.particles.is_empty());
+    a.systems[0].fire_mut().unwrap().anchor = LocalId::new("missing").unwrap();
+    assert!(a.compile().is_err());
 }

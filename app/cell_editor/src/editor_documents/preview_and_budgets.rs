@@ -222,6 +222,19 @@ impl EditorDocuments {
         })
     }
 
+    pub fn scene_fire_needs_redraw(&self) -> bool {
+        self.records.values().any(|record| {
+            !record.spatial_logic_active()
+                && match &record.surface {
+                    Surface::Scene(view) => view.preview.fire_needs_redraw(),
+                    Surface::Preview(doc) => {
+                        matches!(doc.as_ref(), PreviewDocument::Prefab(view) if view.fire_needs_redraw())
+                    }
+                    _ => false,
+                }
+        })
+    }
+
     pub fn live_fire_playing(&self) -> bool {
         self.records.values().any(|record| {
             matches!(&record.surface, Surface::Preview(document)
@@ -231,10 +244,14 @@ impl EditorDocuments {
 
     pub fn gpu_frame_presented(&mut self, foreground: bool) {
         for record in self.records.values_mut() {
-            if let Surface::Preview(document) = &mut record.surface
-                && let PreviewDocument::Effect(view) = document.as_mut()
-            {
-                view.gpu_frame_presented(foreground);
+            match &mut record.surface {
+                Surface::Scene(document) => document.preview.gpu_frame_presented(),
+                Surface::Preview(document) => match document.as_mut() {
+                    PreviewDocument::Effect(view) => view.gpu_frame_presented(foreground),
+                    PreviewDocument::Prefab(view) => view.gpu_frame_presented(),
+                    _ => {}
+                },
+                _ => {}
             }
         }
     }

@@ -3306,6 +3306,29 @@
       "license": "Cell-owned"
     },
     {
+      "name": "resources/fire-simulation",
+      "category": "resources",
+      "tags": ["fire", "flame", "simulation", "effect"],
+      "description": "Fire Simulation",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/fire-simulation.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/fire-simulation.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "resources/particle-effect",
       "category": "resources",
       "tags": ["particle", "effect"],

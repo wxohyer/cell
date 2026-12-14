@@ -32,8 +32,7 @@ pub fn validate<'a>(
                     )
                     .ok_or_else(|| invalid("FX texture budget overflow"))?;
                 for output in effect
-                    .emitters
-                    .iter()
+                    .emitters()
                     .map(|e| &e.output)
                     .chain(effect.surfaces.iter().map(|s| &s.output))
                     .filter(|o| o.texture == r.id)
@@ -70,8 +69,7 @@ pub fn validate<'a>(
                     }
                 }
                 for output in effect
-                    .emitters
-                    .iter()
+                    .emitters()
                     .map(|e| &e.output)
                     .chain(effect.surfaces.iter().map(|s| &s.output))
                     .filter(|o| o.texture == r.id)

@@ -40,6 +40,9 @@ const OPERATIONS: &[&str] = &[
     "blueprint.pin_disconnect",
     "scene.entity_create",
     "scene.prefab_instantiate",
+    "scene.effect_instantiate",
+    "scene.effect_add",
+    "scene.effect_set",
     "scene.entity_delete",
     "scene.entities_delete",
     "scene.entity_clone",
@@ -320,6 +323,7 @@ fn open_spatial(
     encoded_upper: usize,
 ) -> Result<Arc<dyn ProjectDomainWorkingState>> {
     crate::behavior::validate_host(Some(asset), &scene, prefab)?;
+    crate::effect_bindings::validate_local(asset, &scene, prefab)?;
     if encoded_upper > MAX_BODY {
         return Err(budget("canonical Scene document exceeds body limit"));
     }
@@ -450,7 +454,12 @@ pub(crate) fn prepare(
     // against the selected directory and binds its view permission to the transaction.
     if !matches!(
         request.operation.as_str(),
-        "scene.prefab_instantiate" | "scene.ui_surface_add" | "scene.ui_surface_set"
+        "scene.prefab_instantiate"
+            | "scene.effect_instantiate"
+            | "scene.effect_add"
+            | "scene.effect_set"
+            | "scene.ui_surface_add"
+            | "scene.ui_surface_set"
     ) && references
         .iter()
         .any(|reference| !root.references.contains(reference))

@@ -16,12 +16,13 @@
   各类 ID 在其命名空间内唯一，引用必须指定字段语义；空字符串、数组下标和显示名不能替代身份。
 - 结构上限详见架构预算；所有递归解析有深度上限 32，数值与枚举先验证再构建大数组。
 
-`resources[].source` 只有两个互斥形态：
+`resources[].source` 支持三种互斥形态。
 
 | 形态 | 允许位置 | 语义 |
 | --- | --- | --- |
 | `{ "alias": "fx.smoke" }` | LLM/外部来源候选、暂存预览 | 别名必须存在于 Host 提供的有限清单；不作文件路径解释 |
 | `{ "asset": "<AssetId>", "revision": "<AssetRevisionId 或 null>" }` | 已提交的 Effect | 字段形状复用既有 AssetRef；实际 ID 由项目验证/分配 |
+| `{ "builtin": "soft_circle" }` | 纹理槽 | 内置程序化粒子贴图，无外部依赖 |
 
 第二行是形状说明，尖括号文本不是有效身份。Host 将候选别名解析为导入绑定槽，再由正式候选导入
 协议重写为 AssetRef。提交后不留 alias 或外部 URL。`revision: null` 在每次快照内解析并冻结，
@@ -40,11 +41,12 @@
 | `duration_ticks` | 整数 `[1,7200]` | 必填；有限播放总长或周期长 |
 | `play_mode` | `once` / `periodic` | 必填；不是从播放历史推导 |
 | `seed` | u32 | 必填；Scene 可覆盖 |
+| `wind` | 三轴世界空间风加速度，每分量在 [-25, 25] m/s² 内 | 可省略，默认为零。弹道粒子叠加 ½at² 位移，烟火接收同一全局风力，路径粒子沿指定轨迹运行 |
 | `resources` | ≤32 项 `{id, kind, source}`；kind 为 `texture` / `model` | 必填，可空；所有引用须解析并类型匹配 |
 | `anchors` | 1–8 项 `{id, preview_transform}` | 必填；独立预览布局，Scene 使用外部 Binding |
 | `paths` | ≤8 项 `{id, segments}` | 必填，可空；每段 4 个三维控制点 |
-| `emitters` | ≤8 项，结构见后文 | 必填，可空 |
-| `surfaces` | ≤4 项，结构见后文 | 必填，可空；与 emitters 至少有一项 |
+| `systems` | ≤12 项有序系统，最多 4 个烟火模拟 | 必填，可空 |
+| `surfaces` | ≤4 项，结构见后文 | 必填，可空 |
 | `metadata` | 只允许下面列出的来源字段，合计 ≤8KiB | 可选，不参与求值 |
 
 `metadata` 白名单：`description`、`source_tool`、`source_version`、`source_asset_label`、
@@ -72,7 +74,26 @@ Billboard 的 size 表示正方形边长；世界边长乘该组合矩阵线性�
 路径插值在段内用三次 Bezier；反查长度只用有界表和固定插值，不随帧率重新细分。
 曲线半径截面使用平行传输基，禁止因 Frenet 法向翻转导致粒子抖动；算法版本属于 profile。
 
-## 3. 粒子发射器
+## 3. 特效系统和粒子发射器
+
+`systems[]` 的每一项包含稳定的 `id`、显示名 `name`、开关 `enabled` 和带类型的 `kind`。
+`kind` 只接受以下两种 `type` 和对应的 `definition`。旧版顶层 `emitters` 或 `fire` 会被拒绝，没有迁移分支。
+禁用系统保留作者参数、身份和预算占用，跳过输出。隐藏、独显和预览调试属于视图状态。
+
+| `kind.type` | `kind.definition` | 身份和预算 |
+| --- | --- | --- |
+| `particle_system` | `emitters` 数组，元素见下表 | 全部系统合计最多 8 个粒子发射器，ID 在整个特效中唯一，供蓝图引用 |
+| `fire_simulation` | `anchor`、`grid`、`flame`、`smoke`、`motion`、`fuel`、`lighting`、`rendering`、`objects` | 每个系统最多 32 个对象和 262,144 个体素，对象 ID 在所属系统内唯一 |
+
+[烟火样本](../../three_d/src/effects/fixtures/campfire.fx) 展示完整结构。烟火对象支持发射器、力场和碰撞体。
+力场可采用风、湍流、涡旋或径向力。省略 `targets` 表示作用于该模拟中的全局场，空数组表示没有目标。
+指定目标时只能引用同一系统的持续发射器。烟火对象旋转采用 XYZ 欧拉角，单位为度。
+烟火的 `anchor` 必须引用同一 Effect 中的锚点 ID。对象位置、旋转和力场以该锚点为局部坐标系。
+资源预览使用预览变换，Scene 和 Prefab 使用对应 EffectComponent 的实体或模型节点变换与偏移。
+世界风加速度先转换到局部空间，极小缩放下按求解器的 50 m/s² 上限截断。
+见[混合样本](../../examples/particles/07_campfire_sparks.fx)和[场景运行合同](../../player/docs/scene-runtime.md)。
+
+### 粒子发射器
 
 | 字段 | 规格 |
 | --- | --- |
@@ -212,35 +233,40 @@ alpha 模式 `out.rgb=P+dst.rgb*(1-A)`；additive 模式 `out.rgb=P+dst.rgb`，�
         {"id": "inlet", "segments": [[[-0.12,0.12,0],[-0.07,0.12,0],[-0.02,0.1,0],[0,0.04,0]]]},
         {"id": "outlet", "segments": [[[0,0.08,0],[0.03,0.12,0],[0.07,0.12,0],[0.16,0.16,0]]]}
       ],
-      "emitters": [
-        {
-          "id": "intake", "anchor": "engine", "space": "anchor_local",
-          "transform": {"translation": [0,0,0], "rotation": [0,0,0,1], "scale": [1,1,1]},
-          "window": [0,240], "rate_per_second": 160, "bursts": [], "lifetime_ticks": [72,96],
-          "motion": {"kind": "path", "path": "inlet", "radius": 0.006},
-          "output": {"texture": "smoke", "blend": "alpha", "intensity": 1},
-          "size_over_life": [{"u":0,"value":0.008},{"u":1,"value":0.014}],
-          "color_over_life": [{"u":0,"value":[0.05,0.25,1,0]},{"u":0.15,"value":[0.05,0.25,1,0.45]},{"u":1,"value":[0.2,0.5,1,0]}]
-        },
-        {
-          "id": "ignition", "anchor": "plug", "space": "anchor_local",
-          "transform": {"translation": [0,0,0], "rotation": [0,0,0,1], "scale": [1,1,1]},
-          "window": [480,481], "rate_per_second": 0, "bursts": [{"tick":480,"count":24}], "lifetime_ticks": [6,12],
-          "motion": {"kind":"ballistic","speed":[0.1,0.3],"cone_degrees":180,"acceleration":[0,0,0]},
-          "output": {"texture":"spark","blend":"additive","intensity":4},
-          "size_over_life": [{"u":0,"value":0.004},{"u":1,"value":0}],
-          "color_over_life": [{"u":0,"value":[1,0.8,0.3,1]},{"u":1,"value":[1,0.2,0.02,0]}]
-        },
-        {
-          "id": "exhaust", "anchor": "engine", "space": "anchor_local",
-          "transform": {"translation": [0,0,0], "rotation": [0,0,0,1], "scale": [1,1,1]},
-          "window": [720,960], "rate_per_second": 120, "bursts": [], "lifetime_ticks": [96,120],
-          "motion": {"kind":"path","path":"outlet","radius":0.007},
-          "output": {"texture":"smoke","blend":"alpha","intensity":1},
-          "size_over_life": [{"u":0,"value":0.008},{"u":1,"value":0.025}],
-          "color_over_life": [{"u":0,"value":[1,0.08,0.02,0]},{"u":0.1,"value":[1,0.08,0.02,0.5]},{"u":0.65,"value":[0.3,0.3,0.3,0.3]},{"u":1,"value":[0.3,0.3,0.3,0]}]
-        }
-      ],
+      "systems": [{
+        "id": "particles", "name": "ParticleSystem", "enabled": true,
+        "kind": {"type": "particle_system", "definition": {
+          "emitters": [
+            {
+              "id": "intake", "anchor": "engine", "space": "anchor_local",
+              "transform": {"translation": [0,0,0], "rotation": [0,0,0,1], "scale": [1,1,1]},
+              "window": [0,240], "rate_per_second": 160, "bursts": [], "lifetime_ticks": [72,96],
+              "motion": {"kind": "path", "path": "inlet", "radius": 0.006},
+              "output": {"texture": "smoke", "blend": "alpha", "intensity": 1},
+              "size_over_life": [{"u":0,"value":0.008},{"u":1,"value":0.014}],
+              "color_over_life": [{"u":0,"value":[0.05,0.25,1,0]},{"u":0.15,"value":[0.05,0.25,1,0.45]},{"u":1,"value":[0.2,0.5,1,0]}]
+            },
+            {
+              "id": "ignition", "anchor": "plug", "space": "anchor_local",
+              "transform": {"translation": [0,0,0], "rotation": [0,0,0,1], "scale": [1,1,1]},
+              "window": [480,481], "rate_per_second": 0, "bursts": [{"tick":480,"count":24}], "lifetime_ticks": [6,12],
+              "motion": {"kind":"ballistic","speed":[0.1,0.3],"cone_degrees":180,"acceleration":[0,0,0]},
+              "output": {"texture":"spark","blend":"additive","intensity":4},
+              "size_over_life": [{"u":0,"value":0.004},{"u":1,"value":0}],
+              "color_over_life": [{"u":0,"value":[1,0.8,0.3,1]},{"u":1,"value":[1,0.2,0.02,0]}]
+            },
+            {
+              "id": "exhaust", "anchor": "engine", "space": "anchor_local",
+              "transform": {"translation": [0,0,0], "rotation": [0,0,0,1], "scale": [1,1,1]},
+              "window": [720,960], "rate_per_second": 120, "bursts": [], "lifetime_ticks": [96,120],
+              "motion": {"kind":"path","path":"outlet","radius":0.007},
+              "output": {"texture":"smoke","blend":"alpha","intensity":1},
+              "size_over_life": [{"u":0,"value":0.008},{"u":1,"value":0.025}],
+              "color_over_life": [{"u":0,"value":[1,0.08,0.02,0]},{"u":0.1,"value":[1,0.08,0.02,0.5]},{"u":0.65,"value":[0.3,0.3,0.3,0.3]},{"u":1,"value":[0.3,0.3,0.3,0]}]
+            }
+          ]
+        }}
+      }],
       "surfaces": [
         {
           "id":"cylinder-flow","anchor":"engine",

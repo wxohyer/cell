@@ -308,7 +308,8 @@ impl RuntimeScenePresentation {
         self.view.world_view_presented()
     }
     pub fn needs_frame(&self) -> bool {
-        !self.render_failed && (self.dirty || self.view.cpu_preparation_pending())
+        !self.render_failed
+            && (self.dirty || self.view.cpu_preparation_pending() || self.view.fire_needs_redraw())
     }
     #[cfg(test)]
     pub fn camera_plan(&self) -> Option<&cell_player::scene::camera::RunCameraPlan> {

@@ -47,7 +47,7 @@
             <InputNumber id="scene-display-rotation" class="scene-display-number" value="0" min="0" max="360" step="45" drag-to-adjust="true"/>
           </HBox>
           <Checkbox id="scene-display-background" text="显示环境背景"/>
-          <Checkbox id="scene-display-shadows" text="方向光阴影"/>
+          <Checkbox id="scene-display-shadows" text="方向光与火焰阴影"/>
           <HBox class="scene-display-row" spacing="6">
             <Label class="scene-display-row-label" text="质量"/>
             <Select id="scene-display-quality" class="scene-display-select">

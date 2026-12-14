@@ -1138,3 +1138,72 @@ fn incomplete_fx_archive_is_not_a_revision_conflict() {
         }
     }
 }
+
+#[test]
+fn effect_system_hierarchy_drafts_cancel_and_apply_as_one_command() {
+    use crate::titlebar_toolbar::PrimaryAction;
+    use cell_3d::asset::{AssetData, AssetDocument};
+    fn find(widget: &dyn eui::Widget, label: &str) -> Option<eui::WidgetId> {
+        if let Some(button) = widget.as_any().downcast_ref::<eui::Button>()
+            && button.label() == label
+        {
+            return Some(widget.id());
+        }
+        let mut found = None;
+        widget.visit_all_children(&mut |child| {
+            if found.is_none() {
+                found = find(child, label);
+            }
+        });
+        found
+    }
+    fn activate(app: &mut CellEditor, label: &str) {
+        let id = find(app.declarative.runtime().scene().root(), label)
+            .unwrap_or_else(|| panic!("missing hierarchy button {label}"));
+        assert!(app.handle_particle_workbench_action(&eui::UiAction::new(
+            id,
+            eui::UiActionKind::Activated
+        )));
+    }
+    let (_temp, mut app, _) = fixture();
+    let asset = create_asset(&mut app, ProjectAssetTemplate::ParticleSystem);
+    open(&mut app, asset);
+    let before = author(&app, asset);
+    let session = app.project_controller.automation_session().unwrap();
+    let documents = session.document_session().unwrap();
+    let undo_len = || {
+        let baseline = documents.current_open_document(asset).unwrap().baseline;
+        documents.document_history(baseline).unwrap().undo_len
+    };
+    let undo = undo_len();
+    activate(&mut app, "+ 烟火模拟");
+    activate(&mut app, "+力场");
+    assert!(app.particle_workbench.has_open_draft());
+    assert_eq!(author(&app, asset), before);
+    run_toolbar(&mut app, PrimaryAction::ParticleCancelDraft);
+    assert!(!app.particle_workbench.has_open_draft());
+    assert_eq!(undo_len(), undo);
+    activate(&mut app, "+ 粒子系统");
+    activate(&mut app, "+ 烟火模拟");
+    activate(&mut app, "+碰撞体");
+    assert_eq!(author(&app, asset), before);
+    run_toolbar(&mut app, PrimaryAction::ParticleApply);
+    settle(&mut app, None);
+    let accepted = author(&app, asset);
+    assert_eq!(accepted.document.revision, before.document.revision + 1);
+    assert_eq!(undo_len(), undo + 1);
+    let AssetData::Effect(effect) = AssetDocument::decode(&accepted.document.bytes)
+        .unwrap()
+        .data
+    else {
+        panic!("expected effect document")
+    };
+    assert_eq!(effect.systems.len(), 3);
+    assert_eq!(effect.emitter_count(), 2);
+    let fire = effect.systems[2].fire().unwrap();
+    assert!(
+        fire.objects
+            .iter()
+            .any(|object| matches!(object.kind, cell_3d::effects::FireObjectKind::Collider(_)))
+    );
+}

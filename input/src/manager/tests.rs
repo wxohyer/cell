@@ -10,6 +10,25 @@ mod tests {
     use winit::keyboard::KeyCode;
 
     #[test]
+    fn only_single_completed_file_drops_reach_one_frame() {
+        let mut input = InputManager::new();
+        let path = std::path::PathBuf::from("示例.cell");
+        input.handle_window_event(&WindowEvent::HoveredFile(path.clone()));
+        input.handle_window_event(&WindowEvent::HoveredFileCancelled);
+        assert!(input.next_frame().dropped_file().is_none());
+        let drop = WindowEvent::DroppedFile(path.clone());
+        input.handle_window_event(&drop);
+        assert_eq!(
+            input.next_frame().dropped_file(),
+            Some((path.as_path(), None))
+        );
+        assert!(input.next_frame().dropped_file().is_none());
+        input.handle_window_event(&drop);
+        input.handle_window_event(&drop);
+        assert!(input.next_frame().dropped_file().is_none());
+    }
+
+    #[test]
     fn primary_touch_routes_scaled_edges_and_os_cancel_is_not_an_up() {
         use crate::{UiInputEventKind as E, UiPointerButton};
         use winit::event::{DeviceId, Touch};

@@ -58,7 +58,7 @@ impl ParticleCurvePanel {
         let mut empty_box = eui::VBox::new();
         empty_box.set_padding(Vec2::new(6., 12.));
         let empty_label = empty_box.push(eui::Label::new(
-            "请在左侧「粒子层级」中选择一个发射器以编辑生命周期曲线。",
+            "请在左侧「特效层级」中选择一个发射器以编辑生命周期曲线。",
         ));
         let empty_section = push_vis(&mut root, Box::new(empty_box), true);
 
@@ -181,7 +181,7 @@ impl ParticleCurvePanel {
         enabled: bool,
     ) {
         let emitter = match (asset, selected) {
-            (Some(a), ParticleSelection::Emitter(ei)) => a.emitters.get(*ei),
+            (Some(a), ParticleSelection::Emitter(ei)) => a.emitter(*ei),
             _ => None,
         };
         let Some(e) = emitter else {
@@ -190,7 +190,7 @@ impl ParticleCurvePanel {
             let msg = if asset.is_none() {
                 "正在读取粒子资源…"
             } else {
-                "请在左侧「粒子层级」中选择一个发射器以编辑生命周期曲线。"
+                "请在左侧「特效层级」中选择一个发射器以编辑生命周期曲线。"
             };
             scene.with_widget_mut_preserving_structure(self.empty_label, |w| {
                 w.as_any_mut()

@@ -11,6 +11,7 @@ pub mod mesh_surface;
 pub mod options;
 pub mod scene_lights;
 pub mod scene_volume_renderer;
+pub mod smoke_shadow;
 
 type Point = [f64; 3];
 type Triangle = [Point; 3];

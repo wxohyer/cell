@@ -3,6 +3,17 @@
 use super::*;
 
 impl EuiApplication for PlayerShell {
+    fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
+        render::core::device_profile::GpuRequirements {
+            preferred_compute_storage_buffers: 8,
+            ..Default::default()
+        }
+    }
+
+    fn optional_gpu_features() -> wgpu::Features {
+        render::fire_preview::OPTIONAL_FEATURES
+    }
+
     fn init() -> Self {
         let text = Text::new(
             "Cell\n\n从“文件 → 打开”选择已发布的 .cellapp 项目。",
@@ -653,6 +664,7 @@ impl EuiApplication for PlayerShell {
     }
     fn needs_continuous_redraw(&self) -> bool {
         self.loading_pending
+            || (self.error.is_none() && self.scene_view.fire_needs_redraw())
             || !self.outputs.is_empty()
             || self
                 .run

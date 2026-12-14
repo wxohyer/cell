@@ -121,9 +121,12 @@ little-endian half通道拒绝NaN／Infinity；与RGBA8共享同一Blob、typed�
 与路径/弹道、UV/flipbook 表面，见[Effect Schema](docs/effect-format-v1.schema.json)。
 有限的[解析气体体积](docs/procedural-gas-volume.md)复用同一 Effect 时钟、锚点、资源与预算；
 几何、相位曲线和表现参数属于项目，生产内核不包含具体课件的阶段或模型身份。
-可选 `fire` 保存实时烟火预览的网格、单个连续发射器、浮力与火焰亮度。网格限制为 262,144 个体素，
-通过现有 Effect 文档校验和项目命令保存。实时烟火 Effect 使用独立的资源预览模式，Scene 和 Prefab 绑定会返回不支持诊断。
-粒子、表面和解析气体层由解析 Effect 求值。
+[EffectAsset](src/effects/mod.rs) 的 `systems` 可以同时包含多个 [ParticleSystem 和 FireSimulation](src/effects/systems.rs)。
+资源槽、路径、锚点、时钟和种子归特效容器所有。系统和对象的新增使用 `cell_id` 的 `system-generator` 生成身份，复制系统会重新分配粒子发射器 ID。
+[烟火定义](src/effects/fire_system.rs) 独立保存模拟、渲染参数和有序对象。每个系统最多 32 个对象和 262,144 个体素。
+[工作台](../frontend/asset_preview/README.md) 负责将定义投影到 `cell_fire`，求解器和 GPU 资源不进入作品文档。
+每个烟火系统通过 `anchor` 引用共享锚点。EffectProgram 在同一次求值中输出粒子、表面、解析气体层和烟火的冻结参数。
+Scene 和 Prefab 复用 EffectComponent。GPU 稀疏场由视图持有，详见[场景运行与呈现](../player/docs/scene-runtime.md)。
 营火的起始参数见[营火 Effect 样本](src/effects/fixtures/campfire.fx)。
 `runtime::PlaybackGroup` 提供 120Hz 采样、暂停、逐帧、有界 Seek；`AnimatorPlayback` 根据显式
 elapsed 积分，暂停/非负 speed/Seek 的运行状态均不序列化。GPU 和项目写入属于上层。

@@ -198,7 +198,7 @@ fn tiny_effect() -> Vec<u8> {
         "name":"Binding Test Flow","profile":"teaching_v1","tick_rate":120,"duration_ticks":120,"play_mode":"periodic","seed":3,
         "resources":[{"id":"image","kind":"texture","source":{"alias":"test.image"}}],
         "anchors":[{"id":"root","preview_transform":{"translation":[0.25,0.5,0.75],"rotation":[0,0,0.6,0.8],"scale":[2,3,4]}}],
-        "paths":[],"emitters":[],"surfaces":[{"id":"surface","anchor":"root",
+        "paths":[],"systems":[],"surfaces":[{"id":"surface","anchor":"root",
             "transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},"window":[0,120],
             "geometry":{"kind":"quad","size":[1,1]},"output":{"texture":"image","blend":"alpha","intensity":1},
             "color_over_phase":[{"u":0,"value":[0,0.5,1,0.5]},{"u":1,"value":[0,0.5,1,0.5]}],
@@ -342,6 +342,270 @@ fn fixture_with_effect(name: &str) -> (Fixture, db::AssetId) {
     fixture.app.refresh_scene_ui();
     queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), vec![]);
     (fixture, effect)
+}
+
+#[test]
+fn document_scene_mixed_effect_never_saved_source_binds_and_drops() {
+    use crate::{titlebar_toolbar::PrimaryAction, ui::blueprint_tests};
+    let mut fixture = Fixture::new("UnsavedEffectBinding");
+    let app = &mut fixture.app;
+    let scene = app.project_controller.active_scene_asset().unwrap();
+    let effect = blueprint_tests::create_asset(app, ProjectAssetTemplate::ParticleSystem);
+    let open = |app: &mut CellEditor, asset: db::AssetId| {
+        app.handle_browser_action(ProjectBrowserAction::Explorer {
+            source_id: "project".into(),
+            action: ProjectExplorerAction::OpenPinned {
+                key: asset.to_string(),
+            },
+        });
+        blueprint_tests::settle(app, None);
+        assert_eq!(app.project_controller.active_document().unwrap().0, asset);
+    };
+    open(app, effect);
+    let add = find(app.declarative.runtime().scene().root(), &|widget| {
+        widget
+            .as_any()
+            .downcast_ref::<eui::Button>()
+            .is_some_and(|button| button.label() == "+ 烟火模拟")
+    })
+    .expect("FireSimulation command");
+    assert!(app.handle_particle_workbench_action(&UiAction::new(add, UiActionKind::Activated)));
+    app.handle_particle_titlebar_action(PrimaryAction::ParticleApply)
+        .unwrap();
+    blueprint_tests::settle(app, None);
+    open(app, scene);
+    let selected = app.project_controller.select_scene_entity(fixture.first);
+    settle(app, Some(selected));
+    app.inspector_owner = InspectorOwner::Editor;
+    app.refresh_scene_ui();
+    queue_frame(app, &Default::default(), vec![]);
+    let never_saved = |app: &CellEditor| {
+        assert_eq!(
+            app.project_controller
+                .current_catalog_for_test()
+                .unwrap()
+                .assets[&effect]
+                .current_revision,
+            None
+        );
+    };
+    never_saved(app);
+    open_dialog(app);
+    wait_definition(app, effect);
+    let confirm = modal_button(app, "确认绑定");
+    press(app, confirm);
+    settle(app, None);
+    assert!(!visible(app));
+    let attached = bindings(app, fixture.first);
+    assert_eq!(attached.len(), 1);
+    assert_eq!(
+        attached[0].effect,
+        cell_3d::asset::AssetRef {
+            asset: effect,
+            revision: None
+        }
+    );
+    never_saved(app);
+    let target = app.project_controller.scene_drop_target_id().unwrap();
+    let dropped = app.project_controller.scene_drop_resource(
+        &target,
+        ProjectBrowserEntryRef {
+            source_id: "project".into(),
+            entry_key: effect.to_string(),
+        },
+    );
+    settle(app, Some(dropped));
+    never_saved(app);
+    let frames = scene_samples(app, 30.);
+    assert_eq!(frames.len(), 2);
+    assert!(
+        frames
+            .iter()
+            .all(|frame| !frame.particles.is_empty() && !frame.fire.is_empty())
+    );
+}
+
+#[test]
+fn document_scene_mixed_effect_dialog_and_drop_in_scene_and_prefab() {
+    use cell_3d::{
+        asset::AssetData,
+        document::{EffectTarget, PrefabDocument, SceneDocument},
+        effects::ops::{self, SystemTemplate},
+    };
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    use cell_project::{
+        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectDocumentInitialState,
+        ProjectDomainAdapter, ProjectLifecycleCommands, ProjectLocator,
+    };
+    use scene_editor::{EffectAdapter, PrefabProjectAdapter, SceneProjectAdapter};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("MixedBinding.cell");
+    let provider =
+        DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("setup"));
+    crate::session_api::configure_product_provider(&provider).unwrap();
+    let mut ids = SystemIdGenerator;
+    let main = ids.generate();
+    let prefab = ids.generate();
+    let effect = ids.generate();
+    let mut scene = SceneDocument::new("Main");
+    let host = scene.create_entity(&mut ids, None, "Direct").unwrap();
+    scene
+        .instantiate_prefab(&mut ids, None, prefab, "Instance")
+        .unwrap();
+    let definition = PrefabDocument::new(prefab, "Campfire");
+    let adapter = EffectAdapter::new();
+    let mut document = adapter
+        .decode(&adapter.create_document(effect).unwrap())
+        .unwrap();
+    let AssetData::Effect(fx) = &mut document.data else {
+        unreachable!()
+    };
+    ops::add_system(fx, SystemTemplate::FireSimulation).unwrap();
+    let asset = |id, path: &str, kind, bytes| db::AssetImport {
+        id,
+        kind,
+        path: db::AssetPath::new(path).unwrap(),
+        display_name: path.into(),
+        tags: Default::default(),
+        message: "Scene and Prefab binding".into(),
+        bytes,
+    };
+    let initial = ProjectDocumentInitialState {
+        main: Some(main),
+        assets: vec![
+            asset(
+                main,
+                "Main.scene",
+                db::AssetKind::Scene,
+                SceneProjectAdapter::new().encode(&scene).unwrap(),
+            ),
+            asset(
+                prefab,
+                "Campfire.prefab",
+                db::AssetKind::Prefab,
+                PrefabProjectAdapter::new().encode(&definition).unwrap(),
+            ),
+            asset(
+                effect,
+                "Campfire.fx",
+                scene_editor::effect_asset_kind(),
+                document.encode().unwrap(),
+            ),
+        ],
+    };
+    drop(
+        pollster::block_on(
+            ProjectLifecycleCommands::trusted_local(&provider).create_document_project(
+                ProjectCreateRequest {
+                    name: "MixedBinding".into(),
+                    locator: Some(ProjectLocator::DesktopPath(path.clone())),
+                },
+                initial,
+            ),
+        )
+        .unwrap(),
+    );
+    let mut app = crate::ui::blueprint_tests::app(&temporary);
+    let opened = app
+        .project_controller
+        .open_project(ProjectSelection::NativePath(
+            path.to_string_lossy().into_owned(),
+        ));
+    settle(&mut app, Some(opened));
+
+    for (owner, entity) in [(main, host), (prefab, definition.root)] {
+        let opened = app.project_controller.handle(
+            "project",
+            ProjectExplorerAction::OpenPinned {
+                key: owner.to_string(),
+            },
+        );
+        settle(&mut app, Some(opened));
+        let selected = app.project_controller.select_scene_entity(entity);
+        settle(&mut app, Some(selected));
+        app.inspector_owner = InspectorOwner::Editor;
+        app.refresh_scene_ui();
+        queue_frame(&mut app, &Default::default(), vec![]);
+        for intensity in [2., 3.] {
+            let before = app
+                .project_controller
+                .scene_snapshot()
+                .unwrap()
+                .author_revision;
+            open_dialog(&mut app);
+            wait_definition(&mut app, effect);
+            let action = text_action(&app, "强度 0…16", &intensity.to_string());
+            queue_frame(&mut app, &Default::default(), vec![action]);
+            assert_eq!(
+                app.project_controller
+                    .scene_snapshot()
+                    .unwrap()
+                    .author_revision,
+                before
+            );
+            let confirm = modal_button(&app, "确认绑定");
+            press(&mut app, confirm);
+            settle(&mut app, None);
+            assert!(!visible(&app));
+            assert_eq!(
+                app.project_controller
+                    .scene_snapshot()
+                    .unwrap()
+                    .author_revision,
+                before + 1
+            );
+            let values = bindings(&app, entity);
+            assert_eq!(values.len(), 1);
+            let binding = &values[0];
+            assert_eq!(binding.effect.asset, effect);
+            assert_eq!(binding.effect.revision, None);
+            assert_eq!(binding.intensity, intensity);
+            assert!(
+                binding
+                    .targets()
+                    .all(|target| matches!(target, EffectTarget::PrefabLocal { .. })
+                        == (owner == prefab))
+            );
+        }
+        let target = app.project_controller.scene_drop_target_id().unwrap();
+        let dropped = app.project_controller.scene_drop_resource(
+            &target,
+            ProjectBrowserEntryRef {
+                source_id: "project".into(),
+                entry_key: effect.to_string(),
+            },
+        );
+        settle(&mut app, Some(dropped));
+        let frames = scene_samples(&app, 30.);
+        assert_eq!(frames.len(), 2);
+        assert!(
+            frames
+                .iter()
+                .all(|frame| !frame.particles.is_empty() && !frame.fire.is_empty())
+        );
+    }
+    let saved = app.project_controller.save_project();
+    settle(&mut app, Some(saved));
+    let mut fixture = Fixture {
+        app,
+        _temporary: temporary,
+        first: host,
+        second: host,
+    };
+    reopen(
+        &mut fixture,
+        "MixedBinding",
+        ProjectAccessMode::Writable,
+        main,
+    );
+    let frames = scene_samples(&fixture.app, 30.);
+    assert_eq!(frames.len(), 4);
+    assert!(
+        frames
+            .iter()
+            .all(|frame| !frame.particles.is_empty() && !frame.fire.is_empty())
+    );
 }
 
 #[test]

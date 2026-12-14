@@ -1,13 +1,7 @@
-//! 特效文档入口：
-//! - 解析型粒子模式（`.fx` 非实时烟火）：中央视口仅保留纯净 3D `ImageViewport`（零交互 UI 叠加），
-//!   由外层工作台（左层级 / 右属性 / 底部时间轴与曲线 / 顶部标题栏）协同驱动。
-//! - 实时烟火模式（`fire.is_some()`）：保持独立的烟火工具栏、状态栏与 `FireInspector`，互不耦合。
+//! 特效文档只持有视口和播放状态。所有系统共用工作台的层级、属性与时间轴。
 use crate::{
-    effect_author_inspector::{
-        EffectAuthorDecision, EffectAuthorVersion, EffectSubmissionResult, EffectViewLease,
-    },
+    effect_author_inspector::{EffectAuthorVersion, EffectViewLease},
     effect_preview::EffectPreview,
-    fire_editor::FireInspector,
     model_data::ModelPreviewData,
     particle_editor::{ParticleSelection, ParticleVisibilityFilter},
     project_port::PreviewProjectPort,
@@ -15,10 +9,7 @@ use crate::{
 use cell_3d::{effects::EffectAsset, projection::ResourceVersion, runtime::PlaybackGroup};
 use cell_graphics::paint_image::ExternalImageId;
 use db::AssetId;
-use eui::{
-    DeclarativeUi, UiAction, UiActionKind, UiActionValue, Widget, WidgetId, WidgetRef,
-    WidgetVisibility,
-};
+use eui::{DeclarativeUi, UiAction, Widget, WidgetId, WidgetRef};
 use eui_components::{ImageViewport, ImageViewportAction, ViewportNavigationAction};
 use math::{Rect, Vec2};
 
@@ -48,23 +39,10 @@ pub struct ParticleToolbarState {
     pub ready: bool,
 }
 
-/// 特效文档视口：粒子模式下为纯净 3D 视口，烟火模式下按需挂载实时烟火工具栏与表单。
+/// 粒子和烟火向同一张视口图像合成，工具栏由外部工作台提供。
 pub struct EffectDocument {
     pub viewport: WidgetId,
-    pub toolbar: WidgetId,
-    tools: WidgetId,
     image: ExternalImageId,
-    // 仅实时烟火模式可见的控件
-    fire_inspector_section: WidgetId,
-    fire_status_section: WidgetId,
-    fire_status: WidgetId,
-    fire_time: WidgetId,
-    fire_ground: WidgetId,
-    fire_background: WidgetId,
-    fire_commands: Vec<(WidgetId, &'static str)>,
-    fire_inspector: FireInspector,
-    fire_mode: bool,
-    // 共享预览状态
     preview: EffectPreview,
     clock: Option<PlaybackGroup>,
     version: Option<ResourceVersion>,
@@ -88,128 +66,14 @@ impl EffectDocument {
         viewport.set_alt("粒子与特效预览 · 中键环绕，Shift + 中键平移，滚轮缩放");
         let viewport_id = viewport.id();
 
-        // 实时烟火专用浮层工具栏（解析型粒子模式下保持 Collapsed，绝不遮挡视口）
-        let mut row = eui::WrapBox::new();
-        row.set_padding(Vec2::new(6., 4.));
-        row.set_spacing(Vec2::new(5., 4.));
-        let mut fire_commands = Vec::new();
-        for (label, key, icon) in [
-            ("播放", "play", "cell/actions/play"),
-            ("停止", "stop", "cell/actions/stop"),
-            ("后一帧", "next", "cell/actions/step-over"),
-            ("适应", "fit", "cell/navigation/fit-view"),
-            ("重试", "retry", "cell/navigation/refresh"),
-        ] {
-            let button = eui_components::edit_toolbar_button(label, icon);
-            fire_commands.push((button.id(), key));
-            row.push(button);
-        }
-        let mut time_label = eui::Label::new("实时烟火");
-        time_label.set_theme_style(|_, style| style.font_size = 11.);
-        let fire_time = time_label.id();
-        row.push(time_label);
-
-        let mut ground = eui::Checkbox::new("地面");
-        ground.set_checked(true);
-        let fire_ground = ground.id();
-        row.push(ground);
-
-        let background = eui::Checkbox::new("白底");
-        let fire_background = background.id();
-        row.push(background);
-
-        let toolbar = eui_components::EditToolbar::new(Box::new(row));
-        let toolbar_id = toolbar.id();
-
-        // 实时烟火独立表单（解析型粒子模式下保持 Collapsed 且不占宽度）
-        let (fire_form, fire_inspector) = FireInspector::new();
-        let mut fire_dock = eui::DockPanel::new();
-        fire_dock.set_right(eui::DockItem::with_widget(
-            fire_form,
-            eui::DockSize::Pixels(304.),
-        ));
-        let mut fire_vis = eui::Visibility::new(WidgetVisibility::Collapsed);
-        fire_vis.set_child(Box::new(fire_dock));
-        let fire_inspector_section = fire_vis.id();
-
-        let mut main_row = eui::HBox::new();
-        main_row.set_padding(Vec2::ZERO);
-        main_row.set_spacing(0.);
-        main_row
-            .add_child_with_slot(
-                Box::new(viewport),
-                eui::LinearSlot {
-                    grow: 1.,
-                    cross_align: eui::Align::Stretch,
-                    ..Default::default()
-                },
-            )
-            .expect("effect viewport row slot");
-        main_row
-            .add_child_with_slot(
-                Box::new(fire_vis),
-                eui::LinearSlot {
-                    cross_align: eui::Align::Stretch,
-                    ..Default::default()
-                },
-            )
-            .expect("fire inspector row slot");
-
-        let mut status = eui::Label::new("实时烟火");
-        status.set_theme_style(|_, style| style.font_size = 11.);
-        let fire_status = status.id();
-        let mut status_vis = eui::Visibility::new(WidgetVisibility::Collapsed);
-        status_vis.set_child(Box::new(status));
-        let fire_status_section = status_vis.id();
-
-        let mut content = eui::VBox::new();
-        content.set_padding(Vec2::ZERO);
-        content.set_spacing(0.);
-        content
-            .add_child_with_slot(
-                Box::new(main_row),
-                eui::LinearSlot {
-                    grow: 1.,
-                    cross_align: eui::Align::Stretch,
-                    ..Default::default()
-                },
-            )
-            .expect("effect main row slot");
-        content
-            .add_child_with_slot(
-                Box::new(status_vis),
-                eui::LinearSlot {
-                    cross_align: eui::Align::Stretch,
-                    ..Default::default()
-                },
-            )
-            .expect("fire status slot");
-
-        let mut tools = eui_components::ViewportTools::new(Box::new(content), Box::new(toolbar))
-            .expect("effect viewport tools");
-        // 解析型粒子模式下隐藏浮动工具栏，确保中央视口零交互 UI 叠加
-        tools.panel_mut().set_visible(false);
-        let tools_id = tools.id();
-
         let mut preview = EffectPreview::default();
         preview.guides = true;
 
         (
-            Box::new(tools),
+            Box::new(viewport),
             Self {
                 viewport: viewport_id,
-                toolbar: toolbar_id,
-                tools: tools_id,
                 image,
-                fire_inspector_section,
-                fire_status_section,
-                fire_status,
-                fire_time,
-                fire_ground,
-                fire_background,
-                fire_commands,
-                fire_inspector,
-                fire_mode: false,
                 preview,
                 clock: None,
                 version: None,
@@ -226,12 +90,7 @@ impl EffectDocument {
     }
 
     pub fn is_particle_mode(&self) -> bool {
-        self.active && self.is_particle_document()
-    }
-
-    /// The resource kind stays available while Logic suspends its visual preview.
-    pub fn is_particle_document(&self) -> bool {
-        !self.fire_mode && self.preview.fire.is_none()
+        self.active
     }
 
     pub fn park_particle_panel(
@@ -300,12 +159,29 @@ impl EffectDocument {
         if duration <= 0. {
             return 0.;
         }
-        let time = if c.looping {
-            c.time_seconds().rem_euclid(duration)
-        } else {
-            c.time_seconds()
-        };
-        (time / duration).clamp(0., 1.)
+        (c.phase_seconds() / duration).clamp(0., 1.)
+    }
+
+    /// 按系统身份保留的本地诊断开关，不影响定义、命令或作者历史。
+    pub fn fire_view_state(&self, index: usize) -> Option<(bool, bool, &'static str)> {
+        self.preview.fire.fire_view_state(index)
+    }
+
+    pub fn toggle_fire_ignition(&mut self, index: usize) {
+        if let Err(error) = self.preview.fire.toggle_fire_ignition(index) {
+            self.error = Some(error);
+        }
+        self.feedback = true;
+    }
+
+    pub fn toggle_fire_bricks(&mut self, index: usize) {
+        self.preview.fire.toggle_fire_bricks(index);
+        self.feedback = true;
+    }
+
+    pub fn cycle_fire_debug(&mut self, index: usize) {
+        self.preview.fire.cycle_fire_debug(index);
+        self.feedback = true;
     }
 
     pub fn particle_toolbar_state(&self) -> ParticleToolbarState {
@@ -328,7 +204,7 @@ impl EffectDocument {
             return message.clone();
         }
         if let Some(e) = &self.error {
-            return format!("粒子错误：{e}");
+            return format!("特效预览错误：{e}");
         }
         if !self.preview.is_ready() {
             return "正在加载…".into();
@@ -336,18 +212,20 @@ impl EffectDocument {
         let (time, duration) = self
             .clock
             .as_ref()
-            .map(|c| {
-                let t = if c.looping {
-                    c.time_seconds().rem_euclid(c.duration_seconds())
-                } else {
-                    c.time_seconds()
-                };
-                (t, c.duration_seconds())
-            })
+            .map(|c| (c.phase_seconds(), c.duration_seconds()))
             .unwrap_or((0., 1.));
+        let fire = if self
+            .clock
+            .as_ref()
+            .is_some_and(|clock| self.preview.fire.needs_present(clock))
+        {
+            " · 烟火重算中".to_owned()
+        } else {
+            self.preview.fire.status()
+        };
         format!(
-            "帧 {} · {time:.2}/{duration:.2}s · {} 粒子",
-            (time * 60.).floor() as u64,
+            "帧 {} · {time:.2}/{duration:.2}s · {} 粒子{fire}",
+            (time * 60. + 1e-9).floor() as u64,
             self.particles
         )
     }
@@ -358,11 +236,9 @@ impl EffectDocument {
         asset: AssetId,
         cmd: ParticleCommand,
     ) {
-        if self.fire_mode || self.preview.fire.is_some() {
-            return;
-        }
         match cmd {
             ParticleCommand::TogglePlay => {
+                self.preview.fire.suspend();
                 if let Some(c) = &mut self.clock {
                     if !c.playing && !c.looping && c.time_seconds() >= c.last_frame_seconds() {
                         c.reset();
@@ -371,6 +247,7 @@ impl EffectDocument {
                 }
             }
             ParticleCommand::StopReset => {
+                self.preview.fire.suspend();
                 if let Some(c) = &mut self.clock {
                     c.playing = false;
                     c.reset();
@@ -422,7 +299,7 @@ impl EffectDocument {
     }
 
     pub fn seek_particle_phase(&mut self, phase: f64) {
-        if self.fire_mode || self.preview.fire.is_some() || !phase.is_finite() {
+        if !phase.is_finite() {
             return;
         }
         if let Some(c) = &mut self.clock {
@@ -442,9 +319,6 @@ impl EffectDocument {
         has_unconfirmed_draft: bool,
     ) {
         self.particle_draft_dirty = has_unconfirmed_draft;
-        if self.fire_mode || self.preview.fire.is_some() {
-            return;
-        }
         self.preview
             .set_visibility_and_selection(visibility, selected);
         if !self.preview.is_ready() {
@@ -458,13 +332,13 @@ impl EffectDocument {
                 self.error = Some(error);
                 return;
             }
-            self.sample();
         }
+        self.sample();
     }
 
     pub fn sync(
         &mut self,
-        ui: &mut DeclarativeUi,
+        _ui: &mut DeclarativeUi,
         controller: &mut impl PreviewProjectPort,
         asset: AssetId,
         active: bool,
@@ -478,7 +352,6 @@ impl EffectDocument {
                         generation: self.author_generation,
                     },
                 );
-                self.fire_inspector.retire(ui);
                 self.particle_draft_dirty = false;
                 self.particle_transform_feedback = None;
                 let _ = self.preview.set_spatial_draft(None);
@@ -487,12 +360,11 @@ impl EffectDocument {
         }
         self.active = active;
         if !active {
+            self.feedback = false;
             if let Some(c) = &mut self.clock {
                 c.playing = false;
             }
-            if let Some(fire) = &mut self.preview.fire {
-                fire.suspend();
-            }
+            self.preview.fire.suspend();
             return;
         }
         let lease = EffectViewLease {
@@ -530,34 +402,11 @@ impl EffectDocument {
                     effect,
                 ))
             });
-        let is_fire_author = author
-            .as_ref()
-            .is_some_and(|(_, effect)| effect.fire.is_some());
-
-        if is_fire_author {
-            self.fire_mode = true;
-            if let Some((version, lease, result)) = controller.take_effect_author_receipt() {
-                self.fire_inspector.complete(ui, version, lease, result);
-            }
-            let frame = controller.effect_author_frame(asset);
-            self.fire_inspector.sync(ui, frame);
-            self.refresh_fire_preview();
-            self.update_widgets(ui);
-            return;
-        }
-
-        self.fire_mode = false;
-        if self.preview.fire.is_some() {
-            self.preview.clear_resources();
-            self.error = None;
-        }
-
         // 分页作者文档可以直接预览内置贴图，包括尚未保存的新粒子文档。
         if let Some((version, effect)) = &author
             && EffectPreview::uses_builtin_resources(effect)
         {
             self.sync_builtin_particle_author(*version, effect);
-            self.update_widgets(ui);
             return;
         }
         if self.preview.builtin_author.is_some() {
@@ -568,7 +417,6 @@ impl EffectDocument {
         }
         let Some((version, effect)) = author else {
             self.retire_particle_preview(frame.and_then(|frame| frame.error).map(str::to_owned));
-            self.update_widgets(ui);
             return;
         };
 
@@ -608,7 +456,6 @@ impl EffectDocument {
         } else {
             self.retire_particle_preview(None);
         }
-        self.update_widgets(ui);
     }
 
     fn retire_particle_preview(&mut self, error: Option<String>) {
@@ -627,7 +474,7 @@ impl EffectDocument {
             return;
         }
         if let Err(error) = self.preview.set_builtin_author(version, effect) {
-            self.error = Some(error);
+            self.retire_particle_preview(Some(error));
             return;
         }
         self.version = None;
@@ -653,24 +500,8 @@ impl EffectDocument {
         self.sample();
     }
 
-    fn refresh_fire_preview(&mut self) {
-        if let Some((version, generation, candidate)) = self.fire_inspector.preview_candidate() {
-            let initializes_fire = self.preview.fire.is_none() && candidate.fire.is_some();
-            if let Err(error) = self
-                .preview
-                .set_author_candidate(version, generation, candidate)
-            {
-                self.error = Some(error);
-                return;
-            }
-            if initializes_fire {
-                self.error = None;
-            }
-        }
-    }
-
     fn sample(&mut self) {
-        if self.preview.fire.is_some() || !self.preview.is_ready() {
+        if !self.preview.is_ready() {
             return;
         }
         if let Some(clock) = &self.clock {
@@ -695,8 +526,8 @@ impl EffectDocument {
         }
     }
 
-    pub fn tick(&mut self, ui: &mut DeclarativeUi, dt: f32) {
-        if self.preview.fire.is_some() || !self.is_playing() {
+    pub fn tick(&mut self, _ui: &mut DeclarativeUi, dt: f32) {
+        if self.preview.fire.is_active() || !self.is_playing() {
             return;
         }
         if let Some(c) = &mut self.clock
@@ -706,21 +537,19 @@ impl EffectDocument {
             self.error = Some(e.to_string());
         }
         self.sample();
-        self.update_widgets(ui);
     }
 
     pub fn action(
         &mut self,
         ui: &mut DeclarativeUi,
-        controller: &mut impl PreviewProjectPort,
-        asset: AssetId,
+        _controller: &mut impl PreviewProjectPort,
+        _asset: AssetId,
         action: &UiAction,
     ) -> bool {
         if !self.active {
             return false;
         }
 
-        // 1. 3D 视口轨道导航（粒子与烟火模式共用）
         let drag = ImageViewportAction::from_ui(action, self.viewport);
         let navigation = ViewportNavigationAction::from_ui(action, self.viewport);
         if drag.is_some() || navigation.is_some() {
@@ -755,154 +584,7 @@ impl EffectDocument {
             return true;
         }
 
-        // 解析型粒子模式下视口无交互 UI
-        if !self.fire_mode {
-            return false;
-        }
-
-        // 2. 实时烟火独立属性表单事件
-        if let Some(decision) = self.fire_inspector.action(ui, action) {
-            match decision {
-                EffectAuthorDecision::Retry => {
-                    if let Err(error) = controller.retry_effect_author(asset) {
-                        self.fire_inspector.report_error(ui, error);
-                    }
-                }
-                EffectAuthorDecision::Verify => {
-                    if let Err(error) = controller.verify_effect_write() {
-                        self.fire_inspector.report_error(ui, error);
-                    }
-                }
-                EffectAuthorDecision::Updated => {}
-                EffectAuthorDecision::Apply(request) => {
-                    let version = request.version;
-                    let lease = request.lease;
-                    if let Err(error) = controller.apply_effect_author(*request) {
-                        self.fire_inspector.complete(
-                            ui,
-                            version,
-                            lease,
-                            EffectSubmissionResult::Rejected(error),
-                        );
-                    }
-                }
-            }
-            self.refresh_fire_preview();
-            self.update_widgets(ui);
-            return true;
-        }
-
-        // 3. 实时烟火工具栏命令
-        if action.kind == UiActionKind::Activated {
-            let Some((_, cmd)) = self
-                .fire_commands
-                .iter()
-                .find(|(id, _)| *id == action.source)
-            else {
-                return false;
-            };
-            match *cmd {
-                "fit" => self.preview.fit_requested = true,
-                "retry" => {
-                    self.error = None;
-                    self.preview.clear_resources();
-                    controller.retry_model_preview(asset);
-                }
-                "play" => {
-                    if let Some(fire) = &mut self.preview.fire {
-                        fire.playing = !fire.playing;
-                        fire.reset_clock();
-                        self.error = None;
-                    }
-                }
-                "stop" => {
-                    if let Some(fire) = &mut self.preview.fire {
-                        fire.stop();
-                    }
-                }
-                "next" => {
-                    if let Some(fire) = &mut self.preview.fire {
-                        fire.single_step();
-                    }
-                }
-                _ => return false,
-            }
-        } else if action.kind == UiActionKind::ValueChanged {
-            let UiActionValue::Bool(value) = action.value else {
-                return false;
-            };
-            if action.source == self.fire_ground {
-                self.preview.ground = value;
-            } else if action.source == self.fire_background {
-                self.preview.white_background = value;
-            } else {
-                return false;
-            }
-        } else {
-            return false;
-        }
-        self.update_widgets(ui);
-        true
-    }
-
-    fn update_widgets(&mut self, ui: &mut DeclarativeUi) {
-        let scene = ui.runtime_mut().scene_mut();
-        let fire_active = self.fire_mode || self.preview.fire.is_some();
-        scene.with_widget_mut_preserving_structure(self.tools, |w| {
-            if let Some(tools) = w
-                .as_any_mut()
-                .downcast_mut::<eui_components::ViewportTools>()
-            {
-                tools.panel_mut().set_visible(fire_active);
-            }
-        });
-
-        for (id, visible) in [
-            (self.fire_inspector_section, fire_active),
-            (self.fire_status_section, fire_active),
-        ] {
-            let vis = if visible {
-                WidgetVisibility::Visible
-            } else {
-                WidgetVisibility::Collapsed
-            };
-            if scene.with_widget(id, |w| w.visibility()) != Some(vis) {
-                scene.with_widget_mut_preserving_structure(id, |w| {
-                    w.as_any_mut()
-                        .downcast_mut::<eui::Visibility>()
-                        .unwrap()
-                        .set_visibility(vis);
-                });
-            }
-        }
-
-        if let Some(fire) = &self.preview.fire {
-            scene.with_widget_mut_preserving_structure(self.fire_time, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<eui::Label>()
-                    .unwrap()
-                    .set_text("实时烟火")
-            });
-            scene.with_widget_mut_preserving_structure(self.fire_status, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<eui::Label>()
-                    .unwrap()
-                    .set_text(
-                        self.error
-                            .as_ref()
-                            .map_or_else(|| fire.status(), |e| format!("烟火预览 · {e}")),
-                    )
-            });
-            if let Some((id, _)) = self.fire_commands.iter().find(|(_, key)| *key == "play") {
-                scene.with_widget_mut_preserving_structure(*id, |w| {
-                    w.as_any_mut()
-                        .downcast_mut::<eui::Button>()
-                        .unwrap()
-                        .set_label(if fire.playing { "暂停" } else { "播放" })
-                });
-            }
-        }
-        self.feedback = false;
+        false
     }
 
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
@@ -922,10 +604,7 @@ impl EffectDocument {
         if let Err(e) = self.preview.encode(frame, self.image, bounds) {
             self.error = Some(e);
             self.feedback = true;
-            if let Some(fire) = &mut self.preview.fire {
-                fire.playing = false;
-                fire.suspend();
-            }
+            self.preview.fire.suspend();
             if let Some(c) = &mut self.clock {
                 c.playing = false;
             }
@@ -934,13 +613,21 @@ impl EffectDocument {
 
     pub fn gpu_frame_presented(&mut self, foreground: bool) {
         if self.active
-            && let Some(fire) = &mut self.preview.fire
+            && let Some(clock) = &mut self.clock
         {
-            match fire.presented(web_time::Instant::now(), foreground) {
-                Ok(refresh) => self.feedback |= refresh,
+            match self
+                .preview
+                .fire
+                .presented(web_time::Instant::now(), foreground, clock)
+            {
+                Ok(true) => {
+                    self.sample();
+                    self.feedback = true;
+                }
+                Ok(false) => {}
                 Err(error) => {
-                    fire.playing = false;
-                    fire.suspend();
+                    clock.playing = false;
+                    self.preview.fire.suspend();
                     self.error = Some(error);
                     self.feedback = true;
                 }
@@ -949,9 +636,7 @@ impl EffectDocument {
     }
 
     pub fn suspend_fire_presentation(&mut self) {
-        if let Some(fire) = &mut self.preview.fire {
-            fire.suspend();
-        }
+        self.preview.fire.suspend();
     }
 
     pub fn suspend_gpu_preparation(&mut self) {
@@ -966,19 +651,8 @@ impl EffectDocument {
         }
     }
 
-    pub fn cancel_unconfirmed_author_draft(&mut self, ui: &mut DeclarativeUi) {
-        if self.fire_mode {
-            self.fire_inspector.cancel_unconfirmed_draft(ui);
-        }
-    }
-
     pub fn has_unconfirmed_author_draft(&self) -> bool {
-        self.active
-            && if self.fire_mode {
-                self.fire_inspector.has_unconfirmed_draft()
-            } else {
-                self.particle_draft_dirty || self.particle_transform_feedback.is_some()
-            }
+        self.active && (self.particle_draft_dirty || self.particle_transform_feedback.is_some())
     }
 
     pub fn image(&self) -> ExternalImageId {
@@ -988,14 +662,11 @@ impl EffectDocument {
     pub fn is_playing(&self) -> bool {
         self.active
             && self.preview.is_ready()
-            && self.preview.fire.as_ref().map_or_else(
-                || self.clock.as_ref().is_some_and(|clock| clock.playing),
-                |fire| fire.playing,
-            )
+            && self.clock.as_ref().is_some_and(|clock| clock.playing)
     }
 
     pub fn live_fire_playing(&self) -> bool {
-        self.active && self.preview.fire.as_ref().is_some_and(|fire| fire.playing)
+        self.is_playing() && self.preview.fire.is_active()
     }
 
     pub fn feedback_pending(&self) -> bool {
@@ -1003,16 +674,13 @@ impl EffectDocument {
             || (self.active
                 && self.error.is_none()
                 && self
-                    .preview
-                    .fire
+                    .clock
                     .as_ref()
-                    .is_some_and(|fire| fire.needs_present()))
+                    .is_some_and(|clock| self.preview.fire.needs_present(clock)))
     }
 
-    pub fn flush_feedback(&mut self, ui: &mut DeclarativeUi) {
-        if self.feedback {
-            self.update_widgets(ui);
-        }
+    pub fn flush_feedback(&mut self, _ui: &mut DeclarativeUi) {
+        self.feedback = false;
     }
 }
 
@@ -1098,13 +766,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn paged_particle_author_starts_playback_without_a_saved_resource_snapshot() {
+    fn unsaved_effect(definition: Vec<u8>) -> (PagedParticlePort, DeclarativeUi) {
         let asset = AssetId::from_bytes([2; 16]).unwrap();
-        let definition = scene_editor::EffectAdapter::new()
-            .create_document(asset)
-            .unwrap();
-        let mut port = PagedParticlePort {
+        let port = PagedParticlePort {
             author: ProjectAuthorDocument {
                 project: db::ProjectId::from_bytes([1; 16]).unwrap(),
                 asset,
@@ -1123,7 +787,7 @@ mod tests {
             preview: None,
             preview_error: Some("模型资源版本身份不匹配"),
         };
-        let mut ui = DeclarativeUi::new_with_theme(
+        let ui = DeclarativeUi::new_with_theme(
             "<DockPanel/>",
             "",
             &eui::WidgetFactoryRegistry::new(),
@@ -1132,6 +796,64 @@ mod tests {
             eui::font::FontAtlas::default(),
         )
         .unwrap();
+        (port, ui)
+    }
+
+    #[test]
+    fn mixed_document_has_one_clock_for_toolbar_seek_step_and_reset() {
+        let definition = cell_3d::asset::AssetDocument::new(cell_3d::asset::AssetData::Effect(
+            crate::effect_preview::tests::mixed_effect(),
+        ))
+        .encode()
+        .unwrap();
+        let (mut port, mut ui) = unsaved_effect(definition);
+        let asset = port.author.asset;
+        let (_, mut doc) = EffectDocument::new();
+        doc.sync(&mut ui, &mut port, asset, true);
+        assert!(doc.is_particle_mode() && doc.live_fire_playing());
+        assert!(doc.particles > 0);
+        // 无真实呈现回执时，宿主 tick 不应提前推进粒子或烟火。
+        doc.tick(&mut ui, 0.5);
+        doc.gpu_frame_presented(true);
+        assert_eq!(doc.particle_phase(), 0.);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::TogglePlay);
+        assert!(!doc.is_playing() && !doc.live_fire_playing());
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::StepNext);
+        assert!(doc.feedback_pending());
+        assert_eq!(doc.clock.as_ref().unwrap().sample().ticks(), 2.);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::StepPrevious);
+        assert_eq!(doc.particle_phase(), 0.);
+        doc.seek_particle_phase(0.5);
+        assert_eq!(doc.particle_phase(), 0.5);
+        assert!(doc.particle_status_summary().contains("烟火重算中"));
+        assert!(doc.feedback_pending());
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::StopReset);
+        assert_eq!(doc.particle_phase(), 0.);
+        assert!(!doc.feedback_pending());
+        assert!(!doc.particle_toolbar_state().playing);
+        let before = doc.particle_preview_asset().unwrap().clone();
+        doc.toggle_fire_ignition(1);
+        doc.toggle_fire_bricks(1);
+        doc.cycle_fire_debug(1);
+        assert!(doc.feedback_pending());
+        assert_eq!(doc.fire_view_state(1), Some((false, true, "寿命")));
+        assert_eq!(doc.fire_view_state(2), Some((true, false, "正常")));
+        assert_eq!(doc.particle_preview_asset(), Some(&before));
+        assert!(!doc.has_unconfirmed_author_draft());
+        assert_eq!(doc.particle_phase(), 0.);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::TogglePlay);
+        assert!(doc.live_fire_playing());
+        doc.sync(&mut ui, &mut port, asset, false);
+        assert!(!doc.is_playing());
+    }
+
+    #[test]
+    fn paged_particle_author_starts_playback_without_a_saved_resource_snapshot() {
+        let asset = AssetId::from_bytes([2; 16]).unwrap();
+        let definition = scene_editor::EffectAdapter::new()
+            .create_document(asset)
+            .unwrap();
+        let (mut port, mut ui) = unsaved_effect(definition);
         let (_, mut doc) = EffectDocument::new();
         doc.sync(&mut ui, &mut port, asset, true);
         assert!(doc.particle_toolbar_state().ready);
@@ -1206,13 +928,13 @@ mod tests {
         Arc::make_mut(&mut missing).textures.clear();
         port.preview = Some(Arc::new(ModelPreviewData::Effect(missing)));
         doc.sync(&mut ui, &mut port, asset, true);
-        unavailable(&doc, "粒子错误：特效贴图缺失");
+        unavailable(&doc, "特效预览错误：特效贴图缺失");
 
         restore(&mut doc, &mut port, &mut ui);
         port.preview = None;
         port.preview_error = Some("无权读取贴图");
         doc.sync(&mut ui, &mut port, asset, true);
-        unavailable(&doc, "粒子错误：无权读取贴图");
+        unavailable(&doc, "特效预览错误：无权读取贴图");
 
         restore(&mut doc, &mut port, &mut ui);
         port.preview = None;
@@ -1223,7 +945,7 @@ mod tests {
         // An old resource receipt must not override a newer denial for its author.
         port.author_error = Some("无权读取特效");
         doc.sync(&mut ui, &mut port, asset, true);
-        unavailable(&doc, "粒子错误：无权读取特效");
+        unavailable(&doc, "特效预览错误：无权读取特效");
         restore(&mut doc, &mut port, &mut ui);
 
         // The same asset id in a late receipt cannot authorize a new project revision.
@@ -1300,25 +1022,13 @@ mod tests {
     #[test]
     fn particle_viewport_fills_root_with_zero_overlay_tools() {
         let (root, doc) = EffectDocument::new();
-        let tools_id = doc.tools;
+        assert_eq!(root.id(), doc.viewport);
         let mut scene = UiScene::from_boxed(root);
         let size = Vec2::new(800., 600.);
         scene.update(size, UiInput::default());
 
         let viewport_bounds = scene.with_widget(doc.viewport, Widget::bounds).unwrap();
         assert_eq!(viewport_bounds, Rect::from_min_max(Vec2::ZERO, size));
-        let tool_regions = scene
-            .with_widget(tools_id, |w| {
-                w.as_any()
-                    .downcast_ref::<eui_components::ViewportTools>()
-                    .expect("root is ViewportTools")
-                    .tool_region_bounds()
-            })
-            .unwrap();
-        assert!(
-            tool_regions.is_empty(),
-            "particle mode must not show floating tools over viewport: {tool_regions:?}"
-        );
     }
 
     #[test]
@@ -1341,10 +1051,10 @@ mod tests {
             resources: Vec::new(),
             anchors: Vec::new(),
             paths: Vec::new(),
-            emitters: Vec::new(),
+            wind: Default::default(),
+            systems: Vec::new(),
             surfaces: Vec::new(),
             volumes: Vec::new(),
-            fire: None,
             metadata: None,
             attachment: None,
         };

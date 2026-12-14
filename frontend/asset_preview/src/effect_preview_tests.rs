@@ -19,12 +19,12 @@ fn fire_author_preview_does_not_require_a_raw_resource_snapshot() {
         panic!("营火样本属于 Effect");
     };
     let mut preview = EffectPreview::default();
-    preview.set_author_candidate(version, 1, &effect).unwrap();
+    preview.set_builtin_author(version, &effect).unwrap();
     assert!(preview.is_ready());
     assert!(preview.source.is_none());
-    effect.fire.as_mut().unwrap().buoyancy = 7.5;
+    effect.systems[0].fire_mut().unwrap().motion.buoyancy = 7.5;
     preview.set_author_candidate(version, 2, &effect).unwrap();
-    assert!(preview.fire.is_some());
+    assert!(preview.fire.is_active());
     assert!(preview.source.is_none());
 }
 use cell_3d::projection::ResourceVersion;
@@ -69,7 +69,7 @@ pub(crate) fn fixture() -> Arc<AssetResourceSnapshot> {
         "play_mode":"periodic","seed":9,
         "resources":[{"id":"white","kind":"texture","source":{"asset":texture_version.asset,"revision":texture_version.revision}}],
         "anchors":[{"id":"origin","preview_transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}],
-        "paths":[],"emitters":[],"surfaces":[{
+        "paths":[],"systems":[],"surfaces":[{
             "id":"uv","anchor":"origin","transform":{"translation":[1,2,3],"rotation":[0,0,0,1],"scale":[1,1,1]},
             "window":[137,138],"geometry":{"kind":"quad","size":[2,6]},
             "output":{"texture":"white","blend":"alpha","intensity":1,
@@ -303,7 +303,7 @@ fn builtin_campfire_fixture() -> Arc<AssetResourceSnapshot> {
         asset: ids.generate(),
         revision: ids.generate(),
     };
-    let effect: EffectAsset = serde_json::from_value(json!({
+    let effect: EffectAsset = serde_json::from_str(r#"{
         "name": "Campfire",
         "profile": "teaching_v1",
         "tick_rate": 120,
@@ -319,7 +319,8 @@ fn builtin_campfire_fixture() -> Arc<AssetResourceSnapshot> {
             {"id": "origin", "preview_transform": {"translation": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]}}
         ],
         "paths": [],
-        "emitters": [
+        "systems": [{"id":"particles","name":"ParticleSystem","enabled":true,
+            "kind":{"type":"particle_system","definition":{"emitters": [
             {
                 "id": "flame_core",
                 "anchor": "origin",
@@ -377,9 +378,9 @@ fn builtin_campfire_fixture() -> Arc<AssetResourceSnapshot> {
                     "uv": {"scale": [1, 1], "offset": [0, 0], "rotation_degrees": 0, "scroll_per_second": [0, 0], "rotation_speed_degrees": 0, "address": "clamp"}
                 }
             }
-        ],
+        ]}}}],
         "surfaces": []
-    }))
+    }"#)
     .unwrap();
     effect.compile().unwrap();
     Arc::new(AssetResourceSnapshot {
@@ -410,7 +411,11 @@ fn builtin_campfire_particle_preview_prepares_bounds_particles_and_camera() {
         .bounds
         .expect("builtin campfire must produce valid world bounds");
     assert!(
-        bounds.min.iter().chain(bounds.max.iter()).all(|v| v.is_finite()),
+        bounds
+            .min
+            .iter()
+            .chain(bounds.max.iter())
+            .all(|v| v.is_finite()),
         "bounds must be finite: {bounds:?}"
     );
     let count = preview
@@ -421,11 +426,26 @@ fn builtin_campfire_particle_preview_prepares_bounds_particles_and_camera() {
         !preview.guide_frame.particles.is_empty(),
         "guides must generate emitter/anchor markers"
     );
-    preview.orbit.fit(preview.bounds, Vec2::splat(640.)).unwrap();
+    preview
+        .orbit
+        .fit(preview.bounds, Vec2::splat(640.))
+        .unwrap();
     let camera = preview.orbit.camera(Vec2::splat(640.)).unwrap();
-    assert!(camera.view_projection.iter().flatten().all(|v| v.is_finite()));
+    assert!(
+        camera
+            .view_projection
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite())
+    );
     let basis = preview.orbit.basis();
-    assert!(basis.right.iter().chain(basis.up.iter()).all(|v| v.is_finite()));
+    assert!(
+        basis
+            .right
+            .iter()
+            .chain(basis.up.iter())
+            .all(|v| v.is_finite())
+    );
 }
 
 #[test]
@@ -573,11 +593,33 @@ fn builtin_campfire_particle_preview_renders_visible_pixels_on_gpu() {
     let live = campfire_pixels(&context, images, image_id, &mut controlled);
     assert!(controlled.set_frozen_effect_frame(EffectFrame::default()));
     let stopped = campfire_pixels(&context, images, image_id, &mut controlled);
-    let different = live.chunks_exact(4).zip(stopped.chunks_exact(4))
+    let different = live
+        .chunks_exact(4)
+        .zip(stopped.chunks_exact(4))
         .filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 10))
         .count();
     assert!(different > 50, "runtime particle pixels: {different}");
     assert_eq!(controlled.sample_evaluations, 0);
+    // 本用例设备未请求烟火所需的可选特性，降级时粒子仍能绘制。
+    let mut fallback = EffectPreview::default();
+    fallback.ground = false;
+    fallback.install_builtin_program(&mixed_effect()).unwrap();
+    assert!(
+        fallback
+            .sample(TimeSample::from_ticks(0., 0).unwrap())
+            .unwrap()
+            > 0
+    );
+    let pixels = campfire_pixels(&context, images, image_id, &mut fallback);
+    assert!(!fallback.fire.is_active());
+    assert!(fallback.fire.status().contains("GPU 不支持实时烟火"));
+    assert!(
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[0] > p[2].saturating_add(40))
+    );
     assert!(
         pollster::block_on(scope.pop()).is_none(),
         "wgpu validation error during campfire particle rendering"
@@ -695,7 +737,178 @@ fn frozen_effect_preview_keeps_the_sample_supplied_by_the_host() {
     assert!(preview.set_frozen_effect_frame(EffectFrame::default()));
     assert!(preview.frame.particles.is_empty());
     let external = fixture();
-    assert!(EffectPreview::default()
-        .set_frozen_builtin_effect(&external.effects[&external.root])
-        .is_err());
+    assert!(
+        EffectPreview::default()
+            .set_frozen_builtin_effect(&external.effects[&external.root])
+            .is_err()
+    );
+}
+
+pub(crate) fn mixed_effect() -> EffectAsset {
+    let source = builtin_campfire_fixture();
+    let mut asset = (*source.effects[&source.root]).clone();
+    for (name, x) in [("left", -1.5), ("right", 1.5)] {
+        let mut settings = FireSimulationDefinition {
+            anchor: asset.anchors[0].id.clone(),
+            ..Default::default()
+        };
+        let FireObjectKind::Emitter(emitter) = &mut settings.objects[0].kind else {
+            unreachable!();
+        };
+        emitter.position[0] = x;
+        asset.systems.push(EffectSystem {
+            id: LocalId::new(name).unwrap(),
+            name: name.to_owned(),
+            enabled: true,
+            kind: EffectSystemKind::FireSimulation(settings),
+        });
+    }
+    asset
+}
+
+#[test]
+fn mixed_preview_shares_bounds_filters_and_spatial_drafts_across_systems() {
+    let mut asset = mixed_effect();
+    let source = fixture();
+    assert!(
+        EffectPreview::default()
+            .set_frozen_builtin_effect(&asset)
+            .is_err()
+    );
+    let version = crate::effect_author_inspector::EffectAuthorVersion {
+        project: source.project,
+        project_revision: source.project_revision,
+        asset: source.root.asset,
+        author_revision: 1,
+    };
+    let mut preview = EffectPreview::default();
+    preview.set_builtin_author(version, &asset).unwrap();
+    let time = TimeSample::from_ticks(12., 0).unwrap();
+    let count = preview.sample(time).unwrap();
+    assert!(count > 0);
+    let bounds = preview.bounds.unwrap();
+    assert!(bounds.min[0] < -3. && bounds.max[0] > 3.);
+    assert!(preview.fire.status().contains("2 个烟火模拟"));
+
+    let solo = ParticleVisibilityFilter {
+        solo: true,
+        ..Default::default()
+    };
+    preview.set_visibility_and_selection(solo.clone(), ParticleSelection::System(0));
+    assert_eq!(preview.sample(time).unwrap(), count);
+    assert!(!preview.fire.is_active());
+
+    preview.set_visibility_and_selection(solo, ParticleSelection::FireObject(2, 0));
+    assert_eq!(preview.sample(time).unwrap(), 0);
+    assert!(preview.fire.status().contains("1 个烟火模拟"));
+    let guides = preview.guide_frame.clone();
+    assert!(!guides.particles.is_empty());
+    assert!(guides.particles.iter().all(|p| p.position[0] > 0.));
+    let mut draft = asset.clone();
+    let fire = draft.systems[2].fire_mut().unwrap();
+    let FireObjectKind::Emitter(emitter) = &mut fire.objects[0].kind else {
+        unreachable!()
+    };
+    emitter.position[0] += 4.;
+    preview.set_spatial_draft(Some(&draft)).unwrap();
+    assert!(
+        preview
+            .guide_frame
+            .particles
+            .iter()
+            .all(|p| p.position[0] > 4.)
+    );
+    assert_eq!(preview.asset(), Some(&asset));
+    preview.set_spatial_draft(None).unwrap();
+    assert_eq!(preview.guide_frame, guides);
+
+    preview.set_visibility_and_selection(Default::default(), ParticleSelection::Global);
+    asset.systems[1].enabled = false;
+    preview.set_author_candidate(version, 1, &asset).unwrap();
+    assert_eq!(preview.sample(time).unwrap(), count);
+    assert!(preview.fire.status().contains("1 个烟火模拟"));
+    asset.systems.remove(2);
+    preview.set_author_candidate(version, 2, &asset).unwrap();
+    assert!(!preview.fire.is_active());
+    assert_eq!(preview.sample(time).unwrap(), count);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "需要支持实时烟火的 GPU"]
+fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() {
+    let context = pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_features: render::fire_preview::OPTIONAL_FEATURES,
+                required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        render::RenderContext::new(instance, device, queue, None, None)
+    });
+    let scope = context
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let id = ExternalImageId::new();
+    let mut preview = EffectPreview::default();
+    preview.ground = false;
+    let asset = mixed_effect();
+    preview.install_builtin_program(&asset).unwrap();
+    let mut clock = cell_3d::runtime::PlaybackGroup::new(2.).unwrap();
+    clock.seek(8. / 60.).unwrap();
+    assert!(preview.sample(clock.sample()).unwrap() > 0);
+    let initial = campfire_pixels(&context, images, id, &mut preview);
+    for _ in 0..4 {
+        assert!(
+            preview
+                .fire
+                .presented(web_time::Instant::now(), true, &mut clock)
+                .unwrap()
+        );
+        campfire_pixels(&context, images, id, &mut preview);
+    }
+    assert!(!preview.fire.needs_present(&clock));
+    let mixed = campfire_pixels(&context, images, id, &mut preview);
+    let differences = |a: &[u8], b: &[u8]| {
+        a.chunks_exact(4)
+            .zip(b.chunks_exact(4))
+            .filter(|(x, y)| x.iter().zip(*y).any(|(a, b)| a.abs_diff(*b) > 5))
+            .count()
+    };
+    assert!(differences(&initial, &mixed) > 10, "可见的实时烟火");
+    for index in 0..3 {
+        let mut filter = ParticleVisibilityFilter::default();
+        let key = ParticleSelection::System(index).key(&asset);
+        assert!(filter.toggle_key(&key));
+        preview.set_visibility_and_selection(filter, ParticleSelection::Global);
+        preview.sample(clock.sample()).unwrap();
+        let without = campfire_pixels(&context, images, id, &mut preview);
+        assert!(
+            differences(&without, &mixed) > 5,
+            "隐藏 {key} 后应有像素变化"
+        );
+    }
+    preview.set_visibility_and_selection(Default::default(), ParticleSelection::Global);
+    clock.reset();
+    preview.sample(clock.sample()).unwrap();
+    campfire_pixels(&context, images, id, &mut preview);
+    assert!(
+        preview
+            .fire
+            .presented(web_time::Instant::now(), true, &mut clock)
+            .unwrap()
+    );
+    assert!(!preview.fire.needs_present(&clock));
+    let reset = campfire_pixels(&context, images, id, &mut preview);
+    assert!(differences(&reset, &mixed) > 10);
+    assert_eq!(pollster::block_on(scope.pop()).map(|e| e.to_string()), None);
 }

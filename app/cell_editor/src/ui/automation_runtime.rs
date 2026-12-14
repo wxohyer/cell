@@ -710,7 +710,7 @@ fn automation_action(
 }
 #[cfg(not(target_arch = "wasm32"))]
 impl CellEditor {
-    fn runtime_modal_blocks_input(&self) -> bool {
+    pub(super) fn runtime_modal_blocks_input(&self) -> bool {
         self.declarative
             .runtime()
             .scene()

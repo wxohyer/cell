@@ -207,7 +207,7 @@ impl ProjectBrowserAssetTemplate {
             Self::Scene => "创建场景",
             Self::Prefab => "创建预设件",
             Self::RenderRecipe => "创建渲染配方",
-            Self::ParticleSystem => "创建粒子系统",
+            Self::ParticleSystem => "创建特效",
         }
     }
 }

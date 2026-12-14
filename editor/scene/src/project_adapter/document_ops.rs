@@ -334,8 +334,9 @@ impl SceneProjectAdapter {
                 _ => {}
             }
         }
-        apply_request(scene, asset, revision, request)?;
+        apply_request(scene, asset, revision, request, is_prefab)?;
         scene.validate().map_err(adapter_error)?;
+        crate::effect_bindings::validate_local(asset, scene, is_prefab)?;
         crate::behavior::validate_host(Some(asset), scene, is_prefab)
     }
 

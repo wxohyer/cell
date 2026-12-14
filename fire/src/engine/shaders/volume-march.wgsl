@@ -23,9 +23,11 @@ struct FireProRay {
 fn fireProRay(inverseViewProjection: mat4x4f, uv: vec2f) -> FireProRay {
   let clip = uv * vec2f(2, -2) + vec2f(-1, 1);
   let nearH = inverseViewProjection * vec4f(clip, 0, 1);
-  let farH = inverseViewProjection * vec4f(clip, .99999, 1);
   let ro = nearH.xyz / nearH.w;
-  return FireProRay(ro, normalize(farH.xyz / farH.w - ro));
+  // Differentiate the homogeneous position with respect to depth. This works
+  // for orthographic projections and for perspective with an infinite far plane.
+  let dz = inverseViewProjection[2];
+  return FireProRay(ro, normalize(dz.xyz - dz.w * ro));
 }
 
 // Where the ray enters and leaves a box of bricks `brickSize` meters wide, from t = 0. The
@@ -77,7 +79,7 @@ fn fireProStep(grid: vec4f, length: f32, raySteps: f32) -> f32 {
   return max(grid.x * FIRE_PRO_STEP_VOXELS, length / raySteps);
 }
 
-// Distance to the opaque scene along the ray, or `exit` when the depth is empty.
+// Depth 1 still clips the volume at a finite camera's far plane.
 fn fireProSceneDistance(
   inverseViewProjection: mat4x4f,
   uv: vec2f,
@@ -85,11 +87,11 @@ fn fireProSceneDistance(
   exit: f32,
   sceneDepth: f32
 ) -> f32 {
-  if sceneDepth >= .999999 {
-    return exit;
-  }
   let clip = uv * vec2f(2, -2) + vec2f(-1, 1);
   let hit = inverseViewProjection * vec4f(clip, sceneDepth, 1);
+  if hit.w <= 0.0 {
+    return exit;
+  }
   return min(exit, dot(hit.xyz / hit.w - ray.origin, ray.direction));
 }
 
@@ -236,6 +238,10 @@ fn fireProMarch(
       continue;
     }
     let ds = min(stepSize, min(end, cursor.exit) - t);
+    // A distant, very small instance can put a step below one ULP of t.
+    if t + ds <= t {
+      break;
+    }
     let p = ray.origin + rd * (t + jitter * ds);
     let cell = p / voxel;
     // A brick without a slot holds nothing. In one with a slot, the sample's 8-cell

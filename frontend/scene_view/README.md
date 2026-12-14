@@ -52,6 +52,7 @@
   候选失败保留此前相位、帧和 sample epoch，不部分安装。
 - Pause/Resume 保持相位；速度须有限且非负。Seek 接受 `[0, duration]` 并精确采样端点；
   Play 重启片段并清循环计数，Stop 回零但保留片段/速度/循环。父层级失活时冻结相关动画时钟。
+- 混合特效的烟火使用与粒子一致的冻结锚点及时间。Scene、Prefab 预览在成功提交后调用 `ScenePreview::gpu_frame_presented`，定位后按帧重放。见[场景运行合同](../../player/docs/scene-runtime.md)。
 - Animator 绑定的特效使用本实例相位/循环，场景时钟特效使用场景时间，Once 不隐式循环。
   运行采样不每帧扫描完整特效生命周期以计算 fit bounds。
 - Prefab 内部对象保持 `ProjectedEntityId::Prefab` 命名空间，不写入作者实体索引。

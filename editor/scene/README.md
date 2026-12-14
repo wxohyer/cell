@@ -68,6 +68,13 @@ Prefab 使用同一空间页组保存单根层级和组件，内嵌蓝图保存�
 编辑器可以从逻辑页建立 `prefab.ready`、编辑图节点，并按 Prefab 文档撤销、保存与重开。
 新增外部引用和 Shared Behavior 需要跨资产的授权来源。
 
+Scene 和 Prefab 可引用同一份包含 `ParticleSystem` 与 `FireSimulation` 的 `.fx`。
+`scene.effect_instantiate` 和 `prefab.effect_instantiate` 在一个命令中创建实体与组件，
+将资源声明的锚点绑定到新实体的 Transform。已有实体使用对应域的 `effect_add`，
+修改已有绑定使用 `effect_set`。Scene 锚点包含作者文档身份，Prefab 锚点保留本地身份，
+展开时再加上实例身份。命令和重开检查本地归属，投影时按实际资源校验锚点与相位范围。
+模拟网格状态和粒子样本不写入文档。
+
 ## 作者能力
 
 - 完整 Material Definition 支持薄片/实体透射与体积吸收参数；基础、高光三字段与纹理操作保留完整参数块，见[作者合同](docs/material-transmission-authoring.md)。

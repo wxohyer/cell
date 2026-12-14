@@ -4,10 +4,12 @@ mod builtin_textures;
 mod controls;
 pub use controls::EffectControls;
 mod evaluate;
-mod fire;
+pub mod fire_object_ops;
+mod fire_system;
 pub mod history;
 mod json;
 pub mod ops;
+mod systems;
 pub use behavior::*;
 pub use json::validate_json;
 mod validate;
@@ -17,9 +19,10 @@ mod volume_validate;
 use crate::asset::{AssetRef, LocalId};
 pub use builtin_textures::*;
 pub use evaluate::*;
-pub use fire::*;
+pub use fire_system::*;
 pub use history::{EffectAssetDiff, ParticleDraftHistory, diff_effect_assets};
 use serde::{Deserialize, Serialize};
+pub use systems::*;
 pub use volume::*;
 
 pub const TICK_RATE: u32 = 120;
@@ -35,21 +38,17 @@ pub struct EffectAsset {
     pub duration_ticks: u32,
     pub play_mode: PlayMode,
     pub seed: u32,
+    /// Uniform acceleration in world coordinates, shared by ballistic particles and fire.
+    #[serde(default, skip_serializing_if = "EffectWind::is_calm")]
+    pub wind: EffectWind,
     pub resources: Vec<EffectResource>,
     pub anchors: Vec<EffectAnchor>,
     pub paths: Vec<EffectPath>,
-    pub emitters: Vec<Emitter>,
+    pub systems: Vec<EffectSystem>,
     pub surfaces: Vec<Surface>,
     /// An omitted collection means no volume layers. Explicit null is invalid.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub volumes: Vec<ProceduralGasVolume>,
-    /// 由支持实时求解的预览宿主消费的烟火配置。
-    #[serde(
-        default,
-        deserialize_with = "crate::asset::present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub fire: Option<FireDefinition>,
     #[serde(
         default,
         deserialize_with = "crate::asset::present",

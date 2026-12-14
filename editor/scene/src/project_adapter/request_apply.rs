@@ -37,6 +37,7 @@ pub(super) fn apply_request(
     asset: AssetId,
     revision: u64,
     request: &SemanticActionRequest,
+    is_prefab: bool,
 ) -> Result<(), ProjectCommandError> {
     // 正式语义请求在重新准备、确认和冷恢复时必须分配同一批局部身份。
     // request 与 owner／基线共同限定命名空间，后续新请求不会复活已删除对象。
@@ -76,12 +77,20 @@ pub(super) fn apply_request(
                     .insert(
                         id,
                         cell_3d::document::EffectAnchorBinding {
-                            target: cell_3d::document::EffectTarget::Scene {
-                                scene: asset,
-                                entity,
-                                component: transform,
-                                instance_path: vec![],
-                                model_node: None,
+                            target: if is_prefab {
+                                cell_3d::document::EffectTarget::PrefabLocal {
+                                    entity,
+                                    component: transform,
+                                    model_node: None,
+                                }
+                            } else {
+                                cell_3d::document::EffectTarget::Scene {
+                                    scene: asset,
+                                    entity,
+                                    component: transform,
+                                    instance_path: vec![],
+                                    model_node: None,
+                                }
                             },
                             offset: SceneTransform::default(),
                         },

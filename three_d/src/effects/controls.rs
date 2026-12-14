@@ -62,7 +62,7 @@ impl EffectControls {
         multiplier: f64,
     ) -> AssetResult<()> {
         require(
-            asset.emitters.iter().any(|e| &e.id == id) && (0.0..=16.0).contains(&multiplier),
+            asset.emitters().any(|e| &e.id == id) && (0.0..=16.0).contains(&multiplier),
             "effect emitter size multiplier",
         )?;
         self.sizes.insert(id.clone(), multiplier);
@@ -76,8 +76,7 @@ impl EffectControls {
         tint: [f32; 4],
     ) -> AssetResult<()> {
         require(
-            asset.emitters.iter().any(|e| &e.id == id)
-                && tint.iter().all(|v| (0.0..=1.0).contains(v)),
+            asset.emitters().any(|e| &e.id == id) && tint.iter().all(|v| (0.0..=1.0).contains(v)),
             "effect emitter linear tint",
         )?;
         self.tints.insert(id.clone(), tint);
@@ -101,8 +100,7 @@ impl EffectControls {
         )?;
         require((0.0..=1e12).contains(&time.ticks()), "effect control time")?;
         let emitter = asset
-            .emitters
-            .iter()
+            .emitters()
             .find(|e| &e.id == id)
             .ok_or(AssetError::Invalid("unknown effect emitter"))?;
         let tick = time.ticks().ceil() as i64;
@@ -126,7 +124,7 @@ impl EffectControls {
         let peak = rate.div_ceil(ONE) as u32;
         if peak > history.map_or(emitter.rate_per_second, |h| h.peak) {
             let mut total = 0;
-            for e in &asset.emitters {
+            for e in asset.emitters() {
                 let highest = self
                     .emitters
                     .get(&e.id)
@@ -276,8 +274,12 @@ mod tests {
         let mut asset = ParticlePreset::Fountain.build("FX bridge");
         asset.play_mode = PlayMode::Periodic;
         asset.duration_ticks = 120;
-        asset.emitters.truncate(1);
-        let e = &mut asset.emitters[0];
+        asset.systems[0]
+            .particles_mut()
+            .unwrap()
+            .emitters
+            .truncate(1);
+        let e = asset.emitter_mut(0).unwrap();
         e.rate_per_second = 12;
         e.window = [0, 120];
         e.lifetime_ticks = [30, 30];
@@ -289,7 +291,7 @@ mod tests {
     fn controls_preserve_birth_identity_through_rate_stop_reenable_and_wrap() {
         let a = periodic();
         let p = a.compile().unwrap();
-        let id = &a.emitters[0].id;
+        let id = &a.emitter(0).unwrap().id;
         let instance = EffectInstance::default();
         let mut controls = EffectControls::default();
         let draw = |t, c: &EffectControls| {
@@ -334,7 +336,7 @@ mod tests {
     #[test]
     fn controls_are_bounded_coalesced_and_reject_invalid_values_atomically() {
         let a = periodic();
-        let id = &a.emitters[0].id;
+        let id = &a.emitter(0).unwrap().id;
         let mut c = EffectControls::default();
         for tick in 0..5000 {
             c.set_emission(&a, id, sample(tick as f64), true, 13.)
@@ -350,7 +352,7 @@ mod tests {
         assert!(c.set_emission(&a, id, sample(10.), true, 1.).is_err());
         assert_eq!(c, snapshot);
         let mut a = periodic();
-        a.emitters[0].lifetime_ticks = [120; 2];
+        a.emitter_mut(0).unwrap().lifetime_ticks = [120; 2];
         assert!(matches!(
             c.set_emission(&a, id, sample(5001.), true, 4096.),
             Err(AssetError::Budget)
@@ -363,7 +365,7 @@ mod tests {
         let a = periodic();
         let p = a.compile().unwrap();
         let mut c = EffectControls::default();
-        let id = &a.emitters[0].id;
+        let id = &a.emitter(0).unwrap().id;
         let instance = EffectInstance::default();
         let base = p.evaluate(sample(25.), &instance).unwrap();
         c.set_emitter_size(&a, id, 3.).unwrap();
@@ -388,7 +390,7 @@ mod tests {
         let a = periodic();
         let p = a.compile().unwrap();
         let mut c = EffectControls::default();
-        let e = &a.emitters[0];
+        let e = a.emitter(0).unwrap();
         c.set_emission(&a, &e.id, sample(0.), false, 12.).unwrap();
         let instance = EffectInstance::default();
         assert!(

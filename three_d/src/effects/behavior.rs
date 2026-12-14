@@ -91,7 +91,7 @@ impl EffectAsset {
                 }
             }
             EffectBehaviorTarget::Emitter { id } => {
-                if !self.emitters.iter().any(|emitter| &emitter.id == id) {
+                if !self.emitters().any(|emitter| &emitter.id == id) {
                     return Err(AssetError::Invalid(
                         "effect behavior target emitter is absent",
                     ));

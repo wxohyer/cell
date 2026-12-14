@@ -30,6 +30,7 @@ const DISMISS_BUTTON_HEIGHT: f32 = 28.0;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct StartPageActionItem {
     pub(super) command: String,
+    project_action: bool,
     pub(super) label: String,
     pub(super) icon: &'static str,
     pub(super) shortcut: Option<String>,
@@ -71,7 +72,7 @@ struct LayoutMetrics {
 impl LayoutMetrics {
     fn action_icon_rect(&self, row: Rect) -> Rect {
         let min = Vec2::new(
-            self.content_left,
+            row.min.x + ROW_PADDING_X,
             row.min.y + (row.height() - ICON_SIZE) * 0.5,
         );
         Rect::from_min_max(min, min + Vec2::splat(ICON_SIZE))
@@ -202,15 +203,27 @@ impl StartPage {
         y += 32.0;
 
         let mut action_rects = Vec::with_capacity(self.actions.len());
-        let action_width = content_width.min(460.0);
-        for _ in &self.actions {
-            let rect = Rect::from_min_max(
-                Vec2::new(content_left - ROW_PADDING_X, y),
-                Vec2::new(content_left + action_width, y + ACTION_ROW_HEIGHT),
-            );
-            action_rects.push(rect);
-            y += ACTION_ROW_HEIGHT + ACTION_ROW_GAP;
+        const COLUMN_GAP: f32 = 36.0;
+        const MIN_COLUMN_WIDTH: f32 = 220.0;
+        let split = content_width >= 2.0 * MIN_COLUMN_WIDTH + COLUMN_GAP
+            && self.actions.iter().any(|item| item.project_action);
+        let action_width = if split {
+            (content_width - COLUMN_GAP) * 0.5
+        } else {
+            content_width.min(460.0)
+        };
+        let mut next_y = [y; 2];
+        for item in &self.actions {
+            let column = usize::from(split && item.project_action);
+            let left = content_left + column as f32 * (action_width + COLUMN_GAP);
+            let top = next_y[column];
+            action_rects.push(Rect::from_min_max(
+                Vec2::new(left - ROW_PADDING_X, top),
+                Vec2::new(left + action_width, top + ACTION_ROW_HEIGHT),
+            ));
+            next_y[column] += ACTION_ROW_HEIGHT + ACTION_ROW_GAP;
         }
+        y = next_y[0].max(next_y[1]);
 
         y += 26.0;
         let recent_heading_y = y;
@@ -665,7 +678,7 @@ impl Widget for StartPage {
             let icon_rect = layout.action_icon_rect(*rect);
             renderer.draw_icon(&IconRef::from_static(item.icon), icon_rect, fg);
 
-            let label_x = layout.content_left + ICON_SIZE + 10.0;
+            let label_x = icon_rect.max.x + 10.0;
             let label_y = rect.min.y + (rect.height() - 16.0) * 0.5;
             let label_layout = renderer.layout_text_with_request(
                 &item.label,
@@ -1029,10 +1042,45 @@ impl CellEditor {
         changed
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn open_start_page_drop(&mut self, path: &std::path::Path, position: Option<Vec2>) {
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cell"))
+            || self.project_switch_pending()
+            || self.pending_settings_navigation.is_some()
+            || self.runtime_modal_blocks_input()
+            || self.ui_behavior_test_active()
+        {
+            return;
+        }
+        let scene = self.declarative.runtime().scene();
+        if scene.with_widget(self.ids.start_page_layer, |w| w.visibility().is_visible())
+            != Some(true)
+        {
+            return;
+        }
+        // Some desktop hosts report only the receiving window for a native drop.
+        if let Some(point) = position
+            && scene.with_widget(self.ids.start_page, |w| contains_point(w.bounds(), point))
+                != Some(true)
+        {
+            return;
+        }
+        let Some(path) = path.to_str() else {
+            self.with_workbench_mut(|w| {
+                w.chrome_mut().status_left = "项目路径无法表示为有效文本".into()
+            });
+            return;
+        };
+        self.open_selected_project(ProjectSelection::NativePath(path.into()));
+    }
+
     pub(super) fn sync_start_page(&mut self) -> bool {
         let context = self.command_context();
         let mut actions = vec![
             StartPageActionItem {
+                project_action: false,
                 command: CellEditorCommand::NewProject.id().into(),
                 label: "创建项目…".into(),
                 icon: "cell/actions/file-new",
@@ -1040,6 +1088,7 @@ impl CellEditor {
                 enabled: self.command_enabled(CellEditorCommand::NewProject, &context),
             },
             StartPageActionItem {
+                project_action: false,
                 command: CellEditorCommand::OpenProject.id().into(),
                 label: "打开项目…".into(),
                 icon: "cell/navigation/folder-open",
@@ -1049,6 +1098,7 @@ impl CellEditor {
         ];
         if self.platform.kind == eui_winit::PlatformKind::Web {
             actions.push(StartPageActionItem {
+                project_action: false,
                 command: CellEditorCommand::ImportProject.id().into(),
                 label: "导入项目…".into(),
                 icon: "cell/navigation/folder-open",
@@ -1080,6 +1130,7 @@ impl CellEditor {
                 ),
             ] {
                 actions.push(StartPageActionItem {
+                    project_action: true,
                     command: cmd.id().into(),
                     label: label.into(),
                     icon,
@@ -1089,6 +1140,7 @@ impl CellEditor {
             }
         }
         actions.push(StartPageActionItem {
+            project_action: false,
             command: "start.open-settings".into(),
             label: "系统设置…".into(),
             icon: "cell/editor/settings",
@@ -1096,6 +1148,7 @@ impl CellEditor {
             enabled: true,
         });
         actions.push(StartPageActionItem {
+            project_action: false,
             command: CellEditorCommand::Documentation.id().into(),
             label: "Cell 文档".into(),
             icon: "cell/status/documentation",
@@ -1235,9 +1288,63 @@ mod tests {
     }
 
     #[test]
+    fn start_page_opens_a_dropped_project_without_a_picker() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().join("state");
+        let path = temp.path().join("拖放项目.cell");
+        let provider = DesktopProjectStoreProvider::with_user_state_root(&state);
+        crate::session_api::configure_product_provider(&provider).unwrap();
+        let session = pollster::block_on(
+            ProjectLifecycleCommands::trusted_local(&provider).create_document_project(
+                ProjectCreateRequest {
+                    name: "拖放项目".into(),
+                    locator: Some(ProjectLocator::DesktopPath(path.clone())),
+                },
+                ProjectDocumentInitialState {
+                    main: None,
+                    assets: vec![],
+                },
+            ),
+        )
+        .unwrap();
+        let id = session.manifest().project_id;
+        drop(session);
+        let mut app = CellEditor::new_with_platform_and_picker(
+            PlatformCapabilities::for_platform(PlatformKind::Windows),
+            Box::new(FixedProjectPicker::new([ProjectSelectionResult::Cancelled])),
+        );
+        app.project_controller
+            .set_product_user_state_provider_for_test(state);
+        pump(&mut app);
+        let point = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.start_page, |w| {
+                (w.bounds().min + w.bounds().max) * 0.5
+            })
+            .unwrap();
+        let mut input = input::InputManager::new();
+        for (file, at) in [
+            (path.clone(), Vec2::ZERO),
+            (path.with_extension("cellapp"), point),
+        ] {
+            input.drop_file(file, Some(at));
+            app.process_input(&input.next_frame(), SIZE);
+            pump(&mut app);
+            assert_eq!(app.project_controller.current_project_id(), None);
+        }
+        input.drop_file(path, Some(point));
+        app.process_input(&input.next_frame(), SIZE);
+        pump(&mut app);
+        assert_eq!(app.project_controller.current_project_id(), Some(id));
+    }
+
+    #[test]
     fn start_page_requests_icons_inside_the_scrolled_workbench_clip() {
         let mut page = StartPage::new();
         page.actions.push(StartPageActionItem {
+            project_action: false,
             command: CellEditorCommand::OpenProject.id().into(),
             label: "打开项目".into(),
             icon: "cell/navigation/folder-open",
@@ -1413,6 +1520,48 @@ mod tests {
         app.apply_project_outcome(created);
         pump(&mut app);
         assert!(start_page_visible(&app));
+
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.start_page, |w| {
+                let page = w.as_any().downcast_ref::<StartPage>().unwrap();
+                let left = page
+                    .action_center(CellEditorCommand::NewProject.id())
+                    .unwrap();
+                let right = page
+                    .action_center(CellEditorCommand::NewScene.id())
+                    .unwrap();
+                assert!(left.x < right.x);
+                assert_eq!(left.y, right.y);
+                let layout = page.compute_layout();
+                for (index, item) in page.actions.iter().enumerate() {
+                    let project = [
+                        CellEditorCommand::NewScene,
+                        CellEditorCommand::NewUi,
+                        CellEditorCommand::NewBlueprint,
+                        CellEditorCommand::ProjectSettings,
+                    ]
+                    .iter()
+                    .any(|cmd| cmd.id() == item.command);
+                    let center = page.action_center(&item.command).unwrap();
+                    assert_eq!(center.x, if project { right.x } else { left.x });
+                    let row = layout.action_rects[index];
+                    let icon = layout.action_icon_rect(row);
+                    assert_eq!(
+                        page.hit_test(icon.min + Vec2::splat(4.0)),
+                        item.enabled.then_some(StartPageTarget::Action(index))
+                    );
+                    assert!(row.max.y < layout.recent_heading_y);
+                }
+
+                let mut narrow = StartPage::new();
+                narrow.actions = page.actions.clone();
+                narrow.bounds = Rect::from_min_max(Vec2::ZERO, Vec2::new(400.0, 800.0));
+                let rows = narrow.compute_layout().action_rects;
+                assert!(rows.windows(2).all(|pair| pair[0].max.y < pair[1].min.y));
+            })
+            .unwrap();
 
         // 创建并打开一个场景文档后，开始页面自动隐藏
         let scene = app

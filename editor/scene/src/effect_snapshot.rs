@@ -134,7 +134,7 @@ impl SceneResourceSnapshot {
 
 impl SceneResourceSnapshot {
     /// Turn a selected projected component into a complete author binding. Display names are never
-    /// interpreted as identities. Model-node targets pin the currently rendered Model revision.
+    /// interpreted as identities. Only published Model revisions can become author pins.
     pub fn effect_target_for_component(
         &self,
         target: ProjectedComponentId,
@@ -209,13 +209,30 @@ impl SceneResourceSnapshot {
             Some(EffectModelNode {
                 model: cell_3d::asset::AssetRef {
                     asset: model.version.asset,
-                    revision: Some(model.version.revision),
+                    revision: match self.resource_provenance(model.version) {
+                        Some(SceneSourceProvenance::Published { revision, .. }) => Some(*revision),
+                        Some(SceneSourceProvenance::Author { .. }) | None => None,
+                    },
                 },
                 node,
             })
         } else {
             None
         };
+        if editor_resources::scene_effects::SceneSnapshotView::scene_root_kind(self)
+            == crate::SceneRootKind::Prefab
+        {
+            if !instance_path.is_empty() {
+                return Err(invalid(
+                    "A Prefab definition requires a local Effect target",
+                ));
+            }
+            return Ok(EffectTarget::PrefabLocal {
+                entity: component.entity,
+                component: component.id,
+                model_node,
+            });
+        }
         Ok(EffectTarget::Scene {
             scene: self.scene_asset,
             entity: component.entity,

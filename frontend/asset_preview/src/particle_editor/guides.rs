@@ -1,13 +1,14 @@
-//! 粒子编辑器 3D 视口辅助线：贝塞尔路径、Ballistic 发射锥体与锚点标记。
-use super::hierarchy::ParticleSelection;
+//! 特效视口辅助线，包含粒子路径、发射锥、锚点与烟火对象轮廓。
+use super::hierarchy::{ParticleSelection, ParticleVisibilityFilter};
 use cell_3d::{
     asset::{DecodedTextureMip, LocalId, TexturePixels},
     effects::{
-        BlendMode, EffectAsset, EffectFrame, EvaluatedOutput, Motion, ParticleDraw, ParticleId,
-        matrix_mul, transform_point,
+        BlendMode, EffectAsset, EffectFrame, EvaluatedOutput, FireColliderShape, FireForceField,
+        FireObjectKind, FireShape, Motion, ParticleDraw, ParticleId, matrix_mul, transform_point,
     },
     projection::WorldBounds,
 };
+use cell_fire::library::handles::RigidTransform;
 use render::{effects::EffectRenderResources, three_d::ViewportPalette};
 use std::sync::Arc;
 
@@ -16,7 +17,13 @@ pub fn build_particle_guides(
     bounds: Option<WorldBounds>,
     selected: &ParticleSelection,
 ) -> (EffectFrame, EffectRenderResources) {
-    build_particle_guides_with_palette(asset, bounds, selected, ViewportPalette::dark())
+    build_particle_guides_with_palette(
+        asset,
+        bounds,
+        selected,
+        ViewportPalette::dark(),
+        &Default::default(),
+    )
 }
 
 pub(crate) fn build_particle_guides_with_palette(
@@ -24,6 +31,7 @@ pub(crate) fn build_particle_guides_with_palette(
     bounds: Option<WorldBounds>,
     selected: &ParticleSelection,
     palette: ViewportPalette,
+    visibility: &ParticleVisibilityFilter,
 ) -> (EffectFrame, EffectRenderResources) {
     // 辅助点和作品粒子分别合成。颜色为未预乘的线性 RGB，选中时保持实色。
     let marker = |color, selected: bool| {
@@ -75,7 +83,10 @@ pub(crate) fn build_particle_guides_with_palette(
         });
     };
 
-    for (idx, e) in asset.emitters.iter().enumerate() {
+    for (idx, e) in asset.emitters().enumerate() {
+        if !visibility.is_emitter_visible(&e.id, selected, asset) {
+            continue;
+        }
         let Some(anchor) = asset.anchors.iter().find(|a| a.id == e.anchor) else {
             continue;
         };
@@ -129,12 +140,108 @@ pub(crate) fn build_particle_guides_with_palette(
         }
     }
 
+    for (i, system) in asset.systems.iter().enumerate() {
+        let Some(fire) = system.fire() else { continue };
+        let Some(anchor) = asset.anchors.iter().find(|a| a.id == fire.anchor) else {
+            continue;
+        };
+        let matrix = anchor.preview_transform.matrix();
+        if !system.enabled || !visibility.is_system_visible(i, selected, asset) {
+            continue;
+        }
+        for (j, object) in fire.objects.iter().enumerate() {
+            if !object.enabled {
+                continue;
+            }
+            let active = *selected == ParticleSelection::FireObject(i, j)
+                || *selected == ParticleSelection::System(i);
+            let color = match &object.kind {
+                FireObjectKind::Emitter(_) => palette.axis_y,
+                FireObjectKind::Force(_) => palette.axis_z,
+                FireObjectKind::Collider(_) => palette.axis_x,
+            };
+            let rgba = marker(if active { palette.selection } else { color }, active);
+            fire_outline(&object.kind, |p| {
+                push_dot(
+                    transform_point(matrix, p),
+                    dot_size * if active { 1.5 } else { 1. },
+                    rgba,
+                )
+            });
+        }
+    }
+
     // Anchor origin markers
     for (idx, a) in asset.anchors.iter().enumerate() {
         let is_selected = matches!(selected, ParticleSelection::Anchor(i) if *i == idx);
+        if visibility.solo && !is_selected {
+            continue;
+        }
         let color = marker(palette.selection, is_selected);
         push_dot(a.preview_transform.translation, dot_size * 1.6, color);
     }
 
     (frame, resources)
+}
+
+/// 使用求解器同一 XYZ 欧拉角约定，将局部轮廓点投影到世界空间。
+fn fire_outline(kind: &FireObjectKind, mut dot: impl FnMut([f64; 3])) {
+    let (position, rotation, shape, radius, size) = match kind {
+        FireObjectKind::Emitter(e) if e.burst_mode => (
+            e.position,
+            e.rotation,
+            FireShape::Sphere,
+            e.burst.radius,
+            e.size,
+        ),
+        FireObjectKind::Emitter(e) => (e.position, e.rotation, e.shape, e.radius, e.size),
+        FireObjectKind::Collider(c) => match c.shape {
+            FireColliderShape::Sphere { radius } => {
+                (c.position, c.rotation, FireShape::Sphere, radius, [0.; 3])
+            }
+            FireColliderShape::Box { size } => (c.position, c.rotation, FireShape::Box, 0., size),
+        },
+        FireObjectKind::Force(f) => match f.field {
+            FireForceField::Vortex { center, radius, .. }
+            | FireForceField::Radial { center, radius, .. } => {
+                (center, [0.; 3], FireShape::Sphere, radius, [0.; 3])
+            }
+            FireForceField::Wind { .. } | FireForceField::Turbulence { .. } => return,
+        },
+    };
+    let Ok(transform) = RigidTransform::euler_xyz(position, rotation) else {
+        return;
+    };
+    let mut point = |p| dot(transform.transform_point(p).map(f64::from));
+    if shape == FireShape::Box {
+        for axis in 0..3 {
+            for a in [-0.5, 0.5] {
+                for b in [-0.5, 0.5] {
+                    for k in 0..=6 {
+                        let mut p = [0.; 3];
+                        for (j, value) in [k as f32 / 6. - 0.5, a, b].into_iter().enumerate() {
+                            let i = (axis + j) % 3;
+                            p[i] = value * size[i];
+                        }
+                        point(p);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    for k in 0..32 {
+        let (s, c) = (std::f32::consts::TAU * k as f32 / 32.).sin_cos();
+        let (x, z) = (radius * c, radius * s);
+        if shape == FireShape::Torus {
+            point([x * 0.6, 0., z * 0.6]);
+            point([x * 1.4, 0., z * 1.4]);
+        } else {
+            point([x, 0., z]);
+            if shape == FireShape::Sphere {
+                point([x, z, 0.]);
+                point([0., x, z]);
+            }
+        }
+    }
 }

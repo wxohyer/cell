@@ -41,6 +41,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         if self.handle_overlay_title_bar_event(event) {
             return;
         }
+        #[cfg(target_os = "macos")]
+        if let WindowEvent::DroppedFile(path) = event {
+            let position = macos_titlebar_zoom::pointer_in_view(&self.window);
+            self.input.drop_file(path.clone(), position);
+            return;
+        }
         self.input.handle_window_event(event);
         if input_trace::InputTrace::enabled()
             && let Some(kind) = input_trace::kind(event)

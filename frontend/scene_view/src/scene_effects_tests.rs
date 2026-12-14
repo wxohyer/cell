@@ -1105,6 +1105,7 @@ fn runtime_paused_transform_and_resource_refresh_do_not_reset_phase() {
 fn runtime_two_prefab_instances_have_separate_phase_transform_active_and_fx() {
     use cell_player::scene::runtime_overrides::RuntimeSceneState;
     let mut f = fixture(true, true);
+    add_fire(&mut f);
     let prefab = version();
     let as_local = |t: &mut EffectTarget| {
         let EffectTarget::Scene {
@@ -1262,10 +1263,22 @@ fn runtime_two_prefab_instances_have_separate_phase_transform_active_and_fx() {
         .world
         .transform_point([0.; 3])[0];
     assert!((bx - 30.12).abs() < 1e-9);
+    let inputs = run.effect_inputs();
+    assert_eq!(inputs.len(), 3);
+    let mut phases = Vec::new();
+    for input in &inputs {
+        let fire = &input.frame.fire[0];
+        let position = transform_point(fire.local_to_world, [0.; 3]);
+        assert_eq!(position, input.frame.particles[0].position);
+        phases.push(fire.phase_ticks);
+    }
+    assert_ne!(inputs[0].instance_id, inputs[1].instance_id);
+    assert!(phases.iter().any(|&tick| tick != phases[0]));
     run.set_active(ProjectedEntityId::Author(a), false).unwrap();
     assert_eq!(run.projection().draws.len(), 1);
     assert_eq!(run.effect_inputs().len(), 1);
     assert!((run.effect_inputs()[0].frame.particles[0].position[0] - bx).abs() < 1e-9);
+    assert!((run.effect_inputs()[0].frame.fire[0].local_to_world[3][0] - bx).abs() < 1e-9);
     let old_epoch = run.sample_epoch();
     assert!(run.retire_prefab(ai).unwrap());
     assert!(run.sample_epoch() > old_epoch);
@@ -1438,4 +1451,137 @@ fn runtime_standalone_prefab_fx_requires_real_root_domain_and_keeps_local_author
     let mut wrong = f.snapshot;
     wrong.provenance.as_mut().unwrap().root_domain = "cell.scene".into();
     assert!(RuntimeSceneState::new(Arc::new(wrong)).is_err());
+}
+
+fn add_fire(f: &mut Fixture) {
+    let effect = Arc::make_mut(f.snapshot.effects.values_mut().next().unwrap());
+    ops::add_system(effect, ops::SystemTemplate::FireSimulation).unwrap();
+}
+
+#[test]
+fn mixed_scene_freezes_fire_and_particles_with_the_same_draft_without_author_writes() {
+    let mut f = fixture(false, false);
+    add_fire(&mut f);
+    let before = f.snapshot.scene.clone();
+    let mut fx = SceneEffects::default();
+    let t = TimeSample::from_ticks(76., 0).unwrap();
+    fx.sample(&f.snapshot, None, t, true, true, None).unwrap();
+    let first = fx.freeze_frame();
+    assert!(fx.bounds.unwrap().max[1] > 1.);
+    let pose = SceneTransform {
+        translation: [2., 4., 6.],
+        scale: [2., 1., 0.5],
+        ..Default::default()
+    };
+    fx.sample(&f.snapshot, None, t, true, true, Some((f.entity, pose)))
+        .unwrap();
+    let current = fx.inputs()[0].frame;
+    assert_eq!(current.fire[0].phase_ticks, 76.);
+    assert_eq!(current.particles[0].position, pose.translation);
+    assert_eq!(
+        transform_point(current.fire[0].local_to_world, [0.; 3]),
+        pose.translation
+    );
+    assert_eq!(first.inputs()[0].frame.fire[0].local_to_world[3][0], 10.);
+    assert_eq!(before, f.snapshot.scene);
+    fx.sample(&f.snapshot, None, t, true, true, None).unwrap();
+    assert_eq!(first.inputs()[0].frame, fx.inputs()[0].frame);
+}
+
+#[test]
+#[ignore = "requires sparse fire GPU"]
+fn paused_mixed_scene_seek_redraws_until_the_requested_frame_then_sleeps() {
+    use cell_graphics::paint_image::ExternalImageId;
+    use math::{Rect, Vec2};
+    let ctx = pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_features: render::fire_preview::OPTIONAL_FEATURES,
+                required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        render::RenderContext::new(instance, device, queue, None, None)
+    });
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut f = fixture(false, false);
+    add_fire(&mut f);
+    let snapshot = Arc::new(f.snapshot);
+    let mut preview = crate::scene_preview::ScenePreview::default();
+    let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let image = ExternalImageId::new();
+    let uploads =
+        render::core::upload_scheduler::UploadScheduler::shared(ctx.device_resources()).unwrap();
+    let mut draw = |preview: &mut crate::scene_preview::ScenePreview| {
+        let mut resources = eui_winit::FrameResourceBudget::default();
+        let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        let mut pins = ctx.device_resources().new_frame().unwrap();
+        let size = Vec2::splat(128.);
+        preview
+            .encode(
+                &mut eui_winit::UiGpuFrame {
+                    context: &ctx,
+                    encoder: &mut encoder,
+                    pins: &mut pins,
+                    resources: &mut resources,
+                    images: ui.external_images_mut(),
+                    logical_size: size,
+                    physical_size: (128, 128),
+                    scale_factor: 1.,
+                },
+                image,
+                Rect::from_min_max(Vec2::ZERO, size),
+                Some(&snapshot),
+            )
+            .unwrap();
+        let pumped = uploads
+            .pump(resources.begin_upload_pump().unwrap())
+            .unwrap();
+        resources
+            .finish_upload_pump(
+                pumped.staging_bytes,
+                pumped.payload_bytes,
+                pumped.blocked.is_some(),
+            )
+            .unwrap();
+        let redraw = preview.fire_needs_redraw();
+        ctx.device_resources()
+            .submit_tracked(encoder.finish(), pins)
+            .unwrap();
+        preview.gpu_frame_presented();
+        ctx.device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        uploads.collect_completed();
+        assert!(!preview.fire_needs_redraw());
+        redraw
+    };
+    preview.seek_animation(&snapshot, 0.).unwrap();
+    for _ in 0..32 {
+        if !draw(&mut preview) && !preview.gpu_resources_pending_for_test() {
+            break;
+        }
+    }
+    for time in [0.35, 0.15, 0.5] {
+        preview.seek_animation(&snapshot, time).unwrap();
+        let position = preview.playback_position();
+        let mut count = 0;
+        while draw(&mut preview) {
+            count += 1;
+            assert!(count < 20);
+            assert_eq!(preview.playback_position(), position);
+        }
+        assert!(
+            count > 1,
+            "paused seek must request its own follow-up draws"
+        );
+        assert!(!preview.gpu_resources_pending_for_test());
+        assert!(!draw(&mut preview));
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
 }

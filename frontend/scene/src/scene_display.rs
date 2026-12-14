@@ -268,6 +268,7 @@ impl DisplayControls {
         ui: &mut DeclarativeUi,
         request: DisplayRequest,
         shadow: Option<DirectionalShadowStatus>,
+        point_lights: u32,
         preparing: bool,
     ) {
         let lit = request.shading == ShadingMode::SceneLit;
@@ -414,7 +415,7 @@ impl DisplayControls {
         } else {
             "仅此视图 · 不改变播放状态"
         };
-        let shadow = shadow_label(shadow, preparing);
+        let shadow = shadow_label(shadow, point_lights, preparing);
         for (id, text) in [(self.status, text), (self.shadow_status, shadow.as_str())] {
             let changed = ui
                 .runtime()
@@ -436,9 +437,24 @@ impl DisplayControls {
         }
     }
 }
-fn shadow_label(status: Option<DirectionalShadowStatus>, preparing: bool) -> String {
+fn shadow_label(
+    status: Option<DirectionalShadowStatus>,
+    point_lights: u32,
+    preparing: bool,
+) -> String {
     if preparing {
         return "阴影：等待显示资源".into();
+    }
+    if point_lights > 0 {
+        return match status {
+            Some(DirectionalShadowStatus::Active { resolution }) => {
+                format!("方向光 {resolution} · 火焰 {point_lights} 盏")
+            }
+            Some(DirectionalShadowStatus::EnvironmentVisibility { .. }) => {
+                format!("环境遮蔽 · 火焰 {point_lights} 盏")
+            }
+            _ => format!("火焰阴影 · {point_lights} 盏"),
+        };
     }
     match status {
         None => "阴影：等待首帧".into(),
@@ -484,14 +500,14 @@ mod tests {
         });
         let size = math::Vec2::new(600., 800.);
         let request = DisplayRequest::preset(DisplayPreset::AssetStudio, ViewPurpose::SceneEdit);
-        controls.sync(&mut ui, request, None, false);
+        controls.sync(&mut ui, request, None, 0, false);
         for _ in 0..3 {
             ui.runtime_mut()
                 .scene_mut()
                 .update(size, Default::default());
         }
         for _ in 0..8 {
-            controls.sync(&mut ui, request, None, false);
+            controls.sync(&mut ui, request, None, 0, false);
             let frame = ui
                 .runtime_mut()
                 .scene_mut()
@@ -504,6 +520,7 @@ mod tests {
             &mut ui,
             changed,
             Some(DirectionalShadowStatus::NoCasters),
+            0,
             true,
         );
         assert_eq!(
@@ -538,6 +555,7 @@ mod tests {
             &mut ui,
             changed,
             Some(DirectionalShadowStatus::NoCasters),
+            0,
             false,
         );
         assert_eq!(
@@ -574,6 +592,7 @@ mod tests {
                 &mut ui,
                 changed,
                 Some(DirectionalShadowStatus::NoCasters),
+                0,
                 false,
             );
             let frame = ui
@@ -708,11 +727,24 @@ mod tests {
     }
     #[test]
     fn status_reports_actual_shadow_outcome_and_no_speculative_feature() {
+        assert_eq!(
+            shadow_label(Some(DirectionalShadowStatus::NoDirectionalLight), 2, false),
+            "火焰阴影 · 2 盏"
+        );
+        assert_eq!(
+            shadow_label(
+                Some(DirectionalShadowStatus::Active { resolution: 2048 }),
+                1,
+                false
+            ),
+            "方向光 2048 · 火焰 1 盏"
+        );
+        assert!(!shadow_label(None, 2, true).contains("火焰"));
         assert!(
-            shadow_label(Some(DirectionalShadowStatus::NoDirectionalLight), false)
+            shadow_label(Some(DirectionalShadowStatus::NoDirectionalLight), 0, false)
                 .contains("无方向光")
         );
-        assert!(shadow_label(Some(DirectionalShadowStatus::Budget), false).contains("预算不足"));
-        assert!(!shadow_label(None, false).contains("已启用"));
+        assert!(shadow_label(Some(DirectionalShadowStatus::Budget), 0, false).contains("预算不足"));
+        assert!(!shadow_label(None, 0, false).contains("已启用"));
     }
 }

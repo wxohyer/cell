@@ -504,6 +504,48 @@ fn compact_rows_share_the_indicator_slot_and_inset_guides_after_the_root() {
 }
 
 #[test]
+fn compact_branch_icon_keeps_toggle_and_selection_separate() {
+    let mut branch = TreeNode::new("Branch").with_icon_beside_toggle(TreeNodeIcon::glyph("B"));
+    branch.add_child(TreeNode::new("Child"));
+    let id = branch.id;
+    let style = TreeViewStyle::compact_from_theme(&Theme::default());
+    let mut tree = TreeView::with_style(style);
+    tree.add_root(branch);
+    tree.add_root(TreeNode::new("Leaf").with_icon_beside_toggle(TreeNodeIcon::glyph("L")));
+    tree.layout(Vec2::ZERO, Vec2::new(240., 120.));
+    let row = &tree.rows[0];
+    let toggle = row.toggle.unwrap();
+    let icon = row_icon_bounds(row, &style);
+    assert!(row.icon.is_some());
+    assert_eq!(icon.min.x, toggle.max.x + style.icon_gap);
+    assert_eq!(row.text_origin.x, icon.max.x + style.icon_gap);
+    assert_eq!(tree.rows[2].text_origin.x, icon.min.x);
+
+    let click = |tree: &mut TreeView, rect: Rect| {
+        for kind in [PointerEventKind::Down, PointerEventKind::Up] {
+            pointer_event(
+                tree,
+                kind,
+                PointerButton::Primary,
+                (rect.min + rect.max) * 0.5,
+                UiModifiers::default(),
+            );
+        }
+    };
+    click(&mut tree, toggle);
+    assert_eq!(tree.selected(), None);
+    assert_eq!(tree.rows.len(), 2);
+    assert!(tree.rows[0].icon.is_some());
+    assert_eq!(row_icon_bounds(&tree.rows[0], &style), icon);
+    click(&mut tree, icon);
+    assert_eq!(tree.selected(), Some(id));
+    assert_eq!(tree.rows.len(), 2);
+    click(&mut tree, toggle);
+    assert_eq!(tree.selected(), Some(id));
+    assert_eq!(tree.rows.len(), 3);
+}
+
+#[test]
 fn folder_chevron_points_down_when_open_and_right_when_closed() {
     let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::new(16.0, 16.0));
     let open = row_chevron(bounds, true, 16.0);

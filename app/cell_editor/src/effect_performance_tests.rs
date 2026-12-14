@@ -430,7 +430,7 @@ async fn run(allow_author_dirty: bool, demand: cell_3d::display::ResourceDemand)
             "authored_speed":speed,"tracks":animation.clip.tracks.len()},
         "effect":{"name":effect.name,"asset":engine_version.asset.to_string(),
             "revision":engine_version.revision.to_string(),"profile":effect.profile,
-            "emitters":effect.emitters.len(),"surfaces":effect.surfaces.len(),"anchors":effect.anchors.len(),
+            "emitters":effect.emitter_count(),"surfaces":effect.surfaces.len(),"anchors":effect.anchors.len(),
             "model_node_anchors":node_anchors.len(),"resource_refs":effect.resources.len(),
             "path_segments":effect.paths.iter().map(|p|p.segments.len()).sum::<usize>(),
             "particle_budget":effect.max_particle_candidates()?},

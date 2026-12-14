@@ -198,9 +198,8 @@ impl PreviewDocument {
         match self {
             Self::RenderRecipe(v) => Some(v.toolbar),
             Self::Asset(v) => Some(v.toolbar),
-            Self::Effect(v) => Some(v.toolbar),
+            Self::Effect(_) | Self::Model(_) => None,
             Self::Material(v) => Some(v.toolbar),
-            Self::Model(_) => None,
             Self::Prefab(v) => Some(v.toolbar),
         }
     }
@@ -294,7 +293,7 @@ mod tests {
                     content = Some(tools.content_id());
                 }
             });
-            if kind == EditorKind::Model {
+            if matches!(kind, EditorKind::Model | EditorKind::Effect) {
                 assert!(view.toolbar().is_none());
                 assert!(content.is_none());
             } else {

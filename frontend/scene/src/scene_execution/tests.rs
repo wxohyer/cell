@@ -158,7 +158,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
         "play_mode":"periodic","seed":3,
         "resources":[{"id":"white","kind":"texture","source":{"asset":texture_version.asset,"revision":texture_version.revision}}],
         "anchors":[{"id":"origin","preview_transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}],
-        "paths":[],"surfaces":[],"emitters":[{
+        "paths":[],"surfaces":[],"systems":[{"id":"particles","name":"ParticleSystem","enabled":true,"kind":{"type":"particle_system","definition":{"emitters":[{
             "id":"stationary","anchor":"origin","space":"anchor_local",
             "transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},
             "window":[0,1],"rate_per_second":0,"bursts":[{"tick":0,"count":1}],"lifetime_ticks":[960,960],
@@ -166,7 +166,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
             "output":{"texture":"white","blend":"alpha","intensity":1},
             "size_over_life":[{"u":0,"value":0.04},{"u":1,"value":0.04}],
             "color_over_life":[{"u":0,"value":[1,1,1,1]},{"u":1,"value":[1,1,1,1]}]
-        }]
+        }]}}}]
     })).unwrap();
     effect.compile().unwrap();
     let mut resources = SceneProjectionResources::default();

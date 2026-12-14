@@ -1,4 +1,9 @@
-//! 独立的粒子系统上下文属性编辑器（ParticleInspector），不含实时烟火逻辑。
+//! 特效属性表单。系统、烟火对象与粒子共用临时草稿和一次应用的命令边界。
+mod fire_fields;
+mod system_panel;
+#[cfg(test)]
+mod tests;
+
 use super::curve_panel::ParticleCurveAction;
 use super::hierarchy::ParticleSelection;
 use crate::effect_author_inspector::{
@@ -16,13 +21,17 @@ use eui::{
     Align, DeclarativeUi, LayoutSupport, LinearSlot, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, Widget, WidgetId, WidgetRef,
 };
+use fire_fields::FireField;
 use math::{Color32, CornerRadii, Vec2};
+use system_panel::SystemPanel;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NumField {
+    Fire(FireField, usize),
     // Global
     DurationTicks,
     Seed,
+    Wind(usize),
     // Emitter
     EmitWinStart,
     EmitWinEnd,
@@ -121,11 +130,12 @@ struct Baseline {
     definition: EffectAsset,
 }
 
-/// 粒子编辑器的右侧上下文属性表单，按 `ParticleSelection` 切换面板。
+/// 特效编辑器的右侧上下文属性表单，按 `ParticleSelection` 切换面板。
 pub struct ParticleInspector {
     status: WidgetId,
     section_title: WidgetId,
     // Context visibility wrappers
+    systems: SystemPanel,
     global_section: WidgetId,
     emitter_section: WidgetId,
     ballistic_section: WidgetId,
@@ -196,13 +206,13 @@ impl ParticleInspector {
         let mut header_row = eui::HBox::new();
         header_row.set_padding(Vec2::new(12., 10.));
         header_row.set_spacing(6.);
-        let section_title = header_row.push(inspector_title_label("粒子属性"));
+        let section_title = header_row.push(inspector_title_label("特效属性"));
         push_stretch(&mut root, Box::new(header_row));
 
         let mut status_row = eui::HBox::new();
         status_row.set_padding(Vec2::new(12., 2.));
         status_row.set_spacing(0.);
-        let status = status_row.push(inspector_note_label("正在读取粒子作者状态…"));
+        let status = status_row.push(inspector_note_label("正在读取特效作者状态…"));
         push_stretch(&mut root, Box::new(status_row));
 
         let mut numbers = Vec::new();
@@ -224,16 +234,32 @@ impl ParticleInspector {
             fspec(NumField::Seed, 0., u32::MAX as f64, 1., true),
             None,
         );
+        for (axis, label) in ["全局风 X", "全局风 Y", "全局风 Z"].into_iter().enumerate() {
+            add_num_row(
+                &mut global_body,
+                &mut numbers,
+                label,
+                fspec(NumField::Wind(axis), -25., 25., 0.05, false),
+                Some("m/s²"),
+            );
+        }
         let mut global_collapse = inspector_collapse();
         global_collapse
-            .add_item(eui::CollapseItem::new("global_basic", "全局参数", global_body))
+            .add_item(eui::CollapseItem::new(
+                "global_basic",
+                "全局参数",
+                global_body,
+            ))
             .expect("unique section");
         let _ = global_collapse.set_expanded("global_basic", true);
         let global_section = push_vis(&mut root, Box::new(global_collapse), false);
 
+        let systems = SystemPanel::new(&mut root, &mut numbers);
+
         // 2. Emitter section
         let mut emit_box = inspector_vbox();
-        let [emit_duplicate, emit_delete] = add_action_row(&mut emit_box, ["复制发射器", "删除发射器"]);
+        let [emit_duplicate, emit_delete] =
+            add_action_row(&mut emit_box, ["复制发射器", "删除发射器"]);
 
         let mut emit_basic = inspector_vbox();
         let emit_anchor = add_select_row(&mut emit_basic, "绑定锚点");
@@ -357,16 +383,28 @@ impl ParticleInspector {
 
         let mut emit_collapse = inspector_collapse();
         emit_collapse
-            .add_item(eui::CollapseItem::new("emit_basic", "基础与发射", emit_basic))
+            .add_item(eui::CollapseItem::new(
+                "emit_basic",
+                "基础与发射",
+                emit_basic,
+            ))
             .expect("unique section");
         emit_collapse
-            .add_item(eui::CollapseItem::new("emit_motion", "运动模式", motion_box))
+            .add_item(eui::CollapseItem::new(
+                "emit_motion",
+                "运动模式",
+                motion_box,
+            ))
             .expect("unique section");
         emit_collapse
             .add_item(eui::CollapseItem::new("emit_bursts", "爆发", burst_box))
             .expect("unique section");
         emit_collapse
-            .add_item(eui::CollapseItem::new("emit_output", "渲染与贴图", output_box))
+            .add_item(eui::CollapseItem::new(
+                "emit_output",
+                "渲染与贴图",
+                output_box,
+            ))
             .expect("unique section");
         let _ = emit_collapse.set_expanded("emit_basic", true);
         let _ = emit_collapse.set_expanded("emit_motion", true);
@@ -414,7 +452,11 @@ impl ParticleInspector {
         );
         let mut path_collapse = inspector_collapse();
         path_collapse
-            .add_item(eui::CollapseItem::new("path_bezier", "贝塞尔路径", path_body))
+            .add_item(eui::CollapseItem::new(
+                "path_bezier",
+                "贝塞尔路径",
+                path_body,
+            ))
             .expect("unique section");
         let _ = path_collapse.set_expanded("path_bezier", true);
         push_stretch(&mut path_box, Box::new(path_collapse));
@@ -442,7 +484,11 @@ impl ParticleInspector {
         );
         let mut anchor_collapse = inspector_collapse();
         anchor_collapse
-            .add_item(eui::CollapseItem::new("anchor_xform", "锚点变换", anchor_body))
+            .add_item(eui::CollapseItem::new(
+                "anchor_xform",
+                "锚点变换",
+                anchor_body,
+            ))
             .expect("unique section");
         let _ = anchor_collapse.set_expanded("anchor_xform", true);
         push_stretch(&mut anchor_box, Box::new(anchor_collapse));
@@ -474,7 +520,11 @@ impl ParticleInspector {
         );
         let mut surf_collapse = inspector_collapse();
         surf_collapse
-            .add_item(eui::CollapseItem::new("surface_params", "表面层参数", surf_body))
+            .add_item(eui::CollapseItem::new(
+                "surface_params",
+                "表面层参数",
+                surf_body,
+            ))
             .expect("unique section");
         let _ = surf_collapse.set_expanded("surface_params", true);
         let surface_section = push_vis(&mut root, Box::new(surf_collapse), false);
@@ -586,6 +636,7 @@ impl ParticleInspector {
             Self {
                 status,
                 section_title,
+                systems,
                 global_section,
                 emitter_section,
                 ballistic_section,
@@ -657,7 +708,7 @@ impl ParticleInspector {
     }
 
     pub fn can_cancel(&self) -> bool {
-        self.is_writable() && self.dirty
+        self.is_writable() && self.has_unconfirmed_draft()
     }
 
     pub fn apply(&mut self, ui: &mut DeclarativeUi) -> Option<EffectAuthorDecision> {
@@ -668,7 +719,7 @@ impl ParticleInspector {
     }
 
     pub fn cancel(&mut self, ui: &mut DeclarativeUi) -> bool {
-        if !self.is_writable() || !self.dirty {
+        if !self.can_cancel() {
             return false;
         }
         self.cancel_draft(ui);
@@ -715,7 +766,7 @@ impl ParticleInspector {
         let Some(draft) = self.draft.as_mut() else {
             return false;
         };
-        let Some(e) = draft.emitters.get_mut(ei) else {
+        let Some(e) = draft.emitter_mut(ei) else {
             return false;
         };
         let mut mutated = false;
@@ -834,6 +885,7 @@ impl ParticleInspector {
             .as_ref()
             .map_or(selection.clone(), |d| selection.clamp(d));
         if self.selected != clamped {
+            self.cancel_active_numeric_edit();
             self.selected = clamped;
             self.burst_index = 0;
             self.size_key_index = 0;
@@ -852,7 +904,12 @@ impl ParticleInspector {
         let Some(draft) = self.draft.as_mut() else {
             return false;
         };
-        match ops::add_default_emitter(draft) {
+        let parent = self.selected.system_index(draft);
+        let result = match parent {
+            Some(i) => ops::add_system_emitter(draft, i),
+            None => ops::add_default_emitter(draft),
+        };
+        match result {
             Ok(idx) => {
                 self.selected = ParticleSelection::Emitter(idx);
                 self.burst_index = 0;
@@ -919,11 +976,19 @@ impl ParticleInspector {
     }
 
     pub fn can_undo(&self) -> bool {
-        self.is_writable() && self.history.as_ref().is_some_and(ParticleDraftHistory::can_undo)
+        self.is_writable()
+            && self
+                .history
+                .as_ref()
+                .is_some_and(ParticleDraftHistory::can_undo)
     }
 
     pub fn can_redo(&self) -> bool {
-        self.is_writable() && self.history.as_ref().is_some_and(ParticleDraftHistory::can_redo)
+        self.is_writable()
+            && self
+                .history
+                .as_ref()
+                .is_some_and(ParticleDraftHistory::can_redo)
     }
 
     pub fn undo(&mut self, ui: &mut DeclarativeUi) -> bool {
@@ -960,11 +1025,25 @@ impl ParticleInspector {
             .map(|h| h.diff_from_baseline().summary_line())
     }
 
+    // 撤销、取消和新作者投影都可能重排索引。按对象身份恢复选择，
+    // 避免把旧对象的属性面板切到占据同一位置的新对象。
+    fn selection_in(&self, next: &EffectAsset) -> ParticleSelection {
+        let Some(previous) = &self.draft else {
+            return ParticleSelection::Global;
+        };
+        ParticleSelection::from_key(&self.selected.key(previous), next)
+            .or_else(|| {
+                let parent = ParticleSelection::System(self.selected.system_index(previous)?);
+                ParticleSelection::from_key(&parent.key(previous), next)
+            })
+            .unwrap_or_default()
+    }
+
     fn sync_from_history(&mut self, ui: &mut DeclarativeUi) {
         self.retire_inputs(ui);
         if let Some(history) = &self.history {
             let current = history.current().clone();
-            self.selected = self.selected.clamp(&current);
+            self.selected = self.selection_in(&current);
             self.dirty = history.is_dirty();
             self.draft = Some(current);
         }
@@ -1092,10 +1171,10 @@ impl ParticleInspector {
         if let Some(history) = self.history.as_mut() {
             history.revert_to_baseline();
         }
-        self.draft = self.baseline.as_ref().map(|b| b.definition.clone());
-        if let Some(d) = &self.draft {
-            self.selected = self.selected.clamp(d);
+        if let Some(b) = &self.baseline {
+            self.selected = self.selection_in(&b.definition);
         }
+        self.draft = self.baseline.as_ref().map(|b| b.definition.clone());
         self.burst_index = 0;
         self.size_key_index = 0;
         self.color_key_index = 0;
@@ -1108,6 +1187,10 @@ impl ParticleInspector {
     fn retire_inputs(&mut self, ui: &mut DeclarativeUi) {
         self.editing = None;
         self.pre_edit_draft = None;
+        self.option_generation = self.option_generation.wrapping_add(1);
+        ui.runtime_mut()
+            .scene_mut()
+            .retire_widget_edit_session(self.systems.name, true);
         for (_, id) in &self.numbers {
             ui.runtime_mut()
                 .scene_mut()
@@ -1191,16 +1274,20 @@ impl ParticleInspector {
             {
                 self.retire_inputs(ui);
                 match AssetDocument::decode(&author.document.bytes).map(|d| d.data) {
-                    Ok(AssetData::Effect(definition)) if definition.fire.is_none() => {
-                        let initial_sel = if !definition.emitters.is_empty() {
+                    Ok(AssetData::Effect(definition)) => {
+                        let initial_sel = if definition.emitter_count() > 0 {
                             ParticleSelection::Emitter(0)
+                        } else if !definition.systems.is_empty() {
+                            ParticleSelection::System(0)
                         } else if !definition.volumes.is_empty() {
                             ParticleSelection::Volume(0)
                         } else {
                             ParticleSelection::Global
                         };
-                        self.selected = if self.baseline.is_some() {
-                            self.selected.clamp(&definition)
+                        self.selected = if self.baseline.as_ref().is_some_and(|b| {
+                            b.version.project == version.project && b.version.asset == version.asset
+                        }) {
+                            self.selection_in(&definition)
                         } else {
                             initial_sel
                         };
@@ -1285,6 +1372,12 @@ impl ParticleInspector {
         ui: &mut DeclarativeUi,
         action: &UiAction,
     ) -> Option<EffectAuthorDecision> {
+        if self.systems.owns(action.source) {
+            if self.is_writable() {
+                self.system_action(ui, action);
+            }
+            return Some(EffectAuthorDecision::Updated);
+        }
         let num_pos = self.numbers.iter().position(|(_, id)| *id == action.source);
         let is_known = num_pos.is_some()
             || [
@@ -1326,10 +1419,7 @@ impl ParticleInspector {
         }
         if action.kind == UiActionKind::EditCancelled && !self.submitted {
             if num_pos.is_some() {
-                if self
-                    .editing
-                    .is_some_and(|(id, _, _)| id == action.source)
-                {
+                if self.editing.is_some_and(|(id, _, _)| id == action.source) {
                     self.editing = None;
                     self.cancel_active_numeric_edit();
                 }
@@ -1352,7 +1442,7 @@ impl ParticleInspector {
         } else if action.kind == UiActionKind::ValueChanged && action.source == self.emit_flipbook {
             if let (UiActionValue::Bool(enabled), ParticleSelection::Emitter(ei), Some(draft)) =
                 (&action.value, &self.selected, &mut self.draft)
-                && let Some(e) = draft.emitters.get_mut(*ei)
+                && let Some(e) = draft.emitter_mut(*ei)
             {
                 if *enabled && e.output.flipbook.is_none() {
                     e.output.flipbook = Some(Flipbook {
@@ -1398,9 +1488,10 @@ impl ParticleInspector {
             }
         } else if source == self.emit_delete {
             if let ParticleSelection::Emitter(ei) = self.selected {
+                let parent = draft.emitter_system(ei);
                 match ops::delete_emitter(draft, ei) {
                     Ok(()) => {
-                        self.selected = self.selected.clamp(draft);
+                        self.selected = parent.map(ParticleSelection::System).unwrap_or_default();
                         self.burst_index = 0;
                         self.size_key_index = 0;
                         self.color_key_index = 0;
@@ -1412,7 +1503,7 @@ impl ParticleInspector {
             }
         } else if source == self.burst_add {
             if let ParticleSelection::Emitter(ei) = self.selected
-                && let Some(e) = draft.emitters.get_mut(ei)
+                && let Some(e) = draft.emitter_mut(ei)
             {
                 match ops::add_burst(e, 24) {
                     Ok(idx) => {
@@ -1424,7 +1515,7 @@ impl ParticleInspector {
             }
         } else if source == self.burst_remove {
             if let ParticleSelection::Emitter(ei) = self.selected
-                && let Some(e) = draft.emitters.get_mut(ei)
+                && let Some(e) = draft.emitter_mut(ei)
                 && let Ok(next_idx) = ops::remove_burst(e, self.burst_index)
             {
                 self.burst_index = next_idx;
@@ -1487,6 +1578,9 @@ impl ParticleInspector {
         let baseline = self.baseline.as_ref()?;
         let key = (action.source, baseline.version, baseline.lease);
         if action.kind == UiActionKind::EditStarted {
+            if self.read_number(self.numbers[pos].0.field).is_none() {
+                return Some(EffectAuthorDecision::Updated);
+            }
             self.editing = Some(key);
             self.pre_edit_draft = self.draft.clone();
             return Some(EffectAuthorDecision::Updated);
@@ -1556,10 +1650,11 @@ impl ParticleInspector {
             };
             self.mark_dirty();
         } else if action.source == self.emit_anchor {
-            if let (ParticleSelection::Emitter(ei), Ok(ai)) = (&self.selected, value.parse::<usize>())
+            if let (ParticleSelection::Emitter(ei), Ok(ai)) =
+                (&self.selected, value.parse::<usize>())
                 && let (Some(anchor_id), Some(e)) = (
                     draft.anchors.get(ai).map(|a| a.id.clone()),
-                    draft.emitters.get_mut(*ei),
+                    draft.emitter_mut(*ei),
                 )
             {
                 e.anchor = anchor_id;
@@ -1568,7 +1663,7 @@ impl ParticleInspector {
         } else if action.source == self.emit_motion {
             if let ParticleSelection::Emitter(ei) = &self.selected {
                 let first_path = draft.paths.first().map(|p| p.id.clone());
-                if let Some(e) = draft.emitters.get_mut(*ei) {
+                if let Some(e) = draft.emitter_mut(*ei) {
                     if value == "path" {
                         if let Some(pid) = first_path {
                             e.motion = Motion::Path {
@@ -1577,7 +1672,8 @@ impl ParticleInspector {
                             };
                             self.mark_dirty();
                         } else {
-                            self.message = Some("当前粒子资产没有路径，请先点击左侧「+路径」".into());
+                            self.message =
+                                Some("当前粒子资产没有路径，请先点击左侧「+路径」".into());
                         }
                     } else if value == "ballistic" {
                         e.motion = Motion::Ballistic {
@@ -1590,9 +1686,10 @@ impl ParticleInspector {
                 }
             }
         } else if action.source == self.emit_path {
-            if let (ParticleSelection::Emitter(ei), Ok(pi)) = (&self.selected, value.parse::<usize>())
+            if let (ParticleSelection::Emitter(ei), Ok(pi)) =
+                (&self.selected, value.parse::<usize>())
                 && let Some(pid) = draft.paths.get(pi).map(|p| p.id.clone())
-                && let Some(e) = draft.emitters.get_mut(*ei)
+                && let Some(e) = draft.emitter_mut(*ei)
                 && let Motion::Path { path, .. } = &mut e.motion
             {
                 *path = pid;
@@ -1616,14 +1713,14 @@ impl ParticleInspector {
                 .nth(value.parse::<usize>().unwrap_or(usize::MAX))
                 .map(|r| r.id.clone());
             if let (ParticleSelection::Emitter(ei), Some(tid)) = (&self.selected, tex_id)
-                && let Some(e) = draft.emitters.get_mut(*ei)
+                && let Some(e) = draft.emitter_mut(*ei)
             {
                 e.output.texture = tid;
                 self.mark_dirty();
             }
         } else if action.source == self.emit_blend {
             if let ParticleSelection::Emitter(ei) = &self.selected
-                && let Some(e) = draft.emitters.get_mut(*ei)
+                && let Some(e) = draft.emitter_mut(*ei)
             {
                 e.output.blend = if value == "additive" {
                     BlendMode::Additive
@@ -1644,7 +1741,8 @@ impl ParticleInspector {
                 self.mark_dirty();
             }
         } else if action.source == self.vol_quality {
-            if let (ParticleSelection::Volume(vi), Ok(steps)) = (&self.selected, value.parse::<u32>())
+            if let (ParticleSelection::Volume(vi), Ok(steps)) =
+                (&self.selected, value.parse::<u32>())
                 && [32, 48, 72, 96, 128].contains(&steps)
                 && let Some(v) = draft.volumes.get_mut(*vi)
             {
@@ -1674,7 +1772,7 @@ impl ParticleInspector {
                     .unwrap_or(true)
             })
         {
-            self.message = Some("请先确认或修正当前数值输入".into());
+            self.message = Some("请先确认或修正当前输入".into());
             self.refresh(ui);
             return Some(EffectAuthorDecision::Updated);
         }
@@ -1700,7 +1798,7 @@ impl ParticleInspector {
                         definition: definition.clone(),
                     };
                     self.submitted = true;
-                    self.message = Some("正在确认粒子参数…".into());
+                    self.message = Some("正在确认特效参数…".into());
                     self.refresh(ui);
                     Some(EffectAuthorDecision::Apply(Box::new(request)))
                 }
@@ -1710,7 +1808,7 @@ impl ParticleInspector {
 
     fn mark_dirty(&mut self) {
         if let (Some(history), Some(draft)) = (self.history.as_mut(), self.draft.as_ref()) {
-            history.record_snapshot("编辑粒子参数", draft.clone());
+            history.record_snapshot("编辑特效参数", draft.clone());
         }
         self.mark_dirty_preview_only();
     }
@@ -1731,7 +1829,7 @@ impl ParticleInspector {
         if let (Some(history), Some(draft)) = (self.history.as_mut(), self.draft.as_ref())
             && prev.as_ref().is_none_or(|p| p != draft)
         {
-            history.record_snapshot("编辑粒子参数", draft.clone());
+            history.record_snapshot("编辑特效参数", draft.clone());
         }
     }
 
@@ -1765,8 +1863,10 @@ impl ParticleInspector {
     fn read_number(&self, field: NumField) -> Option<f64> {
         let d = self.draft.as_ref()?;
         match field {
+            NumField::Fire(key, axis) => key.read(d, &self.selected, axis),
             NumField::DurationTicks => Some(f64::from(d.duration_ticks)),
             NumField::Seed => Some(f64::from(d.seed)),
+            NumField::Wind(axis) => Some(f64::from(d.wind.0[axis])),
             NumField::EmitWinStart
             | NumField::EmitWinEnd
             | NumField::EmitRate
@@ -1793,7 +1893,7 @@ impl ParticleInspector {
                 let ParticleSelection::Emitter(ei) = self.selected else {
                     return None;
                 };
-                let e = d.emitters.get(ei)?;
+                let e = d.emitter(ei)?;
                 match field {
                     NumField::EmitWinStart => Some(f64::from(e.window[0])),
                     NumField::EmitWinEnd => Some(f64::from(e.window[1])),
@@ -1803,7 +1903,9 @@ impl ParticleInspector {
                     NumField::EmitTx => Some(e.transform.translation[0]),
                     NumField::EmitTy => Some(e.transform.translation[1]),
                     NumField::EmitTz => Some(e.transform.translation[2]),
-                    NumField::BurstTick => e.bursts.get(self.burst_index).map(|b| f64::from(b.tick)),
+                    NumField::BurstTick => {
+                        e.bursts.get(self.burst_index).map(|b| f64::from(b.tick))
+                    }
                     NumField::BurstCount => {
                         e.bursts.get(self.burst_index).map(|b| f64::from(b.count))
                     }
@@ -1836,8 +1938,12 @@ impl ParticleInspector {
                         _ => None,
                     },
                     NumField::OutputIntensity => Some(e.output.intensity),
-                    NumField::UvScrollU => Some(e.output.uv.unwrap_or_default().scroll_per_second[0]),
-                    NumField::UvScrollV => Some(e.output.uv.unwrap_or_default().scroll_per_second[1]),
+                    NumField::UvScrollU => {
+                        Some(e.output.uv.unwrap_or_default().scroll_per_second[0])
+                    }
+                    NumField::UvScrollV => {
+                        Some(e.output.uv.unwrap_or_default().scroll_per_second[1])
+                    }
                     NumField::FbCols => e.output.flipbook.map(|f| f64::from(f.columns)),
                     NumField::FbRows => e.output.flipbook.map(|f| f64::from(f.rows)),
                     NumField::FbCount => e.output.flipbook.map(|f| f64::from(f.frame_count)),
@@ -1944,8 +2050,13 @@ impl ParticleInspector {
             return Ok(false);
         };
         match field {
+            NumField::Fire(key, axis) => Ok(key.write(d, &self.selected, axis, value).is_some()),
             NumField::DurationTicks => {
                 d.duration_ticks = value as u32;
+                Ok(true)
+            }
+            NumField::Wind(axis) => {
+                d.wind.0[axis] = value as f32;
                 Ok(true)
             }
             NumField::Seed => {
@@ -1978,7 +2089,7 @@ impl ParticleInspector {
                 let ParticleSelection::Emitter(ei) = self.selected else {
                     return Ok(false);
                 };
-                let Some(e) = d.emitters.get_mut(ei) else {
+                let Some(e) = d.emitter_mut(ei) else {
                     return Ok(false);
                 };
                 match field {
@@ -2275,12 +2386,15 @@ impl ParticleInspector {
             set_vis(scene, id, visible);
         }
 
+        let system_title = self.systems.refresh(scene, self);
         let title = match (&self.selected, &self.draft) {
+            (ParticleSelection::System(_) | ParticleSelection::FireObject(_, _), _) => system_title,
             (ParticleSelection::Global, Some(d)) => format!("全局设置 · {}", d.name),
-            (ParticleSelection::Emitter(i), Some(d)) => d
-                .emitters
-                .get(*i)
-                .map_or("粒子发射器".into(), |e| format!("发射器 · {}", e.id.as_str())),
+            (ParticleSelection::Emitter(i), Some(d)) => {
+                d.emitter(*i).map_or("粒子发射器".into(), |e| {
+                    super::hierarchy::emitter_name(d, &e.id)
+                })
+            }
             (ParticleSelection::Path(i), Some(d)) => d
                 .paths
                 .get(*i)
@@ -2301,7 +2415,7 @@ impl ParticleInspector {
                 .resources
                 .get(*i)
                 .map_or("资源槽".into(), |r| format!("资源 · {}", r.id.as_str())),
-            _ => "粒子属性".into(),
+            _ => "特效属性".into(),
         };
         set_label(scene, self.section_title, &title);
 
@@ -2311,7 +2425,10 @@ impl ParticleInspector {
                 scene,
                 self.play_mode,
                 vec![
-                    eui::SelectOption::new(format!("{opt_gen}:periodic"), "Periodic（周期无缝循环）"),
+                    eui::SelectOption::new(
+                        format!("{opt_gen}:periodic"),
+                        "Periodic（周期无缝循环）",
+                    ),
                     eui::SelectOption::new(format!("{opt_gen}:once"), "Once（有限播放）"),
                 ],
                 Some(&format!(
@@ -2327,12 +2444,14 @@ impl ParticleInspector {
 
             // Emitter selects & sub-sections
             if let ParticleSelection::Emitter(ei) = self.selected
-                && let Some(e) = d.emitters.get(ei)
+                && let Some(e) = d.emitter(ei)
             {
-                let can_delete_emitter =
-                    !(d.emitters.len() == 1 && d.surfaces.is_empty() && d.volumes.is_empty());
-                set_btn_enabled(scene, self.emit_duplicate, enabled && d.emitters.len() < 8);
-                set_btn_enabled(scene, self.emit_delete, enabled && can_delete_emitter);
+                set_btn_enabled(
+                    scene,
+                    self.emit_duplicate,
+                    enabled && d.emitter_count() < cell_3d::effects::MAX_EFFECT_EMITTERS,
+                );
+                set_btn_enabled(scene, self.emit_delete, enabled);
 
                 let anchor_opts: Vec<_> = d
                     .anchors
@@ -2345,7 +2464,13 @@ impl ParticleInspector {
                     .iter()
                     .position(|a| a.id == e.anchor)
                     .map(|i| format!("{opt_gen}:{i}"));
-                set_select(scene, self.emit_anchor, anchor_opts, anchor_val.as_deref(), enabled);
+                set_select(
+                    scene,
+                    self.emit_anchor,
+                    anchor_opts,
+                    anchor_val.as_deref(),
+                    enabled,
+                );
 
                 let is_ballistic = matches!(e.motion, Motion::Ballistic { .. });
                 set_vis(scene, self.ballistic_section, is_ballistic);
@@ -2354,7 +2479,10 @@ impl ParticleInspector {
                     scene,
                     self.emit_motion,
                     vec![
-                        eui::SelectOption::new(format!("{opt_gen}:ballistic"), "Ballistic（弹道/锥形）"),
+                        eui::SelectOption::new(
+                            format!("{opt_gen}:ballistic"),
+                            "Ballistic（弹道/锥形）",
+                        ),
                         eui::SelectOption::new(format!("{opt_gen}:path"), "Path（沿贝塞尔路径）"),
                     ],
                     Some(&format!(
@@ -2397,7 +2525,8 @@ impl ParticleInspector {
                         )
                     })
                     .collect();
-                let burst_val = (!e.bursts.is_empty()).then(|| format!("{opt_gen}:{}", self.burst_index));
+                let burst_val =
+                    (!e.bursts.is_empty()).then(|| format!("{opt_gen}:{}", self.burst_index));
                 set_select(
                     scene,
                     self.emit_burst,
@@ -2422,14 +2551,23 @@ impl ParticleInspector {
                     .iter()
                     .position(|r| r.id == e.output.texture)
                     .map(|i| format!("{opt_gen}:{i}"));
-                set_select(scene, self.emit_texture, tex_opts, tex_val.as_deref(), enabled);
+                set_select(
+                    scene,
+                    self.emit_texture,
+                    tex_opts,
+                    tex_val.as_deref(),
+                    enabled,
+                );
 
                 set_select(
                     scene,
                     self.emit_blend,
                     vec![
                         eui::SelectOption::new(format!("{opt_gen}:alpha"), "Alpha（透明混合）"),
-                        eui::SelectOption::new(format!("{opt_gen}:additive"), "Additive（叠加发光）"),
+                        eui::SelectOption::new(
+                            format!("{opt_gen}:additive"),
+                            "Additive（叠加发光）",
+                        ),
                     ],
                     Some(&format!(
                         "{opt_gen}:{}",
@@ -2457,10 +2595,21 @@ impl ParticleInspector {
             {
                 let total_points: usize = d.paths.iter().map(|path| path.segments.len() * 4).sum();
                 let seg_opts: Vec<_> = (0..p.segments.len())
-                    .map(|i| eui::SelectOption::new(format!("{opt_gen}:{i}"), format!("第 {} 段", i + 1)))
+                    .map(|i| {
+                        eui::SelectOption::new(format!("{opt_gen}:{i}"), format!("第 {} 段", i + 1))
+                    })
                     .collect();
-                let seg_val = Some(format!("{opt_gen}:{}", self.path_seg_index.min(p.segments.len().saturating_sub(1))));
-                set_select(scene, self.path_segment, seg_opts, seg_val.as_deref(), enabled);
+                let seg_val = Some(format!(
+                    "{opt_gen}:{}",
+                    self.path_seg_index.min(p.segments.len().saturating_sub(1))
+                ));
+                set_select(
+                    scene,
+                    self.path_segment,
+                    seg_opts,
+                    seg_val.as_deref(),
+                    enabled,
+                );
                 set_btn_enabled(
                     scene,
                     self.path_seg_add,
@@ -2517,7 +2666,10 @@ impl ParticleInspector {
                     .iter()
                     .enumerate()
                     .map(|(i, k)| {
-                        eui::SelectOption::new(format!("{opt_gen}:{i}"), format!("{:.1}%", k.u * 100.))
+                        eui::SelectOption::new(
+                            format!("{opt_gen}:{i}"),
+                            format!("{:.1}%", k.u * 100.),
+                        )
                     })
                     .collect();
                 set_select(
@@ -2536,14 +2688,26 @@ impl ParticleInspector {
                 set_label(
                     scene,
                     self.info_label,
-                    &format!("资源槽：{}\n类型：{:?}\n保持原授权资源闭包引用", r.id.as_str(), r.kind),
+                    &format!(
+                        "资源槽：{}\n类型：{:?}\n保持原授权资源闭包引用",
+                        r.id.as_str(),
+                        r.kind
+                    ),
                 );
             }
         }
 
-        // Refresh all numeric fields
+        // 只投影当前系统的字段，避免每次实时预览都触碰另一套隐藏控件。
+        let fire = self
+            .selected
+            .fire_indices()
+            .and_then(|(i, _)| self.draft.as_ref()?.systems.get(i)?.fire())
+            .is_some();
         let palette = scene.theme().palette;
         for (spec, id) in &self.numbers {
+            if matches!(spec.field, NumField::Fire(..)) != fire {
+                continue;
+            }
             let val = self.read_number(spec.field);
             scene.with_widget_mut_preserving_structure(*id, |w| {
                 let input = w.as_any_mut().downcast_mut::<eui::InputNumber>().unwrap();
@@ -2583,11 +2747,11 @@ impl ParticleInspector {
             .or(validation_err.as_deref())
             .or(self.source_error.as_deref())
             .unwrap_or(if self.baseline.is_none() {
-                "正在读取粒子作者状态…"
+                "正在读取特效作者状态…"
             } else if self.dirty {
                 "本地草稿预览中（尚未应用）"
             } else {
-                "当前粒子作者参数 · 已同步"
+                "当前特效作者参数 · 已同步"
             });
         set_label(scene, self.status, message);
     }
@@ -2659,7 +2823,6 @@ fn path_field_coords(field: NumField) -> Option<(usize, usize)> {
         _ => return None,
     })
 }
-
 
 // ── UI Inspector 风格构建辅助（与 eui_components::inspector / frontend/ui/ui/inspector* 保持一致）──
 

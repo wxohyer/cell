@@ -361,6 +361,15 @@ impl InputManager {
         true
     }
 
+    /// Record a completed native drop. Drag hover and cancellation never enqueue files.
+    pub fn drop_file(&mut self, path: std::path::PathBuf, position: Option<Vec2>) {
+        self.pending_drop = Some(if self.pending_drop.is_none() {
+            FileDrop::Single(path, position)
+        } else {
+            FileDrop::Multiple
+        });
+    }
+
     /// 把 winit 窗口事件适配为底层输入事件，并同步收集 EUI 所需的文本/指针输入。
     pub fn handle_window_event(&mut self, event: &WindowEvent) -> bool {
         match event {
@@ -479,6 +488,7 @@ impl InputManager {
                     return self.handle_input_event(InputEvent::TouchpadSwipe(delta));
                 }
             }
+            WindowEvent::DroppedFile(path) => self.drop_file(path.clone(), None),
             WindowEvent::Focused(focused) => self.observe_window_focus(*focused),
             _ => {}
         }
@@ -600,6 +610,7 @@ impl InputManager {
         self.pending_chord_starts.clear();
 
         InputFrame {
+            file_drop: self.pending_drop.take(),
             modifier_masks: self.configured_modifier_masks(),
             actions,
             pointer_position: self.cursor_position,

@@ -208,7 +208,7 @@ pub fn program_bounds_instance(
     for k in 0..=16 {
         times.push(f64::from(a.duration_ticks) * k as f64 / 16.);
     }
-    for e in &a.emitters {
+    for e in a.emitters() {
         times.push(f64::from(e.window[0]) + f64::from(e.lifetime_ticks[1]) / 2.);
         for b in &e.bursts {
             times.push(f64::from(b.tick) + 1.);
@@ -223,13 +223,21 @@ pub fn program_bounds_instance(
         }
     }
     let mut bounds = None;
-    for t in times {
+    for (index, t) in times.into_iter().enumerate() {
         let f = program
             .evaluate(
                 TimeSample::from_ticks(t, 0).map_err(|e| e.to_string())?,
                 instance,
             )
             .map_err(|e| e.to_string())?;
+        if index == 0 {
+            for draw in &f.fire {
+                if let Some(local) = simulation_bounds(&draw.definition) {
+                    let world = transformed_bounds(local, draw.local_to_world);
+                    bounds = Some(bounds.map_or(world, |prev| union(prev, world)));
+                }
+            }
+        }
         for volume in &f.volumes {
             for x in [volume.bounds_min[0], volume.bounds_max[0]] {
                 for y in [volume.bounds_min[1], volume.bounds_max[1]] {
@@ -295,4 +303,77 @@ pub fn program_bounds_instance(
         }
     }
     Ok(bounds)
+}
+
+/// 取景使用对象的旋转包围球，发射器额外给上浮的烟火留空间。
+pub fn fire_object_bounds(object: &FireObject) -> Option<WorldBounds> {
+    let box_radius = |size: [f32; 3]| size.into_iter().map(|x| x * x).sum::<f32>().sqrt() * 0.5;
+    let (position, radius) = match &object.kind {
+        FireObjectKind::Emitter(e) => (
+            e.position,
+            if e.burst_mode {
+                e.burst.radius
+            } else {
+                match e.shape {
+                    FireShape::Sphere | FireShape::Disk => e.radius,
+                    FireShape::Torus => e.radius * 1.4,
+                    FireShape::Box => box_radius(e.size),
+                }
+            },
+        ),
+        FireObjectKind::Force(force) => match force.field {
+            FireForceField::Vortex { center, radius, .. }
+            | FireForceField::Radial { center, radius, .. } => (center, radius),
+            _ => return None,
+        },
+        FireObjectKind::Collider(collider) => (
+            collider.position,
+            match collider.shape {
+                FireColliderShape::Sphere { radius } => radius,
+                FireColliderShape::Box { size } => box_radius(size),
+            },
+        ),
+    };
+    let radius = f64::from(radius);
+    let position = position.map(f64::from);
+    let mut bounds = WorldBounds {
+        min: position.map(|p| p - radius),
+        max: position.map(|p| p + radius),
+    };
+    if matches!(object.kind, FireObjectKind::Emitter(_)) {
+        let padding = radius.max(0.25);
+        bounds.min = position.map(|p| p - 2. * padding);
+        bounds.min[1] = position[1] - radius;
+        bounds.max = position.map(|p| p + 2. * padding);
+        bounds.max[1] = position[1] + 5. * padding;
+    }
+    Some(bounds)
+}
+
+pub fn simulation_bounds(settings: &FireSimulationDefinition) -> Option<WorldBounds> {
+    settings
+        .objects
+        .iter()
+        .filter(|object| object.enabled)
+        .filter_map(fire_object_bounds)
+        .reduce(union)
+}
+
+pub fn union(a: WorldBounds, b: WorldBounds) -> WorldBounds {
+    WorldBounds {
+        min: std::array::from_fn(|i| a.min[i].min(b.min[i])),
+        max: std::array::from_fn(|i| a.max[i].max(b.max[i])),
+    }
+}
+
+pub fn transformed_bounds(local: WorldBounds, transform: [[f64; 4]; 4]) -> WorldBounds {
+    let mut bounds = None;
+    for x in [local.min[0], local.max[0]] {
+        for y in [local.min[1], local.max[1]] {
+            for z in [local.min[2], local.max[2]] {
+                include(&mut bounds, transform_point(transform, [x, y, z]), 0.);
+            }
+        }
+    }
+    bounds.expect("eight transformed corners")
 }

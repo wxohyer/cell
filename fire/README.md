@@ -10,6 +10,11 @@
 目录扩展时按 GPU 纹理容量直接构建哈希表，相邻新增槽位共用一批清零上传，保留已有槽位的数据。对象分箱的表头、全局索引和局部索引共用字数预算。
 发射器和碰撞体的刚性变换统一校验世界坐标范围，超出范围的矩阵在进入求解器前返回错误。
 场景点光源归约按实际 GPU 资源复用交替两帧的绑定，资源替换后重新匹配。
+需要同帧照明时，在几何绘制前调用 `FireSimulation::encode_scene_lighting`。返回的 `SceneLighting` 含可选的发光归约缓冲与[平滑烟密度源](src/library/smoke_shadow.rs)。需要烟影时传入从零连续编号的槽位，按实际返回的烟域递增。关闭「照亮场景」的烟域也能遮挡其他系统的光。宿主调用 `SmokePacker::encode` 把各烟域写入同一张 R16Float 三维纹理，随后用相同模拟步及光向调用 `encode_volume`。放弃编码器时须使光照缓存失效。独立宿主仍可在提交后用 `update_lighting` 异步读回点光。
+
+需要按场景灯光计算烟雾散射时，在合成前获取 `SceneVolumeRenderer::scattering_target`，用同一视图的相机、局部变换和灯光缓冲调用 `ScatteringTarget::encode`。该输入只供本次合成使用。实现和限制见[体积光与烟雾自阴影](../render/docs/courseware-effects.md#体积光与烟雾自阴影)。
+
+多个烟域共用一套 [SmokeTransport](src/engine/scattering/transport.rs)。每帧先 `begin_frame`，为每个实际烟域调用 `pack`，将返回的编号写入 `ScatteringSpace.attenuation[3]`。通过 `SceneVolumeRenderer::transport_target` 将各受光域绑定到同一套纹理。用其中一个受光域的灯光目标调用 `finish_frame`，在同帧灯光复制之后、首个体积合成之前调用一次 `SmokeTransport::encode`。单次散射仍可独立使用。详见[跨烟域遮挡与多次散射](../render/docs/courseware-effects.md#跨烟域遮挡与多次散射)。
 
 运行引擎测试使用 `cargo test --locked -p cell_fire`。
 

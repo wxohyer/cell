@@ -137,6 +137,14 @@ fn component_for_target(
     }
     Ok(Some(component.clone()))
 }
+pub(crate) fn validate_local(
+    asset: AssetId,
+    scene: &SceneDocument,
+    is_prefab: bool,
+) -> Result<(), ProjectCommandError> {
+    validate(asset, scene, is_prefab, &Default::default()).map(|_| ())
+}
+
 pub(crate) fn validate(
     asset: AssetId,
     scene: &SceneDocument,
@@ -148,33 +156,37 @@ pub(crate) fn validate(
         let SceneComponentKind::Effect(fx) = &c.kind else {
             continue;
         };
-        let Some(d) = descriptors.get(fx.effect.asset, fx.effect.revision) else {
-            missing.push(r(fx.effect, crate::effect_asset_kind()));
-            continue;
-        };
-        if d.kind != crate::effect_asset_kind() {
-            return Err(invalid("Effect reference kind mismatch"));
-        }
-        let AssetData::Effect(effect) = AssetDocument::decode(&d.bytes).map_err(invalid)?.data
-        else {
-            return Err(invalid("Effect descriptor kind mismatch"));
-        };
-        effect.validate_committed().map_err(invalid)?;
-        if effect.fire.is_some() {
-            return Err(invalid(
-                "实时烟火 Effect 仅支持资源预览，暂不能绑定到 Scene 或 Prefab",
-            ));
-        }
-        if fx.anchors.len() != effect.anchors.len()
-            || effect
-                .anchors
+        if let Some(d) = descriptors.get(fx.effect.asset, fx.effect.revision) {
+            if d.kind != crate::effect_asset_kind() {
+                return Err(invalid("Effect reference kind mismatch"));
+            }
+            let AssetData::Effect(effect) = AssetDocument::decode(&d.bytes).map_err(invalid)?.data
+            else {
+                return Err(invalid("Effect descriptor kind mismatch"));
+            };
+            effect.validate_committed().map_err(invalid)?;
+            if fx.anchors.len() != effect.anchors.len()
+                || effect
+                    .anchors
+                    .iter()
+                    .any(|a| !fx.anchors.contains_key(&a.id))
+                || fx.phase_offset_ticks.unsigned_abs() > u64::from(effect.duration_ticks)
+            {
+                return Err(invalid(
+                    "Effect anchors or phase offset do not match resource",
+                ));
+            }
+            if fx
+                .clip_phase_maps
                 .iter()
-                .any(|a| !fx.anchors.contains_key(&a.id))
-            || fx.phase_offset_ticks.unsigned_abs() > effect.duration_ticks as u64
-        {
-            return Err(invalid(
-                "Effect anchors or phase offset do not match resource",
-            ));
+                .any(|map| map.phase_end_tick > effect.duration_ticks)
+            {
+                return Err(invalid("Effect clip phase exceeds period"));
+            }
+        } else {
+            // A paged document still owns its local targets while dependent
+            // documents are being resolved against the authorized source.
+            missing.push(r(fx.effect, crate::effect_asset_kind()));
         }
         for anchor in fx.anchors.values() {
             if let Some(c) = component_for_target(
@@ -194,9 +206,6 @@ pub(crate) fn validate(
             }
         }
         for map in &fx.clip_phase_maps {
-            if map.phase_end_tick > effect.duration_ticks {
-                return Err(invalid("Effect clip phase exceeds period"));
-            }
             let c = component_for_target(
                 asset,
                 scene,

@@ -236,7 +236,85 @@ pub(super) fn ui_layout(
         })
 }
 
-pub(super) fn scene_projection(
+/// Saved previews use the same versioned Scene/Prefab closure as a published run.
+/// The open directory can be empty or paged and cannot prove dependency versions.
+pub(super) async fn saved_scene_projection(
+    session: &dyn ProjectSessionPort,
+    root: cell_3d::projection::ResourceVersion,
+    kind: AssetKind,
+    request: scene_editor::SceneSnapshotRequest,
+    cache: Option<Arc<editor_resources::resource_cache::ResourceCache>>,
+) -> Result<SceneResourceSnapshot, ProjectSessionPortError> {
+    use crate::run_input::{RunReadPolicy, read_with_backoff, resolve_asset};
+    use scene_editor::{SceneLoadPlan, SceneLoadStepBudget};
+
+    let input = resolve_asset(
+        session,
+        root.asset,
+        request.revision,
+        RunReadPolicy::SavedPublished,
+        Default::default(),
+        request.context.clone(),
+    )
+    .await?;
+    if input.project != request.project
+        || input.project_revision != request.revision
+        || input.root.asset != root.asset
+        || input.root.pinned != Some(root.revision)
+        || input
+            .assets
+            .get(&input.root)
+            .is_none_or(|source| source.kind != kind || source.saved_revision != input.root.pinned)
+    {
+        return Err(error(
+            ProjectSessionErrorCode::RevisionConflict,
+            "场景或预设件的已保存版本已变化",
+        ));
+    }
+    // SelectedDocumentPort rechecks view permissions against its directory. Seed
+    // only these IDs. All content and floating resolutions remain pinned to Saved.
+    for key in input.assets.keys() {
+        read_with_backoff(&request.context, || {
+            session.read_asset_metadata(request.project, key.asset, request.revision)
+        })
+        .await?;
+    }
+    let reader = crate::frozen_resource_input::FrozenResourceReader::build(
+        &input, session, input.root, true,
+    )?;
+    let reader = RetryingSceneReadPort::new(&reader);
+    let budget = SceneLoadStepBudget {
+        max_payload_bytes: request.limits.max_resource_bytes,
+        max_objects: scene_loading::DEFAULT_SCENE_LOAD_OBJECTS,
+    };
+    let mut plan = SceneLoadPlan::describe_with_reader(
+        &reader,
+        root.asset,
+        request,
+        cell_3d::display::ResourceDemand::FULL,
+        cache,
+    )
+    .await?;
+    while !plan.is_complete() {
+        plan.step_with_reader_yield(&reader, budget, None, scene_loading::yield_scene_batch)
+            .await?;
+    }
+    plan.into_complete_snapshot()
+}
+
+pub(super) fn preview_projection_limits() -> cell_3d::projection::ProjectionLimits {
+    cell_3d::projection::ProjectionLimits {
+        max_document_entities: 1024,
+        max_document_components: 4096,
+        max_expanded_entities: 1024,
+        max_depth: 128,
+        max_draws: 2048,
+        ..Default::default()
+    }
+}
+
+/// Fast path for self-contained working documents only.
+pub(super) fn standalone_scene_projection(
     source: &ProjectDocumentSnapshot,
     demand: cell_3d::display::ResourceDemand,
     preview: bool,
@@ -248,6 +326,9 @@ pub(super) fn scene_projection(
     };
 
     let fail = |message: String| error(ProjectSessionErrorCode::InvalidTarget, message);
+    if !source.working.referenced_assets().is_empty() {
+        return Err(fail("带资源引用的场景或预设件需要完整依赖快照".into()));
+    }
     let scene = source
         .working
         .component(source.working.schema())
@@ -269,14 +350,7 @@ pub(super) fn scene_projection(
     .map_err(|cause| fail(cause.to_string()))?;
     runtime.demand = demand;
     let limits = if preview {
-        ProjectionLimits {
-            max_document_entities: 1024,
-            max_document_components: 4096,
-            max_expanded_entities: 1024,
-            max_depth: 128,
-            max_draws: 2048,
-            ..ProjectionLimits::default()
-        }
+        preview_projection_limits()
     } else {
         ProjectionLimits::default()
     };

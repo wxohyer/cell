@@ -204,7 +204,7 @@ impl ProjectController {
                 .await;
                 ProjectTaskEvent::EffectAuthorRead { key, result }
             },
-            "正在读取体积特效作者参数…".into(),
+            "正在读取特效参数…".into(),
         );
         if result.error_code.is_some() {
             self.effect_author.reading = false;
@@ -392,13 +392,13 @@ impl ProjectController {
         {
             self.effect_author.key = None;
             self.effect_author.snapshot = None;
-            return outcome("体积特效读取来源已退休");
+            return outcome("特效读取来源已退休");
         }
         let live = self.effect_read_key(key.asset);
         if live.as_ref() != Ok(&key) {
             self.effect_author.key = None;
             self.effect_author.snapshot = None;
-            return outcome("体积特效读取来源已退休");
+            return outcome("特效读取来源已退休");
         }
         match result {
             Ok(projection)
@@ -413,24 +413,24 @@ impl ProjectController {
                     Some(db::BlobId::for_bytes(&projection.author.document.bytes));
                 self.effect_author.snapshot = Some(projection.author);
                 self.effect_author.error = None;
-                outcome("体积特效作者参数已就绪")
+                outcome("特效参数已就绪")
             }
             Err(error)
                 if error.code() == ProjectSessionErrorCode::Busy
                     && self.effect_author.retries < 8 =>
             {
                 self.effect_author.retries += 1;
-                outcome("体积特效作者读取等待会话就绪…")
+                outcome("特效作者读取等待会话就绪…")
             }
             Err(error) => {
                 self.effect_author.error = Some(error.to_string());
                 scene_port_outcome(error)
             }
             Ok(_) => {
-                self.effect_author.error = Some("体积特效作者读取身份不一致".into());
+                self.effect_author.error = Some("特效作者读取身份不一致".into());
                 scene_controller_error(
                     ProjectSessionErrorCode::RevisionConflict,
-                    "体积特效作者读取身份不一致",
+                    "特效作者读取身份不一致",
                 )
             }
         }
@@ -445,7 +445,7 @@ impl ProjectController {
         if self.has_pending_operation() {
             return scene_controller_error(
                 ProjectSessionErrorCode::Busy,
-                "项目操作尚未完成，请稍后应用体积特效参数",
+                "项目操作尚未完成，请稍后应用特效参数",
             );
         }
         if !self.effect_write_access() {
@@ -475,13 +475,13 @@ impl ProjectController {
         if !same {
             return scene_controller_error(
                 ProjectSessionErrorCode::RevisionConflict,
-                "体积特效来源或作者版本已变化，请读取当前参数后重试",
+                "特效来源或作者版本已变化，请读取当前参数后重试",
             );
         }
         self.cancel_background_reads();
         if self.background_read_in_flight() {
             self.effect_author.queued = Some(request);
-            return outcome("正在结束预览读取，然后应用已确认的体积特效参数…");
+            return outcome("正在结束预览读取，然后应用已确认的特效参数…");
         }
         let session = self.session.clone().expect("validated session");
         let Some(baseline) = self.effect_author.key.as_ref().map(|key| key.baseline) else {

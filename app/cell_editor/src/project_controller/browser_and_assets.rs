@@ -258,10 +258,10 @@ impl ProjectController {
                 ("New Prefab", ".prefab", AssetKind::Prefab, "创建预设件")
             }
             ProjectAssetTemplate::ParticleSystem => (
-                "New Particle System",
+                "New Effect",
                 ".fx",
                 scene_editor::effect_asset_kind(),
-                "创建粒子系统",
+                "创建特效",
             ),
         };
         let name = self.unique_child_name(&parent_key, stem, extension);

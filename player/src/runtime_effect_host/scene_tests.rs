@@ -200,7 +200,10 @@ fn double_mount() -> Arc<PreparedPlayerInput> {
             ResolvedBinding::Local(OwnerLocalSource {
                 owner: binding_owner,
                 kind: ObjectKind::EffectEmitter,
-                object: effect_emitter_object_id(fx.asset.into_raw(), &effect.emitters[0].id),
+                object: effect_emitter_object_id(
+                    fx.asset.into_raw(),
+                    &effect.emitter(0).unwrap().id,
+                ),
             }),
         )]),
         initial_values: Default::default(),

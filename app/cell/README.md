@@ -18,6 +18,8 @@
 Scene 光栅呈现和音频沿 `cell_player` 的唯一实现。当前阶段的编译、测试与真实窗口证据由
 [实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md)逐项记录。
 
+带烟火的 Scene 和 Prefab 运行时优先请求半精度着色器及适配器纹理格式能力。设备缺少所需能力时跳过烟火，继续绘制粒子和其他内容。
+
 macOS 通用包、项目捆绑的历史实测与限制见上面的实施记录；Web 内燃机课件的 Chrome 验收单列在 [P6 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-web-runtime-p6-evidence.md)。
 
 ```bash

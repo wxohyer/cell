@@ -1,7 +1,11 @@
-//! 粒子资源编辑器的左侧结构浏览器（Hierarchy）与预览期显隐过滤。
+//! 特效工作台的左侧结构浏览器（Hierarchy）与预览期显隐过滤。
 use cell_3d::{
     asset::LocalId,
-    effects::{EffectAsset, EffectFrame, MAX_PARTICLES, Motion, ResourceKind},
+    effects::{
+        EffectAsset, EffectFrame, EffectSystemKind, FireObjectKind, MAX_EFFECT_EMITTERS,
+        MAX_EFFECT_SYSTEMS, MAX_FIRE_OBJECTS, MAX_FIRE_SYSTEMS, MAX_PARTICLES, Motion,
+        ResourceKind, ops::SystemTemplate,
+    },
 };
 use eui::widgets::ScrollView;
 use eui::{
@@ -17,6 +21,8 @@ use std::collections::BTreeSet;
 pub enum ParticleSelection {
     #[default]
     Global,
+    System(usize),
+    FireObject(usize, usize),
     Emitter(usize),
     Path(usize),
     Anchor(usize),
@@ -26,12 +32,31 @@ pub enum ParticleSelection {
 }
 
 impl ParticleSelection {
+    pub fn system_index(&self, asset: &EffectAsset) -> Option<usize> {
+        match *self {
+            Self::System(i) | Self::FireObject(i, _) => Some(i),
+            Self::Emitter(i) => asset.emitter_system(i),
+            _ => None,
+        }
+    }
+
     pub fn key(&self, asset: &EffectAsset) -> String {
         match *self {
             Self::Global => "global".into(),
-            Self::Emitter(i) => asset
-                .emitters
+            Self::System(i) => asset
+                .systems
                 .get(i)
+                .map_or_else(|| "global".into(), |s| format!("system:{}", s.id.as_str())),
+            Self::FireObject(i, j) => asset
+                .systems
+                .get(i)
+                .and_then(|s| {
+                    let object = s.fire()?.objects.get(j)?;
+                    Some(object_key(&s.id, &object.id))
+                })
+                .unwrap_or_else(|| "global".into()),
+            Self::Emitter(i) => asset
+                .emitter(i)
                 .map_or_else(|| "global".into(), |e| format!("emitter:{}", e.id.as_str())),
             Self::Path(i) => asset
                 .paths
@@ -49,10 +74,10 @@ impl ParticleSelection {
                 .volumes
                 .get(i)
                 .map_or_else(|| "global".into(), |v| format!("volume:{}", v.id.as_str())),
-            Self::Resource(i) => asset
-                .resources
-                .get(i)
-                .map_or_else(|| "global".into(), |r| format!("resource:{}", r.id.as_str())),
+            Self::Resource(i) => asset.resources.get(i).map_or_else(
+                || "global".into(),
+                |r| format!("resource:{}", r.id.as_str()),
+            ),
         }
     }
 
@@ -62,9 +87,20 @@ impl ParticleSelection {
         }
         let (kind, id) = key.split_once(':')?;
         match kind {
-            "emitter" => asset
-                .emitters
+            "system" => asset
+                .systems
                 .iter()
+                .position(|s| s.id.as_str() == id)
+                .map(Self::System),
+            "object" => asset.systems.iter().enumerate().find_map(|(i, s)| {
+                s.fire()?
+                    .objects
+                    .iter()
+                    .position(|o| object_key(&s.id, &o.id) == key)
+                    .map(|j| Self::FireObject(i, j))
+            }),
+            "emitter" => asset
+                .emitters()
                 .position(|e| e.id.as_str() == id)
                 .map(Self::Emitter),
             "path" => asset
@@ -100,15 +136,27 @@ impl ParticleSelection {
     pub fn clamp(&self, asset: &EffectAsset) -> Self {
         match *self {
             Self::Global => Self::Global,
-            Self::Emitter(i) if i < asset.emitters.len() => Self::Emitter(i),
+            Self::System(i) if i < asset.systems.len() => Self::System(i),
+            Self::FireObject(i, j)
+                if asset
+                    .systems
+                    .get(i)
+                    .and_then(|s| s.fire())
+                    .is_some_and(|f| j < f.objects.len()) =>
+            {
+                Self::FireObject(i, j)
+            }
+            Self::Emitter(i) if i < asset.emitter_count() => Self::Emitter(i),
             Self::Path(i) if i < asset.paths.len() => Self::Path(i),
             Self::Anchor(i) if i < asset.anchors.len() => Self::Anchor(i),
             Self::Surface(i) if i < asset.surfaces.len() => Self::Surface(i),
             Self::Volume(i) if i < asset.volumes.len() => Self::Volume(i),
             Self::Resource(i) if i < asset.resources.len() => Self::Resource(i),
             _ => {
-                if !asset.emitters.is_empty() {
+                if asset.emitter_count() > 0 {
                     Self::Emitter(0)
+                } else if !asset.systems.is_empty() {
+                    Self::System(0)
                 } else if !asset.volumes.is_empty() {
                     Self::Volume(0)
                 } else {
@@ -119,9 +167,20 @@ impl ParticleSelection {
     }
 }
 
+// A LocalId may itself contain a colon. Prefix the system ID with its byte length.
+fn object_key(system: &LocalId, object: &LocalId) -> String {
+    format!(
+        "object:{}:{}:{}",
+        system.as_str().len(),
+        system.as_str(),
+        object.as_str()
+    )
+}
+
 /// 预览期单层显隐与 Solo 过滤器；属于可丢弃视图状态，不写入作者正文。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ParticleVisibilityFilter {
+    pub hidden_systems: BTreeSet<LocalId>,
     pub hidden_emitters: BTreeSet<LocalId>,
     pub hidden_surfaces: BTreeSet<LocalId>,
     pub hidden_volumes: BTreeSet<LocalId>,
@@ -129,21 +188,61 @@ pub struct ParticleVisibilityFilter {
 }
 
 impl ParticleVisibilityFilter {
-    pub fn is_emitter_visible(&self, id: &LocalId, selected: &ParticleSelection, asset: &EffectAsset) -> bool {
-        if self.solo {
-            return matches!(selected, ParticleSelection::Emitter(i) if asset.emitters.get(*i).is_some_and(|e| &e.id == id));
-        }
-        !self.hidden_emitters.contains(id)
+    pub fn is_system_visible(
+        &self,
+        index: usize,
+        selected: &ParticleSelection,
+        asset: &EffectAsset,
+    ) -> bool {
+        asset.systems.get(index).is_some_and(|s| {
+            s.enabled
+                && if self.solo {
+                    selected.system_index(asset) == Some(index)
+                } else {
+                    !self.hidden_systems.contains(&s.id)
+                }
+        })
     }
 
-    pub fn is_surface_visible(&self, id: &LocalId, selected: &ParticleSelection, asset: &EffectAsset) -> bool {
+    pub fn is_emitter_visible(
+        &self,
+        id: &LocalId,
+        selected: &ParticleSelection,
+        asset: &EffectAsset,
+    ) -> bool {
+        if self.solo
+            && let ParticleSelection::Emitter(i) = selected
+        {
+            if !asset.emitter(*i).is_some_and(|e| &e.id == id) {
+                return false;
+            }
+        }
+        (self.solo || !self.hidden_emitters.contains(id))
+            && asset.systems.iter().enumerate().any(|(i, s)| {
+                s.particles()
+                    .is_some_and(|p| p.emitters.iter().any(|e| &e.id == id))
+                    && self.is_system_visible(i, selected, asset)
+            })
+    }
+
+    pub fn is_surface_visible(
+        &self,
+        id: &LocalId,
+        selected: &ParticleSelection,
+        asset: &EffectAsset,
+    ) -> bool {
         if self.solo {
             return matches!(selected, ParticleSelection::Surface(i) if asset.surfaces.get(*i).is_some_and(|s| &s.id == id));
         }
         !self.hidden_surfaces.contains(id)
     }
 
-    pub fn is_volume_visible(&self, id: &LocalId, selected: &ParticleSelection, asset: &EffectAsset) -> bool {
+    pub fn is_volume_visible(
+        &self,
+        id: &LocalId,
+        selected: &ParticleSelection,
+        asset: &EffectAsset,
+    ) -> bool {
         if self.solo {
             return matches!(selected, ParticleSelection::Volume(i) if asset.volumes.get(*i).is_some_and(|v| &v.id == id));
         }
@@ -158,6 +257,7 @@ impl ParticleVisibilityFilter {
             return false;
         };
         let set = match kind {
+            "system" => &mut self.hidden_systems,
             "emitter" => &mut self.hidden_emitters,
             "surface" => &mut self.hidden_surfaces,
             "volume" => &mut self.hidden_volumes,
@@ -169,8 +269,14 @@ impl ParticleVisibilityFilter {
         true
     }
 
-    pub fn filter_frame(&self, frame: &mut EffectFrame, selected: &ParticleSelection, asset: &EffectAsset) {
+    pub fn filter_frame(
+        &self,
+        frame: &mut EffectFrame,
+        selected: &ParticleSelection,
+        asset: &EffectAsset,
+    ) {
         if !self.solo
+            && self.hidden_systems.is_empty()
             && self.hidden_emitters.is_empty()
             && self.hidden_surfaces.is_empty()
             && self.hidden_volumes.is_empty()
@@ -191,6 +297,11 @@ impl ParticleVisibilityFilter {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParticleHierarchyAction {
+    AddSystem(SystemTemplate),
+    ToggleIgnition(usize),
+    ToggleBricks(usize),
+    CycleDebug(usize),
+    AddFireObject(FireObjectType),
     Select(ParticleSelection),
     ToggleVisibility(String),
     ToggleSolo,
@@ -202,10 +313,17 @@ pub enum ParticleHierarchyAction {
     Handled,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FireObjectType {
+    Emitter,
+    Force,
+    Collider,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct HierarchySnapshotKey {
     name: String,
-    emitters: Vec<String>,
+    systems: Vec<TreeSystem>,
     paths: Vec<String>,
     anchors: Vec<String>,
     surfaces: Vec<String>,
@@ -219,16 +337,31 @@ struct HierarchySnapshotKey {
     has_texture: bool,
 }
 
-/// 粒子编辑器左侧结构树面板。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TreeSystem {
+    id: LocalId,
+    name: String,
+    enabled: bool,
+    fire: bool,
+    children: Vec<(LocalId, String, bool)>,
+}
+
+/// 特效编辑器左侧结构树面板。
 pub struct ParticleHierarchyPanel {
     tree: WidgetId,
     search: WidgetId,
     solo: WidgetId,
     show_all: WidgetId,
+    add_particle: WidgetId,
+    add_fire: WidgetId,
     add_emitter: WidgetId,
     add_path: WidgetId,
     add_anchor: WidgetId,
     footer: WidgetId,
+    footer_visibility: WidgetId,
+    fire_visibility: WidgetId,
+    fire_buttons: [WidgetId; 3],
+    fire_index: Option<usize>,
     query: String,
     last_key: Option<HierarchySnapshotKey>,
 }
@@ -263,7 +396,7 @@ impl ParticleHierarchyPanel {
         });
 
         let mut search = TextInput::new();
-        search.set_placeholder("筛选发射器、路径、资源…");
+        search.set_placeholder("筛选系统、对象、资源…");
         search.set_theme_style(|_, style| {
             style.font_size = 12.;
             style.min_size = Vec2::new(0., 24.);
@@ -304,6 +437,26 @@ impl ParticleHierarchyPanel {
                 .expect("particle hierarchy toolbar button");
         }
 
+        let particle_button = compact_toolbar_button("+ 粒子系统");
+        let fire_button = compact_toolbar_button("+ 烟火模拟");
+        let add_particle = particle_button.id();
+        let add_fire = fire_button.id();
+        let mut system_bar = eui::HBox::new();
+        system_bar.set_padding(Vec2::ZERO);
+        system_bar.set_spacing(4.);
+        for button in [particle_button, fire_button] {
+            system_bar
+                .add_child_with_slot(
+                    Box::new(button),
+                    eui::LinearSlot {
+                        grow: 1.,
+                        cross_align: Align::Stretch,
+                        ..Default::default()
+                    },
+                )
+                .expect("effect system button");
+        }
+
         let mut header_bar = eui::VBox::new();
         header_bar.set_spacing(4.);
         header_bar.set_padding(Vec2::new(6., 6.));
@@ -316,6 +469,15 @@ impl ParticleHierarchyPanel {
                 },
             )
             .expect("particle hierarchy search row");
+        header_bar
+            .add_child_with_slot(
+                Box::new(system_bar),
+                eui::LinearSlot {
+                    cross_align: Align::Stretch,
+                    ..Default::default()
+                },
+            )
+            .expect("effect system row");
         header_bar
             .add_child_with_slot(
                 Box::new(toolbar),
@@ -334,6 +496,33 @@ impl ParticleHierarchyPanel {
             style.text_color = theme.palette.muted;
         });
         let footer_id = footer.id();
+        let mut footer_bar = eui::VBox::new();
+        footer_bar.set_padding(Vec2::new(6., 3.));
+        footer_bar.set_spacing(0.);
+        let mut budget = eui::Visibility::new(eui::WidgetVisibility::Visible);
+        budget.set_child(Box::new(footer));
+        let footer_visibility = footer_bar.push(budget);
+        let mut controls = eui::HBox::new();
+        controls.set_padding(Vec2::ZERO);
+        controls.set_spacing(4.);
+        let fire_buttons = ["熄火", "砖块", "调试"].map(|label| {
+            let button = compact_toolbar_button(label);
+            let id = button.id();
+            controls
+                .add_child_with_slot(
+                    Box::new(button),
+                    eui::LinearSlot {
+                        grow: 1.,
+                        cross_align: Align::Stretch,
+                        ..Default::default()
+                    },
+                )
+                .expect("fire preview controls");
+            id
+        });
+        let mut fire_controls = eui::Visibility::new(eui::WidgetVisibility::Collapsed);
+        fire_controls.set_child(Box::new(controls));
+        let fire_visibility = footer_bar.push(fire_controls);
 
         let mut dock = DockPanel::new();
         let dock_style = &mut dock.style_mut().container;
@@ -343,7 +532,7 @@ impl ParticleHierarchyPanel {
             .expect("zero particle hierarchy insets");
         dock.set_item_with_slot(
             DockRegion::Top,
-            DockItem::with_widget(Box::new(header_bar), DockSize::Pixels(64.)).min_size(0.),
+            DockItem::with_widget(Box::new(header_bar), DockSize::Pixels(92.)).min_size(0.),
             OverlaySlot {
                 horizontal: Align::Stretch,
                 vertical: Align::Stretch,
@@ -353,7 +542,7 @@ impl ParticleHierarchyPanel {
         .expect("particle hierarchy header");
         dock.set_item_with_slot(
             DockRegion::Bottom,
-            DockItem::with_widget(Box::new(footer), DockSize::Pixels(22.)).min_size(0.),
+            DockItem::with_widget(Box::new(footer_bar), DockSize::Pixels(30.)).min_size(0.),
             OverlaySlot {
                 horizontal: Align::Stretch,
                 vertical: Align::Stretch,
@@ -378,10 +567,16 @@ impl ParticleHierarchyPanel {
                 search: search_id,
                 solo: solo_id,
                 show_all: show_all_id,
+                add_particle,
+                add_fire,
                 add_emitter: add_emitter_id,
                 add_path: add_path_id,
                 add_anchor: add_anchor_id,
                 footer: footer_id,
+                footer_visibility,
+                fire_visibility,
+                fire_buttons,
+                fire_index: None,
                 query: String::new(),
                 last_key: None,
             },
@@ -390,6 +585,47 @@ impl ParticleHierarchyPanel {
 
     pub fn tree_id(&self) -> WidgetId {
         self.tree
+    }
+
+    pub fn sync_fire_controls(
+        &mut self,
+        scene: &mut UiScene,
+        state: Option<(usize, bool, bool, &'static str)>,
+    ) {
+        self.fire_index = state.map(|v| v.0);
+        for (id, show) in [
+            (self.footer_visibility, state.is_none()),
+            (self.fire_visibility, state.is_some()),
+        ] {
+            let visibility = if show {
+                eui::WidgetVisibility::Visible
+            } else {
+                eui::WidgetVisibility::Collapsed
+            };
+            if scene.with_widget(id, |w| w.visibility()) != Some(visibility) {
+                scene.with_widget_mut_preserving_structure(id, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<eui::Visibility>()
+                        .unwrap()
+                        .set_visibility(visibility);
+                });
+            }
+        }
+        if let Some((_, lit, bricks, debug)) = state {
+            let labels = [
+                if lit { "熄火" } else { "点火" },
+                if bricks { "砖块 ✓" } else { "砖块" },
+                debug,
+            ];
+            for (id, label) in self.fire_buttons.into_iter().zip(labels) {
+                scene.with_widget_mut_preserving_structure(id, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<eui::Button>()
+                        .unwrap()
+                        .set_label(label);
+                });
+            }
+        }
     }
 
     pub fn set_query(&mut self, query: String) {
@@ -413,10 +649,16 @@ impl ParticleHierarchyPanel {
                 });
                 scene.with_widget_mut_preserving_structure(self.footer, |w| {
                     if let Some(label) = w.as_any_mut().downcast_mut::<Label>() {
-                        label.set_text("正在读取粒子结构…");
+                        label.set_text("正在读取特效结构…");
                     }
                 });
-                for id in [self.add_emitter, self.add_path, self.add_anchor] {
+                for id in [
+                    self.add_particle,
+                    self.add_fire,
+                    self.add_emitter,
+                    self.add_path,
+                    self.add_anchor,
+                ] {
                     scene.with_widget_mut_preserving_structure(id, |w| {
                         if let Some(btn) = w.as_any_mut().downcast_mut::<eui::Button>() {
                             btn.set_enabled(false);
@@ -435,12 +677,53 @@ impl ParticleHierarchyPanel {
             .any(|r| r.kind == ResourceKind::Texture);
         let key = HierarchySnapshotKey {
             name: asset.name.clone(),
-            emitters: asset.emitters.iter().map(|e| e.id.as_str().to_owned()).collect(),
-            paths: asset.paths.iter().map(|p| p.id.as_str().to_owned()).collect(),
-            anchors: asset.anchors.iter().map(|a| a.id.as_str().to_owned()).collect(),
-            surfaces: asset.surfaces.iter().map(|s| s.id.as_str().to_owned()).collect(),
-            volumes: asset.volumes.iter().map(|v| v.id.as_str().to_owned()).collect(),
-            resources: asset.resources.iter().map(|r| r.id.as_str().to_owned()).collect(),
+            systems: asset
+                .systems
+                .iter()
+                .map(|s| TreeSystem {
+                    id: s.id.clone(),
+                    name: s.name.clone(),
+                    enabled: s.enabled,
+                    fire: s.fire().is_some(),
+                    children: match &s.kind {
+                        EffectSystemKind::ParticleSystem(p) => p
+                            .emitters
+                            .iter()
+                            .map(|e| (e.id.clone(), emitter_label(e), true))
+                            .collect(),
+                        EffectSystemKind::FireSimulation(f) => f
+                            .objects
+                            .iter()
+                            .map(|o| (o.id.clone(), o.name.clone(), o.enabled))
+                            .collect(),
+                    },
+                })
+                .collect(),
+            paths: asset
+                .paths
+                .iter()
+                .map(|p| p.id.as_str().to_owned())
+                .collect(),
+            anchors: asset
+                .anchors
+                .iter()
+                .map(|a| a.id.as_str().to_owned())
+                .collect(),
+            surfaces: asset
+                .surfaces
+                .iter()
+                .map(|s| s.id.as_str().to_owned())
+                .collect(),
+            volumes: asset
+                .volumes
+                .iter()
+                .map(|v| v.id.as_str().to_owned())
+                .collect(),
+            resources: asset
+                .resources
+                .iter()
+                .map(|r| r.id.as_str().to_owned())
+                .collect(),
             peak,
             query: self.query.clone(),
             visibility: visibility.clone(),
@@ -466,29 +749,53 @@ impl ParticleHierarchyPanel {
             }
         });
         let total_path_points: usize = asset.paths.iter().map(|p| p.segments.len() * 4).sum();
-        for (id, enabled) in [
-            (
-                self.add_emitter,
-                writable && asset.emitters.len() < 8 && !asset.anchors.is_empty() && has_texture,
-            ),
-            (
-                self.add_path,
-                writable && asset.paths.len() < 8 && total_path_points + 4 <= 256,
-            ),
-            (self.add_anchor, writable && asset.anchors.len() < 8),
-        ] {
+        let fire = selected
+            .system_index(asset)
+            .and_then(|i| asset.systems.get(i)?.fire());
+        let can_add = writable && asset.systems.len() < MAX_EFFECT_SYSTEMS;
+        let emitter_space = asset.emitter_count() < MAX_EFFECT_EMITTERS;
+        let objects = if let Some(f) = fire {
+            let space = f.objects.len() < MAX_FIRE_OBJECTS;
+            [("+发射器", space), ("+力场", space), ("+碰撞体", space)]
+        } else {
+            [
+                (
+                    "+发射器",
+                    emitter_space
+                        && has_texture
+                        && asset.systems.iter().any(|s| s.particles().is_some()),
+                ),
+                (
+                    "+路径",
+                    asset.paths.len() < 8 && total_path_points + 4 <= 256,
+                ),
+                ("+锚点", asset.anchors.len() < 8),
+            ]
+        };
+        for (id, (label, enabled)) in [self.add_emitter, self.add_path, self.add_anchor]
+            .into_iter()
+            .zip(objects)
+            .chain([
+                (self.add_particle, ("+ 粒子系统", can_add && emitter_space)),
+                (
+                    self.add_fire,
+                    (
+                        "+ 烟火模拟",
+                        can_add && asset.fire_count() < MAX_FIRE_SYSTEMS,
+                    ),
+                ),
+            ])
+        {
             scene.with_widget_mut_preserving_structure(id, |w| {
                 if let Some(btn) = w.as_any_mut().downcast_mut::<eui::Button>() {
-                    btn.set_enabled(enabled);
+                    btn.set_label(label);
+                    btn.set_enabled(writable && enabled);
                 }
             });
         }
         let footer_text = format!(
-            "峰值 {peak}/{MAX_PARTICLES} · E:{} P:{} S:{} V:{}",
-            asset.emitters.len(),
-            asset.paths.len(),
-            asset.surfaces.len(),
-            asset.volumes.len()
+            "系统 {} · 粒子峰值 {peak}/{MAX_PARTICLES}",
+            asset.systems.len()
         );
         scene.with_widget_mut_preserving_structure(self.footer, |w| {
             if let Some(label) = w.as_any_mut().downcast_mut::<Label>() {
@@ -498,7 +805,11 @@ impl ParticleHierarchyPanel {
         self.last_key = Some(key);
     }
 
-    pub fn action(&self, asset: Option<&EffectAsset>, action: &UiAction) -> Option<ParticleHierarchyAction> {
+    pub fn action(
+        &self,
+        asset: Option<&EffectAsset>,
+        action: &UiAction,
+    ) -> Option<ParticleHierarchyAction> {
         if action.source == self.search {
             return Some(match (&action.kind, &action.value) {
                 (UiActionKind::ValueChanged, UiActionValue::Text(text)) => {
@@ -508,11 +819,53 @@ impl ParticleHierarchyPanel {
             });
         }
         if action.kind == UiActionKind::Activated {
+            if let Some(i) = self.fire_index {
+                let [ignition, bricks, debug] = self.fire_buttons;
+                if action.source == ignition {
+                    return Some(ParticleHierarchyAction::ToggleIgnition(i));
+                }
+                if action.source == bricks {
+                    return Some(ParticleHierarchyAction::ToggleBricks(i));
+                }
+                if action.source == debug {
+                    return Some(ParticleHierarchyAction::CycleDebug(i));
+                }
+            }
             if action.source == self.solo {
                 return Some(ParticleHierarchyAction::ToggleSolo);
             }
             if action.source == self.show_all {
                 return Some(ParticleHierarchyAction::ShowAll);
+            }
+            if action.source == self.add_particle {
+                return Some(ParticleHierarchyAction::AddSystem(
+                    SystemTemplate::ParticleSystem,
+                ));
+            }
+            if action.source == self.add_fire {
+                return Some(ParticleHierarchyAction::AddSystem(
+                    SystemTemplate::FireSimulation,
+                ));
+            }
+            let fire = self
+                .last_key
+                .as_ref()
+                .is_some_and(|key| match key.selected {
+                    ParticleSelection::System(i) | ParticleSelection::FireObject(i, _) => {
+                        key.systems.get(i).is_some_and(|s| s.fire)
+                    }
+                    _ => false,
+                });
+            if fire {
+                for (id, kind) in [
+                    (self.add_emitter, FireObjectType::Emitter),
+                    (self.add_path, FireObjectType::Force),
+                    (self.add_anchor, FireObjectType::Collider),
+                ] {
+                    if action.source == id {
+                        return Some(ParticleHierarchyAction::AddFireObject(kind));
+                    }
+                }
             }
             if action.source == self.add_emitter {
                 return Some(ParticleHierarchyAction::AddEmitter);
@@ -556,6 +909,26 @@ impl ParticleHierarchyPanel {
     }
 }
 
+/// UI-only labels keep the stable key available for bindings and search.
+pub(super) fn emitter_name(asset: &EffectAsset, id: &LocalId) -> String {
+    let name = id.as_str();
+    if name
+        .strip_prefix("emitter_")
+        .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        && let Some(index) = asset.emitters().position(|e| e.id == *id)
+    {
+        return format!("粒子发射器 {}", index + 1);
+    }
+    name.to_owned()
+}
+
+fn emitter_label(e: &cell_3d::effects::Emitter) -> String {
+    match e.motion {
+        Motion::Path { .. } => "Path".into(),
+        Motion::Ballistic { .. } => format!("{}/s", e.rate_per_second),
+    }
+}
+
 fn build_tree_nodes(
     owner: WidgetId,
     asset: &EffectAsset,
@@ -578,44 +951,101 @@ fn build_tree_nodes(
         roots.push(node);
     }
 
-    // Emitters group
-    let emitter_nodes: Vec<TreeNode> = asset
-        .emitters
-        .iter()
-        .filter(|e| matches(e.id.as_str()))
-        .map(|e| {
-            let visible = visibility.is_emitter_visible(&e.id, selected, asset);
-            let key = format!("emitter:{}", e.id.as_str());
-            let mut row = TreeNode::new(e.id.as_str())
-                .with_id(eui::virtual_semantics_id(owner, &key))
-                .with_key(&key)
-                .with_icon(TreeNodeIcon::reference(IconRef::from_static(
-                    "cell/editor/model-mesh-node",
-                )))
-                .with_row_action(
-                    IconRef::from_static(if visible {
-                        "cell/actions/visibility"
-                    } else {
-                        "cell/actions/hidden"
-                    }),
-                    (if visible { "隐藏发射器" } else { "显示发射器" }).to_owned(),
-                    true,
-                );
-            row.secondary = Some(match &e.motion {
-                Motion::Path { .. } => "Path".into(),
-                Motion::Ballistic { .. } => format!("{}/s", e.rate_per_second),
+    for (i, system) in asset.systems.iter().enumerate() {
+        let is_fire = system.fire().is_some();
+        let show_all = matches(&system.name)
+            || matches(if is_fire {
+                "烟火模拟 FireSimulation"
+            } else {
+                "粒子系统 ParticleSystem"
             });
-            row
-        })
-        .collect();
-    if !emitter_nodes.is_empty() {
-        roots.push(group_node(
-            owner,
-            "group:emitters",
-            "粒子发射器",
-            format!("{}/8", asset.emitters.len()),
-            emitter_nodes,
-        ));
+        let children: Vec<_> = match &system.kind {
+            EffectSystemKind::ParticleSystem(p) => p
+                .emitters
+                .iter()
+                .filter_map(|e| {
+                    let name = emitter_name(asset, &e.id);
+                    if !show_all && !matches(&name) && !matches(e.id.as_str()) {
+                        return None;
+                    }
+                    let visible = visibility.is_emitter_visible(&e.id, selected, asset);
+                    let key = format!("emitter:{}", e.id.as_str());
+                    let mut row = TreeNode::new(name)
+                        .with_id(eui::virtual_semantics_id(owner, &key))
+                        .with_key(&key)
+                        .with_icon(TreeNodeIcon::reference(IconRef::from_static(
+                            "cell/editor/model-mesh-node",
+                        )))
+                        .with_row_action(
+                            IconRef::from_static(if visible {
+                                "cell/actions/visibility"
+                            } else {
+                                "cell/actions/hidden"
+                            }),
+                            (if visible {
+                                "隐藏发射器"
+                            } else {
+                                "显示发射器"
+                            })
+                            .to_owned(),
+                            true,
+                        );
+                    row.secondary = Some(emitter_label(e));
+                    Some(row)
+                })
+                .collect(),
+            EffectSystemKind::FireSimulation(f) => f
+                .objects
+                .iter()
+                .filter_map(|object| {
+                    let label = match &object.kind {
+                        FireObjectKind::Emitter(_) => "发射器",
+                        FireObjectKind::Force(_) => "力场",
+                        FireObjectKind::Collider(_) => "碰撞体",
+                    };
+                    if !show_all && !matches(&object.name) && !matches(label) {
+                        return None;
+                    }
+                    let key = object_key(&system.id, &object.id);
+                    let mut row = TreeNode::new(&object.name)
+                        .with_id(eui::virtual_semantics_id(owner, &key))
+                        .with_key(&key);
+                    row.secondary = Some(if object.enabled {
+                        label.into()
+                    } else {
+                        "已停用".into()
+                    });
+                    Some(row)
+                })
+                .collect(),
+        };
+        if !show_all && children.is_empty() {
+            continue;
+        }
+        let visible = visibility.is_system_visible(i, selected, asset);
+        let key = format!("system:{}", system.id.as_str());
+        let mut row = group_node(owner, &key, &system.name, String::new(), children)
+            .with_icon_beside_toggle(TreeNodeIcon::reference(IconRef::from_static(if is_fire {
+                "cell/resources/fire-simulation"
+            } else {
+                "cell/resources/particle-effect"
+            })))
+            .with_row_action(
+                IconRef::from_static(if visible {
+                    "cell/actions/visibility"
+                } else {
+                    "cell/actions/hidden"
+                }),
+                (if visible {
+                    "隐藏系统"
+                } else {
+                    "显示系统"
+                })
+                .to_owned(),
+                system.enabled,
+            );
+        row.secondary = (!system.enabled).then(|| "已停用".into());
+        roots.push(row);
     }
 
     // Paths group
@@ -681,7 +1111,12 @@ fn build_tree_nodes(
                     } else {
                         "cell/actions/hidden"
                     }),
-                    (if visible { "隐藏表面" } else { "显示表面" }).to_owned(),
+                    (if visible {
+                        "隐藏表面"
+                    } else {
+                        "显示表面"
+                    })
+                    .to_owned(),
                     true,
                 )
         })
@@ -713,7 +1148,12 @@ fn build_tree_nodes(
                     } else {
                         "cell/actions/hidden"
                     }),
-                    (if visible { "隐藏体积" } else { "显示体积" }).to_owned(),
+                    (if visible {
+                        "隐藏体积"
+                    } else {
+                        "显示体积"
+                    })
+                    .to_owned(),
                     true,
                 );
             row.secondary = Some(format!("{} 步", v.ray_steps));
@@ -779,6 +1219,76 @@ mod layout_tests {
     use eui::UiInput;
 
     #[test]
+    fn system_rows_use_type_icons_after_filtering() {
+        use cell_3d::effects::ops;
+        let mut asset = ops::ParticlePreset::Fountain.build("mixed");
+        let fire = ops::add_system(&mut asset, SystemTemplate::FireSimulation).unwrap();
+        asset.systems[fire].name = "营火".into();
+        asset.systems[0].name = "上升火星".into();
+        let owner = TreeView::new().id();
+        for (index, icon) in [
+            (fire, "cell/resources/fire-simulation"),
+            (0, "cell/resources/particle-effect"),
+        ] {
+            let name = &asset.systems[index].name;
+            let rows = build_tree_nodes(
+                owner,
+                &asset,
+                &ParticleSelection::Global,
+                &ParticleVisibilityFilter::default(),
+                name,
+            );
+            let [row] = rows.as_slice() else {
+                panic!("expected one matching system");
+            };
+            assert_eq!(&row.label, name);
+            assert_eq!(row.key, ParticleSelection::System(index).key(&asset));
+            assert!(row.expanded && !row.children.is_empty());
+            assert!(matches!(&row.icon, Some(TreeNodeIcon::Ref(r)) if r.as_str() == icon));
+        }
+    }
+
+    #[test]
+    fn generated_emitter_names_keep_the_original_binding_and_search_key() {
+        use cell_3d::effects::ops;
+        let mut asset = ops::ParticlePreset::Fountain.build("mixed");
+        let index = ops::add_default_emitter(&mut asset).unwrap();
+        let id = &asset.emitter(index).unwrap().id;
+        let selection = ParticleSelection::Emitter(index);
+        assert_eq!(emitter_name(&asset, id), "粒子发射器 2");
+        assert_eq!(selection.key(&asset), format!("emitter:{}", id.as_str()));
+        assert_eq!(
+            emitter_name(&asset, &asset.emitter(0).unwrap().id),
+            "water_jet"
+        );
+    }
+
+    #[test]
+    fn copied_fire_objects_resolve_only_with_their_parent_identity() {
+        use cell_3d::effects::ops;
+        let mut asset = ops::ParticlePreset::Fountain.build("mixed");
+        let first = ops::add_system(&mut asset, SystemTemplate::FireSimulation).unwrap();
+        let copy = ops::duplicate_system(&mut asset, first).unwrap();
+        let selection = ParticleSelection::FireObject(copy, 0);
+        let key = selection.key(&asset);
+        assert_ne!(ParticleSelection::FireObject(first, 0).key(&asset), key);
+        let solo = ParticleVisibilityFilter {
+            solo: true,
+            ..Default::default()
+        };
+        assert!(solo.is_system_visible(copy, &selection, &asset));
+        assert!(!solo.is_system_visible(first, &selection, &asset));
+        assert!(!solo.is_emitter_visible(&asset.emitter(0).unwrap().id, &selection, &asset));
+        asset.systems.swap(first, copy);
+        assert_eq!(
+            ParticleSelection::from_key(&key, &asset),
+            Some(ParticleSelection::FireObject(first, 0))
+        );
+        ops::delete_system(&mut asset, first).unwrap();
+        assert_eq!(ParticleSelection::from_key(&key, &asset), None);
+    }
+
+    #[test]
     fn hierarchy_panel_lays_out_search_toolbar_and_tree_without_overlap() {
         let (root, panel) = ParticleHierarchyPanel::new();
         let mut scene = UiScene::from_boxed(root);
@@ -787,6 +1297,10 @@ mod layout_tests {
             scene.update(size, UiInput::default());
 
             let search = scene.with_widget(panel.search, Widget::bounds).unwrap();
+            let systems = [panel.add_particle, panel.add_fire]
+                .map(|id| scene.with_widget(id, Widget::bounds).unwrap());
+            assert!(systems[0].min.y >= search.max.y && systems[0].max.x <= systems[1].min.x);
+            assert!(systems[1].max.x <= width);
             let buttons: Vec<_> = [
                 panel.solo,
                 panel.show_all,
@@ -803,8 +1317,8 @@ mod layout_tests {
             assert!(search.width() > 100. && search.height() >= 20.);
             for (i, btn) in buttons.iter().enumerate() {
                 assert!(
-                    btn.min.y >= search.max.y,
-                    "button {i} overlaps search bar: {btn:?} vs {search:?}"
+                    btn.min.y >= systems[1].max.y,
+                    "button {i} overlaps system buttons: {btn:?} vs {systems:?}"
                 );
                 assert!(
                     (btn.min.y - buttons[0].min.y).abs() < 0.5,
@@ -820,10 +1334,7 @@ mod layout_tests {
                     );
                 }
             }
-            let toolbar_bottom = buttons
-                .iter()
-                .map(|b| b.max.y)
-                .fold(0.0_f32, f32::max);
+            let toolbar_bottom = buttons.iter().map(|b| b.max.y).fold(0.0_f32, f32::max);
             let mut scroll_bounds = None;
             scene.root().visit_all_children(&mut |w| {
                 if w.as_any().is::<ScrollView>() {

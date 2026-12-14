@@ -44,7 +44,7 @@ impl CellEditor {
             return Ok(());
         }
         if effect_logic && self.particle_workbench.has_open_draft() {
-            return Err("请先应用或取消粒子属性修改，再打开蓝图".into());
+            return Err("请先应用或取消特效属性修改，再打开蓝图".into());
         }
         if let Some(views) = self.editor_documents.active_blueprint_views() {
             self.inspector_host

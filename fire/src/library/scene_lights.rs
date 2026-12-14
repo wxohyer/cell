@@ -28,6 +28,20 @@ pub struct ScenePointLight {
     pub distance: f32,
 }
 
+/// 同一帧后续 GPU 计算可直接读取的场景灯归约结果。
+/// 缓冲按容量复用，只有前 `count` 盏有效。下次归约会重写同一批存储。
+#[derive(Clone)]
+pub struct LightSums {
+    /// vec4<f32> 数组。首项 x 为灯数，后续各项 xyz 为局部锚点。
+    pub anchors: wgpu::Buffer,
+    /// 每盏两个 vec4<f32>。第一项为亮度和及亮度加权的相对位置和，
+    /// 第二项为线性发光 RGB 和及零。未乘场景照明强度、实例颜色或体积。
+    pub sums: wgpu::Buffer,
+    pub count: u32,
+    /// 每个样本在求解器局部空间代表的体积。
+    pub sample_volume: f32,
+}
+
 struct Measured {
     light: ScenePointLight,
     transient: bool,
@@ -38,7 +52,6 @@ struct Measured {
 struct Buffers {
     anchors: wgpu::Buffer,
     sums: wgpu::Buffer,
-    readback: wgpu::Buffer,
 }
 
 struct LightGroup {
@@ -60,6 +73,7 @@ pub struct SceneLights {
     device: wgpu::Device,
     pipeline: wgpu::ComputePipeline,
     buffers: Option<Buffers>,
+    readback: Option<wgpu::Buffer>,
     groups: VecDeque<LightGroup>,
     pending: Option<Pending>,
     measured: HashMap<u64, Measured>,
@@ -85,6 +99,7 @@ impl SceneLights {
             device: device.clone(),
             pipeline,
             buffers: None,
+            readback: None,
             groups: VecDeque::new(),
             pending: None,
             measured: HashMap::new(),
@@ -93,9 +108,10 @@ impl SceneLights {
     }
 
     pub fn memory_bytes(&self) -> u64 {
-        self.buffers.as_ref().map_or(0, |buffers| {
-            buffers.anchors.size() + buffers.sums.size() + buffers.readback.size()
-        })
+        self.buffers
+            .as_ref()
+            .map_or(0, |buffers| buffers.anchors.size() + buffers.sums.size())
+            + self.readback.as_ref().map_or(0, wgpu::Buffer::size)
     }
 
     pub fn finished(&self, id: u64) -> bool {
@@ -119,7 +135,7 @@ impl SceneLights {
             self.measured.clear();
             return;
         }
-        let readback = &self.buffers.as_ref().expect("已分配回读缓冲").readback;
+        let readback = self.readback.as_ref().expect("已分配回读缓冲");
         let sums = {
             let range = readback
                 .slice(..(pending.anchors.len() as u64 * 32))
@@ -159,8 +175,57 @@ impl SceneLights {
             return Ok(false);
         }
         ensure!(
-            voxel_size.is_finite() && voxel_size > 0.0 && intensity.is_finite() && intensity >= 0.0,
-            "场景光照参数无效"
+            intensity.is_finite() && intensity >= 0.0,
+            "场景光照强度无效"
+        );
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let Some(result) =
+            self.encode_sums(queue, &mut encoder, source, lighting, anchors, voxel_size)?
+        else {
+            self.apply(anchors, &vec![[0.0; 8]; anchors.len()], 0.0, intensity);
+            return Ok(false);
+        };
+        let sum_bytes = u64::from(result.count) * 32;
+        if self.readback.as_ref().is_none_or(|b| b.size() < sum_bytes) {
+            self.readback = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("光源回读"),
+                size: result.sums.size(),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }));
+        }
+        let readback = self.readback.as_ref().expect("已分配回读缓冲");
+        encoder.copy_buffer_to_buffer(&result.sums, 0, readback, 0, sum_bytes);
+        queue.submit([encoder.finish()]);
+        let (sender, receiver) = mpsc::channel();
+        readback
+            .slice(..sum_bytes)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result);
+            });
+        self.pending = Some(Pending {
+            anchors: anchors.to_vec(),
+            sample_volume: result.sample_volume,
+            intensity,
+            generation: self.generation,
+            receiver,
+        });
+        Ok(true)
+    }
+
+    /// 只向宿主编码器追加归约。GPU 消费者无需分配或等待回读缓冲。
+    pub(super) fn encode_sums(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &RenderSource<'_>,
+        lighting: &VolumeLighting,
+        anchors: &[LightAnchor],
+        voxel_size: f32,
+    ) -> Result<Option<LightSums>> {
+        ensure!(
+            voxel_size.is_finite() && voxel_size > 0.0,
+            "场景光照体素尺寸无效"
         );
         let ids = anchors
             .iter()
@@ -174,16 +239,11 @@ impl SceneLights {
                     .all(f32::is_finite),
             "场景光源坐标或标识无效"
         );
-        let sample_volume = (source.brick_cells as f32 * 0.25 * voxel_size).powi(3);
         if anchors.is_empty() || source.boxes.is_empty() {
-            self.apply(
-                anchors,
-                &vec![[0.0; 8]; anchors.len()],
-                sample_volume,
-                intensity,
-            );
-            return Ok(false);
+            return Ok(None);
         }
+        let count = u32::try_from(anchors.len())?;
+        let sample_volume = (source.brick_cells as f32 * 0.25 * voxel_size).powi(3);
         let offset = source.dispatch_offsets[2];
         ensure!(
             offset.is_multiple_of(4)
@@ -192,8 +252,8 @@ impl SceneLights {
                     .is_some_and(|end| end <= source.dispatch.size()),
             "场景光照间接派发参数越界"
         );
-        let sum_bytes = anchors.len() as u64 * 32;
-        let anchor_bytes = (anchors.len() as u64 + 1) * 16;
+        let sum_bytes = u64::from(count) * 32;
+        let anchor_bytes = (u64::from(count) + 1) * 16;
         let limits = self.device.limits();
         let cap = limits
             .max_buffer_size
@@ -223,7 +283,6 @@ impl SceneLights {
                     sum_bytes,
                     U::STORAGE | U::COPY_DST | U::COPY_SRC,
                 ),
-                readback: make("光源回读", sum_bytes, U::COPY_DST | U::MAP_READ),
             });
             self.groups.clear();
         }
@@ -283,7 +342,6 @@ impl SceneLights {
             }
         };
         self.groups.push_front(group);
-        let mut encoder = self.device.create_command_encoder(&Default::default());
         encoder.clear_buffer(&buffers.sums, 0, Some(sum_bytes));
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
@@ -291,23 +349,12 @@ impl SceneLights {
             pass.set_bind_group(0, &self.groups[0].group, &[]);
             pass.dispatch_workgroups_indirect(source.dispatch, offset);
         }
-        encoder.copy_buffer_to_buffer(&buffers.sums, 0, &buffers.readback, 0, sum_bytes);
-        queue.submit([encoder.finish()]);
-        let (sender, receiver) = mpsc::channel();
-        buffers
-            .readback
-            .slice(..sum_bytes)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                let _ = sender.send(result);
-            });
-        self.pending = Some(Pending {
-            anchors: anchors.to_vec(),
+        Ok(Some(LightSums {
+            anchors: buffers.anchors.clone(),
+            sums: buffers.sums.clone(),
+            count,
             sample_volume,
-            intensity,
-            generation: self.generation,
-            receiver,
-        });
-        Ok(true)
+        }))
     }
 
     fn apply(

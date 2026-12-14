@@ -36,6 +36,9 @@ fn buildSlices(@builtin(global_invocation_id) id: vec3u) {
   let ray = fireProRay(params.inverseViewProjection, uv);
   let grid = params.grid;
   let span = fireProSpan(ray, boxes, u32(grid.z), grid.x * exp2(grid.y));
+  // Preserve the same slice coordinates as the full-resolution pass, but
+  // never accumulate radiance from beyond a finite camera's far plane.
+  let end = fireProSceneDistance(params.inverseViewProjection, uv, ray, span.y, 1.0);
   let count = size.z;
   let spacing = max(span.y - span.x, 0.0) / f32(count);
   let stepSize = fireProStep(grid, span.z, params.sampling.x);
@@ -56,7 +59,7 @@ fn buildSlices(@builtin(global_invocation_id) id: vec3u) {
   var depth = span.x + spacing;
   var cursor = FireProCursor(FireProBox(vec3i(0), 0, vec3i(0)), t);
   loop {
-    if recorded >= count || t >= span.y || transmittance < .008 {
+    if recorded >= count || t >= end || transmittance < .008 {
       break;
     }
     if t >= cursor.exit {
@@ -66,7 +69,10 @@ fn buildSlices(@builtin(global_invocation_id) id: vec3u) {
     } else {
       // Steps stop at the next recorded depth so each slice is exact, and at the box's
       // exit.
-      let ds = min(stepSize, min(depth, cursor.exit) - t);
+      let ds = min(stepSize, min(end, min(depth, cursor.exit)) - t);
+      if t + ds <= t {
+        break;
+      }
       let p = ray.origin + rd * (t + jitter * ds);
       let cell = p / voxel;
       let c = vec3i(floor(cell));

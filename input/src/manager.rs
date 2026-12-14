@@ -17,6 +17,8 @@ use crate::trigger::{ActionTriggerRuntime, TriggerInput, evaluate_triggers};
 use crate::ui::{UiInputCollector, UiInputFrame};
 
 pub struct InputManager {
+    // Keep only a single drop per frame. A second file makes the batch ambiguous.
+    pending_drop: Option<FileDrop>,
     contexts: Vec<InputContext>,
     cursor_position: Option<Vec2>,
     primary_touch: Option<(winit::event::DeviceId, u64)>,
@@ -38,6 +40,7 @@ pub struct InputManager {
 impl Default for InputManager {
     fn default() -> Self {
         Self {
+            pending_drop: None,
             contexts: Vec::new(),
             cursor_position: None,
             primary_touch: None,
@@ -90,8 +93,15 @@ struct PendingEdges {
 }
 
 
+#[derive(Clone, Debug)]
+enum FileDrop {
+    Single(std::path::PathBuf, Option<Vec2>),
+    Multiple,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct InputFrame {
+    file_drop: Option<FileDrop>,
     modifier_masks: HashMap<ActionId, crate::UiModifiers>,
     actions: HashMap<ActionId, InputActionSnapshot>,
     pointer_position: Option<Vec2>,
@@ -99,6 +109,14 @@ pub struct InputFrame {
 }
 
 impl InputFrame {
+    /// A single released file and its logical position when supplied by the host.
+    pub fn dropped_file(&self) -> Option<(&std::path::Path, Option<Vec2>)> {
+        match &self.file_drop {
+            Some(FileDrop::Single(path, position)) => Some((path, *position)),
+            _ => None,
+        }
+    }
+
     /// 当前唯一启用、无 trigger 且纯 aggregate Modifier 的配置 OR mask。
     /// 歧义、混合键绑定、停用或可能被更高优先级消费时返回 None。
     /// 这是配置事实，供窄 Input adapter 对有序指针事件快照求值，不是最终按住状态。

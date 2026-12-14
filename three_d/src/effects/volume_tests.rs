@@ -50,9 +50,9 @@ fn asset() -> EffectAsset {
             id: id("duct"),
             segments: vec![[[-0.9, 1., 0.], [-0.3, 1., 0.], [0.3, 1., 0.], [0.9, 1., 0.]]],
         }],
-        emitters: vec![],
+        wind: Default::default(),
+        systems: vec![],
         surfaces: vec![],
-        fire: None,
         metadata: None,
         attachment: None,
         volumes: vec![ProceduralGasVolume {

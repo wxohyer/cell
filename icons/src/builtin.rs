@@ -169,6 +169,7 @@ pub mod resources {
     pub const CURVE_NURBS: IconRef = IconRef::from_static("cell/resources/curve-nurbs");
     pub const CURVE_NURBS_CIRCLE: IconRef =
         IconRef::from_static("cell/resources/curve-nurbs-circle");
+    pub const FIRE_SIMULATION: IconRef = IconRef::from_static("cell/resources/fire-simulation");
     pub const LIGHT: IconRef = IconRef::from_static("cell/resources/light");
     pub const LIGHT_AREA: IconRef = IconRef::from_static("cell/resources/light-area");
     pub const LIGHT_POINT: IconRef = IconRef::from_static("cell/resources/light-point");
@@ -1369,6 +1370,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/curve-nurbs.svg" => {
                 include_bytes!("../packs/cell/assets/resources/curve-nurbs.svg")
             }
+            // sha256: 94c34f1b371d290f5d4a506a389564d3c6078f34d93c703e7a760ad36bb1753c
+            "assets/resources/fire-simulation.svg" => {
+                include_bytes!("../packs/cell/assets/resources/fire-simulation.svg")
+            }
             // sha256: 3ac35ae3eb58c12ae7365edbb1e66781ee54eede5986353cc7282c2309a2067c
             "assets/resources/light-area.svg" => {
                 include_bytes!("../packs/cell/assets/resources/light-area.svg")
@@ -1536,6 +1541,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 042c759a0474dcc5195dfb4ccfea13299aaab2ca01074bd6168bb8400bbb8515
             "assets/resources/variants/16/curve-nurbs.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/16/curve-nurbs.svg")
+            }
+            // sha256: 3c24649d36e42e9622c71fc0bd254053f26fb1fd481a0be194b89e20bdc3bd18
+            "assets/resources/variants/16/fire-simulation.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/fire-simulation.svg")
             }
             // sha256: bf2df58dc832bd4655bd23972f8b6110e2bddc6e4aec13a8404c8486e5e17cbb
             "assets/resources/variants/16/light-area.svg" => {

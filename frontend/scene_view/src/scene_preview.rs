@@ -144,6 +144,7 @@ struct PreviewGpu {
     device: Arc<wgpu::Device>,
     renderer: StaticSceneRenderer,
     effects_renderer: render::effects::EffectRenderer,
+    fire: render::fire_scene::SceneFireRenderer,
     gaussian_renderer: GaussianRenderer,
     gaussian_source: Option<(cell_project::ProjectRevision, u64, u64, Arc<GaussianCloud>)>,
     view: StaticSceneView,
@@ -236,6 +237,14 @@ impl ScenePreview {
         self.gpu_budget_deferred = false;
         self.gpu_prepare_warning = None;
     }
+    pub fn fire_needs_redraw(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|g| g.fire.needs_redraw())
+    }
+    pub fn gpu_frame_presented(&mut self) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.fire.presented();
+        }
+    }
     pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         eui_winit::FrameDemand {
             cpu_preparation_pending: self.parametric_preparation.pending()
@@ -253,7 +262,9 @@ impl ScenePreview {
     }
     pub fn gpu_resources_pending_for_test(&self) -> bool {
         self.gpu.as_ref().is_some_and(|g| {
-            g.renderer.streamed_status().pending || g.effects_renderer.pending_resources() > 0
+            g.fire.pending()
+                || g.renderer.streamed_status().pending
+                || g.effects_renderer.pending_resources() > 0
         })
     }
     /// 只更新视口配色。显示方案、观察相机和动画时钟继续沿用当前状态。
@@ -283,15 +294,19 @@ impl ScenePreview {
         Ok(())
     }
     pub fn display_request(&self) -> cell_3d::display::DisplayRequest {
+        self.display_request
+            .unwrap_or_else(Self::default_display_request)
+    }
+    pub fn default_display_request() -> cell_3d::display::DisplayRequest {
         use cell_3d::display::*;
-        self.display_request.unwrap_or(DisplayRequest {
+        DisplayRequest {
             shading: ShadingMode::UnlitTextured,
             tone_mapping: false,
             lighting: LightingSource::None,
             shadows: false,
             studio_ibl: false,
             ..DisplayRequest::preset(DisplayPreset::EditPreview, ViewPurpose::SceneEdit)
-        })
+        }
     }
 
     pub fn last_encoded_stats(&self) -> Option<render::three_d::StaticViewStats> {
@@ -699,7 +714,10 @@ impl ScenePreview {
         Ok(())
     }
     pub fn playback_warning(&self) -> Option<&str> {
-        self.effects.warning.as_deref()
+        self.gpu
+            .as_ref()
+            .and_then(|gpu| gpu.fire.warning())
+            .or(self.effects.warning.as_deref())
     }
     pub fn feedback_pending(&self) -> bool {
         self.effects.warning_changed
@@ -860,6 +878,7 @@ impl ScenePreview {
                 scope,
                 device,
                 effects_renderer,
+                fire: Default::default(),
                 gaussian_renderer,
                 gaussian_source: None,
                 renderer,
@@ -1342,10 +1361,11 @@ impl ScenePreview {
         } else {
             None
         };
+        let inputs = gpu.accepted_effects.inputs();
         let prepared = gpu
             .effects_renderer
             .prepare_managed_with_budget(
-                &gpu.accepted_effects.inputs(),
+                &inputs,
                 render::effects::EffectCamera {
                     scene: camera,
                     right: camera_pose.right,
@@ -1370,7 +1390,10 @@ impl ScenePreview {
             clear: ViewportPalette::linear(self.palette.background).map(f64::from),
         };
         let mut overlay_error = None;
-        let result = if prepared.has_volumes() {
+        let fire =
+            gpu.fire
+                .prepare(frame.context, &inputs, frame.encoder, camera, &mut gpu.view)?;
+        let result = if prepared.has_volumes() || fire {
             gpu.renderer.encode_with_editor_and_linear_depth_overlay(
                 &mut gpu.view,
                 frame.encoder,
@@ -1402,6 +1425,10 @@ impl ScenePreview {
                             multiview_mask: None,
                         });
                         gpu.gaussian_renderer.encode_in_linear_pass(&mut pass);
+                    }
+                    if let Err(error) = gpu.fire.encode(encoder, camera, hdr, depth) {
+                        overlay_error = Some(error);
+                        return;
                     }
                     if let Err(error) = gpu
                         .effects_renderer
@@ -1435,6 +1462,7 @@ impl ScenePreview {
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        gpu.fire.mark_encoded(result.is_ok());
         if result.is_ok() {
             gpu.presented_projection = display_projection;
             gpu.presented_source = gpu.accepted_source.clone();

@@ -369,7 +369,7 @@ impl EditorDocuments {
             .as_ref()
             .and_then(|key| self.records.get(key))
             .is_some_and(|record| record.asset == asset)
-            && self.active_effect().is_some_and(|effect| effect.is_particle_document())
+            && self.active_effect().is_some()
     }
 
     pub(crate) fn effect_by_viewport_mut(
@@ -527,6 +527,9 @@ impl EditorDocuments {
                     ui,
                     preview.display_request(),
                     preview.display_shadow_status(),
+                    preview
+                        .last_encoded_stats()
+                        .map_or(0, |s| s.point_shadow_lights),
                     preview.display_preparing(),
                 );
             }

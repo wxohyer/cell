@@ -112,9 +112,135 @@ pub fn ensure_builtin_texture_resource(
     Ok(id)
 }
 
-/// 新建一个合法的默认弹道粒子发射器，返回新发射器索引。
+/// Fresh identity for a user-created object. Name reuse after deletion must not
+/// reattach a stale behavior or a pending viewport edit to the new object.
+pub fn new_local_id(prefix: &str) -> LocalId {
+    use cell_id::{IdGenerator, SystemIdGenerator};
+    let prefix: String = prefix
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(24)
+        .collect();
+    LocalId::new(format!(
+        "{prefix}_{}",
+        SystemIdGenerator.next_raw().as_uuid().simple()
+    ))
+    .expect("generated ASCII identity")
+}
+
+fn check_system_capacity(asset: &EffectAsset, fire: bool) -> Result<(), String> {
+    if asset.systems.len() >= MAX_EFFECT_SYSTEMS {
+        return Err(format!("最多添加 {MAX_EFFECT_SYSTEMS} 个特效系统"));
+    }
+    if fire && asset.fire_count() >= MAX_FIRE_SYSTEMS {
+        return Err(format!("最多添加 {MAX_FIRE_SYSTEMS} 个烟火模拟"));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemTemplate {
+    ParticleSystem,
+    FireSimulation,
+    FirePreset(FirePreset),
+}
+
+/// Append a runnable system without changing the existing systems or resource IDs.
+pub fn add_system(asset: &mut EffectAsset, template: SystemTemplate) -> Result<usize, String> {
+    let fire = !matches!(template, SystemTemplate::ParticleSystem);
+    check_system_capacity(asset, fire)?;
+    let mut draft = asset.clone();
+    let index = draft.systems.len();
+    let (name, mut kind) = match template {
+        SystemTemplate::ParticleSystem => (
+            "ParticleSystem",
+            EffectSystemKind::ParticleSystem(Default::default()),
+        ),
+        SystemTemplate::FireSimulation => (
+            "FireSimulation",
+            EffectSystemKind::FireSimulation(Default::default()),
+        ),
+        SystemTemplate::FirePreset(preset) => (
+            preset.name(),
+            EffectSystemKind::FireSimulation(preset.build()),
+        ),
+    };
+    if let EffectSystemKind::FireSimulation(definition) = &mut kind {
+        definition.anchor = draft.anchors.first().ok_or("特效缺少锚点")?.id.clone();
+    }
+    let name = (1..)
+        .map(|n| {
+            if n == 1 {
+                name.to_owned()
+            } else {
+                format!("{name} {n}")
+            }
+        })
+        .find(|label| !draft.systems.iter().any(|s| s.name == *label))
+        .expect("bounded system list");
+    draft.systems.push(EffectSystem {
+        id: new_local_id("system"),
+        name,
+        enabled: true,
+        kind,
+    });
+    if !fire {
+        if !draft
+            .resources
+            .iter()
+            .any(|r| r.kind == ResourceKind::Texture)
+        {
+            ensure_builtin_texture_resource(&mut draft, BUILTIN_SOFT_CIRCLE_TEXTURE)?;
+        }
+        add_system_emitter(&mut draft, index)?;
+    }
+    draft.validate().map_err(|e| e.to_string())?;
+    *asset = draft;
+    Ok(index)
+}
+
+pub fn duplicate_system(asset: &mut EffectAsset, index: usize) -> Result<usize, String> {
+    let mut copy = asset.systems.get(index).cloned().ok_or("特效系统不存在")?;
+    check_system_capacity(asset, copy.fire().is_some())?;
+    copy.id = new_local_id("system");
+    copy.name = format!("{} 副本", copy.name.chars().take(40).collect::<String>());
+    // Fire object IDs and force targets are scoped to the containing system.
+    // Particle emitter IDs are also behavior targets at Effect scope.
+    if let Some(p) = copy.particles_mut() {
+        for emitter in &mut p.emitters {
+            emitter.id = new_local_id("emitter");
+        }
+    }
+    let mut draft = asset.clone();
+    draft.systems.push(copy);
+    draft.validate().map_err(|e| e.to_string())?;
+    *asset = draft;
+    Ok(asset.systems.len() - 1)
+}
+
+pub fn delete_system(asset: &mut EffectAsset, index: usize) -> Result<(), String> {
+    if index >= asset.systems.len() {
+        return Err("特效系统不存在".into());
+    }
+    let mut draft = asset.clone();
+    draft.systems.remove(index);
+    draft.validate_behavior().map_err(|e| e.to_string())?;
+    *asset = draft;
+    Ok(())
+}
+
 pub fn add_default_emitter(asset: &mut EffectAsset) -> Result<usize, String> {
-    if asset.emitters.len() >= 8 {
+    let index = asset
+        .systems
+        .iter()
+        .position(|s| s.particles().is_some())
+        .ok_or("请先添加 ParticleSystem")?;
+    add_system_emitter(asset, index)
+}
+
+/// Add to the specified system and return its index in the flat editor projection.
+pub fn add_system_emitter(asset: &mut EffectAsset, system_index: usize) -> Result<usize, String> {
+    if asset.emitter_count() >= MAX_EFFECT_EMITTERS {
         return Err("发射器数量已达上限（8 个）".into());
     }
     let anchor = asset
@@ -128,7 +254,7 @@ pub fn add_default_emitter(asset: &mut EffectAsset) -> Result<usize, String> {
         .find(|r| r.kind == ResourceKind::Texture)
         .map(|r| r.id.clone())
         .ok_or_else(|| "当前粒子资产缺少贴图资源，无法新建发射器".to_owned())?;
-    let id = next_unique_local_id("emitter", asset.emitters.iter().map(|e| &e.id));
+    let id = new_local_id("emitter");
     let dur = asset.duration_ticks;
     let (life_min, life_max, win_end) = if asset.play_mode == PlayMode::Once {
         let lmax = 60.min((dur / 2).max(1));
@@ -140,7 +266,19 @@ pub fn add_default_emitter(asset: &mut EffectAsset) -> Result<usize, String> {
         let lmin = (lmax / 2).max(1);
         (lmin, lmax, dur)
     };
-    asset.emitters.push(Emitter {
+    let offset: usize = asset
+        .systems
+        .iter()
+        .take(system_index)
+        .filter_map(EffectSystem::particles)
+        .map(|p| p.emitters.len())
+        .sum();
+    let system = asset
+        .systems
+        .get_mut(system_index)
+        .and_then(EffectSystem::particles_mut)
+        .ok_or("请选择粒子系统")?;
+    system.emitters.push(Emitter {
         id,
         anchor,
         transform: EffectTransform::default(),
@@ -176,36 +314,31 @@ pub fn add_default_emitter(asset: &mut EffectAsset) -> Result<usize, String> {
             },
         ],
     });
-    Ok(asset.emitters.len() - 1)
+    Ok(offset + system.emitters.len() - 1)
 }
 
-/// 复制指定索引的发射器并分配唯一 ID，返回新发射器索引。
 pub fn duplicate_emitter(asset: &mut EffectAsset, index: usize) -> Result<usize, String> {
-    if asset.emitters.len() >= 8 {
+    if asset.emitter_count() >= MAX_EFFECT_EMITTERS {
         return Err("发射器数量已达上限（8 个）".into());
     }
-    let mut cloned = asset
-        .emitters
-        .get(index)
-        .cloned()
-        .ok_or_else(|| "发射器索引越界".to_owned())?;
-    cloned.id = next_unique_local_id(
-        cloned.id.as_str(),
-        asset.emitters.iter().map(|e| &e.id),
-    );
-    asset.emitters.push(cloned);
-    Ok(asset.emitters.len() - 1)
+    let (system, local) = asset.emitter_location(index).ok_or("发射器索引越界")?;
+    let emitters = &mut asset.systems[system].particles_mut().unwrap().emitters;
+    let mut cloned = emitters[local].clone();
+    cloned.id = new_local_id("emitter");
+    emitters.push(cloned);
+    Ok(index - local + emitters.len() - 1)
 }
 
-/// 删除指定发射器（保护至少保留一个解析层）。
 pub fn delete_emitter(asset: &mut EffectAsset, index: usize) -> Result<(), String> {
-    if index >= asset.emitters.len() {
-        return Err("发射器索引越界".into());
-    }
-    if asset.emitters.len() == 1 && asset.surfaces.is_empty() && asset.volumes.is_empty() {
-        return Err("至少需保留一个解析层（发射器/表面/体积）".into());
-    }
-    asset.emitters.remove(index);
+    let (system, local) = asset.emitter_location(index).ok_or("发射器索引越界")?;
+    let mut draft = asset.clone();
+    draft.systems[system]
+        .particles_mut()
+        .unwrap()
+        .emitters
+        .remove(local);
+    draft.validate_behavior().map_err(|e| e.to_string())?;
+    *asset = draft;
     Ok(())
 }
 
@@ -305,8 +438,7 @@ pub fn delete_path(asset: &mut EffectAsset, path_index: usize) -> Result<(), Str
         .map(|p| p.id.clone())
         .ok_or_else(|| "路径索引越界".to_owned())?;
     let referenced = asset
-        .emitters
-        .iter()
+        .emitters()
         .any(|e| matches!(&e.motion, Motion::Path { path, .. } if path == &path_id));
     if referenced {
         return Err("该路径仍被发射器引用，请先切换发射器运动类型或绑定其他路径".into());
@@ -338,7 +470,12 @@ pub fn delete_anchor(asset: &mut EffectAsset, anchor_index: usize) -> Result<(),
     if asset.anchors.len() <= 1 {
         return Err("粒子资产至少需保留 1 个锚点".into());
     }
-    let referenced = asset.emitters.iter().any(|e| e.anchor == anchor_id)
+    let referenced = asset.emitters().any(|e| e.anchor == anchor_id)
+        || asset
+            .systems
+            .iter()
+            .filter_map(EffectSystem::fire)
+            .any(|s| s.anchor == anchor_id)
         || asset.surfaces.iter().any(|s| s.anchor == anchor_id)
         || asset.volumes.iter().any(|v| v.anchor == anchor_id);
     if referenced {
@@ -536,7 +673,8 @@ impl ParticlePreset {
                 ],
                 anchors: vec![default_anchor],
                 paths: vec![],
-                emitters: vec![Emitter {
+                wind: Default::default(),
+                systems: vec![EffectSystem::initial_particles(vec![Emitter {
                     id: LocalId::new("water_jet").unwrap(),
                     anchor: origin,
                     transform: EffectTransform::default(),
@@ -567,10 +705,9 @@ impl ParticlePreset {
                         CurveKey { u: 0.7, value: [0.2, 0.65, 1.0, 0.75] },
                         CurveKey { u: 1., value: [0.8, 0.95, 1.0, 0.0] },
                     ],
-                }],
+                }])],
                 surfaces: vec![],
                 volumes: vec![],
-                fire: None,
                 metadata: None,
                 attachment: None,
             },
@@ -587,7 +724,8 @@ impl ParticlePreset {
                 ],
                 anchors: vec![default_anchor],
                 paths: vec![],
-                emitters: vec![Emitter {
+                wind: Default::default(),
+                systems: vec![EffectSystem::initial_particles(vec![Emitter {
                     id: LocalId::new("sparks").unwrap(),
                     anchor: origin,
                     transform: EffectTransform::default(),
@@ -621,10 +759,9 @@ impl ParticlePreset {
                         CurveKey { u: 0.45, value: [1.0, 0.5, 0.12, 0.9] },
                         CurveKey { u: 1., value: [0.6, 0.1, 0.02, 0.0] },
                     ],
-                }],
+                }])],
                 surfaces: vec![],
                 volumes: vec![],
-                fire: None,
                 metadata: None,
                 attachment: None,
             },
@@ -646,7 +783,8 @@ impl ParticlePreset {
                             [[-0.9, 0.9, 0.0], [-0.9, 1.2, -0.9], [0.0, 1.5, -0.9], [0.9, 1.8, 0.0]],
                         ],
                     }],
-                    emitters: vec![Emitter {
+                    wind: Default::default(),
+                    systems: vec![EffectSystem::initial_particles(vec![Emitter {
                         id: LocalId::new("orbit_stars").unwrap(),
                         anchor: origin,
                         transform: EffectTransform::default(),
@@ -677,10 +815,9 @@ impl ParticlePreset {
                             CurveKey { u: 0.8, value: [0.75, 0.35, 1.0, 0.85] },
                             CurveKey { u: 1., value: [0.5, 0.15, 0.9, 0.0] },
                         ],
-                    }],
+                    }])],
                     surfaces: vec![],
                     volumes: vec![],
-                    fire: None,
                     metadata: None,
                     attachment: None,
                 }
@@ -695,7 +832,8 @@ impl ParticlePreset {
                 resources: vec![make_tex("smoke_tex", BUILTIN_SMOKE_PUFF_TEXTURE)],
                 anchors: vec![default_anchor],
                 paths: vec![],
-                emitters: vec![Emitter {
+                wind: Default::default(),
+                systems: vec![EffectSystem::initial_particles(vec![Emitter {
                     id: LocalId::new("smoke_plume").unwrap(),
                     anchor: origin,
                     transform: EffectTransform::default(),
@@ -727,10 +865,9 @@ impl ParticlePreset {
                         CurveKey { u: 0.75, value: [0.62, 0.63, 0.66, 0.26] },
                         CurveKey { u: 1., value: [0.7, 0.72, 0.75, 0.0] },
                     ],
-                }],
+                }])],
                 surfaces: vec![],
                 volumes: vec![],
-                fire: None,
                 metadata: None,
                 attachment: None,
             },
@@ -751,7 +888,8 @@ impl ParticlePreset {
                     },
                 }],
                 paths: vec![],
-                emitters: vec![Emitter {
+                wind: Default::default(),
+                systems: vec![EffectSystem::initial_particles(vec![Emitter {
                     id: LocalId::new("snow_flakes").unwrap(),
                     anchor: origin,
                     transform: EffectTransform::default(),
@@ -784,10 +922,9 @@ impl ParticlePreset {
                         CurveKey { u: 0.85, value: [0.9, 0.95, 1.0, 0.82] },
                         CurveKey { u: 1., value: [0.9, 0.95, 1.0, 0.0] },
                     ],
-                }],
+                }])],
                 surfaces: vec![],
                 volumes: vec![],
-                fire: None,
                 metadata: None,
                 attachment: None,
             },
@@ -804,7 +941,8 @@ impl ParticlePreset {
                 ],
                 anchors: vec![default_anchor],
                 paths: vec![],
-                emitters: vec![
+                wind: Default::default(),
+                systems: vec![EffectSystem::initial_particles(vec![
                     Emitter {
                         id: LocalId::new("pulse_ring").unwrap(),
                         anchor: origin.clone(),
@@ -867,10 +1005,9 @@ impl ParticlePreset {
                             CurveKey { u: 1., value: [0.2, 0.5, 1.0, 0.0] },
                         ],
                     },
-                ],
+                ])],
                 surfaces: vec![],
                 volumes: vec![],
-                fire: None,
                 metadata: None,
                 attachment: None,
             },
@@ -925,15 +1062,17 @@ mod tests {
     #[test]
     fn headless_ops_enforce_c0_continuity_and_reference_guards() {
         let mut asset = ParticlePreset::Fountain.build("ops_test");
-        // Last emitter cannot be deleted
-        assert!(delete_emitter(&mut asset, 0).is_err());
+        // A system can remain empty and receive a new emitter later.
+        let mut empty = asset.clone();
+        delete_emitter(&mut empty, 0).unwrap();
+        empty.validate().unwrap();
 
         // Add + duplicate + delete emitter
         let e1 = add_default_emitter(&mut asset).unwrap();
         let e2 = duplicate_emitter(&mut asset, e1).unwrap();
-        assert_eq!(asset.emitters.len(), 3);
+        assert_eq!(asset.emitter_count(), 3);
         delete_emitter(&mut asset, e2).unwrap();
-        assert_eq!(asset.emitters.len(), 2);
+        assert_eq!(asset.emitter_count(), 2);
 
         // Add path, append segment, edit P0 of seg 1 -> seg 0 P3 tracks C0 continuity
         let pi = add_default_path(&mut asset).unwrap();
@@ -944,12 +1083,12 @@ mod tests {
         assert!((asset.paths[pi].segments[1][0][1] - 2.75).abs() < 1e-9);
 
         // Bind emitter 1 to path -> path delete is rejected
-        asset.emitters[1].motion = Motion::Path {
+        asset.emitter_mut(1).unwrap().motion = Motion::Path {
             path: asset.paths[pi].id.clone(),
             radius: 0.1,
         };
         assert!(delete_path(&mut asset, pi).is_err());
-        asset.emitters[1].motion = Motion::Ballistic {
+        asset.emitter_mut(1).unwrap().motion = Motion::Ballistic {
             speed: [1., 2.],
             cone_degrees: 20.,
             acceleration: [0., -2., 0.],
@@ -962,7 +1101,7 @@ mod tests {
         delete_anchor(&mut asset, ai).unwrap();
 
         // Curve keyframe insert / move / endpoint guard / sampling
-        let e = &mut asset.emitters[0];
+        let e = asset.emitter_mut(0).unwrap();
         assert!(remove_size_keyframe(e, 0).is_err());
         let k = insert_size_keyframe(e, 0).unwrap();
         move_size_keyframe_u(e, k, 0.25).unwrap();

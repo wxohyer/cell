@@ -262,7 +262,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
         "play_mode":"periodic","seed":3,
         "resources":[{"id":"white","kind":"texture","source":{"asset":texture_version.asset,"revision":texture_version.revision}}],
         "anchors":[{"id":"origin","preview_transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}],
-        "paths":[],"surfaces":[],"emitters":[{
+        "paths":[],"surfaces":[],"systems":[{"id":"particles","name":"ParticleSystem","enabled":true,"kind":{"type":"particle_system","definition":{"emitters":[{
             "id":"stationary","anchor":"origin","space":"anchor_local",
             "transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},
             "window":[0,1],"rate_per_second":0,"bursts":[{"tick":0,"count":1}],"lifetime_ticks":[960,960],
@@ -270,7 +270,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
             "output":{"texture":"white","blend":"alpha","intensity":1},
             "size_over_life":[{"u":0,"value":0.04},{"u":1,"value":0.04}],
             "color_over_life":[{"u":0,"value":[1,1,1,1]},{"u":1,"value":[1,1,1,1]}]
-        }]
+        }]}}}]
     })).unwrap();
     effect.compile().unwrap();
     let mut resources = SceneProjectionResources::default();
@@ -2272,4 +2272,823 @@ fn world_ui_stereo_samples_one_texture_in_both_eye_targets() {
         assert_eq!(display.panels[0].generation, 7);
         assert_eq!(display.panels[0].owner, owner);
     }
+}
+
+fn fire_test_context() -> render::RenderContext<'static> {
+    pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_features: render::fire_preview::OPTIONAL_FEATURES,
+                required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        render::RenderContext::new(instance, device, queue, None, None)
+    })
+}
+
+#[test]
+#[ignore = "requires sparse fire GPU and HDR readback"]
+fn mixed_fire_runtime_matches_pause_and_releases_retired_layers() {
+    let ctx = fire_test_context();
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let image = ExternalImageId::new();
+    let mut f = fixture(false, false);
+    let asset = Arc::make_mut(f.snapshot.effects.values_mut().next().unwrap());
+    ops::add_system(asset, ops::SystemTemplate::FireSimulation).unwrap();
+    let emitter = asset.emitters_mut().next().unwrap();
+    emitter.transform.translation = [1., 1.5, 0.];
+    for key in &mut emitter.size_over_life {
+        key.value = 0.35;
+    }
+    let mut host = RenderFixture::new(Arc::new(f.snapshot), OrbitCamera::default());
+    host.observer
+        .fit(
+            Some(WorldBounds {
+                min: [8.5, -0.5, -1.5],
+                max: [11.5, 2.5, 1.5],
+            }),
+            Vec2::splat(256.),
+        )
+        .unwrap();
+    host.runtime().advance(0.3).unwrap();
+    host.runtime().pause();
+    let sample = host.sample();
+    let entity = host.projection().unwrap().entities[0].id;
+    let mut view = SceneExecutionView::default();
+    let mut settle = |view: &mut SceneExecutionView, host: &RenderFixture| {
+        let mut first = None;
+        for _ in 0..96 {
+            let (pixels, _) = host_frame(
+                &ctx,
+                ui.external_images_mut(),
+                view,
+                host,
+                image,
+                256,
+                Default::default(),
+            )
+            .unwrap();
+            let redraw = view.fire_needs_redraw();
+            view.world_view_presented();
+            assert!(!view.fire_needs_redraw(), "a receipt is consumed only once");
+            if let Some(pixels) = pixels {
+                if view
+                    .complete_frame_ready(host, Rect::from_min_max(Vec2::ZERO, Vec2::splat(256.)))
+                {
+                    assert!(!redraw, "a settled paused view must sleep");
+                    return (first, pixels);
+                }
+                if !pixels.is_empty() && view.gpu.as_ref().is_some_and(|g| g.fire.pending()) {
+                    assert!(redraw, "a paused seek must schedule its own next frame");
+                    first.get_or_insert(pixels);
+                }
+            }
+        }
+        panic!("paused fire did not settle");
+    };
+    let (before, mixed) = settle(&mut view, &host);
+    let before = before.expect("first submitted frame precedes volume simulation");
+    let diff = |a: &[u8], b: &[u8]| {
+        a.chunks_exact(4)
+            .zip(b.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count()
+    };
+    assert!(
+        diff(&before, &mixed) > 100,
+        "fire did not change the particle frame"
+    );
+    assert_eq!(mixed, settle(&mut view, &host).1);
+    assert_eq!(sample, host.sample());
+    assert!(!view.cpu_preparation_pending());
+    host.runtime().set_active(entity, false).unwrap();
+    let empty = settle(&mut view, &host).1;
+    assert!(diff(&before, &empty) > 10, "particle missing");
+    assert!(!view.cpu_preparation_pending());
+    host.runtime().set_active(entity, true).unwrap();
+    let (restart, again) = settle(&mut view, &host);
+    assert_eq!(restart.unwrap(), before);
+    assert!(diff(&before, &again) > 100);
+    host.runtime().resume();
+    host.runtime().advance(1.5).unwrap();
+    host.runtime().pause();
+    let (_, mature) = settle(&mut view, &host);
+    assert!(diff(&again, &mature) > 100, "fire stopped evolving");
+    assert_eq!(mature, settle(&mut view, &host).1);
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[derive(Clone, Copy)]
+struct FireShadowCase {
+    cast: bool,
+    receive: bool,
+    x: f64,
+    directional: bool,
+}
+
+fn fire_receiver_scene(shadow: Option<FireShadowCase>) -> SceneResourceSnapshot {
+    use cell_3d::parametric::{ParametricSurface, PlaneMesh, UvSphereMesh};
+    let mut snapshot = fixture(false, false).snapshot;
+    let material = version();
+    snapshot.current_versions.insert(material.asset, material);
+    snapshot.materials.insert(
+        material,
+        Arc::new(MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [0.62, 0.62, 0.62, 1.],
+                metallic: 0.,
+                roughness: 0.78,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+                extensions: Default::default(),
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: vec![],
+        }),
+    );
+    let surface = ParametricSurface {
+        material: Some(AssetRef {
+            asset: material.asset,
+            revision: None,
+        }),
+        ..Default::default()
+    };
+    let mut ids = SystemIdGenerator;
+    let scene = &mut snapshot.scene;
+    if let Some(case) = shadow {
+        let fire = *scene.entities.keys().next().unwrap();
+        scene
+            .set_transform(
+                fire,
+                SceneTransform {
+                    translation: [10. + case.x, 0., 0.],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let mut add = |kind, translation| {
+        let id = scene.create_entity(&mut ids, None, "Receiver").unwrap();
+        scene
+            .set_transform(
+                id,
+                SceneTransform {
+                    translation,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene.add_component(&mut ids, id, kind).unwrap()
+    };
+    let sphere = SceneComponentKind::UvSphereMesh(UvSphereMesh {
+        radius: if shadow.is_some() { 0.44 } else { 0.7 },
+        surface: ParametricSurface {
+            cast_shadows: shadow.is_none_or(|c| c.cast),
+            ..surface.clone()
+        },
+        ..Default::default()
+    });
+    if let Some(case) = shadow {
+        add(sphere.clone(), [9.18, 0.44, 1.05]);
+        add(sphere, [10.82, 0.44, 1.05]);
+        if case.directional {
+            add(
+                SceneComponentKind::DirectionalLight(cell_3d::light::DirectionalLight {
+                    color_linear: [1.; 3],
+                    illuminance_lux: 0.25,
+                }),
+                [0.; 3],
+            );
+        }
+    } else {
+        add(sphere.clone(), [8.35, 0.7, 0.]);
+        add(sphere, [11.65, 0.7, 0.]);
+    }
+    add(
+        SceneComponentKind::PlaneMesh(PlaneMesh {
+            length: 8.,
+            width: 7.,
+            surface: ParametricSurface {
+                cast_shadows: shadow.is_none(),
+                receive_shadows: shadow.is_none_or(|c| c.receive),
+                ..surface
+            },
+            ..Default::default()
+        }),
+        [10., 0., 0.],
+    );
+    add(
+        SceneComponentKind::PointLight(cell_3d::light::PointLight {
+            color_linear: [1.; 3],
+            intensity_candela: 2.,
+            range_meters: Some(12.),
+        }),
+        [10., 4., 2.],
+    );
+    let camera = add(
+        SceneCamera::perspective_default().into_component(),
+        [10., 1.55, 5.],
+    );
+    if shadow.is_some() {
+        let pitch = -33_f64.to_radians();
+        scene
+            .set_transform(
+                scene.components[&camera].entity,
+                SceneTransform {
+                    translation: [10., 3.5, 4.6],
+                    rotation: [(pitch * 0.5).sin(), 0., 0., (pitch * 0.5).cos()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    scene.set_main_camera(Some(camera)).unwrap();
+    snapshot.projection =
+        project_static_scene(scene, &snapshot.resources, Default::default(), &|| false).unwrap();
+    snapshot.resources.generated = snapshot.projection.generated.clone();
+    snapshot
+        .prepared
+        .prepare_generated(&snapshot.projection)
+        .unwrap();
+    let effect = Arc::make_mut(snapshot.effects.values_mut().next().unwrap());
+    ops::add_system(effect, ops::SystemTemplate::FireSimulation).unwrap();
+    snapshot
+}
+
+fn fire_model_frames(
+    ctx: &render::RenderContext,
+    ui: &mut render::UiMeshRenderer,
+    image: ExternalImageId,
+    source: SceneResourceSnapshot,
+) -> (Vec<u8>, Vec<u8>, StaticViewStats) {
+    let mut host = RenderFixture::new(Arc::new(source), Default::default());
+    let mut view = SceneExecutionView::default();
+    let mut sample = |dt| {
+        host.runtime().resume();
+        host.runtime().advance(dt).unwrap();
+        host.runtime().pause();
+        for _ in 0..80 {
+            let (pixels, _) = host_frame(
+                ctx,
+                ui.external_images_mut(),
+                &mut view,
+                &host,
+                image,
+                256,
+                Default::default(),
+            )
+            .unwrap();
+            view.world_view_presented();
+            if let Some(pixels) = pixels
+                && view
+                    .complete_frame_ready(&host, Rect::from_min_max(Vec2::ZERO, Vec2::splat(256.)))
+            {
+                return pixels;
+            }
+        }
+        panic!("lighted scene did not settle");
+    };
+    let early = sample(0.15);
+    let grown = sample(1.65);
+    assert_eq!(sample(0.), grown);
+    (early, grown, view.last_encoded_stats().unwrap())
+}
+
+/// The opaque sphere is outside the fire silhouette. Differences on its inner
+/// face therefore measure incident light, not the HDR volume overlay.
+#[test]
+#[ignore = "requires sparse fire GPU and PBR readback"]
+fn fire_lights_follow_emission_on_scene_models() {
+    let ctx = fire_test_context();
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let image = ExternalImageId::new();
+    let snapshot = fire_receiver_scene(None);
+    let mut render = |enabled: bool, intensity: f32, tint: [f32; 3]| {
+        let mut source = snapshot.clone();
+        let effect = Arc::make_mut(source.effects.values_mut().next().unwrap());
+        let fire = effect
+            .systems
+            .iter_mut()
+            .find_map(EffectSystem::fire_mut)
+            .unwrap();
+        fire.lighting.illuminate_scene = enabled;
+        fire.lighting.intensity = intensity;
+        fire.flame.color = tint;
+        let (early, grown, stats) = fire_model_frames(&ctx, &mut ui, image, source);
+        assert_eq!(stats.point_shadow_lights, u32::from(enabled));
+        (early, grown)
+    };
+    let (_, off) = render(false, 12., [1.; 3]);
+    let (early, warm) = render(true, 12., [1.; 3]);
+    let (_, dim) = render(true, 0.5, [1.; 3]);
+    let (_, blue) = render(true, 12., [0., 0., 1.]);
+    // The authored fill remains white and the same models receive the fire
+    // independently of the flame's camera-relative position.
+    let receiver = |pixels: &[u8]| -> [u32; 3] {
+        let mut total = [0; 3];
+        for y in 148..168 {
+            for x in 69..81 {
+                for i in 0..3 {
+                    total[i] += u32::from(pixels[(y * 256 + x) * 4 + i]);
+                }
+            }
+        }
+        total
+    };
+    if let Some(path) = std::env::var_os("CELL_LIGHT_QA") {
+        for (name, pixels) in [
+            ("off", &off),
+            ("early", &early),
+            ("warm", &warm),
+            ("dim", &dim),
+            ("blue", &blue),
+        ] {
+            std::fs::write(
+                std::path::Path::new(&path).join(format!("{name}.rgba")),
+                pixels,
+            )
+            .unwrap();
+            eprintln!("{name}: {:?}", receiver(pixels));
+        }
+    }
+    assert!(receiver(&off)[0] > 0);
+    assert!(receiver(&warm)[0] > receiver(&off)[0] + 2000);
+    assert!(receiver(&warm)[0] < 250 * 240, "receiver washed out");
+    assert!(receiver(&warm)[0] > receiver(&early)[0]);
+    assert!(receiver(&dim)[0] > receiver(&off)[0] && receiver(&dim)[0] < receiver(&warm)[0]);
+    assert!(receiver(&warm)[0] > receiver(&warm)[2]);
+    assert!(receiver(&blue)[2] > receiver(&blue)[0]);
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+/// Compare identical PBR scenes with just cast/receive toggled. The foreground
+/// is entirely floor, outside both the fire volume and the model silhouettes.
+#[test]
+#[ignore = "requires sparse fire GPU and shadow depth readback"]
+fn fire_point_shadows_follow_the_flame_and_preserve_fill() {
+    let ctx = fire_test_context();
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let image = ExternalImageId::new();
+    let mut sample = |name: &str, case: FireShadowCase| {
+        let mut source = fire_receiver_scene(Some(case));
+        let effect = Arc::make_mut(source.effects.values_mut().next().unwrap());
+        let fire = effect
+            .systems
+            .iter_mut()
+            .find_map(EffectSystem::fire_mut)
+            .unwrap();
+        fire.lighting.illuminate_scene = true;
+        fire.lighting.intensity = 12.;
+        // Isolate the six-face geometry shadow from smoke extinction.
+        fire.smoke.shadow_density = 0.;
+        let (early, grown, stats) = fire_model_frames(&ctx, &mut ui, image, source);
+        if let Some(path) = std::env::var_os("CELL_LIGHT_QA") {
+            let dir = std::path::Path::new(&path);
+            std::fs::write(dir.join(format!("{name}.rgba")), &grown).unwrap();
+            std::fs::write(dir.join(format!("{name}-early.rgba")), &early).unwrap();
+        }
+        assert_eq!(stats.point_shadow_lights, u32::from(case.cast));
+        if case.cast {
+            assert_eq!(stats.point_shadow_resolution, 256);
+            assert!(stats.shadow_draw_calls >= 6 + usize::from(case.directional));
+        }
+        (early, grown)
+    };
+    let base = FireShadowCase {
+        cast: true,
+        receive: true,
+        x: 0.,
+        directional: false,
+    };
+    let (early_plain, plain) = sample(
+        "plain",
+        FireShadowCase {
+            cast: false,
+            ..base
+        },
+    );
+    let (early, shadows) = sample("shadows", base);
+    let (_, bypass) = sample(
+        "bypass",
+        FireShadowCase {
+            receive: false,
+            ..base
+        },
+    );
+    let moved = FireShadowCase { x: 0.85, ..base };
+    let (_, moved_plain) = sample(
+        "moved-plain",
+        FireShadowCase {
+            cast: false,
+            ..moved
+        },
+    );
+    let (_, shifted) = sample("shifted", moved);
+    sample(
+        "combined",
+        FireShadowCase {
+            directional: true,
+            ..base
+        },
+    );
+    let mask = |lit: &[u8], shaded: &[u8]| {
+        (186..236)
+            .flat_map(|y| (12..244).map(move |x| (y * 256 + x) * 4))
+            .filter(|&p: &usize| lit[p].saturating_sub(shaded[p]) > 20)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let blocked = mask(&plain, &shadows);
+    assert!(blocked.len() > 200, "missing shadows on the floor");
+    assert!(
+        blocked.iter().all(|&p| shadows[p] > 20),
+        "lost authored fill"
+    );
+    assert!(mask(&plain, &bypass).is_empty());
+    assert!(mask(&early_plain, &early).len() < blocked.len());
+    let shifted_mask = mask(&moved_plain, &shifted);
+    assert!(shifted_mask.len() > 200);
+    assert!(blocked.difference(&shifted_mask).count() > 100);
+    assert!(shifted_mask.difference(&blocked).count() > 100);
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+/// The emitting grid, camera, fill and geometry are identical across samples.
+/// A separate cold smoke plume crosses just one light-to-surface path.
+#[test]
+#[ignore = "requires sparse fire GPU and PBR readback"]
+fn fire_smoke_shadows_cross_systems_on_models_and_floor() {
+    let ctx = fire_test_context();
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let image = ExternalImageId::new();
+    let mut sample = |name: &str, density: f32, position: [f32; 3], floor_receive: Option<bool>| {
+        let mut source = fire_receiver_scene(floor_receive.map(|receive| FireShadowCase {
+            cast: false,
+            receive,
+            x: 0.,
+            directional: false,
+        }));
+        let effect = Arc::make_mut(source.effects.values_mut().next().unwrap());
+        ops::add_system(effect, ops::SystemTemplate::FireSimulation).unwrap();
+        let mut fires = effect.systems.iter_mut().filter_map(EffectSystem::fire_mut);
+        let fire = fires.next().unwrap();
+        if floor_receive.is_some() {
+            // Isolate a single smoke-only caster with no mesh shadow pass.
+            fire.smoke.shadow_density = 0.;
+        }
+        let plume = fires.next().unwrap();
+        plume.lighting.illuminate_scene = false;
+        plume.smoke.shadow_density = density;
+        plume.smoke.density = 0.3;
+        plume.motion.buoyancy = 0.;
+        plume.motion.smoke_weight = 0.;
+        let FireObjectKind::Emitter(e) = &mut plume.objects[0].kind else {
+            unreachable!()
+        };
+        e.emission = FireEmission {
+            smoke: 4.,
+            ..Default::default()
+        };
+        e.shape = FireShape::Sphere;
+        e.radius = 0.26;
+        e.position = position;
+        let (early, grown, stats) = fire_model_frames(&ctx, &mut ui, image, source);
+        if let Some(path) = std::env::var_os("CELL_LIGHT_QA") {
+            let dir = std::path::Path::new(&path);
+            std::fs::write(dir.join(format!("{name}.rgba")), &grown).unwrap();
+            std::fs::write(dir.join(format!("{name}-early.rgba")), &early).unwrap();
+        }
+        let geometry = floor_receive.is_none();
+        assert_eq!(
+            stats.smoke_shadow_volumes,
+            u32::from(density > 0.) + u32::from(geometry)
+        );
+        assert_eq!(stats.point_shadow_resolution > 0, geometry);
+        assert_eq!(stats.shadow_draw_calls > 0, geometry);
+        (early, grown)
+    };
+    let left = [-0.38, 0.34, 0.55];
+    let (early_clear, clear) = sample("clear", 0., left, Some(true));
+    let (early_smoke, smoke) = sample("smoke", 3.5, left, Some(true));
+    let (_, bypass) = sample("no-receive", 3.5, left, Some(false));
+    let (_, right) = sample("right", 3.5, [0.38, 0.34, 0.55], Some(true));
+    let loss = |a: &[u8], b: &[u8], x: std::ops::Range<usize>, y: std::ops::Range<usize>| -> u32 {
+        y.map(|y| {
+            x.clone()
+                .map(|x| {
+                    let p = (y * 256 + x) * 4;
+                    u32::from(a[p].saturating_sub(b[p]))
+                })
+                .sum::<u32>()
+        })
+        .sum()
+    };
+    let floor = |a: &[u8], b: &[u8]| loss(a, b, 20..110, 186..228);
+    assert!(floor(&clear, &smoke) > floor(&early_clear, &early_smoke) + 10000);
+    assert_eq!(floor(&clear, &bypass), 0);
+    assert!(floor(&clear, &smoke) > floor(&clear, &right) + 10000);
+    assert!(
+        loss(&clear, &right, 146..236, 186..228) > loss(&clear, &smoke, 146..236, 186..228) + 10000
+    );
+
+    // The second grid occupies a different Z slab from the campfire. Both
+    // smoke and solid occlusion are enabled. Sample inside each sphere.
+    let near = [-0.7, 0.65, 0.2];
+    let (_, lit) = sample("models-clear", 0., near, None);
+    let (_, shaded) = sample("models-smoke", 3.5, near, None);
+    let (_, beyond) = sample("models-beyond", 3.5, [-2.7, 0.65, 0.2], None);
+    let model = |b: &[u8]| loss(&lit, b, 69..81, 148..168);
+    if std::env::var_os("CELL_LIGHT_QA").is_some() {
+        eprintln!(
+            "floor early={} grown={} bypass={} moved={} model left={} right={} beyond={}",
+            floor(&early_clear, &early_smoke),
+            floor(&clear, &smoke),
+            floor(&clear, &bypass),
+            floor(&clear, &right),
+            model(&shaded),
+            loss(&lit, &shaded, 175..187, 148..168),
+            model(&beyond)
+        );
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
+    assert!(model(&shaded) > 2000);
+    assert!(model(&beyond) < 500);
+    assert!(loss(&lit, &shaded, 175..187, 148..168) < 500);
+}
+
+fn smoke_only_scene(systems: usize, camera_position: [f64; 3]) -> SceneResourceSnapshot {
+    let mut source = fixture(false, false).snapshot;
+    let mut ids = SystemIdGenerator;
+    let scene = &mut source.scene;
+    let id = scene.create_entity(&mut ids, None, "Camera").unwrap();
+    scene
+        .set_transform(
+            id,
+            SceneTransform {
+                translation: camera_position,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let camera = scene
+        .add_component(
+            &mut ids,
+            id,
+            SceneCamera::perspective_default().into_component(),
+        )
+        .unwrap();
+    scene.set_main_camera(Some(camera)).unwrap();
+    source.projection =
+        project_static_scene(scene, &source.resources, Default::default(), &|| false).unwrap();
+    let effect = Arc::make_mut(source.effects.values_mut().next().unwrap());
+    for _ in 0..systems {
+        ops::add_system(effect, ops::SystemTemplate::FireSimulation).unwrap();
+    }
+    source
+}
+
+/// No opaque receivers or authored lights. Pair each lit image with a matching
+/// reference to cancel direct flame emission, camera extinction and sky light.
+#[test]
+#[ignore = "requires sparse fire GPU and volume readback"]
+fn fire_scattering_lights_cold_smoke_and_shadows_the_far_side() {
+    let ctx = fire_test_context();
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let image = ExternalImageId::new();
+    let mut sample = |name: &str, enabled: bool, shadow: f32, half: bool, x: f32| {
+        let mut source = smoke_only_scene(2, [10., 1.1, 3.15]);
+        let effect = Arc::make_mut(source.effects.values_mut().next().unwrap());
+        let mut fires = effect.systems.iter_mut().filter_map(EffectSystem::fire_mut);
+        let lamp = fires.next().unwrap();
+        lamp.lighting.illuminate_scene = enabled;
+        lamp.lighting.intensity = 18.;
+        lamp.flame.brightness = 3.5;
+        lamp.smoke.density = 0.;
+        lamp.smoke.shadow_density = 0.;
+        let FireObjectKind::Emitter(e) = &mut lamp.objects[0].kind else {
+            unreachable!()
+        };
+        e.position = [x, 0.27, -0.55];
+        let plume = fires.next().unwrap();
+        plume.lighting.illuminate_scene = false;
+        plume.flame.brightness = 0.;
+        plume.smoke.color = [0.52; 3];
+        plume.smoke.density = 1.2;
+        plume.smoke.shadow_density = shadow;
+        plume.motion.buoyancy = 0.;
+        plume.motion.smoke_weight = 0.;
+        plume.rendering.half_resolution = half;
+        let FireObjectKind::Emitter(e) = &mut plume.objects[0].kind else {
+            unreachable!()
+        };
+        e.position = [0., 0.75, 0.];
+        e.velocity = Some(FireVelocity {
+            speed: 0.75,
+            ..Default::default()
+        });
+        e.shape = FireShape::Sphere;
+        e.radius = 0.75;
+        e.emission = FireEmission {
+            smoke: 2.,
+            ..Default::default()
+        };
+        let (_, pixels, stats) = fire_model_frames(&ctx, &mut ui, image, source);
+        assert_eq!(stats.shadow_draw_calls, 0);
+        if let Some(path) = std::env::var_os("CELL_LIGHT_QA") {
+            std::fs::write(
+                std::path::Path::new(&path).join(format!("{name}.rgba")),
+                &pixels,
+            )
+            .unwrap();
+        }
+        pixels
+    };
+    let off = sample("off-clear", false, 0., true, -1.42);
+    let clear = sample("lit-clear", true, 0., true, -1.42);
+    let dark = sample("off-smoke", false, 5., true, -1.42);
+    let lit = sample("lit-smoke", true, 5., true, -1.42);
+    let full_dark = sample("off-full", false, 5., false, -1.42);
+    let full = sample("lit-full", true, 5., false, -1.42);
+    let right_dark = sample("off-right", false, 5., false, 1.42);
+    let right = sample("lit-right", true, 5., false, 1.42);
+    let gain = |a: &[u8], b: &[u8], start: usize, c: usize| -> i32 {
+        (110..150)
+            .flat_map(|y| (start..start + 28).map(move |x| (y * 256 + x) * 4 + c))
+            .map(|p| i32::from(a[p]) - i32::from(b[p]))
+            .sum()
+    };
+    let gains = |a: &[u8], b: &[u8]| [gain(a, b, 80, 0), gain(a, b, 148, 0), gain(a, b, 80, 2)];
+    let open = gains(&clear, &off);
+    let shaded = gains(&lit, &dark);
+    let full_gain = gains(&full, &full_dark);
+    let moved = gains(&right, &right_dark);
+    eprintln!(
+        "scatter [left red,right red,left blue] clear={open:?} shaded={shaded:?} full={full_gain:?} moved={moved:?}"
+    );
+    assert!(pollster::block_on(scope.pop()).is_none());
+    assert!(open[0] > open[1] && open[1] > 1000);
+    assert!(shaded[0] > 1000 && shaded[0] > shaded[2]);
+    assert!(shaded[1] < open[1] && shaded[0] < open[0]);
+    // The farther path must lose a larger fraction of incident energy.
+    assert!(i64::from(shaded[1]) * i64::from(open[0]) < i64::from(shaded[0]) * i64::from(open[1]));
+    assert!((full_gain[0] - shaded[0]).abs() < shaded[0] / 4);
+    assert!(moved[1] > moved[0] + 1000);
+}
+
+/// A non-shadow-casting receiver, two independent intervening plumes, and a
+/// fire. The camera sees them side by side, so the foreground plumes cannot
+/// darken the receiver by alpha blending. Only the first plume's albedo is
+/// varied for the indirect-light contrast.
+#[test]
+#[ignore = "requires sparse fire GPU and volume readback"]
+fn fire_scattering_across_layers_transmits_and_bounces_light() {
+    let ctx = fire_test_context();
+    let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let image = ExternalImageId::new();
+    let mut sample =
+        |name: &str, shadows: [f32; 2], reflectance: f32, beyond: bool, reverse: bool| {
+            let mut source = smoke_only_scene(4, [9.72, 1.1, 3.55]);
+            let effect = Arc::make_mut(source.effects.values_mut().next().unwrap());
+            let mut fires = effect.systems.iter_mut().filter_map(EffectSystem::fire_mut);
+            let lamp = fires.next().unwrap();
+            lamp.lighting.intensity = 20.;
+            lamp.flame.brightness = 16.;
+            lamp.smoke.density = 0.;
+            lamp.smoke.shadow_density = 0.;
+            let FireObjectKind::Emitter(e) = &mut lamp.objects[0].kind else {
+                unreachable!()
+            };
+            e.position = [-1.44, 0.35, 0.];
+            e.radius = 0.50;
+            for (plume, (x, radius, shadow, albedo)) in fires.zip([
+                (0.85, 0.52, 0., 0.76),
+                (
+                    if beyond { 2.3 } else { -0.72 },
+                    0.31,
+                    shadows[0],
+                    reflectance,
+                ),
+                (if beyond { 3.1 } else { -0.06 }, 0.31, shadows[1], 0.72),
+            ]) {
+                plume.lighting.illuminate_scene = false;
+                plume.flame.brightness = 0.;
+                plume.smoke.color = [albedo; 3];
+                plume.smoke.density = 2.;
+                plume.smoke.shadow_density = shadow;
+                plume.motion.buoyancy = 0.;
+                plume.motion.smoke_weight = 0.;
+                let FireObjectKind::Emitter(e) = &mut plume.objects[0].kind else {
+                    unreachable!()
+                };
+                e.position = [x, 0.75, 0.];
+                e.shape = FireShape::Sphere;
+                e.radius = radius;
+                e.emission = FireEmission {
+                    smoke: 3.,
+                    ..Default::default()
+                };
+            }
+            if reverse {
+                effect.systems.reverse();
+            }
+            let (_, pixels, stats) = fire_model_frames(&ctx, &mut ui, image, source);
+            assert_eq!(stats.shadow_draw_calls, 0);
+            assert_eq!(stats.smoke_shadow_volumes, 0);
+            if let Some(path) = std::env::var_os("CELL_LIGHT_QA") {
+                std::fs::write(
+                    std::path::Path::new(&path).join(format!("{name}.rgba")),
+                    &pixels,
+                )
+                .unwrap();
+            }
+            let red = (138..164)
+                .flat_map(|y| (174..198).map(move |x| (y * 256 + x) * 4))
+                .map(|p| u32::from(pixels[p]))
+                .sum::<u32>();
+            eprintln!("{name}: {red}");
+            red
+        };
+    let clear = sample("layers-clear", [0., 0.], 0.9, false, false);
+    let one = sample("layers-one", [1.3, 0.], 0.9, false, false);
+    let two = sample("layers-two", [1.3, 1.3], 0.9, false, false);
+    let black = sample("layers-black", [1.3, 1.3], 0., false, false);
+    let beyond = sample("layers-beyond", [1.3, 1.3], 0.9, true, false);
+    let reverse = sample("layers-reverse", [1.3, 1.3], 0.9, false, true);
+    assert!(clear > one + 1000 && one > two + 500);
+    assert!(two > black + 100);
+    assert!(beyond > one + 1000);
+    assert!(reverse.abs_diff(two) < 200);
+}
+
+/// A transparent shadow-only layer in front of a visible plume must attenuate
+/// the key light even without any fire-light batches or opaque receivers.
+#[test]
+#[ignore = "requires sparse fire GPU and volume readback"]
+fn fire_scattering_directional_shadow_without_fire_lights() {
+    let ctx = fire_test_context();
+    let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let image = ExternalImageId::new();
+    let mut sample = |z: f32, shadow: f32| {
+        let mut source = smoke_only_scene(2, [10., 1.1, 3.15]);
+        let mut ids = SystemIdGenerator;
+        let scene = &mut source.scene;
+        let id = scene.create_entity(&mut ids, None, "Sun").unwrap();
+        scene
+            .add_component(
+                &mut ids,
+                id,
+                SceneComponentKind::DirectionalLight(cell_3d::light::DirectionalLight {
+                    color_linear: [1.; 3],
+                    illuminance_lux: 18.,
+                }),
+            )
+            .unwrap();
+        source.projection =
+            project_static_scene(scene, &source.resources, Default::default(), &|| false).unwrap();
+        let effect = Arc::make_mut(source.effects.values_mut().next().unwrap());
+        let fires = effect.systems.iter_mut().filter_map(EffectSystem::fire_mut);
+        for (plume, (depth, density, extinction)) in fires.zip([(z, 0., shadow), (0., 1.5, 0.)]) {
+            plume.lighting.illuminate_scene = false;
+            plume.flame.brightness = 0.;
+            plume.smoke.color = [0.75; 3];
+            plume.smoke.density = density;
+            plume.smoke.shadow_density = extinction;
+            plume.motion.buoyancy = 0.;
+            plume.motion.smoke_weight = 0.;
+            let FireObjectKind::Emitter(e) = &mut plume.objects[0].kind else {
+                unreachable!()
+            };
+            e.position = [0., 0.75, depth];
+            e.shape = FireShape::Sphere;
+            e.radius = 0.5;
+            e.emission = FireEmission {
+                smoke: 3.,
+                ..Default::default()
+            };
+        }
+        let (_, pixels, stats) = fire_model_frames(&ctx, &mut ui, image, source);
+        assert_eq!(stats.point_shadow_lights, 0);
+        (138..164)
+            .flat_map(|y| (116..140).map(move |x| (y * 256 + x) * 4))
+            .map(|p| u32::from(pixels[p]))
+            .sum::<u32>()
+    };
+    let open = sample(1.2, 0.);
+    let occluded = sample(1.2, 4.);
+    let behind = sample(-1.2, 4.);
+    eprintln!("directional: {open} {occluded} {behind}");
+    assert!(open > occluded + 1000);
+    assert!(behind.abs_diff(open) < 200);
 }

@@ -152,43 +152,35 @@ fn effect_form_updates_are_disposable_and_apply_keeps_exact_original_identity() 
 #[test]
 fn fire_scrub_confirms_one_command_and_cancel_restores_the_author() {
     let (mut ui, mut view, mut author, lease, _) = fixture();
-    author.document.bytes = Arc::new(
-        include_bytes!("../../../three_d/src/effects/fixtures/campfire.fx").to_vec(),
-    )
-    .into();
+    author.document.bytes =
+        Arc::new(include_bytes!("../../../three_d/src/effects/fixtures/campfire.fx").to_vec())
+            .into();
     let original = author.clone();
     sync(&mut ui, &mut view, &author, lease, true);
     let buoyancy = view.fire_numbers[0];
     let action =
         |kind, value| UiAction::new(buoyancy, kind).with_value(UiActionValue::Number(value));
-    let original_value = view
-        .preview_candidate()
+    let original_value = view.preview_candidate().unwrap().2.systems[0]
+        .fire()
         .unwrap()
-        .2
-        .fire
-        .as_ref()
-        .unwrap()
+        .motion
         .buoyancy;
     view.action(&mut ui, &action(UiActionKind::EditStarted, 0.));
     view.action(&mut ui, &action(UiActionKind::ValueChanged, 5.));
     assert_eq!(
-        view.preview_candidate()
+        view.preview_candidate().unwrap().2.systems[0]
+            .fire()
             .unwrap()
-            .2
-            .fire
-            .as_ref()
-            .unwrap()
+            .motion
             .buoyancy,
         5.
     );
     view.action(&mut ui, &action(UiActionKind::EditCancelled, 0.));
     assert_eq!(
-        view.preview_candidate()
+        view.preview_candidate().unwrap().2.systems[0]
+            .fire()
             .unwrap()
-            .2
-            .fire
-            .as_ref()
-            .unwrap()
+            .motion
             .buoyancy,
         original_value
     );
@@ -214,7 +206,14 @@ fn fire_scrub_confirms_one_command_and_cancel_restores_the_author() {
             .as_str(),
         "effect.replace_document"
     );
-    assert_eq!(request.definition.fire.as_ref().unwrap().buoyancy, 6.);
+    assert_eq!(
+        request.definition.systems[0]
+            .fire()
+            .unwrap()
+            .motion
+            .buoyancy,
+        6.
+    );
     assert!(matches!(
         view.action(&mut ui, &action(UiActionKind::EditConfirmed, 6.)),
         Some(EffectAuthorDecision::Updated)

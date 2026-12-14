@@ -1,7 +1,12 @@
-//! One bounded directional shadow map. No point-light shadows, cascades or transparent casters.
+//! Main directional or environment shadow, plus bounded six-face fire shadows.
+mod point;
+mod smoke;
 use super::*;
 use bytemuck::{Pod, Zeroable};
 use cell_3d::light::PunctualLight;
+pub(super) use point::{ShadowMaps, ShadowPlan, point_slots};
+use smoke::{MAX_SMOKE, SmokeRegion};
+pub(super) use smoke::{SMOKE_EDGE, SmokeVolume};
 use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DirectionalShadowSettings {
@@ -60,16 +65,22 @@ pub enum DirectionalShadowStatus {
 pub(super) struct ShadowUniform {
     pub matrix: [[f32; 4]; 4],
     pub params: [f32; 4],
+    pub point_indices: [u32; 4],
+    flags: [u32; 4],
+    smoke: [SmokeRegion; MAX_SMOKE],
 }
+pub(super) const MATRIX_BYTES: u64 = size_of::<[[f32; 4]; 4]>() as u64;
 pub(super) const SHADOW_UNIFORM_BYTES: u64 = std::mem::size_of::<ShadowUniform>() as u64;
-pub(super) struct ShadowPlan {
+pub(super) struct DirectionalPlan {
     pub uniform: ShadowUniform,
     pub direction: [f64; 3],
-    pub settings: DirectionalShadowSettings,
+    pub resolution: u32,
 }
 pub(super) struct ShadowShared {
     pub layout: wgpu::BindGroupLayout,
     pub sampler: wgpu::Sampler,
+    linear: wgpu::Sampler,
+    smoke_packer: std::sync::OnceLock<cell_fire::library::smoke_shadow::SmokePacker>,
 }
 impl ShadowShared {
     pub fn new(device: &wgpu::Device) -> Self {
@@ -103,7 +114,40 @@ impl ShadowShared {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Depth,
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D3,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
                 ],
+            }),
+            smoke_packer: Default::default(),
+            linear: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("shadow.smoke.sampler"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
             }),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("shadow.pcf.sampler"),
@@ -118,32 +162,61 @@ impl ShadowShared {
     }
 }
 pub(super) struct ShadowTargets {
-    pub _texture: wgpu::Texture,
     pub view: wgpu::TextureView,
+    pub faces: Vec<wgpu::TextureView>,
+    smoke: wgpu::TextureView,
     pub camera: wgpu::Buffer,
     pub camera_binding: wgpu::BindGroup,
     pub uniform: wgpu::Buffer,
     pub binding: wgpu::BindGroup,
-    pub resolution: u32,
+    pub maps: ShadowMaps,
 }
 impl ShadowTargets {
-    pub fn new(renderer: &StaticSceneRenderer, shared: &ShadowShared, resolution: u32) -> Self {
+    pub fn new(renderer: &StaticSceneRenderer, shared: &ShadowShared, maps: ShadowMaps) -> Self {
         let device = &renderer.device;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("shadow.directional.depth"),
-            size: wgpu::Extent3d {
-                width: resolution,
-                height: resolution,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
+        let depth = |label, size, layers| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: layers,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        };
+        // When smoke is the sole caster, a single unreferenced depth texel
+        // satisfies both depth bindings without drawing six empty faces.
+        let directional = (maps.directional != 0 || maps.point_size == 0)
+            .then(|| depth("shadow.directional.depth", maps.directional.max(1), 1));
+        let points = (maps.point_size != 0)
+            .then(|| depth("shadow.fire.depth", maps.point_size, maps.layers()));
+        let smoke = smoke::atlas(device, maps.smoke);
+        let first = directional
+            .as_ref()
+            .or(points.as_ref())
+            .expect("active shadow map");
+        let array = points.as_ref().unwrap_or(first);
+        let layer = |t: &wgpu::Texture, index| {
+            t.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: index,
+                array_layer_count: Some(1),
+                ..Default::default()
+            })
+        };
+        let view = layer(first, 0);
+        let faces = (0..maps.layers()).map(|i| layer(array, i)).collect();
+        let point_view = array.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
         });
-        let view = texture.create_view(&Default::default());
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("shadow.camera"),
             size: super::lighting::CAMERA_BYTES,
@@ -177,16 +250,29 @@ impl ShadowTargets {
                     binding: 2,
                     resource: uniform.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&point_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&smoke),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&shared.linear),
+                },
             ],
         });
         Self {
-            _texture: texture,
+            faces,
+            smoke,
             view,
             camera,
             camera_binding,
             uniform,
             binding,
-            resolution,
+            maps,
         }
     }
 }
@@ -218,7 +304,7 @@ pub(super) fn prepare(
     settings: DirectionalShadowSettings,
     lighting: ShadowLighting,
     transforms: Option<&BTreeMap<cell_3d::projection::DrawIdentity, math::core::Affine3d>>,
-) -> Result<ShadowPlan, DirectionalShadowStatus> {
+) -> Result<DirectionalPlan, DirectionalShadowStatus> {
     let ShadowLighting {
         mode,
         scene_lights,
@@ -396,18 +482,20 @@ pub(super) fn prepare(
     {
         return Err(DirectionalShadowStatus::InvalidBounds);
     }
-    Ok(ShadowPlan {
+    Ok(DirectionalPlan {
         uniform: ShadowUniform {
             matrix,
+            point_indices: [u32::MAX; 4],
             params: [
                 selector,
                 settings.receiver_bias,
                 settings.normal_bias,
                 1. / settings.resolution as f32,
             ],
+            ..ShadowUniform::zeroed()
         },
         direction,
-        settings,
+        resolution: settings.resolution,
     })
 }
 

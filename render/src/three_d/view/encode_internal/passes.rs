@@ -42,6 +42,7 @@ impl StaticSceneRenderer {
         ctx: &PassContext<'_>,
         timing: &mut Option<timing::Sample>,
         stats: &mut StaticViewStats,
+        stage: Stage,
     ) -> Result<(), StaticRenderError> {
         let shadow = view
             .shadow
@@ -51,50 +52,90 @@ impl StaticSceneRenderer {
             .instances
             .as_ref()
             .ok_or(StaticRenderError::Missing("instance buffer"))?;
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("graph.directional-shadow"),
-            color_attachments: &[],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &shadow.view,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.),
-                    store: wgpu::StoreOp::Store,
+        let draw = |encoder: &mut wgpu::CommandEncoder,
+                    depth: &wgpu::TextureView,
+                    label: &'static str,
+                    timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+                    stats: &mut StaticViewStats| {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(label),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
                 }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: timing.as_mut().and_then(|t| t.pass("shadow")),
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_vertex_buffer(1, instances.slice(..));
-        let mut next = 0;
-        for (i, batch) in ctx.batches[..ctx.opaque_batches].iter().enumerate() {
-            if i < next || !batch.key.cast_shadow {
-                continue;
-            }
-            let geometry = &self.geometries[&batch.key.geometry];
-            pass.set_pipeline(&ctx.pipelines[&(12, batch.key.pipeline)].0);
-            pass.set_bind_group(0, &shadow.camera_binding, &[]);
-            pass.set_bind_group(1, self.material_bind_group_for_batch(&batch.key), &[]);
-            if let Some(&slot) = ctx.rigid.pages.get(&i) {
-                // Fully opaque depth is independent of material and order.
-                let page = &view.rigid_pages[slot];
-                page.bind(&mut pass);
-                pass.draw_indexed(0..page.index_count, 0, 0..1);
-                next = i + page.len();
+                timestamp_writes: timestamps,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_vertex_buffer(1, instances.slice(..));
+            let mut next = 0;
+            for (i, batch) in ctx.batches[..ctx.opaque_batches].iter().enumerate() {
+                if i < next || !batch.key.cast_shadow {
+                    continue;
+                }
+                let geometry = &self.geometries[&batch.key.geometry];
+                pass.set_pipeline(&ctx.pipelines[&(12, batch.key.pipeline)].0);
+                pass.set_bind_group(0, &shadow.camera_binding, &[]);
+                pass.set_bind_group(1, self.material_bind_group_for_batch(&batch.key), &[]);
+                if let Some(&slot) = ctx.rigid.pages.get(&i) {
+                    // Fully opaque depth is independent of material and order.
+                    let page = &view.rigid_pages[slot];
+                    page.bind(&mut pass);
+                    pass.draw_indexed(0..page.index_count, 0, 0..1);
+                    next = i + page.len();
+                    stats.shadow_draw_calls += 1;
+                    continue;
+                }
+                pass.set_bind_group(2, &ctx.palettes[&batch.key.skin].bind_group, &[]);
+                pass.set_vertex_buffer(0, geometry.vertices.slice(..));
+                pass.set_vertex_buffer(2, geometry.skin_vertices.slice(..));
+                pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(
+                    0..geometry.index_count,
+                    0,
+                    batch.start..batch.start + batch.count,
+                );
                 stats.shadow_draw_calls += 1;
-                continue;
             }
-            pass.set_bind_group(2, &ctx.palettes[&batch.key.skin].bind_group, &[]);
-            pass.set_vertex_buffer(0, geometry.vertices.slice(..));
-            pass.set_vertex_buffer(2, geometry.skin_vertices.slice(..));
-            pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(
-                0..geometry.index_count,
-                0,
-                batch.start..batch.start + batch.count,
+        };
+        if stage == Stage::ShadowDepth {
+            draw(
+                encoder,
+                &shadow.view,
+                "graph.directional-shadow",
+                timing.as_mut().and_then(|t| t.pass("shadow")),
+                stats,
             );
-            stats.shadow_draw_calls += 1;
+        } else {
+            let plan = ctx
+                .shadow_plan
+                .ok_or(StaticRenderError::Missing("point shadow plan"))?;
+            // Every pass uses the same shadow camera. Encoder copies (not
+            // queue writes) order each GPU-generated matrix before its pass.
+            use super::super::shadow::MATRIX_BYTES;
+            for (index, light) in plan.points.iter().enumerate() {
+                for face in 0..6 {
+                    encoder.copy_buffer_to_buffer(
+                        &light.buffer,
+                        light.faces_offset + face as u64 * MATRIX_BYTES,
+                        &shadow.camera,
+                        0,
+                        MATRIX_BYTES,
+                    );
+                    draw(
+                        encoder,
+                        &shadow.faces[index * 6 + face],
+                        "graph.fire-point-shadow",
+                        None,
+                        stats,
+                    );
+                }
+            }
         }
         Ok(())
     }

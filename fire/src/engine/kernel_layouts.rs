@@ -76,8 +76,14 @@ pub const LIGHTING_KERNELS: &[(&str, &[u32])] = &[
     ("smoothSmoke", &[0, 1, 2, 7, 8, 9, 10, 12, 13, 14]),
     ("smoothCoarseSmoke", &[0, 1, 2, 8, 9, 10, 12, 13, 14, 17]),
     ("buildOccupancy", &[0, 1, 4, 8, 9, 10, 12, 13, 14]),
-    ("buildLighting", &[0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14]),
-    ("lightFresh", &[0, 1, 2, 3, 6, 8, 9, 10, 11, 12, 13]),
+    (
+        "buildLighting",
+        &[0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 18, 19, 20, 21],
+    ),
+    (
+        "lightFresh",
+        &[0, 1, 2, 3, 6, 8, 9, 10, 11, 12, 13, 18, 19, 20, 21],
+    ),
 ];
 pub const SCENE_LIGHT_KERNELS: &[(&str, &[u32])] =
     &[("collectLights", &[0, 1, 2, 8, 11, 12, 13, 14, 15, 16])];
@@ -168,7 +174,7 @@ pub fn render_binding_layout(binding: u32) -> Option<BindGroupLayoutEntry> {
     use TextureFormat::*;
     use TextureViewDimension::{D2, D3};
     let ty = match binding {
-        0 => buffer(BufferBindingType::Uniform),
+        0 | 18 | 19 => buffer(BufferBindingType::Uniform),
         16 => buffer(BufferBindingType::Storage { read_only: false }),
         6 | 12 | 13 | 14 | 15 => buffer(BufferBindingType::Storage { read_only: true }),
         2 => BindingType::Sampler(SamplerBindingType::Filtering),
@@ -176,7 +182,7 @@ pub fn render_binding_layout(binding: u32) -> Option<BindGroupLayoutEntry> {
         4 => storage_texture(Rg16Float, D3),
         5 => storage_texture(R32Float, D2),
         17 => storage_texture(R16Float, D3),
-        1 | 8 => texture(TextureSampleType::Float { filterable: true }, D3),
+        1 | 8 | 20 | 21 => texture(TextureSampleType::Float { filterable: true }, D3),
         9 | 10 => texture(TextureSampleType::Float { filterable: false }, D2),
         11 => texture(TextureSampleType::Float { filterable: true }, D2),
         _ => return None,

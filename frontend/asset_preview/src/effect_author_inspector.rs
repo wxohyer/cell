@@ -468,11 +468,7 @@ impl EffectAuthorInspector {
             }
             EffectSubmissionResult::Rejected(error) => {
                 self.submitted = false;
-                if self
-                    .draft
-                    .as_ref()
-                    .is_some_and(|draft| draft.fire.is_some())
-                {
+                if self.draft.as_ref().is_some_and(|draft| draft.has_fire()) {
                     self.cancel_draft(ui);
                 }
                 self.message = Some(error);
@@ -676,11 +672,11 @@ impl EffectAuthorInspector {
                 return Some(EffectAuthorDecision::Updated);
             }
             let definition = self.draft.as_mut()?;
-            let fire = definition.fire.as_mut()?;
+            let fire = definition.systems.iter_mut().find_map(|s| s.fire_mut())?;
             let field = if index == 0 {
-                &mut fire.buoyancy
+                &mut fire.motion.buoyancy
             } else {
-                &mut fire.flame_brightness
+                &mut fire.flame.brightness
             };
             let value = value as f32;
             if *field != value {
@@ -731,7 +727,10 @@ impl EffectAuthorInspector {
     fn refresh(&self, ui: &mut DeclarativeUi) {
         let scene = ui.runtime_mut().scene_mut();
         let enabled = self.writable && !self.pending && !self.submitted && !self.unknown;
-        let fire = self.draft.as_ref().and_then(|d| d.fire.as_ref());
+        let fire = self
+            .draft
+            .as_ref()
+            .and_then(|d| d.systems.iter().find_map(|s| s.fire()));
         for (id, visible) in [
             (self.fire_section, fire.is_some()),
             (self.volume_section, fire.is_none()),
@@ -751,11 +750,10 @@ impl EffectAuthorInspector {
             }
         }
         if let Some(fire) = fire {
-            for (id, value) in self
-                .fire_numbers
-                .into_iter()
-                .zip([f64::from(fire.buoyancy), f64::from(fire.flame_brightness)])
-            {
+            for (id, value) in self.fire_numbers.into_iter().zip([
+                f64::from(fire.motion.buoyancy),
+                f64::from(fire.flame.brightness),
+            ]) {
                 scene.with_widget_mut_preserving_structure(id, |w| {
                     let input = w.as_any_mut().downcast_mut::<eui::InputNumber>().unwrap();
                     if !input.has_unconfirmed_edit() {

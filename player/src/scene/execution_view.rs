@@ -106,6 +106,7 @@ struct RuntimeGpu {
     renderer: StaticSceneRenderer,
     view: StaticSceneView,
     effects: EffectRenderer,
+    fire: render::fire_scene::SceneFireRenderer,
     gaussian: GaussianRenderer,
     gaussian_source: Option<Arc<cell_3d::gaussian::GaussianCloud>>,
     sample: Option<cell_3d::runtime::TimeSample>,
@@ -415,6 +416,10 @@ impl SceneExecutionView {
         self.gpu = None;
         self.initialization_deferred = false;
     }
+    /// A paused seek can still need simulation steps after the next present.
+    pub fn fire_needs_redraw(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|gpu| gpu.fire.needs_redraw())
+    }
     /// CPU preparation only; GPU waits are woken by Host completion polling.
     pub fn cpu_preparation_pending(&self) -> bool {
         self.gpu.as_ref().is_some_and(|gpu| {
@@ -457,6 +462,7 @@ impl SceneExecutionView {
                 && gpu.source_epochs == resources.epochs()
                 && !gpu.deferred_frame
                 && !gpu.renderer.streamed_status().pending
+                && !gpu.fire.pending()
                 && gpu.effects.pending_resources() == 0
                 && gpu.rendered.is_some_and(|key| {
                     key.0 == gpu.renderer.stats().update_generation
@@ -501,6 +507,7 @@ impl SceneExecutionView {
     /// Without this receipt the next encoder must retry an abandoned scene draw.
     pub fn world_view_presented(&mut self) -> Option<Arc<super::world_ui::WorldUiPresentation>> {
         let gpu = self.gpu.as_mut()?;
+        gpu.fire.presented();
         gpu.awaiting_world_present = false;
         gpu.world_input.clone()
     }
@@ -614,6 +621,7 @@ impl SceneExecutionView {
                 renderer,
                 view,
                 effects,
+                fire: Default::default(),
                 gaussian,
                 gaussian_source,
                 sample: None,
@@ -761,6 +769,7 @@ impl SceneExecutionView {
                 .as_ref()
                 .is_none_or(|p| p.viewport == bounds)
             && gpu.rendered == Some(render_key)
+            && !gpu.fire.pending()
             && gpu.effects.pending_resources() == 0
             && !gpu.gaussian.cpu_preparation_pending()
             && frame.images.get(image).is_some_and(|target| {
@@ -911,7 +920,14 @@ impl SceneExecutionView {
             None
         };
         let mut overlay_error = None;
-        let result = if effects.has_volumes() || world_draw.is_some() {
+        let fire = gpu.fire.prepare(
+            frame.context,
+            &snapshot.effect_inputs,
+            frame.encoder,
+            camera,
+            &mut gpu.view,
+        )?;
+        let result = if effects.has_volumes() || world_draw.is_some() || fire {
             gpu.renderer.encode_with_linear_depth_overlay(
                 &mut gpu.view,
                 frame.encoder,
@@ -951,6 +967,10 @@ impl SceneExecutionView {
                             gpu.gaussian.encode_in_linear_pass(&mut pass);
                         }
                     }
+                    if let Err(error) = gpu.fire.encode(encoder, camera, hdr, depth) {
+                        overlay_error = Some(error);
+                        return;
+                    }
                     if let Err(error) = gpu.effects.encode_with_depth(&effects, encoder, hdr, depth)
                     {
                         overlay_error = Some(error.to_string());
@@ -977,9 +997,11 @@ impl SceneExecutionView {
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        gpu.fire.mark_encoded(result.is_ok());
         if result.is_ok() {
             gpu.rendered = Some(render_key);
-            gpu.awaiting_world_present = !world_keys.is_empty() || !gpu.world_keys.is_empty();
+            gpu.awaiting_world_present =
+                fire || !world_keys.is_empty() || !gpu.world_keys.is_empty();
             gpu.world_keys = world_keys;
             gpu.world_input = (!input_panels.is_empty()).then(|| {
                 Arc::new(super::world_ui::WorldUiPresentation {

@@ -106,6 +106,23 @@ impl PrefabDocument {
                 .as_ref()
                 .is_none_or(|old| !Arc::ptr_eq(old, snapshot))
         {
+            // Read-only prefab previews have no display selector. Keep the original
+            // unlit profile for other assets, and use the Scene rig for fire receivers.
+            use cell_3d::display::{DisplayPreset, DisplayRequest, LightingSource, ViewPurpose};
+            let mut request = ScenePreview::default_display_request();
+            if snapshot.effects.values().any(|fx| fx.has_fire()) {
+                request =
+                    DisplayRequest::preset(DisplayPreset::EditPreview, ViewPurpose::SceneEdit);
+                if snapshot.projection.lights.is_empty()
+                    && snapshot.projection.area_lights.is_empty()
+                {
+                    request.lighting = LightingSource::StudioLights;
+                }
+            }
+            if let Err(error) = self.preview.set_display_request(request) {
+                self.error = Some(error);
+                return;
+            }
             self.preview.accept_snapshot(snapshot);
             self.preview.fit_requested = true;
             self.data = Some(snapshot.clone());
@@ -244,6 +261,12 @@ impl PrefabDocument {
             self.error = Some(error);
             frame.images.unregister(self.image);
         }
+    }
+    pub fn fire_needs_redraw(&self) -> bool {
+        self.active && self.error.is_none() && self.preview.fire_needs_redraw()
+    }
+    pub fn gpu_frame_presented(&mut self) {
+        self.preview.gpu_frame_presented();
     }
     pub fn suspend_gpu_preparation(&mut self) {
         self.preview.suspend_gpu_preparation();

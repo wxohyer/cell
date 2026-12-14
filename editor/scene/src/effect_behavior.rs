@@ -148,8 +148,7 @@ impl BehaviorHost<EffectBehaviorResource, EffectBehaviorTarget> for EffectBehavi
             }
         } else if let Some(emitter) = self
             .effect
-            .emitters
-            .iter()
+            .emitters()
             .find(|emitter| effect_emitter_ref(asset, &emitter.id) == *reference)
         {
             EffectBehaviorTarget::Emitter {

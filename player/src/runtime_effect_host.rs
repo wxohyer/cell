@@ -78,7 +78,7 @@ impl EffectOwnerRecord {
         self.playback.paused = false;
         self.playback.anchor_transforms.clear();
         if let Some(effect) = &self.effect {
-            for e in &effect.emitters {
+            for e in effect.emitters() {
                 self.playback.emitter_enabled.insert(e.id.clone(), true);
                 self.playback
                     .emitter_rates
@@ -188,7 +188,7 @@ impl RuntimeEffectHost {
             resource: owner_asset,
             definition: blueprint_definition::DefinitionId::from_raw(owner_asset),
         };
-        let mut sources = Vec::with_capacity(1 + effect.anchors.len() + effect.emitters.len());
+        let mut sources = Vec::with_capacity(1 + effect.anchors.len() + effect.emitter_count());
         sources.push(LocalSource {
             owner: source_owner,
             kind: ObjectKind::EffectInstance,
@@ -201,7 +201,7 @@ impl RuntimeEffectHost {
                 object: effect_anchor_object_id(owner_asset, &anchor.id),
             });
         }
-        for emitter in &effect.emitters {
+        for emitter in effect.emitters() {
             sources.push(LocalSource {
                 owner: source_owner,
                 kind: ObjectKind::EffectEmitter,
@@ -219,7 +219,7 @@ impl RuntimeEffectHost {
     ) -> Result<Vec<OwnerLocalSource>, String> {
         let effect = self.stage_effect(owner, asset)?;
         let owner_asset = asset.key.asset.into_raw();
-        let mut sources = Vec::with_capacity(1 + effect.anchors.len() + effect.emitters.len());
+        let mut sources = Vec::with_capacity(1 + effect.anchors.len() + effect.emitter_count());
         sources.push(OwnerLocalSource {
             owner: site,
             kind: ObjectKind::EffectInstance,
@@ -232,7 +232,7 @@ impl RuntimeEffectHost {
                 object: effect_anchor_object_id(owner_asset, &anchor.id),
             });
         }
-        for emitter in &effect.emitters {
+        for emitter in effect.emitters() {
             sources.push(OwnerLocalSource {
                 owner: site,
                 kind: ObjectKind::EffectEmitter,
@@ -283,7 +283,7 @@ impl RuntimeEffectHost {
                 anchor.id.clone(),
             );
         }
-        for emitter in &effect.emitters {
+        for emitter in effect.emitters() {
             record.emitter_ids.insert(
                 effect_emitter_object_id(owner_asset, &emitter.id),
                 emitter.id.clone(),
@@ -735,12 +735,16 @@ mod tests {
         let mut effect = ParticlePreset::Fountain.build("Runtime FX");
         effect.play_mode = PlayMode::Once;
         effect.duration_ticks = 60; // 0.5 s, valid 120 Hz analytical effect
-        effect.emitters.truncate(1);
-        effect.emitters[0].window = [0, 30];
-        effect.emitters[0].lifetime_ticks = [30, 30];
-        effect.emitters[0].bursts.clear();
+        effect.systems[0]
+            .particles_mut()
+            .unwrap()
+            .emitters
+            .truncate(1);
+        effect.emitter_mut(0).unwrap().window = [0, 30];
+        effect.emitter_mut(0).unwrap().lifetime_ticks = [30, 30];
+        effect.emitter_mut(0).unwrap().bursts.clear();
         let anchor_id = effect.anchors[0].id.clone();
-        let emitter_id = effect.emitters[0].id.clone();
+        let emitter_id = effect.emitter(0).unwrap().id.clone();
 
         let endpoint_source = FrozenResourceRef {
             project: project.into_raw(),

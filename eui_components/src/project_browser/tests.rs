@@ -39,7 +39,7 @@ fn resource_creation_menu_uses_each_template_capability_and_retires_stale_action
         2
     );
     assert!(create.children[4].label.starts_with("创建渲染配方"));
-    assert!(create.children[5].label.starts_with("创建粒子系统"));
+    assert!(create.children[5].label.starts_with("创建特效"));
     let menu = browser.context.menu.id();
     let action = |id| {
         UiAction::new(menu, UiActionKind::SelectionChanged).with_value(UiActionValue::Selection {

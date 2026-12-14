@@ -11,7 +11,9 @@ python3 scripts/check_environment.py
 cargo run --locked -p cell_editor
 ```
 
-桌面可以从文件菜单打开 `.cell` 工程，也可为本次启动指定已有工程：
+桌面可以从文件菜单打开工程，也可以把单个 `.cell` 项目拖到开始页，松开后按正常流程打开。若当前项目有未保存的修改，切换前会提示确认。项目打开后，开始页右列显示创建场景、创建 UI、创建蓝图和项目设置，空间不足时合并为单列。
+
+也可为本次启动指定已有工程：
 
 ```bash
 CELL_PROJECT_PATH=/absolute/Example.cell CELL_PROJECT_ACCESS=read-only cargo run --locked -p cell_editor

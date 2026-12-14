@@ -386,6 +386,7 @@ impl SceneEffects {
         let limits = render::effects::EffectRenderLimits::default();
         let mut particles = 0usize;
         let mut surfaces = 0usize;
+        let mut fire = 0usize;
         let mut volumes = 0usize;
         let mut volume_ray_steps = 0usize;
         let mut frame_bytes = 0usize;
@@ -547,6 +548,9 @@ impl SceneEffects {
             }
             .map_err(|e| e.to_string())?;
             let budget_error = || "场景特效累计样本超过预算".to_owned();
+            fire = fire
+                .checked_add(frame.fire.len())
+                .ok_or_else(budget_error)?;
             particles = particles
                 .checked_add(frame.particles.len())
                 .ok_or_else(budget_error)?;
@@ -583,6 +587,7 @@ impl SceneEffects {
                     .ok_or_else(budget_error)?;
             }
             if frames.len() >= limits.max_instances
+                || fire > render::fire_scene::MAX_SCENE_FIRE_SYSTEMS
                 || particles > limits.max_particles
                 || surfaces > limits.max_surfaces
                 || volumes > limits.max_volumes

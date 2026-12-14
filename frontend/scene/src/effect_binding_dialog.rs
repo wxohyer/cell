@@ -19,7 +19,10 @@ use eui::{
     WidgetRef,
 };
 use math::Vec2;
-use scene_editor::{AssetResourceSnapshot, SceneEditTarget, SceneResourceSnapshot};
+use scene_editor::{
+    AssetResourceSnapshot, SceneEditTarget, SceneResourceSnapshot, SceneRootKind,
+    SceneSourceProvenance,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -33,10 +36,10 @@ pub trait EffectBindingHost {
     fn scene_selected_entity(&self) -> Option<SceneEntityId>;
     fn has_project_write_access(&self) -> bool;
     fn can_modify_project(&self) -> bool;
-    fn scene_effect_options(&self) -> Result<Vec<(ResourceVersion, String)>, String>;
-    fn effect_preview(&self, asset: AssetId) -> Option<Arc<AssetResourceSnapshot>>;
+    fn scene_effect_options(&self) -> Result<Vec<(AssetRef, String)>, String>;
+    fn effect_preview(&self, reference: AssetRef) -> Option<Arc<AssetResourceSnapshot>>;
     fn effect_preview_error(&self, asset: AssetId) -> Option<&str>;
-    fn request_effect_preview(&mut self, asset: AssetId);
+    fn request_effect_preview(&mut self, reference: AssetRef);
     fn set_effect_at_revision(
         &mut self,
         target: SceneEditTarget,
@@ -118,7 +121,6 @@ struct ClockChoice {
 struct Draft {
     component: Option<SceneComponentId>,
     binding: EffectComponent,
-    version: ResourceVersion,
     definition: Option<Arc<EffectAsset>>,
     numbers: BTreeMap<NumberField, String>,
     read_only: Option<String>,
@@ -142,7 +144,7 @@ pub struct EffectBindingDialog {
     message: String,
     baseline: Option<Baseline>,
     draft: Option<Draft>,
-    resources: Vec<(ResourceVersion, String)>,
+    resources: Vec<(AssetRef, String)>,
     components: Vec<(SceneComponentId, EffectComponent)>,
     targets: Vec<TargetChoice>,
     clocks: Vec<ClockChoice>,
@@ -279,21 +281,24 @@ impl EffectBindingDialog {
             self.message = error;
         }
         if !self.stale && self.draft.as_ref().is_some_and(|d| d.definition.is_none()) {
-            let version = self.draft.as_ref().unwrap().version;
-            if let Some(snapshot) = controller.effect_preview(version.asset) {
+            let reference = self.draft.as_ref().unwrap().binding.effect;
+            if let Some(snapshot) = controller.effect_preview(reference) {
                 let baseline = self.baseline.as_ref().unwrap();
                 if snapshot.project != baseline.target.project
                     || snapshot.project_revision != baseline.target.expected_project_revision
-                    || snapshot.root != version
+                    || snapshot.root.asset != reference.asset
+                    || reference
+                        .revision
+                        .is_some_and(|pin| pin != snapshot.root.revision)
                 {
                     self.message = "特效读取版本与草稿基线不一致；请取消后重新打开".into();
                     self.stale = true;
-                } else if let Some(definition) = snapshot.effects.get(&version) {
+                } else if let Some(definition) = snapshot.effects.get(&snapshot.root) {
                     self.message.clear();
                     self.install_definition(definition.clone());
                     self.rebuild(ui);
                 }
-            } else if let Some(error) = controller.effect_preview_error(version.asset) {
+            } else if let Some(error) = controller.effect_preview_error(reference.asset) {
                 self.message = error.to_owned();
             }
         }
@@ -427,16 +432,15 @@ impl EffectBindingDialog {
             Some(index) => Some(self.components.get(index).cloned().ok_or("无效特效组件")?),
             None => None,
         };
-        let (component, binding, version) = if let Some((component, binding)) = existing {
-            let version =
-                resolve(&baseline.snapshot, binding.effect).ok_or("现有特效版本不在授权快照中")?;
-            if !self.resources.iter().any(|(v, _)| *v == version) {
+        let (component, binding) = if let Some((component, binding)) = existing {
+            resolve(&baseline.snapshot, binding.effect).ok_or("现有特效版本不在授权快照中")?;
+            if !self.resources.iter().any(|(r, _)| *r == binding.effect) {
                 self.resources
-                    .push((version, "现有绑定 · 固定资源版本".into()));
+                    .push((binding.effect, "现有绑定 · 保留资源引用".into()));
             }
-            (Some(component), binding, version)
+            (Some(component), binding)
         } else {
-            let Some((version, _)) = self.resources.first().cloned() else {
+            let Some((reference, _)) = self.resources.first().cloned() else {
                 self.draft = None;
                 self.message = "项目中还没有特效文件，请先导入 .fx 后重新打开".into();
                 return Ok(());
@@ -444,10 +448,7 @@ impl EffectBindingDialog {
             (
                 None,
                 EffectComponent {
-                    effect: AssetRef {
-                        asset: version.asset,
-                        revision: Some(version.revision),
-                    },
+                    effect: reference,
                     enabled: true,
                     seed_override: None,
                     tint: [1.; 4],
@@ -459,19 +460,16 @@ impl EffectBindingDialog {
                     clip_phase_maps: vec![],
                     phase_offset_ticks: 0,
                 },
-                version,
             )
         };
-        let read_only = binding
-            .targets()
-            .any(|t| matches!(t, EffectTarget::PrefabLocal { .. }))
-            .then(|| {
-                "此绑定含 PrefabLocal 目标，本弹窗仅显示；请在 Prefab 定义中编辑。".to_owned()
-            });
+        let read_only = (baseline.snapshot.root_kind != SceneRootKind::Prefab
+            && binding
+                .targets()
+                .any(|t| matches!(t, EffectTarget::PrefabLocal { .. })))
+        .then(|| "此绑定含 PrefabLocal 目标，本弹窗仅显示；请在 Prefab 定义中编辑。".to_owned());
         let mut draft = Draft {
             component,
             binding,
-            version,
             definition: None,
             numbers: BTreeMap::new(),
             read_only,
@@ -487,16 +485,12 @@ impl EffectBindingDialog {
         index: usize,
         controller: &mut dyn EffectBindingHost,
     ) -> Result<(), String> {
-        let version = self.resources.get(index).ok_or("无效特效资源")?.0;
+        let reference = self.resources.get(index).ok_or("无效特效资源")?.0;
         let draft = self.draft.as_mut().ok_or("请先选择特效组件")?;
-        if version == draft.version {
+        if reference == draft.binding.effect {
             return Ok(());
         }
-        draft.version = version;
-        draft.binding.effect = AssetRef {
-            asset: version.asset,
-            revision: Some(version.revision),
-        };
+        draft.binding.effect = reference;
         draft.definition = None;
         draft.rebind_anchors = true;
         self.load_definition(controller);
@@ -506,16 +500,16 @@ impl EffectBindingDialog {
         let Some(draft) = &self.draft else {
             return;
         };
-        let version = draft.version;
+        let reference = draft.binding.effect;
         if let Some(definition) = self
             .baseline
             .as_ref()
-            .and_then(|b| b.snapshot.effects.get(&version))
+            .and_then(|b| b.snapshot.effects.get(&resolve(&b.snapshot, reference)?))
             .cloned()
         {
             self.install_definition(definition);
         } else {
-            controller.request_effect_preview(version.asset);
+            controller.request_effect_preview(reference);
         }
     }
     fn install_definition(&mut self, definition: Arc<EffectAsset>) {
@@ -757,10 +751,11 @@ impl EffectBindingDialog {
             .and_then(|d| d.component)
             .and_then(|id| self.components.iter().position(|(c, _)| *c == id))
             .map_or(0, |i| i + 1);
-        let resource_index = self
-            .draft
-            .as_ref()
-            .and_then(|d| self.resources.iter().position(|(v, _)| *v == d.version));
+        let resource_index = self.draft.as_ref().and_then(|d| {
+            self.resources
+                .iter()
+                .position(|(r, _)| *r == d.binding.effect)
+        });
         let name = self
             .baseline
             .as_ref()
@@ -1317,7 +1312,10 @@ fn add_clock(
                 (
                     AssetRef {
                         asset: *asset,
-                        revision: Some(version.revision),
+                        revision: match snapshot.resource_provenance(*version) {
+                            Some(SceneSourceProvenance::Author { .. }) => None,
+                            _ => Some(version.revision),
+                        },
                     },
                     format!("{} · {:.3}s", animation.clip.name, animation.clip.duration),
                 )

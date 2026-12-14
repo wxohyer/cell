@@ -35,6 +35,14 @@ pub(super) struct LightUniform {
     color_intensity: [f32; 4],
     cone: [f32; 4],
 }
+/// GPU lights occupy the buffer prefix. Six column-major view-projection
+/// matrices per source start at faces_offset, in +X,-X,+Y,-Y,+Z,-Z order.
+pub(crate) struct GpuLightBatch {
+    pub buffer: wgpu::Buffer,
+    pub count: usize,
+    pub faces_offset: u64,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct CameraUniform {
@@ -52,6 +60,55 @@ pub(super) struct CameraUniform {
     lights: [LightUniform; super::area_lighting::MAX_RENDER_LIGHTS],
 }
 impl CameraUniform {
+    pub(super) fn scattering_sun(&self) -> ([f32; 4], [f32; 4]) {
+        let mut sun = ([0.; 4], [0.; 4]);
+        let mut peak = 0.;
+        for light in &self.lights[..self.light_count()] {
+            if light.position_kind[3] != 0. {
+                continue;
+            }
+            let [r, g, b, power] = light.color_intensity;
+            let energy = (r * 0.2126 + g * 0.7152 + b * 0.0722) * power;
+            if energy > peak {
+                peak = energy;
+                let [x, y, z, _] = light.direction_range;
+                sun = ([-x, -y, -z, 0.], [r * power, g * power, b * power, 0.]);
+            }
+        }
+        sun
+    }
+    pub(super) fn scattering_eye(&self) -> [f32; 4] {
+        if self.eye[3] != 0. {
+            self.eye
+        } else {
+            let [x, y, z, _] = self.forward;
+            [x, y, z, 0.]
+        }
+    }
+
+    pub(super) fn light_count(&self) -> usize {
+        self.settings[2] as usize
+    }
+
+    /// Reserve only unused slots after the complete authored/preview rig. Keep
+    /// one primary light per batch before spending spare slots on secondary lights.
+    pub(super) fn reserve_gpu_lights(&mut self, batches: &mut [GpuLightBatch]) -> u64 {
+        let mut used = self.light_count();
+        let offset = std::mem::offset_of!(Self, lights) + used * size_of::<LightUniform>();
+        let batch_count = batches.len();
+        for (i, batch) in batches.iter_mut().enumerate() {
+            let free = self.lights.len() - used;
+            let others = batch_count - i - 1;
+            batch.count = batch
+                .count
+                .min(free.saturating_sub(others).max(1))
+                .min(free);
+            used += batch.count;
+        }
+        self.settings[2] = used as f32;
+        offset as u64
+    }
+
     pub(super) fn apply_raster_filters(&mut self, filters: super::RasterFilters) {
         // forward.xyz is a direction; w was padding. Keep the camera ABI and
         // all existing upload budgets unchanged, including the shadow camera.

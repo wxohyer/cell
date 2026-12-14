@@ -15,6 +15,7 @@ pub enum TextureFormat {
     Bgra8UnormSrgb,
     Rgba16Float,
     R32Float,
+    R16Float,
     R8Unorm,
     Depth32Float,
 }

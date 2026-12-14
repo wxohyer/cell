@@ -24,7 +24,7 @@ CLI 参数见[无窗口配方命令](../app/cell_editor/docs/render-recipe-cli.m
   可显式启用内置 HDR 工作室 IBL 与[单主方向光阴影](docs/directional-shadows.md)。
 - [实时透射预览](docs/raster-transmission.md)：薄片/实体折射、屏幕颜色粗糙过滤与厚度吸收近似。
 - [厚玻璃与粗糙玻璃](docs/solid-glass.md)：正式路径追踪的闭合几何、介质边界与有限能力。
-- `effects`：课件粒子和 UV 代理表面；见[特效绘制合同](docs/courseware-effects.md)。`fire_preview`：供宿主组合的 [Fire](../fire/README.md) 烟火 GPU 预览。
+- `effects`：课件粒子和 UV 代理表面；见[特效绘制合同](docs/courseware-effects.md)。`fire_preview` 和 `fire_scene` 负责 [Fire](../fire/README.md) 的定义转换、稀疏求解、动态点光、[烟火点光阴影](docs/courseware-effects.md#烟火点光阴影)和场景深度合成。
 - `pathtrace`：默认关闭的[统一 PBR 路径追踪核心](docs/path-tracing.md)，由宿主驱动离屏准备、编码与完成（SAH BVH、Skyline 贴图图集、空间功率 LightTree、GPU 实时 3D Turquin 多散射 LUT、模块化特化 Megakernel 与零延迟 HDR Resolve）。
 - [毅力号同场景光追对照](docs/pathtrace-rover-comparison.md)记录与 three-gpu-pathtracer 的画质、采样及降噪耗时。
 - [九组材质与 HDR 光追对照](docs/pathtrace-material-hdr-comparison.md)分离法线方向、最终锐化与降噪开销。

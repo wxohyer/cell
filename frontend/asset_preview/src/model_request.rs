@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Duration};
 use web_time::Instant;
 
-use cell_3d::projection::ResourceVersion;
+use cell_3d::asset::AssetRef;
 use cell_project::ProjectRevision;
 use db::{AssetId, ProjectId};
 
@@ -12,12 +12,13 @@ use crate::{model_data::ModelPreviewData, preview_read::PreviewReadError};
 const MAX_BUSY_RETRIES: u8 = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-/// 模型预览的项目、项目修订、资源精确版本和请求代际身份。
+/// 模型预览的项目、项目修订、资源引用和请求代际身份。
+/// 只有特效绑定可用浮动引用读取当前已确认作者版本，浏览器预览始终固定保存版本。
 pub struct ModelPreviewKey {
     pub project: ProjectId,
     pub project_revision: ProjectRevision,
     pub generation: u64,
-    pub model: ResourceVersion,
+    pub model: AssetRef,
 }
 
 #[derive(Default)]
@@ -173,11 +174,32 @@ mod tests {
             project: ProjectId::from_bytes(1_u128.to_be_bytes()).unwrap(),
             project_revision: ProjectRevision::new(7),
             generation,
-            model: ResourceVersion {
+            model: AssetRef {
                 asset: asset(2),
-                revision: db::AssetRevisionId::from_bytes(3_u128.to_be_bytes()).unwrap(),
+                revision: Some(db::AssetRevisionId::from_bytes(3_u128.to_be_bytes()).unwrap()),
             },
         }
+    }
+
+    #[test]
+    fn effect_binding_rejects_saved_receipts_on_the_same_project_revision() {
+        let mut interest = ModelPreviewInterest::default();
+        let target = key(interest.generation());
+        assert!(interest.request(
+            target.model.asset,
+            Some(target.project),
+            Some(target.project_revision),
+        ));
+        let saved = key(interest.generation());
+        interest.set_key(saved);
+        assert!(interest.accepts(saved));
+        let mut author = saved;
+        author.model.revision = None;
+        assert!(interest.set_key(author));
+        assert!(interest.accepts(author));
+        assert!(!interest.accepts(saved));
+        interest.reset();
+        assert!(!interest.accepts(author));
     }
 
     #[test]

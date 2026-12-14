@@ -296,7 +296,10 @@ pub(super) fn restyle(effects: &mut [EffectFixture]) -> Result<Vec<ModelFixture>
         if fixture.key == "NativeFlipbook" {
             continue;
         }
-        for e in d["emitters"].as_array_mut().unwrap() {
+        for e in d["systems"][0]["kind"]["definition"]["emitters"]
+            .as_array_mut()
+            .unwrap()
+        {
             if e["id"].as_str().unwrap_or("") == "ignition" {
                 e["bursts"][0]["count"] = json!(3);
                 e["lifetime_ticks"] = json!([24, 30]);
@@ -307,7 +310,7 @@ pub(super) fn restyle(effects: &mut [EffectFixture]) -> Result<Vec<ModelFixture>
                 e["color_over_life"] = json!([{"u":0,"value":[0.6,0.85,1,1]},{"u":0.25,"value":[0.22,0.5,1,0.9]},{"u":1,"value":[0.04,0.18,1,0]}]);
             }
         }
-        d["emitters"]
+        d["systems"][0]["kind"]["definition"]["emitters"]
             .as_array_mut()
             .unwrap()
             .retain(|e| e["id"] == "ignition");

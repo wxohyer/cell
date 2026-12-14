@@ -9,7 +9,7 @@ Quality 的 shadows 请求映射到 Low 512、Balanced 1024、High 2048 分辨�
 Scene 使用亮度与强度乘积最大的非零方向光，相同强度按稳定身份排序；索引对应
 CameraUniform 中的实际光源，不更换整个场景灯光。StudioLights 使用现有工作室首盏方向光。
 Scene 中只有 Point 或没有有效方向光时返回 `NoDirectionalLight`，不会凭空增加作者灯光。
-只使用一张主阴影图，不包含 cascade、点光源阴影或完整环境阴影积分。没有可用的主方向光时，
+主光只使用一张阴影图，未实现级联或完整环境阴影积分。[烟火点光阴影](courseware-effects.md#烟火点光阴影)可以独立启用，也能与主光共存。没有可用的主方向光时，
 高档 PBR 启用了有方向性的 IBL 才复用这张图，估计环境主瓣的局部可见性。方向来自按立体角采样的
 亮度一阶矩，并跟随 HDR 旋转；均匀或全黑环境不启用。低、中档不启用这条路径。
 
@@ -35,7 +35,7 @@ Model 预览没有这两个作品字段，默认均为 true。接收开关放在
 默认 raster bias 为 constant 2 / slope 2；公开 receiver_bias 与 normal_bias 使用地图归一化深度，
 可调范围分别为 0–0.05、0–0.1。默认值为 0.0005、0.0015。它们是显示参数，不修改作品。
 直接阴影请求关闭后，只有满足高档环境模式条件才保留 ShadowDepth，否则退役地图；已提交帧仍由
-FramePins 保活。场景中已有方向光阴影时优先沿用它，不叠加第二张图。
+FramePins 保活。场景中已有方向光阴影时优先沿用它，环境模式不会另建一张图。
 
 ## 视锥与预算
 
@@ -54,7 +54,7 @@ shadow_draw_calls 是实际投影几何提交数。opaque driver 对象字节仍
 
 `view.shadow_status()` 区分 Disabled、Active、EnvironmentVisibility、NoDirectionalLight、NoCasters、NoReceivers、
 BoundsBudget、DeviceLimits、Budget、InvalidBounds。`ResolvedRenderPlan.actual.shadows` 表示
-显示策略允许已实现的阴影能力；实际场景是否有可用主光与额度，以这个视图状态为准。
+显示策略允许阴影。该状态只描述主光。烟火点光另见 `StaticViewStats.point_shadow_lights`，在 `NoDirectionalLight` 下仍可生效。
 
 ## 验收
 

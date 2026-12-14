@@ -107,11 +107,6 @@ impl EditorDocuments {
                     .views
                     .cancel_input_drafts(ui.runtime_mut().scene_mut());
             }
-            if let Surface::Preview(document) = &mut record.surface
-                && let asset_preview::document::PreviewDocument::Effect(view) = document.as_mut()
-            {
-                view.cancel_unconfirmed_author_draft(ui);
-            }
             if let Some(SceneDocumentView { preview, .. }) = record.surface.scene_mut() {
                 preview.interaction.cancel_unconfirmed_draft();
                 preview.orbit.cancel_pan_inertia();

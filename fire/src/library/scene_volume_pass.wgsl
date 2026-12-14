@@ -13,6 +13,7 @@ struct SceneVolumeFrame {
     viewport: vec4f,
     display: vec4f,
     divisors: vec4f,
+    tint: vec4f,
 };
 
 @group(0) @binding(0) var<uniform> frame: SceneVolumeFrame;
@@ -84,7 +85,7 @@ fn brick_overlay(uv: vec2f, depth: f32) -> vec4f {
 fn volume_fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
     let uv = pixel.xy / frame.viewport.xy;
     let depth = textureLoad(opaque_depth, vec2i(pixel.xy), 0);
-    let color = fireProSceneVolume(
+    let integrated = fireProSceneVolume(
         fields, smoke_field, frame.divisors.x, frame.divisors.y, pages, boxes, frame.grid,
         frame.sampling.z, velocity_field, solver_field, linear_sampler, incident, occupancy,
         spectrum, slices, frame.display.w, frame.inverse_view_projection, frame.optical,
@@ -93,6 +94,7 @@ fn volume_fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
         frame.material_params, frame.display.x,
         frame.display.yz,
     );
+    let color = vec4f(integrated.rgb * frame.tint.rgb, integrated.a) * frame.tint.a;
     if frame.divisors.z > 0.5 {
         let overlay = brick_overlay(uv, depth);
         return overlay + color * (1.0 - overlay.a);

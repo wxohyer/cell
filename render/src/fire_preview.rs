@@ -13,7 +13,9 @@ use cell_fire::{
         scene_volume_renderer::SceneVolumeRenderer,
     },
 };
+use math::core::{Affine3d, Mat4, Vec4};
 
+use crate::three_d::StaticCamera;
 pub use cell_fire::library::scene_volume_renderer::VolumeView;
 
 pub const OPTIONAL_FEATURES: wgpu::Features =
@@ -48,6 +50,7 @@ pub struct FirePreview {
     format: wgpu::TextureFormat,
     material: Option<&'static str>,
     encoded_unconfirmed: bool,
+    lighting_prepared: bool,
 }
 
 impl FirePreview {
@@ -76,10 +79,11 @@ impl FirePreview {
             queue: queue.clone(),
             limits,
             solver: None,
-            volume: SceneVolumeRenderer::new(device, queue, format)?,
+            volume: create_volume(device, queue, format, None)?,
             format,
             material: None,
             encoded_unconfirmed: false,
+            lighting_prepared: false,
         })
     }
 
@@ -91,8 +95,7 @@ impl FirePreview {
     ) -> Result<()> {
         if (self.format, self.material) != (format, material) {
             validate_format(&self.device, format)?;
-            let volume =
-                SceneVolumeRenderer::with_material(&self.device, &self.queue, format, material)?;
+            let volume = create_volume(&self.device, &self.queue, format, material)?;
             self.volume = volume;
             self.format = format;
             self.material = material;
@@ -142,22 +145,120 @@ impl FirePreview {
         encoder: &mut wgpu::CommandEncoder,
         view: &VolumeView<'_>,
     ) -> Result<()> {
+        self.encode_tinted(scene, encoder, view, [1.; 4])
+    }
+
+    /// 将局部烟火场投影到 Scene / Prefab 的线性 HDR 目标，使用宿主不透明深度。
+    /// 锚点矩阵按列存储，RGB 已乘实例强度，alpha 控制整个体积的淡入淡出。
+    /// 同一实例在一次提交中只能编码一个视图。
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_transformed(
+        &mut self,
+        scene: &FireSimulation,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: StaticCamera,
+        local_to_world: [[f64; 4]; 4],
+        mut tint: [f32; 4],
+        color: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+    ) -> Result<()> {
+        ensure!(
+            self.format == wgpu::TextureFormat::Rgba16Float,
+            "场景烟火要求线性 HDR 目标"
+        );
+        ensure!(
+            tint.iter().all(|v| v.is_finite() && *v >= 0.),
+            "烟火实例颜色无效"
+        );
+        tint[3] = tint[3].min(1.);
+        let (inverse_view_projection, sunlight) = scene_projection(camera, local_to_world)?;
+        let view = VolumeView {
+            inverse_view_projection,
+            size: [color.texture().width(), color.texture().height()],
+            color,
+            depth,
+            sunlight,
+            sunlight_color: [1.; 4],
+            ambient: [0.1, 0.1, 0.1, 0.15],
+            material_params: [0.; 4],
+        };
+        self.encode_tinted(scene, encoder, &view, tint)
+    }
+
+    pub(crate) fn scattering_target(
+        &mut self,
+        transport: &cell_fire::engine::scattering::transport::SmokeTransport,
+    ) -> cell_fire::engine::scattering::ScatteringTarget {
+        // Discard pending scene lighting if the host abandons this encoder.
+        self.encoded_unconfirmed = true;
+        self.lighting_prepared = true;
+        self.volume.transport_target(transport)
+    }
+
+    /// A host can abandon the encoder after preparing lights but before the
+    /// overlay. A subsequent unlit frame must not inherit that preparation.
+    pub(crate) fn begin_scene_frame(&mut self) {
+        if self.encoded_unconfirmed {
+            self.volume.invalidate();
+            self.encoded_unconfirmed = false;
+        }
+        self.lighting_prepared = false;
+    }
+
+    /// Prepare the emission reduction before drawing opaque geometry. The
+    /// volume pass reuses these same lighting tiles in this command encoder.
+    pub(crate) fn encode_scene_lighting(
+        &mut self,
+        scene: &FireSimulation,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: StaticCamera,
+        local_to_world: [[f64; 4]; 4],
+        smoke_slot: Option<u32>,
+    ) -> Result<cell_fire::library::scene_volume_renderer::SceneLighting> {
+        let solver = self.solver.as_ref().context("稀疏烟火预览尚未准备")?;
+        ensure!(
+            solver.grid() == scene.grid(),
+            "稀疏烟火预览网格与场景不匹配"
+        );
+        let (_, sunlight) = scene_projection(camera, local_to_world)?;
+        self.encoded_unconfirmed = true;
+        self.lighting_prepared = true;
+        scene.encode_scene_lighting(
+            &self.queue,
+            encoder,
+            solver,
+            &mut self.volume,
+            sunlight,
+            smoke_slot,
+        )
+    }
+
+    fn encode_tinted(
+        &mut self,
+        scene: &FireSimulation,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &VolumeView<'_>,
+        tint: [f32; 4],
+    ) -> Result<()> {
         let solver = self.solver.as_ref().context("稀疏烟火预览尚未准备")?;
         ensure!(
             solver.grid() == scene.grid(),
             "稀疏烟火预览网格与场景不匹配"
         );
         validate_targets(self.format, view)?;
-        if self.encoded_unconfirmed {
+        let prepared = std::mem::take(&mut self.lighting_prepared);
+        if self.encoded_unconfirmed && !prepared {
             // 上次编码器被宿主放弃时，重新生成依赖真实提交的光照缓存。
             self.volume.invalidate();
         }
         self.encoded_unconfirmed = true;
+        self.volume.set_instance_tint(tint);
         scene.encode_volume(&self.queue, encoder, solver, &mut self.volume, view)
     }
 
     pub fn submitted(&mut self) {
         if self.encoded_unconfirmed {
+            self.lighting_prepared = false;
             self.volume.submitted();
             self.encoded_unconfirmed = false;
         }
@@ -221,6 +322,78 @@ impl FirePreview {
             self.limits.tile_capacity,
         )
     }
+}
+
+fn create_volume(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    format: wgpu::TextureFormat,
+    material: Option<&str>,
+) -> Result<SceneVolumeRenderer> {
+    // 与粒子合成相同，场景的 HDR alpha 归宿主管理。
+    let mask = if format == wgpu::TextureFormat::Rgba16Float {
+        wgpu::ColorWrites::RED | wgpu::ColorWrites::GREEN | wgpu::ColorWrites::BLUE
+    } else {
+        wgpu::ColorWrites::ALL
+    };
+    SceneVolumeRenderer::with_write_mask(device, queue, format, material, mask)
+}
+
+/// 将相机相对坐标变换到求解器局部空间。体积合成和烟影共用该矩阵，
+/// 因此非均匀缩放、镜像或父级剪切都不需要另行估算射线长度。
+pub(crate) fn scene_to_local(
+    camera: StaticCamera,
+    mut local_to_world: [[f64; 4]; 4],
+) -> Result<Affine3d> {
+    ensure!(
+        local_to_world.map(|col| col[3]) == [0., 0., 0., 1.],
+        "烟火锚点必须为仿射变换"
+    );
+    for (t, origin) in local_to_world[3][..3].iter_mut().zip(camera.origin) {
+        *t -= origin;
+    }
+    Affine3d::from_columns(local_to_world.map(|[x, y, z, _]| [x, y, z]))
+        .try_inverse()
+        .context("烟火锚点不可逆")
+}
+
+fn scene_projection(
+    camera: StaticCamera,
+    local_to_world: [[f64; 4]; 4],
+) -> Result<([[f32; 4]; 4], [f32; 4])> {
+    let to_local = scene_to_local(camera, local_to_world)?;
+    let [a, b, c, d] = camera.view_projection.map(Vec4::from);
+    let inverse = Mat4::from_cols(a, b, c, d)
+        .try_inverse()
+        .context("烟火相机不可逆")?;
+    let offset = to_local.columns()[3];
+    let clip_to_local = inverse.to_cols_array_2d().map(|[x, y, z, w]| {
+        let [x, y, z] = to_local.transform_vector([x, y, z].map(f64::from));
+        let weight = f64::from(w);
+        [
+            (x + weight * offset[0]) as f32,
+            (y + weight * offset[1]) as f32,
+            (z + weight * offset[2]) as f32,
+            w,
+        ]
+    });
+    ensure!(
+        clip_to_local.iter().flatten().all(|v| v.is_finite()),
+        "烟火投影超出浮点范围"
+    );
+    // 与独立效果预览相同的世界光向，随实例旋转到求解器空间。
+    let [x, y, z] = to_local.transform_vector([4., 8., 5.]);
+    let length = x.hypot(y).hypot(z);
+    ensure!(length.is_finite() && length > 0., "烟火光照方向无效");
+    Ok((
+        clip_to_local,
+        [
+            (x / length) as f32,
+            (y / length) as f32,
+            (z / length) as f32,
+            2.,
+        ],
+    ))
 }
 
 fn validate_format(device: &wgpu::Device, format: wgpu::TextureFormat) -> Result<()> {

@@ -47,12 +47,13 @@ impl ProjectController {
                         let result = async {
                             let documents = session.document_session().expect("document project");
                             documents.authorize_document_view(source.baseline)?;
-                            let snapshot = Arc::new(super::document_project::scene_projection(
-                                &source,
-                                demand,
-                                false,
-                                &|| context.check(0).is_err(),
-                            )?);
+                            let snapshot =
+                                Arc::new(super::document_project::standalone_scene_projection(
+                                    &source,
+                                    demand,
+                                    false,
+                                    &|| context.check(0).is_err(),
+                                )?);
                             documents.authorize_document_view(source.baseline)?;
                             Ok(snapshot)
                         }
@@ -123,10 +124,13 @@ impl ProjectController {
                                 .await?,
                             ),
                         };
-                        let reader = crate::frozen_resource_input::FrozenResourceReader::new(
+                        // A live author preview, unlike an already running Player, must
+                        // still own the exact author cursor used to freeze dependencies.
+                        let reader = crate::frozen_resource_input::FrozenResourceReader::build(
                             &input,
                             session.as_ref(),
                             input.root,
+                            true,
                         )?;
                         let waiting_reader = RetryingSceneReadPort::await_busy(&reader);
                         let (plan, progress) = match plan {

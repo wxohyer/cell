@@ -13,6 +13,7 @@ mod environment_image;
 pub mod environment_texture;
 mod gizmo;
 mod lighting;
+mod lighting_scattering;
 mod lines;
 mod orbit;
 mod outline;
@@ -34,6 +35,7 @@ pub use viewport_palette::ViewportPalette;
 pub use auxiliary::StaticAuxiliaryStats;
 pub use environment::{GridPlane, StaticEnvironment};
 pub use gizmo::{GizmoMesh, GizmoVertex, MAX_GIZMO_VERTICES, SceneHighlight, StaticEditorOverlay};
+pub(crate) use lighting::GpuLightBatch;
 pub use lighting::{ShadingMode, ShadingSettings};
 /// Expand an editor-only projection candidate with the same bounded area sampling as Scene update.
 pub fn editor_projected_lights(

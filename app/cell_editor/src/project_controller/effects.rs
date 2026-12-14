@@ -1,5 +1,6 @@
 //! Device-independent Effect import and binding intents. Project remains the author authority.
 use super::*;
+use cell_3d::asset::AssetRef;
 use cell_3d::document::{EffectComponent, SceneComponentId, SceneComponentKind};
 use cell_id::IdGeneratorExt;
 use cell_project::{
@@ -10,32 +11,33 @@ use std::collections::BTreeMap;
 
 const OP: &str = "import Effect descriptor";
 impl ProjectController {
-    /// Saved Effect metadata at the current Scene read baseline. Payload loading is separately
-    /// authorized by AssetResourceSnapshot; callers retain this snapshot revision for editing.
-    pub fn scene_effect_options(
-        &self,
-    ) -> Result<Vec<(cell_3d::projection::ResourceVersion, String)>, String> {
+    /// Editable Effects follow the confirmed author at the Scene's revision.
+    /// This directory selection grants no permission to read a definition.
+    pub fn scene_effect_options(&self) -> Result<Vec<(AssetRef, String)>, String> {
         let snapshot = self.current_scene_snapshot().map_err(|e| e.status)?;
         let catalog = self.current_catalog()?;
         if catalog.project_id != snapshot.project {
             return Err("特效资源列表不属于当前项目".into());
         }
+        let session = self.session.as_ref().ok_or("未打开项目")?;
         let mut result = Vec::new();
         for asset in catalog
             .assets
             .values()
             .filter(|a| a.kind == scene_editor::effect_asset_kind())
         {
-            let Some(revision) = asset.current_revision else {
-                continue;
+            let revision = if session.document_session().is_some() {
+                None
+            } else {
+                let Some(revision) = asset.current_revision else {
+                    continue;
+                };
+                match catalog.revisions.get(&revision) {
+                    Some(record) if record.asset_id == asset.id && record.id == revision => {}
+                    _ => return Err("特效资源版本身份不一致".into()),
+                }
+                Some(revision)
             };
-            if catalog
-                .revisions
-                .get(&revision)
-                .is_none_or(|r| r.asset_id != asset.id || r.id != revision)
-            {
-                return Err("特效资源版本身份不一致".into());
-            }
             if result.len() >= 2048 {
                 return Err("特效资源过多，超出列表预算".into());
             }
@@ -45,12 +47,21 @@ impl ProjectController {
                 format!("{} · {}", asset.display_name, asset.path.as_str())
             };
             result.push((
-                cell_3d::projection::ResourceVersion {
+                AssetRef {
                     asset: asset.id,
                     revision,
                 },
                 label,
             ));
+        }
+        if session.document_session().is_some() && !result.is_empty() {
+            let assets = result
+                .iter()
+                .map(|(reference, _)| reference.asset)
+                .collect::<Vec<_>>();
+            session
+                .authorize_asset_views(snapshot.project, &assets, snapshot.project_revision)
+                .map_err(|cause| cause.to_string())?;
         }
         self.current_scene_snapshot().map_err(|e| e.status)?;
         result.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
@@ -417,16 +428,14 @@ impl scene_editor_frontend::effect_binding_dialog::EffectBindingHost for Project
     fn can_modify_project(&self) -> bool {
         ProjectController::can_modify_project(self)
     }
-    fn scene_effect_options(
-        &self,
-    ) -> Result<Vec<(cell_3d::projection::ResourceVersion, String)>, String> {
+    fn scene_effect_options(&self) -> Result<Vec<(AssetRef, String)>, String> {
         ProjectController::scene_effect_options(self)
     }
-    fn effect_preview(&self, asset: AssetId) -> Option<Arc<scene_editor::AssetResourceSnapshot>> {
-        match ProjectController::model_preview_data(self, asset)?.as_ref() {
-            ModelPreviewData::Effect(snapshot) => Some(snapshot.clone()),
-            _ => None,
-        }
+    fn effect_preview(
+        &self,
+        reference: AssetRef,
+    ) -> Option<Arc<scene_editor::AssetResourceSnapshot>> {
+        self.binding_preview_data(reference)
     }
     fn effect_preview_error(&self, asset: AssetId) -> Option<&str> {
         if ProjectController::model_preview_data(self, asset)
@@ -437,8 +446,8 @@ impl scene_editor_frontend::effect_binding_dialog::EffectBindingHost for Project
             ProjectController::model_preview_error(self, asset)
         }
     }
-    fn request_effect_preview(&mut self, asset: AssetId) {
-        ProjectController::request_model_preview(self, asset);
+    fn request_effect_preview(&mut self, reference: AssetRef) {
+        self.request_binding_preview(reference);
     }
     fn set_effect_at_revision(
         &mut self,

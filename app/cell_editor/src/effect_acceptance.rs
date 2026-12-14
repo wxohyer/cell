@@ -938,7 +938,7 @@ fn envelope(name: &str, duration: u32, periodic: bool, content: EffectContent) -
     json!({"schema_id":"cell.effect","schema_version":1,"data":{"kind":"effect","value":{
         "name":name,"profile":"teaching_v1","tick_rate":120,"duration_ticks":duration,
         "play_mode":if periodic {"periodic"} else {"once"},"seed":42,
-        "resources":resources,"anchors":anchors,"paths":paths,"emitters":emitters,"surfaces":surfaces,
+        "resources":resources,"anchors":anchors,"paths":paths,"systems":[{"id":"particles","name":"ParticleSystem","enabled":true,"kind":{"type":"particle_system","definition":{"emitters":emitters}}}],"surfaces":surfaces,
         "metadata":{"description":"Cell native teaching effects; calibrated to the reference engine; not a fluid simulation.",
             "source_tool":"Cell procedural acceptance generator","baked":false}
     }}})

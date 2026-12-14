@@ -3,7 +3,7 @@ use super::*;
 use asset_preview::model_request::{ModelPreviewInterest, ModelPreviewKey as PreviewKey};
 use asset_preview::preview_read::PreviewReadError;
 use cell_3d::{
-    asset::{AssetData, AssetDocument, VerifiedBlob},
+    asset::{AssetData, AssetDocument, AssetRef, VerifiedBlob},
     import_record::{IMPORT_RECORD_KIND, ImportRecord},
     projection::{ProjectionLimits, ResourceVersion},
 };
@@ -30,6 +30,7 @@ pub(super) struct ModelPreviewState {
     pending: Option<PreviewKey>,
     read: ReadTaskControl,
     interest: ModelPreviewInterest,
+    effect_binding: Option<AssetRef>,
 }
 impl Default for ModelPreviewState {
     fn default() -> Self {
@@ -38,6 +39,7 @@ impl Default for ModelPreviewState {
             pending: None,
             read: ReadTaskControl::default(),
             interest: ModelPreviewInterest::default(),
+            effect_binding: None,
         }
     }
 }
@@ -64,6 +66,7 @@ impl ModelPreviewState {
         self.read.cancel();
         // Keep in-flight receipts alive until consumed, including across project changes.
         self.interest.reset();
+        self.effect_binding = None;
     }
     pub(super) fn is_pending(&self) -> bool {
         self.interest
@@ -88,6 +91,30 @@ impl ProjectController {
         }
     }
     pub fn request_model_preview(&mut self, asset: AssetId) -> bool {
+        self.request_preview_source(asset, None)
+    }
+    pub(super) fn request_binding_preview(&mut self, reference: AssetRef) {
+        self.request_preview_source(reference.asset, Some(reference));
+    }
+    pub(super) fn binding_preview_data(
+        &self,
+        reference: AssetRef,
+    ) -> Option<Arc<AssetResourceSnapshot>> {
+        if self.model_previews.effect_binding != Some(reference)
+            || self.model_previews.interest.key()?.model != reference
+        {
+            return None;
+        }
+        match self.model_preview_data(reference.asset)?.as_ref() {
+            ModelPreviewData::Effect(snapshot) => Some(snapshot.clone()),
+            _ => None,
+        }
+    }
+    fn request_preview_source(&mut self, asset: AssetId, binding: Option<AssetRef>) -> bool {
+        if self.model_previews.effect_binding != binding {
+            self.model_previews.reset();
+            self.model_previews.effect_binding = binding;
+        }
         if !self.model_previews.interest.request(
             asset,
             self.current_project_id(),
@@ -185,13 +212,31 @@ impl ProjectController {
         {
             return Err("预览资源不是模型或高斯来源".into());
         }
-        let revision = asset.current_revision.ok_or("模型资源没有已保存版本")?;
         let project_revision = ProjectRevision::new(snapshot.generation);
+        if let Some(reference) = self.model_previews.effect_binding {
+            if reference.asset != id || asset.kind != scene_editor::effect_asset_kind() {
+                return Err("所选资源不是当前绑定的特效".into());
+            }
+            session.authorize_asset_views(project, &[id], project_revision)?;
+            if reference.revision.is_none() && session.document_session().is_some() {
+                return Ok(PreviewKey {
+                    project,
+                    project_revision,
+                    generation: self.model_previews.interest.generation(),
+                    model: reference,
+                });
+            }
+            if reference.revision != asset.current_revision {
+                return Err("所选特效固定版本已不可用".into());
+            }
+        }
+        let revision = asset.current_revision.ok_or("模型资源没有已保存版本")?;
         match catalog.revisions.get(&revision) {
             Some(record) if record.asset_id == id && record.id == revision => {}
-            // The directory has no raw blob inventory for a paged Effect. This only
+            // The directory has no raw blob inventory for a paged Effect or Prefab. This only
             // admits a request. The worker must prove its exact Saved root and pins.
-            None if asset.kind == scene_editor::effect_asset_kind()
+            None if (asset.kind == scene_editor::effect_asset_kind()
+                || asset.kind == AssetKind::Prefab)
                 && session.document_session().is_some() =>
             {
                 session.authorize_asset_views(project, &[id], project_revision)?;
@@ -202,9 +247,9 @@ impl ProjectController {
             project,
             project_revision,
             generation: self.model_previews.interest.generation(),
-            model: ResourceVersion {
+            model: AssetRef {
                 asset: id,
-                revision,
+                revision: Some(revision),
             },
         })
     }
@@ -447,10 +492,16 @@ async fn load_preview_with_cache(
         .assets
         .get(&key.model.asset)
         .ok_or("模型资源已不存在")?;
+    let saved = || -> Result<ResourceVersion, PreviewReadError> {
+        Ok(ResourceVersion {
+            asset: key.model.asset,
+            revision: key.model.revision.ok_or("资源预览缺少已保存版本")?,
+        })
+    };
     let data = if asset.kind == AssetKind::Model {
         let snapshot = AssetResourceSnapshot::load_with_cache(
             session.as_ref(),
-            key.model,
+            saved()?,
             AssetKind::Model,
             scene_editor::SceneSnapshotRequest {
                 project: key.project,
@@ -482,21 +533,32 @@ async fn load_preview_with_cache(
             animations,
         }
     } else if asset.kind == AssetKind::Prefab {
-        let snapshot = SceneResourceSnapshot::load_with_cache(
-            session.as_ref(),
-            key.model.asset,
-            scene_editor::SceneSnapshotRequest {
-                project: key.project,
-                revision: key.project_revision,
-                limits: SceneSnapshotLimits::default(),
-                context: context.clone().with_budget(600 * 1024 * 1024),
-            },
-            None,
-            cell_3d::display::ResourceDemand::FULL,
-            cache.clone(),
-        )
-        .await
-        .map_err(PreviewReadError::from)?;
+        let request = scene_editor::SceneSnapshotRequest {
+            project: key.project,
+            revision: key.project_revision,
+            limits: SceneSnapshotLimits::default(),
+            context: context.clone().with_budget(600 * 1024 * 1024),
+        };
+        let snapshot = if session.document_session().is_some() {
+            document_project::saved_scene_projection(
+                session.as_ref(),
+                saved()?,
+                AssetKind::Prefab,
+                request,
+                cache,
+            )
+            .await?
+        } else {
+            SceneResourceSnapshot::load_with_cache(
+                session.as_ref(),
+                key.model.asset,
+                request,
+                None,
+                cell_3d::display::ResourceDemand::FULL,
+                cache,
+            )
+            .await?
+        };
         ModelPreviewData::Prefab(Arc::new(snapshot))
     } else if asset.kind == scene_editor::effect_asset_kind() {
         let request = scene_editor::SceneSnapshotRequest {
@@ -525,7 +587,11 @@ async fn load_preview_with_cache(
                 session.as_ref(),
                 key.model.asset,
                 key.project_revision,
-                RunReadPolicy::SavedPublished,
+                if key.model.revision.is_some() {
+                    RunReadPolicy::SavedPublished
+                } else {
+                    RunReadPolicy::ConfirmedAuthor
+                },
                 RunInputLimits {
                     assets: limits.max_resources,
                     document_bytes: limits.max_descriptor_bytes,
@@ -539,12 +605,18 @@ async fn load_preview_with_cache(
             if input.project != key.project
                 || input.project_revision != key.project_revision
                 || input.root.asset != key.model.asset
-                || input.root.pinned != Some(key.model.revision)
+                || input.root.pinned != key.model.revision
                 || input.assets.get(&input.root).is_none_or(|root| {
-                    root.kind != asset.kind || root.saved_revision != input.root.pinned
+                    root.kind != asset.kind
+                        || match input.root.pinned {
+                            Some(pin) => {
+                                root.saved_revision != Some(pin) || root.author_revision.is_some()
+                            }
+                            None => root.author_revision.is_none() || input.author_cursor.is_none(),
+                        }
                 })
             {
-                return Err("特效保存版本与预览请求不一致".into());
+                return Err("特效来源与预览请求不一致".into());
             }
             let reader = crate::frozen_resource_input::FrozenResourceReader::build(
                 &input,
@@ -552,9 +624,16 @@ async fn load_preview_with_cache(
                 input.root,
                 true,
             )?;
+            // Only the frozen reader can assign a disposable version to an
+            // author document, including one which has never been saved.
+            let version = reader
+                .versions
+                .iter()
+                .find_map(|(version, source)| (*source == input.root).then_some(*version))
+                .ok_or("冻结特效版本缺失")?;
             AssetResourceSnapshot::load_with_reader(
                 &reader,
-                key.model,
+                version,
                 asset.kind.clone(),
                 request,
                 None,
@@ -565,7 +644,7 @@ async fn load_preview_with_cache(
         } else {
             AssetResourceSnapshot::load_with_cache(
                 session.as_ref(),
-                key.model,
+                saved()?,
                 asset.kind.clone(),
                 request,
                 None,
@@ -581,10 +660,10 @@ async fn load_preview_with_cache(
         let format = GaussianFormat::from_extension(extension).ok_or("高斯来源格式不支持")?;
         let mut budget = SOURCE_BYTES;
         let (bytes, proof) =
-            read_header_verified(&session, key, &catalog, key.model, &mut budget, &context).await?;
+            read_header_verified(&session, key, &catalog, saved()?, &mut budget, &context).await?;
         ModelPreviewData::Gaussian(Arc::new(GaussianPreviewResource {
             project: key.project,
-            version: key.model,
+            version: saved()?,
             cloud: if let Some(cache) = cache.as_ref() {
                 let cache_format = match format {
                     GaussianFormat::Splat => {
@@ -662,7 +741,7 @@ async fn load_animations(
     for edge in &catalog.dependencies {
         checkpoint(context)?;
         if edge.target == key.model.asset
-            && edge.pinned_revision == Some(key.model.revision)
+            && edge.pinned_revision == key.model.revision
             && catalog
                 .assets
                 .get(&edge.source)
@@ -698,7 +777,7 @@ async fn load_animations(
         let record = ImportRecord::decode(&bytes).map_err(|e| e.to_string())?;
         if !record.source_map.mappings.iter().any(|mapping| {
             mapping.target.asset == key.model.asset
-                && mapping.target.baseline_revision == Some(key.model.revision)
+                && mapping.target.baseline_revision == key.model.revision
         }) {
             continue;
         }
@@ -1034,9 +1113,9 @@ mod tests {
                     project: catalog.project_id,
                     project_revision: revision,
                     generation: 0,
-                    model: ResourceVersion {
+                    model: AssetRef {
                         asset: asset.id,
-                        revision: asset.current_revision.unwrap(),
+                        revision: asset.current_revision,
                     },
                 },
             ))

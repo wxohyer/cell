@@ -16,6 +16,7 @@ struct HistoryEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EffectAssetDiff {
     pub global_changed: bool,
+    pub systems_changed: bool,
     pub emitters_added: Vec<String>,
     pub emitters_removed: Vec<String>,
     pub emitters_modified: Vec<String>,
@@ -35,6 +36,7 @@ pub struct EffectAssetDiff {
 impl EffectAssetDiff {
     pub fn is_empty(&self) -> bool {
         !self.global_changed
+            && !self.systems_changed
             && self.emitters_added.is_empty()
             && self.emitters_removed.is_empty()
             && self.emitters_modified.is_empty()
@@ -57,6 +59,9 @@ impl EffectAssetDiff {
             return "无变更".into();
         }
         let mut parts = Vec::new();
+        if self.systems_changed {
+            parts.push("系统".to_owned());
+        }
         if self.global_changed {
             parts.push("全局".to_owned());
         }
@@ -119,13 +124,14 @@ fn fmt_group(name: &str, added: usize, removed: usize, modified: usize) -> Optio
     Some(format!("{name} {}", ops.join("/")))
 }
 
-fn diff_named_items<T: PartialEq>(
-    before: &[T],
-    after: &[T],
+fn diff_named_items<'a, T: PartialEq + 'a>(
+    before: impl IntoIterator<Item = &'a T>,
+    after: impl IntoIterator<Item = &'a T>,
     id_of: impl Fn(&T) -> &str,
 ) -> (Vec<String>, Vec<String>, Vec<String>) {
-    let before_map: BTreeMap<&str, &T> = before.iter().map(|item| (id_of(item), item)).collect();
-    let after_map: BTreeMap<&str, &T> = after.iter().map(|item| (id_of(item), item)).collect();
+    let before_map: BTreeMap<&str, &T> =
+        before.into_iter().map(|item| (id_of(item), item)).collect();
+    let after_map: BTreeMap<&str, &T> = after.into_iter().map(|item| (id_of(item), item)).collect();
 
     let mut added = Vec::new();
     let mut removed = Vec::new();
@@ -154,10 +160,12 @@ pub fn diff_effect_assets(before: &EffectAsset, after: &EffectAsset) -> EffectAs
         || before.duration_ticks != after.duration_ticks
         || before.play_mode != after.play_mode
         || before.seed != after.seed
-        || before.metadata != after.metadata;
+        || before.wind != after.wind
+        || before.metadata != after.metadata
+        || before.attachment != after.attachment;
 
     let (emitters_added, emitters_removed, emitters_modified) =
-        diff_named_items(&before.emitters, &after.emitters, |e| e.id.as_str());
+        diff_named_items(before.emitters(), after.emitters(), |e| e.id.as_str());
     let (paths_added, paths_removed, paths_modified) =
         diff_named_items(&before.paths, &after.paths, |p| p.id.as_str());
     let (anchors_added, anchors_removed, anchors_modified) =
@@ -167,6 +175,28 @@ pub fn diff_effect_assets(before: &EffectAsset, after: &EffectAsset) -> EffectAs
 
     EffectAssetDiff {
         global_changed,
+        // Emitter edits have their own summary. Compare the parent and order of
+        // surviving emitters so a move cannot disappear from the structural diff.
+        systems_changed: before.systems.len() != after.systems.len()
+            || before.systems.iter().zip(&after.systems).any(|(a, b)| {
+                a.id != b.id
+                    || a.name != b.name
+                    || a.enabled != b.enabled
+                    || a.fire() != b.fire()
+                    || match (a.particles(), b.particles()) {
+                        (Some(left), Some(right)) => left
+                            .emitters
+                            .iter()
+                            .filter(|e| !emitters_removed.iter().any(|id| id == e.id.as_str()))
+                            .map(|e| &e.id)
+                            .ne(right
+                                .emitters
+                                .iter()
+                                .filter(|e| !emitters_added.iter().any(|id| id == e.id.as_str()))
+                                .map(|e| &e.id)),
+                        _ => false,
+                    }
+            }),
         emitters_added,
         emitters_removed,
         emitters_modified,
@@ -411,7 +441,7 @@ mod tests {
         let before = ParticlePreset::SparksBurst.build("diff_test");
         let mut after = before.clone();
         after.seed = 9999;
-        after.emitters[0].rate_per_second += 10;
+        after.emitter_mut(0).unwrap().rate_per_second += 10;
 
         let diff = diff_effect_assets(&before, &after);
         assert!(diff.global_changed);

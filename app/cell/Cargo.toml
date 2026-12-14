@@ -42,6 +42,7 @@ input = { path = "../../input" }
 log = { workspace = true }
 math = { path = "../../math" }
 render = { path = "../../render" }
+wgpu = { workspace = true }
 anyhow = { workspace = true }
 web-time = { workspace = true }
 

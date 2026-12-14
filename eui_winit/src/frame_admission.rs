@@ -142,6 +142,7 @@ pub(crate) fn window_event_needs_ui_frame(event: &WindowEvent) -> bool {
         event,
         WindowEvent::Resized(_)
             | WindowEvent::ScaleFactorChanged { .. }
+            | WindowEvent::DroppedFile(_)
             | WindowEvent::Focused(_)
             | WindowEvent::KeyboardInput { .. }
             | WindowEvent::ModifiersChanged(_)

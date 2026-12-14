@@ -239,7 +239,7 @@ mod preview_budget_tests {
             let limits = StaticViewLimits::for_preview(edge, 1024 * 1024).unwrap();
             let graph = ViewGraph::compile(Features {
                 size: (edge, edge),
-                shadow_resolution: None,
+                shadows: Default::default(),
                 background: false,
                 opaque: true,
                 grid: false,

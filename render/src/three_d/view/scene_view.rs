@@ -95,6 +95,9 @@ impl StaticSceneView {
             quality: None,
             edge_antialiasing_override: None,
             scene_lights_enabled: true,
+            gpu_light_batches: Vec::new(),
+            smoke_volumes: Vec::new(),
+            volume_receivers: Vec::new(),
             transient_lights: None,
             preview_lights: None,
             studio: None,
@@ -312,6 +315,18 @@ impl StaticSceneView {
             || LightSlice::Author(self.transient_lights.as_deref().unwrap_or(accepted)),
             LightSlice::Preview,
         )
+    }
+    pub(crate) fn clear_effect_lighting(&mut self) {
+        self.gpu_light_batches.clear();
+        self.smoke_volumes.clear();
+        self.volume_receivers.clear();
+    }
+
+    /// Dynamic effect lights accompany both the Scene and studio rigs.
+    /// Explicitly unlit inspection and lighting-off views remain unchanged.
+    pub(crate) fn accepts_effect_lights(&self) -> bool {
+        self.shading.mode == ShadingMode::MaterialPreview
+            || (self.shading.mode == ShadingMode::Scene && self.scene_lights_enabled)
     }
     pub fn shading(&self) -> ShadingSettings {
         self.shading

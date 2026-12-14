@@ -32,14 +32,14 @@ fn invalid(e: impl std::fmt::Display) -> ProjectCommandError {
 const EFFECT_BODY_ROLE: u8 = 1;
 const EFFECT_BODY_KEY: [u8; 16] = [0; 16];
 
-fn default_particle_effect_document() -> AssetDocument {
+fn default_effect_document() -> AssetDocument {
     use cell_3d::asset::LocalId;
     use cell_3d::effects::*;
     let tex_id = LocalId::new("soft_particle").expect("valid local id");
     let anchor_id = LocalId::new("origin").expect("valid local id");
     let emitter_id = LocalId::new("emitter_1").expect("valid local id");
     AssetDocument::new(AssetData::Effect(EffectAsset {
-        name: "新建粒子系统".into(),
+        name: "新建特效".into(),
         profile: "teaching_v1".into(),
         tick_rate: TICK_RATE,
         duration_ticks: 240,
@@ -57,7 +57,8 @@ fn default_particle_effect_document() -> AssetDocument {
             preview_transform: EffectTransform::default(),
         }],
         paths: Vec::new(),
-        emitters: vec![Emitter {
+        wind: Default::default(),
+        systems: vec![EffectSystem::initial_particles(vec![Emitter {
             id: emitter_id,
             anchor: anchor_id,
             transform: EffectTransform::default(),
@@ -101,10 +102,9 @@ fn default_particle_effect_document() -> AssetDocument {
                     value: [0.55, 0.25, 0.15, 0.0],
                 },
             ],
-        }],
+        }])],
         surfaces: Vec::new(),
         volumes: Vec::new(),
-        fire: None,
         metadata: None,
         attachment: None,
     }))
@@ -280,7 +280,7 @@ impl EffectAdapter {
             });
         }
 
-        for emitter in &effect.emitters {
+        for emitter in effect.emitters() {
             let reference = effect_emitter_ref(asset, &emitter.id);
             snapshot.nodes.push(SemanticNode {
                 reference: reference.clone(),
@@ -450,7 +450,7 @@ impl ProjectDomainAdapter for EffectAdapter {
     }
 
     fn initial_document_size_upper_bound(&self) -> Option<usize> {
-        Some(4096)
+        Some(8 * 1024)
     }
 
     fn encode_document_pages(
@@ -769,7 +769,7 @@ impl ProjectDomainAdapter for EffectAdapter {
     }
 
     fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-        let bytes = default_particle_effect_document().encode().map_err(invalid)?;
+        let bytes = default_effect_document().encode().map_err(invalid)?;
         self.validate_document(&bytes)?;
         Ok(bytes)
     }
@@ -1170,4 +1170,13 @@ mod author_tests {
         assert_eq!(def.events.len(), 1);
         assert_eq!(def.events[0].host_event.as_deref(), Some("effect.ready"));
     }
+}
+
+#[test]
+fn default_effect_fits_the_declared_creation_budget() {
+    let bytes = default_effect_document().encode().unwrap();
+    let budget = EffectAdapter.initial_document_size_upper_bound().unwrap();
+    assert!(bytes.len() <= budget, "{} > {budget}", bytes.len());
+    assert!(bytes.capacity() <= 2 * budget + 128);
+    EffectAdapter.validate_document(&bytes).unwrap();
 }

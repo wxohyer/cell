@@ -1,0 +1,278 @@
+use super::super::{hierarchy::FireObjectType, tests::inspector_fixture};
+use super::system_panel::Control;
+use super::*;
+use cell_3d::effects::{FireColliderShape, FireForceField, FireObjectKind, FirePreset};
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+fn inspector() -> (DeclarativeUi, ParticleInspector) {
+    let (mut ui, mut inspector, author, lease) = inspector_fixture();
+    inspector.sync(
+        &mut ui,
+        Some(EffectAuthorFrame {
+            project: author.project,
+            asset: author.asset,
+            project_revision: author.project_revision,
+            lease,
+            author: Some(&author),
+            writable: true,
+            pending: false,
+            unknown: false,
+            error: None,
+        }),
+    );
+    assert!(!inspector.has_unconfirmed_draft());
+    (ui, inspector)
+}
+
+fn control(panel: &ParticleInspector, control: Control) -> WidgetId {
+    panel
+        .systems
+        .controls
+        .iter()
+        .find(|(key, _)| *key == control)
+        .unwrap()
+        .1
+}
+
+fn option(panel: &ParticleInspector, source: WidgetId, index: usize) -> UiAction {
+    UiAction::new(source, UiActionKind::SelectionChanged).with_value(UiActionValue::Selection {
+        index,
+        key: Some(UiSelectionKey::Text(format!(
+            "{}:{index}",
+            panel.option_generation
+        ))),
+    })
+}
+
+fn select(ui: &mut DeclarativeUi, panel: &mut ParticleInspector, key: Control, index: usize) {
+    panel.action(ui, &option(panel, control(panel, key), index));
+}
+
+fn number(
+    ui: &mut DeclarativeUi,
+    panel: &mut ParticleInspector,
+    key: FireField,
+    axis: usize,
+    value: f64,
+) {
+    let source = panel.number_widget(NumField::Fire(key, axis));
+    panel.action(ui, &UiAction::new(source, UiActionKind::EditStarted));
+    panel.action(
+        ui,
+        &UiAction::new(source, UiActionKind::EditConfirmed)
+            .with_value(UiActionValue::Number(value)),
+    );
+}
+
+#[test]
+fn mixed_system_edits_preview_cancel_and_submit_once() {
+    let (mut ui, mut panel) = inspector();
+    let original = panel.draft().unwrap().clone();
+    assert!(panel.add_system(&mut ui, ops::SystemTemplate::FireSimulation));
+    let added = panel.draft().unwrap().clone();
+    assert_eq!(panel.selected(), &ParticleSelection::System(1));
+    let source = panel.number_widget(NumField::Fire(FireField::Buoyancy, 0));
+    panel.action(&mut ui, &UiAction::new(source, UiActionKind::EditStarted));
+    for value in [1., 2., 3.] {
+        panel.action(
+            &mut ui,
+            &UiAction::new(source, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Number(value)),
+        );
+        assert_eq!(
+            panel.preview_candidate().unwrap().2.systems[1]
+                .fire()
+                .unwrap()
+                .motion
+                .buoyancy,
+            value as f32
+        );
+    }
+    panel.action(&mut ui, &UiAction::new(source, UiActionKind::EditCancelled));
+    assert_eq!(panel.draft(), Some(&added));
+    assert!(panel.undo(&mut ui));
+    assert_eq!(panel.draft(), Some(&original));
+    assert!(panel.redo(&mut ui));
+    panel.set_selected(&mut ui, ParticleSelection::System(1));
+    number(&mut ui, &mut panel, FireField::Brightness, 0, 3.);
+    number(&mut ui, &mut panel, FireField::SmokeColor, 1, 0.25);
+    select(&mut ui, &mut panel, Control::Filter, 2);
+    assert!(panel.cancel(&mut ui));
+    assert_eq!(panel.draft(), Some(&original));
+    assert!(!panel.has_unconfirmed_draft());
+
+    assert!(panel.add_system(&mut ui, ops::SystemTemplate::FireSimulation));
+    assert!(panel.add_system(&mut ui, ops::SystemTemplate::ParticleSystem));
+    assert!(panel.add_emitter(&mut ui));
+    assert_eq!(
+        panel.draft().unwrap().systems[2]
+            .particles()
+            .unwrap()
+            .emitters
+            .len(),
+        2
+    );
+    panel.set_selected(&mut ui, ParticleSelection::System(1));
+    number(&mut ui, &mut panel, FireField::Steps, 0, 256.);
+    let Some(EffectAuthorDecision::Apply(request)) = panel.apply(&mut ui) else {
+        panic!("apply")
+    };
+    assert_eq!(request.definition.systems[0], original.systems[0]);
+    assert_eq!(
+        request.definition.systems[1]
+            .fire()
+            .unwrap()
+            .rendering
+            .ray_steps,
+        256
+    );
+    assert!(
+        request
+            .semantic_request(SystemIdGenerator.generate())
+            .is_ok()
+    );
+    assert!(panel.apply(&mut ui).is_none());
+}
+
+#[test]
+fn fire_object_fields_and_targets_round_trip_without_retargeting_stale_edits() {
+    let (mut ui, mut panel) = inspector();
+    assert!(panel.add_system(&mut ui, ops::SystemTemplate::FireSimulation));
+    assert!(panel.add_fire_object(&mut ui, FireObjectType::Force));
+    let ParticleSelection::FireObject(i, j) = *panel.selected() else {
+        panic!("force")
+    };
+    select(&mut ui, &mut panel, Control::Scope, 1);
+    select(&mut ui, &mut panel, Control::Target, 0);
+    select(&mut ui, &mut panel, Control::ForceKind, 2);
+    number(&mut ui, &mut panel, FireField::Lift, 0, -1.);
+    let stale = option(&panel, control(&panel, Control::ForceKind), 3);
+    panel.set_selected(&mut ui, ParticleSelection::FireObject(i, 0));
+    select(&mut ui, &mut panel, Control::EmitterShape, 1);
+    number(&mut ui, &mut panel, FireField::Size, 2, 0.75);
+    select(&mut ui, &mut panel, Control::Mode, 1);
+    number(&mut ui, &mut panel, FireField::BurstHeat, 0, 7.);
+    panel.set_selected(&mut ui, ParticleSelection::FireObject(i, j));
+    panel.action(&mut ui, &stale);
+    let sim = panel.draft().unwrap().systems[i].fire().unwrap();
+    let FireObjectKind::Force(f) = &sim.objects[j].kind else {
+        panic!("force")
+    };
+    assert!(matches!(f.field, FireForceField::Vortex {lift, ..} if lift == -1.));
+    assert_eq!(f.targets.as_deref(), Some([].as_slice()));
+    let FireObjectKind::Emitter(e) = &sim.objects[0].kind else {
+        panic!("emitter")
+    };
+    assert!(e.burst_mode);
+    assert_eq!(e.size[2], 0.75);
+    assert_eq!(e.burst.charge.heat, 7.);
+    assert!(panel.add_fire_object(&mut ui, FireObjectType::Collider));
+    number(&mut ui, &mut panel, FireField::ColliderSize, 1, 4.);
+    select(&mut ui, &mut panel, Control::ColliderShape, 1);
+    for action in [UiActionKind::ValueChanged, UiActionKind::Submitted] {
+        panel.action(
+            &mut ui,
+            &UiAction::new(panel.systems.name, action)
+                .with_value(UiActionValue::Text("挡板".into())),
+        );
+    }
+    let sim = panel.draft().unwrap().systems[i].fire().unwrap();
+    let object = sim.objects.last().unwrap();
+    assert_eq!(object.name, "挡板");
+    let FireObjectKind::Collider(c) = &object.kind else {
+        panic!("collider")
+    };
+    assert_eq!(c.shape, FireColliderShape::Sphere { radius: 2. });
+    let before = panel.draft().unwrap().clone();
+    panel.action(
+        &mut ui,
+        &UiAction::new(panel.systems.duplicate, UiActionKind::Activated),
+    );
+    assert_ne!(panel.draft().unwrap(), &before);
+    panel.action(
+        &mut ui,
+        &UiAction::new(panel.systems.delete, UiActionKind::Activated),
+    );
+    assert_eq!(panel.draft(), Some(&before));
+    assert!(panel.draft().unwrap().validate_committed().is_ok());
+}
+
+#[test]
+fn preset_selection_is_view_only_and_confirm_adds_an_independent_system() {
+    let (mut ui, mut panel) = inspector();
+    assert!(panel.add_system(&mut ui, ops::SystemTemplate::FireSimulation));
+    let before = panel.draft().unwrap().clone();
+    let index = FirePreset::ALL
+        .iter()
+        .position(|p| *p == FirePreset::SmallFlame)
+        .unwrap();
+    panel.action(&mut ui, &option(&panel, panel.systems.preset, index));
+    assert_eq!(panel.draft(), Some(&before));
+    panel.action(
+        &mut ui,
+        &UiAction::new(panel.systems.add_preset, UiActionKind::Activated),
+    );
+    let draft = panel.draft().unwrap();
+    assert_eq!(draft.systems[..2], before.systems);
+    let mut expected = FirePreset::SmallFlame.build();
+    expected.anchor = draft.anchors[0].id.clone();
+    assert_eq!(draft.systems[2].fire(), Some(&expected));
+    assert!(panel.undo(&mut ui));
+    assert_eq!(panel.draft(), Some(&before));
+}
+
+#[test]
+fn system_changes_preserve_identity_and_discard_unsubmitted_text_on_selection_change() {
+    let (mut ui, mut panel) = inspector();
+    let original = panel.draft().unwrap().systems[0].clone();
+    panel.set_selected(&mut ui, ParticleSelection::System(0));
+    let name = panel.systems.name;
+    let text = |kind| UiAction::new(name, kind).with_value(UiActionValue::Text("火星".into()));
+    panel.action(&mut ui, &text(UiActionKind::ValueChanged));
+    assert_eq!(panel.draft().unwrap().systems[0], original);
+    panel.action(&mut ui, &text(UiActionKind::Submitted));
+    let off = UiAction::new(panel.systems.enabled, UiActionKind::ValueChanged)
+        .with_value(UiActionValue::Bool(false));
+    panel.action(&mut ui, &off);
+    let system = &panel.draft().unwrap().systems[0];
+    assert!(!system.enabled);
+    assert_eq!(system.id, original.id);
+    assert_eq!(system.name, "火星");
+
+    panel.action(
+        &mut ui,
+        &UiAction::new(panel.systems.duplicate, UiActionKind::Activated),
+    );
+    assert_eq!(panel.selected(), &ParticleSelection::System(1));
+    let copy = panel.draft().unwrap().systems[1].clone();
+    assert_ne!(copy.id, original.id);
+    assert_ne!(
+        copy.particles().unwrap().emitters[0].id,
+        original.particles().unwrap().emitters[0].id
+    );
+    panel.set_selected(&mut ui, ParticleSelection::System(0));
+    panel.action(&mut ui, &text(UiActionKind::ValueChanged));
+    panel.set_selected(&mut ui, ParticleSelection::System(1));
+    panel.action(&mut ui, &text(UiActionKind::Submitted));
+    assert_eq!(panel.draft().unwrap().systems[1], copy);
+    panel.action(
+        &mut ui,
+        &UiAction::new(panel.systems.delete, UiActionKind::Activated),
+    );
+    assert_eq!(panel.draft().unwrap().systems.len(), 1);
+    assert!(panel.undo(&mut ui));
+    assert_eq!(panel.draft().unwrap().systems[1], copy);
+}
+
+#[test]
+fn changing_fire_anchor_only_rebinds_the_selected_system() {
+    let (mut ui, mut panel) = inspector();
+    assert!(panel.add_anchor(&mut ui));
+    assert!(panel.add_system(&mut ui, ops::SystemTemplate::FireSimulation));
+    let before = panel.draft().unwrap().clone();
+    select(&mut ui, &mut panel, Control::Anchor, 1);
+    let draft = panel.draft().unwrap();
+    assert_eq!(draft.systems[1].fire().unwrap().anchor, draft.anchors[1].id);
+    assert_eq!(draft.systems[0], before.systems[0]);
+    draft.validate().unwrap();
+}

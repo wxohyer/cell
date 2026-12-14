@@ -107,6 +107,10 @@ impl CellEditor {
             ProjectLocator::BrowserProject(project) => ProjectSelection::WebProject(*project),
             ProjectLocator::RemoteProject(_) => return false,
         };
+        self.open_selected_project(selection)
+    }
+
+    pub(super) fn open_selected_project(&mut self, selection: ProjectSelection) -> bool {
         self.pending_settings_navigation = None;
         self.pending_recent_project = Some((
             self.project_controller.application_session_generation(),

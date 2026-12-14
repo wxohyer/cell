@@ -14,7 +14,7 @@ use super::{
         SimulationOptions, Vec3,
     },
     scene_lights::LightAnchor,
-    scene_volume_renderer::{SceneVolumeRenderer, VolumeView},
+    scene_volume_renderer::{SceneLighting, SceneVolumeRenderer, VolumeView},
 };
 use crate::engine::volume_lighting::RenderSource;
 
@@ -27,6 +27,8 @@ pub enum NumericPreview {
 }
 
 pub const FIXED_DT: f64 = 1.0 / 60.0;
+/// 场景 GPU 归约按启用的发射器分组，每个发射器占一个槽位。
+pub const MAX_SCENE_LIGHT_ANCHORS: usize = 32;
 
 pub struct ForceFrame {
     pub options: ForceOptions,
@@ -733,6 +735,57 @@ impl FireSimulation {
         )
     }
 
+    fn scene_light_anchors(&self) -> Result<Vec<LightAnchor>> {
+        // 爆发只在求解器中注入一次。归约始终使用作者发射器位置，
+        // 避免依赖独立试炼的异步读回和临时爆发回收时机。
+        let anchors: Vec<_> = self
+            .emitters
+            .iter()
+            .filter(|(_, emitter)| emitter.options().active)
+            .take(MAX_SCENE_LIGHT_ANCHORS + 1)
+            .map(|(&id, emitter)| LightAnchor {
+                id,
+                position: emitter.position(),
+                transient: emitter.uses_burst(),
+            })
+            .collect();
+        ensure!(
+            anchors.len() <= MAX_SCENE_LIGHT_ANCHORS,
+            "场景烟火光源锚点超过上限"
+        );
+        Ok(anchors)
+    }
+
+    /// 在绘制场景表面前向同一帧追加发光归约和可选烟影源，无需提交或回读。
+    /// 后续 `encode_volume` 需使用同一步模拟和相同的局部光向、强度；
+    /// 放弃帧时宿主应调用 `renderer.invalidate()`。
+    pub fn encode_scene_lighting(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        backend: &impl SimulationBackend,
+        renderer: &mut SceneVolumeRenderer,
+        sunlight: [f32; 4],
+        smoke_slot: Option<u32>,
+    ) -> Result<SceneLighting> {
+        let anchors =
+            if self.options.lighting.illuminate_scene && self.options.lighting.intensity > 0.0 {
+                self.scene_light_anchors()?
+            } else {
+                Vec::new()
+            };
+        renderer.encode_scene_lighting(
+            queue,
+            encoder,
+            &self.render_source(backend),
+            &anchors,
+            self.grid,
+            self.options,
+            sunlight,
+            smoke_slot,
+        )
+    }
+
     pub fn update_lighting(
         &mut self,
         queue: &wgpu::Queue,
@@ -808,6 +861,47 @@ impl FireSimulation {
 mod tests {
     use super::*;
     use crate::engine::pool_layout::{BrickSize, GridDivisor};
+
+    #[test]
+    fn scene_light_anchors_include_burst_emitters_without_waiting_for_a_readback() {
+        let mut scene =
+            FireSimulation::new(SimulationGrid::default(), SimulationOptions::default()).unwrap();
+        let fire = EmitterOptions::preset(options::EmitterKind::Fire);
+        let add = |scene: &mut FireSimulation, x| {
+            scene
+                .add_emitter(fire, RigidTransform::translation([x, 1., 0.]).unwrap())
+                .unwrap()
+        };
+        let steady = add(&mut scene, 1.);
+        let stopped = add(&mut scene, 2.);
+        scene.emitter_mut(stopped).unwrap().stop();
+        let burst = add(&mut scene, 3.);
+        let mut preview = scene.emitter_preview(burst).unwrap();
+        preview.burst_mode = true;
+        scene.configure_emitter_preview(burst, preview).unwrap();
+        // 多次触发不能增加光源槽位，热换配置清空爆发队列也不能移除锚点。
+        for _ in 0..2 {
+            scene.trigger_emitter_burst(burst).unwrap();
+        }
+        assert_eq!(scene.scene_light_anchors().unwrap().len(), 2);
+        scene
+            .restore_preview_configuration(&scene.preview_configuration())
+            .unwrap();
+        let anchors = scene.scene_light_anchors().unwrap();
+        assert_eq!(anchors.len(), 2);
+        assert_eq!(anchors[0].id, steady);
+        assert_eq!(anchors[1].id, burst);
+        assert_eq!(anchors[1].position, [3., 1., 0.]);
+        for _ in 2..MAX_SCENE_LIGHT_ANCHORS {
+            add(&mut scene, 0.);
+        }
+        assert_eq!(
+            scene.scene_light_anchors().unwrap().len(),
+            MAX_SCENE_LIGHT_ANCHORS
+        );
+        scene.emitter_mut(stopped).unwrap().start();
+        assert!(scene.scene_light_anchors().is_err());
+    }
 
     #[test]
     fn preview_modes_keep_the_emitter_identity_and_queue_one_burst() {

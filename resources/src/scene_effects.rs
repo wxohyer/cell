@@ -80,7 +80,7 @@ fn projected(
             instance_path,
             ..
         } => {
-            if *scene != asset || instance.is_some() {
+            if *scene != asset || instance.is_some() || standalone_prefab {
                 return Err(invalid("Effect target document mismatch"));
             }
             instance_path.first().copied()
@@ -202,6 +202,53 @@ impl SceneEffectView<'_> {
         }
         Ok(result)
     }
+    fn prefab_scene(&self, instance: PrefabInstanceId) -> Result<&SceneDocument, ResourceError> {
+        let prefab = self
+            .scene
+            .components
+            .values()
+            .find_map(|c| match c.kind {
+                SceneComponentKind::PrefabInstance {
+                    instance: i,
+                    prefab,
+                    ..
+                } if i == instance => Some(prefab),
+                _ => None,
+            })
+            .ok_or_else(|| invalid("Effect Prefab instance missing"))?;
+        let definition = self
+            .resources
+            .prefabs
+            .get(&prefab)
+            .filter(|p| p.version.asset == prefab)
+            .ok_or_else(|| invalid("Effect Prefab definition missing"))?;
+        Ok(&definition.document.scene)
+    }
+
+    /// A Scene anchor may point into a Prefab. The projected entity alone cannot
+    /// establish ownership or the type of its author component.
+    fn target_component<'a>(
+        &'a self,
+        scene: &'a SceneDocument,
+        target: &EffectTarget,
+    ) -> Result<&'a SceneComponent, ResourceError> {
+        let owner = match target {
+            EffectTarget::Scene { instance_path, .. } if !instance_path.is_empty() => {
+                self.prefab_scene(instance_path[0])?
+            }
+            _ => scene,
+        };
+        let entity = owner
+            .entities
+            .get(&target.entity())
+            .ok_or_else(|| invalid("Effect target entity missing"))?;
+        owner
+            .components
+            .get(&target.component())
+            .filter(|c| c.entity == entity.id && entity.components.contains(&c.id))
+            .ok_or_else(|| invalid("Effect target component owner mismatch"))
+    }
+
     fn append_effects(
         &self,
         scene: &SceneDocument,
@@ -263,6 +310,14 @@ impl SceneEffectView<'_> {
             if resource.anchors.len() != binding.anchors.len() {
                 return Err(invalid("Effect anchor count mismatch"));
             }
+            if binding.phase_offset_ticks.unsigned_abs() > u64::from(resource.duration_ticks)
+                || binding
+                    .clip_phase_maps
+                    .iter()
+                    .any(|map| map.phase_end_tick > resource.duration_ticks)
+            {
+                return Err(invalid("Effect phase exceeds period"));
+            }
             let mut anchors = BTreeMap::new();
             for anchor in &resource.anchors {
                 let bound = binding
@@ -273,6 +328,21 @@ impl SceneEffectView<'_> {
                     projected(&bound.target, self.scene_asset, instance, standalone_prefab)?;
                 if !projection.entities.iter().any(|e| e.id == entity) {
                     return Err(invalid("Effect anchor entity missing"));
+                }
+                let owner = self.target_component(scene, &bound.target)?;
+                match owner.kind {
+                    SceneComponentKind::Transform(_) if bound.target.model_node().is_none() => {}
+                    SceneComponentKind::MeshRenderer { model, .. }
+                    | SceneComponentKind::SkinnedMeshRenderer { model, .. }
+                        if bound
+                            .target
+                            .model_node()
+                            .is_none_or(|n| n.model.asset == model) => {}
+                    _ => {
+                        return Err(invalid(
+                            "Effect anchor requires matching Transform or renderer",
+                        ));
+                    }
                 }
                 let model_node = bound
                     .target
@@ -319,7 +389,21 @@ impl SceneEffectView<'_> {
             let animator = match &binding.clock {
                 EffectClockBinding::Scene { .. } => None,
                 EffectClockBinding::Animator { target } => {
-                    Some(projected(target, self.scene_asset, instance, standalone_prefab)?.1)
+                    let (_, component) =
+                        projected(target, self.scene_asset, instance, standalone_prefab)?;
+                    let SceneComponentKind::Animator { clips, .. } =
+                        &self.target_component(scene, target)?.kind
+                    else {
+                        return Err(invalid("Effect clock target is not Animator"));
+                    };
+                    if binding
+                        .clip_phase_maps
+                        .iter()
+                        .any(|map| !clips.contains(&map.clip.asset))
+                    {
+                        return Err(invalid("Effect clock clip is absent from target Animator"));
+                    }
+                    Some(component)
                 }
             };
             out.push(SceneEffectInstance {
@@ -354,32 +438,7 @@ impl SceneEffectView<'_> {
             ProjectedComponentId::Prefab {
                 instance,
                 component,
-            } => {
-                let prefab = self
-                    .scene
-                    .components
-                    .values()
-                    .find_map(|c| match c.kind {
-                        SceneComponentKind::PrefabInstance {
-                            instance: i,
-                            prefab,
-                            ..
-                        } if i == instance => Some(prefab),
-                        _ => None,
-                    })
-                    .ok_or_else(|| invalid("Animator Prefab instance missing"))?;
-                (
-                    &self
-                        .resources
-                        .prefabs
-                        .get(&prefab)
-                        .ok_or_else(|| invalid("Animator Prefab definition missing"))?
-                        .document
-                        .scene,
-                    component,
-                    Some(instance),
-                )
-            }
+            } => (self.prefab_scene(instance)?, component, Some(instance)),
         };
         let component = document
             .components

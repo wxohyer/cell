@@ -259,6 +259,7 @@ impl RuntimeSceneHost {
             let mut instances = 0usize;
             let mut particles = 0usize;
             let mut surfaces = 0usize;
+            let mut fire = 0usize;
             let mut volumes = 0usize;
             let mut volume_bytes = 0usize;
             let mut volume_ray_steps = 0usize;
@@ -280,6 +281,10 @@ impl RuntimeSceneHost {
                         .ok_or(RuntimeSceneHostError::Budget)?;
                     surfaces = surfaces
                         .checked_add(input.frame.surfaces.len())
+                        .ok_or(RuntimeSceneHostError::Budget)?;
+                    fire = fire
+                        .checked_add(input.frame.fire.len())
+                        .filter(|&count| count <= render::fire_scene::MAX_SCENE_FIRE_SYSTEMS)
                         .ok_or(RuntimeSceneHostError::Budget)?;
                     volumes = volumes
                         .checked_add(input.frame.volumes.len())

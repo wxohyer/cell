@@ -181,7 +181,14 @@ pub struct StaticViewStats {
     pub transmission_mip_draw_calls: usize,
     pub highlight_draw_calls: usize,
     pub highlight_bytes: u64,
+    /// Combined shadow maps, volume density atlas and their uniforms.
     pub shadow_bytes: u64,
+    /// Fire lights with geometry or smoke shadows, excluding authored lights.
+    pub point_shadow_lights: u32,
+    /// Depth resolution per face, zero for smoke-only shadows.
+    pub point_shadow_resolution: u32,
+    /// Independent smoke grids admitted for direct fire-light attenuation.
+    pub smoke_shadow_volumes: u32,
     pub shadow_draw_calls: usize,
     pub shadow_upload_bytes: u64,
     pub constant_bytes: u64,
@@ -236,7 +243,9 @@ pub struct StaticSceneView {
     imported_target: Option<ResourceLease>,
     pub(super) pending_frame_leases: Vec<ResourceLease>,
     pub(super) frame_unpinned: bool,
-    shadow_settings: Option<DirectionalShadowSettings>,
+    pub(super) shadow_settings: Option<DirectionalShadowSettings>,
+    pub(super) volume_receivers: Vec<super::lighting_scattering::VolumeReceiver>,
+    pub(super) smoke_volumes: Vec<super::shadow::SmokeVolume>,
     shadow_status: DirectionalShadowStatus,
     shadow: Option<Arc<Charged<super::shadow::ShadowTargets>>>,
     shading: ShadingSettings,
@@ -246,6 +255,8 @@ pub struct StaticSceneView {
     quality: Option<cell_3d::display::QualityProfile>,
     edge_antialiasing_override: Option<bool>,
     pub(super) scene_lights_enabled: bool,
+    // Per-encoder additive light batches. They hold no projected entity identities.
+    pub(crate) gpu_light_batches: Vec<GpuLightBatch>,
     transient_lights: Option<Vec<cell_3d::projection::ProjectedLight>>,
     preview_lights: Option<PreparedPreviewLights>,
     pub(super) studio: Option<StudioEnvironment>,

@@ -36,8 +36,8 @@ fn fireProSceneVolume(
   displayField: f32,
   debugScale: vec2f
 ) -> vec4f {
-  // 射线未被不透明物体截断时，最后一层切片已经包含完整积分。
-  if halfResolution > .5 && displayField < .5 && sceneDepth >= .999999 {
+  // 切片已经在远裁剪面截断。只有清屏深度能直接跳过全分辨率的包围盒求交。
+  if halfResolution > .5 && displayField < .5 && sceneDepth >= 1.0 {
     let count = f32(textureDimensions(slices).z);
     return textureSampleLevel(slices, linearSampler, vec3f(uv, 1.0 - .5 / count), 0);
   }
@@ -78,6 +78,9 @@ fn fireProSceneVolume(
         continue;
       }
       let ds = min(debug_step, min(end, cursor.exit) - t);
+      if t + ds <= t {
+        break;
+      }
       let p = ray.origin + ray.direction * (t + jitter * ds);
       let cell = p / grid.x;
       if fireProPage(pages, cursor.box, vec3i(floor(cell)) >> vec3u(shift)) < 0 {

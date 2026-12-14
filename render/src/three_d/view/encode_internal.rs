@@ -82,6 +82,8 @@ impl StaticSceneRenderer {
             view.studio,
             view.preview_light_intensity,
         )?;
+        let first_gpu_light = camera_data.light_count();
+        let mut light_offset = camera_data.reserve_gpu_lights(&mut view.gpu_light_batches);
         view.preview_display.validate()?;
         camera_data.apply_display_profile(view.preview_display.display_profile);
         let filters = view.resolved_filters();
@@ -331,7 +333,7 @@ impl StaticSceneRenderer {
         let shadow_settings = view
             .shadow_settings
             .or_else(|| environment_visibility.map(|_| DirectionalShadowSettings::default()));
-        let (mut shadow_plan, mut shadow_status) = match shadow_settings {
+        let (directional, mut shadow_status) = match shadow_settings {
             None => (None, DirectionalShadowStatus::Disabled),
             Some(settings) => match super::super::shadow::prepare(
                 self,
@@ -365,6 +367,25 @@ impl StaticSceneRenderer {
                 Err(status) => (None, status),
             },
         };
+        // Fire uses the view's explicit shadow request, independently of a
+        // directional light or the optional high-quality environment fallback.
+        let casters = batches[..opaque_batches].iter().any(|b| b.key.cast_shadow);
+        let smoke = std::mem::take(&mut view.smoke_volumes);
+        let point_settings = view.shadow_settings.filter(|_| {
+            view.accepts_effect_lights()
+                && !view.gpu_light_batches.is_empty()
+                && (casters || !smoke.is_empty())
+                && self.draws.iter().any(|(d, _, _)| d.receive_shadows)
+        });
+        let mut shadow_plan = super::super::shadow::ShadowPlan::new(
+            directional,
+            point_settings,
+            &self.device.limits(),
+            first_gpu_light,
+            &view.gpu_light_batches,
+            casters,
+            smoke,
+        );
         let shadow_shared = if shadow_plan.is_some() {
             match self.shadow_shared() {
                 Ok(v) => Some(v),
@@ -485,7 +506,7 @@ impl StaticSceneRenderer {
         let mut features = Features {
             split_aa: want_split && reuse_aa,
             size: (width, height),
-            shadow_resolution: shadow_plan.as_ref().map(|p| p.settings.resolution),
+            shadows: shadow_plan.as_ref().map_or_default(|p| p.maps),
             background: studio_background.is_some() || sky_pipeline.is_some(),
             opaque: opaque_batches > 0,
             grid: grid_pipeline.is_some(),
@@ -674,19 +695,19 @@ impl StaticSceneRenderer {
         };
         let mut shadow_reservation = None;
         let mut shadow_upload_reservation = None;
-        if let Some(plan) = &shadow_plan {
-            let reserve = |view: &StaticSceneView| -> Result<(Option<Reservation>, Reservation), ResourceBudgetError> {
+        if let Some(plan) = &mut shadow_plan {
+            let reserve = |view: &StaticSceneView, maps: super::super::shadow::ShadowMaps| -> Result<(Option<Reservation>, Reservation), ResourceBudgetError> {
                 let target = if view
                     .shadow
                     .as_ref()
-                    .is_none_or(|t| t.resolution != plan.settings.resolution)
+                    .is_none_or(|t| t.maps != maps)
                 {
                     Some(self.resources.budget().reserve(
                         self.consumer(),
                         view_key(),
                         ResourceInfo {
                             class: ResourceClass::ViewTarget,
-                            bytes: u64::from(plan.settings.resolution).pow(2) * 4
+                            bytes: maps.bytes()
                                 + CAMERA_BYTES
                                 + super::super::shadow::SHADOW_UNIFORM_BYTES,
                         },
@@ -704,7 +725,7 @@ impl StaticSceneRenderer {
                 )?;
                 Ok((target, upload))
             };
-            let mut admission = reserve(view);
+            let mut admission = reserve(view, plan.maps);
             if upload_alloc_bytes > base_upload_bytes
                 && admission.as_ref().is_err_and(budget_pressure)
             {
@@ -712,11 +733,35 @@ impl StaticSceneRenderer {
                 drop(upload_reservation.take());
                 upload_alloc_bytes = base_upload_bytes;
                 upload_reservation = Some(reserve_upload(dynamic_upload_bytes)?);
-                admission = reserve(view);
+                admission = reserve(view, plan.maps);
             }
             if admission.as_ref().is_err_and(budget_pressure) {
                 view.release_model_cache();
-                admission = reserve(view);
+                admission = reserve(view, plan.maps);
+            }
+            if admission.as_ref().is_err_and(budget_pressure)
+                && plan.maps.smoke != 0
+                && plan.maps.point_size != 0
+            {
+                // Preserve existing geometry shadows if the atlas cannot fit.
+                plan.drop_smoke();
+                admission = reserve(view, plan.maps);
+                features.shadows = plan.maps;
+                graph_candidate = Some(ViewGraph::compile(features).map_err(|_| {
+                    StaticRenderError::Unsupported("invalid smoke shadow fallback graph")
+                })?);
+            }
+            if admission.as_ref().is_err_and(budget_pressure)
+                && plan.directional.is_some()
+                && !plan.points.is_empty()
+            {
+                // Prefer preserving the existing main map to dropping both.
+                plan.drop_points();
+                admission = reserve(view, plan.maps);
+                features.shadows = plan.maps;
+                graph_candidate = Some(ViewGraph::compile(features).map_err(|_| {
+                    StaticRenderError::Unsupported("invalid point shadow fallback graph")
+                })?);
             }
             match admission {
                 Ok((target, upload)) => {
@@ -729,7 +774,7 @@ impl StaticSceneRenderer {
                 Err(_) => {
                     shadow_plan = None;
                     shadow_status = DirectionalShadowStatus::Budget;
-                    features.shadow_resolution = None;
+                    features.shadows = Default::default();
                     graph_candidate = Some(ViewGraph::compile(features).map_err(|_| {
                         StaticRenderError::Unsupported("invalid shadow fallback graph")
                     })?);
@@ -812,8 +857,7 @@ impl StaticSceneRenderer {
                     shadow_plan
                         .as_ref()
                         .ok_or(StaticRenderError::Missing("shadow plan"))?
-                        .settings
-                        .resolution,
+                        .maps,
                 ),
                 reservation,
             )?)
@@ -822,19 +866,24 @@ impl StaticSceneRenderer {
         };
         let shadow_upload =
             if let (Some(plan), Some(reservation)) = (&shadow_plan, shadow_upload_reservation) {
-                let shadow_camera = camera_uniform(
-                    StaticCamera {
-                        view_projection: plan.uniform.matrix,
-                        origin: camera.origin,
-                        forward: plan.direction,
-                    },
-                    view.shading,
-                    LightSlice::Author(&[]),
-                    None,
-                    0.,
-                )?;
+                let shadow_camera = if let Some(main) = &plan.directional {
+                    camera_uniform(
+                        StaticCamera {
+                            view_projection: main.uniform.matrix,
+                            origin: camera.origin,
+                            forward: main.direction,
+                        },
+                        view.shading,
+                        LightSlice::Author(&[]),
+                        None,
+                        0.,
+                    )?
+                } else {
+                    // Each face overwrites the projection in encoder order.
+                    camera_data
+                };
                 let mut bytes = bytemuck::bytes_of(&shadow_camera).to_vec();
-                bytes.extend_from_slice(bytemuck::bytes_of(&plan.uniform));
+                bytes.extend_from_slice(bytemuck::bytes_of(&plan.uniform()));
                 Some(charged(
                     self.device
                         .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1014,6 +1063,16 @@ impl StaticSceneRenderer {
             environment_bytes,
             instance_bytes,
         )?;
+        view.encode_scattering(&self.queue, encoder, &camera_data);
+        // The regular camera upload clears every slot. Patch this frame's
+        // additional lights afterwards, before the first geometry pass.
+        for GpuLightBatch { buffer, count, .. } in view.gpu_light_batches.drain(..) {
+            let bytes = (count * size_of::<super::super::lighting::LightUniform>()) as u64;
+            if bytes != 0 {
+                encoder.copy_buffer_to_buffer(&buffer, 0, &view.uniform, light_offset, bytes);
+                light_offset += bytes;
+            }
+        }
         let rigid = rigid::prepare(
             self,
             view,
@@ -1052,6 +1111,9 @@ impl StaticSceneRenderer {
             dynamic_upload_bytes,
             gizmo_bytes: view.gizmo_capacity,
             gizmo_upload_bytes: gizmo_bytes,
+            point_shadow_lights: features.shadows.points,
+            smoke_shadow_volumes: features.shadows.smoke,
+            point_shadow_resolution: features.shadows.point_size,
             shadow_bytes: view.shadow.as_ref().map_or(0, |s| s.lease.info().bytes),
             shadow_upload_bytes: shadow_upload.as_ref().map_or(0, |s| s.lease.info().bytes),
             ..Default::default()
@@ -1158,8 +1220,29 @@ impl StaticSceneRenderer {
                     }
                     stage_index += 1;
                 }
-                Stage::ShadowDepth => {
-                    self.encode_shadow_pass(view, encoder, &pass_ctx, &mut timing, &mut stats)?;
+                Stage::SmokeDensity => {
+                    let shared = shadow_shared
+                        .as_ref()
+                        .ok_or(StaticRenderError::Missing("shadow shared"))?;
+                    let target = view
+                        .shadow
+                        .as_ref()
+                        .ok_or(StaticRenderError::Missing("smoke target"))?;
+                    let plan = shadow_plan
+                        .as_ref()
+                        .ok_or(StaticRenderError::Missing("smoke plan"))?;
+                    shared.pack_smoke(&self.device, encoder, plan, target);
+                    stage_index += 1;
+                }
+                Stage::ShadowDepth | Stage::PointShadowDepth => {
+                    self.encode_shadow_pass(
+                        view,
+                        encoder,
+                        &pass_ctx,
+                        &mut timing,
+                        &mut stats,
+                        stages[stage_index],
+                    )?;
                     stage_index += 1;
                 }
                 Stage::Clear
@@ -1286,6 +1369,7 @@ impl StaticSceneRenderer {
             || view.stats.target_size != stats.target_size
             || view.stats.aa_bytes != stats.aa_bytes
             || view.stats.studio_ibl != stats.studio_ibl
+            || view.stats.point_shadow_lights != stats.point_shadow_lights
             || previous_shadow != shadow_status
         {
             use cell_3d::display::QualityProfile;
@@ -1297,9 +1381,9 @@ impl StaticSceneRenderer {
             };
             log::debug!(
                 target: "cell_scene_quality",
-                "stage=encoded quality={} target={}x{} edge_aa={} aa_bytes={} high_pbr={} ibl={} shadow={:?}",
+                "stage=encoded quality={} target={}x{} edge_aa={} aa_bytes={} high_pbr={} ibl={} shadow={:?} point_shadows={}x{}",
                 quality, width, height, filters.edge_antialiasing, stats.aa_bytes, filters.high_quality_pbr,
-                stats.studio_ibl, shadow_status
+                stats.studio_ibl, shadow_status, stats.point_shadow_lights, stats.point_shadow_resolution
             );
         }
         view.stats = stats;

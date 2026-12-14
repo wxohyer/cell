@@ -126,6 +126,7 @@ pub struct TreeNode {
     /// 节点展开时使用的可选类型图标。
     pub expanded_icon: Option<TreeNodeIcon>,
     pub icon_color: Option<Color32>,
+    icon_beside_toggle: bool,
     action: Option<RowAction>,
     pub children: Vec<TreeNode>,
     pub expanded: bool,
@@ -146,6 +147,7 @@ impl TreeNode {
             icon: None,
             expanded_icon: None,
             icon_color: None,
+            icon_beside_toggle: false,
             action: None,
             children: Vec::new(),
             expanded: true,
@@ -183,6 +185,13 @@ impl TreeNode {
 
     pub fn with_icon(mut self, icon: TreeNodeIcon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// 紧凑布局下，分支也在展开箭头与名称之间显示类型图标。叶节点仍只占一格。
+    pub fn with_icon_beside_toggle(mut self, icon: TreeNodeIcon) -> Self {
+        self.icon = Some(icon);
+        self.icon_beside_toggle = true;
         self
     }
 
@@ -898,7 +907,7 @@ impl TreeView {
         fn visit(node: &TreeNode, depth: usize, metrics: &mut (f32, usize), style: &TreeViewStyle) {
             metrics.1 += 1;
             let indent = depth as f32 * style.indent;
-            let indicator_space = style.leading_width();
+            let indicator_space = style.leading_width(node);
             let text_width = estimate_text_size(&node.label, style.font_size).x;
             let secondary_width = node
                 .secondary
@@ -989,7 +998,7 @@ impl TreeView {
                         Vec2::new(content_x + offset_x + size, min_y + size),
                     ))
                 };
-                let text_x = content_x + style.leading_width();
+                let text_x = content_x + style.leading_width(node);
                 let owner_index = rows.len();
                 rows.push(RowInfo {
                     id: node.id,
@@ -1006,7 +1015,10 @@ impl TreeView {
                     secondary: node.secondary.clone(),
                     badge: node.badge.clone(),
                     tooltip: node.tooltip.clone(),
-                    icon: if style.compact_indicators && toggle.is_some() {
+                    icon: if style.compact_indicators
+                        && toggle.is_some()
+                        && !node.icon_beside_toggle
+                    {
                         None
                     } else if node.expanded && toggle.is_some() {
                         node.expanded_icon.clone().or_else(|| node.icon.clone())
@@ -1103,11 +1115,8 @@ fn row_chevron(toggle: Rect, expanded: bool, toggle_size: f32) -> [Vec2; 3] {
 
 fn row_icon_bounds(row: &RowInfo, style: &TreeViewStyle) -> Rect {
     let indicator_size = style.toggle_size.max(style.icon_size);
-    let icon_column = if style.compact_indicators {
-        row.content_x
-    } else {
-        row.content_x + indicator_size + style.icon_gap
-    };
+    // The icon always occupies the last indicator slot before the label.
+    let icon_column = row.text_origin.x - style.icon_gap - indicator_size;
     let icon_min = Vec2::new(
         icon_column + (indicator_size - style.icon_size) * 0.5,
         row.bounds.min.y + (style.row_height - style.icon_size) * 0.5,
@@ -1896,9 +1905,9 @@ impl TreeViewStyle {
         self
     }
 
-    fn leading_width(&self) -> f32 {
+    fn leading_width(&self, node: &TreeNode) -> f32 {
         let slot = self.toggle_size.max(self.icon_size) + self.icon_gap;
-        if self.compact_indicators {
+        if self.compact_indicators && (!node.icon_beside_toggle || node.children.is_empty()) {
             slot
         } else {
             slot * 2.0

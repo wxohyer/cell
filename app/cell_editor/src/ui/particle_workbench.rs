@@ -1,12 +1,4 @@
-//! 粒子编辑器 5 区工作台集成宿主（`ParticleWorkbenchDock`）。
-//!
-//! 当解析型粒子文档（`.fx` 且非实时烟火模式）激活时，自动向工作台挂载 4 个专属页签：
-//! - 左侧主侧边栏（`primary_side_bar`）：`粒子层级`（`particle-hierarchy`）
-//! - 右侧副侧边栏（`secondary_side_bar`）：`粒子属性`（`particle-inspector`）
-//! - 底部面板（`panel`）：`粒子时间轴`（`particle-timeline`）与 `粒子曲线`（`particle-curves`）两个独立页签
-//!
-//! 粒子层级也在同资源的蓝图表面保留；视觉专用属性、时间轴和曲线不覆盖蓝图面板。
-//! 切离解析型粒子文档时卸载专属页签并恢复原先的工作台配置，不与实时烟火模式耦合。
+//! Effect 工作台共用层级、属性、时间轴和曲线。蓝图表面只保留层级浏览。
 
 use super::CellEditor;
 use crate::editor_registry::EditorKind;
@@ -79,7 +71,7 @@ impl ParticleSpatialDraft {
         };
         pose.validate().map_err(|error| error.to_string())?;
         if !self.target.write_pose(&mut self.definition, pose) {
-            return Err("选中的粒子对象已不存在".into());
+            return Err("选中的特效对象已不存在".into());
         }
         Ok(())
     }
@@ -102,19 +94,19 @@ impl ParticleWorkbenchDock {
         let timeline_id = Widget::id(&timeline_widget);
         let (curve_root, curve_panel) = ParticleCurvePanel::new();
 
-        let hierarchy_page = SideBarPage::new(PARTICLE_HIERARCHY_PAGE, "粒子层级", hierarchy_root)
+        let hierarchy_page = SideBarPage::new(PARTICLE_HIERARCHY_PAGE, "特效层级", hierarchy_root)
             .with_icon(ActivityIcon::reference(
                 cell_icons::builtin::resources::MESH_BOX,
             ))
             .with_movable(false);
-        let inspector_page = SideBarPage::new(PARTICLE_INSPECTOR_PAGE, "粒子属性", inspector_root)
+        let inspector_page = SideBarPage::new(PARTICLE_INSPECTOR_PAGE, "特效属性", inspector_root)
             .with_icon(ActivityIcon::reference(
                 cell_icons::builtin::resources::MESH_BOX,
             ))
             .with_movable(false);
         let timeline_page = SideBarPage::new(
             PARTICLE_TIMELINE_PAGE,
-            "粒子时间轴",
+            "特效时间轴",
             Box::new(timeline_widget),
         )
         .with_icon(ActivityIcon::reference(cell_icons::builtin::editor::DELAY))
@@ -214,7 +206,7 @@ impl CellEditor {
         let dock = &mut self.particle_workbench;
         let scene = self.declarative.runtime_mut().scene_mut();
         let restore_activity = (!active).then(|| dock.prev_primary_key.clone()).flatten();
-        // 1. 左侧主侧边栏：粒子层级
+        // 1. 左侧主侧边栏：特效层级
         scene.with_widget_mut(self.ids.primary_side_bar, |widget| {
             let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
             if active {
@@ -258,7 +250,7 @@ impl CellEditor {
         let dock = &mut self.particle_workbench;
         let scene = self.declarative.runtime_mut().scene_mut();
 
-        // 2. 右侧副侧边栏：粒子属性
+        // 2. 右侧副侧边栏：特效属性
         scene.with_widget_mut(self.ids.secondary_side_bar, |widget| {
             let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
             if active {
@@ -279,7 +271,7 @@ impl CellEditor {
             }
         });
 
-        // 3. 底部面板：粒子时间轴 + 粒子曲线 两个独立页签
+        // 3. 底部面板：特效时间轴 + 粒子曲线 两个独立页签
         scene.with_widget_mut(self.ids.panel, |widget| {
             let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
             if active {
@@ -408,17 +400,25 @@ impl CellEditor {
                 .active_effect()
                 .and_then(|effect| effect.particle_preview_asset())
         });
-        let writable = self.particle_workbench.inspector.is_writable();
+        let writable = visual && self.particle_workbench.inspector.is_writable();
         let selected = self.particle_workbench.inspector.selected();
         let visibility = &self.particle_workbench.visibility;
         let size_key_idx = self.particle_workbench.inspector.size_key_index();
         let color_key_idx = self.particle_workbench.inspector.color_key_index();
         let timeline_id = self.particle_workbench.timeline_id;
 
+        let fire_state = asset_ref
+            .filter(|_| visual)
+            .and_then(|a| selected.system_index(a))
+            .and_then(|i| {
+                let (lit, bricks, debug) =
+                    self.editor_documents.active_effect()?.fire_view_state(i)?;
+                Some((i, lit, bricks, debug))
+            });
         let scene = self.declarative.runtime_mut().scene_mut();
-        self.particle_workbench
-            .hierarchy
-            .sync(scene, asset_ref, selected, visibility, writable);
+        let hierarchy = &mut self.particle_workbench.hierarchy;
+        hierarchy.sync(scene, asset_ref, selected, visibility, writable);
+        hierarchy.sync_fire_controls(scene, fire_state);
         if !visual {
             return;
         }
@@ -524,11 +524,21 @@ impl CellEditor {
         };
         let (version, lease, baseline) = inspector
             .spatial_edit_source()
-            .ok_or("请确认粒子资源可写，并先应用或取消属性面板的草稿")?;
-        let (transform, parent) = target.pose(baseline).ok_or("选中的粒子对象已不存在")?;
+            .ok_or("请确认特效资源可写，并先应用或取消属性面板的草稿")?;
+        if matches!(target, ParticleTransformTarget::FireObject { .. }) {
+            if kind == ViewportTransformKind::Scale {
+                return Err("请在烟火对象属性中调整尺寸或半径".into());
+            }
+            if kind == ViewportTransformKind::Rotate && !target.can_rotate(baseline) {
+                return Err("该力场没有可旋转的姿态".into());
+            }
+        }
+        let (transform, parent) = target
+            .pose(baseline)
+            .ok_or("所选对象没有可编辑的空间位置")?;
         let size = self
             .particle_viewport_size(lease.owner)
-            .ok_or("粒子视口当前不可见")?;
+            .ok_or("特效视口当前不可见")?;
         let position = self.particle_workbench.pointer.unwrap_or(size * 0.5);
         let transform = ModalTransform::new(
             kind,
@@ -747,7 +757,7 @@ impl CellEditor {
             return true;
         }
 
-        // 1. 左侧粒子层级动作
+        // 1. 左侧特效层级动作
         let hierarchy_action = {
             let asset_ref = self.particle_workbench.inspector.draft().or_else(|| {
                 self.editor_documents
@@ -758,6 +768,21 @@ impl CellEditor {
         };
         if let Some(h_act) = hierarchy_action {
             match h_act {
+                ParticleHierarchyAction::ToggleIgnition(i)
+                | ParticleHierarchyAction::ToggleBricks(i)
+                | ParticleHierarchyAction::CycleDebug(i) => {
+                    if visual && let Some(effect) = self.editor_documents.active_effect_mut() {
+                        match h_act {
+                            ParticleHierarchyAction::ToggleIgnition(_) => {
+                                effect.toggle_fire_ignition(i)
+                            }
+                            ParticleHierarchyAction::ToggleBricks(_) => {
+                                effect.toggle_fire_bricks(i)
+                            }
+                            _ => effect.cycle_fire_debug(i),
+                        }
+                    }
+                }
                 ParticleHierarchyAction::Select(sel) => {
                     self.particle_workbench
                         .inspector
@@ -772,6 +797,16 @@ impl CellEditor {
                 }
                 ParticleHierarchyAction::ShowAll => {
                     self.particle_workbench.visibility = ParticleVisibilityFilter::default();
+                }
+                ParticleHierarchyAction::AddSystem(template) if visual => {
+                    self.particle_workbench
+                        .inspector
+                        .add_system(&mut self.declarative, template);
+                }
+                ParticleHierarchyAction::AddFireObject(kind) if visual => {
+                    self.particle_workbench
+                        .inspector
+                        .add_fire_object(&mut self.declarative, kind);
                 }
                 ParticleHierarchyAction::AddEmitter if visual => {
                     self.particle_workbench
@@ -791,7 +826,9 @@ impl CellEditor {
                 ParticleHierarchyAction::SetQuery(query) => {
                     self.particle_workbench.hierarchy.set_query(query);
                 }
-                ParticleHierarchyAction::AddEmitter
+                ParticleHierarchyAction::AddSystem(_)
+                | ParticleHierarchyAction::AddFireObject(_)
+                | ParticleHierarchyAction::AddEmitter
                 | ParticleHierarchyAction::AddPath
                 | ParticleHierarchyAction::AddAnchor
                 | ParticleHierarchyAction::Handled => {}
@@ -804,7 +841,7 @@ impl CellEditor {
             return false;
         }
 
-        // 2. 底部粒子时间轴动作
+        // 2. 底部特效时间轴动作
         let timeline_action = {
             let asset_ref = self.particle_workbench.inspector.draft().or_else(|| {
                 self.editor_documents
@@ -843,7 +880,7 @@ impl CellEditor {
             return true;
         }
 
-        // 4. 右侧粒子属性检视器动作
+        // 4. 右侧特效属性检视器动作
         if let Some(decision) = self
             .particle_workbench
             .inspector

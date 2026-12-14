@@ -1,51 +1,14 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-#[path = "support/current_project.rs"]
-mod current_project;
 use cell_3d::{asset::*, document::*, projection::ResourceVersion};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::*;
 use cell_semantics::*;
-use cell_storage::{DesktopFsStorage, OperationContext, StorageScheme};
 use db::*;
 use scene_editor::*;
 use serde_json::json;
 use std::{collections::BTreeMap, sync::Arc};
 
-fn key(s: &str) -> CandidateAssetKey {
-    CandidateAssetKey::new(s).unwrap()
-}
-fn context() -> OperationContext {
-    OperationContext::default()
-}
-fn execute(session: &DesktopProjectSession, command: ProjectCommand) -> ProjectCommandResult {
-    let r = session.execute_command(command, "FX regression").unwrap();
-    assert_eq!(r.status, ProjectCommandStatus::Applied, "{r:?}");
-    r
-}
-fn register(s: &DesktopProjectSession) {
-    for adapter in [
-        Arc::new(SceneProjectAdapter::new()) as Arc<dyn ProjectDomainAdapter>,
-        Arc::new(PrefabProjectAdapter::new()),
-        Arc::new(ThreeDResourceAdapter::new()),
-        Arc::new(EffectAdapter::new()),
-    ] {
-        s.register_domain_adapter(adapter).unwrap();
-    }
-}
-async fn author(s: &DesktopProjectSession, asset: AssetId) -> ProjectAuthorDocument {
-    s.read_author_document(
-        ProjectAuthorDocumentRequest {
-            project: s.manifest().project_id,
-            asset,
-            expected_project_revision: s.revision(),
-            max_bytes: 1024 * 1024,
-        },
-        context(),
-    )
-    .await
-    .unwrap()
-}
 #[test]
 fn fire_effect_document_project_round_trip() {
     pollster::block_on(async {
@@ -108,7 +71,13 @@ fn fire_effect_document_project_round_trip() {
         let AssetData::Effect(effect) = &mut document.data else {
             panic!("营火样本必须是 Effect 资源");
         };
-        effect.fire.as_mut().unwrap().buoyancy = 7.5;
+        effect.systems[0].fire_mut().unwrap().motion.buoyancy = 7.5;
+        cell_3d::effects::ops::add_system(
+            effect,
+            cell_3d::effects::ops::SystemTemplate::ParticleSystem,
+        )
+        .unwrap();
+        assert_eq!(effect.emitter_count(), 1);
         let updated = document.encode().unwrap();
         let accepted = session
             .execute_document_command(
@@ -199,35 +168,61 @@ fn fx_json() -> Vec<u8> {
     serde_json::to_vec(&json!({"schema_id":"cell.effect","schema_version":1,"data":{"kind":"effect","value":{
 "name":"Intake","profile":"teaching_v1","tick_rate":120,"duration_ticks":120,"play_mode":"periodic","seed":1,
 "resources":[{"id":"smoke","kind":"texture","source":{"alias":"fx.smoke"}}],
-"anchors":[{"id":"root","preview_transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}],"paths":[],"emitters":[],
+"anchors":[{"id":"root","preview_transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}],"paths":[],"systems":[],
 "surfaces":[{"id":"flow","anchor":"root","transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},"window":[0,120],"geometry":{"kind":"quad","size":[1,1]},"output":{"texture":"smoke","blend":"alpha","intensity":1},"color_over_phase":[{"u":0,"value":[0,0,1,0]},{"u":1,"value":[0,0,1,1]}],"scale_over_phase":[{"u":0,"value":[1,1,1]},{"u":1,"value":[1,1,1]}]}]
 }}})).unwrap()
 }
-async fn import_fx(s: &DesktopProjectSession) -> AssetId {
-    let revision = s.revision();
-    let run = s
-        .begin_import(
-            ImportBudget {
-                chunk_bytes: 1024,
-                total_bytes: 1024,
-                chunks: 1,
+#[test]
+fn effect_import_binds_texture_alias_and_rejects_invalid_atlas() {
+    let mut ids = SequenceIdGenerator::new(3000);
+    let key = |name| CandidateAssetKey::new(name).unwrap();
+    let target = ImportAssetTarget::candidate(key("texture"));
+    let candidate = effect_import_candidate(
+        &fx_json(),
+        key("effect"),
+        AssetPath::new("Fx/Intake.fx").unwrap(),
+        &BTreeMap::from([("fx.smoke".into(), target.clone())]),
+    )
+    .unwrap();
+    assert_eq!(
+        candidate.bindings,
+        BTreeMap::from([("smoke".into(), target)])
+    );
+    let version = ResourceVersion {
+        asset: ids.generate(),
+        revision: ids.generate(),
+    };
+    let bytes = EffectAdapter::new()
+        .prepare_import_document(
+            &candidate.document,
+            &ImportDocumentContext {
+                destination_project: None,
+                identity: ImportAssetIdentity {
+                    asset: ids.generate(),
+                    revision: Some(ids.generate()),
+                },
+                kind: &candidate.kind,
+                blobs: &[],
+                bindings: &BTreeMap::from([(
+                    "smoke".into(),
+                    ImportAssetIdentity {
+                        asset: version.asset,
+                        revision: Some(version.revision),
+                    },
+                )]),
             },
-            revision,
-            context(),
         )
-        .await
         .unwrap();
-    let staged = s
-        .stage_import_blob(&run, &[255u8; 16], context())
-        .await
-        .unwrap();
-    let texture = AssetDocument::new(AssetData::Texture(TextureAsset {
+    let AssetData::Effect(mut effect) = AssetDocument::decode(&bytes).unwrap().data else {
+        panic!()
+    };
+    let texture = TextureAsset {
         encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {
             role: "pixels".into(),
-            blob: staged.blob_id(),
+            blob: BlobId::for_bytes(&[255; 16]),
             len: 16,
         }],
         mips: vec![TextureMip {
@@ -239,405 +234,657 @@ async fn import_fx(s: &DesktopProjectSession) -> AssetId {
                 len: 16,
             }],
         }],
-    }));
-    let texture = ImportCandidateAsset {
-        key: key("texture"),
-        kind: AssetKind::Texture,
-        path: AssetPath::new("Fx/Smoke.celltexture").unwrap(),
-        display_name: "Smoke".into(),
-        tags: Default::default(),
-        document: texture.encode().unwrap(),
-        blobs: vec![ImportCandidateBlob {
-            role: "pixels".into(),
-            blob: staged,
-        }],
-        bindings: BTreeMap::new(),
     };
-    let fx = effect_import_candidate(
-        &fx_json(),
-        key("effect"),
-        AssetPath::new("Fx/Intake.fx").unwrap(),
-        &BTreeMap::from([(
-            "fx.smoke".into(),
-            ImportAssetTarget::candidate(key("texture")),
-        )]),
-    )
-    .unwrap();
-    let seal = s.seal_import(&run, context()).await.unwrap();
-    let prepared = s
-        .prepare_import_graph(
-            seal,
-            ImportCandidateGraph {
-                assets: vec![texture, fx],
-                ..Default::default()
+    let validate = |effect: &cell_3d::effects::EffectAsset| {
+        editor_resources::effect_resources::validate(
+            effect,
+            |reference| {
+                (reference.asset == version.asset && reference.revision == Some(version.revision))
+                    .then_some(&texture)
             },
-            ProjectEntryRef::Project {
-                id: s.manifest().project_id,
-            },
-            "Import FX".into(),
-            revision,
-            context(),
+            |_| None,
+            |_| Some(version),
         )
+    };
+    validate(&effect).unwrap();
+    effect.surfaces[0].output.flipbook = Some(cell_3d::effects::Flipbook {
+        columns: 3,
+        rows: 1,
+        first_frame: 0,
+        frame_count: 1,
+        padding_pixels: 0,
+        order: cell_3d::effects::FlipbookOrder::RowMajorTopLeft,
+        sampling: cell_3d::effects::FlipbookSampling::Lifetime,
+    });
+    assert!(validate(&effect).is_err());
+}
+
+fn action<'a>(
+    session: &ProjectDocumentProjectHandle,
+    asset: AssetId,
+    target: SemanticRef,
+    operation: &str,
+    arguments: impl IntoIterator<Item = (&'a str, SemanticValue)>,
+) -> ProjectCommand {
+    ProjectCommand::ApplySemanticAction {
+        asset,
+        request: SemanticActionRequest {
+            request_id: cell_id::SystemIdGenerator.generate(),
+            operation: operation.parse().unwrap(),
+            target,
+            arguments: arguments
+                .into_iter()
+                .map(|(name, value)| (name.parse().unwrap(), value))
+                .collect(),
+            expected_revision: Some(
+                session
+                    .current_open_document(asset)
+                    .unwrap()
+                    .baseline
+                    .document_revision(),
+            ),
+            dry_run: false,
+        },
+    }
+}
+
+async fn apply(session: &ProjectDocumentProjectHandle, asset: AssetId, command: ProjectCommand) {
+    let baseline = session.current_open_document(asset).unwrap().baseline;
+    let receipt = session
+        .execute_document_command(baseline, command)
         .await
         .unwrap();
-    let before = s.current_catalog();
-    let r = s.apply_prepared(prepared).await.unwrap();
-    assert_eq!(r.status, ProjectCommandStatus::Applied, "{r:?}");
-    assert_eq!(s.current_catalog().assets.len(), before.assets.len() + 2);
-    s.current_catalog()
-        .asset_by_path(&AssetPath::new("Fx/Intake.fx").unwrap())
-        .unwrap()
-        .id
+    assert_eq!(
+        receipt.result.status,
+        ProjectCommandStatus::AcceptedInSession,
+        "{:?}",
+        receipt.result.diagnostics
+    );
+    assert_ne!(
+        receipt.baseline.document_revision(),
+        baseline.document_revision()
+    );
+    session.flush_document_recovery().await.unwrap();
+    session
+        .acknowledge_observed_command_result(receipt.result)
+        .await
+        .unwrap();
 }
+
 #[test]
 fn effects_candidate_scene_command_history_copy_and_reopen() {
+    exercise_scene_fire_project(false);
+}
+
+#[test]
+fn scene_fire_light_receivers_round_trip() {
+    exercise_scene_fire_project(true);
+}
+
+/// A diffuse reference surface makes the two fires' illumination distinguishable
+/// from their own emissive pixels. All four receivers share one saved material.
+fn add_fire_receivers(
+    doc: &mut SceneDocument,
+    ids: &mut cell_id::SystemIdGenerator,
+    camera: SceneEntityId,
+    material: AssetId,
+) -> MaterialAsset {
+    use cell_3d::parametric::{CubeMesh, ParametricSurface, PlaneMesh, UvSphereMesh};
+    let surface = ParametricSurface {
+        material: Some(AssetRef {
+            asset: material,
+            revision: None,
+        }),
+        cast_shadows: true,
+        receive_shadows: true,
+    };
+    let sphere = SceneComponentKind::UvSphereMesh(UvSphereMesh {
+        radius: 0.55,
+        longitude_segments: 48,
+        latitude_segments: 24,
+        surface: surface.clone(),
+        ..Default::default()
+    });
+    let floor = SceneComponentKind::PlaneMesh(PlaneMesh {
+        length: 8.4,
+        width: 7.4,
+        surface: surface.clone(),
+        ..Default::default()
+    });
+    let cube = SceneComponentKind::CubeMesh(CubeMesh {
+        length: 0.92,
+        width: 0.92,
+        height: 0.92,
+        surface,
+        ..Default::default()
+    });
+    // An empty light list selects the runtime's bright studio rig. A dim white
+    // fill preserves a measurable baseline even with fire illumination disabled.
+    let fill = SceneComponentKind::PointLight(cell_3d::light::PointLight {
+        color_linear: [1.; 3],
+        intensity_candela: 3.,
+        range_meters: Some(12.),
+    });
+    // The fires are at x = ±1.35, z = 0. Stagger the occluders towards
+    // the camera so both outward shadows fall on the visible foreground.
+    for (name, kind, translation, yaw) in [
+        ("地面", floor, [0., 0., 0.45], 0.),
+        ("左侧受光球", sphere.clone(), [-2., 0.55, 1.25], 0.),
+        ("右侧受光球", sphere, [2., 0.55, 1.25], 0.),
+        ("双面受光方块", cube, [0., 0.46, 0.85], 45_f64.to_radians()),
+        ("中性补光", fill, [0., 3.8, 2.5], 0.),
+    ] {
+        let entity = doc.create_entity(ids, None, name).unwrap();
+        doc.add_component(ids, entity, kind).unwrap();
+        doc.set_transform(
+            entity,
+            SceneTransform {
+                translation,
+                rotation: [0., (yaw * 0.5).sin(), 0., (yaw * 0.5).cos()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    let pitch = -33_f64.to_radians();
+    doc.set_transform(
+        camera,
+        SceneTransform {
+            translation: [0., 5.4, 7.5],
+            rotation: [(pitch * 0.5).sin(), 0., 0., (pitch * 0.5).cos()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    MaterialAsset {
+        model: MaterialModel::Pbr {
+            base_color: [0.62, 0.62, 0.62, 1.],
+            metallic: 0.,
+            roughness: 0.78,
+            emissive: [0.; 3],
+            normal_scale: 1.,
+            occlusion_strength: 1.,
+            extensions: Default::default(),
+        },
+        alpha: AlphaMode::Opaque,
+        double_sided: false,
+        textures: vec![],
+    }
+}
+
+fn exercise_scene_fire_project(with_receivers: bool) {
     pollster::block_on(async {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("Fx.cell");
-        let mut ids = SequenceIdGenerator::new(1);
-        let project = ids.generate();
-        let workspace =
-            ProjectWorkspace::create(&root, ProjectManifest::new(project, "FX")).unwrap();
-        let storage = DesktopFsStorage::builder()
-            .mount(
-                StorageScheme::Project,
-                workspace.layout().resource_storage_root(),
-            )
-            .build()
+        let destination = if with_receivers {
+            "CELL_SCENE_FIRE_LIGHT_FIXTURE"
+        } else {
+            "CELL_SCENE_FIRE_PROJECT_FIXTURE"
+        };
+        let path = std::env::var_os(destination)
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| temp.path().to_path_buf())
+            .join("Scene Fire.cell");
+        let locator = ProjectLocator::DesktopPath(path.clone());
+        let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+        provider
+            .register_domain_adapters(vec![
+                Arc::new(SceneProjectAdapter::new()),
+                Arc::new(PrefabProjectAdapter::new()),
+                Arc::new(EffectAdapter::new()),
+                Arc::new(ThreeDResourceAdapter::new()),
+            ])
             .unwrap();
-        let repository = ResourceRepository::create(storage, SequenceIdGenerator::new(1), "FX")
-            .await
+        let mut ids = cell_id::SystemIdGenerator;
+        let scene: AssetId = ids.generate();
+        let prefab: AssetId = ids.generate();
+        let effect: AssetId = ids.generate();
+        let candidate = effect_import_candidate(
+            include_bytes!("../../../examples/particles/07_campfire_sparks.fx"),
+            CandidateAssetKey::new("campfire").unwrap(),
+            AssetPath::new("Campfire.fx").unwrap(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        let definition = PrefabDocument::new(prefab, "Campfire");
+        let mut doc = SceneDocument::new("营火与火星");
+        let host = doc.create_entity(&mut ids, None, "Scene").unwrap();
+        let instance_host = doc
+            .instantiate_prefab(&mut ids, None, prefab, "Prefab")
             .unwrap();
-        let catalog = repository.catalog().clone();
-        drop(repository);
-        current_project::initialize_current(&root, catalog).await;
-        let s = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
-            .await
-            .unwrap();
-        register(&s);
-        execute(
-            &s,
-            ProjectCommand::CreateAsset {
-                parent: ProjectEntryRef::Project { id: project },
-                name: "Main.scene".into(),
-                kind: AssetKind::Scene,
-            },
-        );
-        let scene = s
-            .current_catalog()
-            .asset_by_path(&AssetPath::new("Main.scene").unwrap())
+        let instance = doc.entities[&instance_host]
+            .prefab_source
+            .as_ref()
             .unwrap()
-            .id;
-        let before = author(&s, scene).await;
-        assert_eq!(
-            SceneProjectAdapter::new()
-                .decode(&before.document.bytes)
-                .unwrap()
-                .schema_version,
-            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
-        );
-        let current = SceneProjectAdapter::new()
-            .decode(&author(&s, scene).await.document.bytes)
+            .instance;
+        let camera = doc.create_entity(&mut ids, None, "Camera").unwrap();
+        let mut optics = SceneCamera::perspective_default();
+        if with_receivers {
+            optics.field_of_view = 48.;
+        }
+        let main = doc
+            .add_component(&mut ids, camera, optics.into_component())
             .unwrap();
-        assert_eq!(
-            current.schema_version,
-            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
-        );
-        assert_eq!(current.entities.len(), 0);
-        let head: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(root.join(".cell/HEAD.json")).unwrap()).unwrap();
-        assert_eq!(head["schema_version"], 1);
-        let effect = import_fx(&s).await;
-        let target = |s: &DesktopProjectSession| SceneEditTarget {
-            project,
-            scene,
-            expected_project_revision: s.revision(),
-        };
-        let create = prepare_scene_edit(
-            &s,
-            target(&s),
-            SceneEditRequest::CreateEntity {
-                parent: None,
-                name: "Engine".into(),
-            },
-            "Create host",
-            &mut ids,
-            context(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        let r = s.apply_prepared(create).await.unwrap();
-        let entity = created_scene_entity(&r, scene).unwrap();
-        let document = SceneProjectAdapter::new()
-            .decode(&author(&s, scene).await.document.bytes)
-            .unwrap();
-        let transform = document.entities[&entity].components[0];
-        let binding = EffectComponent {
-            effect: AssetRef {
-                asset: effect,
-                revision: None,
-            },
-            enabled: true,
-            seed_override: None,
-            tint: [1.; 4],
-            intensity: 1.,
-            anchors: BTreeMap::from([(
-                LocalId::new("root").unwrap(),
-                EffectAnchorBinding {
-                    target: EffectTarget::Scene {
-                        scene,
-                        entity,
-                        component: transform,
-                        instance_path: vec![],
-                        model_node: None,
-                    },
-                    offset: SceneTransform::default(),
-                },
-            )]),
-            clock: EffectClockBinding::Scene {
-                group: LocalId::new("lesson").unwrap(),
-            },
-            clip_phase_maps: vec![],
-            phase_offset_ticks: 0,
-        };
-        let history = s.history_state();
-        let rev = s.revision();
-        let add = prepare_scene_edit(
-            &s,
-            target(&s),
-            SceneEditRequest::AddEffect {
+        doc.set_main_camera(Some(main)).unwrap();
+        for (entity, translation) in [
+            (host, [-1.35, 0., 0.]),
+            (instance_host, [1.35, 0., 0.]),
+            (camera, [0., 1.5, 7.]),
+        ] {
+            doc.set_transform(
                 entity,
-                effect: binding.clone(),
-            },
-            "Attach FX",
-            &mut ids,
-            context(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(s.revision(), rev);
-        assert_eq!(s.history_state(), history);
-        let r = s.apply_prepared(add).await.unwrap();
-        assert_eq!(r.status, ProjectCommandStatus::Applied);
-        let document = SceneProjectAdapter::new()
-            .decode(&author(&s, scene).await.document.bytes)
+                SceneTransform {
+                    translation,
+                    ..Default::default()
+                },
+            )
             .unwrap();
-        let c = document
+        }
+        let asset = |id, kind, path: &str, bytes| AssetImport {
+            id,
+            kind,
+            path: AssetPath::new(path).unwrap(),
+            display_name: path.into(),
+            tags: Default::default(),
+            message: "Scene and Prefab with a shared Effect".into(),
+            bytes,
+        };
+        let material = with_receivers.then(|| {
+            let id = ids.generate();
+            (id, add_fire_receivers(&mut doc, &mut ids, camera, id))
+        });
+        let mut assets = vec![
+            asset(
+                scene,
+                AssetKind::Scene,
+                "Main.scene",
+                SceneProjectAdapter::new().encode(&doc).unwrap(),
+            ),
+            asset(
+                prefab,
+                AssetKind::Prefab,
+                "Campfire.prefab",
+                PrefabProjectAdapter::new().encode(&definition).unwrap(),
+            ),
+            asset(
+                effect,
+                candidate.kind,
+                candidate.path.as_str(),
+                candidate.document,
+            ),
+        ];
+        if let Some((id, definition)) = &material {
+            let bytes = AssetDocument::new(AssetData::Material(definition.clone()))
+                .encode()
+                .unwrap();
+            assets.push(asset(*id, AssetKind::Material, "Matte.cellmaterial", bytes));
+        }
+        let session = ProjectLifecycleCommands::trusted_local(&provider)
+            .create_document_project(
+                ProjectCreateRequest {
+                    name: "Scene Fire".into(),
+                    locator: Some(locator.clone()),
+                },
+                ProjectDocumentInitialState {
+                    main: Some(scene),
+                    assets,
+                },
+            )
+            .await
+            .unwrap();
+        session.open_document(prefab).await.unwrap();
+        let place = action(
+            &session,
+            prefab,
+            prefab_entity_ref(prefab, definition.root),
+            "prefab.effect_instantiate",
+            [
+                (
+                    "prefab.effect_asset",
+                    SemanticValue::Text(effect.to_string()),
+                ),
+                (
+                    "prefab.effect_anchors",
+                    SemanticValue::List(vec![SemanticValue::Text("root".into())]),
+                ),
+                ("prefab.name", SemanticValue::Text("营火与火星".into())),
+            ],
+        );
+        apply(&session, prefab, place).await;
+        session.open_document(scene).await.unwrap();
+        let scene_now = || {
+            SceneProjectAdapter::new()
+                .decode(
+                    &session
+                        .current_open_document(scene)
+                        .unwrap()
+                        .working
+                        .encode(),
+                )
+                .unwrap()
+        };
+        let place = action(
+            &session,
+            scene,
+            entity_ref(scene, host),
+            "scene.effect_instantiate",
+            [
+                (
+                    "scene.effect_asset",
+                    SemanticValue::Text(effect.to_string()),
+                ),
+                (
+                    "scene.effect_anchors",
+                    SemanticValue::List(vec![SemanticValue::Text("root".into())]),
+                ),
+                ("scene.name", SemanticValue::Text("营火与火星".into())),
+            ],
+        );
+        apply(&session, scene, place).await;
+        let original = scene_now();
+        let (component, entity, binding) = original
             .components
             .values()
-            .find(|c| matches!(c.kind, SceneComponentKind::Effect(_)))
-            .unwrap()
-            .id;
-        execute(&s, ProjectCommand::Undo);
-        assert!(
-            !SceneProjectAdapter::new()
-                .decode(&author(&s, scene).await.document.bytes)
-                .unwrap()
-                .components
-                .contains_key(&c)
+            .find_map(|c| match &c.kind {
+                SceneComponentKind::Effect(fx) => Some((c.id, c.entity, fx.clone())),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(binding.effect.asset, effect);
+        assert_eq!(binding.effect.revision, None);
+        let add = action(
+            &session,
+            scene,
+            entity_ref(scene, host),
+            "scene.effect_add",
+            [(
+                "scene.effect",
+                SemanticValue::Text(serde_json::to_string(&binding).unwrap()),
+            )],
         );
-        execute(&s, ProjectCommand::Redo);
-        let baseline = author(&s, scene).await;
-        let mut wrong = binding.clone();
-        wrong
-            .anchors
-            .get_mut(&LocalId::new("root").unwrap())
-            .unwrap()
-            .target = EffectTarget::Scene {
-            scene: ids.generate(),
-            entity,
-            component: transform,
-            instance_path: vec![],
-            model_node: None,
-        };
-        assert!(
-            prepare_scene_edit(
-                &s,
-                target(&s),
-                SceneEditRequest::SetEffect {
-                    component: c,
-                    effect: wrong
-                },
-                "Wrong identity",
-                &mut ids,
-                context()
-            )
+        let baseline = session.current_open_document(scene).unwrap().baseline;
+        let draft = session
+            .prepare_document_command(baseline, ids.generate(), add)
             .await
-            .is_err()
+            .unwrap();
+        assert_eq!(scene_now(), original);
+        assert_eq!(
+            session.current_open_document(scene).unwrap().baseline,
+            baseline
         );
-        assert_eq!(author(&s, scene).await, baseline);
-        let deletion = s
-            .execute_command(
-                ProjectCommand::DeleteEntries {
-                    targets: vec![ProjectEntryRef::Asset { id: effect }],
-                },
-                "Reject referenced effect",
+        apply(&session, scene, ProjectCommand::Undo).await;
+        assert_eq!(scene_now(), doc);
+        assert!(
+            session
+                .apply_prepared_document_command(draft)
+                .await
+                .is_err()
+        );
+        assert_eq!(scene_now(), doc);
+        apply(&session, scene, ProjectCommand::Redo).await;
+        assert_eq!(scene_now(), original);
+        let before = session.current_open_document(scene).unwrap().baseline;
+        let set = |value: &EffectComponent| {
+            action(
+                &session,
+                scene,
+                component_ref(scene, entity, component),
+                "scene.effect_set",
+                [(
+                    "scene.effect",
+                    SemanticValue::Text(serde_json::to_string(value).unwrap()),
+                )],
             )
+        };
+        let mut wrong = binding.clone();
+        let EffectTarget::Scene { scene: owner, .. } =
+            &mut wrong.anchors.values_mut().next().unwrap().target
+        else {
+            panic!()
+        };
+        *owner = ids.generate();
+        assert!(
+            session
+                .execute_document_command(before, set(&wrong))
+                .await
+                .is_err()
+        );
+        let mut wrong_kind = binding.clone();
+        wrong_kind.effect.asset = prefab;
+        assert!(
+            session
+                .execute_document_command(before, set(&wrong_kind))
+                .await
+                .is_err()
+        );
+        assert_eq!(scene_now(), original);
+        let unchanged = session
+            .execute_document_command(before, set(&binding))
+            .await
             .unwrap();
-        assert_ne!(deletion.status, ProjectCommandStatus::Applied);
-        let before = author(&s, scene).await;
-        let same = prepare_scene_edit(
-            &s,
-            target(&s),
-            SceneEditRequest::SetEffect {
-                component: c,
-                effect: binding.clone(),
-            },
-            "Same FX",
-            &mut ids,
-            context(),
-        )
-        .await
-        .unwrap();
-        assert!(same.is_none());
-        assert_eq!(author(&s, scene).await, before);
-        let clone = prepare_scene_edit(
-            &s,
-            target(&s),
-            SceneEditRequest::CloneEntity { entity },
-            "Copy host",
-            &mut ids,
-            context(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        s.apply_prepared(clone).await.unwrap();
-        let doc = SceneProjectAdapter::new()
-            .decode(&author(&s, scene).await.document.bytes)
-            .unwrap();
-        for c in doc.components.values() {
+        assert_eq!(unchanged.result.status, ProjectCommandStatus::Validated);
+        assert_eq!(unchanged.baseline, before);
+        assert_eq!(scene_now(), original);
+        let copy = action(
+            &session,
+            scene,
+            entity_ref(scene, entity),
+            "scene.entity_clone",
+            [],
+        );
+        apply(&session, scene, copy).await;
+        let copied = scene_now();
+        let mut count = 0;
+        for c in copied.components.values() {
             if let SceneComponentKind::Effect(fx) = &c.kind {
-                assert_eq!(
-                    fx.anchors.values().next().unwrap().target.entity(),
-                    c.entity
-                );
+                count += 1;
+                let target = &fx.anchors.values().next().unwrap().target;
+                assert_eq!(target.entity(), c.entity);
+                assert_eq!(copied.components[&target.component()].entity, c.entity);
             }
         }
-        let snapshot = SceneResourceSnapshot::load(
-            &s,
-            scene,
-            scene_editor::SceneSnapshotRequest {
-                project,
-                revision: s.revision(),
-                limits: Default::default(),
-                context: context(),
-            },
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(snapshot.effect_instances().unwrap().len(), 2);
-        let catalog = s.current_catalog();
+        assert_eq!(count, 2);
+        apply(&session, scene, ProjectCommand::Undo).await;
+        assert_eq!(scene_now(), original);
+        let save = session
+            .save_document_project(
+                session.current_open_document(scene).unwrap().baseline,
+                ids.generate(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(save.result.status, ProjectCommandStatus::Applied);
+        session
+            .acknowledge_observed_command_result(save.result)
+            .await
+            .unwrap();
+        drop(session);
+
+        let session = provider
+            .open_document_project(locator, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        let saved_scene = session.open_saved_document(scene).await.unwrap();
+        let saved_prefab = session.open_saved_document(prefab).await.unwrap();
+        let saved_effect = session.open_saved_document(effect).await.unwrap();
+        let scene_doc = SceneProjectAdapter::new()
+            .decode(&saved_scene.working.encode())
+            .unwrap();
+        assert_eq!(scene_doc, original);
+        let prefab_doc = PrefabProjectAdapter::new()
+            .decode(&saved_prefab.working.encode())
+            .unwrap();
+        let AssetData::Effect(fx) = EffectAdapter::new()
+            .decode(&saved_effect.working.encode())
+            .unwrap()
+            .data
+        else {
+            panic!()
+        };
+        assert!(fx.has_fire());
+        assert_eq!(fx.emitter_count(), 1);
+        assert!(
+            session
+                .execute_document_command(saved_scene.baseline, ProjectCommand::Undo)
+                .await
+                .is_err()
+        );
         let version = ResourceVersion {
             asset: effect,
-            revision: catalog.assets[&effect].current_revision.unwrap(),
+            revision: saved_effect.asset.current_revision.unwrap(),
         };
-        let preview = AssetResourceSnapshot::load(
-            &s,
-            version,
-            effect_asset_kind(),
-            scene_editor::SceneSnapshotRequest {
-                project,
-                revision: s.revision(),
-                limits: Default::default(),
-                context: context(),
-            },
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(preview.effects.len(), 1);
-        assert_eq!(preview.textures.len(), 1);
-        let mut bad = (*preview.effects[&version]).clone();
-        bad.surfaces[0].output.flipbook = Some(cell_3d::effects::Flipbook {
-            columns: 3,
-            rows: 1,
-            first_frame: 0,
-            frame_count: 1,
-            padding_pixels: 0,
-            order: cell_3d::effects::FlipbookOrder::RowMajorTopLeft,
-            sampling: cell_3d::effects::FlipbookSampling::Lifetime,
-        });
-        let fx_author = author(&s, effect).await;
-        let rev = s.revision();
-        let result = s
-            .execute_command(
-                ProjectCommand::ApplySemanticAction {
-                    asset: effect,
-                    request: SemanticActionRequest {
-                        request_id: ids.generate(),
-                        target: effect_root_ref(effect),
-                        operation: "effect.replace_document".parse().unwrap(),
-                        arguments: BTreeMap::from([(
-                            "effect.document".parse().unwrap(),
-                            SemanticValue::Text(
-                                String::from_utf8(
-                                    AssetDocument::new(AssetData::Effect(bad)).encode().unwrap(),
-                                )
-                                .unwrap(),
-                            ),
-                        )]),
-                        expected_revision: Some(fx_author.document.revision),
-                        dry_run: false,
-                    },
-                },
-                "Invalid atlas",
+        let prefab_version = ResourceVersion {
+            asset: prefab,
+            revision: saved_prefab.asset.current_revision.unwrap(),
+        };
+        let project = session.manifest().project_id;
+        let snapshot = |saved: &ProjectDocumentSnapshot, kind, doc| {
+            let asset = saved.asset.id;
+            let mut input =
+                SceneRuntimeSnapshot::from_scene_document(project, asset, kind, doc).unwrap();
+            input.current_versions.insert(effect, version);
+            input.effects.insert(version, Arc::new(fx.clone()));
+            if kind == SceneRootKind::Scene {
+                input.resources.prefabs.insert(
+                    prefab,
+                    Arc::new(cell_3d::projection::Versioned {
+                        version: prefab_version,
+                        document: prefab_doc.clone(),
+                    }),
+                );
+            }
+            input.projection = cell_3d::projection::project_static_scene(
+                &input.scene,
+                &input.resources,
+                Default::default(),
+                &|| false,
             )
             .unwrap();
-        assert_ne!(result.status, ProjectCommandStatus::Applied);
-        assert_eq!(s.revision(), rev);
-        assert_eq!(author(&s, effect).await, fx_author);
-        let save = prepare_scene_edit(
-            &s,
-            target(&s),
-            SceneEditRequest::Save {
-                message: "Save FX".into(),
-            },
-            "Save FX",
-            &mut ids,
-            context(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        s.apply_prepared(save).await.unwrap();
-        drop(s);
-        let reopened = DesktopProjectSession::open(&root, ProjectAccessMode::ReadOnly)
-            .await
-            .unwrap();
-        register(&reopened);
-        let snapshot = SceneResourceSnapshot::load(
-            &reopened,
-            scene,
-            scene_editor::SceneSnapshotRequest {
-                project,
-                revision: reopened.revision(),
-                limits: Default::default(),
-                context: context(),
-            },
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(snapshot.effect_instances().unwrap().len(), 2);
-        assert!(
-            prepare_scene_edit(
-                &reopened,
-                target(&reopened),
-                SceneEditRequest::SetEffect {
-                    component: c,
-                    effect: binding
-                },
-                "Forbidden",
-                &mut ids,
-                context()
-            )
-            .await
-            .is_err()
+            SceneResourceSnapshot {
+                runtime: Arc::new(input),
+                project_revision: saved.baseline.project_revision(),
+                author_revision: saved.baseline.document_revision(),
+                author_dirty: false,
+                provenance: None,
+                stats: Default::default(),
+            }
+        };
+        use cell_3d::projection::{ProjectedComponentId, ProjectedEntityId};
+        let standalone_snapshot = snapshot(
+            &saved_prefab,
+            SceneRootKind::Prefab,
+            prefab_doc.scene.clone(),
         );
+        let standalone = standalone_snapshot.effect_instances().unwrap();
+        let [local] = standalone.as_slice() else {
+            panic!("one local effect expected")
+        };
+        let ProjectedEntityId::Author(local_entity) = local.entity else {
+            panic!()
+        };
+        let ProjectedComponentId::Author(local_component) = local.component else {
+            panic!()
+        };
+        assert_eq!(local.effect, version);
+        assert_eq!(local.anchors.values().next().unwrap().entity, local.entity);
+        let local_target = standalone_snapshot
+            .effect_transform_target(local.entity)
+            .unwrap();
+        assert!(matches!(local_target, EffectTarget::PrefabLocal { .. }));
+        assert_eq!(
+            local_target,
+            local.binding.anchors.values().next().unwrap().target
+        );
+        let mut combined = snapshot(&saved_scene, SceneRootKind::Scene, scene_doc);
+        if let Some((id, expected)) = material {
+            let source = session
+                .read_execution_document(
+                    ProjectAuthorDocumentRequest {
+                        project,
+                        asset: id,
+                        expected_project_revision: session.current_revision().unwrap(),
+                        max_bytes: 64 * 1024,
+                    },
+                    None,
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                AssetDocument::decode(&source.document.bytes).unwrap().data,
+                AssetData::Material(expected)
+            );
+            assert!(source.saved_revision.is_some());
+            assert_eq!(combined.projection.draws.len(), 4);
+            assert_eq!(combined.projection.lights.len(), 1);
+            assert!(combined.projection.draws.iter().all(|draw| draw.material
+                == Some(AssetRef {
+                    asset: id,
+                    revision: None
+                })
+                && draw.cast_shadows
+                && draw.receive_shadows));
+            assert!(
+                fx.systems
+                    .iter()
+                    .filter_map(|s| s.fire())
+                    .any(|fire| fire.lighting.illuminate_scene && fire.lighting.intensity > 0.)
+            );
+        }
+        let instances = combined.effect_instances().unwrap();
+        assert_eq!(instances.len(), 2);
+        for item in instances {
+            assert_eq!(item.effect, version);
+            assert_eq!(item.anchors.values().next().unwrap().entity, item.entity);
+            match item.entity {
+                ProjectedEntityId::Author(id) => {
+                    assert_eq!(id, entity);
+                    assert_eq!(item.component, ProjectedComponentId::Author(component));
+                }
+                ProjectedEntityId::Prefab {
+                    instance: id,
+                    entity,
+                } => {
+                    assert_eq!(id, instance);
+                    assert_eq!(entity, local_entity);
+                    assert_eq!(
+                        item.component,
+                        ProjectedComponentId::Prefab {
+                            instance,
+                            component: local_component
+                        }
+                    );
+                }
+            }
+        }
+        // Manual Scene bindings can also select a Transform inside an expanded Prefab.
+        let mut target = combined
+            .effect_transform_target(ProjectedEntityId::Prefab {
+                instance,
+                entity: local_entity,
+            })
+            .unwrap();
+        let set_target = |snapshot: &mut SceneResourceSnapshot, target: EffectTarget| {
+            let SceneComponentKind::Effect(binding) =
+                &mut snapshot.scene.components.get_mut(&component).unwrap().kind
+            else {
+                panic!()
+            };
+            binding.anchors.values_mut().next().unwrap().target = target;
+        };
+        set_target(&mut combined, target.clone());
+        assert_eq!(combined.effect_instances().unwrap().len(), 2);
+        let EffectTarget::Scene {
+            component: selected,
+            ..
+        } = &mut target
+        else {
+            panic!()
+        };
+        // The root Transform exists, but belongs to a different Prefab entity.
+        *selected = prefab_doc.scene.entities[&prefab_doc.root].components[0];
+        set_target(&mut combined, target);
+        assert!(combined.effect_instances().is_err());
+        eprintln!("Scene Fire QA: {}", path.display());
     });
 }
 

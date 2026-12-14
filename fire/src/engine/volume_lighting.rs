@@ -8,6 +8,10 @@ use bytemuck::{Pod, Zeroable};
 use super::{
     kernel_layouts::{LIGHTING_KERNELS, render_pipeline},
     pool_layout::GridDivisor,
+    scattering::{
+        ScatteringTarget,
+        transport::{self, SmokeTransport, TransportInput},
+    },
 };
 
 pub(crate) const LIGHTING_COMMON: &str = concat!(
@@ -33,7 +37,7 @@ pub struct BrickBox {
 }
 
 impl BrickBox {
-    pub(super) fn union(self, other: Self) -> Self {
+    pub(crate) fn union(self, other: Self) -> Self {
         Self {
             min: std::array::from_fn(|axis| self.min[axis].min(other.min[axis])),
             max: std::array::from_fn(|axis| self.max[axis].max(other.max[axis])),
@@ -107,6 +111,10 @@ struct Groups {
 pub struct VolumeLighting {
     device: wgpu::Device,
     pub(crate) parameters: wgpu::Buffer,
+    scattering: ScatteringTarget,
+    pending_scattering: bool,
+    transport: Option<TransportInput>,
+    empty_transport: TransportInput,
     pub(crate) sampler: wgpu::Sampler,
     pub(crate) spectrum: wgpu::Texture,
     pipelines: HashMap<&'static str, wgpu::ComputePipeline>,
@@ -166,7 +174,13 @@ fn upload_rows(queue: &wgpu::Queue, texture: &wgpu::Texture, row_bytes: u32, dat
 
 impl VolumeLighting {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self> {
-        let source = [LIGHTING_COMMON, include_str!("shaders/lighting.wgsl")].join("\n");
+        let source = [
+            LIGHTING_COMMON,
+            transport::COMMON,
+            include_str!("shaders/scattering.wgsl"),
+            include_str!("shaders/lighting.wgsl"),
+        ]
+        .join("\n");
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("稀疏体积光照"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -190,6 +204,10 @@ impl VolumeLighting {
         Ok(Self {
             device: device.clone(),
             parameters,
+            scattering: ScatteringTarget::new(device),
+            pending_scattering: false,
+            transport: None,
+            empty_transport: TransportInput::new(device, 0),
             sampler,
             spectrum,
             pipelines,
@@ -404,6 +422,7 @@ impl VolumeLighting {
             &self.spectrum,
         ]
         .map(|texture| texture.create_view(&Default::default()));
+        let transport = self.transport.as_ref().unwrap_or(&self.empty_transport);
         let groups = LIGHTING_KERNELS
             .iter()
             .filter(|&&(name, _)| {
@@ -435,6 +454,10 @@ impl VolumeLighting {
                             13 => directory.tiles.as_entire_binding(),
                             14 => source.active.as_entire_binding(),
                             17 => TextureView(&smoke),
+                            18 => self.scattering.0.as_entire_binding(),
+                            19 => transport.params.as_entire_binding(),
+                            20 => TextureView(&transport.density),
+                            21 => TextureView(&transport.indirect),
                             _ => anyhow::bail!("未知体积光照绑定 {binding}"),
                         };
                         Ok(wgpu::BindGroupEntry { binding, resource })
@@ -470,6 +493,63 @@ impl VolumeLighting {
         divisor: GridDivisor,
         timestamp_writes: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) -> Result<bool> {
+        self.encode_pass(
+            queue,
+            encoder,
+            source,
+            params,
+            divisor,
+            timestamp_writes,
+            false,
+        )
+    }
+
+    /// The light reduction only needs smoothed densities and brick metadata.
+    /// Defer incident lighting until this frame's emitters have been packed.
+    pub(crate) fn prepare_fields(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &RenderSource<'_>,
+        params: OpticalParameters,
+        divisor: GridDivisor,
+    ) -> Result<bool> {
+        self.encode_pass(queue, encoder, source, params, divisor, None, true)
+    }
+
+    pub(crate) fn has_scene_lighting(&self) -> bool {
+        self.pending_scattering
+    }
+
+    pub(crate) fn set_transport(&mut self, scene: Option<&SmokeTransport>) {
+        let next = scene.map(|s| &s.input);
+        if self.transport.as_ref().map(|t| &t.params) != next.map(|t| &t.params) {
+            self.groups.clear();
+            self.transport = next.cloned();
+            self.last_lit = None;
+        }
+    }
+
+    pub(crate) fn scattering_target(&mut self) -> ScatteringTarget {
+        self.pending_scattering = true;
+        self.scattering.clone()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_pass(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &RenderSource<'_>,
+        params: OpticalParameters,
+        divisor: GridDivisor,
+        timestamp_writes: Option<wgpu::ComputePassTimestampWrites<'_>>,
+        fields_only: bool,
+    ) -> Result<bool> {
+        let dynamic = !fields_only && std::mem::take(&mut self.pending_scattering);
+        if !fields_only && !dynamic {
+            self.set_transport(None);
+        }
         for offset in source.dispatch_offsets {
             ensure!(
                 offset.is_multiple_of(4)
@@ -485,7 +565,9 @@ impl VolumeLighting {
             return Ok(false);
         }
         let stepped = self.last_step != Some(source.step);
-        let relight = changed
+        // The camera or another system can move even on a paused solver step.
+        let relight = dynamic
+            || changed
             || resized
             || self.last_params != Some(params)
             || self
@@ -514,6 +596,9 @@ impl VolumeLighting {
                 self.groups.len() - 1
             }
         };
+        if !fields_only && !dynamic && self.last_lit.is_none() {
+            encoder.clear_buffer(&self.scattering.0, 0, None);
+        }
         let groups = &self.groups[group_index].groups;
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("体积光照与占用"),
@@ -546,10 +631,13 @@ impl VolumeLighting {
             set_pipeline(&mut pass, "buildOccupancy");
             pass.dispatch_workgroups_indirect(source.dispatch, source.dispatch_offsets[2]);
         }
-        if relight {
+        if fields_only {
+            self.last_lit = None;
+        } else if relight {
             set_pipeline(&mut pass, "buildLighting");
             pass.dispatch_workgroups_indirect(source.dispatch, source.dispatch_offsets[2]);
-            self.last_lit = Some(source.step);
+            // Never reuse camera-dependent illumination as the standalone cache.
+            self.last_lit = (!dynamic).then_some(source.step);
             self.last_params = Some(params);
         } else {
             set_pipeline(&mut pass, "lightFresh");
@@ -560,6 +648,8 @@ impl VolumeLighting {
     }
 
     pub fn invalidate(&mut self) {
+        self.set_transport(None);
+        self.pending_scattering = false;
         self.last_step = None;
         self.last_lit = None;
         self.last_params = None;
@@ -590,12 +680,19 @@ impl VolumeLighting {
                 * u64::from(texture.depth_or_array_layers())
                 * channels
         };
-        self.directory.as_ref().map_or(0, |d| {
-            bytes(&d.pages, 4) + bytes(&d.boxes, 16) + d.tiles.size()
-        }) + self
-            .pools
-            .as_ref()
-            .map_or(0, |p| bytes(&p.occupancy, 4) + bytes(&p.incident, 8))
+        // Only the two 1³ fallback views belong to this solver. The host
+        // owns one shared transport atlas set for the whole scene view.
+        self.scattering.0.size()
+            + self.empty_transport.params.size()
+            + 2
+            + 8
+            + self.directory.as_ref().map_or(0, |d| {
+                bytes(&d.pages, 4) + bytes(&d.boxes, 16) + d.tiles.size()
+            })
+            + self
+                .pools
+                .as_ref()
+                .map_or(0, |p| bytes(&p.occupancy, 4) + bytes(&p.incident, 8))
     }
 
     pub(crate) fn tiles(&self) -> Option<&wgpu::Buffer> {

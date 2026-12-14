@@ -290,9 +290,19 @@ impl ActionButton {
                 &self.presentation.label
             });
     }
+    fn description(&self) -> String {
+        if self.dropdown.is_some() {
+            format!("切换画布尺寸 · {}", self.presentation.label)
+        } else {
+            self.presentation.label.clone()
+        }
+    }
     fn full_width(&self) -> f32 {
         if self.presentation.icon_only {
             28.
+        } else if self.dropdown.is_some() {
+            // Keep the adjacent layout toggle stationary across canvas presets.
+            38. + status_slot_width("1920×1080 ▾") - 16.
         } else {
             38. + self.presentation.label.chars().count() as f32 * 12.
         }
@@ -427,7 +437,7 @@ impl eui::OverlayWidget for ActionButton {
 impl eui::BoundedSemanticsWidget for ActionButton {
     fn semantics(&self) -> WidgetSemantics {
         let mut semantics = self.button.semantics();
-        semantics.label = Some(self.presentation.label.clone());
+        semantics.label = Some(self.description());
         semantics.selected = Some(self.presentation.selected);
         if let Some(dropdown) = &self.dropdown {
             semantics.expanded = Some(dropdown.is_open());
@@ -836,7 +846,7 @@ impl Widget for TitlebarToolbar {
                 self.buttons
                     .iter()
                     .find(|b| b.presentation.visible && contains(b.bounds(), pointer.position))
-                    .map(|b| b.presentation.label.clone())
+                    .map(ActionButton::description)
                     .or_else(|| {
                         self.zoom_input
                             .as_ref()
@@ -1034,6 +1044,16 @@ impl eui::WidgetSurface for TitlebarToolbar {
         } else {
             desired
         };
+        // Compact mode still has room for the preset on many window sizes.
+        // Reserve it before the document name, never by clipping later actions.
+        let extra = self
+            .buttons
+            .iter()
+            .filter(|b| b.presentation.visible && b.dropdown.is_some())
+            .map(|b| b.full_width() - 28.)
+            .sum::<f32>();
+        let show_preset = compact && extra > 0. && width >= desired + extra;
+        let action_width = action_width + if show_preset { extra } else { 0. };
         let desired_status = status_slot_width(&self.model.status);
         self.status_width =
             if desired_status > 0. && width >= action_width + desired_status + 104. {
@@ -1064,8 +1084,10 @@ impl eui::WidgetSurface for TitlebarToolbar {
             let w = match item {
                 RowItem::Zoom => zoom_width,
                 RowItem::Action(index) => {
-                    self.buttons[index].set_compact(compact);
-                    if compact {
+                    let icon_only =
+                        compact && !(show_preset && self.buttons[index].dropdown.is_some());
+                    self.buttons[index].set_compact(icon_only);
+                    if icon_only {
                         28. * button_scale
                     } else {
                         self.buttons[index].full_width()
@@ -1670,6 +1692,38 @@ mod tests {
             .collect(),
         }
     }
+    #[test]
+    fn canvas_preset_caption_is_inside_the_menu_button_when_space_permits() {
+        let mut model = zoom_model();
+        let size = model
+            .actions
+            .iter_mut()
+            .find(|a| a.action == PrimaryAction::UiCanvasSize)
+            .unwrap();
+        size.label = "1920×1080 ▾".into();
+        size.icon_only = false;
+        let mut toolbar = TitlebarToolbar::new(model);
+        let compact = toolbar.row_width(true);
+        for (width, labeled) in [(compact + 100., true), (compact, false), (720., true)] {
+            toolbar.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(width, 35.)));
+            let size = toolbar
+                .buttons
+                .iter()
+                .find(|b| b.dropdown.is_some())
+                .unwrap();
+            assert_eq!(!size.compact, labeled);
+            assert_eq!(size.bounds(), size.dropdown.as_ref().unwrap().bounds());
+            assert_eq!(size.bounds().width() > 28., labeled);
+            assert!(size.semantics().label.unwrap().contains("1920×1080"));
+            assert!(
+                toolbar
+                    .buttons
+                    .iter()
+                    .all(|b| b.bounds().max.x <= width + 0.01)
+            );
+        }
+    }
+
     #[test]
     fn titlebar_compaction_keeps_every_action_and_accessible_label() {
         for width in [560., 360., 220., 120., 90., 45.] {

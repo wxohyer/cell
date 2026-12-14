@@ -322,7 +322,7 @@ impl CellEditor {
                 let toolbar = views.toolbar_state();
                 let item = |kind, label: &str, icon, enabled, group| {
                     let mut a = action(kind, label, icon, enabled, false);
-                    a.icon_only = true;
+                    a.icon_only = kind != PrimaryAction::UiCanvasSize;
                     a.group = group;
                     a
                 };
@@ -411,7 +411,7 @@ impl CellEditor {
                     ),
                     item(
                         PrimaryAction::UiCanvasSize,
-                        &format!("切换画布尺寸 · {}", toolbar.canvas_size_label),
+                        &toolbar.canvas_size_label,
                         "cell/editor/desktop",
                         visible,
                         ToolbarGroup::Canvas,
@@ -450,7 +450,7 @@ impl CellEditor {
                     if logic {
                         "逻辑".into()
                     } else {
-                        toolbar.canvas_size_label.clone()
+                        String::new()
                     },
                     actions,
                 )

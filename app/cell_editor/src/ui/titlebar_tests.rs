@@ -570,6 +570,16 @@ fn titlebar_ui_all_tools_are_in_chrome_and_keep_view_changes_out_of_history() {
     let first = create_asset(&mut app, ProjectAssetTemplate::Ui);
     let second = create_asset(&mut app, ProjectAssetTemplate::Ui);
     open(&mut app, first);
+    let size_id = action_id(&mut app, PrimaryAction::UiCanvasSize);
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(size_id, |widget| {
+            let semantics = widget.as_bounded_semantics().unwrap().semantics();
+            assert_eq!(semantics.expanded, Some(false));
+            assert!(semantics.label.unwrap().contains("全屏"));
+        })
+        .unwrap();
     let snapshot = app.project_controller.ui_snapshot().unwrap().clone();
     let tools = [
         PrimaryAction::UiDesign,

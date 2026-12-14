@@ -2,7 +2,7 @@
 use super::*;
 use crate::titlebar_toolbar::{
     ActionPresentation, PrimaryAction, TitlebarToolbar, ToolbarCommand, ToolbarGroup, ToolbarModel,
-    ToolbarOwner, ZoomPresentation,
+    ToolbarOwner, ToolbarUpdate, ZoomPresentation,
 };
 use blueprint_editor_frontend::debugger::DebuggerIntent;
 use eui::Widget;
@@ -999,7 +999,7 @@ impl CellEditor {
         if let (Some(model), Some((id, owner))) = (&model, &self.editor_titlebar)
             && &model.owner == owner
         {
-            if self
+            let update = self
                 .declarative
                 .runtime()
                 .scene()
@@ -1008,22 +1008,24 @@ impl CellEditor {
                         .as_any()
                         .downcast_ref::<TitlebarToolbar>()
                         .unwrap()
-                        .presents(model)
-                })
-                == Some(true)
-            {
-                return controls_changed;
+                        .update_for(model)
+                });
+            match update {
+                Some(ToolbarUpdate::Unchanged) => return controls_changed,
+                Some(ToolbarUpdate::Refresh) => {
+                    let changed = self
+                        .declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(*id, |w| {
+                            let toolbar = w.as_any_mut().downcast_mut::<TitlebarToolbar>().unwrap();
+                            toolbar.sync(model.clone())
+                        })
+                        .unwrap_or(false);
+                    return controls_changed || changed;
+                }
+                Some(ToolbarUpdate::Remount) | None => {}
             }
-            let changed = self
-                .declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(*id, |w| {
-                    let toolbar = w.as_any_mut().downcast_mut::<TitlebarToolbar>().unwrap();
-                    toolbar.sync(model.clone())
-                })
-                .unwrap_or(false);
-            return controls_changed || changed;
         }
         if model.is_none() && self.editor_titlebar.is_none() && !leaving_model {
             return controls_changed;
@@ -1410,4 +1412,31 @@ impl CellEditor {
         self.sync_editor_titlebar();
         true
     }
+}
+
+#[test]
+fn titlebar_replaces_a_partial_toolbar_after_document_load() {
+    use super::blueprint_tests::fixture;
+    let (_temp, mut app, _) = fixture();
+    let mut partial = app.editor_titlebar_model().unwrap();
+    assert!(partial.actions.len() > 2);
+    partial.actions.truncate(2);
+    let owner = partial.owner.clone();
+    let toolbar = TitlebarToolbar::new(partial);
+    let old = toolbar.id();
+    app.with_workbench_mut(|w| w.set_command_center(Some(Box::new(toolbar))));
+    app.editor_titlebar = Some((old, owner.clone()));
+    assert!(app.sync_editor_titlebar());
+    let (current, current_owner) = app.editor_titlebar.clone().unwrap();
+    assert_ne!(current, old);
+    assert_eq!(current_owner, owner);
+    assert!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(old, |_| ())
+            .is_none()
+    );
+    app.sync_editor_titlebar();
+    assert_eq!(app.editor_titlebar.unwrap().0, current);
 }

@@ -63,6 +63,11 @@ impl ProjectController {
                 completed.project_open = Some(ProjectOpenFeedback::Finished);
                 completed
             }
+            ProjectTaskEvent::DocumentProjectSaved {
+                source,
+                ticket,
+                result,
+            } => self.finish_document_save(source, ticket, result),
             ProjectTaskEvent::ProjectSaveCompleted(event) => {
                 if let ProjectTaskEvent::CommandCompleted { result, .. } = event.as_ref() {
                     self.retain_document_blueprint_after_save(result);

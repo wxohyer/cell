@@ -1,5 +1,8 @@
 //! One project-level save intent, independent of the selected editor or open tabs.
 use super::*;
+use cell_project::{
+    ProjectCommandResult, ProjectDocumentCommandOutcome, ProjectDocumentCommandTicket,
+};
 #[cfg(feature = "memory-authoring-test")]
 #[path = "settings_save.rs"]
 pub(super) mod settings_save;
@@ -33,6 +36,151 @@ impl ProjectController {
             "保存项目",
             CommandCompletionEffects::default(),
         )
+    }
+
+    // Keep the exact ticket through a failed publication. Only the workbench
+    // that issued this SaveAll may consume its recovered result.
+    pub(super) fn dispatch_document_save(
+        &mut self,
+        source: ProjectSessionHandle,
+    ) -> ProjectControllerOutcome {
+        if let Some(outcome) = self.retry_document_save() {
+            return outcome;
+        }
+        self.dispatch_task(
+            move || async move {
+                let prepare = async {
+                    let revision = source.current_project_revision()?;
+                    source
+                        .prepare_command(ProjectCommand::SaveAll, "保存项目".into(), revision)
+                        .await
+                }
+                .await;
+                let plan = match prepare {
+                    Ok(plan) => plan,
+                    Err(error) => {
+                        return ProjectTaskEvent::ProjectSaveCompleted(Box::new(
+                            ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
+                        ));
+                    }
+                };
+                let Some(ticket) = plan.document_project_result_ticket() else {
+                    return ProjectTaskEvent::ProjectSaveCompleted(Box::new(
+                        ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(
+                            "缺少项目保存票据".into(),
+                        )),
+                    ));
+                };
+                // Apply once. The document port reports a failed install as
+                // RecoveryRequired and retains the original frozen publication.
+                // A rejected preparation or a stale baseline needs no retry.
+                let result = source
+                    .document_session()
+                    .expect("document save source")
+                    .apply_prepared_project_command(plan)
+                    .await;
+                ProjectTaskEvent::DocumentProjectSaved {
+                    source,
+                    ticket,
+                    result,
+                }
+            },
+            "正在保存项目…".into(),
+        )
+    }
+
+    pub(super) fn retry_document_save(&mut self) -> Option<ProjectControllerOutcome> {
+        let (source, ticket) = self.document_recovery.pending_save.clone()?;
+        if self.tasks.is_pending() {
+            return Some(outcome("正在核实上次保存…"));
+        }
+        Some(self.dispatch_task(
+            move || async move {
+                let document = source
+                    .document_session()
+                    .expect("original document save source");
+                let recovered = async {
+                    let mut state = document.query_command_result(ticket.clone()).await?;
+                    if matches!(state, ProjectDocumentCommandOutcome::AwaitingRecovery) {
+                        document.flush_document_recovery().await?;
+                        state = document.query_command_result(ticket.clone()).await?;
+                    }
+                    Ok::<_, ProjectSessionPortError>(state)
+                }
+                .await;
+                let failure = |code, message| {
+                    ProjectSessionPortError::new(code, "recover project save", message)
+                };
+                let result = match recovered {
+                    Ok(ProjectDocumentCommandOutcome::Synced { result }) => Ok(result),
+                    Ok(ProjectDocumentCommandOutcome::NotCommitted) => Err(failure(
+                        ProjectSessionErrorCode::InvalidRequest,
+                        "已确认上次保存未提交，请重新保存".to_owned(),
+                    )),
+                    Ok(ProjectDocumentCommandOutcome::Expired) => Err(failure(
+                        ProjectSessionErrorCode::ResultDetailsExpired,
+                        "上次保存的回执已退役，请核对当前保存状态".to_owned(),
+                    )),
+                    Ok(_) => Err(failure(
+                        ProjectSessionErrorCode::RecoveryRequired,
+                        "尚未取得上次保存的完整回执".to_owned(),
+                    )),
+                    Err(error) => Err(failure(
+                        ProjectSessionErrorCode::RecoveryRequired,
+                        error.to_string(),
+                    )),
+                };
+                ProjectTaskEvent::DocumentProjectSaved {
+                    source,
+                    ticket,
+                    result,
+                }
+            },
+            "正在核实上次保存…".into(),
+        ))
+    }
+
+    pub(super) fn finish_document_save(
+        &mut self,
+        source: ProjectSessionHandle,
+        ticket: ProjectDocumentCommandTicket,
+        result: Result<ProjectCommandResult, ProjectSessionPortError>,
+    ) -> ProjectControllerOutcome {
+        let event = match result {
+            Ok(result) => {
+                self.document_recovery.pending_save = None;
+                if !self
+                    .session
+                    .as_ref()
+                    .is_some_and(|current| ProjectSessionHandle::ptr_eq(current, &source))
+                {
+                    self.confirm_consumed_document_result(source, result);
+                    return outcome("原项目保存已完成");
+                }
+                ProjectTaskEvent::CommandCompleted {
+                    result,
+                    label: "保存项目".into(),
+                    effects: CommandCompletionEffects::default(),
+                }
+            }
+            Err(error) if error.code() == ProjectSessionErrorCode::RecoveryRequired => {
+                self.document_recovery.pending_save = Some((source, ticket));
+                return ProjectControllerOutcome {
+                    project_save_completed: true,
+                    ..controller_error(
+                        ProjectControllerErrorCode::Session(error.code()),
+                        format!(
+                            "上次保存尚未确认，已保留修改。恢复写入后请再次保存以完成原请求。{error}"
+                        ),
+                    )
+                };
+            }
+            Err(error) => {
+                self.document_recovery.pending_save = None;
+                ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error))
+            }
+        };
+        self.apply_task_event(ProjectTaskEvent::ProjectSaveCompleted(Box::new(event)))
     }
 
     #[cfg(feature = "memory-authoring-test")]

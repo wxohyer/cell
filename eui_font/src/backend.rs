@@ -14,7 +14,7 @@ use skrifa::{
         DrawError, DrawSettings, Engine, GlyphStyles, Hinting, HintingInstance, HintingOptions,
         OutlineGlyphFormat, OutlinePen, SmoothMode, Target,
     },
-    raw::TableProvider,
+    raw::{TableProvider, tables::glyf::bytecode::Opcode},
 };
 use std::{
     collections::HashMap,
@@ -943,10 +943,19 @@ impl BackendFace {
                 &mut pen,
             ) {
                 Ok(_) => {}
-                Err(DrawError::HintingFailed(error)) if error.is_invalid_cvt_index() => {
-                    // 严格 CVT 引用错误可能拒绝实际有效轮廓，例如固定 Inter U+21BA 在 26 ppem 下
-                    // 被拒绝而 FreeType DEFAULT 接受。仅对该字形禁用字节码重试；
-                    // 不使用非严格 hint，因为它可能吞掉执行预算失败。
+                Err(DrawError::HintingFailed(error)) => {
+                    // 内置等宽字体的部分符号（如 →、≠）在 LOOPCALL 触及执行上限。
+                    // VM 到此终止；与 Inter 的 CVT 兼容路径一样，只重画一次无指令轮廓。
+                    if error.is_execution_budget_exceeded() {
+                        if error.opcode != Some(Opcode::LOOPCALL)
+                            || error.glyph_id.is_none()
+                            || !super::manager::is_bundled_monospace(&self.0.source)
+                        {
+                            return Err(BackendError::Budget("glyph hint execution"));
+                        }
+                    } else if !error.is_invalid_cvt_index() {
+                        return Err(BackendError::Invalid("damaged hinted glyph"));
+                    }
                     if let Some(error) = pen.error {
                         return Err(error);
                     }

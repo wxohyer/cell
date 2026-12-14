@@ -307,9 +307,13 @@ hinted advance。度量所需 ink bounds 与 paint 必须使用同一 ppem/locat
 
 F2 的真实调用方回归补充一个显式兼容例外：内置 Inter `↺`（glyph 1882）在 ppem 26
 触发严格 hint 的 `InvalidCvtIndex`，同源独立 FreeType 2.14.3 DEFAULT 成功、PEDANTIC
-返回 Invalid_Reference。生产只对 typed CVT 索引错误进行同 glyph／来源／ppem／坐标的
-局部 unhinted 重试，测量和像素准备统一调用并单列计数；不是全局取消 hint。
-其它 HintingFailed、ExecutionBudget、Read、坏轮廓和路径／像素预算仍拒绝。
+返回 Invalid_Reference。该类错误可在同 glyph／来源／ppem／坐标下局部 unhinted 重试一次。
+
+QA-13 增补第二种情形。编译期内置 JetBrains Mono 的字形在 `LOOPCALL` 发生
+`ExceededExecutionBudget` 时，先按原 VM 预算停止，再复用同一无指令重画流程。
+来源按静态字节和集合索引核实，外部字体、其它操作码及无字形上下文的执行超限仍拒绝。
+两种兼容重试都由测量和像素准备统一调用并单列计数。
+其它 HintingFailed、Read、坏轮廓和路径／像素预算仍拒绝。
 不用 Skrifa 的 non-pedantic 分支整体吞掉 hint 错误；Skrifa vendor 只增加窄分类查询，
 不改其 VM／scaler 算法。新例外的源摘要、独立判据与图像保留在 F2，F1 冻结记录不回写。
 

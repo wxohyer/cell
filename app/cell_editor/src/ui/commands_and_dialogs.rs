@@ -481,8 +481,9 @@ impl CellEditor {
                 && self.project_controller.can_modify_project();
         }
         if self.author_surface_is_blueprint() {
+            // SaveProject uses the shared project gate below. A graph's capability
+            // snapshot only governs actions scoped to that graph and its history.
             let operation = match command {
-                CellEditorCommand::SaveProject => Some("project.save"),
                 CellEditorCommand::Undo => Some("project.undo"),
                 CellEditorCommand::Redo => Some("project.redo"),
                 _ => None,

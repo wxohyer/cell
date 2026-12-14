@@ -465,6 +465,11 @@ enum ProjectTaskEvent {
     ProjectOpenNeedsSave(ProjectSelection),
     InteractiveProjectOpenFinished(Box<ProjectTaskEvent>),
     ProjectSaveCompleted(Box<ProjectTaskEvent>),
+    DocumentProjectSaved {
+        source: ProjectSessionHandle,
+        ticket: cell_project::ProjectDocumentCommandTicket,
+        result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
+    },
     Observed {
         trace: crate::authoring_diagnostics::Trace,
         busy: cell_project::diagnostics::ProjectPerformanceSpan,

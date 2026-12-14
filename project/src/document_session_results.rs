@@ -171,7 +171,7 @@ impl<S: AsyncStorage> Session<S> {
             } else {
                 ProjectDocumentCommandOutcome::Expired
             }
-        } else if ticket.expected_revision.value() < index.retired_through() {
+        } else if ticket.expected_revision.value() < index.expired_through() {
             ProjectDocumentCommandOutcome::Expired
         } else if !busy
             && self.mode == ProjectAccessMode::Writable
@@ -225,7 +225,7 @@ impl<S: AsyncStorage> Session<S> {
         let context = OperationContext::default();
         self.verify_image(image, &context).await?;
         let Some((sequence, slot)) = index.find(command_id) else {
-            return if revision.value() <= index.retired_through() {
+            return if index.retired_sequence(revision.value()) {
                 Ok(ProjectDocumentCommandAcknowledgement::Expired)
             } else {
                 Err(port(

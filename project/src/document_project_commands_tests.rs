@@ -660,6 +660,162 @@ fn unpublished_project_create_is_discarded_and_ack_retires_original_request() {
 }
 
 #[test]
+fn sparse_receipts_survive_full_window_save_reopen_and_out_of_order_confirmation() {
+    pollster::block_on(async {
+        let tmp = tempfile::tempdir().unwrap();
+        let locator = ProjectLocator::DesktopPath(tmp.path().join("Sparse.cell"));
+        let provider = DesktopProjectStoreProvider::with_user_state_root(tmp.path().join("state"));
+        provider
+            .register_domain_adapters(vec![Arc::new(Adapter)])
+            .unwrap();
+        let session = ProjectLifecycleCommands::trusted_local(&provider)
+            .create_empty_document_project(ProjectCreateRequest {
+                locator: Some(locator.clone()),
+                name: "Sparse".into(),
+            })
+            .await
+            .unwrap();
+        let create = session
+            .execute_project_command(
+                ProjectRevision::INITIAL,
+                SystemIdGenerator.generate(),
+                create_asset(session.manifest().project_id, "Main.test"),
+            )
+            .await
+            .unwrap();
+        let ProjectChange::EntryCreated { entry } = &create.diff.changes[0] else {
+            panic!("create")
+        };
+        let ProjectEntryRef::Asset { id: asset } = entry.key else {
+            panic!("asset")
+        };
+        session.flush_document_recovery().await.unwrap();
+        session
+            .acknowledge_observed_command_result(create)
+            .await
+            .unwrap();
+        // Two lost save replies and 126 confirmed edits. This is a
+        // dense v3 window with tombstones pinned behind the first save.
+        let mut saves = Vec::new();
+        let mut last_edit = None;
+        for sequence in 2..=129 {
+            let command = if sequence == 2 || sequence == 4 {
+                ProjectCommand::SaveAll
+            } else {
+                main_asset((sequence == 3 || sequence % 2 == 0).then_some(asset))
+            };
+            let id = SystemIdGenerator.generate();
+            let expected = ProjectRevision::new(sequence - 1);
+            let ticket = session
+                .project_command_result_ticket(expected, id, &command)
+                .unwrap();
+            let result = session
+                .execute_project_command(expected, id, command)
+                .await
+                .unwrap();
+            assert_eq!(result.revision.value(), sequence);
+            session.flush_document_recovery().await.unwrap();
+            if sequence == 2 || sequence == 4 {
+                saves.push((ticket, result));
+            } else {
+                session
+                    .acknowledge_observed_command_result(result)
+                    .await
+                    .unwrap();
+                last_edit = Some(ticket);
+            }
+        }
+        drop(session);
+        let session = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let saved = session
+            .execute_project_command(
+                ProjectRevision::new(129),
+                SystemIdGenerator.generate(),
+                ProjectCommand::SaveAll,
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved.revision.value(), 130);
+        session
+            .acknowledge_observed_command_result(saved)
+            .await
+            .unwrap();
+        drop(session);
+        let session = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let state = session.state().unwrap();
+        assert_eq!((state.author, state.saved_through), (130, 130));
+        assert_eq!(
+            session
+                .query_command_result(last_edit.unwrap())
+                .await
+                .unwrap(),
+            ProjectDocumentCommandOutcome::Expired
+        );
+        for (ticket, result) in saves.into_iter().rev() {
+            assert_eq!(
+                session.query_command_result(ticket.clone()).await.unwrap(),
+                ProjectDocumentCommandOutcome::Synced {
+                    result: result.clone()
+                }
+            );
+            assert_eq!(
+                session
+                    .execute_project_command(
+                        ticket.expected_revision,
+                        ticket.command_id,
+                        ProjectCommand::SaveAll
+                    )
+                    .await
+                    .unwrap_err()
+                    .code(),
+                ProjectSessionErrorCode::RevisionConflict
+            );
+            let mut wrong_id = ticket.confirmation(&result).unwrap();
+            wrong_id.ticket.command_id = SystemIdGenerator.generate();
+            assert_eq!(
+                session
+                    .acknowledge_command_result(wrong_id)
+                    .await
+                    .unwrap_err()
+                    .code(),
+                ProjectSessionErrorCode::InvalidRequest
+            );
+            let mut wrong = ticket.confirmation(&result).unwrap();
+            wrong.revision = ProjectRevision::new(129);
+            assert_eq!(
+                session
+                    .acknowledge_command_result(wrong)
+                    .await
+                    .unwrap_err()
+                    .code(),
+                ProjectSessionErrorCode::InvalidRequest
+            );
+            session
+                .acknowledge_observed_command_result(result)
+                .await
+                .unwrap();
+            assert_eq!(
+                session.query_command_result(ticket).await.unwrap(),
+                ProjectDocumentCommandOutcome::Expired
+            );
+        }
+        assert_eq!(session.state().unwrap(), state);
+        drop(session);
+        let session = provider
+            .open_document_project(locator, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        assert_eq!(session.state().unwrap(), state);
+    });
+}
+
+#[test]
 fn full_noop_ledger_preserves_dedup_but_does_not_block_real_edits() {
     pollster::block_on(async {
         let dir = tempfile::tempdir().unwrap();

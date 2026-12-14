@@ -15,6 +15,10 @@ struct PendingRecovery {
 pub(super) struct DocumentRecovery {
     pub(super) tasks: ProjectTaskHost<Result<u64, ProjectSessionPortError>>,
     pending: VecDeque<PendingRecovery>,
+    pub(super) pending_save: Option<(
+        ProjectSessionHandle,
+        cell_project::ProjectDocumentCommandTicket,
+    )>,
     in_flight: Option<(ProjectSessionHandle, u64, usize)>,
 }
 
@@ -301,6 +305,14 @@ impl ProjectController {
     pub(crate) fn guard_document_recovery_transition(
         &mut self,
     ) -> Option<ProjectControllerOutcome> {
+        if let Some(mut outcome) = self.retry_document_save() {
+            outcome
+                .error_code
+                .get_or_insert(ProjectControllerErrorCode::Session(
+                    ProjectSessionErrorCode::Busy,
+                ));
+            return Some(outcome);
+        }
         if let Some(source) = self.session.as_ref()
             && let Some(document) = source.document_session()
         {
@@ -472,6 +484,76 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         outcomes
+    }
+
+    #[test]
+    fn failed_project_save_recovers_its_original_receipt_on_save_or_close() {
+        for closing in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let provider =
+                DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+            provider
+                .register_domain_adapters(vec![Arc::new(UiProjectAdapter::new())])
+                .unwrap();
+            let edit = edited_project(&provider, temp.path().join("Retry.cell"), "Recovered");
+            let document = edit.source.document_session().unwrap();
+            pollster::block_on(document.flush_document_recovery()).unwrap();
+            let mut controller = ProjectController::new();
+            controller.session = Some(edit.source.clone());
+            // Fail the original frozen save after preparation, independently
+            // of the test process's directory permission privileges.
+            let plan = pollster::block_on(edit.source.prepare_command(
+                ProjectCommand::SaveAll,
+                "保存项目".into(),
+                edit.result.revision,
+            ))
+            .unwrap();
+            let ticket = plan.document_project_result_ticket().unwrap();
+            let segments = edit.path.join(".cell/document-storage/segments");
+            let held = segments.with_file_name("held-segments");
+            std::fs::rename(&segments, &held).unwrap();
+            std::fs::write(&segments, b"directory unavailable").unwrap();
+            let result = pollster::block_on(document.apply_prepared_project_command(plan));
+            let failed =
+                controller.finish_document_save(edit.source.clone(), ticket.clone(), result);
+            assert_eq!(
+                failed.error_code,
+                Some(ProjectControllerErrorCode::Session(
+                    ProjectSessionErrorCode::RecoveryRequired
+                ))
+            );
+            assert_eq!(document.state().unwrap().saved_through, 0);
+            assert!(document.state().unwrap().save_in_flight);
+            std::fs::remove_file(&segments).unwrap();
+            std::fs::rename(&held, &segments).unwrap();
+
+            let pending = if closing {
+                controller.guard_document_recovery_transition().unwrap()
+            } else {
+                controller.save_project()
+            };
+            let recovered = controller.complete_pending_for_test(pending);
+            assert!(recovered.project_save_completed, "{}", recovered.status);
+            assert_eq!(recovered.error_code, None, "{}", recovered.status);
+            assert!(
+                drain(&mut controller)
+                    .iter()
+                    .all(|reply| reply.error_code.is_none())
+            );
+            assert!(controller.guard_document_recovery_transition().is_none());
+            let state = document.state().unwrap();
+            assert_eq!((state.author, state.saved_through), (2, 2));
+            assert_eq!(
+                pollster::block_on(document.query_command_result(ticket)).unwrap(),
+                cell_project::ProjectDocumentCommandOutcome::Expired
+            );
+            assert_eq!(
+                pollster::block_on(document.query_command_result(edit.ticket)).unwrap(),
+                cell_project::ProjectDocumentCommandOutcome::Synced {
+                    result: edit.result
+                }
+            );
+        }
     }
 
     #[test]

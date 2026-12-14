@@ -392,6 +392,25 @@ fn preview_focus_loss_and_rebuild_reject_old_clipboard_and_transform_ime() {
 }
 
 #[test]
+fn preview_return_to_design_restores_author_text_without_an_edit() {
+    let (views, mut scene, node) = text_preview_fixture();
+    let document = views.state.borrow().document.clone().unwrap();
+    preview_command(&views, &mut scene, eui::UiCommand::SelectAll);
+    let paste = preview_command(&views, &mut scene, eui::UiCommand::Paste);
+    views.complete_clipboard(paste.clipboard_requests[0].completion(Ok(Some("temporary".into()))));
+    views.merge_platform_frame(&mut eui::UiFrame::default());
+    assert_eq!(preview_text(&views, node), "temporary");
+    views.activate_titlebar_mode(UiAuthorMode::Design);
+    assert_eq!(preview_text(&views, node), "original");
+    assert!(Arc::ptr_eq(
+        &document,
+        views.state.borrow().document.as_ref().unwrap()
+    ));
+    assert_eq!(views.state.borrow().revision, 9);
+    assert!(views.drain_actions().is_empty());
+}
+
+#[test]
 fn preview_design_mode_invalidates_pending_completion_and_discards_user_actions() {
     let (views, mut scene, node) = text_preview_fixture();
     let request = preview_command(&views, &mut scene, eui::UiCommand::Paste)

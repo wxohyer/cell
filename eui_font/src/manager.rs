@@ -1098,6 +1098,13 @@ enum Bundled {
     MathRegular,
     MathItalic,
 }
+/// 只在 hint 失败后核实编译期字体来源，不以外部可指定的字族名或 FontId 授权。
+pub(super) fn is_bundled_monospace(source: &FaceData) -> bool {
+    source.collection_index == 0
+        && matches!(&source.bytes, FaceBytes::Static(bytes)
+            if *bytes == MONOSPACE_REGULAR_FONT || *bytes == MONOSPACE_SEMIBOLD_FONT)
+}
+
 fn bundled_source(which: Bundled) -> Result<Arc<FaceData>, FontLoadError> {
     static SOURCES: OnceLock<[Result<Arc<FaceData>, FontLoadError>; 7]> = OnceLock::new();
     SOURCES.get_or_init(|| {

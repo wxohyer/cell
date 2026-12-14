@@ -130,6 +130,7 @@ impl AuthorView {
             let keyboard_or_command = matches!(
                 event.kind,
                 UiEventKind::Key(_)
+                    | UiEventKind::KeyState { .. }
                     | UiEventKind::Text(_)
                     | UiEventKind::Ime(_)
                     | UiEventKind::Command(_)
@@ -222,13 +223,7 @@ impl AuthorView {
             }
             let viewport = s.canvas.viewport;
             if let Some(p) = &mut s.preview {
-                let result = if matches!(
-                    event.kind,
-                    UiEventKind::Key(_)
-                        | UiEventKind::Text(_)
-                        | UiEventKind::Ime(_)
-                        | UiEventKind::Command(_)
-                ) {
+                let result = if keyboard_or_command {
                     p.update_event(viewport, input, event.kind.clone())
                 } else {
                     p.update(viewport, input)

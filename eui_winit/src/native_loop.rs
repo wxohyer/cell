@@ -234,7 +234,9 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             if command == "cell.host.quit" {
                 if state.app.can_close_host_window() { target.exit(); }
                 else { state.advance_frame(); window.request_redraw(); }
-            } else if state.app.handle_native_menu_command(&command) {
+            } else if state.ui_font_preparation.dispatch_menu(|| {
+                state.app.handle_native_menu_command(&command)
+            }) {
                 window.request_redraw();
             }
         }
@@ -541,7 +543,9 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 return;
             }
             if let Some(primary) = windows.get_mut(&primary_window)
-                && primary.state.app.handle_native_menu_command(&command)
+                && primary.state.ui_font_preparation.dispatch_menu(|| {
+                    primary.state.app.handle_native_menu_command(&command)
+                })
             {
                 primary.state.window.request_redraw();
             }

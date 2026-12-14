@@ -292,8 +292,8 @@ impl LogicalMeasurementService {
                     catalog_revision: 0,
                     scale_bits: 1.0f32.to_bits(),
                     // 固定 F2 kern/liga/mark 与严格 hint 灰度；
-                    // 仅类型化非法 CVT 索引允许逐字形禁用 hint 重试。
-                    backend_configuration: 2,
+                    // CVT 索引错误及内置等宽字体的 LOOPCALL 超限允许单字形无指令重画。
+                    backend_configuration: 3,
                 },
                 catalog_stale: false,
                 layouts: lru::LruCache::sparse(

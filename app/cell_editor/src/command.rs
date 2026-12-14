@@ -279,28 +279,34 @@ impl CellEditorCommand {
     }
 
     pub const fn title_shortcut(self) -> Option<&'static str> {
+        macro_rules! primary {
+            ($keys:literal) => {
+                Some(if cfg!(target_os = "macos") {
+                    concat!("Cmd+", $keys)
+                } else {
+                    concat!("Ctrl+", $keys)
+                })
+            };
+        }
         match self {
-            Self::BlueprintMaximize => Some("Ctrl+Space"),
-            Self::NewProject => Some("Ctrl+Shift+N"),
-            Self::OpenProject => Some("Ctrl+O"),
-            Self::SaveProject => Some("Ctrl+S"),
-            Self::RunProject => Some(if cfg!(target_os = "macos") {
-                "Cmd+R"
-            } else {
-                "Ctrl+R"
-            }),
-            Self::NewBlueprint => Some("Ctrl+Alt+B"),
-            Self::NewUi => Some("Ctrl+Alt+U"),
-            Self::NewScene => Some("Ctrl+Alt+S"),
-            Self::Undo => Some("Ctrl+Z"),
+            Self::BlueprintMaximize => primary!("Space"),
+            Self::NewProject => primary!("Shift+N"),
+            Self::OpenProject => primary!("O"),
+            Self::SaveProject => primary!("S"),
+            Self::RunProject => primary!("R"),
+            Self::NewBlueprint => primary!("Alt+B"),
+            Self::NewUi => primary!("Alt+U"),
+            Self::NewScene => primary!("Alt+S"),
+            Self::Undo => primary!("Z"),
+            Self::Redo if cfg!(target_os = "macos") => primary!("Shift+Z"),
             Self::Redo => Some("Ctrl+Y"),
-            Self::Cut => Some("Ctrl+X"),
-            Self::Copy => Some("Ctrl+C"),
-            Self::Paste => Some("Ctrl+V"),
+            Self::Cut => primary!("X"),
+            Self::Copy => primary!("C"),
+            Self::Paste => primary!("V"),
             Self::Delete => Some("Delete / Backspace"),
-            Self::Duplicate => Some("Ctrl+D"),
+            Self::Duplicate => primary!("D"),
             Self::Rename => Some("F2"),
-            Self::SelectAll => Some("Ctrl+A"),
+            Self::SelectAll => primary!("A"),
             Self::ProjectSettings
             | Self::PreviewCurrentResource
             | Self::TestCurrentUi
@@ -1138,7 +1144,22 @@ mod tests {
             CellEditorCommand::NewProject.accelerator(),
             Some("CmdOrCtrl+Shift+N")
         );
-        assert_eq!(CellEditorCommand::Redo.title_shortcut(), Some("Ctrl+Y"));
+        if cfg!(target_os = "macos") {
+            assert_eq!(
+                CellEditorCommand::OpenProject.title_shortcut(),
+                Some("Cmd+O")
+            );
+            assert_eq!(
+                CellEditorCommand::Redo.title_shortcut(),
+                Some("Cmd+Shift+Z")
+            );
+        } else {
+            assert_eq!(
+                CellEditorCommand::OpenProject.title_shortcut(),
+                Some("Ctrl+O")
+            );
+            assert_eq!(CellEditorCommand::Redo.title_shortcut(), Some("Ctrl+Y"));
+        }
     }
 
     #[test]

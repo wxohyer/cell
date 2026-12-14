@@ -476,6 +476,14 @@ pub(crate) struct TitlebarToolbar {
     zoom_editing: bool,
     separators: Vec<f32>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ToolbarUpdate {
+    Unchanged,
+    Refresh,
+    Remount,
+}
+
 impl TitlebarToolbar {
     pub fn new(model: ToolbarModel) -> Self {
         let buttons = model
@@ -512,22 +520,33 @@ impl TitlebarToolbar {
             separators: Vec::new(),
         }
     }
-    pub fn presents(&self, model: &ToolbarModel) -> bool {
-        &self.model == model
+    // Loading a document can change its available controls without changing its owner.
+    // Only reuse the mounted widget tree when each child still serves the same command.
+    pub fn update_for(&self, model: &ToolbarModel) -> ToolbarUpdate {
+        if self.model == *model {
+            ToolbarUpdate::Unchanged
+        } else if self.model.owner == model.owner
+            && self.zoom_input.is_some() == model.zoom.is_some()
+            && self
+                .buttons
+                .iter()
+                .map(|b| b.presentation.action)
+                .eq(model.actions.iter().map(|a| a.action))
+        {
+            ToolbarUpdate::Refresh
+        } else {
+            ToolbarUpdate::Remount
+        }
     }
 
     pub fn sync(&mut self, model: ToolbarModel) -> bool {
-        assert_eq!(
-            self.model.owner, model.owner,
-            "owner replacement requires new button identities"
-        );
-        assert_eq!(self.buttons.len(), model.actions.len());
-        if self.model == model {
-            return false;
+        match self.update_for(&model) {
+            ToolbarUpdate::Unchanged => return false,
+            ToolbarUpdate::Remount => unreachable!("structural changes require a fresh toolbar"),
+            ToolbarUpdate::Refresh => {}
         }
         let previous_size = self.preferred_size();
         for (button, action) in self.buttons.iter_mut().zip(&model.actions) {
-            assert_eq!(button.presentation.action, action.action);
             button.update(action);
         }
         if self.model.icon != model.icon {
@@ -546,7 +565,6 @@ impl TitlebarToolbar {
                 }
             }
         }
-        assert_eq!(self.zoom_input.is_some(), model.zoom.is_some());
         let layout_changed = self
             .model
             .actions
@@ -1788,6 +1806,31 @@ mod tests {
                 .unwrap()
                 .0,
             ToolbarCommand::Primary(PrimaryAction::ApplicationResume)
+        );
+    }
+    #[test]
+    fn titlebar_remounts_changed_controls_even_for_the_same_document() {
+        let mut ready = model(3);
+        let toolbar = TitlebarToolbar::new(ready.clone());
+        assert_eq!(toolbar.update_for(&ready), ToolbarUpdate::Unchanged);
+        ready.actions[0].enabled = false;
+        assert_eq!(toolbar.update_for(&ready), ToolbarUpdate::Refresh);
+        ready.actions.swap(0, 1);
+        assert_eq!(toolbar.update_for(&ready), ToolbarUpdate::Remount);
+        ready.actions.swap(0, 1);
+        ready.zoom = Some(ZoomPresentation {
+            factor: 1.0,
+            enabled: true,
+        });
+        assert_eq!(toolbar.update_for(&ready), ToolbarUpdate::Remount);
+        ready.zoom = None;
+        ready.actions.truncate(2);
+        assert_eq!(toolbar.update_for(&ready), ToolbarUpdate::Remount);
+        let replacement = TitlebarToolbar::new(ready);
+        assert!(!replacement.contains_action(toolbar.action_id(PrimaryAction::SceneStop).unwrap()));
+        assert_eq!(
+            replacement.update_for(&toolbar.model),
+            ToolbarUpdate::Remount
         );
     }
     #[test]

@@ -192,14 +192,16 @@ lease／idle face、shaper／hint owner、来源字节与 projection 费用。�
 加载成功，PEDANTIC 模式失败，其它测试字号与 `A` 对照成功。这是可选 hint 程序的严格
 兼容问题，不能把整个字形当成损坏或空白。
 
-仅在该**类型**的 hint 错误下，对同来源、face、glyph、ppem 与 variation 使用明确的
-单字形 unhinted compatibility retry；测量与 paint 共用同一轮廓入口，因此 bounds 一致。
-其它字形继续原 hint 策略。Source／Read、坏轮廓、递归、尺寸、路径、分配和执行预算错误
-保持失败，不用 non-pedantic 模式隐藏其它 hint 错误。
+QA-13 还发现，内置 JetBrains Mono 的 `→`、`≠` 等符号在字形程序的 `LOOPCALL` 上
+触及执行上限。解释器按原上限停止。仅对这个带字形上下文的组合和上述 CVT 错误，
+EUI 清空暂存，按同一来源、face、glyph、ppem 与 variation 无指令重画一次。
+测量与 paint 共用同一轮廓入口。等宽字体的例外核对编译期字节和集合索引，外部字体
+不能通过字族名或 FontId 取得资格。其它执行超限、来源、结构、路径和像素错误仍拒绝。
 `backend_cache_stats().hint_compatibility_retries` 单列实际尝试次数。
 
-锁定 Skrifa 0.44.0 的本地补丁只公开 `HintError::is_invalid_cvt_index()` 分类查询，不改库的
-hint 算法或预算；来源与补丁见仓库 `vendor/skrifa/CELL-PATCH.md`。移除条件为上游提供
+锁定 Skrifa 0.44.0 的本地补丁只公开 `HintError::is_invalid_cvt_index()` 与
+`HintError::is_execution_budget_exceeded()` 分类查询，不改库的 hint 算法或预算。
+来源与补丁见仓库 [Skrifa 补丁说明](../../vendor/skrifa/CELL-PATCH.md)。移除条件为上游提供
 等价稳定分类 API并通过同一真实字体／坏轮廓／预算回归。
 
 ## Glyf 请求的结构资格

@@ -1094,13 +1094,24 @@ impl AuthorView {
     pub(super) fn activate_toolbar(s: &mut State, index: usize) {
         match index {
             0 => {
+                let leaving_preview = s.mode == UiAuthorMode::Preview;
                 set_view_mode(s, UiAuthorMode::Design);
                 s.canvas.pan_inertia.cancel();
                 s.canvas.pan_bounce_velocity = Vec2::ZERO;
                 s.canvas.pan_target = None;
                 s.canvas.pan_dragging = false;
                 Self::clear_preview_interaction(s);
-                if let Some(preview) = &mut s.preview {
+                if leaving_preview
+                    && s.preview
+                        .as_ref()
+                        .is_some_and(LayoutPreview::has_interaction)
+                    && let Some(document) = s.document.clone()
+                {
+                    // Runtime widget values are local to this preview session.
+                    // Recreate the design tree from the latest accepted projection.
+                    s.preview_input.reset_for_document();
+                    mount_preview(s, &document, s.revision);
+                } else if let Some(preview) = &mut s.preview {
                     preview.reset_clipboard_session();
                 }
             }

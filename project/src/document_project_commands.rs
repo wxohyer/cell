@@ -1020,7 +1020,7 @@ fn check_project_command(
     if state.pending.is_some() {
         return Err(busy());
     }
-    if expected.value() < state.result_index.retired_through() {
+    if expected.value() < state.result_index.expired_through() {
         return Err(ProjectSessionPortError::new(
             ProjectSessionErrorCode::ResultDetailsExpired,
             "document project command",

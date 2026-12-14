@@ -83,6 +83,9 @@ pub enum ProjectDocumentCommandAcknowledgement {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ResultSlot {
+    // Reconstructed from the bound descriptor for receipts preceding a compacted gap.
+    #[serde(skip)]
+    sequence: u64,
     pub command_id: ProjectCommandId,
     pub binding: BlobId,
     pub record: Option<Record>,
@@ -92,6 +95,8 @@ pub(crate) struct ResultSlot {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ResultIndex {
+    // Number of retired positions. Together with slots.len() this always
+    // identifies HEAD.sequence, even if an earlier receipt is still live.
     retired_through: u64,
     slots: Vec<ResultSlot>,
 }
@@ -112,15 +117,41 @@ impl ResultIndex {
         self.retired_through + self.slots.len() as u64
     }
 
-    pub(crate) fn retired_through(&self) -> u64 {
-        self.retired_through
+    // Only use this after looking up the original ID. A retained receipt
+    // can precede a gap, and its ticket remains valid until explicitly confirmed.
+    pub(crate) fn expired_through(&self) -> u64 {
+        let mut through = self.through();
+        for slot in self.slots.iter().rev() {
+            if slot.sequence != through {
+                break;
+            }
+            through -= 1;
+        }
+        through
+    }
+
+    pub(crate) fn retired_sequence(&self, sequence: u64) -> bool {
+        (1..=self.through()).contains(&sequence)
+            && !self.slots.iter().any(|slot| slot.sequence == sequence)
+    }
+
+    fn sparse(&self) -> bool {
+        self.slots
+            .first()
+            .is_some_and(|slot| slot.sequence <= self.retired_through)
+    }
+
+    fn compact_acknowledged(&mut self) {
+        let through = self.through();
+        self.slots.retain(|slot| slot.record.is_some());
+        self.retired_through = through - self.slots.len() as u64;
     }
 
     pub(crate) fn find(&self, id: ProjectCommandId) -> Option<(u64, ResultSlot)> {
         self.slots
             .iter()
-            .position(|slot| slot.command_id == id)
-            .map(|index| (self.retired_through + index as u64 + 1, self.slots[index]))
+            .find(|slot| slot.command_id == id)
+            .map(|slot| (slot.sequence, *slot))
     }
 
     pub(crate) fn append(
@@ -131,8 +162,12 @@ impl ResultIndex {
         result: &ProjectCommandResult,
         segment: &mut DocumentSegment,
     ) -> Result<(Self, Record)> {
-        if self.slots.len() >= MAX_RETAINED_RESULTS {
-            return Err(budget("document command results await acknowledgement"));
+        let mut candidate = self.clone();
+        if candidate.slots.len() >= MAX_RETAINED_RESULTS {
+            candidate.compact_acknowledged();
+            if candidate.slots.len() >= MAX_RETAINED_RESULTS {
+                return Err(budget("document command results await acknowledgement"));
+            }
         }
         let sequence = self
             .through()
@@ -167,8 +202,8 @@ impl ResultIndex {
             ticket,
         };
         let record = segment.append_page(&encode_page(project, RESULT_ROLE, &stored)?)?;
-        let mut candidate = self.clone();
         candidate.slots.push(ResultSlot {
+            sequence,
             command_id: stored.ticket.command_id,
             binding: stored.ticket.request_binding,
             record: Some(record),
@@ -185,30 +220,57 @@ impl ResultIndex {
         ticket: &ProjectDocumentCommandTicket,
         segment: &mut DocumentSegment,
     ) -> Result<(Self, Record)> {
-        let Some((expected, slot)) = self.find(ticket.command_id) else {
+        let mut candidate = self.clone();
+        let Some(slot) = candidate
+            .slots
+            .iter_mut()
+            .find(|slot| slot.command_id == ticket.command_id)
+        else {
             return Err(invalid("document result acknowledgement is absent"));
         };
-        if expected != sequence || slot.binding != ticket.request_binding || slot.record.is_none() {
+        if slot.sequence != sequence
+            || slot.binding != ticket.request_binding
+            || slot.record.is_none()
+        {
             return Err(invalid("document result acknowledgement binding"));
         }
-        let mut candidate = self.clone();
-        let index = (sequence - candidate.retired_through - 1) as usize;
-        candidate.slots[index].record = None;
-        candidate.slots[index].bytes = 0;
-        let acknowledged = candidate
-            .slots
-            .iter()
-            .take_while(|row| row.record.is_none())
-            .count();
-        candidate.slots.drain(..acknowledged);
-        candidate.retired_through += acknowledged as u64;
+        slot.record = None;
+        slot.bytes = 0;
+        if self.sparse() {
+            // Without a descriptor an acknowledged slot has no original
+            // sequence. Only a dense index can retain such tombstones.
+            candidate.compact_acknowledged();
+        } else {
+            let acknowledged = candidate
+                .slots
+                .iter()
+                .take_while(|row| row.record.is_none())
+                .count();
+            candidate.slots.drain(..acknowledged);
+            candidate.retired_through += acknowledged as u64;
+        }
         let index = candidate.append_page(project, segment)?;
         Ok((candidate, index))
     }
 
     fn append_page(&self, project: ProjectId, segment: &mut DocumentSegment) -> Result<Record> {
         self.validate()?;
+        self.validate_sequences()?;
         segment.append_page(&encode_page(project, INDEX_ROLE, self)?)
+    }
+
+    fn validate_sequences(&self) -> Result<()> {
+        let mut previous = 0;
+        for (offset, slot) in self.slots.iter().enumerate() {
+            if slot.sequence <= previous
+                || slot.sequence > self.retired_through + offset as u64 + 1
+                || (self.sparse() && slot.record.is_none())
+            {
+                return Err(damaged("document result index sequence"));
+            }
+            previous = slot.sequence;
+        }
+        Ok(())
     }
 
     fn validate(&self) -> Result<()> {
@@ -247,14 +309,52 @@ pub(crate) async fn read_result_index<S: AsyncStorage + ?Sized>(
     root: Option<Record>,
     budget: &mut DocumentStorageReadBudget,
 ) -> Result<ResultIndex> {
+    load_result_index(reader, root, budget, None).await
+}
+
+async fn load_result_index<S: AsyncStorage + ?Sized>(
+    reader: &DocumentStorageReader<'_, S>,
+    root: Option<Record>,
+    budget: &mut DocumentStorageReadBudget,
+    mut retained: Option<&mut BTreeSet<BlobId>>,
+) -> Result<ResultIndex> {
     let Some(root) = root else {
         return Ok(ResultIndex::default());
     };
     let bytes = reader
         .read_record(root, DOCUMENT_PAGE_MAX_BYTES, budget)
         .await?;
-    let index: ResultIndex = decode_page(reader.project, INDEX_ROLE, &bytes)?;
+    let mut index: ResultIndex = decode_page(reader.project, INDEX_ROLE, &bytes)?;
     index.validate()?;
+    // A gap can only be compacted on append past a full window. Once a
+    // sequence reaches its upper bound, all later positions must be dense.
+    // Mount needs only the ambiguous prefix. GC visits every descriptor once.
+    let mut ambiguous = index.retired_through > 0 && index.through() > MAX_RETAINED_RESULTS as u64;
+    for (offset, slot) in index.slots.iter_mut().enumerate() {
+        let upper = index.retired_through + offset as u64 + 1;
+        slot.sequence = upper;
+        if let Some(record) = slot.record
+            && (ambiguous || retained.is_some())
+        {
+            let descriptor = read_descriptor(reader, *slot, budget).await?;
+            slot.sequence = descriptor.revision.value();
+            if !ambiguous && slot.sequence != upper {
+                return Err(damaged("document result descriptor sequence"));
+            }
+            ambiguous = slot.sequence < upper;
+            if let Some(segments) = retained.as_deref_mut() {
+                segments.insert(record.segment);
+                segments.extend(descriptor.chunks.into_iter().map(|chunk| chunk.segment));
+            }
+        }
+    }
+    // A dense-only writer can still confirm a suffix receipt after a
+    // downgrade. Recover such mixed indexes without inventing a sequence for
+    // tombstones. All live entries retain their independently bound revision.
+    if index.sparse() {
+        index.compact_acknowledged();
+    }
+    index.validate_sequences()?;
     Ok(index)
 }
 
@@ -266,7 +366,10 @@ pub(crate) async fn read_result<S: AsyncStorage + ?Sized>(
     ticket: &ProjectDocumentCommandTicket,
     authorize: impl FnOnce(&[AuthorizationRequirement]) -> Result<()>,
 ) -> Result<ProjectCommandResult> {
-    let stored = read_descriptor(reader, sequence, slot, budget).await?;
+    let stored = read_descriptor(reader, slot, budget).await?;
+    if stored.revision.value() != sequence {
+        return Err(damaged("document result descriptor sequence"));
+    }
     authorize(&stored.requirements)?;
     if &stored.ticket != ticket {
         return Err(invalid("original document command ticket differs"));
@@ -297,7 +400,10 @@ pub(crate) async fn read_result_confirmation<S: AsyncStorage + ?Sized>(
     budget: &mut DocumentStorageReadBudget,
     authorize: impl FnOnce(&[AuthorizationRequirement]) -> Result<()>,
 ) -> Result<ProjectDocumentResultConfirmation> {
-    let stored = read_descriptor(reader, sequence, slot, budget).await?;
+    let stored = read_descriptor(reader, slot, budget).await?;
+    if stored.revision.value() != sequence {
+        return Err(damaged("document result descriptor sequence"));
+    }
     authorize(&stored.requirements)?;
     Ok(ProjectDocumentResultConfirmation {
         ticket: stored.ticket,
@@ -314,25 +420,16 @@ pub(crate) async fn collect_retained_segments<S: AsyncStorage + ?Sized>(
     root: Option<Record>,
     budget: &mut DocumentStorageReadBudget,
 ) -> Result<BTreeSet<BlobId>> {
-    let index = read_result_index(reader, root, budget).await?;
     let mut segments = root
         .into_iter()
         .map(|root| root.segment)
         .collect::<BTreeSet<_>>();
-    for (offset, slot) in index.slots.into_iter().enumerate() {
-        if let Some(record) = slot.record {
-            let sequence = index.retired_through + offset as u64 + 1;
-            let descriptor = read_descriptor(reader, sequence, slot, budget).await?;
-            segments.insert(record.segment);
-            segments.extend(descriptor.chunks.into_iter().map(|chunk| chunk.segment));
-        }
-    }
+    load_result_index(reader, root, budget, Some(&mut segments)).await?;
     Ok(segments)
 }
 
 async fn read_descriptor<S: AsyncStorage + ?Sized>(
     reader: &DocumentStorageReader<'_, S>,
-    sequence: u64,
     slot: ResultSlot,
     budget: &mut DocumentStorageReadBudget,
 ) -> Result<StoredResult> {
@@ -347,7 +444,6 @@ async fn read_descriptor<S: AsyncStorage + ?Sized>(
         || value.ticket.command_id != slot.command_id
         || value.ticket.request_binding != slot.binding
         || value.ticket.expected_revision >= value.revision
-        || value.revision.value() != sequence
         || value.bytes != slot.bytes
         || value.chunks.len() != (value.bytes as usize).div_ceil(CHUNK_BYTES)
         || value.requirements.windows(2).any(|pair| pair[0] >= pair[1])
@@ -521,11 +617,56 @@ mod tests {
         let (index, _) = index
             .acknowledge(project, 1, &first.unwrap(), &mut segment)
             .unwrap();
-        assert_eq!(index.retired_through(), 1);
+        assert_eq!(index.expired_through(), 1);
         let (index, _) = index
             .append(project, ticket, Vec::new(), &result, &mut segment)
             .unwrap();
         assert_eq!(index.through(), MAX_RETAINED_RESULTS as u64 + 1);
+    }
+
+    #[test]
+    fn sparse_index_accepts_a_dense_writer_acknowledging_the_last_receipt() {
+        pollster::block_on(async {
+            let mut ids = SequenceIdGenerator::new(113);
+            let project = ids.generate();
+            let publisher = ProjectPublisher::new(MemoryStorage::default());
+            let context = OperationContext::default();
+            let reader = DocumentStorageReader::new(publisher.storage(), project, &context);
+            let (ticket, receipt) = result(project, 1, &mut ids);
+            let mut segment = DocumentSegment::new(project, ids.generate(), 0);
+            let (mut index, _) = ResultIndex::default()
+                .append(project, ticket.clone(), Vec::new(), &receipt, &mut segment)
+                .unwrap();
+            // The older writer retained the already acknowledged suffix as
+            // a tombstone, with the first receipt still live at revision 1.
+            index.retired_through = 127;
+            index.slots.push(ResultSlot {
+                sequence: 129,
+                command_id: ids.generate(),
+                binding: BlobId::for_bytes(b"ack"),
+                record: None,
+                bytes: 0,
+            });
+            let root = segment
+                .append_page(&encode_page(project, INDEX_ROLE, &index).unwrap())
+                .unwrap();
+            segment.stage(&publisher, &context).await.unwrap();
+            let mut limit = DocumentStorageReadBudget::new(1 << 20, 32);
+            let restored = read_result_index(&reader, Some(root), &mut limit)
+                .await
+                .unwrap();
+            assert_eq!(restored.through(), 129);
+            assert_eq!(restored.expired_through(), 129);
+            assert_eq!(restored.slots.len(), 1);
+            let (sequence, slot) = restored.find(ticket.command_id).unwrap();
+            assert_eq!(sequence, 1);
+            assert_eq!(
+                read_result(&reader, sequence, slot, &mut limit, &ticket, |_| Ok(()))
+                    .await
+                    .unwrap(),
+                receipt
+            );
+        });
     }
 
     #[test]
@@ -578,7 +719,7 @@ mod tests {
                 .acknowledge(project, 2, &second, &mut ack_segment)
                 .unwrap();
             ack_segment.stage(&publisher, &context).await.unwrap();
-            assert_eq!(index.retired_through(), 0);
+            assert_eq!(index.expired_through(), 0);
             assert!(index.find(second.command_id).unwrap().1.record.is_none());
             assert_eq!(
                 collect_retained_segments(&reader, Some(root), &mut budget)
@@ -591,7 +732,7 @@ mod tests {
                 .acknowledge(project, 1, &first, &mut ack_segment)
                 .unwrap();
             ack_segment.stage(&publisher, &context).await.unwrap();
-            assert_eq!(index.retired_through(), 2);
+            assert_eq!(index.expired_through(), 2);
             assert_eq!(
                 collect_retained_segments(&reader, Some(root), &mut budget)
                     .await

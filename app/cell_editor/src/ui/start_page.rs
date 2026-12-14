@@ -68,6 +68,16 @@ struct LayoutMetrics {
     total_content_height: f32,
 }
 
+impl LayoutMetrics {
+    fn action_icon_rect(&self, row: Rect) -> Rect {
+        let min = Vec2::new(
+            self.content_left,
+            row.min.y + (row.height() - ICON_SIZE) * 0.5,
+        );
+        Rect::from_min_max(min, min + Vec2::splat(ICON_SIZE))
+    }
+}
+
 pub(super) struct StartPage {
     id: WidgetId,
     palette: ThemePalette,
@@ -652,11 +662,7 @@ impl Widget for StartPage {
             } else {
                 palette.accent
             };
-            let icon_y = rect.min.y + (rect.height() - ICON_SIZE) * 0.5;
-            let icon_rect = Rect::from_min_max(
-                Vec2::new(layout.content_left, icon_y),
-                Vec2::new(layout.content_left + ICON_SIZE, icon_y + ICON_SIZE),
-            );
+            let icon_rect = layout.action_icon_rect(*rect);
             renderer.draw_icon(&IconRef::from_static(item.icon), icon_rect, fg);
 
             let label_x = layout.content_left + ICON_SIZE + 10.0;
@@ -945,9 +951,12 @@ impl WidgetSurface for StartPage {
     }
 
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        let icon_rect = Rect::from_min_max(Vec2::ZERO, Vec2::splat(ICON_SIZE));
-        for item in &self.actions {
-            collector.request(&IconRef::from_static(item.icon), icon_rect);
+        let layout = self.compute_layout();
+        for (item, row) in self.actions.iter().zip(&layout.action_rects) {
+            collector.request(
+                &IconRef::from_static(item.icon),
+                layout.action_icon_rect(*row),
+            );
         }
     }
 }
@@ -1175,21 +1184,31 @@ impl CellEditor {
 mod tests {
     use super::*;
     use crate::project_picker::{FixedProjectPicker, ProjectSelectionResult};
-    use cell_project::{DesktopProjectStoreProvider, ProjectCreateRequest, ProjectStoreProvider};
+    use cell_project::{
+        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectDocumentInitialState,
+        ProjectLifecycleCommands, ProjectStoreProvider,
+    };
     use eui_winit::PlatformKind;
 
     const SIZE: Vec2 = Vec2::new(1280.0, 800.0);
 
     fn pump(app: &mut CellEditor) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        while app.project_controller.needs_background_poll() {
+        while app.project_controller.current_project_id().is_none()
+            && app.project_controller.needs_background_poll()
+        {
             if let Some(outcome) = app.project_controller.poll_async() {
+                assert!(outcome.error_code.is_none(), "{outcome:?}");
                 app.apply_project_outcome(outcome);
             }
             assert!(std::time::Instant::now() < deadline, "project task timeout");
             std::thread::yield_now();
         }
+        if app.project_controller.current_project_id().is_some() {
+            super::super::blueprint_tests::settle(app, None);
+        }
         app.sync_command_states();
+        present(app, &Default::default());
     }
 
     fn present(app: &mut CellEditor, input: &eui::UiInputFrame) {
@@ -1216,17 +1235,46 @@ mod tests {
     }
 
     #[test]
+    fn start_page_requests_icons_inside_the_scrolled_workbench_clip() {
+        let mut page = StartPage::new();
+        page.actions.push(StartPageActionItem {
+            command: CellEditorCommand::OpenProject.id().into(),
+            label: "打开项目".into(),
+            icon: "cell/navigation/folder-open",
+            shortcut: None,
+            enabled: true,
+        });
+        page.bounds = Rect::from_min_max(Vec2::new(312., 64.), Vec2::new(1120., 608.));
+        let mut visible = IconRequestCollector::new(page.bounds, 2.);
+        WidgetSurface::collect_icon_requests(&page, &mut visible);
+        assert_eq!(visible.len(), 1);
+        page.scroll_y = 240.;
+        let mut clipped = IconRequestCollector::new(page.bounds, 2.);
+        WidgetSurface::collect_icon_requests(&page, &mut clipped);
+        assert!(clipped.is_empty());
+    }
+
+    #[test]
     fn start_page_shows_on_startup_lists_recent_projects_and_opens_on_click() {
         let temp = tempfile::tempdir().unwrap();
         let state = temp.path().join("state");
         let provider = DesktopProjectStoreProvider::with_user_state_root(&state);
+        crate::session_api::configure_product_provider(&provider).unwrap();
         let mut records = Vec::new();
         for i in 0..7 {
             let path = temp.path().join(format!("workspace_{i}.cell"));
-            let session = pollster::block_on(provider.create_project(ProjectCreateRequest {
-                name: format!("演示项目 {i}"),
-                locator: Some(ProjectLocator::DesktopPath(path.clone())),
-            }))
+            let session = pollster::block_on(
+                ProjectLifecycleCommands::trusted_local(&provider).create_document_project(
+                    ProjectCreateRequest {
+                        name: format!("演示项目 {i}"),
+                        locator: Some(ProjectLocator::DesktopPath(path.clone())),
+                    },
+                    ProjectDocumentInitialState {
+                        main: None,
+                        assets: vec![],
+                    },
+                ),
+            )
             .unwrap();
             let record = cell_project::ProjectStoreRecord {
                 project_id: session.manifest().project_id,
@@ -1243,11 +1291,17 @@ mod tests {
             PlatformCapabilities::for_platform(PlatformKind::Windows),
             Box::new(picker),
         );
-        app.project_controller.set_user_state_root_for_test(state);
+        app.project_controller
+            .set_product_user_state_provider_for_test(state);
         pump(&mut app);
         present(&mut app, &eui::UiInputFrame::default());
 
         assert!(start_page_visible(&app));
+        // The project panel can leave “more” below the fold at 1280 × 800.
+        let mut input = input::UiInputCollector::default();
+        input.pointer_moved(SIZE * 0.5);
+        input.scroll(Vec2::new(0., -SIZE.y));
+        present(&mut app, &input.next_frame_with_delta(None, 0.0));
         let (total_recent, visible_recent, more_point) = app
             .declarative
             .runtime()
@@ -1347,7 +1401,7 @@ mod tests {
             PlatformKind::Windows,
         ));
         app.project_controller
-            .set_user_state_root_for_test(temp.path().join("state"));
+            .set_product_user_state_provider_for_test(temp.path().join("state"));
         let created = app
             .project_controller
             .create_project(ProjectSelection::NativePath(

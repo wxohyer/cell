@@ -108,6 +108,12 @@ impl HintError {
     pub fn is_invalid_cvt_index(&self) -> bool {
         matches!(self.kind, HintErrorKind::InvalidCvtIndex(_))
     }
+
+    /// Whether the interpreter stopped at an execution limit.
+    /// This query does not change the limit or resume execution.
+    pub fn is_execution_budget_exceeded(&self) -> bool {
+        matches!(self.kind, HintErrorKind::ExceededExecutionBudget)
+    }
 }
 
 impl core::fmt::Display for HintError {
@@ -136,12 +142,12 @@ mod compatibility_classification_tests {
 
     #[test]
     fn invalid_cvt_index_is_distinct_from_budget_and_outline_errors() {
-        for (kind, expected) in [
-            (HintErrorKind::InvalidCvtIndex(usize::MAX), true),
-            (HintErrorKind::ExceededExecutionBudget, false),
-            (HintErrorKind::InvalidPointIndex(usize::MAX), false),
-            (HintErrorKind::UnexpectedEndOfBytecode, false),
-            (HintErrorKind::ValueStackOverflow, false),
+        for (kind, cvt, budget) in [
+            (HintErrorKind::InvalidCvtIndex(usize::MAX), true, false),
+            (HintErrorKind::ExceededExecutionBudget, false, true),
+            (HintErrorKind::InvalidPointIndex(usize::MAX), false, false),
+            (HintErrorKind::UnexpectedEndOfBytecode, false, false),
+            (HintErrorKind::ValueStackOverflow, false, false),
         ] {
             let error = HintError {
                 program: Program::Font,
@@ -150,7 +156,8 @@ mod compatibility_classification_tests {
                 opcode: None,
                 kind,
             };
-            assert_eq!(error.is_invalid_cvt_index(), expected);
+            assert_eq!(error.is_invalid_cvt_index(), cvt);
+            assert_eq!(error.is_execution_budget_exceeded(), budget);
         }
     }
 }

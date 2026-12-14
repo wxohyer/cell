@@ -1647,6 +1647,19 @@ fn open_effect_blueprint() -> (tempfile::TempDir, CellEditor) {
 }
 
 #[test]
+fn project_save_remains_available_on_standalone_and_particle_blueprints() {
+    let check = |editor: &CellEditor| {
+        assert!(editor.author_surface_is_blueprint());
+        assert!(editor.project_controller.can_modify_project());
+        assert!(editor.command_enabled(CellEditorCommand::SaveProject, &editor.command_context()));
+    };
+    let (_temp, standalone, _) = fixture();
+    check(&standalone);
+    let (_effect_temp, effect) = open_effect_blueprint();
+    check(&effect);
+}
+
+#[test]
 fn standalone_effect_trial_keeps_one_instance_across_canvas_and_run_view() {
     use crate::titlebar_toolbar::{PrimaryAction, TitlebarToolbar};
     let (_temp, mut editor) = open_effect_blueprint();
@@ -1755,6 +1768,31 @@ fn standalone_effect_palette_creates_typed_controls_and_timeline() {
                     .set_selected(Some(index));
             })
             .unwrap();
+        assert!(
+            editor
+                .editor_documents
+                .action(
+                    &mut editor.declarative,
+                    &mut editor.project_controller,
+                    &UiAction::new(picker, eui::UiActionKind::SelectionChanged),
+                )
+                .is_none()
+        );
+        assert!(
+            editor
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(add, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::Button>()
+                        .unwrap()
+                        .is_enabled()
+                })
+                .unwrap(),
+            "selection must enable its button before any canvas input"
+        );
         let outcome = editor
             .editor_documents
             .action(

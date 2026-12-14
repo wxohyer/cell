@@ -10,6 +10,13 @@ impl UiFontPreparation {
     pub(super) fn error(&self) -> Option<eui::FontLoadError> {
         self.error
     }
+    // Native accelerators bypass the frame input queue. Never apply a command to
+    // an invisible state, even if the replacement mesh is ready but not presented.
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) fn dispatch_menu(&self, dispatch: impl FnOnce() -> bool) -> bool {
+        self.error.is_none() && dispatch()
+    }
+
     /// Return true only for the first failure of this content qualification.
     pub(super) fn reject(&mut self, error: eui::FontLoadError) -> bool {
         let first = self.error.is_none();
@@ -169,6 +176,19 @@ mod tests {
         );
         assert_eq!(app.focus, vec![false]);
     }
+    #[test]
+    fn native_commands_wait_for_a_presented_recovery_frame() {
+        let mut state = UiFontPreparation::default();
+        assert!(state.dispatch_menu(|| true));
+        state.reject(eui::FontLoadError::AtlasCapacity);
+        assert!(!state.dispatch_menu(|| panic!("command during font failure")));
+        assert!(state.begin_recovery());
+        state.replacement_prepared();
+        assert!(!state.dispatch_menu(|| panic!("command before presentation")));
+        assert!(state.recovered());
+        assert!(state.dispatch_menu(|| true));
+    }
+
     #[test]
     fn font_fault_is_latched_and_allows_only_one_explicit_recovery_candidate() {
         let mut state = UiFontPreparation::default();

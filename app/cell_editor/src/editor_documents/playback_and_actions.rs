@@ -465,6 +465,24 @@ impl EditorDocuments {
         let project = self
             .project
             .filter(|p| Some(*p) == controller.current_project_id())?;
+        if matches!(
+            action.kind,
+            UiActionKind::SelectionChanged | UiActionKind::Cleared
+        ) && let Some(spatial) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get(key))
+            .and_then(|record| record.spatial.as_ref())
+            && spatial.refresh_local_selection(
+                ui,
+                action.source,
+                controller.project_write_access_for_presentation()
+                    && !controller.has_pending_operation()
+                    && controller.blueprint_edit_context().is_some(),
+            )
+        {
+            return None;
+        }
         if let Some((context, name, target)) = self
             .active
             .as_ref()

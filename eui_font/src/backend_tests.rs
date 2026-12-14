@@ -203,6 +203,42 @@ mod hint_compatibility_tests {
         ));
     }
 
+    #[test]
+    fn monospace_loopcall_retry_is_local_to_the_bundled_face_and_failed_glyph() {
+        const MONO: &[u8] =
+            include_bytes!("../../eui/assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf");
+        let bundled = BackendFace::new(FaceData::new(FaceBytes::Static(MONO), 0).unwrap());
+        let external =
+            BackendFace::new(FaceData::new(FaceBytes::Application(MONO.into()), 0).unwrap());
+        let limits = BackendLimits::default();
+        let instance = InstanceKey::new(11.0, &[], true).unwrap();
+        let unhinted = InstanceKey::new(11.0, &[], false).unwrap();
+        let a = glyph(&bundled, "A", &instance);
+        let before = bundled.outline(a, &instance, limits).unwrap();
+        for text in ["→", "≠"] {
+            let id = glyph(&bundled, text, &instance);
+            assert!(matches!(
+                external.outline(id, &instance, limits),
+                Err(BackendError::Budget("glyph hint execution"))
+            ));
+            let expected = bundled.outline(id, &unhinted, limits).unwrap();
+            let actual = bundled.outline(id, &instance, limits).unwrap();
+            assert_eq!(actual.ink, expected.ink);
+            assert_eq!(actual.paint, expected.paint);
+            assert_eq!(
+                bundled.rasterize(&actual, limits, false).unwrap().alpha,
+                bundled.rasterize(&expected, limits, false).unwrap().alpha,
+            );
+        }
+        let after = bundled.outline(a, &instance, limits).unwrap();
+        assert_eq!(
+            bundled.rasterize(&before, limits, false).unwrap().alpha,
+            bundled.rasterize(&after, limits, false).unwrap().alpha,
+        );
+        assert_eq!(bundled.stats().hint_compatibility_retries, 2);
+        assert_eq!(external.stats().hint_compatibility_retries, 0);
+    }
+
     // 保留真实 Inter 表/元数据，仅替换有界测试字形记录。
     // 将 loca 重建为长偏移，不增加运行时解析。
     fn with_records(replacements: &[(u32, Vec<u8>)]) -> BackendFace {

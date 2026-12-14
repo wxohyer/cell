@@ -8,7 +8,7 @@
 - 资源浏览器的「创建」使用右键所在目录（资源项使用父目录、空白处使用当前目录）。资源创建、移动、删除及目录编辑始终使用 Project Command。工具栏或主活动入口可收起底部 Project 面板；最大化使用同一个工作台内的面板，不是操作系统全屏。
 - 同一文档可以按工作台布局排列、跨组移动、分屏或关闭；编辑文档和 Tool View 属于不同拖放域。层级树和 Inspector 随活动文档切换。「视图」可找回蓝图/UI/场景层级。项目、已接受正文和历史不以 Widget 为权威。
 - 「导出资源包」导出选中项及递归依赖的 `.cellpack`，不修改项目。「导入资源包」对选定目标生成新的身份并重建引用。详见[资源包协议](../../../project/docs/resource-package.md)；跨平台定位见[文件管理器定位](project-browser-file-manager.md)。
-- `Cmd/Ctrl+O` 打开项目，`Cmd/Ctrl+S` 保存，`Cmd/Ctrl+Z` 撤销。Mac 使用系统菜单，其它平台在标题栏显示菜单；同一命令在无有效上下文时禁用。主工具栏布局见[TitleBar](../../../docs/architecture/editor-titlebar-toolbar.md)。
+- `Cmd/Ctrl+O` 打开项目，`Cmd/Ctrl+S` 保存，`Cmd/Ctrl+Z` 撤销。Mac 使用系统菜单，其它平台在标题栏显示菜单；同一命令在无有效上下文时禁用。开始页按桌面平台显示 Cmd 或 Ctrl。独立蓝图和资源内的蓝图页均可通过「文件 → 保存项目」保存整个工程，蓝图工具栏的保存按钮仅保存当前文档。主工具栏布局见[TitleBar](../../../docs/architecture/editor-titlebar-toolbar.md)。
 
 ## 蓝图
 
@@ -55,6 +55,7 @@ Scene 和 Prefab 各有内容与 Logic 表面。Prefab Logic 编辑定义资产�
 
 - 传统粒子文档切换页签时，保留已编辑但尚未应用的参数、结构、局部撤销记录和对象选择。切回时仅在原文档和资源正文版本仍匹配时恢复。切页不会自动应用或保存，关闭文档前请先应用需要保留的修改。
 
+- 粒子蓝图中选择发射器后，可直接点「获取引用」。选择操作后点「添加操作」，再把引用连接到对应的目标引脚。仅切换下拉选项不会创建节点。
 - 特效资源页的「蓝图」在确认无图且项目可写时创建空图。已有图照常打开。对内置粒子可在「试跑当前图」后切换到「显示运行画面」，看蓝图实际控制的发射器。见 [特效蓝图首版验收](../../../docs/architecture/fx-blueprint-first-pass.md)。
 
 - 图片单击使用临时预览页签，双击或 Enter 固定。画布聚焦时 `F`／Home 适应，`1` 原始大小，`+`／`-` 缩放，方向键平移，`Q`／`E` 旋转，`B` 切换背景。支持静态图片及 HDR 显示；部分多帧格式只预览首帧，部分压缩格式仅支持二维基级。参见[图片资源浏览器](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/image-resource-browser-plan.md)和[渲染合同](../../../render/docs/raster-images.md)。

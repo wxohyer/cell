@@ -356,6 +356,19 @@ pub(crate) struct LocalReferenceForm {
     canvas: WidgetRef,
 }
 impl LocalReferenceForm {
+    fn sync_controls(&mut self, effect: bool, editable: bool) {
+        let transform = !effect && self.operation.selected() == Some(1);
+        let partial = transform && self.transform_component.selected().is_some_and(|i| i > 0);
+        self.transform_component.set_enabled(editable && transform);
+        self.operation_add.set_enabled(
+            editable
+                && self.operation.selected().is_some()
+                && (!partial || self.choice.selected().is_some()),
+        );
+        self.add
+            .set_enabled(editable && self.choice.selected().is_some());
+    }
+
     fn operation_select(effect: bool) -> eui::Select {
         eui::Select::from_options(
             presets(effect)
@@ -614,20 +627,7 @@ impl SpatialAuthorView {
             } else {
                 "获取实体"
             });
-            let partial = !effect
-                && form.operation.selected() == Some(1)
-                && form.transform_component.selected().is_some_and(|i| i > 0);
-            form.transform_component.set_enabled(
-                !effect && writable && context.is_some() && form.operation.selected() == Some(1),
-            );
-            form.operation_add.set_enabled(
-                writable
-                    && context.is_some()
-                    && form.operation.selected().is_some()
-                    && (!partial || form.choice.selected().is_some()),
-            );
-            form.add
-                .set_enabled(writable && context.is_some() && form.choice.selected().is_some());
+            form.sync_controls(effect, writable && context.is_some());
         };
         if changed {
             ui.runtime_mut()
@@ -639,6 +639,38 @@ impl SpatialAuthorView {
                 .with_widget_mut_preserving_structure(self.local_form, update);
         }
     }
+    // A picker changes only the form. No author receipt will refresh its buttons.
+    pub fn refresh_local_selection(
+        &self,
+        ui: &mut eui::DeclarativeUi,
+        source: WidgetId,
+        editable: bool,
+    ) -> bool {
+        if self.surface.get() != SceneAuthorSurface::Logic {
+            return false;
+        }
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.local_form, |widget| {
+                let form = widget
+                    .as_any_mut()
+                    .downcast_mut::<LocalReferenceForm>()
+                    .unwrap();
+                if ![
+                    form.choice.id(),
+                    form.operation.id(),
+                    form.transform_component.id(),
+                ]
+                .contains(&source)
+                {
+                    return false;
+                }
+                form.sync_controls(self.effect, editable && self.local_context.is_some());
+                true
+            })
+            .unwrap_or(false)
+    }
+
     pub fn host_preset_action(
         &self,
         ui: &eui::DeclarativeUi,

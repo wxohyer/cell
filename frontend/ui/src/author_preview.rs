@@ -171,6 +171,8 @@ pub struct LayoutPreview {
     generation: PreviewGeneration,
     /// 临时记录已接受的自动化动作（含无操作动作），不属于作品状态。
     automation_epoch: u64,
+    /// 控件树可能包含预览操作产生的临时值。空闲绘制、布局和切换模式不算输入。
+    has_interaction: bool,
     geometry: Option<PreviewGeometry>,
     display_contexts: Vec<DisplayContext>,
     scratch_display_contexts: Vec<DisplayContext>,
@@ -242,6 +244,7 @@ impl LayoutPreview {
                 sequence: 0,
             },
             automation_epoch: 0,
+            has_interaction: false,
             geometry: None,
             display_contexts: Vec::new(),
             scratch_display_contexts: Vec::new(),
@@ -878,6 +881,13 @@ impl LayoutPreview {
                 LayoutError::new("preview.automation.unavailable", "input epoch exhausted")
             })?;
         }
+        self.has_interaction |= input.pointer_pressed
+            || input.scroll_delta != Vec2::ZERO
+            || input.text_edit.is_some()
+            || matches!(
+                &event,
+                Some(PreviewInput::Event(_) | PreviewInput::Accessibility(_))
+            );
         let previous = self.geometry.take();
         let frame = match event {
             Some(PreviewInput::EmbeddedResize) => {
@@ -1013,6 +1023,10 @@ impl LayoutPreview {
         });
         Ok(frame)
     }
+    pub(crate) fn has_interaction(&self) -> bool {
+        self.has_interaction
+    }
+
     pub fn geometry(&self) -> Option<&PreviewGeometry> {
         self.geometry.as_ref()
     }

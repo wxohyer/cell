@@ -747,6 +747,9 @@ impl ProjectController {
             return outcome("未打开可写项目");
         };
         let save_all = matches!(command, ProjectCommand::SaveAll);
+        if save_all && session.document_session().is_some() {
+            return self.dispatch_document_save(session);
+        }
         let label = label.to_owned();
         let pending_label = label.clone();
         self.dispatch_task(

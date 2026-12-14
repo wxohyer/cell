@@ -880,6 +880,7 @@ impl Widget for ApplicationRunSurface {
                 owner
             }
             UiEventKind::Key(_)
+            | UiEventKind::KeyState { .. }
             | UiEventKind::Text(_)
             | UiEventKind::Ime(_)
             | UiEventKind::Command(_)
@@ -1080,10 +1081,23 @@ mod tests {
         ui_editor::UiNodeId,
         Arc<Vec<u8>>,
     ) {
+        fixture_with_root("TextInput")
+    }
+
+    fn fixture_with_root(
+        kind: &str,
+    ) -> (
+        SharedApplicationRun,
+        eui::UiRuntime,
+        OwnerHandle,
+        OwnerHandle,
+        ui_editor::UiNodeId,
+        Arc<Vec<u8>>,
+    ) {
         let mut ids = SequenceIdGenerator::new(53_000_000);
         let asset: db::AssetId = ids.generate();
         let project = ids.generate();
-        let mut root = ui_editor::layout_document::UiLayoutNode::new("TextInput");
+        let mut root = ui_editor::layout_document::UiLayoutNode::new(kind);
         root.text = "initial".into();
         let node = root.id;
         let document = ui_editor::layout_document::LayoutDocument::new("Run", root);
@@ -1233,6 +1247,28 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn focused_runtime_button_receives_space_release_on_each_press() {
+        let (shared, mut runtime, main, _, _, _) = fixture_with_root("Button");
+        let mut collector = input::UiInputCollector::default();
+        click(&mut runtime, &mut collector, Vec2::new(16., 12.));
+        for pressed in [true, false, true, false] {
+            collector.key_input(input::UiInputKey::Space, pressed, false);
+            assert!(frame(&mut runtime, &mut collector).actions.is_empty());
+            let live = shared.borrow();
+            let scene = live.as_ref().unwrap().host.scene(main).unwrap();
+            let focused = scene.focused_widget().expect("focused button");
+            let held = scene.with_widget(focused, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::Button>()
+                    .unwrap()
+                    .is_pressed()
+            });
+            assert_eq!(held, Some(pressed));
+        }
+    }
+
     #[test]
     fn real_collector_pointer_keyboard_targets_two_independent_regions_without_author_actions() {
         let (shared, mut runtime, main, right, node, bytes) = fixture();

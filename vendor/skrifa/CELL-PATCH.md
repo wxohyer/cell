@@ -11,9 +11,9 @@
 
 ## 补丁范围
 
-`src/outline/glyf/hint/error.rs` 只增加公开方法
-`HintError::is_invalid_cvt_index()`，通过原 `HintErrorKind::InvalidCvtIndex` 返回分类。
-新增 unit 回归检查 CVT 索引错误为真，执行预算、点索引、截断指令与栈错误为假。
+`src/outline/glyf/hint/error.rs` 增加两个分类查询。原有 `HintError::is_invalid_cvt_index()`
+识别 `InvalidCvtIndex`，QA-13 增加的 `HintError::is_execution_budget_exceeded()` 识别
+`ExceededExecutionBudget`。unit 回归区分两种错误与点索引、截断指令及栈错误。
 原库的 VM、scaler、hinting 规则、循环预算和其它错误传播均未修改。
 
 README 原许可证 badge 指向不存在的本地 anchor，改为实际许可证链接；本文件是 Cell
@@ -26,10 +26,11 @@ EUI 完整 Showcase 在内置 Inter Regular 的 `↺`（glyph 1882、face 0、26
 outline 加载成功、PEDANTIC 返回 0x86 Invalid_Reference，其它测试字号及 `A` 对照成功。
 这不证明轮廓损坏，不能直接把正常 UI 的整候选拒绝。
 
-EUI 先沿原严格 hint 路径，只有这个 typed 分类允许对同 glyph／face／ppem／variation
-进行明确的单字形 unhinted compatibility retry；测量和 paint 共用同一准备入口并单列次数。
-不用错误字符串分类，不改变字体，不全局取消 hint，也不使用可能抑制执行预算错误的
-non-pedantic 绘制模式。来源、结构、轮廓和资源预算失败仍由原 Host 整候选门处理。
+QA-13 中，内置 JetBrains Mono 的 `→`、`≠` 等符号在严格 hint 的 `LOOPCALL` 上触及执行上限。
+EUI 检查错误类型、操作码、字形上下文和编译期等宽字体来源。只有满足这些条件的执行超限
+和原 CVT 兼容错误可在 VM 终止后对同 glyph／face／ppem／variation 重画一次无指令轮廓。
+测量和 paint 共用同一准备入口并单列次数。其它执行超限和来源、结构、轮廓、资源预算失败
+仍由原 Host 整候选门处理。分类不读取错误字符串，也不启用 non-pedantic 模式。
 
 ## 验证与移除
 

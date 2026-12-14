@@ -21,7 +21,7 @@ pub struct BackendCacheStats {
     pub shaper_builds: u64,
     pub style_builds: u64,
     pub hint_builds: u64,
-    /// 严格 hint 的类型化 CVT 索引失败后，仅对该字形禁用 hint 重试的次数。
+    /// 严格 hint 遇到 CVT 索引错误或内置等宽字体的 LOOPCALL 超限后，无指令重画单字形的尝试次数。
     pub hint_compatibility_retries: u64,
     pub outline_draws: u64,
     pub rasterizations: u64,

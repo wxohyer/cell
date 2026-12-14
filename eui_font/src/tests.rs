@@ -830,6 +830,44 @@ mod working_set_f3_tests {
         }
         pixels
     }
+
+    #[test]
+    fn monospace_log_symbols_measure_and_paint_without_latching_an_atlas_failure() {
+        // QA-13 在两档物理字号下逐个失败的 76 个符号。单独整形以免连字掩盖原字形。
+        let symbols = concat!(
+            "←→↖↗↘↙↝↞↠↢↣↥↦↧⇉⇐⇒⇔⇛⇞⇟⇧⇨⇪",
+            "∀∃∄∇∈∊∋∏∐∑∓∘√∫∸∹≃≅≔≗≟≠≡≢≣≼",
+            "⊂⊃⊆⊇⊏⊐⊑⊒⊓⊔⊜⊝⊞⊟⊠⊡⊢⊣⊤⊥⊸⊻⊼⊽⋐⋢",
+        );
+        let mut atlas = isolated();
+        let request = FontRequest::role(FontRole::Monospace);
+        let mono = atlas.manager.resolve_font(&request).font.unwrap();
+        for scale in [1.0, 2.0] {
+            atlas.set_scale_factor(scale);
+            for ch in symbols.chars() {
+                let text = ch.to_string();
+                let measured = atlas
+                    .try_measure_text_with_request_and_options(
+                        &text,
+                        11.0,
+                        Default::default(),
+                        &request,
+                    )
+                    .unwrap_or_else(|error| panic!("{ch} at {scale}x: {error}"));
+                assert!(measured.missing_clusters.is_empty());
+                assert_eq!(measured.glyphs.len(), 1);
+                let glyph = &measured.glyphs[0];
+                assert_eq!(glyph.key.font_id, mono.0, "{ch}");
+                let layout = atlas.prepare_measured_text(&measured, Vec2::ZERO).unwrap();
+                assert_eq!(layout.glyphs.len(), 1);
+                assert_eq!(Some(layout.glyphs[0].rect), glyph.paint_rect);
+                let pixels = glyph_pixels(&atlas, &atlas.glyphs[&glyph.key]);
+                assert!(pixels.iter().any(|&alpha| alpha != 0), "{ch} at {scale}x");
+            }
+            assert_eq!(atlas.take_error(), None);
+        }
+    }
+
     #[test]
     fn cached_measure_and_paint_do_not_enter_backend_retirement_scopes() {
         let mut atlas = isolated();

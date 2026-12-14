@@ -744,17 +744,11 @@ impl CellEditor {
             }
         }
         for node in self.blueprint_views.take_actions() {
-            self.inspector_owner = InspectorOwner::Editor;
-            let outcome = self.project_controller.blueprint_select_node(node);
-            self.apply_project_outcome(outcome);
+            self.select_blueprint_nodes_from_ui(node.into_iter().collect(), node);
             changed = true;
         }
         for (nodes, primary) in self.blueprint_views.take_selection_actions() {
-            self.inspector_owner = InspectorOwner::Editor;
-            let outcome = self
-                .project_controller
-                .blueprint_select_nodes(nodes, primary);
-            self.apply_project_outcome(outcome);
+            self.select_blueprint_nodes_from_ui(nodes, primary);
             changed = true;
         }
         let mut ui_inspector_changed = false;

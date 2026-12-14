@@ -969,14 +969,16 @@ impl CellEditor {
             .or_else(|| keys.last().cloned());
         if kind == HierarchyKind::Scene {
             self.editor_documents.cancel_scene_gestures();
-        } else if kind == HierarchyKind::Blueprint {
-            self.blueprint_views.clear_wire_selection();
         }
         let outcome = match kind {
-            HierarchyKind::Blueprint => self.project_controller.blueprint_select_nodes(
-                keys.iter().filter_map(|key| key.parse().ok()).collect(),
-                primary.and_then(|key| key.parse().ok()),
-            ),
+            HierarchyKind::Blueprint => {
+                self.blueprint_views.clear_wire_selection();
+                self.select_blueprint_nodes_from_ui(
+                    keys.iter().filter_map(|key| key.parse().ok()).collect(),
+                    primary.and_then(|key| key.parse().ok()),
+                );
+                return;
+            }
             HierarchyKind::Ui => self.project_controller.ui_select_nodes(
                 primary.and_then(|key| key.parse().ok()),
                 keys.iter().filter_map(|key| key.parse().ok()).collect(),

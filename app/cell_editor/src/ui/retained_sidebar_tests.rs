@@ -155,6 +155,44 @@ fn blueprint_hierarchy_and_inspector_paint_new_node_without_tab_switch() {
 }
 
 #[test]
+fn clicking_an_already_selected_blueprint_node_reveals_covered_properties() {
+    let (_temporary, mut app, _) = fixture();
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    app.apply_blueprint_action(BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::Create {
+            template: blueprint_editor::NodeTemplate::PrintString,
+            position: Vec2::new(320., 100.),
+        },
+    });
+    settle(&mut app, None);
+    let (node, position) = {
+        let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+        let node = snapshot.document.nodes.iter()
+            .find(|node| node.template == blueprint_editor::NodeTemplate::PrintString)
+            .unwrap();
+        (node.id, node.position)
+    };
+    click_secondary_tab(&mut app, "debugger");
+    // A background projection/explicit controller update doesn't claim the tab.
+    let outcome = app.project_controller.blueprint_select_node(Some(node));
+    settle(&mut app, Some(outcome));
+    assert_eq!(active_key(&app), "debugger");
+    let author_before = author_state(&app);
+    let geometry = app.blueprint_views.canvas_geometry().unwrap();
+    let point = geometry.origin + (position + Vec2::new(32., 10.)) * geometry.scale;
+    assert!(app.blueprint_views.canvas_hit(point).is_some());
+    let right = app.ids.secondary_side_bar;
+    let before = warm(&mut app, right);
+    click(&mut app, Rect::from_center_size(point, Vec2::splat(2.)));
+    assert_eq!(active_key(&app), "properties");
+    assert_eq!(app.project_controller.blueprint_selected_node(), Some(node));
+    assert_eq!(author_state(&app), author_before);
+    let labels = inspector_rows(&mut app, true);
+    painted(&app, right, before, &labels);
+}
+
+#[test]
 fn ui_inspector_paints_selected_widget_without_tab_switch() {
     let (_temporary, mut app, _) = fixture();
     let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);

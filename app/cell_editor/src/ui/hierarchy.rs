@@ -378,10 +378,13 @@ impl CellEditor {
                             Some(id) => self.project_controller.ui_select_node(id),
                             None => self.project_controller.ui_clear_selection(),
                         }),
-                        HierarchyKind::Blueprint => Some(
-                            self.project_controller
-                                .blueprint_select_node(key.and_then(|s| s.parse().ok())),
-                        ),
+                        HierarchyKind::Blueprint => {
+                            self.select_blueprint_nodes_from_ui(
+                                selected_blueprint_node.into_iter().collect(),
+                                selected_blueprint_node,
+                            );
+                            None
+                        }
                     };
                     if let Some(outcome) = outcome {
                         self.apply_project_outcome(outcome);
@@ -587,8 +590,7 @@ impl CellEditor {
                     } else if kind == HierarchyKind::Blueprint
                         && let Ok(node) = key.parse::<blueprint_editor::NodeId>()
                     {
-                        let outcome = self.project_controller.blueprint_select_node(Some(node));
-                        self.apply_project_outcome(outcome);
+                        self.select_blueprint_nodes_from_ui(vec![node], Some(node));
                         self.blueprint_views.focus_node_if_outside_viewport(
                             self.declarative.runtime_mut().scene_mut(),
                             node,

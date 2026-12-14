@@ -109,6 +109,57 @@ impl super::CellEditor {
         }
     }
 
+    /// Reveal covered properties only for a qualified, explicit author selection.
+    /// Projection refreshes and debug source navigation never call this path.
+    pub(super) fn select_blueprint_nodes_from_ui(
+        &mut self,
+        nodes: Vec<blueprint_editor::NodeId>,
+        primary: Option<blueprint_editor::NodeId>,
+    ) {
+        self.inspector_owner = InspectorOwner::Editor;
+        let reveal = !nodes.is_empty()
+            && self.author_surface_is_blueprint()
+            && self
+                .project_controller
+                .blueprint_snapshot()
+                .is_some_and(|snapshot| {
+                    nodes
+                        .iter()
+                        .all(|node| snapshot.document.node(*node).is_some())
+                });
+        let outcome = self
+            .project_controller
+            .blueprint_select_nodes(nodes, primary);
+        let reveal = reveal
+            && outcome.error_code.is_none()
+            && self.project_controller.blueprint_selected_node().is_some();
+        self.apply_project_outcome(outcome);
+        if !reveal || !self.author_surface_is_blueprint() || self.tool_view_visible("properties") {
+            return;
+        }
+        let Some((region, _, _)) = self.tool_view_owner("properties") else {
+            return;
+        };
+        // A covered tab in a shown dock is different from a deliberately closed
+        // dock. Don't resize the canvas while a node's pointer grab is active.
+        let shown = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.workbench, |widget| {
+                let workbench = widget
+                    .as_any()
+                    .downcast_ref::<eui_components::Workbench>()
+                    .unwrap();
+                let bounds = workbench.region_bounds(region);
+                bounds.width() > 0. && bounds.height() > 0.
+            })
+            .unwrap_or(false);
+        if shown {
+            self.show_blueprint_sidebar_view("properties");
+        }
+    }
+
     pub(super) fn select_inspector_tab(&mut self) {
         use crate::editor_registry::EditorKind;
         let key = if self.audio_asset_version().is_some() {

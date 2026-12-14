@@ -15,11 +15,50 @@ use math::{Color32, Rect, Vec2};
 
 /// 单画布并发特效上限，防止高频连点导致顶点数失控。
 const MAX_VFX: usize = 64;
-/// 节点按压抓握反馈参数：首帧即有抬起感，110ms 抬满，240ms 扫光锁定后自动休眠，140ms 平滑落回。
+/// 节点按压抓握反馈参数：首帧即有抬起感，110ms 抬满，280ms 柔光掠过后自动休眠，140ms 平滑落回。
 const GRAB_INITIAL_LIFT: f32 = 0.28;
 const GRAB_LIFT_DURATION: f32 = 0.11;
 const GRAB_DROP_DURATION: f32 = 0.14;
-const GRAB_GLINT_DURATION: f32 = 0.24;
+const GRAB_GLINT_DURATION: f32 = 0.28;
+
+/// A defocused capsule follows the header, not a rectangular white overlay.
+fn grab_header_sheen(
+    header: Rect,
+    scale: f32,
+    progress: f32,
+    lift: f32,
+    color: Color32,
+) -> Option<(Rect, Shadow)> {
+    if !(0.0 < progress && progress < 1.0) || header.width() < (28.0 * scale).max(18.0) {
+        return None;
+    }
+    // Zero slope at both endpoints, with subdued brightness even at full lift.
+    let envelope = (std::f32::consts::PI * progress).sin().powi(2);
+    let alpha = (54.0 * lift * envelope).round() as u8;
+    if alpha == 0 {
+        return None;
+    }
+    let height = header.height();
+    let core_w = (header.width() * 0.16).clamp(12.0 * scale, 34.0 * scale);
+    let core_h = (height * 0.14).clamp(1.6 * scale, 4.0 * scale);
+    let blur = (height * 0.29).clamp(4.0 * scale, 10.0 * scale);
+    let travel = progress * progress * (3.0 - 2.0 * progress);
+    let margin = (core_w * 0.5 + blur) * 0.70;
+    let center = Vec2::new(
+        header.min.x - margin + (header.width() + 2.0 * margin) * travel,
+        header.min.y + height * 0.47,
+    );
+    let half = Vec2::new(core_w, core_h) * 0.5;
+    Some((
+        Rect::from_min_max(center - half, center + half),
+        Shadow {
+            offset: Vec2::ZERO,
+            spread: 0.0,
+            blur,
+            color: eui::ThemePalette::blend(color, Color32::white(), 0.64).with_alpha(alpha),
+        },
+    ))
+}
 
 /// 点击波纹（文档坐标系）。
 #[derive(Clone, Copy, Debug)]
@@ -245,9 +284,10 @@ impl CanvasVfxLayer {
             } else if delta.is_finite() && delta > 0.0 {
                 let prev_lift = grab.lift;
                 let prev_glint = grab.glint_elapsed;
+                // A quick release fades the moving light instead of freezing it.
+                grab.glint_elapsed = (grab.glint_elapsed + delta).min(GRAB_GLINT_DURATION);
                 if grab.held {
                     grab.lift = (grab.lift + delta / GRAB_LIFT_DURATION).min(1.0);
-                    grab.glint_elapsed = (grab.glint_elapsed + delta).min(GRAB_GLINT_DURATION);
                 } else {
                     grab.lift = (grab.lift - delta / GRAB_DROP_DURATION).max(0.0);
                 }
@@ -471,7 +511,7 @@ impl CanvasVfxLayer {
                 Vec2::new(rect.max.x, (rect.min.y + header_h).min(rect.max.y)),
             );
             renderer.push_clip(header_rect);
-            let tint_alpha = (30.0 * lift).round().clamp(0.0, 255.0) as u8;
+            let tint_alpha = (17.0 * lift).round().clamp(0.0, 255.0) as u8;
             if tint_alpha > 0 {
                 renderer.draw_rounded_rect(
                     rect,
@@ -480,38 +520,40 @@ impl CanvasVfxLayer {
                     None,
                 );
             }
-            let top_rim_alpha = (135.0 * lift).round().clamp(0.0, 255.0) as u8;
+            let top_rim_alpha = (46.0 * lift).round() as u8;
             if top_rim_alpha > 0 && rect.width() > 14.0 * scale {
-                let inset = (radius * 0.7).min(rect.width() * 0.25);
-                let y = rect.min.y + (1.0 * scale).max(0.75);
-                renderer.draw_polyline_aa(
+                let inset = (radius * 0.82).min(rect.width() * 0.25);
+                let top = header_rect.min.y + 0.85 * scale;
+                let edge = Rect::from_min_max(
+                    Vec2::new(header_rect.min.x + inset, top),
+                    Vec2::new(header_rect.max.x - inset, top + 0.95 * scale),
+                );
+                let edge_light = eui::ThemePalette::blend(grab.color, Color32::white(), 0.60);
+                renderer.draw_linear_gradient_rounded(
+                    edge,
                     &[
-                        Vec2::new(rect.min.x + inset, y),
-                        Vec2::new(rect.max.x - inset, y),
+                        (0.0, edge_light.with_alpha(0)),
+                        (0.21, edge_light.with_alpha(top_rim_alpha / 2)),
+                        (0.5, edge_light.with_alpha(top_rim_alpha)),
+                        (0.79, edge_light.with_alpha(top_rim_alpha / 2)),
+                        (1.0, edge_light.with_alpha(0)),
                     ],
-                    super::stroke(
-                        Color32::white().with_alpha(top_rim_alpha),
-                        (1.25 * scale).max(1.0),
-                    ),
+                    90.0,
+                    0.45 * scale,
                 );
             }
-            if glint_t < 1.0 {
-                let eased = 1.0 - (1.0 - glint_t).powi(3);
-                let band_w = (rect.width() * 0.26).clamp(18.0 * scale, 56.0 * scale);
-                let x = rect.min.x - band_w + (rect.width() + band_w * 2.0) * eased;
-                let sheen_alpha =
-                    ((glint_t * std::f32::consts::PI).sin() * 88.0 * lift).round() as u8;
-                if sheen_alpha > 0 {
-                    let sheen_rect = Rect::from_min_max(
-                        Vec2::new(x, header_rect.min.y),
-                        Vec2::new(x + band_w, header_rect.max.y),
-                    );
-                    renderer.draw_rect(
-                        sheen_rect,
-                        Some(Color32::white().with_alpha(sheen_alpha)),
-                        None,
-                    );
-                }
+            if let Some((core, halo)) =
+                grab_header_sheen(header_rect, scale, glint_t, lift, grab.color)
+            {
+                // Reuse the analytic soft-coverage primitive: one quad, no
+                // temporary texture, with real falloff on both axes.
+                renderer.draw_rounded_rect_with_shadow(
+                    core,
+                    core.height() * 0.5,
+                    None,
+                    None,
+                    Some(halo),
+                );
             }
             renderer.pop_clip();
         }
@@ -543,6 +585,91 @@ mod tests {
             let primary = vertices(visible, seconds);
             assert!(!primary.is_empty(), "the grab rim must remain visible");
             assert_eq!(primary, vertices(other, seconds));
+        }
+    }
+}
+
+#[cfg(test)]
+mod grab_sheen_tests {
+    use super::*;
+
+    #[test]
+    fn grab_glint_keeps_travelling_as_a_quick_release_fades() {
+        let mut graph = BlueprintEditor::new();
+        let node = graph.add_node(blueprint_editor::NodeTemplate::Timeline, Vec2::ZERO);
+        let mut layer = CanvasVfxLayer::default();
+        layer.begin_node_grab(node, vec![node], Color32::white());
+        layer.advance(0.08, eui::MotionTheme::default());
+        let before = layer.grab.as_ref().unwrap().clone();
+        layer.end_node_grab();
+        layer.advance(0.04, eui::MotionTheme::default());
+        let after = layer.grab.as_ref().unwrap();
+        assert!(after.glint_elapsed > before.glint_elapsed);
+        assert!(after.lift < before.lift);
+        layer.advance(GRAB_DROP_DURATION, eui::MotionTheme::default());
+        assert!(!layer.has_node_grab());
+    }
+
+    #[test]
+    fn grab_header_sheen_is_one_soft_clipped_pass_and_respects_reduced_motion() {
+        let mut graph = BlueprintEditor::new();
+        let node = graph.add_node(blueprint_editor::NodeTemplate::Timeline, Vec2::ZERO);
+        let node = graph.node(node).unwrap();
+        let rect = Rect::from_min_max(Vec2::new(30., 50.), Vec2::new(290., 230.));
+        let header = Rect::from_min_max(
+            rect.min,
+            Vec2::new(
+                rect.max.x,
+                rect.min.y + BlueprintCanvasTheme::DEFAULT.node_header_height,
+            ),
+        );
+        let color = Color32::from_rgba_unmultiplied(60, 165, 219, 255);
+        assert!(grab_header_sheen(header, 1., 0., 1., color).is_none());
+        assert!(grab_header_sheen(header, 1., 1., 1., color).is_none());
+        let (early, early_halo) = grab_header_sheen(header, 1., 0.24, 1., color).unwrap();
+        let (mid, mid_halo) = grab_header_sheen(header, 1., 0.5, 1., color).unwrap();
+        let (late, late_halo) = grab_header_sheen(header, 1., 0.76, 1., color).unwrap();
+        assert!(early.min.x < mid.min.x && mid.min.x < late.min.x);
+        assert!(mid_halo.blur > mid.height());
+        assert!(mid_halo.color.a() > early_halo.color.a());
+        assert!(mid_halo.color.a() > late_halo.color.a());
+        assert!(mid_halo.color.a() <= 54);
+
+        let build = |seconds, reduced_motion| {
+            let mut layer = CanvasVfxLayer::default();
+            layer.begin_node_grab(node.id, vec![node.id], color);
+            layer.advance(
+                seconds,
+                eui::MotionTheme {
+                    reduced_motion,
+                    ..Default::default()
+                },
+            );
+            let mut font = eui::FontAtlas::default();
+            let mut renderer = Renderer::new(&mut font, None);
+            layer.paint_node_grab_decoration(&mut renderer, node, rect, 1.);
+            renderer.into_mesh().vertices
+        };
+        let sweeping = build(GRAB_GLINT_DURATION * 0.5, false);
+        let lens = sweeping
+            .iter()
+            .filter(|v| v.mode == -3.)
+            .collect::<Vec<_>>();
+        assert_eq!(lens.len(), 4, "one analytic glow quad");
+        assert!(
+            lens.iter()
+                .all(|v| v.clip_min == header.min && v.clip_max == header.max)
+        );
+        for vertices in [
+            build(0., false),
+            build(GRAB_GLINT_DURATION + 0.01, false),
+            build(GRAB_GLINT_DURATION * 0.5, true),
+        ] {
+            assert!(!vertices.is_empty(), "static press feedback remains");
+            assert!(
+                vertices.iter().all(|v| v.mode != -3.),
+                "no repeated or reduced-motion sweep"
+            );
         }
     }
 }

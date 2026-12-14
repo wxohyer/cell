@@ -44,6 +44,11 @@ pub struct DebugInspectionModel {
     pub selected_history: Option<usize>,
     pub fault: String,
     pub can_inspect: bool,
+    /// 定位入口互不回退。Host 只对当前现场内有冻结作者位置的目标开放入口。
+    pub can_reveal_frame: bool,
+    pub can_reveal_trace: bool,
+    pub can_reveal_fault: bool,
+    pub can_reveal_wait: bool,
     pub can_watch: bool,
     pub can_record: bool,
     pub truncated: bool,

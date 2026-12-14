@@ -10,7 +10,15 @@ use eui::{
     TreeGridColumn, UiAction, UiActionKind, UiActionValue, UiScene, Widget, WidgetExt, WidgetId,
     WidgetRef, WidgetVisibility,
 };
-thread_local! {static TEMPLATE:ParsedTemplate=ParsedTemplate::parse("blueprint","runtime-debugger",4,include_str!("../ui/debugger.eui.xml"),"").expect("debugger template");}
+thread_local! {static TEMPLATE:ParsedTemplate=ParsedTemplate::parse("blueprint","runtime-debugger",5,include_str!("../ui/debugger.eui.xml"),"").expect("debugger template");}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DebugSourceTarget {
+    Frame,
+    Trace,
+    Fault,
+    Wait,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DebuggerIntent {
     StartProject,
@@ -42,7 +50,7 @@ pub enum DebuggerIntent {
     SelectTrace(usize),
     SelectHistory(usize),
     InspectLive,
-    RevealSource,
+    RevealSource(DebugSourceTarget),
 }
 /// Host 提供的个人断点列表、选择和操作能力的只读展示模型。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -258,8 +266,22 @@ impl DebuggerView {
             ("debug-trace-clear", DebuggerIntent::ClearTrace),
             ("debug-inspect-live", DebuggerIntent::InspectLive),
             ("debug-select-caller", DebuggerIntent::SelectCaller),
-            ("debug-reveal-source", DebuggerIntent::RevealSource),
-            ("debug-trace-reveal-source", DebuggerIntent::RevealSource),
+            (
+                "debug-reveal-source",
+                DebuggerIntent::RevealSource(DebugSourceTarget::Frame),
+            ),
+            (
+                "debug-trace-reveal-source",
+                DebuggerIntent::RevealSource(DebugSourceTarget::Trace),
+            ),
+            (
+                "debug-fault-reveal-source",
+                DebuggerIntent::RevealSource(DebugSourceTarget::Fault),
+            ),
+            (
+                "debug-wait-reveal-source",
+                DebuggerIntent::RevealSource(DebugSourceTarget::Wait),
+            ),
             ("debug-breakpoint", DebuggerIntent::ToggleBreakpoint),
             (
                 "debug-breakpoint-toggle",
@@ -487,6 +509,10 @@ impl DebuggerView {
             },
         );
         let show_picker = model.can_watch && !model.pin_choices.is_empty();
+        let frame_source = model.can_inspect && frame.is_some() && model.can_reveal_frame;
+        let trace_source = model.can_inspect && trace.is_some() && model.can_reveal_trace;
+        let fault_source = model.can_inspect && history.is_some() && model.can_reveal_fault;
+        let wait_source = model.can_inspect && history.is_none() && model.can_reveal_wait;
         for (key, show) in [
             ("debug-variables-visible", !empty),
             ("debug-variables-empty-visible", empty),
@@ -497,14 +523,10 @@ impl DebuggerView {
             ),
             ("debug-frames-visible", !model.frames.is_empty()),
             ("debug-frames-empty-visible", model.frames.is_empty()),
-            (
-                "debug-reveal-visible",
-                model.can_inspect && (frame.is_some() || trace.is_some()),
-            ),
-            (
-                "debug-trace-reveal-visible",
-                model.can_inspect && trace.is_some(),
-            ),
+            ("debug-reveal-visible", frame_source),
+            ("debug-trace-reveal-visible", trace_source),
+            ("debug-fault-reveal-visible", fault_source),
+            ("debug-wait-reveal-visible", wait_source),
             ("debug-watch-visible", !model.watches.is_empty()),
             ("debug-watch-tools", show_picker),
             ("debug-watch-remove-visible", watch.is_some()),
@@ -638,11 +660,10 @@ impl DebuggerView {
                 "debug-select-caller",
                 model.can_select_caller && causal.is_some(),
             ),
-            ("debug-reveal-source", model.can_inspect),
-            (
-                "debug-trace-reveal-source",
-                model.can_inspect && trace.is_some(),
-            ),
+            ("debug-reveal-source", frame_source),
+            ("debug-trace-reveal-source", trace_source),
+            ("debug-fault-reveal-source", fault_source),
+            ("debug-wait-reveal-source", wait_source),
         ] {
             projection::button(scene, self.id(id), enabled);
         }
@@ -835,7 +856,22 @@ mod inspection_tests {
             ("debug-trace-toggle", DebuggerIntent::ToggleTrace),
             ("debug-trace-clear", DebuggerIntent::ClearTrace),
             ("debug-inspect-live", DebuggerIntent::InspectLive),
-            ("debug-reveal-source", DebuggerIntent::RevealSource),
+            (
+                "debug-reveal-source",
+                DebuggerIntent::RevealSource(DebugSourceTarget::Frame),
+            ),
+            (
+                "debug-trace-reveal-source",
+                DebuggerIntent::RevealSource(DebugSourceTarget::Trace),
+            ),
+            (
+                "debug-fault-reveal-source",
+                DebuggerIntent::RevealSource(DebugSourceTarget::Fault),
+            ),
+            (
+                "debug-wait-reveal-source",
+                DebuggerIntent::RevealSource(DebugSourceTarget::Wait),
+            ),
         ] {
             let action = UiAction::new(old.template.id(name).unwrap(), UiActionKind::Activated);
             assert_eq!(old.intent(&action), Some(expected));
@@ -1094,7 +1130,7 @@ mod inspection_tests {
                     view.id("debug-trace-reveal-source"),
                     UiActionKind::Activated
                 )),
-                Some(DebuggerIntent::RevealSource)
+                Some(DebuggerIntent::RevealSource(DebugSourceTarget::Trace))
             );
         }
         let size = math::Vec2::new(480., 720.);
@@ -1438,6 +1474,60 @@ mod inspection_tests {
                 );
             })
             .unwrap();
+    }
+
+    #[test]
+    fn reveal_buttons_only_offer_their_own_authorized_location() {
+        let (mut ui, view) = fixture();
+        let mut model = DebugInspectionModel {
+            can_inspect: true,
+            history: vec!["故障".into()],
+            selected_history: Some(0),
+            trace: vec!["最后一条".into()],
+            selected_trace: Some(0),
+            can_reveal_trace: true,
+            can_reveal_fault: true,
+            ..Default::default()
+        };
+        let check = |ui: &DeclarativeUi, expected: [bool; 4]| {
+            for (prefix, enabled) in ["debug", "debug-trace", "debug-fault", "debug-wait"]
+                .into_iter()
+                .zip(expected)
+            {
+                let scene = ui.runtime().scene();
+                let visible = projection::read(
+                    scene,
+                    view.id(&format!("{prefix}-reveal-visible")),
+                    |w: &eui::Visibility| w.visibility() == WidgetVisibility::Visible,
+                );
+                let active = projection::read(
+                    scene,
+                    view.id(&format!("{prefix}-reveal-source")),
+                    |w: &Button| w.is_enabled(),
+                );
+                assert_eq!(
+                    (visible, active),
+                    (Some(enabled), Some(enabled)),
+                    "{prefix}"
+                );
+            }
+        };
+        view.sync_inspection(&mut ui, &model);
+        check(&ui, [false, true, true, false]);
+        model.selected_history = None;
+        model.selected_trace = None;
+        model.can_reveal_wait = true;
+        view.sync_inspection(&mut ui, &model);
+        check(&ui, [false, false, false, true]);
+        model.frames = vec!["Main".into()];
+        model.selected_frame = Some(0);
+        model.can_reveal_frame = true;
+        model.can_reveal_wait = false;
+        view.sync_inspection(&mut ui, &model);
+        check(&ui, [true, false, false, false]);
+        model.can_inspect = false;
+        view.sync_inspection(&mut ui, &model);
+        check(&ui, [false; 4]);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use crate::debug_breakpoints::{BreakpointRecord, BreakpointTarget};
 use crate::project_controller::ProjectAssetTemplate;
 use ::blueprint::{DebugCommand, DebugSnapshotLimits, RuntimeMessageChannel};
 use blueprint_editor::*;
-use blueprint_editor_frontend::debugger::DebuggerIntent;
+use blueprint_editor_frontend::debugger::{DebugSourceTarget, DebuggerIntent};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
     ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectDomainAssetReference,
@@ -1404,6 +1404,25 @@ fn p5_public_task_keeps_independent_origin_across_delay_and_real_host_creation()
     app.debug_pause_task(proof, task).unwrap();
     let waiting = app.debug_inspection_model();
     assert!(waiting.wait_detail.contains("Delay"), "{waiting:?}");
+    assert!(waiting.can_reveal_wait && !waiting.can_reveal_fault);
+    let lease = paused(&app);
+    app.execute_debug_inspection_intent(DebuggerIntent::RevealSource(DebugSourceTarget::Wait))
+        .unwrap()
+        .unwrap();
+    let context = app
+        .shared_event_navigation
+        .views
+        .as_ref()
+        .unwrap()
+        .debug_context()
+        .unwrap();
+    assert_eq!(
+        (context.source, context.graph),
+        (Some(frozen_child), ids.body)
+    );
+    let close = app.shared_event_navigation.close.unwrap();
+    assert!(app.shared_event_action(&eui::UiAction::new(close, eui::UiActionKind::Activated)));
+    assert_eq!(paused(&app), lease);
     {
         let shared = app.application_run_ui.shared.borrow();
         let session = shared.as_ref().unwrap().run.session();

@@ -6,7 +6,7 @@ use ::blueprint::{
     DebugTraceRecord, DefinitionSourceKey, FrameId, InvocationScope, SourceLocation, Value,
     ValueType,
 };
-use blueprint_editor_frontend::debugger::{DebuggerIntent, redacted_value};
+use blueprint_editor_frontend::debugger::{DebugSourceTarget, DebuggerIntent, redacted_value};
 use blueprint_editor_frontend::debugger_inspection::{DebugInspectionModel, DebugValueRow};
 use blueprint_editor_frontend::variable_inspection::debug_type_marker;
 use eui::Widget;
@@ -323,7 +323,7 @@ pub(super) struct InspectionUi {
     selected_watch: Option<usize>,
     trace: Vec<DebugTraceRecord>,
     selected_trace: Option<u64>,
-    reveal_trace: bool,
+    fault_source: Option<SourceLocation>,
     code: Option<DefinitionSourceKey>,
     calls: Vec<CallChoice>,
     selected_call: Option<usize>,
@@ -371,6 +371,43 @@ impl VariableChanges {
 }
 
 impl InspectionUi {
+    // Resolve only the requested surface. A missing location never borrows
+    // another tab's selection, nor an active pause behind a retained snapshot.
+    fn source_for(&self, target: DebugSourceTarget) -> Option<&SourceLocation> {
+        let code = self.code?;
+        let source = match target {
+            DebugSourceTarget::Frame => self
+                .frames
+                .iter()
+                .find(|frame| Some(frame.frame) == self.selected_frame)?
+                .source
+                .as_ref()?,
+            DebugSourceTarget::Trace => {
+                &self
+                    .trace
+                    .iter()
+                    .find(|record| Some(record.sequence) == self.selected_trace)?
+                    .cursor
+                    .source
+            }
+            DebugSourceTarget::Fault => {
+                self.selected_history.as_ref()?;
+                self.fault_source.as_ref()?
+            }
+            DebugSourceTarget::Wait => {
+                if self.selected_history.is_some() || self.pause.is_none() {
+                    return None;
+                }
+                self.wait_source.as_ref()?
+            }
+        };
+        (source.node.is_some()
+            && source.owner.project == code.resource.project
+            && source.owner.resource == code.resource.resource
+            && source.owner.definition == code.definition)
+            .then_some(source)
+    }
+
     pub(super) fn breakpoint_name(
         &self,
         target: crate::debug_breakpoints::BreakpointTarget,
@@ -614,6 +651,7 @@ impl CellEditor {
         let mut instance = state.pause.as_ref().map(|lease| lease.scope.instance);
         state.calls.clear();
         state.wait_source = None;
+        state.fault_source = None;
         let mut fault = None;
         let mut instance_values = Vec::new();
         if let Some(selected) = state.selected_history.as_ref() {
@@ -1163,6 +1201,13 @@ impl CellEditor {
             .iter()
             .position(|entry| Some(&entry.lease) == state.selected_history.as_ref());
         if let Some(fault) = fault {
+            if state
+                .selected_history
+                .is_some_and(|lease| lease.scope == fault.scope)
+                && fault.definition_source == state.code
+            {
+                state.fault_source = fault.source.clone();
+            }
             model.fault = format!(
                 "故障：{}\n{} / {}\n{} 个已捕获调用帧 · 执行步数 {}\n{}",
                 diagnostic_caption(&fault.message),
@@ -1185,6 +1230,10 @@ impl CellEditor {
         }
         model.trace_enabled = session.debug_capture_policy().trace_events > 0;
         model.can_inspect = true;
+        model.can_reveal_frame = state.source_for(DebugSourceTarget::Frame).is_some();
+        model.can_reveal_trace = state.source_for(DebugSourceTarget::Trace).is_some();
+        model.can_reveal_fault = state.source_for(DebugSourceTarget::Fault).is_some();
+        model.can_reveal_wait = state.source_for(DebugSourceTarget::Wait).is_some();
         model.can_watch =
             !state.pins.is_empty() && state.selected_frame.is_some() && state.code.is_some();
         model.can_record = state.selected_history.is_none()
@@ -1290,7 +1339,7 @@ impl CellEditor {
                 | DebuggerIntent::SelectTrace(_)
                 | DebuggerIntent::SelectHistory(_)
                 | DebuggerIntent::InspectLive
-                | DebuggerIntent::RevealSource
+                | DebuggerIntent::RevealSource(_)
         ) {
             return None;
         }
@@ -1371,7 +1420,6 @@ impl CellEditor {
                     self.debugger_ui.inspection.selected_call = None;
                 }
                 DebuggerIntent::SelectFrame(index) => {
-                    state.reveal_trace = false;
                     state.selected_frame =
                         Some(state.frames.get(index).ok_or("调用帧已退休")?.frame);
                     state.selected_pin = None;
@@ -1433,13 +1481,11 @@ impl CellEditor {
                     state.selected_watch = None;
                 }
                 DebuggerIntent::SelectTrace(index) => {
-                    state.reveal_trace = true;
                     state.selected_trace =
                         Some(state.trace.get(index).ok_or("轨迹项已退休")?.sequence);
                 }
                 DebuggerIntent::SelectHistory(index) => {
                     state.automatic_fault = false;
-                    state.reveal_trace = false;
                     state.selected_history =
                         Some(state.history.get(index).ok_or("保留现场已退休")?.lease);
                     state.selected_frame = None;
@@ -1448,7 +1494,6 @@ impl CellEditor {
                 }
                 DebuggerIntent::InspectLive => {
                     state.automatic_fault = false;
-                    state.reveal_trace = false;
                     state.selected_history = None;
                     state.selected_frame = None;
                     state.selected_trace = None;
@@ -1493,7 +1538,9 @@ impl CellEditor {
                         .clear_debug_trace(&lease)
                         .map_err(|error| error.to_string())?;
                 }
-                DebuggerIntent::RevealSource => self.reveal_debug_inspection_source()?,
+                DebuggerIntent::RevealSource(target) => {
+                    self.reveal_debug_inspection_source(target)?
+                }
                 _ => unreachable!(),
             }
             Ok(())
@@ -1566,30 +1613,13 @@ impl CellEditor {
         true
     }
 
-    fn reveal_debug_inspection_source(&mut self) -> Result<(), String> {
+    fn reveal_debug_inspection_source(&mut self, target: DebugSourceTarget) -> Result<(), String> {
         let proof = self.authorize_debug_access(DebugAccess::Inspect)?;
         let state = &self.debugger_ui.inspection;
         let source = state.code.ok_or("没有冻结代码来源")?;
         let location = state
-            .reveal_trace
-            .then_some(state.selected_trace)
-            .flatten()
-            .and_then(|sequence| {
-                state
-                    .trace
-                    .iter()
-                    .find(|record| record.sequence == sequence)
-            })
-            .map(|record| record.cursor.source.clone())
-            .or_else(|| {
-                state
-                    .frames
-                    .iter()
-                    .find(|frame| Some(frame.frame) == state.selected_frame)
-                    .and_then(|frame| frame.source.clone())
-            })
-            .or_else(|| state.wait_source.clone())
-            .ok_or("所选现场没有作者节点位置")?;
+            .source_for(target)
+            .ok_or("所选现场没有对应的冻结作者节点位置")?;
         let (definition, canonical) = {
             let shared = self.application_run_ui.shared.borrow();
             let live = shared.as_ref().ok_or("运行已退休")?;
@@ -1604,7 +1634,9 @@ impl CellEditor {
                 .debug_sites()
                 .into_iter()
                 .find(|site| {
-                    site.source.graph == location.graph && site.source.node == location.node
+                    site.source.owner == location.owner
+                        && site.source.graph == location.graph
+                        && site.source.node == location.node
                 })
                 .ok_or("此位置不是作者可执行节点")?;
             let definition = super::blueprint_navigation::frozen_pause_definition(

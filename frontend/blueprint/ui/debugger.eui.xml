@@ -73,7 +73,7 @@
             <Label id="debug-frames-empty" text="暂停后可查看调用堆栈" font-size="12" color="token(color.muted)" padding="5"/>
           </Visibility>
           <Visibility id="debug-reveal-visible" state="collapsed">
-            <Button id="debug-reveal-source" text="定位源码" size="small"/>
+            <Button id="debug-reveal-source" text="定位选中帧" size="small"/>
           </Visibility>
         </VBox>
       </Tab>
@@ -124,6 +124,9 @@
             <SizeBox max-height="96" padding="0" slot-cross-align="stretch">
               <ScrollView padding="0" horizontal-scroll="true"><Label id="debug-fault-detail" font-size="12"/></ScrollView>
             </SizeBox>
+            <Visibility id="debug-fault-reveal-visible" state="collapsed">
+              <Button id="debug-fault-reveal-source" text="定位故障节点" size="small"/>
+            </Visibility>
             <Label text="执行轨迹"/>
             <HBox padding="0" spacing="4">
               <Button id="debug-trace-toggle" text="开始记录" size="small"/>
@@ -136,7 +139,7 @@
               <ScrollView padding="0" horizontal-scroll="true"><Label id="debug-trace-detail" font-size="12"/></ScrollView>
             </SizeBox>
             <Visibility id="debug-trace-reveal-visible" state="collapsed">
-              <Button id="debug-trace-reveal-source" text="定位源码" size="small"/>
+              <Button id="debug-trace-reveal-source" text="定位轨迹节点" size="small"/>
             </Visibility>
             <Label text="调用来源"/>
             <Visibility slot-cross-align="stretch">
@@ -150,6 +153,9 @@
             <SizeBox max-height="96" padding="0" slot-cross-align="stretch">
               <ScrollView padding="0" horizontal-scroll="true"><Label id="debug-wait-detail" font-size="12"/></ScrollView>
             </SizeBox>
+            <Visibility id="debug-wait-reveal-visible" state="collapsed">
+              <Button id="debug-wait-reveal-source" text="定位等待节点" size="small"/>
+            </Visibility>
           </VBox>
         </ScrollView>
       </Tab>

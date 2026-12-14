@@ -16,7 +16,9 @@ use blueprint_editor::{
     InterfaceVisibility, LocalVariableDeclaration, NodeData, NodeId, NodePresentation,
     NodeProperty, NodeTemplate, PinType, PortDeclaration, VariableDeclaration,
 };
-use blueprint_editor_frontend::debugger::{DebugInspectionModel, DebuggerIntent};
+use blueprint_editor_frontend::debugger::{
+    DebugInspectionModel, DebugSourceTarget, DebuggerIntent,
+};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectSessionHandle};
 use cell_runtime::{
@@ -1415,6 +1417,79 @@ fn p4_pin_watch_never_evaluates_rejects_foreign_identity_and_reads_cached_value_
 }
 
 #[test]
+fn p4_source_buttons_follow_their_own_selection_without_cross_tab_fallback() {
+    let Fixture {
+        directory: _directory,
+        mut app,
+        ids,
+    } = fixture(FixtureKind::Success);
+    start(&mut app);
+    tick_until_pause(&mut app, ids.inner, ids.divide);
+    let runtime_before = runtime_snapshot(&app);
+    let author_before = author_snapshot(&app, ids.asset);
+    let model = app.debug_inspection_model();
+    assert!(model.can_reveal_trace && model.can_reveal_frame);
+    let state = &app.debugger_ui.inspection;
+    let trace_node = state.trace[model.selected_trace.unwrap()]
+        .cursor
+        .source
+        .node
+        .unwrap();
+    let (index, frame_node) = state
+        .frames
+        .iter()
+        .enumerate()
+        .find_map(|(index, frame)| {
+            let node = frame.source.as_ref()?.node?;
+            (node != trace_node).then_some((index, node))
+        })
+        .unwrap();
+    inspection_intent(&mut app, DebuggerIntent::SelectFrame(index)).unwrap();
+    // No previous SelectTrace event: the visible, default last entry must work.
+    inspection_intent(
+        &mut app,
+        DebuggerIntent::RevealSource(DebugSourceTarget::Trace),
+    )
+    .unwrap();
+    assert_eq!(
+        app.debugger_ui
+            .inspection
+            .source_view
+            .as_ref()
+            .unwrap()
+            .node,
+        trace_node
+    );
+    app.retire_inspection_source();
+    inspection_intent(
+        &mut app,
+        DebuggerIntent::SelectTrace(model.selected_trace.unwrap()),
+    )
+    .unwrap();
+    inspection_intent(
+        &mut app,
+        DebuggerIntent::RevealSource(DebugSourceTarget::Frame),
+    )
+    .unwrap();
+    assert_eq!(
+        app.debugger_ui
+            .inspection
+            .source_view
+            .as_ref()
+            .unwrap()
+            .node,
+        frame_node
+    );
+    app.retire_inspection_source();
+    for target in [DebugSourceTarget::Wait, DebugSourceTarget::Fault] {
+        assert!(inspection_intent(&mut app, DebuggerIntent::RevealSource(target)).is_err());
+        assert!(app.debugger_ui.inspection.source_view.is_none());
+    }
+    assert_eq!(runtime_snapshot(&app), runtime_before);
+    assert_eq!(author_snapshot(&app, ids.asset), author_before);
+}
+
+#[test]
 fn p4_app_frame_selection_rejects_a_retired_pause_generation() {
     let Fixture {
         directory: _directory,
@@ -1445,6 +1520,9 @@ fn p4_app_frame_selection_rejects_a_retired_pause_generation() {
     let runtime_before = runtime_snapshot(&app);
     let author_before = author_snapshot(&app, ids.asset);
     assert!(inspection_intent(&mut app, DebuggerIntent::SelectFrame(index)).is_err());
+    for source in [DebugSourceTarget::Frame, DebugSourceTarget::Trace] {
+        assert!(inspection_intent(&mut app, DebuggerIntent::RevealSource(source)).is_err());
+    }
     assert_eq!(runtime_snapshot(&app), runtime_before);
     assert_eq!(author_snapshot(&app, ids.asset), author_before);
     assert!(
@@ -1599,6 +1677,26 @@ fn p4_fault_history_retains_actual_source_callstack_and_values_after_task_remova
     let selected = app.debug_inspection_model();
     assert_eq!(selected.selected_history, Some(history_index));
     assert!(!selected.fault.is_empty());
+    assert!(selected.can_reveal_fault && !selected.can_reveal_wait);
+    let caller = app
+        .debugger_ui
+        .inspection
+        .frames
+        .iter()
+        .position(|frame| frame.graph == ids.main)
+        .unwrap();
+    inspection_intent(&mut app, DebuggerIntent::SelectFrame(caller)).unwrap();
+    inspection_intent(
+        &mut app,
+        DebuggerIntent::RevealSource(DebugSourceTarget::Fault),
+    )
+    .unwrap();
+    let view = app.debugger_ui.inspection.source_view.as_ref().unwrap();
+    assert_eq!(
+        (view.node, view.history, view.pause.as_ref()),
+        (ids.divide, Some(history_lease), None)
+    );
+    app.retire_inspection_source();
     assert!(selected.frames.len() >= 3);
     assert!(!selected.trace.is_empty());
     assert_redacted(&selected);
@@ -2083,7 +2181,11 @@ fn p4_native_regression_reveal_frame_and_outer_trace_close_and_graph_selection_k
             .position(|frame| frame.graph == graph)
             .unwrap();
         inspection_intent(&mut app, DebuggerIntent::SelectFrame(index)).unwrap();
-        inspection_intent(&mut app, DebuggerIntent::RevealSource).unwrap();
+        inspection_intent(
+            &mut app,
+            DebuggerIntent::RevealSource(DebugSourceTarget::Frame),
+        )
+        .unwrap();
         settle(&mut app, None);
         let node = app
             .debugger_ui
@@ -2124,7 +2226,11 @@ fn p4_native_regression_reveal_frame_and_outer_trace_close_and_graph_selection_k
         })
         .expect("actual Outer loop trace missing");
     inspection_intent(&mut app, DebuggerIntent::SelectTrace(trace_index)).unwrap();
-    inspection_intent(&mut app, DebuggerIntent::RevealSource).unwrap();
+    inspection_intent(
+        &mut app,
+        DebuggerIntent::RevealSource(DebugSourceTarget::Trace),
+    )
+    .unwrap();
     settle(&mut app, None);
     assert_eq!(
         app.debugger_ui

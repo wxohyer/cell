@@ -28,7 +28,6 @@ use cell_storage::OperationContext;
 use eui_winit::{EuiApplication, PlatformKind};
 use std::time::{Duration, Instant};
 
-const ARTIFACT_ROOT: &str = "/Volumes/App/codex/cell-blueprint-debugging-20261011/p4";
 const PRIVATE_STRING: &str = "P4_PRIVATE_STRING_MUST_NOT_LEAK";
 const PRIVATE_TEXT: &str = "P4_PRIVATE_TEXT_MUST_NOT_LEAK";
 
@@ -694,10 +693,9 @@ fn ready_configuration(app: &mut CellEditor) {
 }
 
 fn fixture(kind: FixtureKind) -> Fixture {
-    std::fs::create_dir_all(ARTIFACT_ROOT).unwrap();
     let directory = tempfile::Builder::new()
         .prefix(&format!("{}-", kind.label()))
-        .tempdir_in(ARTIFACT_ROOT)
+        .tempdir()
         .unwrap();
     let mut app =
         CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));

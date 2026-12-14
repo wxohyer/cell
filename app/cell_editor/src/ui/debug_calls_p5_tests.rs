@@ -19,7 +19,6 @@ use cell_storage::OperationContext;
 use eui_winit::{EuiApplication, PlatformKind};
 use std::time::{Duration, Instant};
 
-const ARTIFACT_ROOT: &str = "/Volumes/App/codex/cell-blueprint-debugging-20261011/p5";
 const WAIT: Duration = Duration::from_millis(250);
 const READY_WAIT: Duration = Duration::from_millis(1);
 
@@ -702,10 +701,9 @@ fn import(app: &mut CellEditor, name: &str, program: &BlueprintProgramDocument) 
 }
 
 fn fixture(kind: FixtureKind) -> Fixture {
-    std::fs::create_dir_all(ARTIFACT_ROOT).unwrap();
     let directory = tempfile::Builder::new()
         .prefix(&format!("{}-", kind.label()))
-        .tempdir_in(ARTIFACT_ROOT)
+        .tempdir()
         .unwrap();
     let mut app =
         CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));

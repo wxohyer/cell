@@ -453,3 +453,56 @@ fn rename_with_enter_preserves_original_id_type_and_default() {
     assert_eq!(submitted.len(), 1);
     check_value(&submitted[0], member, "Velocity", AuthorValue::Integer(12));
 }
+
+#[test]
+fn inline_type_picker_keeps_the_old_value_or_rejects_a_lossy_change() {
+    for original in [12_i64, 9_007_199_254_740_993] {
+        let (mut panel, mut ui, mut author) = fixture();
+        let variable = &mut Arc::make_mut(&mut author.definition).variables[0];
+        variable.default = AuthorValue::Integer(original);
+        let member = MemberKey::Instance(variable.id);
+        advance(&mut author);
+        panel.set_author(&mut ui, Some(author.clone())).unwrap();
+        let mut input = UiInputCollector::default();
+        dispatch(&mut panel, &mut ui, &mut input);
+        let point = cell(&panel, &ui, member.row(author.context), 1);
+        for _ in 0..2 {
+            tap(&mut panel, &mut ui, &mut input, point);
+        }
+        dispatch(&mut panel, &mut ui, &mut input);
+        let field = panel.control_id("member-type").unwrap();
+        // Int → Float. The first Enter accepts only the draft's type.
+        for key in [UiInputKey::ArrowDown, UiInputKey::Enter] {
+            press(&mut input, key);
+            assert!(dispatch(&mut panel, &mut ui, &mut input).is_empty());
+        }
+        dispatch(&mut panel, &mut ui, &mut input);
+        let selected =
+            projection::read::<eui::Select, _>(ui.runtime().scene(), field, eui::Select::selected)
+                .unwrap()
+                .unwrap();
+        if original == 12 {
+            assert_eq!(PANEL_TYPES[selected].1, PinType::Number);
+            press(&mut input, UiInputKey::Enter);
+            let submitted = dispatch(&mut panel, &mut ui, &mut input);
+            assert_eq!(submitted.len(), 1);
+            check_value(&submitted[0], member, "Speed", AuthorValue::Number(12.));
+        } else {
+            assert_eq!(PANEL_TYPES[selected].1, PinType::Integer);
+            let status = panel.control_id("member-status").unwrap();
+            assert!(
+                projection::read::<eui::Label, _>(ui.runtime().scene(), status, |w| w
+                    .text()
+                    .contains("安全转换"))
+                .unwrap()
+            );
+            press(&mut input, UiInputKey::Escape);
+            assert!(dispatch(&mut panel, &mut ui, &mut input).is_empty());
+            assert!(panel.pending.is_none() && panel.dialog.is_none());
+        }
+        assert_eq!(
+            author.definition.variables[0].default,
+            AuthorValue::Integer(original)
+        );
+    }
+}

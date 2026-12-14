@@ -2428,3 +2428,111 @@ fn p4_native_regression_reveal_frame_and_outer_trace_close_and_graph_selection_k
         "save after read-only navigation",
     );
 }
+
+#[test]
+fn debug_location_projection_never_falls_back_or_crosses_frozen_owners() {
+    use super::InspectionUi;
+    use ::blueprint::{
+        DebugCursor, DebugFrameSnapshot, DebugTraceRecord, DefinitionSourceKey, FrozenResourceRef,
+        InstanceHandle, InvocationScope, OwnerHandle, ResourceKind, ResourceVersion, SourceOwner,
+    };
+
+    let source = SourceLocation {
+        owner: SourceOwner {
+            project: SystemIdGenerator.generate::<db::ProjectId>().into_raw(),
+            resource: SystemIdGenerator.generate::<db::AssetId>().into_raw(),
+            definition: SystemIdGenerator.generate(),
+        },
+        graph: SystemIdGenerator.generate(),
+        node: Some(SystemIdGenerator.generate()),
+        pin: None,
+        port: None,
+    };
+    let code = DefinitionSourceKey {
+        resource: FrozenResourceRef {
+            project: source.owner.project,
+            resource: source.owner.resource,
+            kind: ResourceKind::Blueprint,
+            version: ResourceVersion::Published {
+                revision: SystemIdGenerator
+                    .generate::<db::AssetRevisionId>()
+                    .into_raw(),
+            },
+        },
+        definition: source.owner.definition,
+    };
+    let run = SystemIdGenerator.generate();
+    let owner = OwnerHandle {
+        run,
+        owner: SystemIdGenerator.generate(),
+        generation: 1,
+    };
+    let scope = InvocationScope {
+        run,
+        owner,
+        instance: InstanceHandle {
+            owner,
+            instance: SystemIdGenerator.generate(),
+            generation: 1,
+        },
+        invocation: SystemIdGenerator.generate(),
+        task: SystemIdGenerator.generate(),
+    };
+    let frame = SystemIdGenerator.generate();
+    let trace_source = SourceLocation {
+        node: Some(SystemIdGenerator.generate()),
+        ..source.clone()
+    };
+    let mut state = InspectionUi {
+        code: Some(code),
+        frames: vec![DebugFrameSnapshot {
+            frame,
+            graph: source.graph,
+            entry: None,
+            source: Some(source.clone()),
+            arguments: vec![],
+            locals: vec![],
+            local_epoch: 0,
+            outputs: vec![],
+            temporaries: vec![],
+            truncated: false,
+        }],
+        selected_frame: Some(frame),
+        trace: vec![DebugTraceRecord {
+            sequence: 7,
+            steps_used: 1,
+            cursor: DebugCursor {
+                scope,
+                frame,
+                source: trace_source.clone(),
+                runtime_node: "debug-test-trace".into(),
+                ordinal: 1,
+                phase: DebugPhase::BeforeNode,
+            },
+        }],
+        selected_trace: Some(7),
+        fault_source: Some(source.clone()),
+        wait_source: Some(trace_source.clone()),
+        ..InspectionUi::default()
+    };
+    assert_eq!(state.source_for(DebugSourceTarget::Frame), Some(&source));
+    assert_eq!(
+        state.source_for(DebugSourceTarget::Trace),
+        Some(&trace_source)
+    );
+    assert!(state.source_for(DebugSourceTarget::Fault).is_none());
+    assert!(state.source_for(DebugSourceTarget::Wait).is_none());
+
+    state.selected_history = Some(cell_runtime::DebugHistoryLease {
+        scope,
+        generation: 2,
+    });
+    state.selected_trace = Some(8);
+    assert_eq!(state.source_for(DebugSourceTarget::Fault), Some(&source));
+    assert!(state.source_for(DebugSourceTarget::Trace).is_none());
+    assert!(state.source_for(DebugSourceTarget::Wait).is_none());
+
+    state.frames[0].source.as_mut().unwrap().owner.resource =
+        SystemIdGenerator.generate::<db::AssetId>().into_raw();
+    assert!(state.source_for(DebugSourceTarget::Frame).is_none());
+}

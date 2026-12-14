@@ -17,12 +17,13 @@ struct Output {
     @location(0) normal: vec3f,
     @location(1) water: vec3f,
     @location(2) @interpolate(flat) wall: u32,
+    @location(4) foam: f32,
 }
 
 // Negative depths encode solid cells. Zero is open, dry ground.
-fn sample_cell(q: vec2i) -> vec2f {
-    let h=textureLoad(field,clamp(q,vec2i(0),vec2i(i32(frame.params.x)-1)),0).x;
-    return vec2f(max(h,0.),select(0.,1.,h<0.));
+fn sample_cell(q: vec2i) -> vec3f {
+    let raw=textureLoad(field,clamp(q,vec2i(0),vec2i(i32(frame.params.x)-1)),0).xy;
+    return vec3f(max(raw.x,0.),select(0.,1.,raw.x<0.),raw.y);
 }
 
 @vertex fn vertex(@builtin(vertex_index) id: u32) -> Output {
@@ -50,6 +51,7 @@ fn sample_cell(q: vec2i) -> vec2f {
         p=vec3f(f32(q.x)*dx,select(h,0.,skirt),f32(q.y)*dx);
         v.normal=vec3f(-slope.x,2.*dx,-slope.y);
         v.water=vec3f(h,p.y,select(0.,1.,skirt));
+        v.foam = sum.z / max(4. - sum.y, 1.);
     } else {
         let face=block-stride*stride;
         let st=vec2f(corner);
@@ -166,7 +168,13 @@ fn compose(v:Output, n:vec3f, eye:vec3f, behind:vec3f, path:f32) -> vec4f {
         body*=1.+0.58*facing*crest;
         reflected+=vec3f(0.19,0.37,0.40)*crest*(0.64+0.54*facing);
     }
-    let water=body*(1.-f)+reflected+direct(v,n,eye,rough);
+    var water=body*(1.-f)+reflected+direct(v,n,eye,rough);
+    if v.water.z <= 0.0001 && v.foam > 0.01 {
+        // Entrained air replaces part of the specular lobe. Wet depth,
+        // silhouette and alpha retain their original meaning.
+        let light = 0.55 + 0.25*clamp(n.y,0.,1.);
+        water = mix(water,vec3f(0.93,0.98,1.)*light+0.32*reflected,v.foam);
+    }
     let wet=smoothstep(frame.params.z,0.018,v.water.x);
     let coast=1.-smoothstep(0.005,0.063,v.water.x);
     let rim=vec3f(0.04,0.12,0.14)*coast;

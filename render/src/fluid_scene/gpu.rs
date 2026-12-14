@@ -23,7 +23,7 @@ struct Uniform {
 fn layer_bytes(n: u32, markers: u32) -> u64 {
     size_of::<Uniform>() as u64
         + u64::from(markers) * size_of::<[f32; 3]>() as u64
-        + u64::from(n).pow(2) * size_of::<f32>() as u64
+        + u64::from(n).pow(2) * size_of::<[f32; 2]>() as u64
 }
 
 pub(super) fn estimate(requests: &[Request<'_>]) -> u64 {
@@ -31,6 +31,98 @@ pub(super) fn estimate(requests: &[Request<'_>]) -> u64 {
         .iter()
         .map(|(_, d)| layer_bytes(d.definition.resolution, d.definition.tracer_count))
         .sum()
+}
+
+fn foam_hash(x: i32, z: i32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (z as u32).wrapping_mul(0xd816_3841);
+    h = (h ^ (h >> 16)).wrapping_mul(0x7feb_352d);
+    h = (h ^ (h >> 15)).wrapping_mul(0x846c_a68b);
+    ((h ^ (h >> 16)) & 65_535) as f32 / 65_535.
+}
+
+fn foam_noise(x: f32, z: f32) -> f32 {
+    let i = x.floor() as i32;
+    let j = z.floor() as i32;
+    let smooth = |v: f32| v * v * (3. - 2. * v);
+    let u = smooth(x - x.floor());
+    let v = smooth(z - z.floor());
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    lerp(
+        lerp(foam_hash(i, j), foam_hash(i + 1, j), u),
+        lerp(foam_hash(i, j + 1), foam_hash(i + 1, j + 1), u),
+        v,
+    )
+}
+
+/// Band-limit breakup to the actual height-field spacing before upload.
+fn foam_coverage(x: usize, z: usize, cell_size: f32, energy: f32) -> f32 {
+    if energy <= 0.01 {
+        return 0.;
+    }
+    let x = (x as f32 + 0.5) * cell_size;
+    let z = (z as f32 + 0.5) * cell_size;
+    let px = 0.83 * x - 0.56 * z;
+    let pz = 0.56 * x + 0.83 * z;
+    let noise_band = |x: f32, z: f32, frequency: f32| {
+        let weight = (1. - cell_size * frequency).clamp(0., 1.);
+        if weight > 0. {
+            (foam_noise(x * frequency, z * frequency) - 0.5) * weight
+        } else {
+            0.
+        }
+    };
+    let breakup = 0.33 * noise_band(px, pz, 3.5) + 0.19 * noise_band(pz + 13.4, 7.3 - px, 9.);
+    let mask = ((energy + breakup - 0.15) / 0.49).clamp(0., 1.);
+    energy * mask * mask * (3. - 2. * mask)
+}
+
+/// Signed depth and whitewater coverage from a completed solver step.
+/// Uniform fast streams do not foam unless their front actually meets dry ground.
+fn surface_samples(cells: &[cell_fluid::Cell], n: usize) -> Vec<[f32; 2]> {
+    let cell_size = WIDTH / n as f32;
+    let inverse_span = 0.5 / cell_size;
+    let ramp = |value: f32, min: f32, max: f32| ((value - min) / (max - min)).clamp(0., 1.);
+    cells
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            if c.solid {
+                return [-1., 0.];
+            }
+            if c.h <= cell_fluid::DRY {
+                return [c.h, 0.];
+            }
+            let x = i % n;
+            let z = i / n;
+            let indices = [
+                (x > 0).then(|| i - 1),
+                (x + 1 < n).then(|| i + 1),
+                (z > 0).then(|| i - n),
+                (z + 1 < n).then(|| i + n),
+            ];
+            let [left, right, up, down] = indices.map(|j| {
+                j.map(|j| cells[j])
+                    .filter(|q| !q.solid && q.h > cell_fluid::DRY)
+                    .unwrap_or(*c)
+            });
+            let compression = ((left.u - right.u) + (up.v - down.v)) * inverse_span;
+            let front = indices
+                .into_iter()
+                .zip([-c.u, c.u, -c.v, c.v])
+                .filter_map(|(j, flow)| {
+                    j.filter(|&j| !cells[j].solid && cells[j].h <= cell_fluid::DRY)
+                        .map(|_| flow)
+                })
+                .fold(0.0f32, f32::max);
+            let depth_gate = ramp(c.h, 0.003, 0.075);
+            let front_energy = front / (9.81 * c.h.max(0.015)).sqrt();
+            let energy = (0.85 * ramp(compression, 0.72, 4.8)
+                + 0.75 * ramp(front_energy, 0.72, 1.8))
+            .min(1.)
+                * depth_gate;
+            [c.h, foam_coverage(x, z, cell_size, energy)]
+        })
+        .collect()
 }
 
 struct SurfaceLayout(wgpu::BindGroupLayout);
@@ -216,16 +308,11 @@ impl PreparedFluid {
                     contents: bytemuck::bytes_of(&frame),
                     usage: wgpu::BufferUsages::UNIFORM,
                 });
-            let samples: Vec<f32> = l
-                .sim
-                .cells()
-                .iter()
-                .map(|c| if c.solid { -1. } else { c.h })
-                .collect();
+            let samples = surface_samples(l.sim.cells(), n as usize);
             let field = ctx.device().create_texture_with_data(
                 ctx.queue(),
                 &wgpu::TextureDescriptor {
-                    label: Some("fluid.height"),
+                    label: Some("fluid.height_whitewater"),
                     size: wgpu::Extent3d {
                         width: n,
                         height: n,
@@ -234,7 +321,7 @@ impl PreparedFluid {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::R32Float,
+                    format: wgpu::TextureFormat::Rg32Float,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                     view_formats: &[],
                 },
@@ -370,5 +457,56 @@ impl PreparedFluid {
             stats.draw_calls += 1;
             stats.triangles += u64::from(*count) * 2;
         }
+    }
+}
+
+#[cfg(test)]
+mod surface_tests {
+    use super::*;
+    use cell_fluid::Cell;
+
+    #[test]
+    fn whitewater_responds_to_convergence_not_uniform_speed() {
+        let wet = Cell {
+            h: 0.3,
+            u: 5.,
+            ..Default::default()
+        };
+        let mut cells = vec![wet; 64];
+        assert!(surface_samples(&cells, 8).iter().all(|p| *p == [0.3, 0.]));
+        let c = 36;
+        cells[c - 1].u = 3.;
+        cells[c + 1].u = -3.;
+        assert!(surface_samples(&cells, 8)[c][1] > 0.18);
+        cells[c - 1].u = -3.;
+        cells[c + 1].u = 3.;
+        assert_eq!(surface_samples(&cells, 8)[c][1], 0.);
+        cells[c].solid = true;
+        assert_eq!(surface_samples(&cells, 8)[c], [-1., 0.]);
+        cells[c].solid = false;
+        cells[c].h = 0.;
+        assert_eq!(surface_samples(&cells, 8)[c], [0., 0.]);
+    }
+
+    #[test]
+    fn whitewater_front_requires_fast_flow_toward_an_open_dry_cell() {
+        let mut cells = vec![
+            Cell {
+                h: 0.09,
+                u: 2.8,
+                ..Default::default()
+            };
+            64
+        ];
+        let c = 36;
+        cells[c + 1].h = 0.;
+        assert!(surface_samples(&cells, 8)[c][1] > 0.35);
+        cells[c + 1].solid = true;
+        assert_eq!(surface_samples(&cells, 8)[c][1], 0.);
+        cells[c + 1].solid = false;
+        for q in &mut cells {
+            q.u = -2.8;
+        }
+        assert_eq!(surface_samples(&cells, 8)[c][1], 0.);
     }
 }

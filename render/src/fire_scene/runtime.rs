@@ -38,7 +38,7 @@ struct Layer {
     bodies: Arc<SceneBodies>,
     collisions: CollisionHistory,
     step: u32,
-    cycle: i64,
+    run: Option<FireRun>,
     last_ray_budget: Option<FireRayBudget>,
     flow: particles::ParticleFlow,
 }
@@ -104,17 +104,61 @@ fn same_field(a: &FireDraw, b: &FireDraw) -> bool {
     adjusted == *b.definition
 }
 
-fn target_step(draw: &FireDraw) -> u32 {
-    (draw.phase_ticks / (f64::from(TICK_RATE) * FIXED_DT) + 1e-9).floor() as u32
+/// Per-field fixed-step origin. Only a presentation receipt can rebase an
+/// existing solver; abandoned draw candidates cannot change this identity.
+#[derive(Clone, Copy)]
+struct FireRun {
+    generation: u64,
+    origin_cycle: i64,
+    duration_ticks: u32,
+}
+
+struct FireTarget {
+    ticks: f64,
+    step: u32,
+}
+
+impl FireRun {
+    fn start(draw: &FireDraw) -> Self {
+        Self {
+            generation: draw.request_generation,
+            origin_cycle: draw.cycle,
+            duration_ticks: draw.duration_ticks,
+        }
+    }
+
+    /// None means the field cannot serve this sample and must replay locally.
+    fn target(self, draw: &FireDraw, completed: u32) -> Option<FireTarget> {
+        if self.generation != draw.request_generation || self.duration_ticks != draw.duration_ticks
+        {
+            return None;
+        }
+        let cycles = u64::try_from(draw.cycle.checked_sub(self.origin_cycle)?).ok()?;
+        if cycles != 0 && !draw.definition.has_continuous_emitter() {
+            return None;
+        }
+        // Unwrap ticks *before* converting to 60 Hz, including odd-length periods.
+        let ticks = cycles.checked_mul(u64::from(self.duration_ticks))? as f64 + draw.phase_ticks;
+        let step = (ticks / (f64::from(TICK_RATE) * FIXED_DT) + 1e-9).floor();
+        if !(f64::from(completed)..=f64::from(u32::MAX)).contains(&step) {
+            return None;
+        }
+        Some(FireTarget {
+            ticks,
+            step: step as u32,
+        })
+    }
 }
 
 impl Layer {
-    fn target(&self) -> u32 {
-        target_step(&self.draw)
+    fn target(&self) -> Option<FireTarget> {
+        self.run
+            .unwrap_or_else(|| FireRun::start(&self.draw))
+            .target(&self.draw, self.step)
     }
 
     fn rewind(&self) -> bool {
-        self.cycle != self.draw.cycle || self.target() < self.step
+        self.target().is_none()
     }
 
     fn camera_candidate(&self) -> bool {
@@ -123,9 +167,7 @@ impl Layer {
 
     fn presented(&mut self) -> Result<bool, String> {
         self.gpu.submitted();
-        let target = self.target();
-        let rewind = self.rewind();
-        if rewind {
+        if self.rewind() {
             self.gpu.reset(&mut self.scene).map_err(|e| e.to_string())?;
             // Reset clears pending bursts. Recreate their initial state on every replay.
             self.scene = build_scene_with_ignition(
@@ -136,10 +178,14 @@ impl Layer {
             )?;
             self.collisions = CollisionHistory::default();
             self.flow.reset_history();
-            self.cycle = self.draw.cycle;
+            self.run = None;
             self.step = 0;
         }
-        let count = (target - self.step).min(STEPS_PER_PRESENT);
+        // Even the first run origin must come from a presented draw. A newly
+        // allocated layer may have been prepared, then deferred, at another time.
+        let target = self.target().ok_or("烟火目标时间无效")?;
+        self.run.get_or_insert_with(|| FireRun::start(&self.draw));
+        let count = (target.step - self.step).min(STEPS_PER_PRESENT);
         if count == 0 {
             // A paused edit changes the next starting pose, never the simulation time.
             self.collisions
@@ -150,7 +196,7 @@ impl Layer {
                 &self.bodies,
                 self.draw.local_to_world,
                 self.scene.grid(),
-                target - self.step,
+                target.step - self.step,
             );
             self.gpu
                 .step_with(&mut self.scene, |scene, solver| {
@@ -158,7 +204,8 @@ impl Layer {
                 })
                 .map_err(|e| e.to_string())?;
             self.step += 1;
-            self.flow.step(&self.gpu, &self.draw, self.step);
+            self.flow
+                .step(&self.gpu, &self.draw, target.ticks, self.step);
         }
         // Even the final step must be drawn once if a seek ended on a paused frame.
         let readback = self.flow.capture(&self.gpu);
@@ -199,7 +246,7 @@ impl SceneFireRenderer {
             && self
                 .layers
                 .iter()
-                .any(|l| l.rewind() || l.step != l.target() || l.flow.pending())
+                .any(|l| l.target().is_none_or(|t| l.step != t.step) || l.flow.pending())
     }
 
     pub fn warning(&self) -> Option<&str> {
@@ -301,7 +348,7 @@ impl SceneFireRenderer {
                         last_ray_budget: None,
                         flow: Default::default(),
                         step: 0,
-                        cycle: draw.cycle,
+                        run: None,
                     }
                 };
                 if draw.local_wind != layer.draw.local_wind {

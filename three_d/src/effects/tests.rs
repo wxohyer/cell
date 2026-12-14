@@ -362,6 +362,7 @@ fn mixed_system_samples_bind_by_anchor_id_and_share_phase_appearance_and_wind() 
     assert_eq!(layer.tint, [0.5, 1.5, 2., 0.5]);
     assert_eq!(layer.local_wind.0, [0.21, 0., 0.]);
     assert_eq!((layer.cycle, layer.phase_ticks, layer.seed), (1, 120.5, 99));
+    assert_eq!((layer.request_generation, layer.duration_ticks), (33, 960));
     assert!(!f.particles.is_empty());
     instance.enabled = false;
     assert_eq!(

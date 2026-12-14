@@ -374,9 +374,9 @@ impl History {
             records: vec![],
         };
         for layer in layers {
-            if layer.step == 0 || layer.rewind() {
+            let Some(target) = layer.target().filter(|_| layer.step != 0) else {
                 continue;
-            }
+            };
             let (pixels, score) = coverage(layer, camera, size);
             let mut budget = FireRayBudget::resolve(
                 requested,
@@ -416,7 +416,7 @@ impl History {
             }
             frame.records.push(Record {
                 draw: layer.draw.clone(),
-                target: layer.target(),
+                target: target.step,
                 budget,
                 visible: pixels > 0. && layer.draw.tint[3] > 0.,
             });

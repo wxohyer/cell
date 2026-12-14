@@ -49,6 +49,13 @@ fn fire_temporal_profile_presented_domains() {
         .ok()
         .map(|v| v.parse::<u64>().expect("invalid CELL_FIRE_PROFILE_TARGET"));
     let warm = 4;
+    // Keep the default reference profile unchanged. Opt into frequent odd
+    // cycle boundaries to exercise the same solver and presentation assertions.
+    let duration_ticks = if std::env::var_os("CELL_FIRE_PROFILE_WRAP").is_some() {
+        15
+    } else {
+        7200
+    };
     let instance = Arc::new(wgpu::Instance::new(
         wgpu::InstanceDescriptor::new_without_display_handle(),
     ));
@@ -141,6 +148,8 @@ fn fire_temporal_profile_presented_domains() {
                 definition: definition.clone(),
                 seed: 3,
                 cycle: 0,
+                request_generation: 0,
+                duration_ticks,
                 phase_ticks: 0.,
                 local_wind: Default::default(),
                 particle_tracks: Default::default(),
@@ -197,7 +206,9 @@ fn fire_temporal_profile_presented_domains() {
                 forward: [0., 0., -1.],
             };
             for draw in &mut frame.fire {
-                draw.phase_ticks = 2. * ((i + 1).min(last) as f64);
+                let ticks = 2 * (i + 1).min(last);
+                draw.cycle = (ticks / draw.duration_ticks as usize) as i64;
+                draw.phase_ticks = (ticks % draw.duration_ticks as usize) as f64;
             }
             let mut pins = ctx.device_resources().new_frame().unwrap();
             let mut encoder = device.create_command_encoder(&Default::default());

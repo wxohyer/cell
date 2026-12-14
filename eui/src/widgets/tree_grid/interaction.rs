@@ -19,6 +19,7 @@ pub(super) struct RowHit {
 pub(super) enum Press {
     Row {
         hit: RowHit,
+        cell: Option<(usize, Vec2)>,
         drag: Option<RowDrag>,
     },
     Scrollbar {
@@ -35,6 +36,13 @@ pub(super) enum Press {
 }
 
 const DIVIDER_HIT_HALF_WIDTH: f32 = 4.5;
+const DOUBLE_CLICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(450);
+const DRAG_THRESHOLD: f32 = 4.0;
+
+fn within_click_distance(a: Vec2, b: Vec2) -> bool {
+    let delta = a - b;
+    delta.x * delta.x + delta.y * delta.y <= DRAG_THRESHOLD * DRAG_THRESHOLD
+}
 
 pub(super) struct RowDrag {
     start: Vec2,
@@ -44,11 +52,7 @@ pub(super) struct RowDrag {
 
 impl RowDrag {
     fn follow(&mut self, scene_position: Vec2, position: Vec2) -> bool {
-        const DRAG_THRESHOLD: f32 = 4.0;
-        let delta = scene_position - self.start;
-        if self.position.is_none()
-            && delta.x * delta.x + delta.y * delta.y <= DRAG_THRESHOLD * DRAG_THRESHOLD
-        {
+        if self.position.is_none() && within_click_distance(scene_position, self.start) {
             return false;
         }
         self.position = Some(position);
@@ -84,12 +88,17 @@ impl TreeGrid {
                     }
                 } else {
                     self.press = None;
+                    self.last_cell_click = None;
                 }
                 ctx.request_paint();
             }
             UiEventKind::Pointer(pointer) => self.handle_pointer(ctx, *pointer),
-            UiEventKind::Key(key) if ctx.is_focused() => self.handle_key(ctx, *key),
+            UiEventKind::Key(key) if ctx.is_focused() => {
+                self.last_cell_click = None;
+                self.handle_key(ctx, *key);
+            }
             UiEventKind::Wheel(wheel) if ctx.is_focused() && wheel.delta.y != 0.0 => {
+                self.last_cell_click = None;
                 self.handle_scroll(wheel.delta);
                 ctx.stop_propagation();
             }
@@ -183,6 +192,11 @@ impl TreeGrid {
         let scene_point = ctx.scene_position(point);
         match pointer.kind {
             PointerEventKind::Enter | PointerEventKind::Move => {
+                if let Some(Press::Row { cell, .. }) = &mut self.press
+                    && cell.is_some_and(|(_, start)| !within_click_distance(start, scene_point))
+                {
+                    *cell = None;
+                }
                 if pointer.kind == PointerEventKind::Enter {
                     self.pointer_inside = true;
                 }
@@ -239,12 +253,14 @@ impl TreeGrid {
                 // 边界事件也反映祖先裁剪和覆盖层。捕获后的释放仍可送达，
                 // 因而不能仅凭自身矩形确认。
                 self.pointer_inside = false;
+                self.last_cell_click = None;
                 self.set_hover(None);
                 if !matches!(self.press, Some(Press::ColumnResize { .. })) {
                     self.set_hovered_divider(None);
                 }
             }
             PointerEventKind::Cancel => {
+                self.last_cell_click = None;
                 if let Some(Press::ColumnResize {
                     left,
                     right,
@@ -285,7 +301,8 @@ impl TreeGrid {
                     self.request_paint();
                     ctx.stop_propagation();
                     return;
-                } else if let Some(bar) = self.scrollbar().filter(|bar| contains(bar.track, point)) {
+                } else if let Some(bar) = self.scrollbar().filter(|bar| contains(bar.track, point))
+                {
                     let grab_offset = if contains(bar.thumb, point) {
                         point.y - bar.thumb.min.y
                     } else {
@@ -305,8 +322,12 @@ impl TreeGrid {
                             label: handler.drag_label(hit.id)?.to_owned(),
                         })
                     });
-                    self.press = Some(Press::Row { hit, drag });
+                    let cell = self
+                        .activation_column(point)
+                        .map(|index| (index, scene_point));
+                    self.press = Some(Press::Row { hit, cell, drag });
                 } else {
+                    self.last_cell_click = None;
                     return;
                 }
                 ctx.capture_pointer();
@@ -314,6 +335,7 @@ impl TreeGrid {
             }
             PointerEventKind::Up if pointer.button == PointerButton::Primary => {
                 let press = self.press.take();
+                let previous = self.last_cell_click.take();
                 ctx.release_pointer();
                 if press.is_some() {
                     self.request_paint();
@@ -350,13 +372,14 @@ impl TreeGrid {
                     Some(Press::Row {
                         hit,
                         drag: Some(drag),
+                        ..
                     }) if drag.position.is_some() => {
                         if let Some(handler) = &mut self.row_drag_handler {
                             handler.drop_row(hit.id, scene_point, pointer.modifiers);
                         }
                         ctx.stop_propagation();
                     }
-                    Some(Press::Row { hit, .. })
+                    Some(Press::Row { hit, cell, .. })
                         if self.pointer_inside && Some(hit) == self.row_hit(point) =>
                     {
                         if hit.disclosure {
@@ -365,14 +388,44 @@ impl TreeGrid {
                             }
                         } else {
                             self.emit_selection(ctx, hit.id);
+                            if let Some((column, start)) = cell
+                                && within_click_distance(start, scene_point)
+                                && self.activation_column(point) == Some(column)
+                            {
+                                let now = web_time::Instant::now();
+                                if previous.is_some_and(|(id, col, at, time)| {
+                                    id == hit.id
+                                        && col == column
+                                        && within_click_distance(at, scene_point)
+                                        && now.saturating_duration_since(time)
+                                            <= DOUBLE_CLICK_INTERVAL
+                                }) {
+                                    let mut value = self.row_action_value(hit.id);
+                                    if let UiActionValue::Item { key, .. } = &mut value {
+                                        *key = self.columns[column].double_click_key.clone();
+                                    }
+                                    ctx.emit_action_value(UiActionKind::Activated, value);
+                                } else {
+                                    self.last_cell_click = Some((hit.id, column, scene_point, now));
+                                }
+                            }
                         }
                         ctx.request_focus();
                     }
                     _ => {}
                 }
             }
+            PointerEventKind::Down => self.last_cell_click = None,
             _ => {}
         }
+    }
+
+    fn activation_column(&self, point: Vec2) -> Option<usize> {
+        self.column_rects(self.row_viewport())
+            .find_map(|(index, bounds)| {
+                (self.columns[index].double_click_key.is_some() && contains(bounds, point))
+                    .then_some(index)
+            })
     }
 
     fn set_hover(&mut self, hover: Option<RowHit>) {

@@ -1,0 +1,31 @@
+<VBox padding="0" spacing="8">
+  <ScrollView id="member-edit-scroll" padding="0" horizontal-scroll="false" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch">
+    <VBox padding="0" spacing="4">
+      <Visibility id="member-initial-visible" state="collapsed" slot-cross-align="stretch">
+        <TextInput id="member-initial" height="28" font-size="12"/>
+      </Visibility>
+      <Visibility id="member-bool-visible" state="collapsed" slot-cross-align="stretch">
+        <Checkbox id="member-bool" text="True"/>
+      </Visibility>
+      <Visibility id="member-number-0-visible" state="collapsed" slot-cross-align="stretch">
+        <InputNumber id="member-number-0" format="roundtrip" step="0.1" height="28" font-size="12"/>
+      </Visibility>
+      <Visibility id="member-number-1-visible" state="collapsed" slot-cross-align="stretch">
+        <InputNumber id="member-number-1" format="roundtrip" step="0.1" height="28" font-size="12"/>
+      </Visibility>
+      <Visibility id="member-number-2-visible" state="collapsed" slot-cross-align="stretch">
+        <InputNumber id="member-number-2" format="roundtrip" step="0.1" height="28" font-size="12"/>
+      </Visibility>
+      <Visibility id="member-number-3-visible" state="collapsed" slot-cross-align="stretch">
+        <InputNumber id="member-number-3" format="roundtrip" step="0.1" height="28" font-size="12"/>
+      </Visibility>
+      <OverlayPanel id="member-complex-editor" slot-cross-align="stretch"/>
+    </VBox>
+  </ScrollView>
+  <Label id="member-status" font-size="12" color="token(color.muted)" slot-cross-align="stretch"/>
+  <HBox padding="0" spacing="8" slot-cross-align="stretch">
+    <Label slot-grow="1"/>
+    <Button id="member-cancel" text="取消" size="small"/>
+    <Button id="member-apply" text="确认修改" kind="primary" size="small"/>
+  </HBox>
+</VBox>

@@ -4,6 +4,7 @@ use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use eui::{FontAtlas, Typography, UiInput, widgets::ScrollView};
 use math::Vec2;
 
+mod defaults;
 mod row_drag;
 
 fn author() -> MemberVariablesAuthor {

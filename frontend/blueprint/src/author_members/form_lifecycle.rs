@@ -501,6 +501,7 @@ impl BlueprintAuthorForm {
     pub(crate) fn new_member_variable(
         selection: &AuthorMemberSelection,
         definition: Arc<BlueprintDefinition>,
+        default_only: bool,
         theme: &Theme,
     ) -> Result<(WidgetRef, Self), String> {
         if selection.context.definition != definition.id {
@@ -509,10 +510,27 @@ impl BlueprintAuthorForm {
         let (root, mut form) = Self::new_form(
             selection.context,
             definition,
-            FormLayout::MemberVariable,
+            if default_only {
+                FormLayout::MemberDefault
+            } else {
+                FormLayout::MemberVariable
+            },
             theme,
         );
         form.select_member(selection)?;
+        if default_only
+            && matches!(
+                form.draft.ty,
+                PinType::Object
+                    | PinType::Any
+                    | PinType::Resource
+                    | PinType::Handle
+                    | PinType::Bytes
+                    | PinType::Flow
+            )
+        {
+            return Err("此类型的默认值只读".into());
+        }
         Ok((root, form))
     }
     /// The object default is read-only here. Never replace an existing binding
@@ -634,6 +652,7 @@ impl BlueprintAuthorForm {
     }
     pub fn has_draft(&self, scene: &eui::UiScene) -> bool {
         self.dirty
+            || self.default_number_pending(scene)
             || self
                 .complex
                 .as_ref()

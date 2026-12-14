@@ -36,7 +36,7 @@ impl BlueprintAuthorForm {
     pub(super) fn refresh_choices(&mut self) {
         if !matches!(
             self.layout,
-            FormLayout::MemberVariable | FormLayout::MemberFunction
+            FormLayout::MemberVariable | FormLayout::MemberDefault | FormLayout::MemberFunction
         ) {
             self.member_tree = crate::hierarchy::member_roots(self.context, &self.definition);
             let allowed: &[&str] = match self.layout {
@@ -49,7 +49,7 @@ impl BlueprintAuthorForm {
         }
         self.types = if matches!(
             self.layout,
-            FormLayout::MemberVariable | FormLayout::MemberFunction
+            FormLayout::MemberVariable | FormLayout::MemberDefault | FormLayout::MemberFunction
         ) {
             PANEL_TYPES
                 .iter()
@@ -286,7 +286,7 @@ impl BlueprintAuthorForm {
     pub fn install_rows(&mut self, ui: &mut DeclarativeUi) {
         if matches!(
             self.layout,
-            FormLayout::MemberVariable | FormLayout::MemberFunction
+            FormLayout::MemberVariable | FormLayout::MemberDefault | FormLayout::MemberFunction
         ) {
             let scene = ui.runtime_mut().scene_mut();
             for (caption, field) in [
@@ -619,6 +619,11 @@ impl BlueprintAuthorForm {
                 | PinType::Color
                 | PinType::Vector
         );
+        let scalar_default = if self.layout == FormLayout::MemberDefault {
+            self.sync_default_controls(scene, enabled)
+        } else {
+            scalar_default
+        };
         if let Some(id) = self.template.id("member-initial-visible") {
             use eui::WidgetExt;
             let visibility = if scalar_default {
@@ -721,7 +726,17 @@ impl BlueprintAuthorForm {
                     }
                     _ => true,
                 };
-            projection::button(scene, id, enabled);
+            if key == "member-apply" && self.layout == FormLayout::MemberDefault {
+                // Let InputNumber finish its text buffer on blur before the button activates.
+                projection::update::<eui::Button>(
+                    scene,
+                    id,
+                    |w| w.is_enabled() != enabled,
+                    |w| w.set_enabled(enabled),
+                );
+            } else {
+                projection::button(scene, id, enabled);
+            }
         }
         projection::label(
             scene,
@@ -822,6 +837,11 @@ impl BlueprintAuthorForm {
                 return self.select_member(&selection).map(Some);
             }
             return Ok(None);
+        }
+        if self.layout == FormLayout::MemberDefault
+            && let Some(event) = self.default_value_action(action)?
+        {
+            return Ok(Some(event));
         }
         if let Some(complex) = &mut self.complex
             && let Some(event) = complex.action(action)?

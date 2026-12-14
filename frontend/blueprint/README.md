@@ -7,6 +7,8 @@
 
 变量和函数共用侧栏。函数树中可以新建函数或异步任务，编辑名称、输入和输出参数，确认后提交一次声明命令。取消会丢弃草稿。只有函数显示纯度开关。公开任务仅允许改名，存在调用方时不允许直接删除。
 
+在编辑态的变量表中，双击实例变量或局部变量的「默认值」单元格，可打开对应类型的值编辑控件。确认只修改默认值，产生一次可撤销的声明修改；取消不改作品。运行或试跑期间不可通过这个入口修改默认值，只读类型也不打开编辑器。
+
 ## 节点操作
 
 - 按 [Unreal Engine 的键位](https://dev.epicgames.com/documentation/en-us/unreal-engine/blueprint-editor-cheat-sheet-in-unreal-engine)，在可编辑画布空白处按住下列键再单击左键：**B** Branch、**D** Delay、**S** Sequence、**G** Gate、**F** ForEach、**M** MultiGate、**N** Do N、**O** Do Once、**P** BeginPlay。

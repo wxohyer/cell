@@ -16,6 +16,7 @@ thread_local! {
  static VARIABLES:ParsedTemplate=ParsedTemplate::parse("blueprint","author-variables",1,include_str!("../ui/author-variables.eui.xml"),"").expect("variables form");
  static FUNCTIONS:ParsedTemplate=ParsedTemplate::parse("blueprint","author-functions",1,include_str!("../ui/author-functions.eui.xml"),"").expect("functions form");
  static MEMBER_VARIABLE:ParsedTemplate=ParsedTemplate::parse("blueprint","member-variable",1,include_str!("../ui/member-variable.eui.xml"),"").expect("member variable form");
+ static MEMBER_DEFAULT:ParsedTemplate=ParsedTemplate::parse("blueprint","member-default",1,include_str!("../ui/member-default.eui.xml"),"").expect("member default form");
  static MEMBER_FUNCTION:ParsedTemplate=ParsedTemplate::parse("blueprint","member-function",2,include_str!("../ui/member-function.eui.xml"),"").expect("member function form");
  static ROW:ParsedTemplate=ParsedTemplate::parse("blueprint","author-member-row",1,include_str!("../ui/author-member-row.eui.xml"),"#row-type { width: 80; }").expect("members row");
  static MEMBER_FUNCTION_ROW: ParsedTemplate = ParsedTemplate::parse(
@@ -181,6 +182,7 @@ enum FormLayout {
     Variables,
     Functions,
     MemberVariable,
+    MemberDefault,
     MemberFunction,
 }
 impl FormLayout {
@@ -190,6 +192,7 @@ impl FormLayout {
             Self::Variables => &VARIABLES,
             Self::Functions => &FUNCTIONS,
             Self::MemberVariable => &MEMBER_VARIABLE,
+            Self::MemberDefault => &MEMBER_DEFAULT,
             Self::MemberFunction => &MEMBER_FUNCTION,
         }
     }
@@ -204,7 +207,9 @@ impl FormLayout {
             Self::Functions | Self::MemberFunction => {
                 &[MemberCategory::Function, MemberCategory::Task]
             }
-            Self::MemberVariable => &[MemberCategory::Variable, MemberCategory::Local],
+            Self::MemberVariable | Self::MemberDefault => {
+                &[MemberCategory::Variable, MemberCategory::Local]
+            }
         }
     }
 }
@@ -356,6 +361,7 @@ fn convert_default(value: &AuthorValue, from: PinType, to: PinType) -> Option<Au
     }
 }
 
+mod default_value;
 mod form_lifecycle;
 mod form_sync_and_actions;
 mod function_tree;

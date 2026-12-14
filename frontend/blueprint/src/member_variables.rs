@@ -32,6 +32,8 @@ mod dragging;
 #[cfg(test)]
 mod tests;
 
+const DEFAULT_CELL: &str = "variable-default";
+
 thread_local! {
     static PANEL: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "member-variables", 3, include_str!("../ui/member-variables.eui.xml"),
@@ -194,6 +196,7 @@ pub struct MemberVariablesPanel {
     query: String,
     searching: bool,
     grid_width: f32,
+    default_editing_enabled: bool,
     dialog: Option<Dialog>,
     pending: Option<Pending>,
     drag: dragging::DragSource,
@@ -225,6 +228,7 @@ impl MemberVariablesPanel {
                 query: String::new(),
                 searching: false,
                 grid_width: 328.,
+                default_editing_enabled: true,
                 dialog: None,
                 pending: None,
                 drag: dragging::DragSource::default(),
@@ -264,6 +268,18 @@ impl MemberVariablesPanel {
     /// live canvas hit and context before passing them to the canvas.
     pub fn take_variable_drops(&mut self) -> Vec<BlueprintVariableDrop> {
         self.drag.take_drops()
+    }
+
+    /// Running or pausing a preview must not turn a default edit into a live-value write.
+    /// Only retire unconfirmed cell editors; never discard an in-flight command.
+    pub fn set_default_editing_enabled(&mut self, ui: &mut DeclarativeUi, enabled: bool) {
+        self.default_editing_enabled = enabled;
+        if !enabled
+            && matches!(self.dialog.as_ref().map(|d| &d.content),
+            Some(DialogContent::Edit { form, .. }) if form.default_only())
+        {
+            self.cancel_unconfirmed_draft(ui);
+        }
     }
 
     pub fn cancel_unconfirmed_draft(&mut self, ui: &mut DeclarativeUi) {
@@ -456,7 +472,9 @@ impl MemberVariablesPanel {
         use MemberVariablesEvent::{Handled, Ignored};
         let activated = action.kind == UiActionKind::Activated;
         if let Some(dialog) = self.dialog.as_ref() {
-            let cancel = activated && Some(action.source) == self.control_id("member-cancel")
+            let cancel = matches!(&dialog.content, DialogContent::Edit { form, .. } if form.default_only()
+                    && action.kind == UiActionKind::EditCancelled && form.is_default_number(action.source))
+                || activated && Some(action.source) == self.control_id("member-cancel")
                 || action.source == self.id("member-modal")
                     && action.kind == UiActionKind::Dismissed;
             if cancel && self.pending.is_none() {
@@ -479,7 +497,9 @@ impl MemberVariablesPanel {
             }
             let event = match &mut self.dialog.as_mut().expect("active dialog").content {
                 DialogContent::Edit { form, .. } => {
-                    if apply && form.has_composition(ui.runtime().scene()) {
+                    if (apply || form.default_only() && action.kind == UiActionKind::Submitted)
+                        && form.has_composition(ui.runtime().scene())
+                    {
                         return Err("请先结束输入法组合再确认声明".into());
                     }
                     form.action(action)?
@@ -545,11 +565,21 @@ impl MemberVariablesPanel {
                 action.kind,
                 UiActionKind::SelectionChanged | UiActionKind::Activated
             )
-            && let UiActionValue::Item { id, .. } = action.value
+            && let UiActionValue::Item { id, ref key, .. } = action.value
         {
             self.selected = self.visible.get(&id).copied();
             if activated && let Some(variable) = self.selected {
-                self.open_dialog(ui, Operation::Edit(variable))?;
+                let operation = Operation::Edit(variable);
+                match key.as_deref() {
+                    Some(DEFAULT_CELL)
+                        if self.default_editing_enabled
+                            && self.operation_reason(operation).is_none() =>
+                    {
+                        self.open_dialog(ui, operation, true)?
+                    }
+                    None => self.open_dialog(ui, operation, false)?,
+                    _ => {}
+                }
             }
             self.sync(ui);
             return Ok(Handled);
@@ -567,7 +597,7 @@ impl MemberVariablesPanel {
                 None
             };
             if let Some(operation) = operation {
-                self.open_dialog(ui, operation)?;
+                self.open_dialog(ui, operation, false)?;
                 self.sync(ui);
                 return Ok(Handled);
             }
@@ -708,7 +738,12 @@ impl MemberVariablesPanel {
         self.operation_reason(dialog.operation)
     }
 
-    fn open_dialog(&mut self, ui: &mut DeclarativeUi, operation: Operation) -> Result<(), String> {
+    fn open_dialog(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        operation: Operation,
+        default_only: bool,
+    ) -> Result<(), String> {
         if let Some(reason) = self.operation_reason(operation) {
             return Err(reason);
         }
@@ -730,8 +765,15 @@ impl MemberVariablesPanel {
         let (edit_root, form) = BlueprintAuthorForm::new_member_variable(
             &selection,
             author.definition.clone(),
+            default_only,
             &ui.theme(),
         )?;
+        let default_title = variable.filter(|_| default_only).map(|name| {
+            let ty = form.variable_type();
+            let label = nominal_type(&author.definition, ty)
+                .map_or_else(|| type_name(ty), |item| item.name.as_str());
+            format!("{name} · {label} 默认值")
+        });
         let (title, content, root) = match operation {
             Operation::Delete(id) => {
                 let mut template = DELETE.with(|p| {
@@ -798,10 +840,17 @@ impl MemberVariablesPanel {
         projection::label(
             ui.runtime_mut().scene_mut(),
             self.id("member-dialog-title"),
-            title,
+            default_title.as_deref().unwrap_or(title),
         );
         self.sync_dialog(ui, true);
-        if let Some(field) = self.control_id("member-name") {
+        if default_only
+            && let Some(Dialog {
+                content: DialogContent::Edit { form, .. },
+                ..
+            }) = &mut self.dialog
+        {
+            form.focus_default(ui.runtime_mut().scene_mut());
+        } else if let Some(field) = self.control_id("member-name") {
             ui.runtime_mut().scene_mut().request_focus(field);
         }
         Ok(())
@@ -1038,13 +1087,14 @@ impl MemberVariablesPanel {
                 } else {
                     WidgetVisibility::Collapsed
                 };
-                projection::update::<eui::Visibility>(
-                    scene,
-                    form.member_variable_control_id("member-object-visible")
-                        .unwrap(),
-                    |w| w.visibility() != visibility,
-                    |w| w.set_visibility(visibility),
-                );
+                if let Some(id) = form.member_variable_control_id("member-object-visible") {
+                    projection::update::<eui::Visibility>(
+                        scene,
+                        id,
+                        |w| w.visibility() != visibility,
+                        |w| w.set_visibility(visibility),
+                    );
+                }
                 if let Some(value) = object {
                     projection::label(
                         scene,
@@ -1112,7 +1162,7 @@ fn columns(width: f32) -> Vec<TreeGridColumn> {
     vec![
         TreeGridColumn::new("名称", name),
         TreeGridColumn::new("类型", ty),
-        TreeGridColumn::new("默认值", usable - name - ty),
+        TreeGridColumn::new("默认值", usable - name - ty).with_double_click_key(DEFAULT_CELL),
     ]
 }
 

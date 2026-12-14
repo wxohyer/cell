@@ -48,6 +48,7 @@ pub struct TreeGridColumn {
     title: String,
     width: f32,
     min_width: f32,
+    double_click_key: Option<String>,
 }
 
 impl TreeGridColumn {
@@ -57,12 +58,20 @@ impl TreeGridColumn {
             title: title.into(),
             width: sanitize_width(width),
             min_width: DEFAULT_MIN_COLUMN_WIDTH,
+            double_click_key: None,
         }
     }
 
     /// 设置表头拖拽时的最小列宽（逻辑像素）。
     pub fn with_min_width(mut self, min_width: f32) -> Self {
         self.min_width = sanitize_width(min_width);
+        self
+    }
+
+    /// 仅此列双击同一单元格时报告 Activated，Item.key 携带指定键。
+    /// 默认只选中行；键盘和辅助功能的整行激活仍不带键。
+    pub fn with_double_click_key(mut self, key: impl Into<String>) -> Self {
+        self.double_click_key = Some(key.into());
         self
     }
 
@@ -331,6 +340,7 @@ pub struct TreeGrid {
     hover: Option<interaction::RowHit>,
     hovered_divider: Option<usize>,
     press: Option<Press>,
+    last_cell_click: Option<(TreeGridRowId, usize, Vec2, web_time::Instant)>,
     column_widths_customized: bool,
     row_drag_handler: Option<Box<dyn TreeGridRowDragHandler>>,
     invalidation: WidgetInvalidation,
@@ -371,6 +381,7 @@ impl TreeGrid {
             hover: None,
             hovered_divider: None,
             press: None,
+            last_cell_click: None,
             column_widths_customized: false,
             row_drag_handler: None,
             invalidation: WidgetInvalidation::Layout,
@@ -422,11 +433,11 @@ impl TreeGrid {
     pub fn set_columns(&mut self, columns: Vec<TreeGridColumn>) {
         if self.column_widths_customized
             && self.columns.len() == columns.len()
-            && self
-                .columns
-                .iter()
-                .zip(&columns)
-                .all(|(old, new)| old.title == new.title && (old.width > 0.0) == (new.width > 0.0))
+            && self.columns.iter().zip(&columns).all(|(old, new)| {
+                old.title == new.title
+                    && old.double_click_key == new.double_click_key
+                    && (old.width > 0.0) == (new.width > 0.0)
+            })
         {
             let old_total: f32 = self.columns.iter().map(|col| col.width).sum();
             let new_total: f32 = columns.iter().map(|col| col.width).sum();
@@ -470,6 +481,7 @@ impl TreeGrid {
             }
         }
         if self.columns != columns {
+            self.last_cell_click = None;
             self.columns = columns;
             self.column_widths_customized = false;
             self.hover = None;
@@ -500,6 +512,7 @@ impl TreeGrid {
         let previous_active = self.active;
         self.active = self.active.and_then(recover);
         self.rows = rows;
+        self.last_cell_click = None;
         self.press = None;
         self.rebuild_visible(anchor, previous_active);
         Ok(())
@@ -571,6 +584,7 @@ impl TreeGrid {
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.enabled != enabled {
             self.enabled = enabled;
+            self.last_cell_click = None;
             self.press = None;
             self.hover = None;
             self.hovered_divider = None;

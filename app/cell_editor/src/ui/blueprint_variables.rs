@@ -99,6 +99,10 @@ impl CellEditor {
         false
     }
 
+    fn variable_default_edit_mode(&self) -> bool {
+        !self.application_run_ui.running() && self.application_run_ui.graph_trial_canvas.is_none()
+    }
+
     pub(super) fn sync_variable_tree(&mut self, slot: WidgetId) {
         let visible = self.tool_view_visible("blueprint-variables");
         let generation = self.project_controller.application_session_generation();
@@ -146,8 +150,11 @@ impl CellEditor {
                     .map(|(asset, _)| asset)
             })
             .flatten();
+        let edit_mode = self.variable_default_edit_mode();
         let controller = &mut self.project_controller;
         let tree = self.variable_tree.as_mut().unwrap();
+        tree.panel
+            .set_default_editing_enabled(&mut self.declarative, edit_mode);
         let target = controller.blueprint_graph_target();
         if tree.generation != generation
             || tree.panel.context().is_some_and(|context| {
@@ -216,10 +223,14 @@ impl CellEditor {
         if self.variable_tree.is_none() || !self.tool_view_visible("blueprint-variables") {
             return false;
         }
+        let edit_mode = self.variable_default_edit_mode();
         let tree = self.variable_tree.as_mut().unwrap();
         if tree.generation != self.project_controller.application_session_generation() {
             return false;
         }
+        // A run can start between projection and activation/confirmation in one frame.
+        tree.panel
+            .set_default_editing_enabled(&mut self.declarative, edit_mode);
         let submission = match tree.panel.action(&mut self.declarative, action) {
             MemberVariablesEvent::Ignored => return false,
             MemberVariablesEvent::Handled => return true,

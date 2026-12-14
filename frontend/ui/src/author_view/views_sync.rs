@@ -3,6 +3,12 @@
 use super::*;
 
 impl UiAuthorViews {
+    /// 属性面板处理取消后，焦点可能在同一帧返回画布。
+    /// 该次取消已被消费，不能再触发画布的父节点导航。
+    pub(crate) fn consume_inspector_cancel(&self) {
+        self.state.borrow_mut().input_actions.cancel = false;
+    }
+
     pub fn set_input_actions(&self, actions: UiAuthorInputActions) {
         let mut state = self.state.borrow_mut();
         if state.input_actions != actions {

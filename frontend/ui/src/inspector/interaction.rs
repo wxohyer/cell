@@ -107,6 +107,7 @@ impl UiWidgetInspector {
         if !self.cancel_focused_draft_for_transition(ui, views) {
             return false;
         }
+        views.consume_inspector_cancel();
         if let Some(canvas) = views.canvas_widget_id(ui.runtime().scene()) {
             ui.runtime_mut().scene_mut().request_focus(canvas);
         }

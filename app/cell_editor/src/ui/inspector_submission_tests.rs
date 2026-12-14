@@ -244,7 +244,21 @@ fn inspector_applied_is_consumed_after_selection_and_rows_are_removed() {
 
 #[test]
 fn editor_cancel_intent_discards_rejected_candidate_without_a_blur_submission() {
-    let (_temp, mut editor, _asset) = fixture(ProjectAssetTemplate::Ui);
+    use super::super::blueprint_tests::{create_asset, open, settle};
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut editor = super::super::blueprint_tests::app(&temp);
+    let project = editor
+        .project_controller
+        .create_project(ProjectSelection::NativePath(
+            temp.path()
+                .join("cancel.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle(&mut editor, Some(project));
+    let asset = create_asset(&mut editor, ProjectAssetTemplate::Ui);
+    open(&mut editor, asset);
     let outcome = editor.project_controller.ui_create_widget("Label", None);
     settle(&mut editor, Some(outcome));
     let node = editor
@@ -296,6 +310,14 @@ fn editor_cancel_intent_discards_rejected_candidate_without_a_blur_submission() 
         editor.declarative.runtime().scene().focused_widget(),
         Some(text)
     );
+    editor
+        .author_views
+        .set_input_actions(crate::ui_author_view::UiAuthorInputActions {
+            author_shortcuts_managed: true,
+            cancel: true,
+            ..Default::default()
+        });
+    assert_eq!(editor.author_views.selected_nodes(), vec![node]);
     let mut input_state = UiInputCollector::default();
     input_state.key_input(input::UiInputKey::Escape, true, false);
     let frame = editor.update(&input_state.next_frame_with_delta(None, 0.), SIZE);
@@ -307,6 +329,7 @@ fn editor_cancel_intent_discards_rejected_candidate_without_a_blur_submission() 
     );
     editor.process_frame(frame, SIZE);
     settle(&mut editor, None);
+    assert_eq!(editor.author_views.selected_nodes(), vec![node]);
     assert_eq!(candidate(&editor, text), (original, None));
     assert_eq!(
         editor

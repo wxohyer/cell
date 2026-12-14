@@ -224,7 +224,7 @@ fn fire_collision_reads_solver_fields() {
         });
         let page = u32::from_le_bytes(page.try_into().unwrap());
         assert!(page < 1 << 24, "emitter brick must be resident");
-        let raw = read(32, &|encoder, buffer| {
+        let raw = read(1024, &|encoder, buffer| {
             for (i, (texture, x)) in [
                 (source.field, 3),
                 (solver.velocity(), 3),
@@ -245,7 +245,7 @@ fn fire_collision_reads_solver_fields() {
                     wgpu::TexelCopyBufferInfo {
                         buffer,
                         layout: wgpu::TexelCopyBufferLayout {
-                            offset: (i * 8) as u64,
+                            offset: (i * 256) as u64,
                             ..Default::default()
                         },
                     },
@@ -257,7 +257,7 @@ fn fire_collision_reads_solver_fields() {
                 );
             }
         });
-        let values = [0, 8, 16, 24].map(|i| u16::from_le_bytes([raw[i], raw[i + 1]]));
+        let values = [0, 256, 512, 768].map(|i| u16::from_le_bytes([raw[i], raw[i + 1]]));
         assert!(values.iter().all(|v| v & 0x7c00 != 0x7c00));
         eprintln!("{name} half bits [density, boundary X, fluid X, behind] {values:04x?}");
         values

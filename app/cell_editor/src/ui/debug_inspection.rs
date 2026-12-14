@@ -293,6 +293,7 @@ struct ChoiceStamp {
     selected_history: Option<cell_runtime::DebugHistoryLease>,
     histories: Vec<cell_runtime::DebugHistoryLease>,
     frames: Vec<FrameId>,
+    selected_frame: Option<FrameId>,
     pins: Vec<(SourceLocation, bool)>,
     watches: Vec<(InvocationScope, FrameId, SourceLocation)>,
     trace: Vec<u64>,
@@ -548,6 +549,49 @@ fn value_rows(
         _ => {}
     }
 }
+// A retained snapshot owns the complete candidate set. The matching frozen
+// program supplies labels and directions only; no live instance is required.
+fn captured_pin_sites(
+    input: &crate::run_compile::PreparedRunInput,
+    history: cell_runtime::DebugHistoryLease,
+    code: Option<DefinitionSourceKey>,
+    frame: &DebugFrameSnapshot,
+    fault: Option<&::blueprint::DebugFaultSnapshot>,
+) -> Vec<DebugPinSite> {
+    let (Some(code), Some(fault)) = (code, fault) else {
+        return Vec::new();
+    };
+    if fault.scope != history.scope || fault.definition_source != Some(code) {
+        return Vec::new();
+    }
+    let captured = fault
+        .pins
+        .iter()
+        .filter(|pin| {
+            pin.frame == frame.frame
+                && pin.source.graph == frame.graph
+                && pin.state == DebugPinState::Cached
+                && pin.value.is_some()
+        })
+        .map(|pin| (pin.source.clone(), &pin.ty))
+        .collect::<std::collections::HashMap<_, _>>();
+    if captured.is_empty() {
+        return Vec::new();
+    }
+    let Some(program) = input
+        .programs
+        .values()
+        .find(|p| p.definition_source == Some(code))
+    else {
+        return Vec::new();
+    };
+    program
+        .debug_pin_sites()
+        .into_iter()
+        .filter(|site| captured.get(&site.source).copied() == Some(&site.ty))
+        .collect()
+}
+
 fn pin_state(snapshot: &DebugPinSnapshot) -> &'static str {
     match snapshot.state {
         DebugPinState::Cached => "已缓存",
@@ -1010,17 +1054,30 @@ impl CellEditor {
                 }
             }
             model.truncated |= frame.truncated || model.frame_values.len() >= ROW_LIMIT;
-            let instance = state
-                .selected_history
-                .as_ref()
-                .map(|lease| lease.scope.instance)
-                .or_else(|| state.pause.as_ref().map(|lease| lease.scope.instance));
-            state.pins = instance
-                .and_then(|instance| session.debug_pin_sites(instance).ok())
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|pin| pin.source.graph == frame.graph)
-                .collect();
+            if let Some(history) = state.selected_history {
+                // History leases are immutable. Reuse only this exact captured
+                // frame, never a different recursion level in the same graph.
+                if !state.stamp.as_ref().is_some_and(|old| {
+                    old.selected_history == Some(history) && old.selected_frame == Some(frame.frame)
+                }) {
+                    state.pins = captured_pin_sites(
+                        live.run.prepared_input(),
+                        history,
+                        state.code,
+                        frame,
+                        fault.as_ref(),
+                    );
+                }
+            } else {
+                state.pins = state
+                    .pause
+                    .as_ref()
+                    .and_then(|lease| session.debug_pin_sites(lease.scope.instance).ok())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|pin| pin.source.graph == frame.graph)
+                    .collect();
+            }
             model.truncated |= state.pins.len() > 256;
             state.pins.truncate(256);
         } else {
@@ -1264,6 +1321,7 @@ impl CellEditor {
             selected_history: state.selected_history,
             histories: state.history.iter().map(|entry| entry.lease).collect(),
             frames: state.frames.iter().map(|frame| frame.frame).collect(),
+            selected_frame: state.selected_frame,
             pins: state
                 .pins
                 .iter()
@@ -1441,6 +1499,17 @@ impl CellEditor {
                 DebuggerIntent::AddWatch => {
                     let frame = state.selected_frame.ok_or("请先选择调用帧")?;
                     let source = state.selected_pin.clone().ok_or("请先选择数据 Pin")?;
+                    if !state.stamp.as_ref().is_some_and(|stamp| {
+                        stamp.selected_history == state.selected_history
+                            && stamp.selected_frame == Some(frame)
+                    }) {
+                        return Err("监视来源已变化，请重新选择引脚".into());
+                    }
+                    let pin = state
+                        .pins
+                        .iter()
+                        .find(|pin| pin.source == source)
+                        .ok_or("所选帧没有此监视引脚")?;
                     let scope = state
                         .selected_history
                         .as_ref()
@@ -1459,12 +1528,7 @@ impl CellEditor {
                         if state.watches.len() >= WATCH_LIMIT {
                             return Err("Pin 监视已达 64 项上限".into());
                         }
-                        let name = state
-                            .pins
-                            .iter()
-                            .find(|pin| pin.source == source)
-                            .map(|pin| state.names.pin_name(&pin.source, &pin.pin))
-                            .unwrap_or_default();
+                        let name = state.names.pin_name(&pin.source, &pin.pin);
                         let label = format!("{}.{name}", state.names.node(&source));
                         state.watches.push(Watch {
                             scope,

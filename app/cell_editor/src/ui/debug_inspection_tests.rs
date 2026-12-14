@@ -1255,6 +1255,7 @@ fn p4_completed_history_never_borrows_same_program_live_watch_and_allows_removal
     inspection_intent(&mut app, DebuggerIntent::SelectHistory(history)).unwrap();
     let retained = app.debug_inspection_model();
     assert!(!retained.can_watch && retained.pin_choices.is_empty());
+    assert!(inspection_intent(&mut app, DebuggerIntent::AddWatch).is_err());
     assert!(retained.watches[0].ends_with("不可用"));
     assert!(retained.watch_detail.contains("所选历史现场未保留"));
     inspection_intent(&mut app, DebuggerIntent::InspectLive).unwrap();
@@ -1750,6 +1751,58 @@ fn p4_fault_history_retains_actual_source_callstack_and_values_after_task_remova
     assert_eq!(selected.selected_history, Some(history_index));
     assert!(!selected.fault.is_empty());
     assert!(selected.can_reveal_fault && !selected.can_reveal_wait);
+    // The original invocation is already gone. Its saved Divide operands,
+    // not all graph Pins, are the available choices for this exact inner frame.
+    let fault = app
+        .application_run_ui
+        .shared
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .run
+        .session()
+        .debug_history_fault(&history_lease, DebugSnapshotLimits::default())
+        .unwrap();
+    let inner_index = fault
+        .frames
+        .iter()
+        .position(|frame| frame.graph == ids.inner)
+        .unwrap();
+    let inner = &fault.frames[inner_index];
+    inspection_intent(&mut app, DebuggerIntent::SelectFrame(inner_index)).unwrap();
+    let projected = app.debug_inspection_model();
+    let expected = fault
+        .pins
+        .iter()
+        .filter(|pin| {
+            pin.frame == inner.frame && pin.state == DebugPinState::Cached && pin.value.is_some()
+        })
+        .collect::<Vec<_>>();
+    let choices = &app.debugger_ui.inspection.pins;
+    assert!(projected.can_watch);
+    assert_eq!(choices.len(), expected.len());
+    assert!(choices.iter().all(|site| {
+        expected
+            .iter()
+            .any(|pin| pin.source == site.source && pin.ty == site.ty)
+    }));
+    let operand = expected
+        .iter()
+        .find(|pin| {
+            pin.source.node == Some(ids.divide) && pin.value == Some(::blueprint::Value::Float(44.))
+        })
+        .unwrap();
+    let choice = choices
+        .iter()
+        .position(|pin| pin.source == operand.source)
+        .unwrap();
+    inspection_intent(&mut app, DebuggerIntent::SelectWatchPin(choice)).unwrap();
+    inspection_intent(&mut app, DebuggerIntent::AddWatch).unwrap();
+    let historical_watch = app.debug_inspection_model();
+    assert_eq!(historical_watch.watches.len(), 1);
+    assert!(historical_watch.watch_detail.contains("已缓存"));
+    assert!(historical_watch.watch_detail.contains("44"));
+    assert_redacted(&historical_watch);
     let caller = app
         .debugger_ui
         .inspection
@@ -1758,6 +1811,19 @@ fn p4_fault_history_retains_actual_source_callstack_and_values_after_task_remova
         .position(|frame| frame.graph == ids.main)
         .unwrap();
     inspection_intent(&mut app, DebuggerIntent::SelectFrame(caller)).unwrap();
+    assert!(inspection_intent(&mut app, DebuggerIntent::AddWatch).is_err());
+    let caller_model = app.debug_inspection_model();
+    assert_eq!(caller_model.watch_detail, historical_watch.watch_detail);
+    assert!(app.debugger_ui.inspection.pins.iter().all(|pin| {
+        pin.source != operand.source
+            && fault.pins.iter().any(|captured| {
+                captured.frame == fault.frames[caller].frame
+                    && captured.state == DebugPinState::Cached
+                    && captured.source == pin.source
+            })
+    }));
+    inspection_intent(&mut app, DebuggerIntent::RemoveWatch).unwrap();
+    assert!(app.debug_inspection_model().watches.is_empty());
     inspection_intent(
         &mut app,
         DebuggerIntent::RevealSource(DebugSourceTarget::Fault),

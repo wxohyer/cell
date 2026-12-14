@@ -53,3 +53,69 @@ pub(crate) fn prepared_adapter() -> blueprint_editor::BlueprintProjectAdapter {
         .unwrap();
     adapter
 }
+
+/// Real adapter baseline for input tests. This exercises command shape, reverse
+/// diff and codec round trip, not the separate ProjectSession history.
+pub(crate) struct MemberDocument {
+    adapter: blueprint_editor::BlueprintProjectAdapter,
+    bytes: Vec<u8>,
+    pub context: crate::author_members::DeclarationContext,
+    pub definition: std::sync::Arc<BlueprintDefinition>,
+}
+
+impl MemberDocument {
+    pub fn new() -> Self {
+        use cell_project::ProjectDomainAdapter;
+        let adapter = prepared_adapter();
+        let asset = SystemIdGenerator.generate();
+        let bytes = adapter.create_document(asset).unwrap();
+        let doc = blueprint_editor::decode_program(&bytes).unwrap();
+        let definition = doc.attachment.inline_definition().unwrap().clone();
+        let context = crate::author_members::DeclarationContext {
+            project: SystemIdGenerator.generate(),
+            asset,
+            definition: definition.id,
+            graph: Some(doc.main_graph),
+            project_revision: cell_project::ProjectRevision::new(0),
+            document_revision: 0,
+        };
+        Self {
+            adapter,
+            bytes,
+            context,
+            definition: definition.into(),
+        }
+    }
+
+    pub fn apply_and_decode(
+        &self,
+        request: &crate::author_members::AuthorMemberRequest,
+    ) -> BlueprintDefinition {
+        use cell_project::ProjectDomainAdapter;
+        let result = self
+            .adapter
+            .apply_action(
+                self.context.asset,
+                &self.bytes,
+                0,
+                &cell_semantics::SemanticActionRequest {
+                    request_id: SystemIdGenerator.generate(),
+                    target: request.target.clone(),
+                    operation: request.operation.clone(),
+                    arguments: request.arguments.clone(),
+                    expected_revision: Some(0),
+                    dry_run: false,
+                },
+            )
+            .unwrap();
+        assert!(!result.diff.changes.is_empty() && !result.reverse_diff.changes.is_empty());
+        let doc = blueprint_editor::decode_program(&result.bytes).unwrap();
+        let bytes = blueprint_editor::encode_program(&doc).unwrap();
+        let reopened = blueprint_editor::decode_program(&bytes).unwrap();
+        assert_eq!(
+            doc.attachment.inline_definition(),
+            reopened.attachment.inline_definition()
+        );
+        reopened.attachment.inline_definition().unwrap().clone()
+    }
+}

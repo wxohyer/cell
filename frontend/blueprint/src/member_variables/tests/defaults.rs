@@ -367,7 +367,12 @@ fn text_esc_readonly_and_runtime_mode_do_not_submit() {
 
 #[test]
 fn create_in_tree_keeps_invalid_name_in_draft_and_enter_submits_once() {
-    let (mut panel, mut ui, author) = fixture();
+    let (mut panel, mut ui, mut author) = fixture();
+    let document = crate::test_support::MemberDocument::new();
+    author.context = document.context;
+    author.definition = document.definition.clone();
+    author.availability.context = document.context.graph_context();
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
     let mut input = UiInputCollector::default();
     dispatch(&mut panel, &mut ui, &mut input);
     let add = ui
@@ -418,7 +423,14 @@ fn create_in_tree_keeps_invalid_name_in_draft_and_enter_submits_once() {
         Some(&SemanticValue::Text("NewSpeed".into()))
     );
     assert_eq!(submitted[0].context, author.context);
-    assert_eq!(panel.visible.len(), 1);
+    assert_eq!(panel.visible.len(), document.definition.variables.len());
+    let reopened = document.apply_and_decode(&submitted[0].request);
+    let created = reopened
+        .variables
+        .iter()
+        .find(|v| v.name == "NewSpeed")
+        .unwrap();
+    assert_eq!(created.default, AuthorValue::Integer(0));
     press(&mut input, UiInputKey::Enter);
     assert!(dispatch(&mut panel, &mut ui, &mut input).is_empty());
 }

@@ -998,7 +998,12 @@ fn delete_explains_calls_and_rejects_without_removing_rows() {
 #[test]
 fn inline_function_click_escape_and_enter_keep_a_single_creation_request() {
     use input::UiInputKey;
-    let (mut panel, mut ui, author) = fixture();
+    let (mut panel, mut ui, mut author) = fixture();
+    let document = crate::test_support::MemberDocument::new();
+    author.context = document.context;
+    author.definition = document.definition.clone();
+    author.availability.context = document.context.graph_context();
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
     let mut input = UiInputCollector::default();
     let frame =
         |panel: &mut MemberFunctionsPanel, ui: &mut DeclarativeUi, input: &mut UiInputCollector| {
@@ -1054,6 +1059,14 @@ fn inline_function_click_escape_and_enter_keep_a_single_creation_request() {
             key(&mut input, UiInputKey::Enter);
             let receipts = frame(&mut panel, &mut ui, &mut input);
             assert_eq!(receipts.len(), 1);
+            assert_eq!(receipts[0].context, document.context);
+            let reopened = document.apply_and_decode(&receipts[0].request);
+            let created = reopened
+                .interfaces
+                .iter()
+                .find(|f| f.name == "Measure")
+                .unwrap();
+            assert!(reopened.graph(created.graph.unwrap()).is_some());
             assert_eq!(receipts[0].request.operation.as_str(), FUNCTION_CREATE);
             assert_eq!(
                 receipts[0].request.arguments.get("behavior.name"),

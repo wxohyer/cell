@@ -1,5 +1,6 @@
 //! 特效属性表单。系统、烟火对象与粒子共用临时草稿和一次应用的命令边界。
 mod fire_fields;
+mod fluid_fields;
 mod system_panel;
 #[cfg(test)]
 mod tests;
@@ -22,12 +23,14 @@ use eui::{
     UiSelectionKey, Widget, WidgetId, WidgetRef,
 };
 use fire_fields::FireField;
+use fluid_fields::FluidField;
 use math::{Color32, CornerRadii, Vec2};
 use system_panel::SystemPanel;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NumField {
     Fire(FireField, usize),
+    Fluid(FluidField),
     // Global
     DurationTicks,
     Seed,
@@ -1863,6 +1866,7 @@ impl ParticleInspector {
     fn read_number(&self, field: NumField) -> Option<f64> {
         let d = self.draft.as_ref()?;
         match field {
+            NumField::Fluid(key) => key.read(d, &self.selected),
             NumField::Fire(key, axis) => key.read(d, &self.selected, axis),
             NumField::DurationTicks => Some(f64::from(d.duration_ticks)),
             NumField::Seed => Some(f64::from(d.seed)),
@@ -2050,6 +2054,7 @@ impl ParticleInspector {
             return Ok(false);
         };
         match field {
+            NumField::Fluid(key) => key.write(d, &self.selected, value),
             NumField::Fire(key, axis) => Ok(key.write(d, &self.selected, axis, value).is_some()),
             NumField::DurationTicks => {
                 d.duration_ticks = value as u32;
@@ -2389,6 +2394,7 @@ impl ParticleInspector {
         let system_title = self.systems.refresh(scene, self);
         let title = match (&self.selected, &self.draft) {
             (ParticleSelection::System(_) | ParticleSelection::FireObject(_, _), _) => system_title,
+            (ParticleSelection::FluidBaffle(_), _) => "矩形挡板".into(),
             (ParticleSelection::Global, Some(d)) => format!("全局设置 · {}", d.name),
             (ParticleSelection::Emitter(i), Some(d)) => {
                 d.emitter(*i).map_or("粒子发射器".into(), |e| {
@@ -2698,6 +2704,9 @@ impl ParticleInspector {
         }
 
         // 只投影当前系统的字段，避免每次实时预览都触碰另一套隐藏控件。
+        let fluid = fluid_fields::selection(&self.selected)
+            .and_then(|i| self.draft.as_ref()?.systems.get(i)?.fluid())
+            .is_some();
         let fire = self
             .selected
             .fire_indices()
@@ -2705,7 +2714,9 @@ impl ParticleInspector {
             .is_some();
         let palette = scene.theme().palette;
         for (spec, id) in &self.numbers {
-            if matches!(spec.field, NumField::Fire(..)) != fire {
+            if matches!(spec.field, NumField::Fire(..)) != fire
+                || matches!(spec.field, NumField::Fluid(_)) != fluid
+            {
                 continue;
             }
             let val = self.read_number(spec.field);

@@ -1106,6 +1106,7 @@ fn runtime_two_prefab_instances_have_separate_phase_transform_active_and_fx() {
     use cell_player::scene::runtime_overrides::RuntimeSceneState;
     let mut f = fixture(true, true);
     add_fire(&mut f);
+    add_fluid(&mut f);
     let prefab = version();
     let as_local = |t: &mut EffectTarget| {
         let EffectTarget::Scene {
@@ -1268,6 +1269,9 @@ fn runtime_two_prefab_instances_have_separate_phase_transform_active_and_fx() {
     let mut phases = Vec::new();
     for input in &inputs {
         let fire = &input.frame.fire[0];
+        let fluid = &input.frame.fluid[0];
+        assert_eq!(fluid.phase_ticks, fire.phase_ticks);
+        assert_eq!(fluid.local_to_world, fire.local_to_world);
         let position = transform_point(fire.local_to_world, [0.; 3]);
         assert_eq!(position, input.frame.particles[0].position);
         phases.push(fire.phase_ticks);
@@ -1453,6 +1457,11 @@ fn runtime_standalone_prefab_fx_requires_real_root_domain_and_keeps_local_author
     assert!(RuntimeSceneState::new(Arc::new(wrong)).is_err());
 }
 
+fn add_fluid(f: &mut Fixture) {
+    let effect = Arc::make_mut(f.snapshot.effects.values_mut().next().unwrap());
+    ops::add_system(effect, ops::SystemTemplate::FluidSystem).unwrap();
+}
+
 fn add_fire(f: &mut Fixture) {
     let effect = Arc::make_mut(f.snapshot.effects.values_mut().next().unwrap());
     ops::add_system(effect, ops::SystemTemplate::FireSimulation).unwrap();
@@ -1511,6 +1520,7 @@ fn paused_mixed_scene_seek_redraws_until_the_requested_frame_then_sleeps() {
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let mut f = fixture(false, false);
     add_fire(&mut f);
+    add_fluid(&mut f);
     let snapshot = Arc::new(f.snapshot);
     let mut preview = crate::scene_preview::ScenePreview::default();
     let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);

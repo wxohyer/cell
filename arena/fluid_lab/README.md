@@ -1,6 +1,6 @@
 # Fluid Lab · 浅水试验场
 
-[独立浅水内核](../../fluid/README.md)在 CPU 上推进 8 m × 8 m 平底水槽。本试验场用 EUI 控件调参，wgpu 绘制动态液面。所有修改只在当前窗口生效，关闭即释放。项目格式、Effect 编辑器、Scene 和 Prefab 均不参与。
+[独立浅水内核](../../fluid/README.md)在 CPU 上推进 8 m × 8 m 平底水槽。本试验场用 EUI 控件调参，wgpu 绘制动态液面。所有修改只在当前窗口生效，关闭即释放。试验场不读写项目。在项目中编辑和保存水面，请使用 Effect 工作台的 [FluidSystem](../../three_d/docs/effect-fields.md#fluidsystem-浅水槽)。
 
 ## 启动
 

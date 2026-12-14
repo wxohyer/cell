@@ -219,6 +219,7 @@ pub enum MeshPreviewShading {
 }
 
 pub struct StaticSceneView {
+    pub(crate) fluid: Option<crate::fluid_scene::PreparedFluid>,
     device: Arc<wgpu::Device>,
     owner: ConsumerId,
     limits: StaticViewLimits,

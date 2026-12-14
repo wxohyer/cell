@@ -10,6 +10,16 @@
 - 高级参数包括随机种子、烟气/烟灰、翻卷/平流、噪声旋转/扭曲、管道密度/流速与点火颜色。
 - 未提供对应层、管道或点火定义时禁用相关控件；不解释课件阶段或具体模型节点。
 
+## 浅水系统
+
+在特效工作台的层级面板点「+ 流体系统」，或导入[浅水示例](../../../three_d/src/effects/fixtures/shallow-water.fx)。新系统默认使用「水面波纹」。同一特效最多添加四个流体系统，可与粒子和烟火一起预览、重排、显隐或单独播放。
+
+- **水池**　锚点位于池底中心，局部 XZ 平面范围为 8 × 8 米。支持平移、绕 Y 轴旋转和正等比缩放。选择 64、128 或 256 的正方形网格。切换静水池、水面波纹、水坝开闸、挡板绕流、注水与排水预设会重置基础水深、水流、扰动和挡板，保留锚点、网格与预热步数。
+- **水流**　基础水深以米计，预设可在此基础上叠加水丘或水位差。注水流量与排水上限以立方米每秒计。调节 XZ 加速度和速度阻尼可以改变流向与衰减。
+- **挡板**　每个系统有一块可启用的矩形挡板。属性面板可修改中心与尺寸。先应用草稿，再选中「矩形挡板」子项，在视口用 G 移动、S 缩放，X 或 Z 限定轴向，Esc 放弃。挡板始终与池底坐标轴对齐，边缘不能超出池壁。求解时按网格中心确定挡板占用的格子，低分辨率下小幅移动可能不会立刻改变水流。
+- **预热与时间轴**　预热步数保存在作品中，按每秒 60 步计算，最多 600 步。周期扰动按每秒 120 tick 计时，填 0 关闭，或填 12 到 7200。时间轴从第一个完整间隔开始标记扰动，预热不触发周期扰动。选中系统或挡板时，时间轴显示已呈现的网格分辨率、完成步数和目标步数、总水量与最大流速。
+- **草稿**　调整水深、挡板和流量可在视口预览。应用时经原有特效命令一次提交，取消会丢弃本次草稿。项目仅保存定义参数，打开时根据参数和目标时间重建水面。
+
 ## 实时烟火
 
 在文档工程中打开 Scene，使用工具栏的「导入特效」选择[营火 Effect](../../../three_d/src/effects/fixtures/campfire.fx)。
@@ -62,6 +72,8 @@ Unknown 保留原文档会话和绑定该命令的结果票据。「核实写入
 ## 验证入口
 
 ```bash
+cargo test --locked -p asset_preview --lib particle_editor
+cargo test --locked -p cell_editor --lib effect_system_hierarchy_drafts_cancel_and_apply_as_one_command
 cargo test --locked -p asset_preview effect_author --lib
 cargo test --locked -p asset_preview effect_preview --lib
 cargo test --locked -p asset_preview --lib -- fire_warmup scrub_capture fire_diagnostics_are_selectable

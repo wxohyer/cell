@@ -95,7 +95,7 @@ impl Controls {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Ports {
     inlet: Vec<usize>,
     outlet: Vec<usize>,
@@ -145,6 +145,7 @@ impl Ports {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Impulse {
     pub x: f32,
     pub z: f32,

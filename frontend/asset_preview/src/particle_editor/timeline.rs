@@ -16,6 +16,7 @@ const TRACK_HEIGHT: f32 = 22.;
 #[derive(Clone, Debug, PartialEq)]
 enum TrackKind {
     Fire,
+    Fluid,
     Emitter,
     Surface,
     Volume,
@@ -105,9 +106,23 @@ impl ParticleTimelineWidget {
                         rows.push(TimelineTrack {
                             key: ParticleSelection::System(i).key(a),
                             label: system.name.clone(),
-                            kind: TrackKind::Fire,
+                            kind: if system.fluid().is_some() {
+                                TrackKind::Fluid
+                            } else {
+                                TrackKind::Fire
+                            },
                             window: [0, a.duration_ticks],
-                            bursts: Vec::new(),
+                            bursts: system
+                                .fluid()
+                                .map(|f| f.pulse_interval_ticks)
+                                .filter(|n| (12..=7200).contains(n))
+                                .map(|n| {
+                                    // 到达周期末尾时已回到零相位，单次播放则结束。
+                                    (n..a.duration_ticks.min(7200))
+                                        .step_by(n as usize)
+                                        .collect()
+                                })
+                                .unwrap_or_default(),
                             visible: visibility.is_system_visible(i, selected, a),
                             selected: selected.system_index(a) == Some(i),
                         });
@@ -415,6 +430,7 @@ impl Widget for ParticleTimelineWidget {
                 Vec2::new(bar_x1, y0 + TRACK_HEIGHT - 5.),
             );
             let ink = match track.kind {
+                TrackKind::Fluid => eui::ThemePalette::blend(palette.accent, palette.success, 0.45),
                 TrackKind::Emitter => palette.accent,
                 TrackKind::Surface => eui::ThemePalette::blend(palette.accent, palette.danger, 0.5),
                 TrackKind::Volume | TrackKind::Fire => palette.warning,
@@ -565,5 +581,47 @@ mod tests {
         let actions = input(540., false, true, false);
         assert!(actions.contains(&Scrub(1.)));
         assert_eq!(actions.last(), Some(&FinishScrub { cancel: false }));
+    }
+
+    #[test]
+    fn fluid_pulses_follow_asset_ticks_without_prewarm() {
+        use cell_3d::effects::ops::{self, SystemTemplate};
+        let mut asset = ops::ParticlePreset::Fountain.build("mixed");
+        let i = ops::add_system(&mut asset, SystemTemplate::FluidSystem).unwrap();
+        let f = asset.systems[i].fluid_mut().unwrap();
+        f.prewarm_steps = 300;
+        f.pulse_interval_ticks = 120;
+        asset.duration_ticks = 480;
+        let mut timeline = ParticleTimelineWidget::new();
+        timeline.sync_state(
+            Some(&asset),
+            &ParticleSelection::FluidBaffle(i),
+            &Default::default(),
+            0.4,
+        );
+        let track = timeline
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Fluid)
+            .unwrap();
+        assert_eq!(track.bursts, [120, 240, 360]);
+        assert!(track.selected && track.visible);
+        assert_eq!(track.key, ParticleSelection::System(i).key(&asset));
+        asset.systems[i].fluid_mut().unwrap().pulse_interval_ticks = 0;
+        timeline.sync_state(
+            Some(&asset),
+            &ParticleSelection::System(i),
+            &Default::default(),
+            0.4,
+        );
+        assert!(
+            timeline
+                .tracks
+                .iter()
+                .find(|t| t.kind == TrackKind::Fluid)
+                .unwrap()
+                .bursts
+                .is_empty()
+        );
     }
 }

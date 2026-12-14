@@ -59,6 +59,7 @@ pub struct FireDraw {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EffectFrame {
     pub fire: Vec<FireDraw>,
+    pub fluid: Vec<FluidDraw>,
     pub particles: Vec<ParticleDraw>,
     pub surfaces: Vec<SurfaceDraw>,
     pub volumes: Vec<VolumeDraw>,
@@ -87,6 +88,7 @@ pub struct EffectProgram {
     asset: EffectAsset,
     paths: BTreeMap<LocalId, CompiledPath>,
     fire: Vec<(LocalId, Arc<FireSimulationDefinition>)>,
+    fluid: Vec<(LocalId, Arc<FluidSystemDefinition>)>,
 }
 #[derive(Clone, Debug)]
 struct PathPoint {
@@ -118,6 +120,15 @@ impl EffectAsset {
                 .filter(|s| s.enabled)
                 .filter_map(|s| {
                     s.fire()
+                        .map(|definition| (s.id.clone(), Arc::new(definition.clone())))
+                })
+                .collect(),
+            fluid: self
+                .systems
+                .iter()
+                .filter(|s| s.enabled)
+                .filter_map(|s| {
+                    s.fluid()
                         .map(|definition| (s.id.clone(), Arc::new(definition.clone())))
                 })
                 .collect(),
@@ -209,6 +220,29 @@ impl EffectProgram {
             0
         };
         let seed = instance.seed_override.unwrap_or(self.asset.seed);
+        let tint = std::array::from_fn(|i| {
+            let gain = if i == 3 { 1. } else { instance.intensity };
+            (instance.tint[i] * gain) as f32
+        });
+        for (system, definition) in &self.fluid {
+            let local_to_world = self.anchor(&definition.anchor, instance);
+            // Fire's vector-magnitude cap does not apply to liquid. Let the
+            // receiver combine XZ acceleration with authored forces before clamping.
+            let wind = FluidDraw::anchor_space(local_to_world)?
+                .to_local(self.asset.wind.into())?
+                .acceleration
+                .unwrap_or_default();
+            frame.fluid.push(FluidDraw {
+                system: system.clone(),
+                definition: definition.clone(),
+                local_to_world,
+                local_wind: EffectWind(wind.map(|v| v as f32)),
+                seed,
+                tint,
+                phase_ticks: phase,
+                cycle,
+            });
+        }
         for (system, definition) in &self.fire {
             let local_to_world = self.anchor(&definition.anchor, instance);
             frame.fire.push(FireDraw {
@@ -217,10 +251,7 @@ impl EffectProgram {
                 local_to_world,
                 local_wind: self.asset.wind.in_local_space(local_to_world)?,
                 seed,
-                tint: std::array::from_fn(|i| {
-                    let gain = if i == 3 { 1. } else { instance.intensity };
-                    (instance.tint[i] * gain) as f32
-                }),
+                tint,
                 phase_ticks: phase,
                 cycle,
             });

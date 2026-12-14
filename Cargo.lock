@@ -4531,6 +4531,7 @@ dependencies = [
  "bytemuck",
  "cell_3d",
  "cell_fire",
+ "cell_fluid",
  "cell_graphics",
  "cell_id",
  "criterion",

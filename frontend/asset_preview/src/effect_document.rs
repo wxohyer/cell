@@ -183,6 +183,7 @@ impl EffectDocument {
     }
 
     pub fn set_fire_warmup(&mut self, index: usize, choice: usize) {
+        self.preview.suspend_presentation();
         self.preview.fire.set_warmup(index, choice);
         self.feedback = true;
     }
@@ -226,6 +227,10 @@ impl EffectDocument {
         }
     }
 
+    pub fn fluid_diagnostics(&self, index: usize) -> Option<String> {
+        self.preview.fluid_diagnostics(index)
+    }
+
     pub fn particle_status_summary(&self) -> String {
         if let Some(message) = &self.particle_transform_feedback {
             return message.clone();
@@ -250,8 +255,15 @@ impl EffectDocument {
         } else {
             self.preview.fire.status()
         };
+        let fluid = if let Some(warning) = self.preview.fluid_warning() {
+            format!(" · {warning}")
+        } else if self.preview.fluid_pending() {
+            " · 浅水重算中".to_owned()
+        } else {
+            String::new()
+        };
         format!(
-            "帧 {} · {time:.2}/{duration:.2}s · {} 粒子{fire}",
+            "帧 {} · {time:.2}/{duration:.2}s · {} 粒子{fire}{fluid}",
             (time * 60. + 1e-9).floor() as u64,
             self.particles
         )
@@ -266,7 +278,7 @@ impl EffectDocument {
         self.scrub_origin = None;
         match cmd {
             ParticleCommand::TogglePlay => {
-                self.preview.fire.suspend();
+                self.preview.suspend_presentation();
                 if let Some(c) = &mut self.clock {
                     if !c.playing && !c.looping && c.time_seconds() >= c.last_frame_seconds() {
                         c.reset();
@@ -275,6 +287,7 @@ impl EffectDocument {
                 }
             }
             ParticleCommand::StopReset => {
+                self.preview.suspend_presentation();
                 self.preview.fire.restart_playback();
                 if let Some(c) = &mut self.clock {
                     c.playing = false;
@@ -328,7 +341,7 @@ impl EffectDocument {
 
     pub fn begin_particle_scrub(&mut self) {
         self.scrub_origin = self.clock.clone();
-        self.preview.fire.suspend();
+        self.preview.suspend_presentation();
     }
 
     pub fn finish_particle_scrub(&mut self, cancel: bool) {
@@ -336,7 +349,7 @@ impl EffectDocument {
             && cancel
         {
             self.clock = Some(origin);
-            self.preview.fire.suspend();
+            self.preview.suspend_presentation();
             self.sample();
             self.feedback = true;
         }
@@ -410,7 +423,7 @@ impl EffectDocument {
             if let Some(c) = &mut self.clock {
                 c.playing = false;
             }
-            self.preview.fire.suspend();
+            self.preview.suspend_presentation();
             return;
         }
         let lease = EffectViewLease {
@@ -575,7 +588,7 @@ impl EffectDocument {
     }
 
     pub fn tick(&mut self, _ui: &mut DeclarativeUi, dt: f32) {
-        if self.preview.fire.is_active() || !self.is_playing() {
+        if self.preview.has_simulation() || !self.is_playing() {
             return;
         }
         if let Some(c) = &mut self.clock
@@ -652,7 +665,7 @@ impl EffectDocument {
         if let Err(e) = self.preview.encode(frame, self.image, bounds) {
             self.error = Some(e);
             self.feedback = true;
-            self.preview.fire.suspend();
+            self.preview.suspend_presentation();
             if let Some(c) = &mut self.clock {
                 c.playing = false;
             }
@@ -663,11 +676,7 @@ impl EffectDocument {
         if self.active
             && let Some(clock) = &mut self.clock
         {
-            match self
-                .preview
-                .fire
-                .presented(web_time::Instant::now(), foreground, clock)
-            {
+            match self.preview.presented(foreground, clock) {
                 Ok(true) => {
                     self.sample();
                     self.feedback = true;
@@ -675,7 +684,7 @@ impl EffectDocument {
                 Ok(false) => {}
                 Err(error) => {
                     clock.playing = false;
-                    self.preview.fire.suspend();
+                    self.preview.suspend_presentation();
                     self.error = Some(error);
                     self.feedback = true;
                 }
@@ -684,7 +693,7 @@ impl EffectDocument {
     }
 
     pub fn suspend_fire_presentation(&mut self) {
-        self.preview.fire.suspend();
+        self.preview.suspend_presentation();
     }
 
     pub fn suspend_gpu_preparation(&mut self) {
@@ -714,17 +723,18 @@ impl EffectDocument {
     }
 
     pub fn live_fire_playing(&self) -> bool {
-        self.is_playing() && self.preview.fire.is_active()
+        self.is_playing() && self.preview.has_simulation()
     }
 
     pub fn feedback_pending(&self) -> bool {
         self.feedback
             || (self.active
                 && self.error.is_none()
-                && self
-                    .clock
-                    .as_ref()
-                    .is_some_and(|clock| self.preview.fire.needs_present(clock)))
+                && (self.preview.fluid_pending()
+                    || self
+                        .clock
+                        .as_ref()
+                        .is_some_and(|clock| self.preview.fire.needs_present(clock))))
     }
 
     pub fn flush_feedback(&mut self, _ui: &mut DeclarativeUi) {
@@ -882,6 +892,29 @@ mod tests {
         doc.finish_particle_scrub(false);
         assert_eq!(doc.particle_phase(), 0.25);
         assert!(!doc.is_playing());
+        assert_eq!(doc.particle_preview_asset(), Some(&before));
+        assert!(!doc.has_unconfirmed_author_draft());
+    }
+
+    #[test]
+    fn fluid_document_requires_presentation_and_cancel_restores_playhead() {
+        let (mut port, mut ui) = unsaved_effect(
+            include_bytes!("../../../three_d/src/effects/fixtures/shallow-water.fx").to_vec(),
+        );
+        let asset = port.author.asset;
+        let (_, mut doc) = EffectDocument::new();
+        doc.sync(&mut ui, &mut port, asset, true);
+        let before = doc.particle_preview_asset().unwrap().clone();
+        assert!(doc.live_fire_playing());
+        doc.tick(&mut ui, 0.5);
+        doc.gpu_frame_presented(true);
+        assert_eq!(doc.particle_phase(), 0.);
+        doc.begin_particle_scrub();
+        doc.seek_particle_phase(0.5);
+        assert_eq!(doc.particle_phase(), 0.5);
+        doc.finish_particle_scrub(true);
+        assert_eq!(doc.particle_phase(), 0.);
+        assert!(doc.live_fire_playing());
         assert_eq!(doc.particle_preview_asset(), Some(&before));
         assert!(!doc.has_unconfirmed_author_draft());
     }

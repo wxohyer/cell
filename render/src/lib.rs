@@ -8,6 +8,7 @@ pub mod display;
 pub mod effects;
 pub mod fire_preview;
 pub mod fire_scene;
+pub mod fluid_scene;
 pub mod frame_scheduler;
 pub mod gaussian;
 pub mod graph;

@@ -14,6 +14,7 @@ use math::core::Affine3d;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParticleTransformTarget {
     Emitter(LocalId),
+    FluidBaffle(LocalId),
     FireObject { system: LocalId, object: LocalId },
     Anchor(LocalId),
     Surface(LocalId),
@@ -23,6 +24,13 @@ pub enum ParticleTransformTarget {
 impl ParticleTransformTarget {
     pub fn selected(asset: &EffectAsset, selection: &ParticleSelection) -> Option<Self> {
         Some(match *selection {
+            ParticleSelection::FluidBaffle(i) => {
+                let system = asset.systems.get(i)?;
+                if !system.enabled || !system.fluid()?.baffle_enabled {
+                    return None;
+                }
+                Self::FluidBaffle(system.id.clone())
+            }
             ParticleSelection::FireObject(i, j) => {
                 let system = asset.systems.get(i)?;
                 let object = system.fire()?.objects.get(j)?;
@@ -54,6 +62,9 @@ impl ParticleTransformTarget {
     }
 
     pub fn can_rotate(&self, asset: &EffectAsset) -> bool {
+        if matches!(self, Self::FluidBaffle(_)) {
+            return false;
+        }
         !matches!(self, Self::FireObject { .. })
             || self
                 .fire_object(asset)
@@ -62,6 +73,24 @@ impl ParticleTransformTarget {
 
     pub fn pose(&self, asset: &EffectAsset) -> Option<(EffectTransform, Affine3d)> {
         let (local, anchor) = match self {
+            Self::FluidBaffle(id) => {
+                let f = asset
+                    .systems
+                    .iter()
+                    .find(|s| s.enabled && s.id == *id)?
+                    .fluid()
+                    .filter(|f| f.baffle_enabled)?;
+                let [x, z] = f.baffle_center.map(f64::from);
+                let [width, length] = f.baffle_size.map(f64::from);
+                (
+                    EffectTransform {
+                        translation: [x, 0., z],
+                        scale: [width, 1., length],
+                        ..Default::default()
+                    },
+                    &f.anchor,
+                )
+            }
             Self::FireObject { system, .. } => {
                 let (position, rotation) = match &self.fire_object(asset)?.kind {
                     FireObjectKind::Emitter(e) => (e.position, e.rotation),
@@ -114,6 +143,35 @@ impl ParticleTransformTarget {
 
     pub fn write_pose(&self, asset: &mut EffectAsset, pose: EffectTransform) -> bool {
         let field = match self {
+            Self::FluidBaffle(id) => {
+                let Some(f) = asset
+                    .systems
+                    .iter_mut()
+                    .find(|s| s.enabled && s.id == *id)
+                    .and_then(|s| s.fluid_mut())
+                    .filter(|f| f.baffle_enabled)
+                else {
+                    return false;
+                };
+                if pose.validate().is_err() {
+                    return false;
+                }
+                // 挡板固定在池底。缩放遇到池壁时保持中心不动，移动时保持尺寸不变。
+                let center = [pose.translation[0] as f32, pose.translation[2] as f32];
+                let size = [pose.scale[0] as f32, pose.scale[2] as f32];
+                for axis in 0..2 {
+                    let limit = (8. - 2. * center[axis].abs()).clamp(0.125, 7.75);
+                    let width = if size[axis] == f.baffle_size[axis] {
+                        size[axis]
+                    } else {
+                        size[axis].clamp(0.125, limit)
+                    };
+                    let range = 4. - 0.5 * width;
+                    f.baffle_size[axis] = width;
+                    f.baffle_center[axis] = center[axis].clamp(-range, range);
+                }
+                return true;
+            }
             Self::FireObject { system, object } => {
                 let Some(obj) = asset
                     .systems
@@ -206,6 +264,13 @@ impl ParticleTransformTarget {
             (x.hypot(y).hypot(z) * 0.08).max(0.01)
         });
         let local = match self {
+            Self::FluidBaffle(id) => {
+                let f = asset.systems.iter().find(|s| s.id == *id)?.fluid()?;
+                Some((
+                    [-0.5, 0., -0.5],
+                    [0.5, f64::from(f.initial_depth + 0.12).max(1.2), 0.5],
+                ))
+            }
             Self::Volume(id) => asset
                 .volumes
                 .iter()
@@ -260,5 +325,40 @@ impl ParticleTransformTarget {
             }
         }
         Some(bounds)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_3d::effects::{
+        FluidPreset,
+        ops::{self, SystemTemplate},
+    };
+
+    #[test]
+    fn baffle_transform_respects_anchor_walls_and_identity() {
+        let mut asset = ops::ParticlePreset::Fountain.build("mixed");
+        asset.anchors[0].preview_transform.translation = [3., 0., 4.];
+        let i =
+            ops::add_system(&mut asset, SystemTemplate::FluidPreset(FluidPreset::Baffle)).unwrap();
+        let target =
+            ParticleTransformTarget::selected(&asset, &ParticleSelection::FluidBaffle(i)).unwrap();
+        assert!(!target.can_rotate(&asset));
+        let (mut pose, parent) = target.pose(&asset).unwrap();
+        assert_eq!(parent.transform_point(pose.translation), [3., 0., 4.]);
+        pose.translation = [-5., 3., 1.];
+        assert!(target.write_pose(&mut asset, pose));
+        let (mut pose, _) = target.pose(&asset).unwrap();
+        assert!((pose.translation[0] + 3.6).abs() < 1e-5);
+        assert_eq!(pose.translation[1], 0.);
+        pose.scale = [1., 2., 7.];
+        assert!(target.write_pose(&mut asset, pose));
+        assert_eq!(target.pose(&asset).unwrap().0.scale[2], 6.);
+        asset.validate().unwrap();
+        ops::move_system(&mut asset, i, 0).unwrap();
+        assert!(target.pose(&asset).is_some());
+        ops::delete_system(&mut asset, 0).unwrap();
+        assert!(!target.write_pose(&mut asset, pose));
     }
 }

@@ -128,11 +128,16 @@ pub fn new_local_id(prefix: &str) -> LocalId {
     .expect("generated ASCII identity")
 }
 
-fn check_system_capacity(asset: &EffectAsset, fire: bool) -> Result<(), String> {
+fn check_system_capacity(asset: &EffectAsset, kind: &EffectSystemKind) -> Result<(), String> {
     if asset.systems.len() >= MAX_EFFECT_SYSTEMS {
         return Err(format!("最多添加 {MAX_EFFECT_SYSTEMS} 个特效系统"));
     }
-    if fire && asset.fire_count() >= MAX_FIRE_SYSTEMS {
+    if matches!(kind, EffectSystemKind::FluidSystem(_)) && asset.fluid_count() >= MAX_FLUID_SYSTEMS
+    {
+        return Err(format!("最多添加 {MAX_FLUID_SYSTEMS} 个浅水模拟"));
+    }
+    if matches!(kind, EffectSystemKind::FireSimulation(_)) && asset.fire_count() >= MAX_FIRE_SYSTEMS
+    {
         return Err(format!("最多添加 {MAX_FIRE_SYSTEMS} 个烟火模拟"));
     }
     Ok(())
@@ -143,19 +148,24 @@ pub enum SystemTemplate {
     ParticleSystem,
     FireSimulation,
     FirePreset(FirePreset),
+    FluidSystem,
+    FluidPreset(FluidPreset),
 }
 
 /// Append a runnable system without changing the existing systems or resource IDs.
 pub fn add_system(asset: &mut EffectAsset, template: SystemTemplate) -> Result<usize, String> {
-    let fire = !matches!(template, SystemTemplate::ParticleSystem);
-    check_system_capacity(asset, fire)?;
-    let mut draft = asset.clone();
-    let index = draft.systems.len();
     let (name, mut kind) = match template {
         SystemTemplate::ParticleSystem => (
             "ParticleSystem",
             EffectSystemKind::ParticleSystem(Default::default()),
         ),
+        SystemTemplate::FluidSystem => (
+            "FluidSystem",
+            EffectSystemKind::FluidSystem(Default::default()),
+        ),
+        SystemTemplate::FluidPreset(preset) => {
+            (preset.name(), EffectSystemKind::FluidSystem(preset.build()))
+        }
         SystemTemplate::FireSimulation => (
             "FireSimulation",
             EffectSystemKind::FireSimulation(Default::default()),
@@ -165,8 +175,20 @@ pub fn add_system(asset: &mut EffectAsset, template: SystemTemplate) -> Result<u
             EffectSystemKind::FireSimulation(preset.build()),
         ),
     };
+    check_system_capacity(asset, &kind)?;
+    let mut draft = asset.clone();
+    let index = draft.systems.len();
     if let EffectSystemKind::FireSimulation(definition) = &mut kind {
         definition.anchor = draft.anchors.first().ok_or("特效缺少锚点")?.id.clone();
+    }
+    if let EffectSystemKind::FluidSystem(definition) = &mut kind {
+        definition.anchor = draft
+            .anchors
+            .iter()
+            .find(|a| FluidDraw::validate_anchor(a.preview_transform.matrix()).is_ok())
+            .ok_or("浅水模拟需要水平、正等比缩放的锚点")?
+            .id
+            .clone();
     }
     let name = (1..)
         .map(|n| {
@@ -184,7 +206,7 @@ pub fn add_system(asset: &mut EffectAsset, template: SystemTemplate) -> Result<u
         enabled: true,
         kind,
     });
-    if !fire {
+    if matches!(template, SystemTemplate::ParticleSystem) {
         if !draft
             .resources
             .iter()
@@ -201,7 +223,7 @@ pub fn add_system(asset: &mut EffectAsset, template: SystemTemplate) -> Result<u
 
 pub fn duplicate_system(asset: &mut EffectAsset, index: usize) -> Result<usize, String> {
     let mut copy = asset.systems.get(index).cloned().ok_or("特效系统不存在")?;
-    check_system_capacity(asset, copy.fire().is_some())?;
+    check_system_capacity(asset, &copy.kind)?;
     copy.id = new_local_id("system");
     copy.name = format!("{} 副本", copy.name.chars().take(40).collect::<String>());
     // Fire object IDs and force targets are scoped to the containing system.
@@ -216,6 +238,16 @@ pub fn duplicate_system(asset: &mut EffectAsset, index: usize) -> Result<usize, 
     draft.validate().map_err(|e| e.to_string())?;
     *asset = draft;
     Ok(asset.systems.len() - 1)
+}
+
+/// Reorder the projection without changing system or object identities.
+pub fn move_system(asset: &mut EffectAsset, from: usize, to: usize) -> Result<(), String> {
+    if from.max(to) >= asset.systems.len() {
+        return Err("特效系统不存在".into());
+    }
+    let system = asset.systems.remove(from);
+    asset.systems.insert(to, system);
+    Ok(())
 }
 
 pub fn delete_system(asset: &mut EffectAsset, index: usize) -> Result<(), String> {
@@ -476,10 +508,15 @@ pub fn delete_anchor(asset: &mut EffectAsset, anchor_index: usize) -> Result<(),
             .iter()
             .filter_map(EffectSystem::fire)
             .any(|s| s.anchor == anchor_id)
+        || asset
+            .systems
+            .iter()
+            .filter_map(EffectSystem::fluid)
+            .any(|s| s.anchor == anchor_id)
         || asset.surfaces.iter().any(|s| s.anchor == anchor_id)
         || asset.volumes.iter().any(|v| v.anchor == anchor_id);
     if referenced {
-        return Err("该锚点仍被发射器/表面/体积层引用，无法删除".into());
+        return Err("该锚点仍被特效系统、表面或体积层引用，无法删除".into());
     }
     asset.anchors.remove(anchor_index);
     Ok(())

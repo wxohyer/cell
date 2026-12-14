@@ -140,6 +140,12 @@ R13当前证据见[分块FX验证](https://github.com/wxohyer/cell/blob/92fdd4a8
 Apple M4/Metal 8项实际GPU回归通过，同测试体wasm编译通过。它们不替代真实Cell项目播放、
 浏览器运行或用户视觉验收，也不构成每帧性能承诺。
 
+## 浅水面
+
+[SceneFluidRenderer](../src/fluid_scene.rs) 读取每个实例的 [FluidDraw](../../three_d/src/effects/fluid_system.rs) 和相位。求解目标为预热步数加上相位折算的完整 60 Hz 步数。每帧每个水槽最多追赶四步，时间倒退、跨周期、定义或局部风变化时从初值重放。只在呈现回执到达后接受候选状态。运行器双目用同一份候选数据，第二个回执不会重复推进。
+
+每个视图按实际格点数预留 CPU 准备和动态上传预算。水面在不透明阶段写入颜色和深度，后续烟火、粒子可使用同一份深度。当前使用调试材质，隐藏干格，未实现透明折射和粒子与水流的双向作用。
+
 ## 稀疏烟火
 
 Scene 和 Prefab 的 [SceneFireRenderer](../src/fire_scene/runtime.rs) 与解析特效读取同一组冻结输入。

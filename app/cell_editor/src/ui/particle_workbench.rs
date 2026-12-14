@@ -21,7 +21,7 @@ use eui::{UiAction, Widget, WidgetId};
 use eui_components::{
     ActivityBar, ActivityIcon, ImageViewportAction, ImageViewportGestureAction, SideBarHost,
     SideBarPage, ViewportIntent, ViewportNavigationAction, ViewportTransformAction,
-    ViewportTransformKind, Workbench, WorkbenchRegion,
+    ViewportTransformAxis, ViewportTransformKind, Workbench, WorkbenchRegion,
 };
 use math::Vec2;
 use scene_editor_frontend::scene_transform::ModalTransform;
@@ -426,11 +426,15 @@ impl CellEditor {
                 Some((i, lit, bricks, debug, warmup))
             });
         let scene = self.declarative.runtime_mut().scene_mut();
-        let diagnostic = fire_state.and_then(|state| {
-            self.editor_documents
-                .active_effect()?
-                .fire_diagnostics(state.0)
-        });
+        let diagnostic = asset_ref
+            .filter(|_| visual)
+            .and_then(|a| selected.system_index(a))
+            .and_then(|i| {
+                let effect = self.editor_documents.active_effect()?;
+                effect
+                    .fluid_diagnostics(i)
+                    .or_else(|| effect.fire_diagnostics(i))
+            });
         let hierarchy = &mut self.particle_workbench.hierarchy;
         hierarchy.sync(scene, asset_ref, selected, visibility, writable);
         hierarchy.sync_fire_controls(scene, fire_state);
@@ -475,7 +479,11 @@ impl CellEditor {
         let timeline_id = self.particle_workbench.timeline_id;
         let diagnostic = asset_ref
             .and_then(|a| selected.system_index(a))
-            .and_then(|i| effect.fire_diagnostics(i));
+            .and_then(|i| {
+                effect
+                    .fluid_diagnostics(i)
+                    .or_else(|| effect.fire_diagnostics(i))
+            });
         self.declarative
             .runtime_mut()
             .scene_mut()
@@ -545,6 +553,11 @@ impl CellEditor {
         let (version, lease, baseline) = inspector
             .spatial_edit_source()
             .ok_or("请确认特效资源可写，并先应用或取消属性面板的草稿")?;
+        if matches!(target, ParticleTransformTarget::FluidBaffle(_))
+            && kind == ViewportTransformKind::Rotate
+        {
+            return Err("矩形挡板仅可在水池 XZ 平面移动或缩放".into());
+        }
         if matches!(target, ParticleTransformTarget::FireObject { .. }) {
             if kind == ViewportTransformKind::Scale {
                 return Err("请在烟火对象属性中调整尺寸或半径".into());
@@ -560,7 +573,7 @@ impl CellEditor {
             .particle_viewport_size(lease.owner)
             .ok_or("特效视口当前不可见")?;
         let position = self.particle_workbench.pointer.unwrap_or(size * 0.5);
-        let transform = ModalTransform::new(
+        let mut transform = ModalTransform::new(
             kind,
             SceneTransform {
                 translation: transform.translation,
@@ -573,6 +586,9 @@ impl CellEditor {
             position,
         )
         .map_err(|error| error.to_string())?;
+        if matches!(target, ParticleTransformTarget::FluidBaffle(_)) {
+            transform.constrain(ViewportTransformAxis::Y, true);
+        }
         self.particle_workbench.spatial_draft = Some(ParticleSpatialDraft {
             version,
             lease,
@@ -688,6 +704,12 @@ impl CellEditor {
                     };
                     match action {
                         Constrain(axis, plane) => {
+                            if matches!(draft.target, ParticleTransformTarget::FluidBaffle(_))
+                                && axis == ViewportTransformAxis::Y
+                                && !plane
+                            {
+                                return true;
+                            }
                             draft.transform.constrain(axis, plane);
                         }
                         Numeric(ch) => {

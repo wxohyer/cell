@@ -4,8 +4,8 @@ use cell_3d::{
     asset::LocalId,
     effects::{
         EffectAsset, EffectFrame, EffectSystemKind, FireObjectKind, MAX_EFFECT_EMITTERS,
-        MAX_EFFECT_SYSTEMS, MAX_FIRE_OBJECTS, MAX_FIRE_SYSTEMS, MAX_PARTICLES, Motion,
-        ResourceKind, ops::SystemTemplate,
+        MAX_EFFECT_SYSTEMS, MAX_FIRE_OBJECTS, MAX_FIRE_SYSTEMS, MAX_FLUID_SYSTEMS, MAX_PARTICLES,
+        Motion, ResourceKind, ops::SystemTemplate,
     },
 };
 use eui::widgets::ScrollView;
@@ -24,6 +24,7 @@ pub enum ParticleSelection {
     Global,
     System(usize),
     FireObject(usize, usize),
+    FluidBaffle(usize),
     Emitter(usize),
     Path(usize),
     Anchor(usize),
@@ -35,7 +36,7 @@ pub enum ParticleSelection {
 impl ParticleSelection {
     pub fn system_index(&self, asset: &EffectAsset) -> Option<usize> {
         match *self {
-            Self::System(i) | Self::FireObject(i, _) => Some(i),
+            Self::System(i) | Self::FireObject(i, _) | Self::FluidBaffle(i) => Some(i),
             Self::Emitter(i) => asset.emitter_system(i),
             _ => None,
         }
@@ -48,6 +49,11 @@ impl ParticleSelection {
                 .systems
                 .get(i)
                 .map_or_else(|| "global".into(), |s| format!("system:{}", s.id.as_str())),
+            Self::FluidBaffle(i) => asset
+                .systems
+                .get(i)
+                .filter(|s| s.fluid().is_some())
+                .map_or_else(|| "global".into(), |s| format!("baffle:{}", s.id.as_str())),
             Self::FireObject(i, j) => asset
                 .systems
                 .get(i)
@@ -93,6 +99,11 @@ impl ParticleSelection {
                 .iter()
                 .position(|s| s.id.as_str() == id)
                 .map(Self::System),
+            "baffle" => asset
+                .systems
+                .iter()
+                .position(|s| s.id.as_str() == id && s.fluid().is_some())
+                .map(Self::FluidBaffle),
             "object" => asset.systems.iter().enumerate().find_map(|(i, s)| {
                 s.fire()?
                     .objects
@@ -138,6 +149,9 @@ impl ParticleSelection {
         match *self {
             Self::Global => Self::Global,
             Self::System(i) if i < asset.systems.len() => Self::System(i),
+            Self::FluidBaffle(i) if asset.systems.get(i).is_some_and(|s| s.fluid().is_some()) => {
+                Self::FluidBaffle(i)
+            }
             Self::FireObject(i, j)
                 if asset
                     .systems
@@ -284,6 +298,13 @@ impl ParticleVisibilityFilter {
         {
             return;
         }
+        frame.fluid.retain(|draw| {
+            asset
+                .systems
+                .iter()
+                .enumerate()
+                .any(|(i, s)| s.id == draw.system && self.is_system_visible(i, selected, asset))
+        });
         frame
             .particles
             .retain(|p| self.is_emitter_visible(&p.id.emitter, selected, asset));
@@ -345,6 +366,7 @@ struct TreeSystem {
     name: String,
     enabled: bool,
     fire: bool,
+    fluid: Option<(&'static str, u32, bool)>,
     children: Vec<(LocalId, String, bool)>,
 }
 
@@ -356,6 +378,7 @@ pub struct ParticleHierarchyPanel {
     show_all: WidgetId,
     add_particle: WidgetId,
     add_fire: WidgetId,
+    add_fluid: WidgetId,
     add_emitter: WidgetId,
     add_path: WidgetId,
     add_anchor: WidgetId,
@@ -445,10 +468,12 @@ impl ParticleHierarchyPanel {
         let fire_button = compact_toolbar_button("+ 烟火模拟");
         let add_particle = particle_button.id();
         let add_fire = fire_button.id();
+        let fluid_button = compact_toolbar_button("+ 流体系统");
+        let add_fluid = fluid_button.id();
         let mut system_bar = eui::HBox::new();
         system_bar.set_padding(Vec2::ZERO);
         system_bar.set_spacing(4.);
-        for button in [particle_button, fire_button] {
+        for button in [particle_button, fire_button, fluid_button] {
             system_bar
                 .add_child_with_slot(
                     Box::new(button),
@@ -591,6 +616,7 @@ impl ParticleHierarchyPanel {
                 show_all: show_all_id,
                 add_particle,
                 add_fire,
+                add_fluid,
                 add_emitter: add_emitter_id,
                 add_path: add_path_id,
                 add_anchor: add_anchor_id,
@@ -695,6 +721,7 @@ impl ParticleHierarchyPanel {
                 for id in [
                     self.add_particle,
                     self.add_fire,
+                    self.add_fluid,
                     self.add_emitter,
                     self.add_path,
                     self.add_anchor,
@@ -725,7 +752,11 @@ impl ParticleHierarchyPanel {
                     name: s.name.clone(),
                     enabled: s.enabled,
                     fire: s.fire().is_some(),
+                    fluid: s
+                        .fluid()
+                        .map(|f| (f.preset.name(), f.resolution, f.baffle_enabled)),
                     children: match &s.kind {
+                        EffectSystemKind::FluidSystem(_) => Vec::new(),
                         EffectSystemKind::ParticleSystem(p) => p
                             .emitters
                             .iter()
@@ -818,6 +849,13 @@ impl ParticleHierarchyPanel {
             .chain([
                 (self.add_particle, ("+ 粒子系统", can_add && emitter_space)),
                 (
+                    self.add_fluid,
+                    (
+                        "+ 流体系统",
+                        can_add && asset.fluid_count() < MAX_FLUID_SYSTEMS,
+                    ),
+                ),
+                (
                     self.add_fire,
                     (
                         "+ 烟火模拟",
@@ -888,6 +926,11 @@ impl ParticleHierarchyPanel {
             if action.source == self.add_particle {
                 return Some(ParticleHierarchyAction::AddSystem(
                     SystemTemplate::ParticleSystem,
+                ));
+            }
+            if action.source == self.add_fluid {
+                return Some(ParticleHierarchyAction::AddSystem(
+                    SystemTemplate::FluidSystem,
                 ));
             }
             if action.source == self.add_fire {
@@ -1001,8 +1044,12 @@ fn build_tree_nodes(
 
     for (i, system) in asset.systems.iter().enumerate() {
         let is_fire = system.fire().is_some();
+        let fluid = system.fluid();
         let show_all = matches(&system.name)
-            || matches(if is_fire {
+            || fluid.is_some_and(|f| matches(f.preset.name()))
+            || matches(if fluid.is_some() {
+                "流体系统 浅水 FluidSystem"
+            } else if is_fire {
                 "烟火模拟 FireSimulation"
             } else {
                 "粒子系统 ParticleSystem"
@@ -1042,6 +1089,28 @@ fn build_tree_nodes(
                     Some(row)
                 })
                 .collect(),
+            EffectSystemKind::FluidSystem(f) => {
+                if show_all || matches("矩形挡板") {
+                    let key = ParticleSelection::FluidBaffle(i).key(asset);
+                    let mut row = TreeNode::new("矩形挡板")
+                        .with_id(eui::virtual_semantics_id(owner, &key))
+                        .with_key(&key)
+                        .with_icon(TreeNodeIcon::reference(IconRef::from_static(
+                            "cell/resources/mesh-box",
+                        )));
+                    row.secondary = Some(
+                        if f.baffle_enabled {
+                            "碰撞体"
+                        } else {
+                            "已停用"
+                        }
+                        .into(),
+                    );
+                    vec![row]
+                } else {
+                    Vec::new()
+                }
+            }
             EffectSystemKind::FireSimulation(f) => f
                 .objects
                 .iter()
@@ -1073,11 +1142,15 @@ fn build_tree_nodes(
         let visible = visibility.is_system_visible(i, selected, asset);
         let key = format!("system:{}", system.id.as_str());
         let mut row = group_node(owner, &key, &system.name, String::new(), children)
-            .with_icon_beside_toggle(TreeNodeIcon::reference(IconRef::from_static(if is_fire {
-                "cell/resources/fire-simulation"
-            } else {
-                "cell/resources/particle-effect"
-            })))
+            .with_icon_beside_toggle(TreeNodeIcon::reference(IconRef::from_static(
+                if fluid.is_some() {
+                    "cell/resources/mesh-grid"
+                } else if is_fire {
+                    "cell/resources/fire-simulation"
+                } else {
+                    "cell/resources/particle-effect"
+                },
+            )))
             .with_row_action(
                 IconRef::from_static(if visible {
                     "cell/actions/visibility"
@@ -1092,7 +1165,11 @@ fn build_tree_nodes(
                 .to_owned(),
                 system.enabled,
             );
-        row.secondary = (!system.enabled).then(|| "已停用".into());
+        row.secondary = if system.enabled {
+            fluid.map(|f| format!("{}²", f.resolution))
+        } else {
+            Some("已停用".into())
+        };
         roots.push(row);
     }
 
@@ -1271,10 +1348,13 @@ mod layout_tests {
         use cell_3d::effects::ops;
         let mut asset = ops::ParticlePreset::Fountain.build("mixed");
         let fire = ops::add_system(&mut asset, SystemTemplate::FireSimulation).unwrap();
+        let fluid = ops::add_system(&mut asset, SystemTemplate::FluidSystem).unwrap();
+        asset.systems[fluid].name = "浅池".into();
         asset.systems[fire].name = "营火".into();
         asset.systems[0].name = "上升火星".into();
         let owner = TreeView::new().id();
         for (index, icon) in [
+            (fluid, "cell/resources/mesh-grid"),
             (fire, "cell/resources/fire-simulation"),
             (0, "cell/resources/particle-effect"),
         ] {
@@ -1309,6 +1389,37 @@ mod layout_tests {
             emitter_name(&asset, &asset.emitter(0).unwrap().id),
             "water_jet"
         );
+    }
+
+    #[test]
+    fn fluid_visibility_and_baffle_selection_follow_the_system_after_reordering() {
+        use cell_3d::{effects::ops, runtime::TimeSample};
+        let mut asset = ops::ParticlePreset::Fountain.build("mixed");
+        let i = ops::add_system(&mut asset, SystemTemplate::FluidSystem).unwrap();
+        ops::duplicate_system(&mut asset, i).unwrap();
+        let key = ParticleSelection::FluidBaffle(i).key(&asset);
+        ops::move_system(&mut asset, i, 0).unwrap();
+        let selected = ParticleSelection::from_key(&key, &asset).unwrap();
+        assert_eq!(selected, ParticleSelection::FluidBaffle(0));
+        let program = asset.compile().unwrap();
+        let sample = || {
+            program
+                .evaluate(TimeSample::from_ticks(30., 0).unwrap(), &Default::default())
+                .unwrap()
+        };
+        let mut filter = ParticleVisibilityFilter::default();
+        assert!(filter.toggle_key(&ParticleSelection::System(0).key(&asset)));
+        let mut frame = sample();
+        assert_eq!(frame.fluid.len(), 2);
+        filter.filter_frame(&mut frame, &selected, &asset);
+        assert_eq!(frame.fluid.len(), 1);
+        assert_ne!(frame.fluid[0].system, asset.systems[0].id);
+        filter.solo = true;
+        let mut frame = sample();
+        filter.filter_frame(&mut frame, &selected, &asset);
+        assert_eq!(frame.fluid.len(), 1);
+        assert_eq!(frame.fluid[0].system, asset.systems[0].id);
+        assert!(frame.particles.is_empty());
     }
 
     #[test]
@@ -1379,10 +1490,10 @@ mod layout_tests {
             scene.update(size, UiInput::default());
 
             let search = scene.with_widget(panel.search, Widget::bounds).unwrap();
-            let systems = [panel.add_particle, panel.add_fire]
+            let systems = [panel.add_particle, panel.add_fire, panel.add_fluid]
                 .map(|id| scene.with_widget(id, Widget::bounds).unwrap());
             assert!(systems[0].min.y >= search.max.y && systems[0].max.x <= systems[1].min.x);
-            assert!(systems[1].max.x <= width);
+            assert!(systems[1].max.x <= systems[2].min.x && systems[2].max.x <= width);
             let buttons: Vec<_> = [
                 panel.solo,
                 panel.show_all,

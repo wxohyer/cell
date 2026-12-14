@@ -10,10 +10,9 @@ use render::{
     fire_preview::{FireCheckpoint, FirePreview, FirePreviewLimits},
     three_d::StaticCamera,
 };
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use web_time::Instant;
 
-const STEP: Duration = Duration::from_nanos(16_666_667);
 pub(super) const MAX_SIZE: [f32; 2] = [600., 430.];
 
 // 单层最多保留一个返回点，超过预算时直接从头重算。
@@ -160,9 +159,6 @@ pub(super) struct FireEffectPreview {
     layers: Vec<FireLayer>,
     quality: Option<QualityProfile>,
     unsupported: bool,
-    encoded: bool,
-    last_present: Option<Instant>,
-    accrued: Duration,
     sample: Option<(Instant, u32, u32)>,
     metrics: Option<(f64, f64)>,
 }
@@ -517,35 +513,16 @@ impl FireEffectPreview {
         Ok(())
     }
 
-    pub(super) fn mark_encoded(&mut self, encoded: bool) {
-        self.encoded = encoded && self.is_active();
-    }
-
     pub(super) fn presented(
         &mut self,
         now: Instant,
         foreground: bool,
-        clock: &mut PlaybackGroup,
+        clock: &PlaybackGroup,
     ) -> Result<bool, String> {
-        if !std::mem::take(&mut self.encoded) {
+        if !self.is_active() {
             return Ok(false);
         }
-        // 设备繁忙时不积压无限步数。粒子也只前进同样的时长。
-        let elapsed = self
-            .last_present
-            .replace(now)
-            .map_or(Duration::ZERO, |last| now - last);
         let mut changed = false;
-        if clock.playing && foreground && !self.needs_present(clock) {
-            self.accrued = (self.accrued + elapsed.min(STEP * 2)).min(STEP * 2);
-            if self.accrued >= STEP {
-                clock.advance(FIXED_DT).map_err(|e| e.to_string())?;
-                self.accrued -= STEP;
-                changed = true;
-            }
-        } else {
-            self.accrued = Duration::ZERO;
-        }
         let mut steps = 0;
         for layer in self.layers.iter_mut().filter(|l| l.visible) {
             let (count, replaced) = layer.advance_to(layer.target(clock), !clock.playing)?;
@@ -570,9 +547,6 @@ impl FireEffectPreview {
     }
 
     pub(super) fn suspend(&mut self) {
-        self.encoded = false;
-        self.last_present = None;
-        self.accrued = Duration::ZERO;
         self.sample = None;
         self.metrics = None;
     }

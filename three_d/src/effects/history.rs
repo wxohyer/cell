@@ -183,6 +183,7 @@ pub fn diff_effect_assets(before: &EffectAsset, after: &EffectAsset) -> EffectAs
                     || a.name != b.name
                     || a.enabled != b.enabled
                     || a.fire() != b.fire()
+                    || a.fluid() != b.fluid()
                     || match (a.particles(), b.particles()) {
                         (Some(left), Some(right)) => left
                             .emitters

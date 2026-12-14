@@ -1,4 +1,4 @@
-//! Fixed-step, flat-bed shallow water for the independent Fluid Lab.
+//! Fixed-step, flat-bed shallow water for Fluid Lab and effect playback.
 //! Coordinates are in metres on the XZ plane. Cell centres use X-fastest row order.
 mod solver;
 mod sources;
@@ -32,29 +32,27 @@ impl Scene {
         Self::Inlet,
     ];
 
-    fn initial_depth(self, x: f32, z: f32) -> f32 {
+    pub fn base_depth(self) -> f32 {
         match self {
-            Self::Still => 1.0,
-            Self::Ripples => {
-                let r2 = (x - 4.).powi(2) + (z - 4.).powi(2);
-                0.6 + 0.48 * (-r2 / 0.36).exp()
-            }
-            Self::Dam => {
-                if x < 3.0 {
-                    1.1
-                } else {
-                    0.08
-                }
-            }
-            Self::Baffle => {
-                if x < 2.7 {
-                    0.85
-                } else {
-                    0.32
-                }
-            }
+            Self::Still => 1.,
+            Self::Ripples => 0.6,
+            Self::Dam => 0.08,
+            Self::Baffle => 0.32,
             Self::Inlet => 0.,
         }
+    }
+
+    fn initial_depth(self, depth: f32, x: f32, z: f32) -> f32 {
+        depth
+            + match self {
+                Self::Ripples => {
+                    let r2 = (x - 4.).powi(2) + (z - 4.).powi(2);
+                    0.48 * (-r2 / 0.36).exp()
+                }
+                Self::Dam if x < 3. => 1.1 - 0.08,
+                Self::Baffle if x < 2.7 => 0.85 - 0.32,
+                _ => 0.,
+            }
     }
 }
 
@@ -132,6 +130,7 @@ impl std::error::Error for Error {}
 
 /// The published grid is immutable during a step. Two scratch grids alternate
 /// until a complete fixed step can replace it, including all input accounting.
+#[derive(Clone)]
 pub struct Simulation {
     scene: Scene,
     n: usize,
@@ -159,6 +158,14 @@ impl Simulation {
 
     /// Replace the preset's static baffles. Each cell is classified by its centre.
     pub fn with_baffles(n: usize, scene: Scene, baffles: &[Rect]) -> Result<Self, Error> {
+        Self::with_depth(n, scene, scene.base_depth(), baffles)
+    }
+
+    /// Change the background water level while preserving the preset height offsets.
+    pub fn with_depth(n: usize, scene: Scene, depth: f32, baffles: &[Rect]) -> Result<Self, Error> {
+        if !(0.0..=2.).contains(&depth) {
+            return Err(Error::Controls);
+        }
         if !(16..=256).contains(&n) {
             return Err(Error::Resolution);
         }
@@ -181,7 +188,7 @@ impl Simulation {
                     0.
                 } else {
                     ports.register(cells.len(), x, z);
-                    scene.initial_depth(x, z)
+                    scene.initial_depth(depth, x, z)
                 };
                 cells.push(Cell {
                     h,

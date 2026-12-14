@@ -1,6 +1,6 @@
 # Cell 浅水内核
 
-`cell_fluid` 是独立的无窗口 CPU 求解器。启动窗口与水面绘制见 [Fluid Lab](../arena/fluid_lab/README.md)。内核不依赖 GPU、编辑器、项目或烟火引擎，当前没有 Effect 资产入口。
+`cell_fluid` 是独立的无窗口 CPU 求解器。启动窗口与水面绘制见 [Fluid Lab](../arena/fluid_lab/README.md)。内核不依赖 GPU、编辑器、项目或烟火引擎。[FluidSystem 定义](../three_d/docs/effect-fields.md#fluidsystem-浅水槽)提供 Effect 资产入口，工作台、Scene、Prefab 和运行器通过[同一条绘制路径](../render/docs/courseware-effects.md#浅水面)调用内核。
 
 ## 使用
 

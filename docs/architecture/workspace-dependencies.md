@@ -438,6 +438,7 @@ flowchart LR
     p64 -->|"normal"| p63
     p65 -->|"normal"| p12
     p65 -->|"normal"| p25
+    p65 -->|"normal"| p27
     p65 -->|"normal"| p32
     p65 -->|"dev"| p34
     p65 -->|"dev"| p48
@@ -584,6 +585,7 @@ flowchart LR
 - `fire_editor -> cell_fire`: 属性和场景编辑使用引擎的对象类型。
 - `fire_editor -> cell_fire_lab`: 编辑器复用试炼的原生预览宿主、舞台和播放控制。
 - `render -> cell_fire`: 通用烟火预览管理 GPU 场和体积合成，调用独立引擎求解。
+- `render -> cell_fluid`: 预览与场景按实例驱动独立浅水求解器，绘制相同的已完成液面。
 - `scene_editor_frontend -> cell_player`: Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.
 - `scene_editor_frontend -> cell_semantics`: Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain.
 - `scene_view -> cell_player`: Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.

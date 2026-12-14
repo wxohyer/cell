@@ -50,22 +50,28 @@ impl StereoSceneExecutionView {
         if eyes[0].image == eyes[1].image {
             return Err("stereo eyes require distinct target images".into());
         }
+        // A stereo pair has one simulation but independent view uniforms and depth targets.
+        let mut shared = None;
         for (view, eye) in self.eyes.iter_mut().zip(eyes) {
             view.encode_camera(
                 frame,
                 eye.image,
                 eye.bounds,
                 runtime,
-                ViewCameraSource::Eye(eye.pose),
+                ViewCameraSource::Eye(eye.pose, shared.take()),
                 textures,
             )?;
+            shared = view.gpu.as_ref().map(|gpu| (gpu.run, gpu.fluid.clock()));
         }
         Ok(())
     }
 }
 enum ViewCameraSource {
     Observer(OrbitCamera),
-    Eye(crate::scene::camera::ViewCameraPose),
+    Eye(
+        crate::scene::camera::ViewCameraPose,
+        Option<(SceneRunId, render::fluid_scene::FluidClock)>,
+    ),
 }
 
 pub type WorldTextures = std::collections::BTreeMap<
@@ -107,6 +113,7 @@ struct RuntimeGpu {
     view: StaticSceneView,
     effects: EffectRenderer,
     fire: render::fire_scene::SceneFireRenderer,
+    fluid: render::fluid_scene::SceneFluidRenderer,
     gaussian: GaussianRenderer,
     gaussian_source: Option<Arc<cell_3d::gaussian::GaussianCloud>>,
     sample: Option<cell_3d::runtime::TimeSample>,
@@ -418,7 +425,9 @@ impl SceneExecutionView {
     }
     /// A paused seek can still need simulation steps after the next present.
     pub fn fire_needs_redraw(&self) -> bool {
-        self.gpu.as_ref().is_some_and(|gpu| gpu.fire.needs_redraw())
+        self.gpu
+            .as_ref()
+            .is_some_and(|gpu| gpu.fire.needs_redraw() || gpu.fluid.needs_redraw())
     }
     /// CPU preparation only; GPU waits are woken by Host completion polling.
     pub fn cpu_preparation_pending(&self) -> bool {
@@ -463,6 +472,7 @@ impl SceneExecutionView {
                 && !gpu.deferred_frame
                 && !gpu.renderer.streamed_status().pending
                 && !gpu.fire.pending()
+                && !gpu.fluid.pending()
                 && gpu.effects.pending_resources() == 0
                 && gpu.rendered.is_some_and(|key| {
                     key.0 == gpu.renderer.stats().update_generation
@@ -508,6 +518,7 @@ impl SceneExecutionView {
     pub fn world_view_presented(&mut self) -> Option<Arc<super::world_ui::WorldUiPresentation>> {
         let gpu = self.gpu.as_mut()?;
         gpu.fire.presented();
+        gpu.fluid.presented();
         gpu.awaiting_world_present = false;
         gpu.world_input.clone()
     }
@@ -542,6 +553,9 @@ impl SceneExecutionView {
         textures: &WorldTextures,
     ) -> Result<(), String> {
         self.initialization_deferred = false;
+        if let Some(gpu) = &mut self.gpu {
+            gpu.fluid.mark_encoded(false);
+        }
         let Some(snapshot) = runtime.render_snapshot() else {
             self.clear();
             frame.images.unregister(image);
@@ -622,6 +636,7 @@ impl SceneExecutionView {
                 view,
                 effects,
                 fire: Default::default(),
+                fluid: Default::default(),
                 gaussian,
                 gaussian_source,
                 sample: None,
@@ -641,6 +656,11 @@ impl SceneExecutionView {
             });
         }
         let gpu = self.gpu.as_mut().unwrap();
+        if let ViewCameraSource::Eye(_, Some((left_run, clock))) = &view_camera
+            && *left_run == run
+        {
+            gpu.fluid.set_clock(clock.clone());
+        }
         if gpu.plan != plan {
             gpu.plan = plan;
             gpu.rendered = None;
@@ -738,7 +758,7 @@ impl SceneExecutionView {
             StaticViewLimits::default(),
         )?;
         let camera_pose = match view_camera {
-            ViewCameraSource::Eye(pose) => pose,
+            ViewCameraSource::Eye(pose, _) => pose,
             ViewCameraSource::Observer(observer) => self
                 .camera_plan
                 .as_ref()
@@ -770,6 +790,7 @@ impl SceneExecutionView {
                 .is_none_or(|p| p.viewport == bounds)
             && gpu.rendered == Some(render_key)
             && !gpu.fire.pending()
+            && !gpu.fluid.pending()
             && gpu.effects.pending_resources() == 0
             && !gpu.gaussian.cpu_preparation_pending()
             && frame.images.get(image).is_some_and(|target| {
@@ -920,6 +941,19 @@ impl SceneExecutionView {
             None
         };
         let mut overlay_error = None;
+        let Some(_) = gpu.fluid.prepare(
+            frame.context,
+            &snapshot.effect_inputs,
+            camera,
+            &mut gpu.view,
+            frame.resources,
+            frame.pins,
+            gpu.renderer.consumer(),
+        )?
+        else {
+            gpu.deferred_frame = true;
+            return Ok(());
+        };
         let fire = gpu.fire.prepare(
             frame.context,
             &snapshot.effect_inputs,
@@ -998,10 +1032,13 @@ impl SceneExecutionView {
             .map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.fire.mark_encoded(result.is_ok());
+        gpu.fluid.mark_encoded(result.is_ok());
         if result.is_ok() {
             gpu.rendered = Some(render_key);
-            gpu.awaiting_world_present =
-                fire || !world_keys.is_empty() || !gpu.world_keys.is_empty();
+            gpu.awaiting_world_present = fire
+                || gpu.fluid.awaiting_present()
+                || !world_keys.is_empty()
+                || !gpu.world_keys.is_empty();
             gpu.world_keys = world_keys;
             gpu.world_input = (!input_panels.is_empty()).then(|| {
                 Arc::new(super::world_ui::WorldUiPresentation {

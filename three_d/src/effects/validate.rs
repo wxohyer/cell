@@ -74,6 +74,7 @@ impl EffectAsset {
             || self.paths.len() > 8
             || self.systems.len() > MAX_EFFECT_SYSTEMS
             || self.fire_count() > MAX_FIRE_SYSTEMS
+            || self.fluid_count() > MAX_FLUID_SYSTEMS
             || self.emitter_count() > MAX_EFFECT_EMITTERS
             || self.surfaces.len() > 4
             || self.volumes.len() > MAX_VOLUMES
@@ -93,6 +94,15 @@ impl EffectAsset {
                 crate::asset::text_valid(&system.name, 128),
                 "effect system name",
             )?;
+            if let Some(fluid) = system.fluid() {
+                let anchor = self
+                    .anchors
+                    .iter()
+                    .find(|a| a.id == fluid.anchor)
+                    .ok_or(AssetError::Invalid("fluid anchor"))?;
+                FluidDraw::validate_anchor(anchor.preview_transform.matrix())?;
+                fluid.validate()?;
+            }
             if let Some(fire) = system.fire() {
                 self.anchor(&fire.anchor)?;
                 fire.validate()?;

@@ -5,6 +5,7 @@ use super::*;
 use crate::core::shared_gpu_pool::SharedGpuResource;
 
 pub(super) struct PassContext<'a> {
+    pub fluid: Option<&'a crate::fluid_scene::PreparedFluid>,
     pub width: u32,
     pub height: u32,
     pub clear: [f64; 4],
@@ -323,6 +324,12 @@ impl StaticSceneRenderer {
                         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.set_vertex_buffer(2, geometry.skin_vertices.slice(..));
                         pass.draw_indexed(0..count, 0, batch.start..batch.start + batch.count);
+                    }
+                    // Dynamic surfaces join opaque geometry before the depth snapshot.
+                    if sub_stage == Stage::Opaque
+                        && let Some(fluid) = ctx.fluid
+                    {
+                        fluid.draw(&mut pass, stats);
                     }
                 }
                 Stage::LinearOverlay => {

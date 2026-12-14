@@ -148,6 +148,7 @@ fn managed_camera() -> EffectCamera {
 fn one_particle() -> EffectFrame {
     EffectFrame {
         fire: vec![],
+        fluid: vec![],
         volumes: vec![],
         particles: vec![particle(0, 0.2, [1.; 4], BlendMode::Alpha)],
         surfaces: vec![],
@@ -358,6 +359,7 @@ async fn regression() {
     camera.right = [-1., 0., 0.];
     let mut frame = EffectFrame {
         fire: vec![],
+        fluid: vec![],
         volumes: vec![],
         particles: vec![
             particle(2, 0.2, [0., 1., 0., 0.5], BlendMode::Alpha),
@@ -406,12 +408,14 @@ async fn regression() {
     // Equal-depth sorting remains deterministic across independent effect namespaces.
     let red = EffectFrame {
         fire: vec![],
+        fluid: vec![],
         volumes: vec![],
         particles: vec![particle(0, 0.3, [1., 0., 0., 0.5], BlendMode::Alpha)],
         surfaces: vec![],
     };
     let green = EffectFrame {
         fire: vec![],
+        fluid: vec![],
         volumes: vec![],
         particles: vec![particle(0, 0.3, [0., 1., 0., 0.5], BlendMode::Alpha)],
         surfaces: vec![],
@@ -442,6 +446,7 @@ async fn regression() {
     let gray = resources(1, 1, vec![128, 128, 128, 128]);
     let frame = EffectFrame {
         fire: vec![],
+        fluid: vec![],
         volumes: vec![],
         particles: vec![particle(0, 0.2, [1., 0., 0., 0.5], BlendMode::Additive)],
         surfaces: vec![],
@@ -476,6 +481,7 @@ async fn regression() {
     out.time_seconds = 0.173;
     let frame = EffectFrame {
         fire: vec![],
+        fluid: vec![],
         volumes: vec![],
         particles: vec![],
         surfaces: vec![SurfaceDraw {
@@ -546,6 +552,7 @@ async fn regression() {
     };
     let cylinder = EffectFrame {
         fire: vec![],
+        fluid: vec![],
         volumes: vec![],
         particles: vec![],
         surfaces: vec![surface.clone()],
@@ -578,6 +585,7 @@ async fn regression() {
     );
     let mesh = EffectFrame {
         fire: vec![],
+        fluid: vec![],
         volumes: vec![],
         particles: vec![],
         surfaces: vec![SurfaceDraw {
@@ -617,6 +625,7 @@ async fn regression() {
     assert_eq!(tiny.resident_bytes(), (0, 0));
     let simple = EffectFrame {
         fire: vec![],
+        fluid: vec![],
         volumes: vec![],
         particles: vec![particle(0, 0.2, [1., 0., 0., 1.], BlendMode::Alpha)],
         surfaces: vec![],
@@ -1118,6 +1127,7 @@ async fn managed_fx_shares_static_full_mips_and_verified_proxy_without_proof_byp
 
     let mesh = EffectFrame {
         fire: vec![],
+        fluid: vec![],
         volumes: vec![],
         particles: vec![],
         surfaces: vec![SurfaceDraw {
@@ -1866,6 +1876,7 @@ async fn streamed_fx_proxy_buffers_match_legacy_quad_cylinder_and_model_pixels()
     ] {
         let frame = EffectFrame {
             fire: vec![],
+            fluid: vec![],
             volumes: vec![],
             particles: vec![],
             surfaces: vec![SurfaceDraw {
@@ -2042,6 +2053,7 @@ async fn volume_linear_atlas_depth_and_frozen_seek() {
     let gray = resources(4, 2, [128, 128, 128, 255].repeat(8));
     let mut frame = EffectFrame {
         fire: vec![],
+        fluid: vec![],
         volumes: vec![test_volume()],
         particles: vec![],
         surfaces: vec![],
@@ -2191,6 +2203,7 @@ async fn volume_mask_voxel_centers_and_trilinear_impulse() {
     gas.optics.extinction = 10_000.;
     let mut frame = EffectFrame {
         fire: vec![],
+        fluid: vec![],
         volumes: vec![gas],
         particles: vec![],
         surfaces: vec![],

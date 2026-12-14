@@ -1,6 +1,6 @@
 //! Effect owns shared resources and the clock. Each system owns its simulation
 //! data. Flattened emitter indices exist only for the current UI projection.
-use super::{EffectAsset, Emitter, FireSimulationDefinition};
+use super::{EffectAsset, Emitter, FireSimulationDefinition, FluidSystemDefinition};
 use crate::asset::LocalId;
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +47,7 @@ pub struct EffectSystem {
 pub enum EffectSystemKind {
     ParticleSystem(ParticleSystemDefinition),
     FireSimulation(FireSimulationDefinition),
+    FluidSystem(FluidSystemDefinition),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -80,6 +81,20 @@ impl EffectSystem {
         }
     }
 
+    pub fn fluid(&self) -> Option<&FluidSystemDefinition> {
+        match &self.kind {
+            EffectSystemKind::FluidSystem(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn fluid_mut(&mut self) -> Option<&mut FluidSystemDefinition> {
+        match &mut self.kind {
+            EffectSystemKind::FluidSystem(value) => Some(value),
+            _ => None,
+        }
+    }
+
     pub fn fire(&self) -> Option<&FireSimulationDefinition> {
         match &self.kind {
             EffectSystemKind::FireSimulation(value) => Some(value),
@@ -96,6 +111,14 @@ impl EffectSystem {
 }
 
 impl EffectAsset {
+    pub fn has_fluid(&self) -> bool {
+        self.systems.iter().any(|s| s.fluid().is_some())
+    }
+
+    pub fn fluid_count(&self) -> usize {
+        self.systems.iter().filter_map(EffectSystem::fluid).count()
+    }
+
     pub fn has_fire(&self) -> bool {
         self.systems.iter().any(|s| s.fire().is_some())
     }

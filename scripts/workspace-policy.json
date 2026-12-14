@@ -92,6 +92,7 @@
     "render": [
       "cell_3d",
       "cell_fire",
+      "cell_fluid",
       "cell_core",
       "eui",
       "input",
@@ -499,6 +500,7 @@
     "cell_fluid_lab -> cell_fluid": "流体试验场通过独立浅水内核运行五种场景和固定步验证。",
     "cell_fire_lab -> cell_fire": "演示宿主调用通用场景、求解和体积渲染接口。",
     "cell_fire_lab -> render": "试炼与正式 Effect 视口共享稀疏烟火 GPU 预览。",
+    "render -> cell_fluid": "预览与场景按实例驱动独立浅水求解器，绘制相同的已完成液面。",
     "render -> cell_fire": "通用烟火预览管理 GPU 场和体积合成，调用独立引擎求解。",
     "asset_preview -> cell_fire": "将正式授权 Effect 的数值投影为可丢弃的临时模拟场。",
     "fire_editor -> cell_fire": "属性和场景编辑使用引擎的对象类型。",

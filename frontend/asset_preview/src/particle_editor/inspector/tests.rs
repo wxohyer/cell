@@ -276,3 +276,104 @@ fn changing_fire_anchor_only_rebinds_the_selected_system() {
     assert_eq!(draft.systems[0], before.systems[0]);
     draft.validate().unwrap();
 }
+
+#[test]
+fn fluid_edits_share_the_draft_and_submit_once() {
+    use FluidField::*;
+    use cell_3d::effects::FluidPreset;
+    let (mut ui, mut panel) = inspector();
+    let original = panel.draft().unwrap().clone();
+    assert!(panel.add_system(&mut ui, ops::SystemTemplate::FluidSystem));
+    let added = panel.draft().unwrap().clone();
+    let source = panel.number_widget(NumField::Fluid(Depth));
+    panel.action(&mut ui, &UiAction::new(source, UiActionKind::EditStarted));
+    for depth in [0.5, 0.8, 1.1] {
+        panel.action(
+            &mut ui,
+            &UiAction::new(source, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Number(depth)),
+        );
+        assert_eq!(
+            panel.preview_candidate().unwrap().2.systems[1]
+                .fluid()
+                .unwrap()
+                .initial_depth,
+            depth as f32
+        );
+    }
+    panel.action(&mut ui, &UiAction::new(source, UiActionKind::EditCancelled));
+    assert_eq!(panel.draft(), Some(&added));
+    assert!(panel.undo(&mut ui));
+    assert_eq!(panel.draft(), Some(&original));
+    assert!(panel.redo(&mut ui));
+    assert!(panel.cancel(&mut ui));
+    assert_eq!(panel.draft(), Some(&original));
+
+    assert!(panel.add_system(&mut ui, ops::SystemTemplate::FluidSystem));
+    let baffle = FluidPreset::ALL
+        .iter()
+        .position(|p| *p == FluidPreset::Baffle)
+        .unwrap();
+    panel.action(&mut ui, &option(&panel, panel.systems.fluid.grid, 0));
+    panel.action(&mut ui, &option(&panel, panel.systems.fluid.preset, baffle));
+    let stale = option(&panel, panel.systems.fluid.grid, 2);
+    let edit = |panel: &mut ParticleInspector, ui: &mut DeclarativeUi, key, value| {
+        let id = panel.number_widget(NumField::Fluid(key));
+        panel.action(ui, &UiAction::new(id, UiActionKind::EditStarted));
+        panel.action(
+            ui,
+            &UiAction::new(id, UiActionKind::EditConfirmed)
+                .with_value(UiActionValue::Number(value)),
+        );
+    };
+    for (key, value) in [
+        (Depth, 1.),
+        (Inflow, 2.),
+        (Outflow, 0.5),
+        (Force(1), -0.5),
+        (Damping, 0.02),
+        (Prewarm, 120.),
+        (Interval, 240.),
+    ] {
+        edit(&mut panel, &mut ui, key, value);
+    }
+    panel.set_selected(&mut ui, ParticleSelection::FluidBaffle(1));
+    edit(&mut panel, &mut ui, Size(1), 3.);
+    edit(&mut panel, &mut ui, Center(1), 1.);
+    edit(&mut panel, &mut ui, Center(1), 3.5);
+    assert_eq!(
+        panel.draft().unwrap().systems[1]
+            .fluid()
+            .unwrap()
+            .baffle_center,
+        [0., 1.]
+    );
+    panel.set_selected(&mut ui, ParticleSelection::System(1));
+    panel.action(&mut ui, &stale);
+    panel.action(
+        &mut ui,
+        &UiAction::new(panel.systems.up, UiActionKind::Activated),
+    );
+    let Some(EffectAuthorDecision::Apply(request)) = panel.apply(&mut ui) else {
+        panic!("apply")
+    };
+    assert_eq!(request.definition.systems[1], original.systems[0]);
+    let f = request.definition.systems[0].fluid().unwrap();
+    assert_eq!(f.preset, FluidPreset::Baffle);
+    assert!(f.baffle_enabled);
+    assert_eq!(f.baffle_size, [0.8, 3.]);
+    assert_eq!(f.resolution, 64);
+    assert_eq!(f.prewarm_steps, 120);
+    assert_eq!(f.pulse_interval_ticks, 240);
+    assert_eq!(f.force, [0., -0.5]);
+    assert_eq!(
+        (f.initial_depth, f.inflow, f.outflow, f.damping),
+        (1., 2., 0.5, 0.02)
+    );
+    assert!(
+        request
+            .semantic_request(SystemIdGenerator.generate())
+            .is_ok()
+    );
+    assert!(panel.apply(&mut ui).is_none());
+}

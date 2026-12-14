@@ -362,14 +362,16 @@ fn document_scene_mixed_effect_never_saved_source_binds_and_drops() {
         assert_eq!(app.project_controller.active_document().unwrap().0, asset);
     };
     open(app, effect);
-    let add = find(app.declarative.runtime().scene().root(), &|widget| {
-        widget
-            .as_any()
-            .downcast_ref::<eui::Button>()
-            .is_some_and(|button| button.label() == "+ 烟火模拟")
-    })
-    .expect("FireSimulation command");
-    assert!(app.handle_particle_workbench_action(&UiAction::new(add, UiActionKind::Activated)));
+    for label in ["+ 烟火模拟", "+ 流体系统"] {
+        let add = find(app.declarative.runtime().scene().root(), &|widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::Button>()
+                .is_some_and(|button| button.label() == label)
+        })
+        .unwrap_or_else(|| panic!("missing hierarchy command {label}"));
+        assert!(app.handle_particle_workbench_action(&UiAction::new(add, UiActionKind::Activated)));
+    }
     app.handle_particle_titlebar_action(PrimaryAction::ParticleApply)
         .unwrap();
     blueprint_tests::settle(app, None);
@@ -418,11 +420,9 @@ fn document_scene_mixed_effect_never_saved_source_binds_and_drops() {
     never_saved(app);
     let frames = scene_samples(app, 30.);
     assert_eq!(frames.len(), 2);
-    assert!(
-        frames
-            .iter()
-            .all(|frame| !frame.particles.is_empty() && !frame.fire.is_empty())
-    );
+    assert!(frames.iter().all(|frame| !frame.particles.is_empty()
+        && !frame.fire.is_empty()
+        && frame.fluid.len() == 1));
 }
 
 #[test]
@@ -462,6 +462,7 @@ fn document_scene_mixed_effect_dialog_and_drop_in_scene_and_prefab() {
         unreachable!()
     };
     ops::add_system(fx, SystemTemplate::FireSimulation).unwrap();
+    ops::add_system(fx, SystemTemplate::FluidSystem).unwrap();
     let asset = |id, path: &str, kind, bytes| db::AssetImport {
         id,
         kind,
@@ -579,11 +580,9 @@ fn document_scene_mixed_effect_dialog_and_drop_in_scene_and_prefab() {
         settle(&mut app, Some(dropped));
         let frames = scene_samples(&app, 30.);
         assert_eq!(frames.len(), 2);
-        assert!(
-            frames
-                .iter()
-                .all(|frame| !frame.particles.is_empty() && !frame.fire.is_empty())
-        );
+        assert!(frames.iter().all(|frame| !frame.particles.is_empty()
+            && !frame.fire.is_empty()
+            && frame.fluid.len() == 1));
     }
     let saved = app.project_controller.save_project();
     settle(&mut app, Some(saved));
@@ -601,11 +600,9 @@ fn document_scene_mixed_effect_dialog_and_drop_in_scene_and_prefab() {
     );
     let frames = scene_samples(&fixture.app, 30.);
     assert_eq!(frames.len(), 4);
-    assert!(
-        frames
-            .iter()
-            .all(|frame| !frame.particles.is_empty() && !frame.fire.is_empty())
-    );
+    assert!(frames.iter().all(|frame| !frame.particles.is_empty()
+        && !frame.fire.is_empty()
+        && frame.fluid.len() == 1));
 }
 
 #[test]

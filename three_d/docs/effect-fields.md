@@ -1,7 +1,7 @@
 # Effect 公共物理场
 
-[fields](../src/effects/fields.rs) 定义一次固定步可见的物理量。ParticleSystem 和 FireSimulation 继续独立求解。
-现有弹道粒子与烟火共用均匀风的采样值及变换规则。动态场提供 CPU 查询和反馈接口，场景接入方负责提供真实数据并驱动求解器。
+[fields](../src/effects/fields.rs) 定义一次固定步可见的物理量。ParticleSystem、FireSimulation 和 FluidSystem 各自独立求解。
+弹道粒子、烟火与浅水共用均匀风。动态场提供 CPU 查询和反馈接口，场景接入方负责提供真实数据并驱动求解器。
 协议不持有 GPU 资源，不增加 Effect 资产字段、系统类型或编辑器菜单。
 
 ## 一步内的顺序
@@ -27,11 +27,27 @@
 
 `EffectWind` 是全局加速度。弹道粒子在世界空间加上 ½at²，路径运动保持原行为。烟火经逆变换后将幅值限制在 49.999 m/s² 内，沿用 `FireDraw.local_wind`。动态场绑定中不要重复注册这份风。速度场若用于拖曳，由接收方计算速度差和响应时间。
 
-## FluidSystem 接入顺序
+## FluidSystem 浅水槽
 
-- **现有参照实现**　[FluidGrid](../src/effects/fields/fluid.rs) 借用最多 262,144 个稠密单元，X 方向连续。原点是网格最小角，单元中心存速度和相对密度。采样域下界包含、上界排除，内部三线性插值，最外半格延用最近中心值。
-- **场景与 GPU 对照**　接入方在已接受的求解步绑定真实速度、密度与碰撞输入。保持页表与纹理的原有所有权，按同一采样语义在 GPU 侧实现。用同一组查询点对比 CPU 网格、稀疏空洞、锚点和混合结果，无须逐帧回读整张网格。
-- **独立求解**　后续由 FluidSystem 持有网格、时间推进和反馈处理。先验证静止、匀速、边界、固定步回放、重建及资源预算，再接 Scene 和 Prefab。当前网格只读取给定数据，不推进液体。
-- **作者能力**　求解器可用后单独评审资产字段、迁移与回退，再同步实现校验、Project Command、Draft、历史和保存重开，最后开放 Hierarchy 和 Inspector。
+[浅水定义](../src/effects/fluid_system.rs) 对应 [Effect v1](effect-format-v1.schema.json) 的 `kind.type = fluid_system`。
+单个 Effect 最多包含 4 个浅水系统，禁用项也占用名额。系统复制时分配新的系统 ID，重排不改变 ID。
+空资源槽合法。GUI 和无窗口操作都通过 `effect.replace_document` 确认作品。仅对支持该分支的运行器发布含浅水的效果。
+[水面波纹样本](../src/effects/fixtures/shallow-water.fx) 展示了完整字段。
+
+| 字段 | 单位与规则 |
+| --- | --- |
+| `anchor` | 锚点位于水平平底槽的底面中心，局部 X、Z 范围各为 −4 至 4 m，Y 向上。允许平移、绕 Y 旋转和正等比缩放。预览和最终挂载时都检查变换。 |
+| `preset`、`resolution` | 静水、波纹、开闸、挡板、注排水五种初始剖面。正方形网格每边取 64、128 或 256，默认波纹和 128。 |
+| `initial_depth`、`inflow`、`outflow` | 基础水深 0 至 2 m。入口流量与出口最大流量各为 0 至 4 m³/s。 |
+| `force`、`damping` | 局部 X、Z 上的加速度分别为 −8 至 8 m/s²。世界风经锚点逆变换投影到 XZ，与作者加速度相加后按轴限制到同一范围。阻尼取 0 至 10。 |
+| `baffle_enabled`、`baffle_center`、`baffle_size` | 矩形挡板以局部 XZ 米制坐标指定中心和全长。各边 0.125 至 7.75 m，关闭时也须完全在槽内。 |
+| `pulse_interval_ticks`、`prewarm_steps` | 周期扰动每 12 至 7200 个 120 Hz tick 触发一次，0 关闭。预热取 0 至 600 个 60 Hz 固定步，预热结束后开始计算扰动周期。 |
+
+`EffectFrame.fluid` 的 `FluidDraw` 携带冻结的系统定义、姿态、局部风、种子、着色、周期和相位。宿主将参数交给 [cell_fluid](../../fluid/README.md)。
+缩放作用于呈现变换，求解域保持局部尺寸。模拟状态、进度和上传网格不写入作品。
+
+公共场的 [FluidGrid](../src/effects/fields/fluid.rs) 是独立的只读三维采样参照，借用最多 262,144 个稠密单元，X 方向连续。
+原点是网格最小角，单元中心存速度和相对密度。采样域下界包含、上界排除，内部三线性插值，最外半格延用最近中心值。
+目前浅水求解器没有把水深或速度注册为动态场，也没有粒子或烟火的双向反馈。
 
 [测试样例](../src/effects/fields/tests.rs) 包含营火与飞火混合帧、旋转和非均匀缩放、镜像、空场、实测零、越界、重建和下一步反馈。可运行 `cargo test --locked -p cell_3d --lib effects::fields`。

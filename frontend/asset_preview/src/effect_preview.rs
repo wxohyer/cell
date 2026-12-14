@@ -9,13 +9,44 @@ use cell_3d::asset::*;
 use cell_3d::{effects::*, projection::WorldBounds, runtime::TimeSample};
 use cell_graphics::paint_image::ExternalImageId;
 use effect_render_shared::{
-    build_render_resources, program_bounds, resolve, simulation_bounds, transformed_bounds, union,
+    build_render_resources, fluid_bounds, program_bounds, resolve, simulation_bounds,
+    transformed_bounds, union,
 };
 use eui_winit::UiGpuFrame;
 use math::{Rect, Vec2};
 use render::{effects::*, three_d::*};
 use scene_editor::AssetResourceSnapshot;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
+use web_time::Instant;
+
+/// All simulations follow the same document clock. Only a successfully
+/// encoded frame may consume a presentation receipt, at most once.
+#[derive(Default)]
+struct SimulationPlayback {
+    encoded: bool,
+    last_present: Option<Instant>,
+    accrued: Duration,
+}
+
+impl SimulationPlayback {
+    fn step_due(&mut self, now: Instant, running: bool) -> bool {
+        const STEP: Duration = Duration::from_nanos(16_666_667);
+        let elapsed = self
+            .last_present
+            .replace(now)
+            .map_or(Duration::ZERO, |last| now - last);
+        if !running {
+            self.accrued = Duration::ZERO;
+            return false;
+        }
+        self.accrued = (self.accrued + elapsed.min(STEP * 2)).min(STEP * 2);
+        if self.accrued < STEP {
+            return false;
+        }
+        self.accrued -= STEP;
+        true
+    }
+}
 
 /// 将授权特效资源及采样帧投影到共享 GPU 的预览器，缓存最近成功样本。
 pub struct EffectPreview {
@@ -41,6 +72,7 @@ pub struct EffectPreview {
     sampled: Option<(TimeSample, usize)>,
     visibility: ParticleVisibilityFilter,
     selected: ParticleSelection,
+    playback: SimulationPlayback,
     pub(super) fire: FireEffectPreview,
     #[cfg(test)]
     sample_evaluations: u64,
@@ -51,6 +83,7 @@ struct PreviewGpu {
     scene: StaticSceneRenderer,
     view: StaticSceneView,
     effects: EffectRenderer,
+    fluid: render::fluid_scene::SceneFluidRenderer,
 }
 impl Default for EffectPreview {
     fn default() -> Self {
@@ -77,6 +110,7 @@ impl Default for EffectPreview {
             sampled: None,
             visibility: ParticleVisibilityFilter::default(),
             selected: ParticleSelection::Global,
+            playback: Default::default(),
             fire: FireEffectPreview::default(),
             #[cfg(test)]
             sample_evaluations: 0,
@@ -87,9 +121,9 @@ impl EffectPreview {
     /// Install render data from the runtime's frozen, supplied Effect. This
     /// path never advances time or reads the author's currently open document.
     pub fn set_frozen_builtin_effect(&mut self, asset: &EffectAsset) -> Result<(), String> {
-        if asset.has_fire() || !Self::uses_builtin_resources(asset) {
+        if asset.has_fire() || asset.has_fluid() || !Self::uses_builtin_resources(asset) {
             return Err(
-                "当前独立蓝图试跑只支持内置粒子资源；资产引用和程序火焰请使用作者预览".into(),
+                "当前独立蓝图试跑只支持内置粒子资源；资产引用、烟火与浅水请使用作者预览".into(),
             );
         }
         self.install_builtin_program(asset)
@@ -117,6 +151,7 @@ impl EffectPreview {
         self.guide_frame = Default::default();
         self.guide_resources = Default::default();
         self.gpu = None;
+        self.playback = Default::default();
         self.fire = FireEffectPreview::default();
         self.bounds = None;
     }
@@ -150,6 +185,13 @@ impl EffectPreview {
             .and_then(|asset| {
                 if let ParticleSelection::System(i) = self.selected {
                     let system = asset.systems.get(i)?;
+                    if let Some(fluid) = system.fluid() {
+                        let anchor = asset.anchors.iter().find(|a| a.id == fluid.anchor)?;
+                        return Some(transformed_bounds(
+                            fluid_bounds(fluid),
+                            anchor.preview_transform.matrix(),
+                        ));
+                    }
                     if let Some(fire) = system.fire() {
                         let anchor = asset.anchors.iter().find(|a| a.id == fire.anchor)?;
                         return Some(transformed_bounds(
@@ -361,6 +403,8 @@ impl EffectPreview {
     ) -> Result<(), String> {
         let bounds = program_bounds(&program, resources.as_ref().unwrap_or(&self.resources))?;
         let asset = program.asset();
+        self.fit_requested |=
+            asset.has_fluid() && !self.asset().is_some_and(EffectAsset::has_fluid);
         let had_fire = self.fire.is_active();
         self.fire.update(asset)?;
         self.spatial_draft = None;
@@ -438,12 +482,60 @@ impl EffectPreview {
         self.sampled = Some((time, count));
         Ok(count)
     }
+    pub(super) fn has_simulation(&self) -> bool {
+        self.fire.is_active() || !self.frame.fluid.is_empty()
+    }
+
+    pub(super) fn fluid_diagnostics(&self, index: usize) -> Option<String> {
+        let id = &self.asset()?.systems.get(index)?.id;
+        self.gpu.as_ref()?.fluid.diagnostics(0, id)
+    }
+
+    pub(super) fn fluid_pending(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|gpu| gpu.fluid.pending())
+    }
+
+    pub(super) fn fluid_warning(&self) -> Option<&str> {
+        self.gpu.as_ref()?.fluid.warning()
+    }
+
+    pub(super) fn suspend_presentation(&mut self) {
+        self.playback = Default::default();
+        self.fire.suspend();
+        if let Some(gpu) = &mut self.gpu {
+            gpu.fluid.mark_encoded(false);
+        }
+    }
+
+    pub(super) fn presented(
+        &mut self,
+        foreground: bool,
+        clock: &mut cell_3d::runtime::PlaybackGroup,
+    ) -> Result<bool, String> {
+        // A frame that hides the last water surface must still retire its state.
+        let replaying = self.fluid_pending();
+        if let Some(gpu) = &mut self.gpu {
+            gpu.fluid.presented();
+        }
+        if !std::mem::take(&mut self.playback.encoded) {
+            return Ok(false);
+        }
+        let now = Instant::now();
+        let running = foreground && clock.playing && !replaying && !self.fire.needs_present(clock);
+        let advance = self.playback.step_due(now, running);
+        if advance {
+            clock.advance(1. / 60.).map_err(|e| e.to_string())?;
+        }
+        let fire_changed = self.fire.presented(now, foreground, clock)?;
+        Ok(advance || fire_changed || replaying)
+    }
+
     pub fn suspend_gpu_preparation(&mut self) {
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.effects.cancel_pending_uploads();
         }
         self.deferred = false;
-        self.fire.suspend();
+        self.suspend_presentation();
     }
     pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         eui_winit::FrameDemand {
@@ -482,7 +574,10 @@ impl EffectPreview {
         bounds: Rect,
     ) -> Result<(), String> {
         self.deferred = false;
-        self.fire.mark_encoded(false);
+        self.playback.encoded = false;
+        if let Some(gpu) = &mut self.gpu {
+            gpu.fluid.mark_encoded(false);
+        }
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. {
             return Ok(());
@@ -532,6 +627,7 @@ impl EffectPreview {
                 scene,
                 view,
                 effects,
+                fluid: Default::default(),
             });
         }
         let (palette, clear) = self.prepare_viewport();
@@ -618,6 +714,19 @@ impl EffectPreview {
             camera,
             clear,
         };
+        let Some(fluid) = gpu.fluid.prepare(
+            frame.context,
+            &inputs,
+            camera,
+            &mut gpu.view,
+            frame.resources,
+            frame.pins,
+            gpu.scene.consumer(),
+        )?
+        else {
+            self.deferred = true;
+            return Ok(());
+        };
         let mut overlay_error = None;
         let result = if prepared.has_volumes() || self.fire.is_active() {
             gpu.scene.encode_with_linear_depth_overlay(
@@ -654,7 +763,11 @@ impl EffectPreview {
         .and_then(|()| overlay_error.map_or(Ok(()), Err));
         gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
-        self.fire.mark_encoded(result.is_ok());
+        gpu.fluid.mark_encoded(result.is_ok());
+        self.playback.encoded = result.is_ok() && (self.fire.is_active() || fluid);
+        if !self.playback.encoded {
+            self.playback = Default::default();
+        }
         result
     }
 }

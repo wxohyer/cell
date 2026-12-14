@@ -3,6 +3,8 @@
 `asset_preview` 负责资源文档的预览界面、材质/特效/渲染配方的临时作者表单，以及派生缩略图协调。
 它将 Host 已授权的数据投影为可丢弃视图；作品修改仍经原 ProjectSession，GPU 设备和提交仍归 Host。
 
+Effect 工作台可在同一时间轴中预览粒子、烟火和 [FluidSystem 浅水槽](../../three_d/docs/effect-fields.md#fluidsystem-浅水槽)。[水面波纹样本](../../three_d/src/effects/fixtures/shallow-water.fx)只使用内置资源。水面与 [Scene 和 Prefab](../../player/docs/scene-runtime.md#混合特效的时间与实例)复用求解和绘制实现。
+
 ## 职责与范围
 
 - 显示 Image/Texture、Model/Gaussian、Material、Effect、Prefab 和 RenderRecipe 文档。

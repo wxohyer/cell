@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Cell Effect v1",
-  "description": "Structural schema. Core validation additionally checks strict duplicate keys, nesting, UTF-8 byte limits, unique IDs, resource kinds, path continuity/tangents, curve order/endpoints, once lifetime closure and worst-case particle budget. Committed resources must use AssetRef; aliases are candidates only. Volume validation additionally checks mask coverage/layout, anchors, positive box extents, monotone radial/compression tables, deformation continuity, inverse consistency, 8192 aggregate curve/table/deformation entries and 65536 aggregate ray-step lookup work units. System validation additionally checks aggregate limits of four fire simulations and eight particle emitters. Fire validation checks a complete brick fits the voxel budget, unique identities, nonzero directions, continuous emitter targets within the same simulation and at most two million surface sample visits per step.",
+  "description": "Structural schema. Core validation additionally checks strict duplicate keys, nesting, UTF-8 byte limits, unique IDs, resource kinds, path continuity/tangents, curve order/endpoints, once lifetime closure and worst-case particle budget. Committed resources must use AssetRef; aliases are candidates only. Volume validation additionally checks mask coverage/layout, anchors, positive box extents, monotone radial/compression tables, deformation continuity, inverse consistency, 8192 aggregate curve/table/deformation entries and 65536 aggregate ray-step lookup work units. System validation additionally checks aggregate limits of four fire simulations, four shallow-water systems and eight particle emitters. Shallow-water systems require upright anchors with uniform positive scale and baffles contained within the 8 m square domain. Fire validation checks a complete brick fits the voxel budget, unique identities, nonzero directions, continuous emitter targets within the same simulation and at most two million surface sample visits per step.",
   "x-cell-profile": "teaching_v1",
   "type": "object",
   "properties": {
@@ -1913,6 +1913,22 @@
                 "definition"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "fluid_system"
+                },
+                "definition": {
+                  "$ref": "#/$defs/fluidSystem"
+                }
+              },
+              "required": [
+                "type",
+                "definition"
+              ],
+              "additionalProperties": false
             }
           ]
         }
@@ -1939,6 +1955,117 @@
       },
       "required": [
         "emitters"
+      ],
+      "additionalProperties": false
+    },
+    "fluidSystem": {
+      "type": "object",
+      "properties": {
+        "anchor": {
+          "$ref": "#/$defs/localId"
+        },
+        "preset": {
+          "enum": [
+            "still",
+            "ripples",
+            "dam",
+            "baffle",
+            "inlet"
+          ]
+        },
+        "resolution": {
+          "type": "integer",
+          "enum": [
+            64,
+            128,
+            256
+          ]
+        },
+        "initial_depth": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "inflow": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "outflow": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "force": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -8,
+            "maximum": 8
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "damping": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "baffle_enabled": {
+          "type": "boolean"
+        },
+        "baffle_center": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -4,
+            "maximum": 4
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "baffle_size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0.125,
+            "maximum": 7.75
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "pulse_interval_ticks": {
+          "type": "integer",
+          "anyOf": [
+            {
+              "const": 0
+            },
+            {
+              "minimum": 12,
+              "maximum": 7200
+            }
+          ]
+        },
+        "prewarm_steps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 600
+        }
+      },
+      "required": [
+        "anchor",
+        "preset",
+        "resolution",
+        "initial_depth",
+        "inflow",
+        "outflow",
+        "force",
+        "damping",
+        "baffle_enabled",
+        "baffle_center",
+        "baffle_size",
+        "pulse_interval_ticks",
+        "prewarm_steps"
       ],
       "additionalProperties": false
     },

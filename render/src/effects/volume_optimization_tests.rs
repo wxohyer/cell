@@ -550,6 +550,7 @@ fn volume_empty_work_matches_original_shader_actual_hdr_pixels() {
         cases.push(("curved-24-segment-smoke-ignition", v, 1., 0));
         let empty = EffectFrame {
             fire: vec![],
+            fluid: vec![],
             volumes: vec![],
             particles: vec![],
             surfaces: vec![],
@@ -582,6 +583,7 @@ fn volume_empty_work_matches_original_shader_actual_hdr_pixels() {
                 volume.validate().unwrap();
                 let frame = EffectFrame {
                     fire: vec![],
+                    fluid: vec![],
                     volumes: vec![volume],
                     particles: vec![],
                     surfaces: vec![],

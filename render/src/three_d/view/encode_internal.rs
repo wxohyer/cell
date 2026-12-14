@@ -36,6 +36,7 @@ impl StaticSceneRenderer {
             clear,
         } = frame;
         view.validate_renderer(self)?;
+        let fluid = view.fluid.take();
         if !target.belongs_to(&self.device) {
             return Err(StaticRenderError::WrongDevice);
         }
@@ -508,7 +509,7 @@ impl StaticSceneRenderer {
             size: (width, height),
             shadows: shadow_plan.as_ref().map_or_default(|p| p.maps),
             background: studio_background.is_some() || sky_pipeline.is_some(),
-            opaque: opaque_batches > 0,
+            opaque: opaque_batches > 0 || fluid.is_some(),
             grid: grid_pipeline.is_some(),
             transmission_count: transmission_end - opaque_batches,
             transparent: batches.len() > transmission_end,
@@ -1141,6 +1142,7 @@ impl StaticSceneRenderer {
             |s: Stage| matches!(s, Stage::Display | Stage::SelectionComposite | Stage::Gizmo);
         let mut timing = timing::Sample::begin(self, view);
         let pass_ctx = PassContext {
+            fluid: fluid.as_ref(),
             width,
             height,
             clear,

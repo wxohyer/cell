@@ -2293,6 +2293,70 @@ fn fire_test_context() -> render::RenderContext<'static> {
 }
 
 #[test]
+#[ignore = "requires GPU readback"]
+fn fluid_runtime_sleeps_when_paused_and_rebuilds_after_deactivation() {
+    let ctx = fire_test_context();
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let image = ExternalImageId::new();
+    let mut f = fixture(false, false);
+    let asset = Arc::make_mut(f.snapshot.effects.values_mut().next().unwrap());
+    ops::add_system(asset, ops::SystemTemplate::FluidSystem).unwrap();
+    let mut host = RenderFixture::new(Arc::new(f.snapshot), OrbitCamera::default());
+    host.observer
+        .fit(
+            Some(WorldBounds {
+                min: [5.5, -0.5, -4.5],
+                max: [14.5, 2., 4.5],
+            }),
+            Vec2::splat(256.),
+        )
+        .unwrap();
+    host.runtime().advance(0.35).unwrap();
+    host.runtime().pause();
+    let entity = host.projection().unwrap().entities[0].id;
+    let mut view = SceneExecutionView::default();
+    let mut settle = |view: &mut SceneExecutionView, host: &RenderFixture| {
+        for _ in 0..96 {
+            let (pixels, _) = host_frame(
+                &ctx,
+                ui.external_images_mut(),
+                view,
+                host,
+                image,
+                256,
+                Default::default(),
+            )
+            .unwrap();
+            view.world_view_presented();
+            if let Some(pixels) = pixels
+                && view
+                    .complete_frame_ready(host, Rect::from_min_max(Vec2::ZERO, Vec2::splat(256.)))
+            {
+                assert!(!view.fire_needs_redraw());
+                return pixels;
+            }
+        }
+        panic!("paused water did not settle")
+    };
+    let water = settle(&mut view, &host);
+    assert_eq!(water, settle(&mut view, &host));
+    host.runtime().set_active(entity, false).unwrap();
+    let empty = settle(&mut view, &host);
+    assert!(
+        water
+            .chunks_exact(4)
+            .zip(empty.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count()
+            > 1000
+    );
+    host.runtime().set_active(entity, true).unwrap();
+    assert_eq!(water, settle(&mut view, &host));
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
 #[ignore = "requires sparse fire GPU and HDR readback"]
 fn mixed_fire_runtime_matches_pause_and_releases_retired_layers() {
     let ctx = fire_test_context();

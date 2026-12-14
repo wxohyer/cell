@@ -231,6 +231,10 @@ pub fn program_bounds_instance(
             )
             .map_err(|e| e.to_string())?;
         if index == 0 {
+            for draw in &f.fluid {
+                let world = transformed_bounds(fluid_bounds(&draw.definition), draw.local_to_world);
+                bounds = Some(bounds.map_or(world, |prev| union(prev, world)));
+            }
             for draw in &f.fire {
                 if let Some(local) = simulation_bounds(&draw.definition) {
                     let world = transformed_bounds(local, draw.local_to_world);
@@ -348,6 +352,15 @@ pub fn fire_object_bounds(object: &FireObject) -> Option<WorldBounds> {
         bounds.max[1] = position[1] + 5. * padding;
     }
     Some(bounds)
+}
+
+/// Stable camera framing for the authored tank, including an initially dry bed.
+/// Do not refit the camera every time a wave crosses the domain.
+pub fn fluid_bounds(settings: &FluidSystemDefinition) -> WorldBounds {
+    WorldBounds {
+        min: [-4., 0., -4.],
+        max: [4., f64::from(settings.initial_depth) + 1.25, 4.],
+    }
 }
 
 pub fn simulation_bounds(settings: &FireSimulationDefinition) -> Option<WorldBounds> {

@@ -63,6 +63,7 @@ impl StaticSceneView {
         Ok(Self {
             device,
             owner: renderer.consumer().id(),
+            fluid: None,
             limits,
             uniform,
             bind_group,
@@ -359,6 +360,7 @@ impl StaticSceneView {
     pub fn release_targets(&mut self) {
         self.retain_retired_targets();
         self.release_model_cache();
+        self.fluid = None;
         self.imported_target = None;
         self.graph = None;
         self.shadow = None;

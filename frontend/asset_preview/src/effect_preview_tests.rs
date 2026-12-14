@@ -834,10 +834,8 @@ fn mixed_preview_shares_bounds_filters_and_spatial_drafts_across_systems() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[test]
-#[ignore = "需要支持实时烟火的 GPU"]
-fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() {
-    let context = pollster::block_on(async {
+fn simulation_context() -> render::RenderContext<'static> {
+    pollster::block_on(async {
         let instance = Arc::new(wgpu::Instance::new(
             wgpu::InstanceDescriptor::new_without_display_handle(),
         ));
@@ -851,7 +849,75 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
             .await
             .unwrap();
         render::RenderContext::new(instance, device, queue, None, None)
-    });
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "需要 GPU 读回水面"]
+fn fluid_preview_replays_prewarm_and_seek_after_dropped_frame() {
+    let context = simulation_context();
+    let scope = context
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let id = ExternalImageId::new();
+    let AssetData::Effect(mut asset) = AssetDocument::decode(include_bytes!(
+        "../../../three_d/src/effects/fixtures/shallow-water.fx"
+    ))
+    .unwrap()
+    .data
+    else {
+        panic!()
+    };
+    asset.systems[0].fluid_mut().unwrap().prewarm_steps = 6;
+    let mut preview = EffectPreview::default();
+    preview.ground = false;
+    preview.install_builtin_program(&asset).unwrap();
+    assert!(preview.bounds.is_some());
+    let mut clock = cell_3d::runtime::PlaybackGroup::new(8.).unwrap();
+    clock.playing = false;
+    clock.seek(0.6).unwrap();
+    preview.sample(clock.sample()).unwrap();
+    let first = campfire_pixels(&context, ui.external_images_mut(), id, &mut preview);
+    assert!(preview.fluid_pending());
+    assert!(preview.fluid_diagnostics(0).is_none());
+    assert_eq!(
+        first,
+        campfire_pixels(&context, ui.external_images_mut(), id, &mut preview)
+    );
+    let mut settle = |time| {
+        clock.seek(time).unwrap();
+        preview.sample(clock.sample()).unwrap();
+        for _ in 0..96 {
+            let pixels = campfire_pixels(&context, ui.external_images_mut(), id, &mut preview);
+            preview.presented(false, &mut clock).unwrap();
+            if !preview.fluid_pending() {
+                assert!(preview.fluid_diagnostics(0).is_some());
+                return pixels;
+            }
+        }
+        panic!("水面没有追上暂停位置")
+    };
+    let direct = settle(0.6);
+    let earlier = settle(0.1);
+    assert!(direct.iter().zip(&earlier).filter(|(a, b)| a != b).count() > 100);
+    assert_eq!(direct, settle(0.6));
+    assert_eq!(direct, settle(0.6));
+    preview.frame.fluid.clear();
+    campfire_pixels(&context, ui.external_images_mut(), id, &mut preview);
+    assert!(preview.fluid_diagnostics(0).is_some());
+    preview.presented(false, &mut clock).unwrap();
+    assert!(preview.fluid_diagnostics(0).is_none());
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "需要支持实时烟火的 GPU"]
+fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() {
+    let context = simulation_context();
     let scope = context
         .device()
         .push_error_scope(wgpu::ErrorFilter::Validation);
@@ -868,12 +934,7 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
     assert!(preview.sample(clock.sample()).unwrap() > 0);
     let initial = campfire_pixels(&context, images, id, &mut preview);
     for _ in 0..4 {
-        assert!(
-            preview
-                .fire
-                .presented(web_time::Instant::now(), true, &mut clock)
-                .unwrap()
-        );
+        assert!(preview.presented(true, &mut clock).unwrap());
         campfire_pixels(&context, images, id, &mut preview);
     }
     assert!(!preview.fire.needs_present(&clock));
@@ -901,12 +962,7 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
     clock.reset();
     preview.sample(clock.sample()).unwrap();
     campfire_pixels(&context, images, id, &mut preview);
-    assert!(
-        preview
-            .fire
-            .presented(web_time::Instant::now(), true, &mut clock)
-            .unwrap()
-    );
+    assert!(preview.presented(true, &mut clock).unwrap());
     assert!(!preview.fire.needs_present(&clock));
     let reset = campfire_pixels(&context, images, id, &mut preview);
     assert!(differences(&reset, &mixed) > 10);
@@ -918,10 +974,7 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
         if !preview.fire.needs_present(&clock) {
             break;
         }
-        preview
-            .fire
-            .presented(web_time::Instant::now(), true, &mut clock)
-            .unwrap();
+        preview.presented(true, &mut clock).unwrap();
         replay = campfire_pixels(&context, images, id, &mut preview);
     }
     assert!(!preview.fire.needs_present(&clock));
@@ -934,10 +987,7 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
     preview.fire.restart_playback();
     campfire_pixels(&context, images, id, &mut preview);
     for _ in 0..4 {
-        preview
-            .fire
-            .presented(web_time::Instant::now(), true, &mut clock)
-            .unwrap();
+        preview.presented(true, &mut clock).unwrap();
         replay = campfire_pixels(&context, images, id, &mut preview);
     }
     assert!(!preview.fire.needs_present(&clock));
@@ -951,12 +1001,7 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
         .fire
         .set_quality(cell_3d::display::QualityProfile::Low);
     campfire_pixels(&context, images, id, &mut preview);
-    assert!(
-        !preview
-            .fire
-            .presented(web_time::Instant::now(), true, &mut clock)
-            .unwrap()
-    );
+    assert!(!preview.presented(true, &mut clock).unwrap());
     assert_eq!(clock.sample(), time);
     assert!(
         preview
@@ -969,12 +1014,7 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
     clock.playing = true;
     for i in 0..19 {
         campfire_pixels(&context, images, id, &mut preview);
-        assert!(
-            preview
-                .fire
-                .presented(web_time::Instant::now(), true, &mut clock)
-                .unwrap()
-        );
+        assert!(preview.presented(true, &mut clock).unwrap());
         assert_eq!(clock.sample(), time, "预热重算时不得推进作品时间 {i}");
     }
     assert!(!preview.fire.needs_present(&clock));

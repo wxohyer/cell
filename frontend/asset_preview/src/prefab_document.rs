@@ -107,10 +107,14 @@ impl PrefabDocument {
                 .is_none_or(|old| !Arc::ptr_eq(old, snapshot))
         {
             // Read-only prefab previews have no display selector. Keep the original
-            // unlit profile for other assets, and use the Scene rig for fire receivers.
+            // unlit profile for other assets, and use the Scene rig for lit effect surfaces.
             use cell_3d::display::{DisplayPreset, DisplayRequest, LightingSource, ViewPurpose};
             let mut request = ScenePreview::default_display_request();
-            if snapshot.effects.values().any(|fx| fx.has_fire()) {
+            if snapshot
+                .effects
+                .values()
+                .any(|fx| fx.has_fire() || fx.has_fluid())
+            {
                 request =
                     DisplayRequest::preset(DisplayPreset::EditPreview, ViewPurpose::SceneEdit);
                 if snapshot.projection.lights.is_empty()

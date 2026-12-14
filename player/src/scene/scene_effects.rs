@@ -387,6 +387,7 @@ impl SceneEffects {
         let mut particles = 0usize;
         let mut surfaces = 0usize;
         let mut fire = 0usize;
+        let mut fluid = 0usize;
         let mut volumes = 0usize;
         let mut volume_ray_steps = 0usize;
         let mut frame_bytes = 0usize;
@@ -548,6 +549,18 @@ impl SceneEffects {
             }
             .map_err(|e| e.to_string())?;
             let budget_error = || "场景特效累计样本超过预算".to_owned();
+            fluid = fluid
+                .checked_add(frame.fluid.len())
+                .ok_or_else(budget_error)?;
+            frame_bytes = frame_bytes
+                .checked_add(
+                    frame
+                        .fluid
+                        .len()
+                        .checked_mul(std::mem::size_of::<cell_3d::effects::FluidDraw>())
+                        .ok_or_else(budget_error)?,
+                )
+                .ok_or_else(budget_error)?;
             fire = fire
                 .checked_add(frame.fire.len())
                 .ok_or_else(budget_error)?;
@@ -588,6 +601,7 @@ impl SceneEffects {
             }
             if frames.len() >= limits.max_instances
                 || fire > render::fire_scene::MAX_SCENE_FIRE_SYSTEMS
+                || fluid > render::fluid_scene::MAX_SCENE_FLUID_SYSTEMS
                 || particles > limits.max_particles
                 || surfaces > limits.max_surfaces
                 || volumes > limits.max_volumes

@@ -1,11 +1,12 @@
 //! 系统和烟火对象共用的属性投影。结构变化与字段修改都进入原特效草稿。
 use super::super::hierarchy::FireObjectType;
 use super::fire_fields::fire_mut;
+use super::fluid_fields::FluidPanel;
 use super::*;
 use cell_3d::effects::{
     FireBrickSize, FireColliderShape, FireForceField, FireGridDivisor, FireObject, FireObjectKind,
     FirePreset, FireReconstructionFilter, FireShape, FireSimulationDefinition, MAX_EFFECT_EMITTERS,
-    MAX_EFFECT_SYSTEMS, MAX_FIRE_OBJECTS, MAX_FIRE_SYSTEMS, fire_object_ops,
+    MAX_EFFECT_SYSTEMS, MAX_FIRE_OBJECTS, MAX_FIRE_SYSTEMS, MAX_FLUID_SYSTEMS, fire_object_ops,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +33,10 @@ pub(super) enum Control {
 
 pub(super) struct SystemPanel {
     common: WidgetId,
+    pub(super) fluid: FluidPanel,
+    order: WidgetId,
+    pub(super) up: WidgetId,
+    down: WidgetId,
     pub(super) name: WidgetId,
     pub(super) enabled: WidgetId,
     pub(super) duplicate: WidgetId,
@@ -283,7 +288,13 @@ impl Builder<'_> {
     }
 }
 
-fn section(panel: &mut eui::Collapse, key: &str, title: &str, body: eui::VBox, open: bool) {
+pub(super) fn section(
+    panel: &mut eui::Collapse,
+    key: &str,
+    title: &str,
+    body: eui::VBox,
+    open: bool,
+) {
     panel
         .add_item(eui::CollapseItem::new(key, title, body))
         .expect("unique section");
@@ -304,6 +315,10 @@ impl SystemPanel {
         let enabled = add_checkbox_row(&mut header, "启用");
         let [duplicate, delete] = add_action_row(&mut header, ["复制", "删除"]);
         let common = push_vis(root, Box::new(header), false);
+        let mut order_row = inspector_vbox();
+        let [up, down] = add_action_row(&mut order_row, ["上移系统", "下移系统"]);
+        let order = push_vis(root, Box::new(order_row), false);
+        let fluid = FluidPanel::new(root, numbers);
         let mut b = Builder {
             controls: Vec::new(),
             groups: Vec::new(),
@@ -318,6 +333,10 @@ impl SystemPanel {
         b.collider(root);
         Self {
             common,
+            fluid,
+            order,
+            up,
+            down,
             name,
             enabled,
             duplicate,
@@ -333,6 +352,8 @@ impl SystemPanel {
     pub(super) fn owns(&self, source: WidgetId) -> bool {
         [
             self.name,
+            self.up,
+            self.down,
             self.enabled,
             self.duplicate,
             self.delete,
@@ -340,6 +361,7 @@ impl SystemPanel {
             self.add_preset,
         ]
         .contains(&source)
+            || self.fluid.owns(source)
             || self.controls.iter().any(|&(_, id)| id == source)
     }
 
@@ -348,6 +370,24 @@ impl SystemPanel {
         scene: &mut eui::UiScene,
         inspector: &ParticleInspector,
     ) -> String {
+        self.fluid.refresh(scene, inspector);
+        set_vis(
+            scene,
+            self.order,
+            matches!(inspector.selected, ParticleSelection::System(_)),
+        );
+        if let ParticleSelection::System(i) = inspector.selected {
+            set_btn_enabled(scene, self.up, inspector.is_writable() && i > 0);
+            set_btn_enabled(
+                scene,
+                self.down,
+                inspector.is_writable()
+                    && inspector
+                        .draft
+                        .as_ref()
+                        .is_some_and(|a| i + 1 < a.systems.len()),
+            );
+        }
         let target = inspector.selected.fire_indices().and_then(|(i, object)| {
             let asset = inspector.draft.as_ref()?;
             Some((asset, asset.systems.get(i)?, object))
@@ -379,10 +419,13 @@ impl SystemPanel {
         } else {
             let title = if sim.is_some() {
                 "烟火模拟"
+            } else if system.fluid().is_some() {
+                "流体系统"
             } else {
                 "粒子系统"
             };
             let can_duplicate = asset.systems.len() < MAX_EFFECT_SYSTEMS
+                && (system.fluid().is_none() || asset.fluid_count() < MAX_FLUID_SYSTEMS)
                 && (sim.is_none() || asset.fire_count() < MAX_FIRE_SYSTEMS)
                 && system.particles().is_none_or(|p| {
                     p.emitters.len() + asset.emitter_count() <= MAX_EFFECT_EMITTERS
@@ -406,7 +449,11 @@ impl SystemPanel {
         set_btn_enabled(scene, self.duplicate, writable && can_duplicate);
         set_btn_enabled(scene, self.delete, writable);
         for &(group, id) in &self.groups {
-            set_vis(scene, id, group.visible(sim, kind));
+            set_vis(
+                scene,
+                id,
+                system.fluid().is_none() && group.visible(sim, kind),
+            );
         }
         if let Some(s) = sim {
             let generation = inspector.option_generation;
@@ -507,7 +554,7 @@ impl SystemPanel {
     }
 }
 
-fn checkbox(scene: &mut eui::UiScene, id: WidgetId, checked: bool, enabled: bool) {
+pub(super) fn checkbox(scene: &mut eui::UiScene, id: WidgetId, checked: bool, enabled: bool) {
     scene.with_widget_mut_preserving_structure(id, |w| {
         let cb = w.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
         cb.set_checked(checked);
@@ -823,6 +870,25 @@ impl ParticleInspector {
     }
 
     pub(super) fn system_action(&mut self, ui: &mut DeclarativeUi, action: &UiAction) {
+        if self.systems.fluid.owns(action.source) {
+            self.fluid_action(ui, action);
+            return;
+        }
+        if action.kind == UiActionKind::Activated
+            && [self.systems.up, self.systems.down].contains(&action.source)
+            && let ParticleSelection::System(i) = self.selected
+        {
+            let next = if action.source == self.systems.up {
+                i.saturating_sub(1)
+            } else {
+                i + 1
+            };
+            self.change_structure(ui, |asset, _| {
+                ops::move_system(asset, i, next)?;
+                Ok(ParticleSelection::System(next))
+            });
+            return;
+        }
         let Some((i, object)) = self.selected.fire_indices() else {
             return;
         };
@@ -959,7 +1025,7 @@ impl ParticleInspector {
     }
 }
 
-fn selection_index(action: &UiAction, expected: u64) -> Option<usize> {
+pub(super) fn selection_index(action: &UiAction, expected: u64) -> Option<usize> {
     let (
         UiActionKind::SelectionChanged,
         UiActionValue::Selection {

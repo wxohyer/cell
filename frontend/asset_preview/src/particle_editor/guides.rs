@@ -141,14 +141,33 @@ pub(crate) fn build_particle_guides_with_palette(
     }
 
     for (i, system) in asset.systems.iter().enumerate() {
+        if !system.enabled || !visibility.is_system_visible(i, selected, asset) {
+            continue;
+        }
+        if let Some(f) = system.fluid()
+            && f.baffle_enabled
+            && *selected == ParticleSelection::FluidBaffle(i)
+            && let Some(anchor) = asset.anchors.iter().find(|a| a.id == f.anchor)
+        {
+            let matrix = anchor.preview_transform.matrix();
+            let [x, z] = f.baffle_center.map(f64::from);
+            let [w, d] = f.baffle_size.map(f64::from);
+            let y = f64::from(f.initial_depth + 0.12).max(1.2);
+            let color = marker(palette.selection, true);
+            for j in 0..=16 {
+                let t = j as f64 / 16. - 0.5;
+                for side in [-0.5, 0.5] {
+                    for p in [[x + t * w, y, z + side * d], [x + side * w, y, z + t * d]] {
+                        push_dot(transform_point(matrix, p), dot_size * 1.5, color);
+                    }
+                }
+            }
+        }
         let Some(fire) = system.fire() else { continue };
         let Some(anchor) = asset.anchors.iter().find(|a| a.id == fire.anchor) else {
             continue;
         };
         let matrix = anchor.preview_transform.matrix();
-        if !system.enabled || !visibility.is_system_visible(i, selected, asset) {
-            continue;
-        }
         for (j, object) in fire.objects.iter().enumerate() {
             if !object.enabled {
                 continue;

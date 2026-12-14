@@ -145,6 +145,7 @@ struct PreviewGpu {
     renderer: StaticSceneRenderer,
     effects_renderer: render::effects::EffectRenderer,
     fire: render::fire_scene::SceneFireRenderer,
+    fluid: render::fluid_scene::SceneFluidRenderer,
     gaussian_renderer: GaussianRenderer,
     gaussian_source: Option<(cell_project::ProjectRevision, u64, u64, Arc<GaussianCloud>)>,
     view: StaticSceneView,
@@ -226,6 +227,7 @@ impl ScenePreview {
     /// Stop 后同一来源仍可重新开始准备。
     pub fn suspend_gpu_preparation(&mut self) {
         if let Some(gpu) = &mut self.gpu {
+            gpu.fluid.mark_encoded(false);
             gpu.renderer.cancel_streamed_update();
             gpu.effects_renderer.cancel_pending_uploads();
             gpu.gaussian_renderer.cancel_streamed();
@@ -238,11 +240,14 @@ impl ScenePreview {
         self.gpu_prepare_warning = None;
     }
     pub fn fire_needs_redraw(&self) -> bool {
-        self.gpu.as_ref().is_some_and(|g| g.fire.needs_redraw())
+        self.gpu
+            .as_ref()
+            .is_some_and(|g| g.fire.needs_redraw() || g.fluid.needs_redraw())
     }
     pub fn gpu_frame_presented(&mut self) {
         if let Some(gpu) = &mut self.gpu {
             gpu.fire.presented();
+            gpu.fluid.presented();
         }
     }
     pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
@@ -263,6 +268,7 @@ impl ScenePreview {
     pub fn gpu_resources_pending_for_test(&self) -> bool {
         self.gpu.as_ref().is_some_and(|g| {
             g.fire.pending()
+                || g.fluid.pending()
                 || g.renderer.streamed_status().pending
                 || g.effects_renderer.pending_resources() > 0
         })
@@ -716,7 +722,7 @@ impl ScenePreview {
     pub fn playback_warning(&self) -> Option<&str> {
         self.gpu
             .as_ref()
-            .and_then(|gpu| gpu.fire.warning())
+            .and_then(|gpu| gpu.fire.warning().or_else(|| gpu.fluid.warning()))
             .or(self.effects.warning.as_deref())
     }
     pub fn feedback_pending(&self) -> bool {
@@ -772,6 +778,9 @@ impl ScenePreview {
         snapshot: Option<&Arc<SceneResourceSnapshot>>,
     ) -> Result<bool, String> {
         self.gpu_budget_deferred = false;
+        if let Some(gpu) = &mut self.gpu {
+            gpu.fluid.mark_encoded(false);
+        }
         let gizmo_candidate = self.interaction.visual_component_edit();
         let parametric = snapshot.and_then(|source| {
             let preview = self
@@ -879,6 +888,7 @@ impl ScenePreview {
                 device,
                 effects_renderer,
                 fire: Default::default(),
+                fluid: Default::default(),
                 gaussian_renderer,
                 gaussian_source: None,
                 renderer,
@@ -1390,6 +1400,22 @@ impl ScenePreview {
             clear: ViewportPalette::linear(self.palette.background).map(f64::from),
         };
         let mut overlay_error = None;
+        if gpu
+            .fluid
+            .prepare(
+                frame.context,
+                &inputs,
+                camera,
+                &mut gpu.view,
+                frame.resources,
+                frame.pins,
+                gpu.renderer.consumer(),
+            )?
+            .is_none()
+        {
+            self.gpu_budget_deferred = true;
+            return Ok(false);
+        }
         let fire =
             gpu.fire
                 .prepare(frame.context, &inputs, frame.encoder, camera, &mut gpu.view)?;
@@ -1463,6 +1489,7 @@ impl ScenePreview {
             .map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.fire.mark_encoded(result.is_ok());
+        gpu.fluid.mark_encoded(result.is_ok());
         if result.is_ok() {
             gpu.presented_projection = display_projection;
             gpu.presented_source = gpu.accepted_source.clone();

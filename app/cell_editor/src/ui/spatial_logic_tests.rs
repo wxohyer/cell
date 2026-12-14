@@ -1178,6 +1178,7 @@ fn effect_system_hierarchy_drafts_cancel_and_apply_as_one_command() {
     let undo = undo_len();
     activate(&mut app, "+ 烟火模拟");
     activate(&mut app, "+力场");
+    activate(&mut app, "+ 流体系统");
     assert!(app.particle_workbench.has_open_draft());
     assert_eq!(author(&app, asset), before);
     run_toolbar(&mut app, PrimaryAction::ParticleCancelDraft);
@@ -1186,6 +1187,7 @@ fn effect_system_hierarchy_drafts_cancel_and_apply_as_one_command() {
     activate(&mut app, "+ 粒子系统");
     activate(&mut app, "+ 烟火模拟");
     activate(&mut app, "+碰撞体");
+    activate(&mut app, "+ 流体系统");
     assert_eq!(author(&app, asset), before);
     run_toolbar(&mut app, PrimaryAction::ParticleApply);
     settle(&mut app, None);
@@ -1198,7 +1200,11 @@ fn effect_system_hierarchy_drafts_cancel_and_apply_as_one_command() {
     else {
         panic!("expected effect document")
     };
-    assert_eq!(effect.systems.len(), 3);
+    assert_eq!(effect.systems.len(), 4);
+    assert_eq!(
+        effect.systems[3].fluid().unwrap().preset,
+        cell_3d::effects::FluidPreset::Ripples
+    );
     assert_eq!(effect.emitter_count(), 2);
     let fire = effect.systems[2].fire().unwrap();
     assert!(

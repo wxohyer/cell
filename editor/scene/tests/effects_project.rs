@@ -9,8 +9,30 @@ use scene_editor::*;
 use serde_json::json;
 use std::{collections::BTreeMap, sync::Arc};
 
+const SHALLOW_WATER: &[u8] =
+    include_bytes!("../../../three_d/src/effects/fixtures/shallow-water.fx");
+
 #[test]
 fn fire_effect_document_project_round_trip() {
+    exercise_effect_document(
+        include_bytes!("../../../three_d/src/effects/fixtures/campfire.fx"),
+        "Campfire",
+        "CELL_FIRE_EFFECT_PROJECT_FIXTURE",
+        "Fire Preview.cell",
+    );
+}
+
+#[test]
+fn fluid_effect_document_project_round_trip() {
+    exercise_effect_document(
+        SHALLOW_WATER,
+        "Water",
+        "CELL_FLUID_EFFECT_PROJECT_FIXTURE",
+        "Water Preview.cell",
+    );
+}
+
+fn exercise_effect_document(fixture: &[u8], stem: &str, destination: &str, filename: &str) {
     pollster::block_on(async {
         let temp = tempfile::tempdir().unwrap();
         let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
@@ -19,17 +41,17 @@ fn fire_effect_document_project_round_trip() {
             .unwrap();
         let asset = cell_id::SystemIdGenerator.generate();
         let adapter = EffectAdapter::new();
-        let definition = adapter
-            .decode(include_bytes!(
-                "../../../three_d/src/effects/fixtures/campfire.fx"
-            ))
-            .unwrap();
+        let definition = adapter.decode(fixture).unwrap();
+        let AssetData::Effect(initial) = &definition.data else {
+            unreachable!()
+        };
+        let name = initial.name.clone();
         let before = definition.encode().unwrap();
         let lifecycle = ProjectLifecycleCommands::trusted_local(&provider);
         let create = |path| {
             lifecycle.create_document_project(
                 ProjectCreateRequest {
-                    name: "Live Fire".into(),
+                    name: name.clone(),
                     locator: Some(ProjectLocator::DesktopPath(path)),
                 },
                 ProjectDocumentInitialState {
@@ -37,18 +59,18 @@ fn fire_effect_document_project_round_trip() {
                     assets: vec![AssetImport {
                         id: asset,
                         kind: effect_asset_kind(),
-                        path: AssetPath::new("Campfire.fx").unwrap(),
-                        display_name: "营火".into(),
+                        path: AssetPath::new(format!("{stem}.fx")).unwrap(),
+                        display_name: name.clone(),
                         tags: Default::default(),
-                        message: "Import live Fire fixture".into(),
+                        message: "Import Effect fixture".into(),
                         bytes: before.clone(),
                     }],
                 },
             )
         };
-        if let Some(root) = std::env::var_os("CELL_FIRE_EFFECT_PROJECT_FIXTURE") {
-            let path = std::path::PathBuf::from(root).join("Fire Preview.cell");
-            // QA 项目由生产创建入口写入，保留导入时的营火参数。
+        if let Some(root) = std::env::var_os(destination) {
+            let path = std::path::PathBuf::from(root).join(filename);
+            // QA 项目由生产创建入口写入，保留导入时的模拟参数。
             let initial = create(path.clone()).await.unwrap();
             drop(initial);
             let reopened = provider
@@ -61,17 +83,25 @@ fn fire_effect_document_project_round_trip() {
             let working = reopened.open_saved_document(asset).await.unwrap().working;
             assert_eq!(working.encode(), before);
             drop(reopened);
-            eprintln!("Fire QA: {}", path.display());
+            eprintln!("Effect QA: {}", path.display());
         }
-        let path = temp.path().join("LiveFire.cell");
+        let path = temp.path().join(filename);
         let session = create(path.clone()).await.unwrap();
         let opened = session.open_document(asset).await.unwrap();
         let initial_history = session.document_history(opened.baseline).unwrap();
         let mut document = definition;
         let AssetData::Effect(effect) = &mut document.data else {
-            panic!("营火样本必须是 Effect 资源");
+            panic!("样本必须是 Effect 资源");
         };
-        effect.systems[0].fire_mut().unwrap().motion.buoyancy = 7.5;
+        if let Some(water) = effect.systems[0].fluid_mut() {
+            water.baffle_enabled = true;
+            water.baffle_center = [1., 0.5];
+            water.initial_depth = 0.72;
+            water.prewarm_steps = 30;
+            water.inflow = 0.2;
+        } else {
+            effect.systems[0].fire_mut().unwrap().motion.buoyancy = 7.5;
+        }
         cell_3d::effects::ops::add_system(
             effect,
             cell_3d::effects::ops::SystemTemplate::ParticleSystem,
@@ -79,24 +109,53 @@ fn fire_effect_document_project_round_trip() {
         .unwrap();
         assert_eq!(effect.emitter_count(), 1);
         let updated = document.encode().unwrap();
-        let accepted = session
-            .execute_document_command(
-                opened.baseline,
-                ProjectCommand::ApplySemanticAction {
-                    asset,
-                    request: SemanticActionRequest {
-                        request_id: cell_id::SystemIdGenerator.generate(),
-                        target: effect_root_ref(asset),
-                        operation: "effect.replace_document".parse().unwrap(),
-                        arguments: BTreeMap::from([(
-                            "effect.document".parse().unwrap(),
-                            SemanticValue::Text(String::from_utf8(updated.clone()).unwrap()),
-                        )]),
-                        expected_revision: Some(opened.baseline.document_revision()),
-                        dry_run: false,
-                    },
-                },
+        let authored_bytes = || {
+            session
+                .current_open_document(asset)
+                .unwrap()
+                .working
+                .encode()
+        };
+        let replace = |bytes| {
+            action(
+                &session,
+                asset,
+                effect_root_ref(asset),
+                "effect.replace_document",
+                [(
+                    "effect.document",
+                    SemanticValue::Text(String::from_utf8(bytes).unwrap()),
+                )],
             )
+        };
+        let draft = session
+            .prepare_document_command(
+                opened.baseline,
+                cell_id::SystemIdGenerator.generate(),
+                replace(updated.clone()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(authored_bytes(), before);
+        drop(draft);
+        let mut invalid: serde_json::Value = serde_json::from_slice(&updated).unwrap();
+        invalid["data"]["value"]["systems"][0]["kind"]["definition"]["anchor"] = json!("missing");
+        assert!(
+            session
+                .execute_document_command(
+                    opened.baseline,
+                    replace(serde_json::to_vec(&invalid).unwrap())
+                )
+                .await
+                .is_err()
+        );
+        assert_eq!(authored_bytes(), before);
+        assert_eq!(
+            session.document_history(opened.baseline).unwrap().undo_len,
+            initial_history.undo_len
+        );
+        let accepted = session
+            .execute_document_command(opened.baseline, replace(updated.clone()))
             .await
             .unwrap();
         assert_eq!(
@@ -110,13 +169,6 @@ fn fire_effect_document_project_round_trip() {
                 .undo_len,
             initial_history.undo_len + 1
         );
-        let authored_bytes = || {
-            session
-                .current_open_document(asset)
-                .unwrap()
-                .working
-                .encode()
-        };
         let observe = async |result| {
             session.flush_document_recovery().await.unwrap();
             session
@@ -313,12 +365,24 @@ async fn apply(session: &ProjectDocumentProjectHandle, asset: AssetId, command: 
 
 #[test]
 fn effects_candidate_scene_command_history_copy_and_reopen() {
-    exercise_scene_fire_project(false);
+    exercise_scene_effect_project(SceneFixture::Fire);
 }
 
 #[test]
 fn scene_fire_light_receivers_round_trip() {
-    exercise_scene_fire_project(true);
+    exercise_scene_effect_project(SceneFixture::FireReceivers);
+}
+
+#[test]
+fn fluid_scene_and_prefab_share_the_saved_effect_but_not_the_instance() {
+    exercise_scene_effect_project(SceneFixture::Fluid);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum SceneFixture {
+    Fire,
+    FireReceivers,
+    Fluid,
 }
 
 /// A diffuse reference surface makes the two fires' illumination distinguishable
@@ -412,18 +476,31 @@ fn add_fire_receivers(
     }
 }
 
-fn exercise_scene_fire_project(with_receivers: bool) {
+fn exercise_scene_effect_project(fixture: SceneFixture) {
     pollster::block_on(async {
         let temp = tempfile::tempdir().unwrap();
-        let destination = if with_receivers {
-            "CELL_SCENE_FIRE_LIGHT_FIXTURE"
+        let destination = match fixture {
+            SceneFixture::Fire => "CELL_SCENE_FIRE_PROJECT_FIXTURE",
+            SceneFixture::FireReceivers => "CELL_SCENE_FIRE_LIGHT_FIXTURE",
+            SceneFixture::Fluid => "CELL_SCENE_FLUID_PROJECT_FIXTURE",
+        };
+        let with_receivers = fixture == SceneFixture::FireReceivers;
+        let water = fixture == SceneFixture::Fluid;
+        let (stem, title, project_name, bytes, offset) = if water {
+            ("Water", "水面波纹", "Scene Fluid", SHALLOW_WATER, 4.35)
         } else {
-            "CELL_SCENE_FIRE_PROJECT_FIXTURE"
+            (
+                "Campfire",
+                "营火与火星",
+                "Scene Fire",
+                include_bytes!("../../../examples/particles/07_campfire_sparks.fx").as_slice(),
+                1.35,
+            )
         };
         let path = std::env::var_os(destination)
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| temp.path().to_path_buf())
-            .join("Scene Fire.cell");
+            .join(format!("{project_name}.cell"));
         let locator = ProjectLocator::DesktopPath(path.clone());
         let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
         provider
@@ -439,14 +516,14 @@ fn exercise_scene_fire_project(with_receivers: bool) {
         let prefab: AssetId = ids.generate();
         let effect: AssetId = ids.generate();
         let candidate = effect_import_candidate(
-            include_bytes!("../../../examples/particles/07_campfire_sparks.fx"),
-            CandidateAssetKey::new("campfire").unwrap(),
-            AssetPath::new("Campfire.fx").unwrap(),
+            bytes,
+            CandidateAssetKey::new(stem.to_ascii_lowercase()).unwrap(),
+            AssetPath::new(format!("{stem}.fx")).unwrap(),
             &BTreeMap::new(),
         )
         .unwrap();
-        let definition = PrefabDocument::new(prefab, "Campfire");
-        let mut doc = SceneDocument::new("营火与火星");
+        let definition = PrefabDocument::new(prefab, stem);
+        let mut doc = SceneDocument::new(title);
         let host = doc.create_entity(&mut ids, None, "Scene").unwrap();
         let instance_host = doc
             .instantiate_prefab(&mut ids, None, prefab, "Prefab")
@@ -466,14 +543,26 @@ fn exercise_scene_fire_project(with_receivers: bool) {
             .unwrap();
         doc.set_main_camera(Some(main)).unwrap();
         for (entity, translation) in [
-            (host, [-1.35, 0., 0.]),
-            (instance_host, [1.35, 0., 0.]),
+            (host, [-offset, 0., 0.]),
+            (instance_host, [offset, 0., 0.]),
             (camera, [0., 1.5, 7.]),
         ] {
             doc.set_transform(
                 entity,
                 SceneTransform {
                     translation,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        if water {
+            let half_pitch = -0.5 * 36_f64.to_radians();
+            doc.set_transform(
+                camera,
+                SceneTransform {
+                    translation: [0., 10., 13.],
+                    rotation: [half_pitch.sin(), 0., 0., half_pitch.cos()],
                     ..Default::default()
                 },
             )
@@ -502,7 +591,7 @@ fn exercise_scene_fire_project(with_receivers: bool) {
             asset(
                 prefab,
                 AssetKind::Prefab,
-                "Campfire.prefab",
+                &format!("{stem}.prefab"),
                 PrefabProjectAdapter::new().encode(&definition).unwrap(),
             ),
             asset(
@@ -521,7 +610,7 @@ fn exercise_scene_fire_project(with_receivers: bool) {
         let session = ProjectLifecycleCommands::trusted_local(&provider)
             .create_document_project(
                 ProjectCreateRequest {
-                    name: "Scene Fire".into(),
+                    name: project_name.into(),
                     locator: Some(locator.clone()),
                 },
                 ProjectDocumentInitialState {
@@ -546,7 +635,7 @@ fn exercise_scene_fire_project(with_receivers: bool) {
                     "prefab.effect_anchors",
                     SemanticValue::List(vec![SemanticValue::Text("root".into())]),
                 ),
-                ("prefab.name", SemanticValue::Text("营火与火星".into())),
+                ("prefab.name", SemanticValue::Text(title.into())),
             ],
         );
         apply(&session, prefab, place).await;
@@ -576,7 +665,7 @@ fn exercise_scene_fire_project(with_receivers: bool) {
                     "scene.effect_anchors",
                     SemanticValue::List(vec![SemanticValue::Text("root".into())]),
                 ),
-                ("scene.name", SemanticValue::Text("营火与火星".into())),
+                ("scene.name", SemanticValue::Text(title.into())),
             ],
         );
         apply(&session, scene, place).await;
@@ -685,6 +774,17 @@ fn exercise_scene_fire_project(with_receivers: bool) {
         assert_eq!(count, 2);
         apply(&session, scene, ProjectCommand::Undo).await;
         assert_eq!(scene_now(), original);
+        // Two mounts of the same water asset deliberately differ in both time and look.
+        // An accidental cache keyed only by asset or system would synchronize the ripples.
+        let expected = if water {
+            let mut shifted = binding.clone();
+            shifted.phase_offset_ticks = 90;
+            shifted.tint = [0.6, 0.72, 1., 1.];
+            apply(&session, scene, set(&shifted)).await;
+            scene_now()
+        } else {
+            original
+        };
         let save = session
             .save_document_project(
                 session.current_open_document(scene).unwrap().baseline,
@@ -709,7 +809,7 @@ fn exercise_scene_fire_project(with_receivers: bool) {
         let scene_doc = SceneProjectAdapter::new()
             .decode(&saved_scene.working.encode())
             .unwrap();
-        assert_eq!(scene_doc, original);
+        assert_eq!(scene_doc, expected);
         let prefab_doc = PrefabProjectAdapter::new()
             .decode(&saved_prefab.working.encode())
             .unwrap();
@@ -720,8 +820,9 @@ fn exercise_scene_fire_project(with_receivers: bool) {
         else {
             panic!()
         };
-        assert!(fx.has_fire());
-        assert_eq!(fx.emitter_count(), 1);
+        assert_eq!(fx.has_fire(), !water);
+        assert_eq!(fx.has_fluid(), water);
+        assert_eq!(fx.emitter_count(), usize::from(!water));
         assert!(
             session
                 .execute_document_command(saved_scene.baseline, ProjectCommand::Undo)
@@ -834,6 +935,21 @@ fn exercise_scene_fire_project(with_receivers: bool) {
         assert_eq!(instances.len(), 2);
         for item in instances {
             assert_eq!(item.effect, version);
+            if water {
+                let authored = item.entity == ProjectedEntityId::Author(entity);
+                assert_eq!(
+                    item.binding.phase_offset_ticks,
+                    if authored { 90 } else { 0 }
+                );
+                assert_eq!(
+                    item.binding.tint,
+                    if authored {
+                        [0.6, 0.72, 1., 1.]
+                    } else {
+                        [1.; 4]
+                    }
+                );
+            }
             assert_eq!(item.anchors.values().next().unwrap().entity, item.entity);
             match item.entity {
                 ProjectedEntityId::Author(id) => {
@@ -884,7 +1000,7 @@ fn exercise_scene_fire_project(with_receivers: bool) {
         *selected = prefab_doc.scene.entities[&prefab_doc.root].components[0];
         set_target(&mut combined, target);
         assert!(combined.effect_instances().is_err());
-        eprintln!("Scene Fire QA: {}", path.display());
+        eprintln!("{project_name} QA: {}", path.display());
     });
 }
 

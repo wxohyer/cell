@@ -786,3 +786,162 @@ async fn section_plane_and_sampled_depth_agree_for_opaque_mask_and_blend() {
 fn section_plane_and_sampled_depth_agree_for_opaque_mask_and_blend_native() {
     pollster::block_on(section_plane_and_sampled_depth_agree_for_opaque_mask_and_blend());
 }
+
+// The Scene fire overlay samples this same immutable opaque-depth snapshot.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn fluid_surface_precedes_the_scene_depth_snapshot() {
+    use cell_3d::effects::{EffectFrame, EffectTransform, FluidDraw, FluidPreset};
+    use render::{
+        core::frame_resources::{FrameResourceBudget, FrameResourceLimits},
+        effects::{EffectRenderInput, EffectRenderResources},
+        fluid_scene::SceneFluidRenderer,
+    };
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let mut ui = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+    let target = ui
+        .external_images_mut()
+        .create_target(ExternalImageId::new(), SIZE, SIZE, FORMAT)
+        .unwrap();
+    let (pipeline, layout) = sampled_depth_pipeline(ctx.device());
+    let mut fluid = SceneFluidRenderer::default();
+    let mut pins = ctx.device_resources().new_frame().unwrap();
+    let mut encoder = ctx.device().create_command_encoder(&Default::default());
+    let mut snapshots = Vec::new();
+    let offset = 1e10;
+    let camera = StaticCamera {
+        view_projection: [
+            [0.2, 0., 0., 0.],
+            [0., 0., -0.1, 0.],
+            [0., -0.2, 0., 0.],
+            [0., 0., 0., 1.],
+        ],
+        origin: [offset, 8., offset],
+        forward: [0., -1., 0.],
+    };
+    for initial_depth in [1., 0.25, 0.] {
+        let mut def = FluidPreset::Still.build();
+        def.initial_depth = initial_depth;
+        def.resolution = 64;
+        let mut frame = EffectFrame::default();
+        frame.fluid.push(FluidDraw {
+            system: local("water"),
+            definition: Arc::new(def),
+            local_to_world: EffectTransform {
+                translation: [offset, 0., offset],
+                ..Default::default()
+            }
+            .matrix(),
+            local_wind: Default::default(),
+            seed: 0,
+            tint: [0., 8., 0., 1.],
+            phase_ticks: 0.,
+            cycle: 0,
+        });
+        let resources = EffectRenderResources::default();
+        let inputs = [EffectRenderInput {
+            instance_id: 1,
+            frame: &frame,
+            resources: &resources,
+        }];
+        let mut prepare = |budget: &mut FrameResourceBudget| {
+            fluid.prepare(
+                &ctx,
+                &inputs,
+                camera,
+                &mut view,
+                budget,
+                &mut pins,
+                renderer.consumer(),
+            )
+        };
+        let mut tiny = FrameResourceBudget::new(FrameResourceLimits {
+            upload_bytes: 8,
+            ..Default::default()
+        });
+        assert!(prepare(&mut tiny).is_err());
+        let mut used = FrameResourceBudget::new(Default::default());
+        used.reserve_dynamic_upload(used.upload_remaining())
+            .unwrap();
+        let before = used.stats();
+        assert_eq!(prepare(&mut used).unwrap(), None);
+        assert_eq!(used.stats(), before);
+        assert_eq!(
+            prepare(&mut FrameResourceBudget::new(Default::default())).unwrap(),
+            Some(true)
+        );
+        renderer
+            .encode_with_linear_depth_overlay(
+                &mut view,
+                &mut encoder,
+                StaticSceneFrame {
+                    target: &target,
+                    camera,
+                    clear: [0., 0., 0., 1.],
+                },
+                None,
+                |encoder, hdr, depth| {
+                    let group = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("fluid sampled depth"),
+                        layout: &layout,
+                        entries: &[wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(depth),
+                        }],
+                    });
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("fluid sampled depth"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: hdr,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        ..Default::default()
+                    });
+                    pass.set_pipeline(&pipeline);
+                    pass.set_bind_group(0, &group, &[]);
+                    pass.draw(0..3, 0..1);
+                },
+            )
+            .unwrap();
+        fluid.mark_encoded(true);
+        view.pin_frame(&mut pins).unwrap();
+        snapshots.push(copy(&ctx, &mut encoder, &target));
+    }
+    renderer.pin_frame(&mut pins).unwrap();
+    target.pin_frame(&mut pins).unwrap();
+    ctx.device_resources()
+        .submit_tracked(encoder.finish(), pins)
+        .unwrap();
+    fluid.presented();
+    let error = scope.pop().await;
+    assert!(error.is_none(), "GPU validation error: {error:?}");
+    for (i, snapshot) in snapshots.into_iter().enumerate() {
+        let pixels = read(&ctx, snapshot).await;
+        // The synthetic blue layer is at 0.75. One metre of water reaches 0.70,
+        // the shallower surface is at 0.775 and dry cells write no depth.
+        pixel(
+            &pixels,
+            32,
+            32,
+            if i == 0 {
+                [0, 255, 0, 255]
+            } else {
+                [0, 0, 255, 255]
+            },
+        );
+        pixel(&pixels, 1, 1, [0, 0, 255, 255]);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn fluid_surface_precedes_the_scene_depth_snapshot_native() {
+    pollster::block_on(fluid_surface_precedes_the_scene_depth_snapshot());
+}

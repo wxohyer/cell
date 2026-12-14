@@ -121,11 +121,12 @@ little-endian half通道拒绝NaN／Infinity；与RGBA8共享同一Blob、typed�
 与路径/弹道、UV/flipbook 表面，见[Effect Schema](docs/effect-format-v1.schema.json)。
 有限的[解析气体体积](docs/procedural-gas-volume.md)复用同一 Effect 时钟、锚点、资源与预算；
 几何、相位曲线和表现参数属于项目，生产内核不包含具体课件的阶段或模型身份。
-[EffectAsset](src/effects/mod.rs) 的 `systems` 可以同时包含多个 [ParticleSystem 和 FireSimulation](src/effects/systems.rs)。
+[EffectAsset](src/effects/mod.rs) 的 `systems` 可以同时包含多个 [ParticleSystem、FireSimulation 和 FluidSystem](src/effects/systems.rs)。
 资源槽、路径、锚点、时钟和种子归特效容器所有。系统和对象的新增使用 `cell_id` 的 `system-generator` 生成身份，复制系统会重新分配粒子发射器 ID。
 [烟火定义](src/effects/fire_system.rs) 独立保存模拟、渲染参数和有序对象。每个系统最多 32 个对象和 262,144 个体素。
 [工作台](../frontend/asset_preview/README.md) 负责将定义投影到 `cell_fire`，求解器和 GPU 资源不进入作品文档。
-每个烟火系统通过 `anchor` 引用共享锚点。EffectProgram 在同一次求值中输出粒子、表面、解析气体层和烟火的冻结参数。
+[浅水定义](src/effects/fluid_system.rs) 记录初始水位、注排水、挡板、扰动和预热等参数，示例见[水面波纹](src/effects/fixtures/shallow-water.fx)。
+烟火和浅水系统通过 `anchor` 引用共享锚点。EffectProgram 在同一次求值中输出粒子、表面、解析气体层、烟火和浅水的冻结参数。
 粒子与烟火共用[物理场采样协议](docs/effect-fields.md)，其中包含坐标、固定步、反馈和 FluidSystem 网格样例。
 Scene 和 Prefab 复用 EffectComponent。GPU 稀疏场由视图持有，详见[场景运行与呈现](../player/docs/scene-runtime.md)。
 营火的起始参数见[营火 Effect 样本](src/effects/fixtures/campfire.fx)。

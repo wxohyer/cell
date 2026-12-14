@@ -233,7 +233,7 @@ impl Backend {
 // The global ledger also covers retired Runs; each slot additionally allows the
 // immutable <=8 MiB module sender and two bounded 64 KiB IPC frames.
 pub static SCALAR_SLOTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn scalar_retention_slots_for_test() -> usize {
     SCALAR_SLOTS.load(std::sync::atomic::Ordering::Acquire)
 }
@@ -310,14 +310,6 @@ macro_rules! task {
             pub fn cancel(&self) {
                 self.0.task.cancel();
             }
-            #[cfg(any(test, feature = "test-support"))]
-            pub fn is_running(&self) -> bool {
-                self.0.task.phase() != cell_blueprint_function_wasm::process::Phase::Deliverable
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            pub fn is_finished(&self) -> bool {
-                self.0.task.phase() == cell_blueprint_function_wasm::process::Phase::Deliverable
-            }
         }
         pub struct $output(Receipt);
     };
@@ -325,6 +317,24 @@ macro_rules! task {
 task!(Task, Output);
 task!(TypedTask, TypedOutput);
 task!(BufferTask, BufferOutput);
+#[cfg(any(test, feature = "test-support"))]
+impl Task {
+    pub fn is_finished(&self) -> bool {
+        self.0.task.phase() == cell_blueprint_function_wasm::process::Phase::Deliverable
+    }
+}
+#[cfg(test)]
+impl TypedTask {
+    pub fn is_running(&self) -> bool {
+        self.0.task.phase() != cell_blueprint_function_wasm::process::Phase::Deliverable
+    }
+}
+#[cfg(test)]
+impl BufferTask {
+    pub fn is_running(&self) -> bool {
+        self.0.task.phase() != cell_blueprint_function_wasm::process::Phase::Deliverable
+    }
+}
 impl Output {
     pub fn values(&self, binding: &CompiledLibraryCall) -> Result<OwnedOutputs, LibraryCallError> {
         self.0.check(binding)?;

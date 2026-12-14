@@ -17,9 +17,11 @@ use winit::event::{ElementState, MouseButton};
 use winit::event_loop::ControlFlow;
 
 use crate::app::{
-    EuiApplication, WindowChromeHitTest, accessibility_changed, route_accessibility_actions,
+    EuiApplication, accessibility_changed, route_accessibility_actions,
 };
-use crate::frame_admission::{map_cursor, window_event_needs_ui_frame};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{app::WindowChromeHitTest, frame_admission::window_event_needs_ui_frame};
+use crate::frame_admission::map_cursor;
 use crate::{input_trace, ui_font_preparation};
 #[cfg(target_os = "macos")]
 use crate::{macos_drawable_recovery, macos_titlebar_zoom};

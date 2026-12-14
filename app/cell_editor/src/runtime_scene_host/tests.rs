@@ -1,26 +1,6 @@
 use super::*;
-use crate::{
-    application_run::ApplicationRun,
-    application_runtime_host::ApplicationRuntimeHost,
-    frozen_scene_input::prepare_scene,
-    run_compile::prepare_run,
-    run_input::{FrozenRunInput, RunReadPolicy},
-    runtime_ui_host::RuntimeUiHost,
-};
-use cell_id::{IdGenerator, SequenceIdGenerator};
-use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
-use cell_player::runtime_scene_host::test_support::statically_writes_camera_for_test as statically_writes_camera;
-use cell_player::runtime_scene_host::test_support::{
-    SourceAllocationProbe as SourceAllocationBudget, VolumeUsage as VolumeFrameUsage,
-    allocate_effect_identity_for_test as allocate_effect_identity,
-    append_prefab_projection_for_test as append_prefab_projection,
-    check_effect_totals_for_test as check_effect_totals,
-};
-use cell_player::scene::execution::SceneRenderSource;
-use cell_project::*;
-use cell_runtime::{CancelDisposition, HostTaskLifetime};
-use cell_storage::MemoryStorage;
-use db::{AssetId, AssetKind, BlobId, ResourceCatalog};
+use cell_id::SequenceIdGenerator;
+use cell_player::runtime_scene_host::test_support::append_prefab_projection_for_test as append_prefab_projection;
 
 #[test]
 fn combining_runtime_prefab_rejects_total_light_budget_before_mutating_projection() {

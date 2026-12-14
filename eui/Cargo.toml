@@ -33,8 +33,8 @@ cell_graphics = { workspace = true }
 cell_icons = { workspace = true }
 animation = { path = "../animation", default-features = false }
 chrono = { workspace = true, optional = true }
-eui_font = { path = "../eui_font" }
-eui_declarative = { path = "../eui_declarative" }
+eui_font = { workspace = true }
+eui_declarative = { workspace = true }
 math = { path = "../math" }
 uuid = { workspace = true, features = ["v4", "v5", "js"] }
 unicode-segmentation = { workspace = true }
@@ -45,7 +45,7 @@ thiserror = { workspace = true }
 web-time = { workspace = true }
 
 [dev-dependencies]
-eui_font = { path = "../eui_font", features = ["test-support"] }
+eui_font = { workspace = true, features = ["test-support"] }
 sha2 = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

@@ -13,7 +13,6 @@ use cell_3d::{
     animation::{
         AnimationAsset, AnimationChannel, AnimationClip, Interpolation, NodeAnimationTrack,
     },
-    asset::*,
     projection::{PrimitiveKey, SceneProjectionResources, Versioned, project_static_scene},
 };
 use cell_id::IdGenerator;

@@ -25,11 +25,11 @@ impl TypedPending {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn is_staged(&self) -> bool {
         self.permit.as_ref().is_some_and(|p| p.is_staged())
     }
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn is_running(&self) -> bool {
         self.task.as_ref().is_some_and(|t| t.is_running())
     }

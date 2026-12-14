@@ -8,7 +8,7 @@ use crate::run_input::FrozenRunInput;
 use crate::run_input::{FrozenAssetKey, FrozenRunAsset};
 use blueprint::HostOperationSpec;
 #[cfg(test)]
-use blueprint::{CompiledProgram, ObjectKind, ResourceKind, ResourceVersion, SourceOwner};
+use blueprint::{ObjectKind, ResourceKind, ResourceVersion};
 #[cfg(test)]
 use blueprint_editor::{BlueprintDefinition, CompileModuleKind};
 #[cfg(test)]

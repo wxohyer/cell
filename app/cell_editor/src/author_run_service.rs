@@ -168,7 +168,6 @@ mod tests {
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
     use cell_project::{
         ProjectCommand, ProjectCommandStatus, ProjectEntryRef, ProjectSessionHandle,
-        ProjectStoreProvider,
     };
 
     async fn fixture(

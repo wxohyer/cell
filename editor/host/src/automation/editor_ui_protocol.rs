@@ -577,6 +577,7 @@ pub fn transport_json_value(bytes: &[u8]) -> Result<Value, BridgeError> {
             .map_err(|_| BridgeError::new("invalid_request", "invalid request"))
     }
 }
+#[cfg(any(test, not(target_arch = "wasm32")))]
 pub(super) fn decode_envelope(bytes: &[u8]) -> Result<super::protocol::Envelope, BridgeError> {
     let (_, editor) = json_pass(bytes, TRANSPORT_JSON, false)?;
     if editor {

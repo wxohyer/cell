@@ -14,7 +14,7 @@ pub(crate) enum PackageFileResult {
     Import(Option<SelectedPackage>),
     #[cfg(any(test, target_arch = "wasm32"))]
     Saved(bool),
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(target_arch = "wasm32")]
     Published(bool),
     #[cfg(not(target_arch = "wasm32"))]
     RuntimeSelected(Option<crate::publication_delivery::NativeOutput>),

@@ -20,8 +20,6 @@ use eui::{
 };
 use eui_components::{ImageViewportAction, ViewportIntent, WorkbenchView, WorkbenchViewGrid};
 use math::Vec2;
-#[cfg(test)]
-use scene_editor_frontend::scene_display;
 use scene_editor_frontend::scene_document_view::{SceneDocumentView, SceneViewFrame};
 #[cfg(test)]
 use scene_editor_frontend::scene_preview::ScenePreview;

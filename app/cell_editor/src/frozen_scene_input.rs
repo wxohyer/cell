@@ -2,14 +2,8 @@
 //! preparation pipeline. Private projection versions never enter Project IO.
 use crate::run_input::{FrozenAssetKey, FrozenRunInput};
 use cell_3d::projection::ResourceVersion;
-#[cfg(test)]
-use cell_project::ProjectSessionErrorCode as Code;
 use cell_project::ProjectSessionQueryPort;
 use cell_storage::OperationContext;
-#[cfg(test)]
-use db::{AssetId, AssetRevisionId, BlobId, ProjectId};
-#[cfg(test)]
-use scene_editor::{SceneSnapshotReadPort, SceneSourceProvenance};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone)]

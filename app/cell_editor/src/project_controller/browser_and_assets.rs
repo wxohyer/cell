@@ -406,10 +406,7 @@ impl ProjectController {
         self.restored_browser_state.clone()
     }
 
-    /// Restored workspace preference; absent/invalid data uses the component default.
-    pub(crate) fn workspace_preference_provider(&self) -> Option<ProjectStoreProviderHandle> {
-        self.provider.clone()
-    }
+    #[cfg(test)]
     pub(crate) fn persist_workspace_preference(
         &mut self,
         project: ProjectId,
@@ -435,6 +432,7 @@ impl ProjectController {
             Err(error) => Some(scene_tool_write_warning(error)),
         }
     }
+    #[cfg(test)]
     pub fn restored_scene_tool_state(&self) -> Option<FloatingToolPanelState> {
         self.restored_scene_tool_state
     }
@@ -442,6 +440,7 @@ impl ProjectController {
     /// Call only after a committed drag, reset, or explicit orientation change.
     /// Bind expected_project when restoring the view, so delayed actions cannot cross projects.
     /// Read-only author sessions may still save personal UI preferences, as with Browser state.
+    #[cfg(test)]
     pub fn persist_scene_tool_state(
         &mut self,
         expected_project: ProjectId,

@@ -17,10 +17,12 @@ use db::{
     AssetId, AssetKind, AssetPath, AssetRecord, AssetRevisionId, ProjectId, ProjectManifest,
     ResourceCatalog,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::Ordering;
 use std::{
     collections::BTreeMap,
     path::PathBuf,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{Arc, Mutex},
 };
 use web_time::Instant;
 

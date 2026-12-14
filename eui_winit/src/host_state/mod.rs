@@ -11,10 +11,9 @@ mod types;
 pub(crate) use types::DeferredSurfaceConfiguration;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use types::{GpuCompletionGuard, OverlayTitleBarAction, OverlayTitleBarInteraction};
-pub(crate) use types::{
-    HostRenderError, HostViewportPreparation, host_viewport_target,
-    surface_resize_requires_configuration,
-};
+pub(crate) use types::{HostRenderError, HostViewportPreparation, host_viewport_target};
+#[cfg(any(not(target_arch = "wasm32"), test))]
+pub(crate) use types::surface_resize_requires_configuration;
 
 use std::sync::Arc;
 #[cfg(target_arch = "wasm32")]

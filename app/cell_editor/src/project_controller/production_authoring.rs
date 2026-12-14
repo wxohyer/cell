@@ -1220,6 +1220,7 @@ impl ProjectController {
     /// Bind a transient activation to the accepted Host Open/Create receipt.
     /// This is only continuation bookkeeping: session and author authority stay
     /// with the original provider, and each retry consumes the existing frontier.
+    #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     pub(super) fn defer_automation_lifecycle_activation(&mut self, sequence: u64) -> bool {
         if self.lifecycle.active != Some(sequence) || !self.authoring_activation_retry_scheduled() {
             return false;
@@ -1245,6 +1246,7 @@ impl ProjectController {
         &mut self,
         event: ProjectTaskEvent,
     ) -> ProjectControllerOutcome {
+        #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
         if matches!(&event, ProjectTaskEvent::LifecycleCompleted { .. }) {
             // The wrapper consumes its inner ProjectOpened through this same
             // function before deciding whether its original receipt is final.

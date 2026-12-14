@@ -703,7 +703,7 @@ impl TypedTask {
         self.wake = callback;
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn is_running(&self) -> bool {
         js_sys::Reflect::get(&self.value, &"running".into())
             .ok()

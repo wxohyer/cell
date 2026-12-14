@@ -324,6 +324,7 @@ pub(super) use cell_editor_host::document_port::{
     read_directory_page,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn into_open_event(
     port: SelectedDocumentPort,
     main: Option<AssetId>,

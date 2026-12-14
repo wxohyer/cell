@@ -48,11 +48,11 @@ impl BufferPending {
             cancelled: false,
         }
     }
-    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn is_running(&self) -> bool {
         self.task.as_ref().is_some_and(|task| task.is_running())
     }
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn is_frozen(&self) -> bool {
         self.frozen
     }

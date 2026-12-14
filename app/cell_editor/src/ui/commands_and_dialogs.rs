@@ -1246,13 +1246,9 @@ impl CellEditor {
                 Ok(PackageFileResult::RuntimeSelected(selected)) => self
                     .project_controller
                     .select_runtime_export_output(selected),
-                #[cfg(any(test, target_arch = "wasm32"))]
+                #[cfg(target_arch = "wasm32")]
                 Ok(PackageFileResult::Published(saved)) => crate::scene_ui::status(if saved {
-                    if cfg!(target_arch = "wasm32") {
-                        "已请求浏览器下载 .cellapp 已发布项目"
-                    } else {
-                        ".cellapp 已发布项目已保存，可使用 Cell 运行器打开"
-                    }
+                    "已请求浏览器下载 .cellapp 已发布项目"
                 } else {
                     "已取消保存已发布项目"
                 }),

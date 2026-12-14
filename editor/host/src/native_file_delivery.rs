@@ -89,6 +89,7 @@ impl DeliveryError {
             }
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn from_storage(error: cell_storage::StorageError) -> Self {
         let code = match &error {
             cell_storage::StorageError::Cancelled => "cancelled",
@@ -127,12 +128,21 @@ pub struct DeliveryReceipt {
 /// One owned staging file. A caller must retain it while a final source check is Busy.
 /// Dropping a rejected candidate removes its temporary file; no destination is installed.
 pub struct StagedFile {
+    // The Web wrapper has no filesystem staging constructor.
+    #[cfg(target_arch = "wasm32")]
+    _unavailable_on_web: core::convert::Infallible,
+    #[cfg(not(target_arch = "wasm32"))]
     output: NativeFileOutput,
+    #[cfg(not(target_arch = "wasm32"))]
     destination: PathBuf,
     pub temporary: Option<PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
     bytes: u64,
+    #[cfg(not(target_arch = "wasm32"))]
     sha256: db::BlobId,
+    #[cfg(not(target_arch = "wasm32"))]
     delivered: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     context: cell_storage::OperationContext,
 }
 impl Drop for StagedFile {
@@ -142,12 +152,14 @@ impl Drop for StagedFile {
         }
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
 fn project_path(path: &Path) -> bool {
     path.ancestors().any(|p| {
         p.extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("cell"))
     })
 }
+#[cfg(not(target_arch = "wasm32"))]
 fn destination(output: &NativeFileOutput) -> Result<PathBuf, DeliveryError> {
     output.validate()?;
     let path = Path::new(&output.path);
@@ -216,6 +228,7 @@ pub fn stage_with_context(
     Ok(staged)
 }
 impl StagedFile {
+    #[cfg(not(target_arch = "wasm32"))]
     fn receipt(&self) -> DeliveryReceipt {
         DeliveryReceipt {
             output: self.output.path.clone(),

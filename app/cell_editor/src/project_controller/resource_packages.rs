@@ -696,38 +696,6 @@ impl ProjectController {
             export.context.cancellation.cancel();
         }
     }
-    #[cfg(test)]
-    pub(crate) fn package_export_verifications_for_test(&self) -> Option<usize> {
-        self.package_export
-            .as_ref()
-            .map(|export| export.source_verifications.get())
-    }
-    #[cfg(test)]
-    pub(crate) fn package_export_observation_for_test(&self) -> String {
-        let Some(export) = &self.package_export else {
-            return "no runtime artifact".into();
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        let stage = match export.stage {
-            PackageDeliveryStage::Waiting => "waiting",
-            PackageDeliveryStage::Ready(_) => "ready-to-stage",
-            PackageDeliveryStage::Writing(_) => "writing",
-            PackageDeliveryStage::Prepared(_) => "prepared",
-        };
-        #[cfg(target_arch = "wasm32")]
-        let stage = "browser";
-        format!(
-            "runtime stage={stage} selecting={} generation={} current_generation={} same_binding={} frozen_pr={} frozen_cursor={:?} live_cursor={:?}",
-            export.selecting,
-            export.generation,
-            self.session_binding_generation,
-            self.application_source_is_current(&export.session, export.generation),
-            export.candidate.report.project_revision.value(),
-            export.candidate.source.author_cursor(),
-            export.session.author_cursor()
-        )
-    }
-
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn select_package_export_output(
         &mut self,

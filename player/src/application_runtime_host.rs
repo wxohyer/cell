@@ -168,12 +168,14 @@ impl ApplicationRuntimeHost {
         scene_host.validate_camera_pose_drivers()?;
         Ok(Self {
             function_tasks: {
-                let mut tasks =
+                let tasks =
                     function_tasks::FunctionTaskHost::new(input.function_libraries.clone());
                 #[cfg(all(unix, not(target_arch = "wasm32")))]
-                {
+                let tasks = {
+                    let mut tasks = tasks;
                     tasks.native_helper = input.native_helper.clone();
-                }
+                    tasks
+                };
                 tasks
             },
             sync_number: library_sync_number::SyncNumberHost::new(&input)?,

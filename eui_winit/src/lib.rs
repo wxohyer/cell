@@ -53,7 +53,8 @@ pub use render::{FramePolicy, UiDebugMode, core::device_profile::GpuRequirements
 #[cfg(target_arch = "wasm32")]
 pub use web_host::{WebHostHandle, run_app, run_multi_window_app, run_web_app};
 
-pub(crate) use app::HostUserEvent;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use app::HostUserEvent;
 
 #[cfg(test)]
 #[allow(unused_imports)]

@@ -1,6 +1,6 @@
 //! Shared test authority with an owned checkout for asynchronous operations.
 use std::{
-    cell::{Ref, RefCell, RefMut},
+    cell::{Ref, RefCell},
     ops::{Deref, DerefMut},
 };
 
@@ -18,12 +18,6 @@ impl<T> TestSessionCell<T> {
     pub(crate) fn borrow(&self) -> Ref<'_, T> {
         Ref::map(self.session.borrow(), |session| {
             session.as_ref().expect("test session is checked out")
-        })
-    }
-
-    pub(crate) fn borrow_mut(&self) -> RefMut<'_, T> {
-        RefMut::map(self.session.borrow_mut(), |session| {
-            session.as_mut().expect("test session is checked out")
         })
     }
 

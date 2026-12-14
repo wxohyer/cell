@@ -1,31 +1,34 @@
 //! Native desktop winit event loop for single-window and multi-window EUI applications.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{collections::HashMap, time::Instant};
 
-use render::{
-    ActivityTransition, FramePolicy, FrameScheduler, SurfaceErrorAction, frame_time_seconds,
-    surface_error_action,
-};
+use render::{ActivityTransition, FramePolicy, FrameScheduler};
+#[cfg(not(target_arch = "wasm32"))]
+use render::{SurfaceErrorAction, surface_error_action};
+#[cfg(target_os = "macos")]
+use render::frame_time_seconds;
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 use winit::platform::macos::{EventLoopBuilderExtMacOS, WindowAttributesExtMacOS};
-use winit::{
-    dpi::{LogicalPosition, LogicalSize},
-    event::WindowEvent,
-    window::{Window, WindowAttributes},
-};
+use winit::{event::WindowEvent, window::Window};
+#[cfg(not(target_arch = "wasm32"))]
+use winit::{dpi::{LogicalPosition, LogicalSize}, window::WindowAttributes};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::{
     event::Event,
     event_loop::{ControlFlow, EventLoop},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::app::{
     EuiApplication, HostUserEvent, HostWindowId, MultiWindowEuiApplication, PendingApplicationWork,
-    WindowSpec, WindowTitleBarStyle, application_waker, application_work_requires_frame,
+    WindowSpec, application_waker, application_work_requires_frame,
     deferred_application_work_flow,
 };
+#[cfg(target_os = "macos")]
+use crate::app::WindowTitleBarStyle;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::host_state::{HostRenderError, HostState};
 #[cfg(target_os = "macos")]

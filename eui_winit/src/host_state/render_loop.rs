@@ -8,11 +8,9 @@ use std::time::Instant;
 
 use math::Vec2;
 use render::core::frame_resources::FrameResourceBudget;
-use render::{
-    FrameScheduler,
-    core::bootstrap::resize_surface,
-    frame_time_seconds,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use render::FrameScheduler;
+use render::{core::bootstrap::resize_surface, frame_time_seconds};
 use wgpu::CurrentSurfaceTexture;
 use winit::dpi::PhysicalSize;
 #[cfg(not(target_arch = "wasm32"))]
@@ -33,7 +31,9 @@ use crate::{input_trace, surface_graph};
 #[cfg(target_os = "macos")]
 use crate::macos_drawable_recovery;
 
-use super::{HostRenderError, HostState, host_viewport_target, surface_resize_requires_configuration};
+#[cfg(not(target_arch = "wasm32"))]
+use super::surface_resize_requires_configuration;
+use super::{HostRenderError, HostState, host_viewport_target};
 
 // UI preparation can submit an upload before the surface frame. Never wait
 // for two slots on an empty queue, including on single-slot devices.

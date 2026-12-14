@@ -55,20 +55,30 @@ macro_rules! task {
                 Some(Err(unsupported()))
             }
             pub fn cancel(&self) {}
-            #[cfg(any(test, feature = "test-support"))]
-            pub fn is_running(&self) -> bool {
-                false
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            pub fn is_finished(&self) -> bool {
-                true
-            }
         }
     };
 }
 task!(Task, Output);
 task!(TypedTask, TypedOutput);
 task!(BufferTask, BufferOutput);
+#[cfg(any(test, feature = "test-support"))]
+impl Task {
+    pub fn is_finished(&self) -> bool {
+        true
+    }
+}
+#[cfg(test)]
+impl TypedTask {
+    pub fn is_running(&self) -> bool {
+        false
+    }
+}
+#[cfg(test)]
+impl BufferTask {
+    pub fn is_running(&self) -> bool {
+        false
+    }
+}
 impl Output {
     pub fn values(&self, _: &CompiledLibraryCall) -> Result<OwnedOutputs, LibraryCallError> {
         Err(unsupported())

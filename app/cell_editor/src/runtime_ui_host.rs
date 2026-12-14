@@ -20,8 +20,6 @@ use eui::{SharedFontAtlas, SharedImageAtlas, Theme, WidgetFactoryRegistry};
 use eui::{UiEventKind, UiInput};
 #[cfg(test)]
 use math::Vec2;
-#[cfg(test)]
-use std::collections::VecDeque;
 use std::{collections::BTreeMap, sync::Arc};
 #[cfg(test)]
 use ui_editor::UiNodeId;

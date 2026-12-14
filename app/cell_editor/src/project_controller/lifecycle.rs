@@ -4,6 +4,7 @@ use crate::automation::lifecycle_protocol::HostLifecycleOutcome;
 #[derive(Default)]
 pub(super) struct LifecycleControllerState {
     pub active: Option<u64>,
+    #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     admitted: std::collections::BTreeSet<u64>,
     #[cfg(test)]
     request_constructions: usize,
@@ -18,6 +19,7 @@ pub(super) struct LifecycleControllerState {
     returned_session_record: Option<cell_project::ProjectStoreRecord>,
     completed: VecDeque<ProjectLifecycleCompletion>,
 }
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "read-scale-benchmark")), allow(dead_code, reason = "release web shares receipt types but does not expose the lifecycle automation transport"))]
 pub(crate) struct ProjectLifecycleCompletion {
     pub sequence: u64,
     pub project: Option<ProjectId>,
@@ -39,6 +41,7 @@ pub(crate) struct LifecycleCoreReceipt {
     pub outcome: LifecycleCoreOutcome,
 }
 #[derive(Clone)]
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "read-scale-benchmark")), allow(dead_code, reason = "release web shares receipt types but does not expose the lifecycle automation transport"))]
 pub(crate) enum LifecycleCoreOutcome {
     Created {
         record: cell_project::ProjectStoreRecord,
@@ -54,6 +57,7 @@ pub(crate) enum LifecycleCoreOutcome {
         error: serde_json::Value,
     },
 }
+#[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
 fn store_error_evidence(error: &cell_project::ProjectStoreError) -> serde_json::Value {
     use cell_project::ProjectStoreError;
     use serde_json::json;
@@ -86,6 +90,7 @@ fn store_error_evidence(error: &cell_project::ProjectStoreError) -> serde_json::
     };
     json!({"code":error.code(),"message":error.to_string(),"detail":detail})
 }
+#[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
 fn guard_failure_outcome(failure: &ProjectTaskFailure) -> Option<HostLifecycleOutcome> {
     let error = match failure {
         ProjectTaskFailure::Session(error) => {
@@ -138,6 +143,7 @@ impl LifecycleCoreReceipt {
         }
     }
 
+    #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     fn from_result(
         result: &cell_project::ProjectLifecycleResult,
         locator: Option<ProjectLocator>,
@@ -173,6 +179,7 @@ impl LifecycleCoreReceipt {
             outcome,
         }
     }
+    #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     fn value(&self) -> serde_json::Value {
         use serde_json::json;
         match &self.outcome {
@@ -209,6 +216,7 @@ fn controller_error_evidence(error: ProjectControllerErrorCode) -> serde_json::V
     }
 }
 impl ProjectLifecycleCompletion {
+    #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     pub(crate) fn host_result(&self) -> Option<serde_json::Value> {
         let mut value = self.host_outcome.as_ref()?.completion_value(
             self.sequence,
@@ -222,6 +230,7 @@ impl ProjectLifecycleCompletion {
         value["target_installed"] = serde_json::json!(self.target_installed);
         Some(value)
     }
+    #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     pub(crate) fn core_result(&self) -> Option<serde_json::Value> {
         let receipt = self.core_receipt.as_ref()?;
         let mut value = receipt.value();
@@ -256,6 +265,7 @@ impl ProjectLifecycleCompletion {
 }
 pub(super) fn project_open_event(event: &ProjectTaskEvent) -> &ProjectTaskEvent {
     match event {
+        #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
         ProjectTaskEvent::LifecycleCompleted { event, .. } => project_open_event(event),
         ProjectTaskEvent::DocumentProjectMounted { event, .. } => project_open_event(event),
         #[cfg(not(target_arch = "wasm32"))]
@@ -265,6 +275,7 @@ pub(super) fn project_open_event(event: &ProjectTaskEvent) -> &ProjectTaskEvent 
     }
 }
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
 pub(super) fn returned_session_record(
     session: &ProjectSessionHandle,
     intent: &crate::automation::ProjectIntent,
@@ -285,6 +296,7 @@ pub(super) fn returned_session_record(
     }
 }
 impl LifecycleControllerState {
+    #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     pub(super) fn observe_returned_session(
         &mut self,
         session: &ProjectSessionHandle,
@@ -300,6 +312,7 @@ impl LifecycleControllerState {
             self.activation_source = Some(std::rc::Rc::downgrade(session));
         }
     }
+    #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     fn admit(&mut self, sequence: u64) -> bool {
         if self.admitted.len() >= 64 || self.admitted.contains(&sequence) {
             return false;
@@ -388,6 +401,7 @@ pub(super) fn project_list_projection(
     }
 }
 impl ProjectController {
+    #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     pub(crate) fn tracks_automation_lifecycle(&self, sequence: u64) -> bool {
         self.lifecycle.active == Some(sequence)
             || self
@@ -396,6 +410,7 @@ impl ProjectController {
                 .iter()
                 .any(|c| c.sequence == sequence)
     }
+    #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     pub(crate) fn take_automation_lifecycle_completion(
         &mut self,
         sequence: u64,
@@ -455,6 +470,7 @@ impl ProjectController {
         };
         self.lifecycle.retain(completion);
     }
+    #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     pub(crate) fn lifecycle_request_evidence(&self, sequence: u64) -> Option<serde_json::Value> {
         if self.lifecycle.active != Some(sequence) {
             return None;
@@ -472,6 +488,7 @@ impl ProjectController {
             self.lifecycle.dispatch_calls,
         )
     }
+    #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     pub(crate) fn begin_automation_lifecycle(
         &mut self,
         sequence: u64,

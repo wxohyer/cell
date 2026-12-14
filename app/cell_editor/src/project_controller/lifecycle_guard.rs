@@ -1,6 +1,7 @@
 use super::*;
 /// Read the complete current author set, not just the active editor or open tabs.
 /// This read-only preflight never turns unsaved work into an implicit Save.
+#[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
 pub(super) async fn guard_author_state(
     session: Option<&dyn cell_project::ProjectSessionPort>,
 ) -> Result<(), ProjectTaskFailure> {

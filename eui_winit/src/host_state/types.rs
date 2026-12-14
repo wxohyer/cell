@@ -1,5 +1,6 @@
 //! Per-window host support types: title-bar interaction, surface resize deferral, and render errors.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
@@ -192,6 +193,7 @@ impl DeferredSurfaceConfiguration {
             surface_resize_requires_configuration(current, target, force).then_some(target);
         self.force = self.target.is_some() && force;
     }
+    #[cfg(test)]
     pub(crate) fn pending(&self) -> bool {
         self.target.is_some()
     }

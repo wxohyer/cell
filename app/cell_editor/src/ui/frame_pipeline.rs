@@ -1435,8 +1435,8 @@ impl CellEditor {
                 )
                 .expect("UI Inspector canvas projection");
         }
-        let mut mesh_changed = changed || frame.mesh_changed;
-        let mut mesh = if changed {
+        let mesh_changed = changed || frame.mesh_changed;
+        let mesh = if changed {
             self.declarative.apply_bindings();
             let _render_observation = self.authoring_observations.spans(
                 cell_project::diagnostics::ProjectPerformanceStage::UiRenderFrame,
@@ -1447,12 +1447,14 @@ impl CellEditor {
             frame.mesh.clone()
         };
         #[cfg(all(unix, not(target_arch = "wasm32")))]
-        if self.editor_ui_after_frame(&frame) {
+        let (mesh, mesh_changed) = if self.editor_ui_after_frame(&frame) {
             self.declarative.apply_bindings();
-            mesh = self.declarative.runtime_mut().render(size);
+            let mesh = self.declarative.runtime_mut().render(size);
             self.editor_ui_after_selection_render();
-            mesh_changed = true;
-        }
+            (mesh, true)
+        } else {
+            (mesh, mesh_changed)
+        };
         self.sync_blueprint_palette();
         self.sync_basic_clipboard_offer();
         self.persist_workbench_layout(false);

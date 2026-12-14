@@ -12,7 +12,7 @@ pub(crate) use cell_player::application_runtime_host::{
     SceneAnimatorAccessSnapshot, UiValueAccessSnapshot,
 };
 #[cfg(test)]
-use cell_runtime::{HostDispatcher, RunState};
+use cell_runtime::HostDispatcher;
 use cell_runtime::{OwnerKind, RunSession};
 #[cfg(test)]
 use std::collections::BTreeMap;

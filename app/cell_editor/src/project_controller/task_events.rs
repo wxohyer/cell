@@ -187,6 +187,7 @@ impl ProjectController {
                 session,
                 result,
             } => self.finish_material_author_apply(*request, session, result),
+            #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
             ProjectTaskEvent::LifecycleCompleted {
                 sequence,
                 event,

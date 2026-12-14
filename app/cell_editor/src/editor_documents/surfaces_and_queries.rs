@@ -84,6 +84,7 @@ impl EditorDocuments {
     /// No Widget lookup, author payload or Workbench snapshot is constructed.
     /// Exact author surface for the bounded LibraryCall Inspector adapter.
     /// UI Layout and Prefab Logic are deliberately outside this capability.
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
     pub(crate) fn active_blueprint_inspector_view_identity(
         &self,
     ) -> Option<(ProjectId, AssetId, EditorKind, WidgetId, WidgetId, &str)> {
@@ -118,6 +119,7 @@ impl EditorDocuments {
         ))
     }
 
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
     pub(crate) fn active_scene_logic_surface_identity(
         &self,
     ) -> Option<std::rc::Rc<std::cell::Cell<crate::spatial_author_document::SceneAuthorSurface>>>

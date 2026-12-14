@@ -212,6 +212,7 @@ pub(super) struct StoredSceneToolState {
     state: FloatingToolPanelState,
 }
 
+#[cfg(test)]
 pub(super) fn encode_scene_tool_state(state: &FloatingToolPanelState) -> Result<Vec<u8>, String> {
     state.validate().map_err(|error| error.to_string())?;
     serde_json::to_vec(&StoredSceneToolState {

@@ -13,7 +13,7 @@ use math::Vec2;
 use render::{
     ActivityTransition, FramePolicy, FrameScheduler, SurfaceErrorAction, UiDebugMode,
     core::frame_resources::{FrameDemand, FrameResourceLimits},
-    frame_time_seconds, surface_error_action,
+    surface_error_action,
 };
 #[cfg(target_arch = "wasm32")]
 use winit::dpi::{LogicalSize, PhysicalSize};

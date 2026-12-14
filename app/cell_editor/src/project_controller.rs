@@ -10,7 +10,8 @@ mod task_events;
 mod task_polling;
 
 use helpers::*;
-use task_polling::*;
+#[cfg(not(target_arch = "wasm32"))]
+use task_polling::{preflight_project_open, project_open_finished};
 
 mod automation_port;
 mod browser_port;
@@ -497,6 +498,7 @@ enum ProjectTaskEvent {
         cursor: cell_project::ProjectEditCursor,
         result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
     },
+    #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     LifecycleCompleted {
         sequence: u64,
         event: Box<ProjectTaskEvent>,

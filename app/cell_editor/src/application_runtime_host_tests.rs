@@ -2,22 +2,17 @@
 use crate::{
     application_run::ApplicationRun,
     application_runtime_host::ApplicationRuntimeHost,
-    frozen_scene_input::prepare_scene,
     run_compile::{PreparedRunInput, prepare_run},
     run_input::*,
     runtime_ui_host::RuntimeUiHost,
 };
 use blueprint::HostOperation as H;
 use blueprint_editor::*;
-use cell_3d::{animation::*, asset::*, document::*};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
 use cell_project::*;
-use cell_storage::{MemoryStorage, OperationContext, Storage, StorageScheme, VirtualPath};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use ui_editor::layout_document::IntoStoredSlot;
 
-type Session = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
 /// Install two references to one current UI resource through the production Composite
 /// helper, with a shared library code source and per-owner slot bindings.
 fn shared_children_fixture() -> (Arc<PreparedRunInput>, VariableId, ui_editor::UiPublicSlotId) {
@@ -790,24 +785,6 @@ pub(super) fn host_node(
         }),
     )
 }
-fn log_handler(
-    def: &mut BlueprintDefinition,
-    ids: &mut SequenceIdGenerator,
-    name: &str,
-    text: &str,
-) {
-    let (g, entry) = handler(def, ids, name, None);
-    let log = host_node(def, ids, g, H::RuntimeLog);
-    let text = node(
-        def,
-        ids,
-        g,
-        NodeTemplate::String,
-        NodeProperty::Text(text.into()),
-    );
-    edge(def, g, entry, "then", log, "exec");
-    edge(def, g, text, "out", log, "value");
-}
 fn output_handler(
     def: &mut BlueprintDefinition,
     ids: &mut SequenceIdGenerator,
@@ -831,11 +808,6 @@ fn output_handler(
     );
     edge(def, g, entry, "then", print, "exec");
 }
-struct Engine {
-    doc: PrefabDocument,
-    exports: BTreeMap<String, ExportId>,
-}
-
 pub(super) fn settle(run: &mut ApplicationRun, host: &mut ApplicationRuntimeHost) {
     for _ in 0..32 {
         run.tick(Duration::ZERO, host).unwrap();

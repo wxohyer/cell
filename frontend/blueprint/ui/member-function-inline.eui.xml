@@ -3,7 +3,9 @@
     <VBox padding="0" spacing="3">
       <HBox padding="0" spacing="4" slot-cross-align="stretch">
         <TextInput id="member-name" placeholder="函数名" height="26" font-size="12" slot-grow="1" slot-min-width="0px"/>
-        <Checkbox id="member-pure" text="纯函数" slot-cross-align="center"/>
+        <Visibility id="member-pure-visible" slot-cross-align="center">
+          <Checkbox id="member-pure" text="纯函数"/>
+        </Visibility>
       </HBox>
       <HBox padding="0" spacing="3" slot-cross-align="stretch">
         <Button id="member-add-input" text="输入" semantics-label="添加输入参数" size="small" icon-ref="cell/actions/add"/>
@@ -12,7 +14,9 @@
           <CollapseItem key="advanced" label="高级选项">
             <VBox padding="0" spacing="2">
               <Label text="可见性" font-size="11"/>
-              <Select id="member-visibility" height="26" font-size="12" slot-cross-align="stretch"/>
+              <Visibility slot-cross-align="stretch">
+                <Select id="member-visibility" height="26" font-size="12"/>
+              </Visibility>
             </VBox>
           </CollapseItem>
         </Collapse>

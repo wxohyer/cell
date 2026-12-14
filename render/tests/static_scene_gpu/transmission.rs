@@ -396,3 +396,117 @@ async fn glass_preview_host_sizes_fit_complete_targets() {
 fn glass_preview_host_sizes_fit_complete_targets_native() {
     pollster::block_on(glass_preview_host_sizes_fit_complete_targets());
 }
+
+// A single shared background allocation must not cause Balanced water to
+// generate or read the glass pass's extra mip levels, even after a tier switch.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn water_and_glass_use_independent_snapshot_quality() {
+    use cell_3d::{
+        display::QualityProfile::{Balanced, High, Low},
+        effects::{EffectFrame, EffectTransform, FluidDraw, FluidPreset},
+    };
+    use render::{
+        core::frame_resources::FrameResourceBudget,
+        effects::{EffectRenderInput, EffectRenderResources},
+        fluid_scene::SceneFluidRenderer,
+    };
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(1);
+    let material = fixture.add_material(glass(0.3, [1.; 3], PbrTransmissionProfile::ThinSheet));
+    fixture.projection.draws[0].material = Some(reference(material));
+    fixture.projection.draws[0].world = Affine3d::from_scale_rotation_translation(
+        [3.; 3],
+        [
+            -std::f64::consts::FRAC_1_SQRT_2,
+            0.,
+            0.,
+            std::f64::consts::FRAC_1_SQRT_2,
+        ],
+        [0., 1.2, 0.],
+    );
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let output = target(&ctx);
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::Scene,
+        tone_mapping: false,
+        ..Default::default()
+    });
+    let camera = StaticCamera {
+        view_projection: [
+            [0.2, 0., 0., 0.],
+            [0., 0., -0.1, 0.],
+            [0., -0.2, 0., 0.],
+            [0., 0., 0., 1.],
+        ],
+        origin: [0., 8., 0.],
+        forward: [0., -1., 0.],
+    };
+    let mut fluid = SceneFluidRenderer::default();
+    let mut frame = EffectFrame::default();
+    frame.fluid.push(FluidDraw {
+        system: local("water"),
+        definition: Arc::new(FluidPreset::Still.build()),
+        local_to_world: EffectTransform::default().matrix(),
+        local_wind: Default::default(),
+        seed: 0,
+        tint: [1.; 4],
+        phase_ticks: 0.,
+        cycle: 0,
+    });
+    let resources = EffectRenderResources::default();
+    for (profile, mips) in [(High, 12), (Balanced, 6), (Low, 6), (Balanced, 6)] {
+        view.set_raster_quality(profile);
+        let mut pins = ctx.device_resources().new_frame().unwrap();
+        let inputs = [EffectRenderInput {
+            instance_id: 1,
+            frame: &frame,
+            resources: &resources,
+        }];
+        assert_eq!(
+            fluid
+                .prepare(
+                    &ctx,
+                    &inputs,
+                    camera,
+                    &mut view,
+                    &mut FrameResourceBudget::default(),
+                    &mut pins,
+                    renderer.consumer()
+                )
+                .unwrap(),
+            Some(true)
+        );
+        let mut commands = encoder(&ctx);
+        renderer
+            .encode(&mut view, &mut commands, &output, camera, [0.; 4])
+            .unwrap();
+        assert_eq!(view.stats().transmission_draw_calls, 2);
+        assert_eq!(
+            view.stats().transmission_mip_draw_calls,
+            mips,
+            "{profile:?}"
+        );
+        renderer.pin_frame(&mut pins).unwrap();
+        view.pin_frame(&mut pins).unwrap();
+        let image = copy(&ctx, &mut commands, &output);
+        ctx.device_resources()
+            .submit_tracked(commands.finish(), pins)
+            .unwrap();
+        let bytes = read(&ctx, image).await;
+        assert!(at(&bytes, 16, 32)[2] > 0);
+    }
+    let error = scope.pop().await;
+    assert!(error.is_none(), "GPU validation error: {error:?}");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires an actual GPU; serialized with renderer acceptance"]
+fn water_and_glass_use_independent_snapshot_quality_native() {
+    pollster::block_on(water_and_glass_use_independent_snapshot_quality());
+}

@@ -1,7 +1,7 @@
 //! 浅水系统与挡板的属性。临时输入、确认和撤销复用共享特效草稿。
 use super::system_panel::{checkbox, section, selection_index};
 use super::*;
-use cell_3d::effects::{FluidDraw, FluidPreset};
+use cell_3d::effects::{FluidDraw, FluidPreset, MAX_FLUID_TRACERS};
 
 const GRIDS: [u32; 3] = [64, 128, 256];
 
@@ -23,6 +23,12 @@ pub(crate) enum FluidField {
     Size(usize),
     Interval,
     Prewarm,
+    Color(usize),
+    Absorption(usize),
+    Roughness,
+    Opacity,
+    Refraction,
+    TracerCount,
 }
 
 impl FluidField {
@@ -43,6 +49,12 @@ impl FluidField {
             Self::Size(i) => f.baffle_size[i],
             Self::Interval => f.pulse_interval_ticks as f32,
             Self::Prewarm => f.prewarm_steps as f32,
+            Self::Color(i) => f.surface.color[i],
+            Self::Absorption(i) => f.surface.absorption[i],
+            Self::Roughness => f.surface.roughness,
+            Self::Opacity => f.surface.opacity,
+            Self::Refraction => f.surface.refraction,
+            Self::TracerCount => f.tracer_count as f32,
         }))
     }
 
@@ -68,6 +80,12 @@ impl FluidField {
             Self::Size(i) => next.baffle_size[i] = value,
             Self::Interval => next.pulse_interval_ticks = value as u32,
             Self::Prewarm => next.prewarm_steps = value as u32,
+            Self::Color(i) => next.surface.color[i] = value,
+            Self::Absorption(i) => next.surface.absorption[i] = value,
+            Self::Roughness => next.surface.roughness = value,
+            Self::Opacity => next.surface.opacity = value,
+            Self::Refraction => next.surface.refraction = value,
+            Self::TracerCount => next.tracer_count = value as u32,
         }
         next.validate().map_err(|_| {
             match self {
@@ -92,6 +110,7 @@ pub(super) struct FluidPanel {
     pub(super) grid: WidgetId,
     anchor: WidgetId,
     pub(super) enabled: WidgetId,
+    pub(super) feedback: WidgetId,
 }
 
 impl FluidPanel {
@@ -100,7 +119,7 @@ impl FluidPanel {
         let mut panel = inspector_collapse();
         let mut body = inspector_vbox();
         let preset = add_select_row(&mut body, "预设");
-        add_note_row(&mut body, "切预设将重置水深、水流、扰动和挡板。");
+        add_note_row(&mut body, "切换预设会重置水流、挡板、扰动和示踪。");
         let anchor = add_select_row(&mut body, "锚点");
         let grid = add_select_row(&mut body, "分辨率");
         add_num_row(
@@ -147,6 +166,49 @@ impl FluidPanel {
         );
         add_note_row(&mut body, "每秒 120 tick，设为 0 关闭周期扰动。");
         section(&mut panel, "flow", "水流与扰动", body, true);
+
+        let mut body = inspector_vbox();
+        for (label, channel, max) in [
+            ("水色", Color as fn(usize) -> FluidField, 1.),
+            ("吸收 (1/m)", Absorption, 10.),
+        ] {
+            let [r, g, b] =
+                [0, 1, 2].map(|i| fspec(NumField::Fluid(channel(i)), 0., max, 0.01, false));
+            add_rgb_row(&mut body, numbers, label, r, g, b);
+        }
+        add_note_row(&mut body, "各通道吸收越强，深水中该颜色越暗。");
+        for (label, field) in [
+            ("粗糙度", Roughness),
+            ("不透明度", Opacity),
+            ("折射强度", Refraction),
+        ] {
+            add_num_row(
+                &mut body,
+                numbers,
+                label,
+                fspec(NumField::Fluid(field), 0., 1., 0.01, false),
+                None,
+            );
+        }
+        section(&mut panel, "surface", "水面材质", body, false);
+
+        let mut body = inspector_vbox();
+        add_num_row(
+            &mut body,
+            numbers,
+            "示踪数量",
+            fspec(
+                NumField::Fluid(TracerCount),
+                0.,
+                f64::from(MAX_FLUID_TRACERS),
+                1.,
+                true,
+            ),
+            Some("个"),
+        );
+        let feedback = add_checkbox_row(&mut body, "反馈到水流");
+        add_note_row(&mut body, "数量设为 0 时关闭示踪及反馈。");
+        section(&mut panel, "tracers", "示踪粒子", body, true);
         let main = push_vis(root, Box::new(panel), false);
 
         let mut panel = inspector_collapse();
@@ -166,11 +228,19 @@ impl FluidPanel {
             grid,
             anchor,
             enabled,
+            feedback,
         }
     }
 
     pub(super) fn owns(&self, id: WidgetId) -> bool {
-        [self.preset, self.grid, self.anchor, self.enabled].contains(&id)
+        [
+            self.preset,
+            self.grid,
+            self.anchor,
+            self.enabled,
+            self.feedback,
+        ]
+        .contains(&id)
     }
 
     pub(super) fn refresh(&self, scene: &mut eui::UiScene, inspector: &ParticleInspector) {
@@ -187,6 +257,12 @@ impl FluidPanel {
         if !main {
             return;
         }
+        checkbox(
+            scene,
+            self.feedback,
+            f.feedback,
+            writable && f.tracer_count > 0,
+        );
         let generation = inspector.option_generation;
         let mut options = |id, labels: Vec<String>, selected: Option<usize>| {
             let opts = labels
@@ -231,13 +307,17 @@ impl ParticleInspector {
             return;
         };
         let mut next = f.clone();
-        if action.source == panel.enabled {
+        if action.source == panel.enabled || action.source == panel.feedback {
             let (UiActionKind::ValueChanged, UiActionValue::Bool(checked)) =
                 (&action.kind, &action.value)
             else {
                 return;
             };
-            next.baffle_enabled = *checked;
+            if action.source == panel.enabled {
+                next.baffle_enabled = *checked;
+            } else if matches!(self.selected, ParticleSelection::System(_)) && f.tracer_count > 0 {
+                next.feedback = *checked;
+            }
         } else if matches!(self.selected, ParticleSelection::System(_))
             && let Some(index) = selection_index(action, self.option_generation)
         {
@@ -249,6 +329,7 @@ impl ParticleInspector {
                 next.anchor = f.anchor.clone();
                 next.resolution = f.resolution;
                 next.prewarm_steps = f.prewarm_steps;
+                next.surface = f.surface;
             } else if action.source == panel.grid
                 && let Some(&grid) = GRIDS.get(index)
             {

@@ -107,6 +107,11 @@ impl StaticSceneView {
             stats: StaticViewStats::default(),
         })
     }
+    pub(crate) fn fluid_quality(&self) -> cell_3d::display::QualityProfile {
+        self.quality
+            .unwrap_or(cell_3d::display::QualityProfile::High)
+    }
+
     /// Select the same post and material filters for policy-driven and direct views.
     /// Direct callers still own their light rig, shadow settings and target budget.
     pub fn set_raster_quality(&mut self, quality: cell_3d::display::QualityProfile) {

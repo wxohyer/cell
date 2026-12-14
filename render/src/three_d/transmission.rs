@@ -10,9 +10,10 @@ pub(in crate::three_d) struct Targets {
     pub size: (u32, u32),
     color: wgpu::Texture,
     pub opaque_depth: wgpu::Texture,
-    _back_depth: wgpu::Texture,
-    pub back_view: wgpu::TextureView,
+    pub back_view: Option<wgpu::TextureView>,
+    pub mip_count: u32,
     pub binding: wgpu::BindGroup,
+    pub base_binding: Option<wgpu::BindGroup>,
     levels: Vec<wgpu::TextureView>,
     mip_bindings: Vec<wgpu::BindGroup>,
 }
@@ -98,8 +99,13 @@ impl Shared {
             sampler,
         }
     }
-    pub fn targets(&self, device: &wgpu::Device, size: (u32, u32)) -> Targets {
-        let mip_count = 32 - size.0.max(size.1).leading_zeros();
+    pub fn targets(
+        &self,
+        device: &wgpu::Device,
+        size: (u32, u32),
+        mip_count: u32,
+        glass: bool,
+    ) -> Targets {
         let texture = |label, format, mip_level_count, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -130,37 +136,43 @@ impl Shared {
             1,
             wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
         );
-        let back_depth = texture(
-            "static.transmission.exit-depth",
-            wgpu::TextureFormat::Depth32Float,
-            1,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
+        let back_view = glass.then(|| {
+            texture(
+                "static.transmission.exit-depth",
+                wgpu::TextureFormat::Depth32Float,
+                1,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            )
+            .create_view(&Default::default())
+        });
         let color_view = color.create_view(&Default::default());
         let opaque_view = opaque_depth.create_view(&Default::default());
-        let back_view = back_depth.create_view(&Default::default());
-        let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("static.transmission.binding"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&color_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&opaque_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&back_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        });
+        let bind = |color_view: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("static.transmission.binding"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(color_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&opaque_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(
+                            back_view.as_ref().unwrap_or(&opaque_view),
+                        ),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            })
+        };
         let levels: Vec<_> = (0..mip_count)
             .map(|mip| {
                 color.create_view(&wgpu::TextureViewDescriptor {
@@ -170,6 +182,10 @@ impl Shared {
                 })
             })
             .collect();
+        // A later glass pass needs a full chain even on Balanced. Expose only
+        // level zero to the water pass so its shader keeps the one-tap path.
+        let binding = bind(&color_view);
+        let base_binding = (glass && mip_count > 1).then(|| bind(&levels[0]));
         let mip_bindings = levels
             .iter()
             .take((mip_count - 1) as usize)
@@ -188,9 +204,10 @@ impl Shared {
             size,
             color,
             opaque_depth,
-            _back_depth: back_depth,
+            mip_count,
             back_view,
             binding,
+            base_binding,
             levels,
             mip_bindings,
         }
@@ -201,6 +218,7 @@ impl Shared {
         targets: &Targets,
         color: &wgpu::Texture,
         depth: &wgpu::Texture,
+        generate_mips: bool,
     ) {
         let extent = wgpu::Extent3d {
             width: targets.size.0,
@@ -217,6 +235,9 @@ impl Shared {
             targets.opaque_depth.as_image_copy(),
             extent,
         );
+        if !generate_mips {
+            return;
+        }
         for (i, binding) in targets.mip_bindings.iter().enumerate() {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("static.transmission.mip"),

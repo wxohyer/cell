@@ -6,7 +6,7 @@
 
 ## 一步内的顺序
 
-1. 宿主在同一视图内用最终挂载的实例 ID、重建代次、播放周期、**已完成的固定步数**组成 `FieldStamp`。一步为 1/60 秒。作品时钟为 120 Hz，`FireDraw.phase_ticks` 表示目标相位。若目标为 120.5 tick 而求解器仅完成 17 步，当前只能发布第 17 步。处于不同步的来源不得混合。
+1. 宿主在同一视图内用最终挂载的实例 ID、重建代次、播放周期、**已完成的固定步数**组成 `FieldStamp`。一步为 1/60 秒。作品时钟为 120 Hz，`FireDraw.phase_ticks` 和 `FluidDraw.phase_ticks` 表示目标相位。若目标为 120.5 tick 而求解器仅完成 17 步，当前只能发布第 17 步。处于不同步的来源不得混合。
 2. 用 `FieldBindings::new` 建立本步绑定。每个来源以自己的步标记、稳定系统 `LocalId`、局部到世界变换、权重及只读 `FieldProvider` 注册。最多 12 个来源，拒绝重复 ID。`bind_fire` 从 `FireDraw` 取系统 ID 和锚点并核对周期。配置本身不能推出实际速度或密度。
 3. `freeze` 消耗绑定表，生成只读 `FieldSnapshot`。各系统在第 n 步只查询该快照。提供者在借用期间保持不变，查询不得推进模拟。`sample_particle` 读取粒子的世界位置。粒子可能跨周期存活，查询使用当前场周期。`sample_fire` 接受烟火局部位置，排除自身来源，将结果转回求解器局部空间。
 4. 接收反馈的每个有效目标由宿主建立一批 [FieldFeedback](../src/effects/fields/feedback.rs)。按稳定顺序写入世界位置（m）和冲量（N·s），每批最多 4096 条。目标推进至 n+1 前用 `into_next_step` 一次取走。目标错误、同一步、跨步、换代或换周期会拒绝并丢弃整批。求解器自行决定如何施加冲量。
@@ -32,7 +32,7 @@
 [浅水定义](../src/effects/fluid_system.rs) 对应 [Effect v1](effect-format-v1.schema.json) 的 `kind.type = fluid_system`。
 单个 Effect 最多包含 4 个浅水系统，禁用项也占用名额。系统复制时分配新的系统 ID，重排不改变 ID。
 空资源槽合法。GUI 和无窗口操作都通过 `effect.replace_document` 确认作品。仅对支持该分支的运行器发布含浅水的效果。
-[水面波纹样本](../src/effects/fixtures/shallow-water.fx) 展示了完整字段。
+[水面波纹](../src/effects/fixtures/shallow-water.fx) 使用默认材质。[挡板绕流与示踪](../../examples/particles/08_baffle_tracers.fx) 展示了材质和示踪参数。
 
 | 字段 | 单位与规则 |
 | --- | --- |
@@ -42,12 +42,22 @@
 | `force`、`damping` | 局部 X、Z 上的加速度分别为 −8 至 8 m/s²。世界风经锚点逆变换投影到 XZ，与作者加速度相加后按轴限制到同一范围。阻尼取 0 至 10。 |
 | `baffle_enabled`、`baffle_center`、`baffle_size` | 矩形挡板以局部 XZ 米制坐标指定中心和全长。各边 0.125 至 7.75 m，关闭时也须完全在槽内。 |
 | `pulse_interval_ticks`、`prewarm_steps` | 周期扰动每 12 至 7200 个 120 Hz tick 触发一次，0 关闭。预热取 0 至 600 个 60 Hz 固定步，预热结束后开始计算扰动周期。 |
+| `surface.color`、`surface.absorption` | 线性 RGB 水色各通道取 0 至 1，吸收系数各通道取 0 至 10 m⁻¹。默认水色为 [0.025, 0.32, 0.44]，吸收为 [1.3, 0.45, 0.22]。 |
+| `surface.roughness`、`surface.opacity`、`surface.refraction` | 粗糙度、不透明度和折射强度均取 0 至 1，默认分别为 0.18、0.45、0.45。 |
+| `tracer_count`、`feedback` | 每槽 0 至 1024 个示踪粒子，数量为 0 时暂停示踪和反馈。反馈默认关闭。选择挡板绕流预设时生成 256 个示踪粒子。 |
+
+可以省略整个 `surface`、`tracer_count` 或 `feedback`，各自取默认材质、0、false。显式提供材质时必须包含以上五个材质属性。字段不接受 null。
 
 `EffectFrame.fluid` 的 `FluidDraw` 携带冻结的系统定义、姿态、局部风、种子、着色、周期和相位。宿主将参数交给 [cell_fluid](../../fluid/README.md)。
 缩放作用于呈现变换，求解域保持局部尺寸。模拟状态、进度和上传网格不写入作品。
 
 公共场的 [FluidGrid](../src/effects/fields/fluid.rs) 是独立的只读三维采样参照，借用最多 262,144 个稠密单元，X 方向连续。
 原点是网格最小角，单元中心存速度和相对密度。采样域下界包含、上界排除，内部三线性插值，最外半格延用最近中心值。
-目前浅水求解器没有把水深或速度注册为动态场，也没有粒子或烟火的双向反馈。
+
+[浅水适配器](../../render/src/fluid_scene/fields.rs) 直接使用二维水深和水平速度。通过 `SceneFluidRenderer::field(instance, system)` 获取最后一次呈现已接受的 `ShallowWaterField`。定位或重建后应重新获取快照。
+
+- `sample_world(stamp, point)` 按世界坐标查询，从池底到水面返回水平速度，竖直分量为零。干格、固体、槽外和水面以上返回空。传入与快照不符的步标记会报错。
+- `column(point)` 允许从水面以上查询水柱，给出世界水深、水面高度、法线、水平速度和浸没深度。浸没深度限制在零与当地水深之间。
+- 示踪粒子只读取所属水槽的已完成步。开启反馈后，粒子的反向阻力冲量通过 `FieldFeedback` 送入下一步，薄水层会限制有效质量。解析粒子仍按自身运动曲线和相位求值。混合特效中的烟火和浅水保持独立求解，水深不写入烟雾密度通道。
 
 [测试样例](../src/effects/fields/tests.rs) 包含营火与飞火混合帧、旋转和非均匀缩放、镜像、空场、实测零、越界、重建和下一步反馈。可运行 `cargo test --locked -p cell_3d --lib effects::fields`。

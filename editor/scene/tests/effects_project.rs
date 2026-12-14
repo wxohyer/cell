@@ -99,6 +99,10 @@ fn exercise_effect_document(fixture: &[u8], stem: &str, destination: &str, filen
             water.initial_depth = 0.72;
             water.prewarm_steps = 30;
             water.inflow = 0.2;
+            water.surface.color = [0.07, 0.32, 0.51];
+            water.surface.refraction = 0.25;
+            water.tracer_count = 96;
+            water.feedback = true;
         } else {
             effect.systems[0].fire_mut().unwrap().motion.buoyancy = 7.5;
         }
@@ -378,8 +382,14 @@ fn fluid_scene_and_prefab_share_the_saved_effect_but_not_the_instance() {
     exercise_scene_effect_project(SceneFixture::Fluid);
 }
 
+#[test]
+fn fluid_material_tracers_and_fire_survive_scene_and_prefab_reopen() {
+    exercise_scene_effect_project(SceneFixture::WaterCampfire);
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum SceneFixture {
+    WaterCampfire,
     Fire,
     FireReceivers,
     Fluid,
@@ -483,11 +493,29 @@ fn exercise_scene_effect_project(fixture: SceneFixture) {
             SceneFixture::Fire => "CELL_SCENE_FIRE_PROJECT_FIXTURE",
             SceneFixture::FireReceivers => "CELL_SCENE_FIRE_LIGHT_FIXTURE",
             SceneFixture::Fluid => "CELL_SCENE_FLUID_PROJECT_FIXTURE",
+            SceneFixture::WaterCampfire => "CELL_SCENE_WATER_CAMPFIRE_FIXTURE",
         };
         let with_receivers = fixture == SceneFixture::FireReceivers;
-        let water = fixture == SceneFixture::Fluid;
+        let mixed = fixture == SceneFixture::WaterCampfire;
+        let water = fixture == SceneFixture::Fluid || mixed;
         let (stem, title, project_name, bytes, offset) = if water {
-            ("Water", "水面波纹", "Scene Fluid", SHALLOW_WATER, 4.35)
+            if mixed {
+                (
+                    "WaterCampfire",
+                    "水中浮台与营火",
+                    "Water Campfire",
+                    include_bytes!("../../../examples/particles/09_water_campfire.fx").as_slice(),
+                    4.35,
+                )
+            } else {
+                (
+                    "Water",
+                    "挡板绕流与示踪",
+                    "Scene Fluid",
+                    include_bytes!("../../../examples/particles/08_baffle_tracers.fx").as_slice(),
+                    4.35,
+                )
+            }
         } else {
             (
                 "Campfire",
@@ -820,9 +848,14 @@ fn exercise_scene_effect_project(fixture: SceneFixture) {
         else {
             panic!()
         };
-        assert_eq!(fx.has_fire(), !water);
+        assert_eq!(fx.has_fire(), !water || mixed);
         assert_eq!(fx.has_fluid(), water);
-        assert_eq!(fx.emitter_count(), usize::from(!water));
+        assert_eq!(fx.emitter_count(), usize::from(!water || mixed));
+        if water {
+            let tank = fx.systems[0].fluid().unwrap();
+            assert_eq!(tank.tracer_count, if mixed { 160 } else { 384 });
+            assert_eq!(tank.surface.absorption, [2.1, 0.5, 0.35]);
+        }
         assert!(
             session
                 .execute_document_command(saved_scene.baseline, ProjectCommand::Undo)

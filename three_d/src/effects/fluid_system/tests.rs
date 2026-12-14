@@ -38,6 +38,33 @@ fn water_only_and_presets_round_trip_without_particle_resources() {
 }
 
 #[test]
+fn material_and_tracers_round_trip_and_participate_in_semantic_diff() {
+    let mut effect = water();
+    let original = effect.clone();
+    let water = effect.systems[0].fluid_mut().unwrap();
+    water.surface = FluidSurface {
+        color: [0.1, 0.2, 1.],
+        absorption: [0., 3., 10.],
+        roughness: 0.,
+        opacity: 0.8,
+        refraction: 1.,
+    };
+    assert!(diff_effect_assets(&original, &effect).systems_changed);
+    let material = effect.clone();
+    let water = effect.systems[0].fluid_mut().unwrap();
+    water.tracer_count = MAX_FLUID_TRACERS;
+    water.feedback = true;
+    assert!(diff_effect_assets(&material, &effect).systems_changed);
+    let document = AssetDocument::new(AssetData::Effect(effect));
+    assert_eq!(
+        AssetDocument::decode(&document.encode().unwrap()).unwrap(),
+        document
+    );
+    let baffle = FluidPreset::Baffle.build();
+    assert!(baffle.tracer_count > 0 && !baffle.feedback);
+}
+
+#[test]
 fn identity_history_anchor_and_budget_survive_system_edits() {
     let mut fx = water();
     let spare = add_default_anchor(&mut fx).unwrap();
@@ -82,6 +109,13 @@ fn rejects_unknown_missing_and_out_of_budget_fluid_author_data() {
         ("baffle_size", json!([0.01, 1.])),
         ("pulse_interval_ticks", json!(11)),
         ("prewarm_steps", json!(601)),
+        ("surface", json!(null)),
+        ("surface", json!({ "opacity": 1 })),
+        ("tracer_count", json!(null)),
+        ("tracer_count", json!(1025)),
+        ("tracer_count", json!(0.5)),
+        ("feedback", json!(null)),
+        ("feedback", json!(1)),
         ("force", json!([9., 0.])),
         ("damping", json!(null)),
         ("grid_cache", json!({})),
@@ -93,6 +127,23 @@ fn rejects_unknown_missing_and_out_of_budget_fluid_author_data() {
             "{field}"
         );
     }
+    for (field, value) in [
+        ("color", json!([0., 1., 1.1])),
+        ("absorption", json!([10.1, 0., 0.])),
+        ("roughness", json!(-0.01)),
+        ("refraction", json!(1.1)),
+        ("opacity", json!(null)),
+        ("shader", json!("custom")),
+    ] {
+        let mut invalid = fixture.clone();
+        let surface = &mut invalid["data"]["value"]["systems"][0]["kind"]["definition"]["surface"];
+        *surface = json!(FluidSurface::default());
+        surface[field] = value;
+        assert!(
+            AssetDocument::decode(&serde_json::to_vec(&invalid).unwrap()).is_err(),
+            "surface.{field}"
+        );
+    }
     let mut missing = fixture;
     missing["data"]["value"]["systems"][0]["kind"]["definition"]
         .as_object_mut()
@@ -102,6 +153,9 @@ fn rejects_unknown_missing_and_out_of_budget_fluid_author_data() {
     let mut fx = water();
     fx.systems[0].fluid_mut().unwrap().damping = f32::NAN;
     assert!(fx.validate().is_err());
+    let mut surface = FluidSurface::default();
+    surface.absorption[0] = f32::INFINITY;
+    assert!(surface.validate().is_err());
 }
 
 #[test]

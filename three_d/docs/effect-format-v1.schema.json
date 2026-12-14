@@ -1958,6 +1958,54 @@
       ],
       "additionalProperties": false
     },
+    "fluidSurface": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "absorption": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "roughness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "refraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "color",
+        "absorption",
+        "roughness",
+        "opacity",
+        "refraction"
+      ],
+      "additionalProperties": false
+    },
     "fluidSystem": {
       "type": "object",
       "properties": {
@@ -2050,6 +2098,19 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 600
+        },
+        "surface": {
+          "$ref": "#/$defs/fluidSurface"
+        },
+        "tracer_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1024,
+          "default": 0
+        },
+        "feedback": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [

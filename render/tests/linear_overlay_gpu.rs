@@ -945,3 +945,163 @@ async fn fluid_surface_precedes_the_scene_depth_snapshot() {
 fn fluid_surface_precedes_the_scene_depth_snapshot_native() {
     pollster::block_on(fluid_surface_precedes_the_scene_depth_snapshot());
 }
+
+// The same red model is above a shallow pool and submerged in a deeper one.
+// Verify the frozen background survives the round trip and is attenuated.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn fluid_surface_material_and_tracer_quality() {
+    use cell_3d::{
+        display::QualityProfile::{Balanced, High, Low},
+        effects::{EffectFrame, EffectTransform, FluidDraw, FluidPreset},
+    };
+    use render::{
+        core::frame_resources::FrameResourceBudget,
+        effects::{EffectRenderInput, EffectRenderResources},
+        fluid_scene::SceneFluidRenderer,
+    };
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let (source, mut projection) = fixture();
+    projection.draws[0].world = Affine3d::from_scale_rotation_translation(
+        [3.; 3],
+        [
+            -std::f64::consts::FRAC_1_SQRT_2,
+            0.,
+            0.,
+            std::f64::consts::FRAC_1_SQRT_2,
+        ],
+        [0., 0.5, 0.],
+    );
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer.update(&projection, &source).unwrap();
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let mut ui = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+    let target = ui
+        .external_images_mut()
+        .create_target(ExternalImageId::new(), SIZE, SIZE, FORMAT)
+        .unwrap();
+    let camera = StaticCamera {
+        view_projection: [
+            [0.2, 0., 0., 0.],
+            [0., 0., -0.1, 0.],
+            [0., -0.2, 0., 0.],
+            [0., 0., 0., 1.],
+        ],
+        origin: [0., 8., 0.],
+        forward: [0., -1., 0.],
+    };
+    let mut fluid = SceneFluidRenderer::default();
+    let resources = EffectRenderResources::default();
+    let mut snapshots = vec![];
+    let mut encoder = ctx.device().create_command_encoder(&Default::default());
+    let mut pins = ctx.device_resources().new_frame().unwrap();
+    for (tier, depth, absorb, tracers, oblique_bend) in [
+        (High, 0.25, 0., 0, None),
+        (High, 1., 0., 0, None),
+        (High, 1., 8., 0, None),
+        (High, 1., 8., 512, None),
+        (Balanced, 1., 8., 0, None),
+        (Low, 1., 8., 0, None),
+        (High, 1., 0., 0, Some(0.)),
+        (High, 1., 0., 0, Some(1.)),
+    ] {
+        view.set_raster_quality(tier);
+        view.set_edge_antialiasing(false);
+        let mut def = FluidPreset::Still.build();
+        def.initial_depth = depth;
+        def.surface.opacity = 0.;
+        def.surface.absorption = [absorb; 3];
+        let mut camera = camera;
+        if let Some(bend) = oblique_bend {
+            let k = std::f64::consts::FRAC_1_SQRT_2;
+            camera.forward = [k, -k, 0.];
+            camera.view_projection[1][0] = 0.2;
+            camera.view_projection[3][0] = 1.4;
+            def.surface.refraction = bend;
+        }
+        def.tracer_count = tracers;
+        let mut frame = EffectFrame::default();
+        frame.fluid.push(FluidDraw {
+            system: local("water"),
+            definition: Arc::new(def),
+            local_to_world: EffectTransform::default().matrix(),
+            local_wind: Default::default(),
+            seed: 0,
+            tint: [1.; 4],
+            phase_ticks: 0.,
+            cycle: 0,
+        });
+        let inputs = [EffectRenderInput {
+            instance_id: 1,
+            frame: &frame,
+            resources: &resources,
+        }];
+        assert_eq!(
+            fluid
+                .prepare(
+                    &ctx,
+                    &inputs,
+                    camera,
+                    &mut view,
+                    &mut FrameResourceBudget::default(),
+                    &mut pins,
+                    renderer.consumer()
+                )
+                .unwrap(),
+            Some(true)
+        );
+        renderer
+            .encode(&mut view, &mut encoder, &target, camera, [0., 0., 0., 1.])
+            .unwrap();
+        let stats = view.stats();
+        match tier {
+            Low => assert_eq!(stats.transmission_bytes, 0),
+            Balanced => assert_eq!(stats.transmission_bytes, u64::from(SIZE).pow(2) * 12),
+            High => assert_eq!(stats.transmission_mip_draw_calls, 6),
+        }
+        view.pin_frame(&mut pins).unwrap();
+        snapshots.push(copy(&ctx, &mut encoder, &target));
+    }
+    renderer.pin_frame(&mut pins).unwrap();
+    target.pin_frame(&mut pins).unwrap();
+    ctx.device_resources()
+        .submit_tracked(encoder.finish(), pins)
+        .unwrap();
+    let error = scope.pop().await;
+    assert!(error.is_none(), "GPU validation error: {error:?}");
+    let mut images = vec![];
+    for snapshot in snapshots {
+        images.push(read(&ctx, snapshot).await);
+    }
+    pixel(&images[0], 32, 32, [255, 0, 0, 255]);
+    let center = 4 * (32 * SIZE as usize + 32);
+    assert!(
+        images[1][center] > 220,
+        "clear water should transmit the submerged triangle"
+    );
+    assert!(
+        images[2][center] < 130,
+        "absorbing water should attenuate the triangle"
+    );
+    let markers = images[3]
+        .chunks_exact(4)
+        .zip(images[2].chunks_exact(4))
+        .filter(|(a, b)| a[0] > 210 && a[1] > 130 && a != b)
+        .count();
+    assert!(markers > 4, "no visible surface tracers");
+    let bent = images[6]
+        .chunks_exact(4)
+        .zip(images[7].chunks_exact(4))
+        .filter(|(a, b)| a[0].abs_diff(b[0]) > 24)
+        .count();
+    assert!(
+        bent > 8,
+        "oblique refraction did not displace the submerged triangle"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn fluid_surface_material_and_tracer_quality_native() {
+    pollster::block_on(fluid_surface_material_and_tracer_quality());
+}

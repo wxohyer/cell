@@ -1,6 +1,9 @@
 //! Camera-independent fixed-step water with per-view, depth-writing surfaces.
 //! Work prepared for a dropped frame never replaces the accepted CPU state.
+mod fields;
 mod gpu;
+mod quality;
+pub use fields::{ShallowWaterField, WaterColumn};
 mod simulation;
 
 use crate::{
@@ -69,13 +72,17 @@ impl SceneFluidRenderer {
             .iter()
             .find(|l| l.instance == instance && l.draw.system == *system)?;
         let stats = l.sim.stats();
+        let notice = self
+            .warning()
+            .map_or(String::new(), |text| format!(" · {text}"));
         Some(format!(
-            "{}²  ·  {}/{} 步  ·  {:.2} m³  ·  {:.2} m/s",
+            "{}²  ·  {}/{} 步  ·  {:.2} m³  ·  {:.2} m/s  ·  示踪 {}{notice}",
             l.sim.n(),
             stats.step,
             l.target(),
             stats.volume,
-            stats.max_speed
+            stats.max_speed,
+            l.draw.definition.tracer_count
         ))
     }
 
@@ -111,7 +118,10 @@ impl SceneFluidRenderer {
         if view.owner_consumer() != consumer.id() {
             return Err("水面资源所属视图不匹配".into());
         }
-        let requests = simulation::requests(inputs)?;
+        let mut replacements = Default::default();
+        let mut requests = simulation::requests(inputs)?;
+        let limits = quality::Limits::for_view(view.fluid_quality(), cfg!(target_arch = "wasm32"));
+        let reduced = limits.apply(&mut requests, &mut replacements);
         let bytes = gpu::estimate(&requests);
         if bytes > resources.limits().upload_bytes || bytes > resources.limits().cpu_prepare_bytes {
             return Err("水面网格超过整帧预算".into());
@@ -128,7 +138,16 @@ impl SceneFluidRenderer {
         let mut pool = self.clock.0.lock().map_err(|e| e.to_string())?;
         let Batch { ticket, layers } = pool.stage(&requests)?;
         let prepared = PreparedFluid::new(context, consumer, pins, camera, layers)?;
-        self.warning = layers.iter().find_map(|l| l.error.map(|e| e.to_string()));
+        let warning = layers
+            .iter()
+            .find_map(|l| l.error.map(|e| e.to_string()))
+            .or_else(|| reduced.map(str::to_owned));
+        if warning != self.warning
+            && let Some(text) = &warning
+        {
+            log::warn!("{text}");
+        }
+        self.warning = warning;
         self.more = layers
             .iter()
             .any(|l| l.error.is_none() && l.sim.stats().step < l.target());

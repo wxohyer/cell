@@ -11,52 +11,119 @@ use wgpu::util::DeviceExt;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Uniform {
-    projection: [[f32; 4]; 4],
     model: [[f32; 4]; 4],
     tint: [f32; 4],
     baffle: [f32; 4],
     params: [f32; 4],
+    color_opacity: [f32; 4],
+    absorption_roughness: [f32; 4],
+    refraction_scale: [f32; 4],
 }
 
-fn layer_bytes(n: u32) -> u64 {
-    size_of::<Uniform>() as u64 + u64::from(n).pow(2) * size_of::<f32>() as u64
+fn layer_bytes(n: u32, markers: u32) -> u64 {
+    size_of::<Uniform>() as u64
+        + u64::from(markers) * size_of::<[f32; 3]>() as u64
+        + u64::from(n).pow(2) * size_of::<f32>() as u64
 }
 
 pub(super) fn estimate(requests: &[Request<'_>]) -> u64 {
     requests
         .iter()
-        .map(|(_, d)| layer_bytes(d.definition.resolution))
+        .map(|(_, d)| layer_bytes(d.definition.resolution, d.definition.tracer_count))
         .sum()
 }
 
-struct SurfacePipeline(wgpu::RenderPipeline);
-
-impl SurfacePipeline {
+struct SurfaceLayout(wgpu::BindGroupLayout);
+impl SurfaceLayout {
     fn new(device: &wgpu::Device) -> Self {
+        Self(
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("fluid.surface"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(size_of::<Uniform>() as u64),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                ],
+            }),
+        )
+    }
+}
+
+type Binding<'a> = (&'a wgpu::BindGroupLayout, &'a wgpu::BindGroup);
+struct Pipeline<const REFRACT: bool, const MARKERS: bool>(wgpu::RenderPipeline);
+
+impl<const REFRACT: bool, const MARKERS: bool> Pipeline<REFRACT, MARKERS> {
+    fn new(
+        device: &wgpu::Device,
+        camera: &wgpu::BindGroupLayout,
+        surface: &wgpu::BindGroupLayout,
+        snapshot: Option<&wgpu::BindGroupLayout>,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("fluid.surface"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("surface.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("../three_d/view_types.wgsl"),
+                    "\n",
+                    include_str!("surface.wgsl")
+                )
+                .into(),
+            ),
         });
+        let layouts = [Some(camera), Some(surface), snapshot];
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("fluid.surface"),
+            bind_group_layouts: &layouts[..if REFRACT { 3 } else { 2 }],
+            immediate_size: 0,
+        });
+        let markers = [Some(wgpu::VertexBufferLayout {
+            array_stride: size_of::<[f32; 3]>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+        })];
         Self(
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("fluid.surface"),
-                layout: None,
+                layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vertex"),
-                    buffers: &[],
+                    entry_point: Some(if MARKERS { "marker_vertex" } else { "vertex" }),
+                    buffers: if MARKERS { &markers } else { &[] },
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some("fragment"),
-                    targets: &[Some(wgpu::TextureFormat::Rgba16Float.into())],
+                    entry_point: Some(if MARKERS {
+                        "marker_fragment"
+                    } else if REFRACT {
+                        "surface"
+                    } else {
+                        "simple"
+                    }),
                     compilation_options: Default::default(),
+                    targets: &[Some(wgpu::TextureFormat::Rgba16Float.into())],
                 }),
                 primitive: Default::default(),
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
+                    depth_write_enabled: Some(!MARKERS),
                     depth_compare: Some(wgpu::CompareFunction::LessEqual),
                     stencil: Default::default(),
                     bias: Default::default(),
@@ -69,11 +136,19 @@ impl SurfacePipeline {
     }
 }
 
+struct Draw {
+    group: wgpu::BindGroup,
+    surface: u32,
+    walls: u32,
+    markers: Option<(wgpu::Buffer, u32)>,
+    _lease: ResourceLease,
+}
+
 pub(crate) struct PreparedFluid {
-    pipeline: Arc<SurfacePipeline>,
+    layout: Arc<SurfaceLayout>,
     // The view can outlive the frame pins if encoding aborts before the
     // opaque pass. Keep its allocation charged until those bindings go away.
-    draws: Vec<(wgpu::BindGroup, u32, ResourceLease)>,
+    draws: Vec<Draw>,
 }
 
 impl PreparedFluid {
@@ -86,9 +161,9 @@ impl PreparedFluid {
     ) -> Result<Self, String> {
         let scope = UiResourceScope::new(ctx.device_resources().clone(), consumer.clone())
             .map_err(|e| e.to_string())?;
-        let pipeline = ctx
+        let layout = ctx
             .device_resources()
-            .shared(|| SurfacePipeline::new(ctx.device()));
+            .shared(|| SurfaceLayout::new(ctx.device()));
         let mut draws = Vec::with_capacity(layers.len());
         for l in layers {
             if l.draw.tint[3] <= 0. {
@@ -107,7 +182,15 @@ impl PreparedFluid {
                 .first()
                 .map_or([0.; 4], |b| [b.min[0], b.min[1], b.max[0], b.max[1]]);
             let frame = Uniform {
-                projection: camera.view_projection,
+                color_opacity: {
+                    let [r, g, b] = l.draw.definition.surface.color;
+                    [r, g, b, l.draw.definition.surface.opacity]
+                },
+                absorption_roughness: {
+                    let [r, g, b] = l.draw.definition.surface.absorption;
+                    [r, g, b, l.draw.definition.surface.roughness]
+                },
+                refraction_scale: [l.draw.definition.surface.refraction, model[1][1], 0., 0.],
                 model,
                 tint: l.draw.tint,
                 baffle,
@@ -119,7 +202,10 @@ impl PreparedFluid {
                 ],
             };
             let allocation = scope
-                .allocate(ResourceClass::Effect, layer_bytes(n))
+                .allocate(
+                    ResourceClass::Effect,
+                    layer_bytes(n, l.draw.definition.tracer_count),
+                )
                 .map_err(|e| e.to_string())?;
             pins.retain_resource(&allocation)
                 .map_err(|e| e.to_string())?;
@@ -157,7 +243,7 @@ impl PreparedFluid {
             );
             let group = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("fluid.surface"),
-                layout: &pipeline.0.get_bind_group_layout(0),
+                layout: &layout.0,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -171,19 +257,118 @@ impl PreparedFluid {
                     },
                 ],
             });
-            let vertices = (n + 2).pow(2) * 6 + 36 * l.sim.baffles().len() as u32;
-            draws.push((group, vertices, allocation));
+            let points: Vec<_> = l.tracer_positions().collect();
+            let markers = (!points.is_empty()).then(|| {
+                (
+                    ctx.device()
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("fluid.tracers"),
+                            contents: bytemuck::cast_slice(&points),
+                            usage: wgpu::BufferUsages::VERTEX,
+                        }),
+                    points.len() as u32,
+                )
+            });
+            draws.push(Draw {
+                group,
+                surface: (n + 2).pow(2) * 6,
+                walls: 36 * l.sim.baffles().len() as u32,
+                markers,
+                _lease: allocation,
+            });
         }
-        Ok(Self { pipeline, draws })
+        Ok(Self { layout, draws })
     }
 
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, stats: &mut StaticViewStats) {
-        pass.set_pipeline(&self.pipeline.0);
-        for (group, count, _) in &self.draws {
-            pass.set_bind_group(0, group, &[]);
-            pass.draw(0..*count, 0..1);
+    pub(crate) fn is_empty(&self) -> bool {
+        self.draws.is_empty()
+    }
+
+    pub(crate) fn draw_opaque(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stats: &mut StaticViewStats,
+        resources: &crate::DeviceResources,
+        camera: Binding<'_>,
+        quality: cell_3d::display::QualityProfile,
+    ) {
+        let simple = quality == cell_3d::display::QualityProfile::Low;
+        if !simple && self.draws.iter().all(|d| d.walls == 0) {
+            return;
+        }
+        let pipeline = resources.shared(|| {
+            Pipeline::<false, false>::new(resources.device(), camera.0, &self.layout.0, None)
+        });
+        pass.set_pipeline(&pipeline.0);
+        pass.set_bind_group(0, camera.1, &[]);
+        for d in &self.draws {
+            let first = if simple { 0 } else { d.surface };
+            let end = d.surface + d.walls;
+            if first == end {
+                continue;
+            }
+            pass.set_bind_group(1, &d.group, &[]);
+            pass.draw(first..end, 0..1);
             stats.draw_calls += 1;
-            stats.triangles += u64::from(*count) / 3;
+            stats.triangles += u64::from(end - first) / 3;
+        }
+        if simple {
+            self.draw_markers(pass, stats, resources, camera);
+        }
+    }
+
+    pub(crate) fn draw_water(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stats: &mut StaticViewStats,
+        resources: &crate::DeviceResources,
+        camera: Binding<'_>,
+        snapshot: Binding<'_>,
+    ) {
+        let pipeline = resources.shared(|| {
+            Pipeline::<true, false>::new(
+                resources.device(),
+                camera.0,
+                &self.layout.0,
+                Some(snapshot.0),
+            )
+        });
+        pass.set_pipeline(&pipeline.0);
+        pass.set_bind_group(0, camera.1, &[]);
+        pass.set_bind_group(2, snapshot.1, &[]);
+        for d in &self.draws {
+            pass.set_bind_group(1, &d.group, &[]);
+            pass.draw(0..d.surface, 0..1);
+            stats.draw_calls += 1;
+            stats.triangles += u64::from(d.surface) / 3;
+        }
+        self.draw_markers(pass, stats, resources, camera);
+    }
+
+    fn draw_markers(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stats: &mut StaticViewStats,
+        resources: &crate::DeviceResources,
+        camera: Binding<'_>,
+    ) {
+        if self.draws.iter().all(|d| d.markers.is_none()) {
+            return;
+        }
+        let pipeline = resources.shared(|| {
+            Pipeline::<false, true>::new(resources.device(), camera.0, &self.layout.0, None)
+        });
+        pass.set_pipeline(&pipeline.0);
+        pass.set_bind_group(0, camera.1, &[]);
+        for d in &self.draws {
+            let Some((buffer, count)) = &d.markers else {
+                continue;
+            };
+            pass.set_bind_group(1, &d.group, &[]);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..6, 0..*count);
+            stats.draw_calls += 1;
+            stats.triangles += u64::from(*count) * 2;
         }
     }
 }

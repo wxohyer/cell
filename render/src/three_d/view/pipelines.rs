@@ -243,6 +243,8 @@ mod preview_budget_tests {
                 background: false,
                 opaque: true,
                 grid: false,
+                fluid_snapshot: false,
+                fluid_mips: false,
                 transmission_count: 1,
                 transparent: false,
                 linear: false,

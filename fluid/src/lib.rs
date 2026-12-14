@@ -1,8 +1,10 @@
 //! Fixed-step, flat-bed shallow water for Fluid Lab and effect playback.
 //! Coordinates are in metres on the XZ plane. Cell centres use X-fastest row order.
+mod sampling;
 mod solver;
 mod sources;
 
+pub use sampling::{Column, PointImpulse};
 use solver::{Flux, max_wave_speed, transport};
 pub use sources::{BAFFLE, Controls, INLET, OUTLET, Rect};
 use sources::{Impulse, Ports};
@@ -261,11 +263,18 @@ impl Simulation {
     }
 
     pub fn step(&mut self) -> Result<(), Error> {
+        self.step_with_feedback(&[])
+    }
+
+    /// Apply at most 1024 horizontal point impulses from the last published
+    /// state, then advance one fixed step. Retry on failure with the same inputs.
+    pub fn step_with_feedback(&mut self, feedback: &[PointImpulse]) -> Result<(), Error> {
         self.controls.validate()?;
         let mut stats = self.stats;
         stats.step = stats.step.checked_add(1).ok_or(Error::Capacity)?;
         stats.substeps = 0;
         self.work.copy_from_slice(&self.cells);
+        self.apply_feedback(feedback)?;
         let area = f64::from(self.dx).powi(2);
         self.ports
             .exchange(&mut self.work, area, &self.controls, &mut stats);

@@ -420,7 +420,17 @@ impl StaticSceneRenderer {
             .is_some()
             .then(|| self.outline_renderer())
             .transpose()?;
-        let transmission_shared = (transmission_end > opaque_batches)
+        let glass = transmission_end > opaque_batches;
+        let fluid_snapshot = fluid.as_ref().is_some_and(|f| !f.is_empty())
+            && view.fluid_quality() != cell_3d::display::QualityProfile::Low;
+        let fluid_mips =
+            fluid_snapshot && view.fluid_quality() == cell_3d::display::QualityProfile::High;
+        let mip_count = if glass || fluid_mips {
+            32 - width.max(height).leading_zeros()
+        } else {
+            1
+        };
+        let transmission_shared = (glass || fluid_snapshot)
             .then(|| self.transmission_shared())
             .transpose()?;
         // Keep batch order unchanged. A discard-free entry point lets the GPU
@@ -511,6 +521,8 @@ impl StaticSceneRenderer {
             background: studio_background.is_some() || sky_pipeline.is_some(),
             opaque: opaque_batches > 0 || fluid.is_some(),
             grid: grid_pipeline.is_some(),
+            fluid_snapshot,
+            fluid_mips,
             transmission_count: transmission_end - opaque_batches,
             transparent: batches.len() > transmission_end,
             linear: linear_overlay.is_some() || line_bytes > 0,
@@ -536,8 +548,10 @@ impl StaticSceneRenderer {
         if base_color_bytes > view.limits.max_hdr_bytes
             || target_bytes[1]
                 + target_bytes[4]
-                + if features.transmission_count > 0 {
+                + if glass {
                     depth_bytes * 2
+                } else if fluid_snapshot {
+                    depth_bytes
                 } else {
                     0
                 }
@@ -545,11 +559,12 @@ impl StaticSceneRenderer {
         {
             return Err(StaticRenderError::Budget("view transmission targets"));
         }
-        let replace_transmission = features.transmission_count > 0
-            && view
-                .transmission
-                .as_ref()
-                .is_none_or(|v| v.size != (width, height));
+        let replace_transmission = transmission_shared.is_some()
+            && view.transmission.as_ref().is_none_or(|v| {
+                v.size != (width, height)
+                    || v.back_view.is_some() != glass
+                    || v.mip_count != mip_count
+            });
         // Imported output is charged to this scene without creating a second physical allocation.
         let imported = target.bind_consumer(&self.resources, self.consumer())?;
         let replace_hdr = view.hdr.as_ref().is_none_or(|v| v.3 != (width, height));
@@ -829,7 +844,7 @@ impl StaticSceneRenderer {
                 transmission_shared
                     .as_ref()
                     .ok_or(StaticRenderError::Missing("transmission shared"))?
-                    .targets(&self.device, (width, height)),
+                    .targets(&self.device, (width, height), mip_count, glass),
                 reservation,
             )?)
         } else {
@@ -1033,7 +1048,7 @@ impl StaticSceneRenderer {
         if let Some(transmission) = new_transmission {
             view.transmission = Some(transmission);
         }
-        if features.transmission_count == 0 {
+        if transmission_shared.is_none() {
             view.transmission = None;
         }
         view.imported_target = Some(imported);
@@ -1133,6 +1148,7 @@ impl StaticSceneRenderer {
                 Stage::Clear
                     | Stage::Background
                     | Stage::Opaque
+                    | Stage::Fluid
                     | Stage::Grid
                     | Stage::Transparent
                     | Stage::LinearOverlay
@@ -1250,6 +1266,7 @@ impl StaticSceneRenderer {
                 Stage::Clear
                 | Stage::Background
                 | Stage::Opaque
+                | Stage::Fluid
                 | Stage::Grid
                 | Stage::Transparent
                 | Stage::LinearOverlay => {
@@ -1271,7 +1288,8 @@ impl StaticSceneRenderer {
                     )?;
                     stage_index = run_end;
                 }
-                Stage::OpaqueSnapshot => {
+                Stage::OpaqueSnapshot | Stage::FluidBaseSnapshot => {
+                    let generate_mips = stage == Stage::OpaqueSnapshot;
                     pass_ctx
                         .transmission_shared
                         .ok_or(StaticRenderError::Missing("transmission shared"))?
@@ -1290,9 +1308,11 @@ impl StaticSceneRenderer {
                                 .as_ref()
                                 .ok_or(StaticRenderError::Missing("depth target"))?
                                 .0,
+                            generate_mips,
                         );
-                    stats.transmission_mip_draw_calls =
-                        (31 - width.max(height).leading_zeros()) as usize;
+                    if generate_mips {
+                        stats.transmission_mip_draw_calls += (mip_count - 1) as usize;
+                    }
                     stage_index += 1;
                 }
                 Stage::Transmission(index) | Stage::TransmissionBackface(index) => {

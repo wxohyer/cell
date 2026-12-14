@@ -155,7 +155,7 @@ impl StaticSceneRenderer {
         let clear_stage = run[0] == Stage::Clear;
         let writes_depth = run
             .iter()
-            .any(|s| matches!(s, Stage::Clear | Stage::Opaque));
+            .any(|s| matches!(s, Stage::Clear | Stage::Opaque | Stage::Fluid));
         let hdr_view = &view
             .hdr
             .as_ref()
@@ -174,6 +174,7 @@ impl StaticSceneRenderer {
                     Stage::Clear => "graph.clear",
                     Stage::Background => "graph.background",
                     Stage::Opaque => "graph.opaque",
+                    Stage::Fluid => "graph.water",
                     Stage::Grid => "graph.grid",
                     Stage::Transparent => "graph.transparent",
                     _ => "graph.linear-overlay",
@@ -325,12 +326,40 @@ impl StaticSceneRenderer {
                         pass.set_vertex_buffer(2, geometry.skin_vertices.slice(..));
                         pass.draw_indexed(0..count, 0, batch.start..batch.start + batch.count);
                     }
-                    // Dynamic surfaces join opaque geometry before the depth snapshot.
                     if sub_stage == Stage::Opaque
                         && let Some(fluid) = ctx.fluid
                     {
-                        fluid.draw(&mut pass, stats);
+                        fluid.draw_opaque(
+                            &mut pass,
+                            stats,
+                            &self.resources,
+                            (&self.view_layout, &view.bind_group),
+                            view.fluid_quality(),
+                        );
                     }
+                }
+                Stage::Fluid => {
+                    let fluid = ctx.fluid.ok_or(StaticRenderError::Missing("water"))?;
+                    let shared = ctx
+                        .transmission_shared
+                        .ok_or(StaticRenderError::Missing("water snapshot layout"))?;
+                    let target = view
+                        .transmission
+                        .as_ref()
+                        .ok_or(StaticRenderError::Missing("water snapshot"))?;
+                    let binding =
+                        if view.fluid_quality() == cell_3d::display::QualityProfile::Balanced {
+                            target.base_binding.as_ref().unwrap_or(&target.binding)
+                        } else {
+                            &target.binding
+                        };
+                    fluid.draw_water(
+                        &mut pass,
+                        stats,
+                        &self.resources,
+                        (&self.view_layout, &view.bind_group),
+                        (&shared.layout, binding),
+                    );
                 }
                 Stage::LinearOverlay => {
                     if ctx.content_rect.is_some() {
@@ -405,7 +434,10 @@ impl StaticSceneRenderer {
             color_attachments: if backface { &[] } else { &colors },
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: if backface {
-                    &target.back_view
+                    target
+                        .back_view
+                        .as_ref()
+                        .ok_or(StaticRenderError::Missing("transmission exit depth"))?
                 } else {
                     &depth.1
                 },

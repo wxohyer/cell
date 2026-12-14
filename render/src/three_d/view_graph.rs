@@ -10,10 +10,12 @@ pub(super) enum Stage {
     Clear,
     Background,
     Opaque,
+    Fluid,
     DepthSnapshot,
     DepthOverlay,
     Grid,
     OpaqueSnapshot,
+    FluidBaseSnapshot,
     TransmissionBackface(usize),
     Transmission(usize),
     Transparent,
@@ -32,6 +34,8 @@ pub(super) struct Features {
     pub background: bool,
     pub opaque: bool,
     pub grid: bool,
+    pub fluid_snapshot: bool,
+    pub fluid_mips: bool,
     pub transmission_count: usize,
     pub transparent: bool,
     pub linear: bool,
@@ -204,9 +208,13 @@ impl ViewGraph {
         )?;
         let mut transmission_resources = vec![];
         let mut overlay_depth = None;
+        // Water and any later glass share one physical HDR/depth pair. Glass
+        // captures it again after the water has written its own color and depth.
+        let mut frozen = None;
         for (enabled, stage, writes_depth) in [
             (features.background, Stage::Background, false),
             (features.opaque, Stage::Opaque, true),
+            (features.fluid_snapshot, Stage::Fluid, true),
             (features.depth_overlay, Stage::DepthSnapshot, false),
             (features.grid, Stage::Grid, false),
             (
@@ -256,33 +264,37 @@ impl ViewGraph {
                 )?;
                 continue;
             }
-            if matches!(stage, Stage::Transmission(_)) {
+            if matches!(stage, Stage::Transmission(_) | Stage::Fluid) {
                 let mut color_desc = hdr_desc.clone();
-                color_desc.mip_levels = 32 - features.size.0.max(features.size.1).leading_zeros();
+                if features.transmission_count > 0 || features.fluid_mips {
+                    color_desc.mip_levels =
+                        32 - features.size.0.max(features.size.1).leading_zeros();
+                }
                 color_desc.usages.insert(TextureUsage::CopyDestination);
                 let mut copied_depth_desc = depth_desc.clone();
                 copied_depth_desc
                     .usages
                     .insert(TextureUsage::CopyDestination);
                 copied_depth_desc.usages.insert(TextureUsage::Sampled);
-                let color =
-                    graph.texture(color_desc.clone(), ResourceLifetime::Transient, false)?;
-                let copied_depth = graph.texture(
-                    copied_depth_desc.clone(),
-                    ResourceLifetime::Transient,
-                    false,
-                )?;
-                let mut back_depth = graph.texture(
-                    copied_depth_desc.clone(),
-                    ResourceLifetime::Transient,
-                    false,
-                )?;
-                transmission_resources.extend([
-                    color.resource_index(),
-                    copied_depth.resource_index(),
-                    back_depth.resource_index(),
-                ]);
-                let copy = pass(&mut graph, &mut stages, Stage::OpaqueSnapshot)?;
+                let (color, copied_depth) = if let Some(pair) = frozen.take() {
+                    pair
+                } else {
+                    let color =
+                        graph.texture(color_desc.clone(), ResourceLifetime::Transient, false)?;
+                    let z = graph.texture(
+                        copied_depth_desc.clone(),
+                        ResourceLifetime::Transient,
+                        false,
+                    )?;
+                    transmission_resources.extend([color.resource_index(), z.resource_index()]);
+                    (color, z)
+                };
+                let snapshot = if stage == Stage::Fluid && !features.fluid_mips {
+                    Stage::FluidBaseSnapshot
+                } else {
+                    Stage::OpaqueSnapshot
+                };
+                let copy = pass(&mut graph, &mut stages, snapshot)?;
                 graph.read_texture(copy, hdr, hdr_desc.binding(TextureUsage::CopySource))?;
                 graph.read_texture(copy, depth, depth_desc.binding(TextureUsage::CopySource))?;
                 let color = graph.write_texture(
@@ -297,6 +309,35 @@ impl ViewGraph {
                     copied_depth_desc.binding(TextureUsage::CopyDestination),
                     WriteMode::Discard,
                 )?;
+                if stage == Stage::Fluid {
+                    frozen = Some((color, copied_depth));
+                    let p = pass(&mut graph, &mut stages, stage)?;
+                    graph.read_texture(p, color, color_desc.binding(TextureUsage::Sampled))?;
+                    graph.read_texture(
+                        p,
+                        copied_depth,
+                        copied_depth_desc.binding(TextureUsage::Sampled),
+                    )?;
+                    hdr = graph.write_texture(
+                        p,
+                        hdr,
+                        hdr_desc.binding(TextureUsage::ColorAttachment),
+                        WriteMode::Preserve,
+                    )?;
+                    depth = graph.write_texture(
+                        p,
+                        depth,
+                        depth_desc.binding(TextureUsage::DepthAttachment),
+                        WriteMode::Preserve,
+                    )?;
+                    continue;
+                }
+                let mut back_depth = graph.texture(
+                    copied_depth_desc.clone(),
+                    ResourceLifetime::Transient,
+                    false,
+                )?;
+                transmission_resources.push(back_depth.resource_index());
                 for index in 0..features.transmission_count {
                     let p = pass(&mut graph, &mut stages, Stage::TransmissionBackface(index))?;
                     back_depth = graph.write_texture(
@@ -453,6 +494,8 @@ mod tests {
             background: false,
             opaque: false,
             grid: false,
+            fluid_snapshot: false,
+            fluid_mips: false,
             transmission_count: 0,
             transparent: false,
             linear: false,
@@ -550,6 +593,51 @@ mod tests {
             ]
         );
         assert_eq!(g.transmission_resources.len(), 3);
+    }
+    #[test]
+    fn water_reuses_the_snapshot_pair_before_the_overlay_and_glass() {
+        let mut f = Features {
+            fluid_snapshot: true,
+            depth_overlay: true,
+            opaque: true,
+            ..features()
+        };
+        let g = ViewGraph::compile(f).unwrap();
+        assert_eq!(g.target_bytes()[3], 64 * 64 * 12);
+        assert_eq!(
+            g.stages().collect::<Vec<_>>(),
+            [
+                Stage::Clear,
+                Stage::Opaque,
+                Stage::FluidBaseSnapshot,
+                Stage::Fluid,
+                Stage::DepthSnapshot,
+                Stage::DepthOverlay,
+                Stage::Display
+            ]
+        );
+        f.transmission_count = 1;
+        let combined = ViewGraph::compile(f).unwrap();
+        assert_eq!(
+            combined.stages().collect::<Vec<_>>(),
+            [
+                Stage::Clear,
+                Stage::Opaque,
+                Stage::FluidBaseSnapshot,
+                Stage::Fluid,
+                Stage::DepthSnapshot,
+                Stage::OpaqueSnapshot,
+                Stage::TransmissionBackface(0),
+                Stage::Transmission(0),
+                Stage::DepthOverlay,
+                Stage::Display
+            ]
+        );
+        f.fluid_snapshot = false;
+        assert_eq!(
+            combined.target_bytes(),
+            ViewGraph::compile(f).unwrap().target_bytes()
+        );
     }
     #[test]
     fn sampled_depth_is_frozen_before_transmission_and_never_attached_by_overlay() {

@@ -6,6 +6,44 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub const MAX_FLUID_SYSTEMS: usize = 4;
+pub const MAX_FLUID_TRACERS: u32 = 1024;
+
+/// Linear RGB and absorption per metre. The remaining parameters are normalized.
+/// This material only affects drawing, never the simulated water state.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FluidSurface {
+    pub color: [f32; 3],
+    pub absorption: [f32; 3],
+    pub roughness: f32,
+    pub opacity: f32,
+    pub refraction: f32,
+}
+
+impl Default for FluidSurface {
+    fn default() -> Self {
+        Self {
+            color: [0.025, 0.32, 0.44],
+            absorption: [1.3, 0.45, 0.22],
+            roughness: 0.18,
+            opacity: 0.45,
+            refraction: 0.45,
+        }
+    }
+}
+
+impl FluidSurface {
+    pub fn validate(&self) -> AssetResult<()> {
+        require(
+            self.color
+                .into_iter()
+                .chain([self.roughness, self.opacity, self.refraction])
+                .all(|x| (0.0..=1.).contains(&x))
+                && self.absorption.iter().all(|x| (0.0..=10.).contains(x)),
+            "fluid surface",
+        )
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,6 +77,14 @@ pub struct FluidSystemDefinition {
     pub pulse_interval_ticks: u32,
     /// Initial 60 Hz solver steps, independent of the asset clock.
     pub prewarm_steps: u32,
+    #[serde(default)]
+    pub surface: FluidSurface,
+    /// Number of dedicated particles transported by this system, zero disables tracing.
+    #[serde(default)]
+    pub tracer_count: u32,
+    /// Allow tracer impulses to affect the next fixed step.
+    #[serde(default)]
+    pub feedback: bool,
 }
 
 impl FluidPreset {
@@ -82,6 +128,9 @@ impl FluidPreset {
             baffle_size: [0.8, 4.],
             pulse_interval_ticks: if self == Self::Ripples { 240 } else { 0 },
             prewarm_steps: 0,
+            surface: FluidSurface::default(),
+            tracer_count: if self == Self::Baffle { 256 } else { 0 },
+            feedback: false,
         }
     }
 }
@@ -94,6 +143,11 @@ impl Default for FluidSystemDefinition {
 
 impl FluidSystemDefinition {
     pub fn validate(&self) -> AssetResult<()> {
+        self.surface.validate()?;
+        require(
+            self.tracer_count <= MAX_FLUID_TRACERS,
+            "fluid tracer budget",
+        )?;
         require(
             matches!(self.resolution, 64 | 128 | 256),
             "fluid resolution",

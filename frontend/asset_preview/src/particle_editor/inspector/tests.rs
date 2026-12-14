@@ -315,8 +315,6 @@ fn fluid_edits_share_the_draft_and_submit_once() {
         .position(|p| *p == FluidPreset::Baffle)
         .unwrap();
     panel.action(&mut ui, &option(&panel, panel.systems.fluid.grid, 0));
-    panel.action(&mut ui, &option(&panel, panel.systems.fluid.preset, baffle));
-    let stale = option(&panel, panel.systems.fluid.grid, 2);
     let edit = |panel: &mut ParticleInspector, ui: &mut DeclarativeUi, key, value| {
         let id = panel.number_widget(NumField::Fluid(key));
         panel.action(ui, &UiAction::new(id, UiActionKind::EditStarted));
@@ -326,6 +324,20 @@ fn fluid_edits_share_the_draft_and_submit_once() {
                 .with_value(UiActionValue::Number(value)),
         );
     };
+    let feedback = UiAction::new(panel.systems.fluid.feedback, UiActionKind::ValueChanged)
+        .with_value(UiActionValue::Bool(true));
+    panel.action(&mut ui, &feedback);
+    assert!(!panel.draft().unwrap().systems[1].fluid().unwrap().feedback);
+    edit(&mut panel, &mut ui, Color(0), 0.42);
+    panel.action(&mut ui, &option(&panel, panel.systems.fluid.preset, baffle));
+    assert!(
+        panel.draft().unwrap().systems[1]
+            .fluid()
+            .unwrap()
+            .tracer_count
+            > 0
+    );
+    let stale = option(&panel, panel.systems.fluid.grid, 2);
     for (key, value) in [
         (Depth, 1.),
         (Inflow, 2.),
@@ -334,10 +346,23 @@ fn fluid_edits_share_the_draft_and_submit_once() {
         (Damping, 0.02),
         (Prewarm, 120.),
         (Interval, 240.),
+        (Absorption(2), 1.2),
+        (Opacity, 0.62),
+        (Roughness, 0.31),
+        (Refraction, 0.25),
+        (TracerCount, 512.),
+        (TracerCount, 1025.),
+        (TracerCount, 0.5),
     ] {
         edit(&mut panel, &mut ui, key, value);
     }
+    panel.action(&mut ui, &feedback);
     panel.set_selected(&mut ui, ParticleSelection::FluidBaffle(1));
+    panel.action(
+        &mut ui,
+        &UiAction::new(panel.systems.fluid.feedback, UiActionKind::ValueChanged)
+            .with_value(UiActionValue::Bool(false)),
+    );
     edit(&mut panel, &mut ui, Size(1), 3.);
     edit(&mut panel, &mut ui, Center(1), 1.);
     edit(&mut panel, &mut ui, Center(1), 3.5);
@@ -360,6 +385,13 @@ fn fluid_edits_share_the_draft_and_submit_once() {
     assert_eq!(request.definition.systems[1], original.systems[0]);
     let f = request.definition.systems[0].fluid().unwrap();
     assert_eq!(f.preset, FluidPreset::Baffle);
+    assert_eq!(f.surface.color[0], 0.42);
+    assert_eq!(f.surface.absorption[2], 1.2);
+    assert_eq!(f.surface.opacity, 0.62);
+    assert_eq!(f.surface.roughness, 0.31);
+    assert_eq!(f.surface.refraction, 0.25);
+    assert_eq!(f.tracer_count, 512);
+    assert!(f.feedback);
     assert!(f.baffle_enabled);
     assert_eq!(f.baffle_size, [0.8, 3.]);
     assert_eq!(f.resolution, 64);

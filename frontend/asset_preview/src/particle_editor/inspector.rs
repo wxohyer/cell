@@ -2939,7 +2939,16 @@ fn inspector_number_widget(
     if let Some(suf) = suffix {
         input.set_suffix(suf);
     }
-    if prefix.is_some() {
+    if matches!(
+        spec.field,
+        NumField::Fluid(FluidField::Color(_) | FluidField::Absorption(_))
+    ) {
+        // 三列 RGB 在默认属性栏中要能显示 0.018。保留拖动和键入，不为悬浮箭头占位。
+        input.set_theme_style(|theme, style| {
+            number_style::<true>(theme, style);
+            style.spinner_width = 0.;
+        });
+    } else if prefix.is_some() {
         input.set_theme_style(number_style::<true>);
     } else {
         input.set_theme_style(number_style::<false>);

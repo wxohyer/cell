@@ -1,6 +1,8 @@
+use super::fields::Tracer;
 use super::*;
 use cell_3d::effects::{FluidDraw, FluidPreset, TICK_RATE};
 use cell_fluid::{Rect, Scene, Simulation, WIDTH};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const STEPS_PER_PRESENT: u64 = 4;
 const TICKS_PER_STEP: u64 = TICK_RATE as u64 / 60;
@@ -79,6 +81,8 @@ pub(super) struct Layer {
     pub instance: u64,
     pub draw: FluidDraw,
     pub sim: Arc<Simulation>,
+    pub generation: u64,
+    tracers: Arc<Vec<Tracer>>,
     pub error: Option<cell_fluid::Error>,
 }
 
@@ -87,10 +91,19 @@ impl Layer {
         target(&self.draw)
     }
 
+    pub fn tracer_positions(&self) -> impl Iterator<Item = [f32; 3]> + '_ {
+        self.tracers.iter().filter_map(|t| t.position(&self.sim))
+    }
+
     fn reusable(&self, (id, draw): Request<'_>) -> bool {
         self.instance == id
             && self.draw.system == draw.system
-            && self.draw.definition == draw.definition
+            && (Arc::ptr_eq(&self.draw.definition, &draw.definition) || {
+                // Appearance does not belong to the solver's replay key.
+                let mut previous = (*self.draw.definition).clone();
+                previous.surface = draw.definition.surface;
+                previous == *draw.definition
+            })
             && self.draw.local_wind == draw.local_wind
             && self.draw.seed == draw.seed
             && self.draw.cycle == draw.cycle
@@ -106,8 +119,18 @@ impl Layer {
         let def = &self.draw.definition;
         let period = u64::from(def.pulse_interval_ticks);
         let prewarm = u64::from(def.prewarm_steps);
-        let sim = Arc::make_mut(&mut self.sim);
         while step < target {
+            // Predict marker motion from completed step n. Publish it only if
+            // the water step also succeeds. The candidate owns both states.
+            let mut markers = self.tracers.as_ref().clone();
+            let feedback = if markers.is_empty() {
+                Vec::new()
+            } else {
+                ShallowWaterField::new(self)
+                    .and_then(|field| field.transport(&mut markers, self.draw.seed, def.feedback))
+                    .map_err(|_| cell_fluid::Error::InvalidState)?
+            };
+            let sim = Arc::make_mut(&mut self.sim);
             if period > 0 && step >= prewarm {
                 let tick = (step - prewarm) * TICKS_PER_STEP;
                 let pulse = (tick + TICKS_PER_STEP) / period;
@@ -116,7 +139,10 @@ impl Layer {
                     sim.disturb(x, 4., 0.9, 1.8)?;
                 }
             }
-            sim.step()?;
+            sim.step_with_feedback(&feedback)?;
+            if !markers.is_empty() {
+                *Arc::make_mut(&mut self.tracers) = markers;
+            }
             step += 1;
         }
         Ok(())
@@ -133,7 +159,34 @@ pub(super) struct Pool {
     pub accepted: Vec<Layer>,
     candidate: Option<Batch>,
 }
+// All sources from the same mounted instance share a generation so that
+// matching completed steps may be bound together. A replacement renderer
+// cannot accidentally reuse a stamp from another view or an earlier run.
+fn new_generation() -> Result<u64, String> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |g| g.checked_add(1))
+        .map_err(|_| "浅水场代次已耗尽".to_owned())
+}
+
 impl Pool {
+    fn retained_generation(&self, requests: &[Request<'_>], id: u64) -> Option<u64> {
+        let mut previous = self.accepted.iter().filter(|l| l.instance == id);
+        let generation = previous.clone().next()?.generation;
+        let sources = requests.iter().filter(|(i, _)| *i == id);
+        if previous.clone().count() != sources.clone().count() {
+            return None;
+        }
+        previous
+            .all(|old| {
+                sources.clone().any(|&r| {
+                    old.reusable(r)
+                        && r.1.local_to_world == old.draw.local_to_world
+                        && r.1.phase_ticks >= old.draw.phase_ticks
+                })
+            })
+            .then_some(generation)
+    }
+
     pub fn stage(&mut self, requests: &[Request<'_>]) -> Result<&Batch, String> {
         // Stereo eyes prepare identical snapshots. Re-encoding a dropped frame
         // also reuses the same candidate without applying its impulses twice.
@@ -146,19 +199,32 @@ impl Pool {
                     .all(|(l, (i, d))| l.instance == *i && l.draw == **d)
         }) {
             self.candidate = None;
-            let mut layers = Vec::with_capacity(requests.len());
+            let mut layers = Vec::<Layer>::with_capacity(requests.len());
             for &(instance, draw) in requests {
-                let (sim, error) = if let Some(old) =
+                let generation = match layers.iter().find(|l| l.instance == instance) {
+                    Some(l) => l.generation,
+                    None => match self.retained_generation(requests, instance) {
+                        Some(g) => g,
+                        None => new_generation()?,
+                    },
+                };
+                let (sim, tracers, error) = if let Some(old) =
                     self.accepted.iter().find(|l| l.reusable((instance, draw)))
                 {
-                    (old.sim.clone(), old.error)
+                    (old.sim.clone(), old.tracers.clone(), old.error)
                 } else {
-                    (Arc::new(build(draw).map_err(|e| e.to_string())?), None)
+                    let sim = Arc::new(build(draw).map_err(|e| e.to_string())?);
+                    let tracers = (0..draw.definition.tracer_count)
+                        .map(|id| Tracer::spawn(&sim, draw.seed, id))
+                        .collect();
+                    (sim, Arc::new(tracers), None)
                 };
                 let mut layer = Layer {
                     instance,
                     draw: draw.clone(),
+                    generation,
                     sim,
+                    tracers,
                     error,
                 };
                 if let Err(e) = layer.advance() {

@@ -10,7 +10,7 @@
         <Button id="member-remove" class="member-tool" icon-ref="cell/actions/trash" semantics-label="删除选中变量" disabled="true"/>
       </Tooltip>
       <Tooltip title="新建实例变量" slot-cross-align="center">
-        <Button id="member-add" class="member-tool member-add member-port" text="+ 实例" semantics-label="新建变量" disabled="true"/>
+        <Button id="member-add" class="member-tool member-add member-port" text="+ 变量" semantics-label="新建变量" disabled="true"/>
       </Tooltip>
       <Tooltip title="新建当前图的局部变量" slot-cross-align="center">
         <Button id="member-add-local" class="member-tool member-add member-port" text="+ 局部" semantics-label="新建局部变量" disabled="true"/>

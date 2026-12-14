@@ -56,7 +56,7 @@ fn tap(
 }
 
 #[test]
-fn double_click_only_opens_the_default_on_the_second_release() {
+fn double_click_opens_the_selected_column_in_the_original_row_without_a_modal() {
     let (mut panel, mut ui, author) = fixture();
     let row = panel.row_id(author.definition.variables[0].id).unwrap();
     let mut input = UiInputCollector::default();
@@ -68,7 +68,37 @@ fn double_click_only_opens_the_default_on_the_second_release() {
         assert!(panel.dialog.is_none());
         panel.set_author(&mut ui, Some(author.clone())).unwrap();
         tap(&mut panel, &mut ui, &mut input, point);
-        assert_eq!(panel.dialog.is_some(), column == 2);
+        assert!(panel.dialog.is_some());
+        dispatch(&mut panel, &mut ui, &mut input);
+        let field = panel
+            .control_id(["member-name", "member-type", "member-initial"][column])
+            .unwrap();
+        let scene = ui.runtime().scene();
+        assert_eq!(scene.navigation_modal_scope(), None);
+        assert_eq!(scene.focused_widget(), Some(field));
+        let bounds = scene.with_widget(field, |w| w.bounds()).unwrap();
+        let anchor = projection::read::<TreeGrid, _>(scene, panel.id("member-grid"), |grid| {
+            grid.row_bounds(row).unwrap()
+        })
+        .unwrap();
+        assert!(
+            bounds.width() > 0.
+                && bounds.height() > 0.
+                && bounds.min.y >= anchor.min.y
+                && bounds.max.y <= anchor.max.y,
+            "{column}: {bounds:?} at {anchor:?}"
+        );
+        assert!(point.x >= bounds.min.x && point.x <= bounds.max.x);
+        if column == 1 {
+            assert_eq!(
+                projection::read::<eui::Select, _>(scene, field, eui::Select::is_open),
+                Some(true)
+            );
+        }
+        if column < 2 {
+            panel.cancel_unconfirmed_draft(&mut ui);
+            dispatch(&mut panel, &mut ui, &mut input);
+        }
     }
     dispatch(&mut panel, &mut ui, &mut input);
     let field = panel.control_id("member-initial").unwrap();
@@ -333,4 +363,81 @@ fn text_esc_readonly_and_runtime_mode_do_not_submit() {
         }
         assert!(panel.dialog.is_none() && panel.pending.is_none());
     }
+}
+
+#[test]
+fn create_in_tree_keeps_invalid_name_in_draft_and_enter_submits_once() {
+    let (mut panel, mut ui, author) = fixture();
+    let mut input = UiInputCollector::default();
+    dispatch(&mut panel, &mut ui, &mut input);
+    let add = ui
+        .runtime()
+        .scene()
+        .with_widget(panel.id("member-add"), |w| {
+            (w.bounds().min + w.bounds().max) * 0.5
+        })
+        .unwrap();
+    tap(&mut panel, &mut ui, &mut input, add);
+    dispatch(&mut panel, &mut ui, &mut input);
+    let name = panel.control_id("member-name").unwrap();
+    let scene = ui.runtime().scene();
+    assert_eq!(scene.navigation_modal_scope(), None);
+    assert_eq!(scene.focused_widget(), Some(name));
+    let bounds = scene.with_widget(name, |w| w.bounds()).unwrap();
+    let top =
+        projection::read::<TreeGrid, _>(scene, panel.id("member-grid"), |g| g.body_bounds().min.y)
+            .unwrap();
+    assert!((bounds.min.y - top).abs() < 6. && bounds.width() > 0.);
+    press(&mut input, UiInputKey::Enter);
+    assert!(dispatch(&mut panel, &mut ui, &mut input).is_empty());
+    assert_eq!(panel.control_id("member-name"), Some(name));
+    assert!(
+        projection::read::<eui::Label, _>(
+            ui.runtime().scene(),
+            panel.control_id("member-status").unwrap(),
+            |w| w.text().contains("名称")
+        )
+        .unwrap()
+    );
+    input.insert_text("draft");
+    dispatch(&mut panel, &mut ui, &mut input);
+    press(&mut input, UiInputKey::Escape);
+    assert!(dispatch(&mut panel, &mut ui, &mut input).is_empty());
+    assert!(panel.dialog.is_none() && panel.pending.is_none());
+    dispatch(&mut panel, &mut ui, &mut input);
+    tap(&mut panel, &mut ui, &mut input, add);
+    dispatch(&mut panel, &mut ui, &mut input);
+    input.insert_text("NewSpeed");
+    assert!(dispatch(&mut panel, &mut ui, &mut input).is_empty());
+    press(&mut input, UiInputKey::Enter);
+    let submitted = dispatch(&mut panel, &mut ui, &mut input);
+    assert_eq!(submitted.len(), 1);
+    assert_eq!(submitted[0].request.operation.as_str(), VARIABLE_CREATE);
+    assert_eq!(
+        submitted[0].request.arguments.get("behavior.name"),
+        Some(&SemanticValue::Text("NewSpeed".into()))
+    );
+    assert_eq!(submitted[0].context, author.context);
+    assert_eq!(panel.visible.len(), 1);
+    press(&mut input, UiInputKey::Enter);
+    assert!(dispatch(&mut panel, &mut ui, &mut input).is_empty());
+}
+
+#[test]
+fn rename_with_enter_preserves_original_id_type_and_default() {
+    let (mut panel, mut ui, author) = fixture();
+    let mut input = UiInputCollector::default();
+    dispatch(&mut panel, &mut ui, &mut input);
+    let member = MemberKey::Instance(author.definition.variables[0].id);
+    let point = cell(&panel, &ui, member.row(author.context), 0);
+    for _ in 0..2 {
+        tap(&mut panel, &mut ui, &mut input, point);
+    }
+    dispatch(&mut panel, &mut ui, &mut input);
+    input.insert_text("Velocity");
+    assert!(dispatch(&mut panel, &mut ui, &mut input).is_empty());
+    press(&mut input, UiInputKey::Enter);
+    let submitted = dispatch(&mut panel, &mut ui, &mut input);
+    assert_eq!(submitted.len(), 1);
+    check_value(&submitted[0], member, "Velocity", AuthorValue::Integer(12));
 }

@@ -32,6 +32,8 @@ mod dragging;
 #[cfg(test)]
 mod tests;
 
+const NAME_CELL: &str = "variable-name";
+const TYPE_CELL: &str = "variable-type";
 const DEFAULT_CELL: &str = "variable-default";
 
 thread_local! {
@@ -173,6 +175,7 @@ enum DialogContent {
 }
 
 struct Dialog {
+    error: Option<String>,
     operation: Operation,
     baseline: DeclarationContext,
     content: DialogContent,
@@ -275,8 +278,10 @@ impl MemberVariablesPanel {
     pub fn set_default_editing_enabled(&mut self, ui: &mut DeclarativeUi, enabled: bool) {
         self.default_editing_enabled = enabled;
         if !enabled
-            && matches!(self.dialog.as_ref().map(|d| &d.content),
-            Some(DialogContent::Edit { form, .. }) if form.default_only())
+            && matches!(
+                self.dialog.as_ref().map(|d| &d.content),
+                Some(DialogContent::Edit { .. })
+            )
         {
             self.cancel_unconfirmed_draft(ui);
         }
@@ -472,7 +477,10 @@ impl MemberVariablesPanel {
         use MemberVariablesEvent::{Handled, Ignored};
         let activated = action.kind == UiActionKind::Activated;
         if let Some(dialog) = self.dialog.as_ref() {
-            let cancel = matches!(&dialog.content, DialogContent::Edit { form, .. } if form.default_only()
+            let cancel = action.kind == UiActionKind::EditCancelled
+                && action.source == self.id("member-grid")
+                && matches!(dialog.content, DialogContent::Edit { .. })
+                || matches!(&dialog.content, DialogContent::Edit { form, .. } if form.default_only()
                     && action.kind == UiActionKind::EditCancelled && form.is_default_number(action.source))
                 || activated && Some(action.source) == self.control_id("member-cancel")
                 || action.source == self.id("member-modal")
@@ -482,18 +490,27 @@ impl MemberVariablesPanel {
                 self.sync(ui);
                 return Ok(Handled);
             }
-            if self.pending.is_some() {
-                return Ok(Handled);
-            }
+            let enter = action.kind == UiActionKind::Submitted
+                && ["member-name", "member-initial"]
+                    .iter()
+                    .any(|key| self.control_id(key) == Some(action.source));
             let operation = dialog.operation;
             let baseline = dialog.baseline;
             let unavailable = self.dialog_reason();
-            let apply = activated
-                && ["member-apply", "member-confirm-delete"]
-                    .iter()
-                    .any(|key| self.control_id(key) == Some(action.source));
+            let apply = enter
+                || activated
+                    && ["member-apply", "member-confirm-delete"]
+                        .iter()
+                        .any(|key| self.control_id(key) == Some(action.source));
             if let Some(reason) = unavailable {
-                return if apply { Err(reason) } else { Ok(Handled) };
+                // This inline row must not swallow actions from the other pane.
+                return if !apply {
+                    Ok(Ignored)
+                } else if self.pending.is_some() {
+                    Ok(Handled)
+                } else {
+                    Err(reason)
+                };
             }
             let event = match &mut self.dialog.as_mut().expect("active dialog").content {
                 DialogContent::Edit { form, .. } => {
@@ -502,7 +519,11 @@ impl MemberVariablesPanel {
                     {
                         return Err("请先结束输入法组合再确认声明".into());
                     }
-                    form.action(action)?
+                    if enter {
+                        Some(MemberFormEvent::Submit(form.request(false)?))
+                    } else {
+                        form.action(action)?
+                    }
                 }
                 DialogContent::Delete { request, .. } => {
                     apply.then(|| MemberFormEvent::Submit(request.clone()))
@@ -521,12 +542,27 @@ impl MemberVariablesPanel {
                         unreachable!("only an edit form rebuilds");
                     };
                     let root = form.rebuild(&ui.theme());
-                    self.mount_dialog_content(ui, Some(root))?;
+                    self.dialog.as_mut().unwrap().error = None;
+                    projection::inline_editor(
+                        ui,
+                        self.id("member-grid"),
+                        operation.variable().map(|key| key.row(baseline)),
+                        Some(root),
+                    )?;
                     self.sync_dialog(ui, true);
+                    if let Some(field) = self.control_id("member-name") {
+                        projection::focus_text(ui.runtime_mut().scene_mut(), field);
+                    }
                     Ok(Handled)
                 }
                 Some(MemberFormEvent::Changed) => {
+                    self.dialog.as_mut().unwrap().error = None;
                     self.sync(ui);
+                    if Some(action.source) == self.control_id("member-type")
+                        && let Some(field) = self.control_id("member-name")
+                    {
+                        ui.runtime_mut().scene_mut().request_focus(field);
+                    }
                     Ok(Handled)
                 }
                 _ => Ok(Ignored),
@@ -577,7 +613,20 @@ impl MemberVariablesPanel {
                     {
                         self.open_dialog(ui, operation, true)?
                     }
-                    None => self.open_dialog(ui, operation, false)?,
+                    None | Some(NAME_CELL | TYPE_CELL)
+                        if self.operation_reason(operation).is_none() =>
+                    {
+                        self.open_dialog(ui, operation, false)?;
+                        if key.as_deref() == Some(TYPE_CELL)
+                            && let Some(field) = self.control_id("member-type")
+                        {
+                            let scene = ui.runtime_mut().scene_mut();
+                            scene.request_focus(field);
+                            projection::edit::<eui::Select, _>(scene, field, |select| {
+                                select.set_open(true)
+                            });
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -716,6 +765,9 @@ impl MemberVariablesPanel {
         if self.pending.is_some() {
             return Some("正在等待声明命令的结果".into());
         }
+        if !self.default_editing_enabled && !matches!(operation, Operation::Delete(_)) {
+            return Some("运行或试跑期间不能编辑变量声明".into());
+        }
         if operation.is_local() && author.context.graph.is_none() {
             return Some("请先打开局部变量所属的图".into());
         }
@@ -768,13 +820,7 @@ impl MemberVariablesPanel {
             default_only,
             &ui.theme(),
         )?;
-        let default_title = variable.filter(|_| default_only).map(|name| {
-            let ty = form.variable_type();
-            let label = nominal_type(&author.definition, ty)
-                .map_or_else(|| type_name(ty), |item| item.name.as_str());
-            format!("{name} · {label} 默认值")
-        });
-        let (title, content, root) = match operation {
+        let content = match operation {
             Operation::Delete(id) => {
                 let mut template = DELETE.with(|p| {
                     p.instantiate(&WidgetFactoryRegistry::new(), &ui.theme())
@@ -798,50 +844,42 @@ impl MemberVariablesPanel {
                         |widget| widget.set_text(text.as_str()),
                     );
                 }
-                (
-                    "删除变量",
-                    DialogContent::Delete { template, request },
-                    None,
-                )
+                projection::label(scene, self.id("member-dialog-title"), "删除变量");
+                DialogContent::Delete { template, request }
             }
             Operation::Create | Operation::CreateLocal | Operation::Edit(_) => {
-                let (title, original) = if matches!(operation, Operation::CreateLocal) {
-                    ("添加局部变量", None)
-                } else if matches!(operation, Operation::Create) {
-                    ("添加变量", None)
-                } else {
-                    (
-                        if operation.is_local() {
-                            "编辑局部变量"
-                        } else {
-                            "编辑变量"
-                        },
-                        form.request(false).ok(),
-                    )
-                };
-                (
-                    title,
-                    DialogContent::Edit {
-                        form: Box::new(form),
-                        original,
-                    },
-                    Some(edit_root),
-                )
+                let anchor = operation.variable().map(|key| key.row(baseline));
+                projection::inline_editor(ui, self.id("member-grid"), anchor, Some(edit_root))?;
+                if default_only {
+                    let ty = form.variable_type();
+                    let label = nominal_type(&author.definition, ty)
+                        .map_or_else(|| type_name(ty), |item| item.name.as_str());
+                    let scene = ui.runtime_mut().scene_mut();
+                    projection::label(
+                        scene,
+                        form.member_variable_control_id("member-context-name")
+                            .unwrap(),
+                        variable.unwrap_or_default(),
+                    );
+                    projection::label(
+                        scene,
+                        form.member_variable_control_id("member-context-type")
+                            .unwrap(),
+                        label,
+                    );
+                }
+                DialogContent::Edit {
+                    original: anchor.and_then(|_| form.request(false).ok()),
+                    form: Box::new(form),
+                }
             }
         };
-        if let Some(root) = root {
-            self.mount_dialog_content(ui, Some(root))?;
-        }
         self.dialog = Some(Dialog {
             operation,
             baseline,
             content,
+            error: None,
         });
-        projection::label(
-            ui.runtime_mut().scene_mut(),
-            self.id("member-dialog-title"),
-            default_title.as_deref().unwrap_or(title),
-        );
         self.sync_dialog(ui, true);
         if default_only
             && let Some(Dialog {
@@ -851,7 +889,7 @@ impl MemberVariablesPanel {
         {
             form.focus_default(ui.runtime_mut().scene_mut());
         } else if let Some(field) = self.control_id("member-name") {
-            ui.runtime_mut().scene_mut().request_focus(field);
+            projection::focus_text(ui.runtime_mut().scene_mut(), field);
         }
         Ok(())
     }
@@ -860,6 +898,7 @@ impl MemberVariablesPanel {
         if let Some(dialog) = self.dialog.take() {
             if let DialogContent::Edit { mut form, .. } = dialog.content {
                 form.retire_input_composition(ui);
+                return projection::inline_editor(ui, self.id("member-grid"), None, None);
             }
             self.mount_dialog_content(ui, None)?;
             projection::update::<Modal>(
@@ -1012,10 +1051,28 @@ impl MemberVariablesPanel {
             format!("变量  {}/{total}", self.visible.len())
         };
         projection::label(scene, self.id("member-count"), &count);
-        projection::button(scene, self.id("member-add"), create_reason.is_none());
-        projection::button(scene, self.id("member-add-local"), local_reason.is_none());
-        projection::button(scene, self.id("member-edit"), edit_reason == Some(None));
-        projection::button(scene, self.id("member-remove"), delete_reason == Some(None));
+        let idle = self.dialog.is_none();
+        projection::button(scene, self.id("member-toggle-search"), idle);
+        projection::button(
+            scene,
+            self.id("member-add"),
+            idle && create_reason.is_none(),
+        );
+        projection::button(
+            scene,
+            self.id("member-add-local"),
+            idle && local_reason.is_none(),
+        );
+        projection::button(
+            scene,
+            self.id("member-edit"),
+            idle && edit_reason == Some(None),
+        );
+        projection::button(
+            scene,
+            self.id("member-remove"),
+            idle && delete_reason == Some(None),
+        );
         let status = if self.visible.is_empty() && !self.query.is_empty() {
             "没有匹配的成员变量"
         } else {
@@ -1032,8 +1089,8 @@ impl MemberVariablesPanel {
         };
         projection::label(scene, self.id("member-panel-status"), status);
         for (key, visible) in [
-            ("member-search-visible", self.searching),
-            ("member-panel-status-visible", !status.is_empty()),
+            ("member-search-visible", self.searching && idle),
+            ("member-panel-status-visible", idle && !status.is_empty()),
         ] {
             let visibility = if visible {
                 WidgetVisibility::Visible
@@ -1063,6 +1120,7 @@ impl MemberVariablesPanel {
 
     fn sync_dialog(&mut self, ui: &mut DeclarativeUi, install_rows: bool) {
         let reason = self.dialog_reason();
+        let grid = self.id("member-grid");
         let modal_id = self.id("member-modal");
         let pending = self.pending.is_some();
         let Some(dialog) = &mut self.dialog else {
@@ -1073,12 +1131,25 @@ impl MemberVariablesPanel {
                 if install_rows {
                     form.install_rows(ui);
                 }
-                form.sync(ui, reason.is_none(), reason.as_deref().unwrap_or(""));
+                let status = reason
+                    .as_deref()
+                    .or(dialog.error.as_deref())
+                    .unwrap_or(match dialog.operation {
+                        Operation::CreateLocal => "局部 · Enter 确认",
+                        Operation::Create => "实例 · Enter 确认",
+                        _ => "Enter 确认 · Esc 取消",
+                    });
+                form.sync(ui, reason.is_none(), status);
+                align_fields(
+                    ui.runtime_mut().scene_mut(),
+                    grid,
+                    form.member_variable_control_id("member-fields").unwrap(),
+                );
                 let button = form.member_variable_control_id("member-apply").unwrap();
                 let label = if dialog.operation.variable().is_none() {
                     "创建"
                 } else {
-                    "确认修改"
+                    "确认"
                 };
                 let scene = ui.runtime_mut().scene_mut();
                 let object = form.member_object_default();
@@ -1113,6 +1184,7 @@ impl MemberVariablesPanel {
                     form.member_variable_control_id("member-cancel").unwrap(),
                     !pending,
                 );
+                return;
             }
             DialogContent::Delete { template, .. } => {
                 let scene = ui.runtime_mut().scene_mut();
@@ -1140,7 +1212,13 @@ impl MemberVariablesPanel {
         );
     }
 
-    fn show_error(&self, ui: &mut DeclarativeUi, error: &str) {
+    fn show_error(&mut self, ui: &mut DeclarativeUi, error: &str) {
+        if let Some(dialog) = &mut self.dialog
+            && matches!(dialog.content, DialogContent::Edit { .. })
+        {
+            dialog.error = Some(error.into());
+            return;
+        }
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut(self.id("member-feedback"), |widget| {
@@ -1153,6 +1231,35 @@ impl MemberVariablesPanel {
     }
 }
 
+// Use the actual grid widths (including user-resized dividers), not the
+// initial proportions from the XML. A no-op sync must not dirty the layout.
+fn align_fields(scene: &mut eui::UiScene, grid: WidgetId, fields: WidgetId) {
+    let Some(widths) = projection::read::<TreeGrid, _>(scene, grid, |g| {
+        [0, 1, 2].map(|i| g.column_width(i).unwrap_or_default().max(1.))
+    }) else {
+        return;
+    };
+    projection::update::<eui::HBox>(
+        scene,
+        fields,
+        |row| {
+            row.children()
+                .iter()
+                .zip(widths)
+                .any(|(child, width)| row.slot(child.id()).is_some_and(|s| s.grow != width))
+        },
+        |row| {
+            for (index, grow) in widths.into_iter().enumerate() {
+                let id = row.children()[index].id();
+                if let Some(mut slot) = row.slot(id).copied() {
+                    slot.grow = grow;
+                    row.set_slot(id, slot).expect("valid field weight");
+                }
+            }
+        },
+    );
+}
+
 fn columns(width: f32) -> Vec<TreeGridColumn> {
     let usable = (width - 10.).max(0.);
     // Fit Quaternion in the default 300 px dock; keep both adjacent
@@ -1160,8 +1267,8 @@ fn columns(width: f32) -> Vec<TreeGridColumn> {
     let ty = (usable * 0.27).max(92.).min(usable * 0.34).round();
     let name = ((usable - ty) * 0.53).round();
     vec![
-        TreeGridColumn::new("名称", name),
-        TreeGridColumn::new("类型", ty),
+        TreeGridColumn::new("名称", name).with_double_click_key(NAME_CELL),
+        TreeGridColumn::new("类型", ty).with_double_click_key(TYPE_CELL),
         TreeGridColumn::new("默认值", usable - name - ty).with_double_click_key(DEFAULT_CELL),
     ]
 }

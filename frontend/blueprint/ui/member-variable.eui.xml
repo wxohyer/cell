@@ -1,32 +1,28 @@
-<VBox padding="0" spacing="6">
+<VBox padding="2" spacing="3">
   <ScrollView id="member-edit-scroll" padding="0" horizontal-scroll="false" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch">
-    <VBox padding="0" spacing="6">
-      <HBox padding="0" spacing="6" slot-cross-align="stretch">
-        <Label id="member-name-label" text="名称" width="46" font-size="12" slot-cross-align="center"/>
-        <TextInput id="member-name" placeholder="输入变量名" height="28" font-size="12" slot-grow="1" slot-min-width="0px"/>
-      </HBox>
-      <HBox padding="0" spacing="6" slot-cross-align="stretch">
-        <Label id="member-type-label" text="类型" width="46" font-size="12" slot-cross-align="center"/>
-        <Visibility slot-grow="1" slot-min-width="0px" slot-cross-align="stretch">
-          <Select id="member-type" height="28" font-size="12"/>
+    <VBox padding="0" spacing="3">
+      <HBox id="member-fields" spacing="3" padding="0" slot-cross-align="stretch">
+        <TextInput id="member-name" placeholder="变量名" height="26" font-size="12" slot-grow="35" slot-min-width="0px"/>
+        <Visibility slot-grow="32" slot-min-width="0px" slot-cross-align="stretch">
+          <Select id="member-type" height="26" font-size="12"/>
         </Visibility>
-      </HBox>
-      <HBox padding="0" spacing="6" slot-cross-align="stretch">
-        <Label id="member-initial-label" text="默认值" width="46" font-size="12" slot-cross-align="center"/>
-        <Visibility id="member-initial-visible" slot-grow="1" slot-min-width="0px" slot-cross-align="stretch">
-          <TextInput id="member-initial" height="28" font-size="12"/>
-        </Visibility>
-        <Visibility id="member-object-visible" state="collapsed" slot-grow="1" slot-min-width="0px" slot-cross-align="center">
-          <Label id="member-object" text="None" font-size="12" color="token(color.muted)"/>
+        <Visibility id="member-value-cell" slot-grow="33" slot-min-width="0px" slot-cross-align="stretch">
+          <VBox padding="0" spacing="0">
+            <Visibility id="member-initial-visible" slot-cross-align="stretch">
+              <TextInput id="member-initial" placeholder="默认值" height="26" font-size="12"/>
+            </Visibility>
+            <Visibility id="member-object-visible" state="collapsed" slot-cross-align="stretch">
+              <Label id="member-object" text="None" font-size="12" color="token(color.muted)"/>
+            </Visibility>
+          </VBox>
         </Visibility>
       </HBox>
       <OverlayPanel id="member-complex-editor" slot-cross-align="stretch"/>
     </VBox>
   </ScrollView>
-  <Label id="member-status" font-size="12" color="token(color.muted)" slot-cross-align="stretch"/>
-  <HBox padding="0" spacing="8" slot-cross-align="stretch">
-    <Label slot-grow="1"/>
+  <HBox padding="0" spacing="4" slot-cross-align="stretch">
+    <Label id="member-status" font-size="11" color="token(color.muted)" slot-grow="1" slot-min-width="0px" slot-cross-align="center"/>
     <Button id="member-cancel" text="取消" size="small"/>
-    <Button id="member-apply" text="确认修改" kind="primary" size="small"/>
+    <Button id="member-apply" text="确认" kind="primary" size="small"/>
   </HBox>
 </VBox>

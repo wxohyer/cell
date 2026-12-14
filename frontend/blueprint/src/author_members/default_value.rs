@@ -126,9 +126,8 @@ impl BlueprintAuthorForm {
             projection::update::<TextInput>(
                 scene,
                 id("member-initial"),
-                |w| w.error() != error || w.prefix() != Some("Int"),
+                |w| w.error() != error,
                 |w| {
-                    w.set_prefix("Int");
                     if let Some(error) = error {
                         w.set_error(error);
                     } else {

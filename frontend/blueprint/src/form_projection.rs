@@ -157,3 +157,27 @@ mod tests {
         );
     }
 }
+
+/// A change of editor is structural. Never use a preserving lease or retain an
+/// unsubmitted row in the authoritative TreeGrid data.
+pub(crate) fn inline_editor(
+    ui: &mut eui::DeclarativeUi,
+    grid: WidgetId,
+    anchor: Option<eui::TreeGridRowId>,
+    root: Option<eui::WidgetRef>,
+) -> Result<(), String> {
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut(grid, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::TreeGrid>()
+                .expect("member TreeGrid")
+                .set_inline_editor(anchor, root)
+        })
+        .ok_or_else(|| "声明树已卸载".to_owned())
+}
+
+pub(crate) fn focus_text(scene: &mut UiScene, field: WidgetId) {
+    scene.request_focus(field);
+    edit::<TextInput, _>(scene, field, TextInput::select_all);
+}

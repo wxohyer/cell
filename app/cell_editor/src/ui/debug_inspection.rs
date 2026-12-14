@@ -1088,15 +1088,22 @@ impl CellEditor {
                 .retain(|key, _| visible_keys.contains(key));
         }
         for (index, watch) in state.watches.iter().enumerate() {
-            let captured = if let Some(fault) = &fault {
-                (fault.scope == watch.scope && fault.definition_source == Some(watch.code))
-                    .then(|| {
+            // A completed/cancelled record or missing fault snapshot must never
+            // borrow a live value, even for another call of this exact program.
+            let captured = if let Some(history) = state.selected_history {
+                fault
+                    .as_ref()
+                    .filter(|fault| {
+                        history.scope == watch.scope
+                            && fault.scope == history.scope
+                            && fault.definition_source == Some(watch.code)
+                    })
+                    .and_then(|fault| {
                         fault
                             .pins
                             .iter()
                             .find(|pin| pin.frame == watch.frame && pin.source == watch.source)
                     })
-                    .flatten()
                     .cloned()
             } else {
                 state
@@ -1116,10 +1123,13 @@ impl CellEditor {
                             .ok()
                     })
             };
-            let value = captured
-                .as_ref()
-                .map(pin_description)
-                .unwrap_or_else(|| "不可用 · 此帧已返回或未保留该值".into());
+            let value = captured.as_ref().map(pin_description).unwrap_or_else(|| {
+                if state.selected_history.is_some() {
+                    "不可用 · 所选历史现场未保留该监视值".into()
+                } else {
+                    "不可用 · 此帧已返回或未保留该值".into()
+                }
+            });
             let summary = captured.as_ref().map_or_else(
                 || "不可用".into(),
                 |pin| {

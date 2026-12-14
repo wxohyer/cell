@@ -10,7 +10,7 @@ use eui::{
     TreeGridColumn, UiAction, UiActionKind, UiActionValue, UiScene, Widget, WidgetExt, WidgetId,
     WidgetRef, WidgetVisibility,
 };
-thread_local! {static TEMPLATE:ParsedTemplate=ParsedTemplate::parse("blueprint","runtime-debugger",5,include_str!("../ui/debugger.eui.xml"),"").expect("debugger template");}
+thread_local! {static TEMPLATE:ParsedTemplate=ParsedTemplate::parse("blueprint","runtime-debugger",6,include_str!("../ui/debugger.eui.xml"),"").expect("debugger template");}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DebugSourceTarget {
     Frame,
@@ -508,7 +508,9 @@ impl DebuggerView {
                 "暂停后可查看调用堆栈"
             },
         );
-        let show_picker = model.can_watch && !model.pin_choices.is_empty();
+        let show_picker = model.can_inspect && model.can_watch && !model.pin_choices.is_empty();
+        // A personal watch can outlive its frame. Removing it needs no live Pin.
+        let show_remove = model.can_inspect && watch.is_some();
         let frame_source = model.can_inspect && frame.is_some() && model.can_reveal_frame;
         let trace_source = model.can_inspect && trace.is_some() && model.can_reveal_trace;
         let fault_source = model.can_inspect && history.is_some() && model.can_reveal_fault;
@@ -528,8 +530,10 @@ impl DebuggerView {
             ("debug-fault-reveal-visible", fault_source),
             ("debug-wait-reveal-visible", wait_source),
             ("debug-watch-visible", !model.watches.is_empty()),
-            ("debug-watch-tools", show_picker),
-            ("debug-watch-remove-visible", watch.is_some()),
+            ("debug-watch-tools", show_picker || show_remove),
+            ("debug-watch-picker-visible", show_picker),
+            ("debug-watch-add-visible", show_picker),
+            ("debug-watch-remove-visible", show_remove),
             (
                 "debug-watch-empty-visible",
                 !show_picker && model.watches.is_empty(),
@@ -648,8 +652,8 @@ impl DebuggerView {
             projection::label(scene, self.id(id), &text);
         }
         for (id, enabled) in [
-            ("debug-watch-add", model.can_watch && pin.is_some()),
-            ("debug-watch-remove", model.can_watch && watch.is_some()),
+            ("debug-watch-add", show_picker && pin.is_some()),
+            ("debug-watch-remove", show_remove),
             ("debug-trace-toggle", model.can_record),
             (
                 "debug-trace-clear",
@@ -1356,6 +1360,51 @@ mod inspection_tests {
         }
         view.sync_inspection(&mut ui, &DebugInspectionModel::default());
         assert!(!label(&ui, &view, "debug-watch-detail").contains("stale"));
+    }
+
+    #[test]
+    fn returned_frame_watch_can_be_removed_without_a_live_pin_picker() {
+        let (mut ui, mut view) = fixture();
+        let mut model = DebugInspectionModel {
+            watches: vec!["Add.result = 不可用".into()],
+            selected_watch: Some(0),
+            can_inspect: true,
+            ..Default::default()
+        };
+        view.sync_inspection(&mut ui, &model);
+        let scene = ui.runtime().scene();
+        for (name, visible) in [
+            ("debug-watch-tools", true),
+            ("debug-watch-picker-visible", false),
+            ("debug-watch-add-visible", false),
+            ("debug-watch-remove-visible", true),
+        ] {
+            assert_eq!(
+                projection::read(scene, view.id(name), |w: &eui::Visibility| w.visibility()
+                    == WidgetVisibility::Visible),
+                Some(visible),
+                "{name}"
+            );
+        }
+        let remove = view.id("debug-watch-remove");
+        assert_eq!(
+            projection::read(scene, remove, Button::is_enabled),
+            Some(true)
+        );
+        assert_eq!(
+            projection::read(scene, view.id("debug-watch-add"), Button::is_enabled),
+            Some(false)
+        );
+        assert_eq!(
+            view.intent(&UiAction::new(remove, UiActionKind::Activated)),
+            Some(DebuggerIntent::RemoveWatch)
+        );
+        model.can_inspect = false;
+        view.sync_inspection(&mut ui, &model);
+        assert_eq!(
+            projection::read(ui.runtime().scene(), remove, Button::is_enabled),
+            Some(false)
+        );
     }
 
     #[test]

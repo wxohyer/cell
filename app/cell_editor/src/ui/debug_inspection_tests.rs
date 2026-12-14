@@ -1200,6 +1200,80 @@ fn assert_loop_trace(trace: &::blueprint::DebugTraceSnapshot, ids: &FixtureIds) 
 }
 
 #[test]
+fn p4_completed_history_never_borrows_same_program_live_watch_and_allows_removal() {
+    let Fixture {
+        directory: _directory,
+        mut app,
+        ids,
+    } = fixture(FixtureKind::Success);
+    start(&mut app);
+    // Two genuine invocations of the same frozen program in one RunSession:
+    // the first finishes, the second pauses with a cached Add output.
+    app.authorize_debug_access(DebugAccess::Control).unwrap();
+    {
+        let mut shared = app.application_run_ui.shared.borrow_mut();
+        let run = &mut shared.as_mut().unwrap().run;
+        let instance = run.root_instance().unwrap();
+        assert_eq!(run.session_mut().start_startup(instance).unwrap().len(), 1);
+    }
+    tick_until_pause(&mut app, ids.inner, ids.divide);
+    let first = paused_frames(&app).0.scope;
+    advance(&mut app, DebugCommand::Continue);
+    tick_until_pause(&mut app, ids.main, ids.print);
+    advance(&mut app, DebugCommand::Continue);
+    tick_until_pause(&mut app, ids.inner, ids.divide);
+    let (live, frames) = paused_frames(&app);
+    assert_eq!(first.instance, live.scope.instance);
+    assert_ne!(first.invocation, live.scope.invocation);
+    let before = runtime_snapshot(&app);
+    let author_before = author_snapshot(&app, ids.asset);
+    let frame = frames
+        .frames
+        .iter()
+        .position(|frame| frame.graph == ids.inner)
+        .unwrap();
+    inspection_intent(&mut app, DebuggerIntent::SelectFrame(frame)).unwrap();
+    let model = app.debug_inspection_model();
+    assert!(model.can_watch);
+    let source = pin_source(&app, &live, ids.inner, ids.add);
+    let state = &app.debugger_ui.inspection;
+    let pin = state
+        .pins
+        .iter()
+        .position(|pin| pin.source == source)
+        .unwrap();
+    let history = state
+        .history
+        .iter()
+        .position(|entry| {
+            entry.lease.scope == first && matches!(entry.state, DebugTargetState::Completed)
+        })
+        .unwrap();
+    inspection_intent(&mut app, DebuggerIntent::SelectWatchPin(pin)).unwrap();
+    inspection_intent(&mut app, DebuggerIntent::AddWatch).unwrap();
+    let live_watch = app.debug_inspection_model();
+    assert!(live_watch.watch_detail.contains("已缓存"));
+    assert!(live_watch.watch_detail.contains("44"));
+    inspection_intent(&mut app, DebuggerIntent::SelectHistory(history)).unwrap();
+    let retained = app.debug_inspection_model();
+    assert!(!retained.can_watch && retained.pin_choices.is_empty());
+    assert!(retained.watches[0].ends_with("不可用"));
+    assert!(retained.watch_detail.contains("所选历史现场未保留"));
+    inspection_intent(&mut app, DebuggerIntent::InspectLive).unwrap();
+    assert_eq!(
+        app.debug_inspection_model().watch_detail,
+        live_watch.watch_detail
+    );
+    inspection_intent(&mut app, DebuggerIntent::SelectHistory(history)).unwrap();
+    app.debug_inspection_model();
+    inspection_intent(&mut app, DebuggerIntent::RemoveWatch).unwrap();
+    assert!(app.debug_inspection_model().watches.is_empty());
+    assert_eq!(paused_frames(&app).0, live);
+    assert_eq!(runtime_snapshot(&app), before);
+    assert_eq!(author_snapshot(&app, ids.asset), author_before);
+}
+
+#[test]
 fn p4_pin_watch_never_evaluates_rejects_foreign_identity_and_reads_cached_value_after_step() {
     let Fixture {
         directory: _directory,

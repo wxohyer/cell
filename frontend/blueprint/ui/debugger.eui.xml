@@ -36,10 +36,12 @@
         <VBox padding="0" spacing="4">
           <Visibility id="debug-watch-tools" state="collapsed" slot-cross-align="stretch">
             <HBox padding="0" spacing="4">
-              <Visibility slot-grow="1" slot-min-width="0px" slot-cross-align="stretch">
+              <Visibility id="debug-watch-picker-visible" state="collapsed" slot-grow="1" slot-min-width="0px" slot-cross-align="stretch">
                 <Select id="debug-watch-pin" placeholder="选择要监视的引脚" height="25" font-size="12"/>
               </Visibility>
-              <Button id="debug-watch-add" text="添加" size="small" icon-ref="cell/actions/add"/>
+              <Visibility id="debug-watch-add-visible" state="collapsed">
+                <Button id="debug-watch-add" text="添加" size="small" icon-ref="cell/actions/add"/>
+              </Visibility>
               <Visibility id="debug-watch-remove-visible" state="collapsed">
                 <Button id="debug-watch-remove" text="移除" size="small"/>
               </Visibility>

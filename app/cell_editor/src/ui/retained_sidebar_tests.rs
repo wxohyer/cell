@@ -321,7 +321,17 @@ fn instance_variable_confirmation_paints_selected_grid_row_without_tab_switch() 
 fn inline_member_creation_cancel_and_confirm_use_real_history_once() {
     use input::UiInputKey;
     for function in [false, true] {
-        let (_temporary, mut app, _) = fixture();
+        let (_temporary, mut app, asset) = fixture();
+        // v3 routes Blueprint commands and Undo to the open document's history.
+        // The project history in author_state tracks a different command stream.
+        let session = app.project_controller.automation_session().unwrap();
+        let documents = session.document_session().unwrap();
+        let history = |app: &CellEditor| {
+            assert_eq!(app.project_controller.active_document().unwrap().0, asset);
+            let document = documents.current_open_document(asset).unwrap();
+            documents.document_history(document.baseline).unwrap()
+        };
+        let initial_history = history(&app);
         assert_member_trees(&app);
         let control = |app: &mut CellEditor, key: &str| {
             if function {
@@ -364,7 +374,21 @@ fn inline_member_creation_cancel_and_confirm_use_real_history_once() {
             assert_eq!(scene.navigation_modal_scope(), None);
             input.insert_text("InlineCounter");
             frame(&mut app, &mut input);
+            assert_eq!(
+                app.declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(name, |w| w
+                        .as_any()
+                        .downcast_ref::<eui::TextInput>()
+                        .unwrap()
+                        .text()
+                        .to_owned())
+                    .unwrap(),
+                "InlineCounter"
+            );
             assert_eq!(author_state(&app), before);
+            assert_eq!(history(&app), initial_history);
             let key = if cancel {
                 UiInputKey::Escape
             } else {
@@ -376,13 +400,16 @@ fn inline_member_creation_cancel_and_confirm_use_real_history_once() {
             if cancel {
                 settle(&mut app, None);
                 assert_eq!(author_state(&app), before);
+                assert_eq!(history(&app), initial_history);
                 assert!(app.blueprint_member_submission.is_none());
             }
         }
         await_accepted_declaration(&mut app);
         settle(&mut app, None);
         let after = author_state(&app);
-        assert_eq!(after.history.2, before.history.2 + 1);
+        assert_eq!(after.history, before.history);
+        assert_eq!(history(&app).undo_len, initial_history.undo_len + 1);
+        assert!(app.project_controller.can_undo());
         assert_eq!(after.document_revision, before.document_revision + 1);
         let definition = after.definition.unwrap();
         if function {
@@ -403,8 +430,9 @@ fn inline_member_creation_cancel_and_confirm_use_real_history_once() {
         app.handle_blueprint_command("blueprint-undo");
         settle(&mut app, None);
         let undone = author_state(&app);
-        assert_eq!(undone.history.2, before.history.2);
-        assert_eq!(undone.history.3, 1);
+        assert_eq!(history(&app).undo_len, initial_history.undo_len);
+        assert_eq!(history(&app).redo_len, 1);
+        assert!(app.project_controller.can_redo());
         assert_eq!(undone.definition, before.definition);
     }
 }

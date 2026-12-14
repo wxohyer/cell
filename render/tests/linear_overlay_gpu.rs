@@ -588,7 +588,15 @@ fn sampled_depth_pipeline(device: &wgpu::Device) -> (wgpu::RenderPipeline, wgpu:
 async fn section_plane_and_sampled_depth_agree_for_opaque_mask_and_blend() {
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
-    let (pipeline, layout) = sampled_depth_pipeline(ctx.device());
+    let (sampled_pipeline, sampled_layout) = sampled_depth_pipeline(ctx.device());
+    let (attached_pipeline, attached_layout) = pipeline(ctx.device());
+    let behind = binding(
+        ctx.device(),
+        &attached_layout,
+        camera(0.),
+        [0., 1., 0., 1.],
+        0.75,
+    );
     for alpha in [
         AlphaMode::Opaque,
         AlphaMode::Mask { cutoff: 0.5 },
@@ -635,7 +643,7 @@ async fn section_plane_and_sampled_depth_agree_for_opaque_mask_and_blend() {
                 |encoder, hdr, depth| {
                     let binding = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("section sampled depth binding"),
-                        layout: &layout,
+                        layout: &sampled_layout,
                         entries: &[wgpu::BindGroupEntry {
                             binding: 0,
                             resource: wgpu::BindingResource::TextureView(depth),
@@ -657,8 +665,34 @@ async fn section_plane_and_sampled_depth_agree_for_opaque_mask_and_blend() {
                         occlusion_query_set: None,
                         multiview_mask: None,
                     });
-                    pass.set_pipeline(&pipeline);
+                    pass.set_pipeline(&sampled_pipeline);
                     pass.set_bind_group(0, &binding, &[]);
+                    pass.draw(0..3, 0..1);
+                    drop(pass);
+
+                    // A separate pass can test against the same snapshot as a read-only attachment.
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("section read-only depth acceptance"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: hdr,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: depth,
+                            depth_ops: None,
+                            stencil_ops: None,
+                        }),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    pass.set_pipeline(&attached_pipeline);
+                    pass.set_bind_group(0, &behind, &[]);
                     pass.draw(0..3, 0..1);
                 },
             )
@@ -681,13 +715,14 @@ async fn section_plane_and_sampled_depth_agree_for_opaque_mask_and_blend() {
         pixel(&clipped, 24, 32, [0, 0, 0, 255]);
         pixel(&clipped, 40, 32, [255, 0, 0, 255]);
         let sampled = read(&ctx, sampled).await;
-        pixel(&sampled, 24, 32, [0, 0, 255, 255]);
+        pixel(&sampled, 12, 32, [0, 0, 255, 255]); // Sampled pass outside the overlay triangle.
+        pixel(&sampled, 24, 32, [0, 255, 0, 255]); // Depth attachment permits the clipped side.
         pixel(
             &sampled,
             40,
             32,
             if matches!(alpha, AlphaMode::Blend) {
-                [0, 0, 255, 255]
+                [0, 255, 0, 255]
             } else {
                 [255, 0, 0, 255]
             },

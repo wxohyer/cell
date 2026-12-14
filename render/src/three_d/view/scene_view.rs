@@ -77,6 +77,8 @@ impl StaticSceneView {
             depth: None,
             overlay_depth: None,
             hdr: None,
+            aa_target: None,
+            timing_pool: Vec::new(),
             transmission: None,
             outline: None,
             graph: None,
@@ -136,6 +138,7 @@ impl StaticSceneView {
             self.instances.as_ref().map(|v| &v.lease),
             self.gizmo_vertices.as_ref().map(|v| &v.lease),
             self.hdr.as_ref().map(|v| &v.lease),
+            self.aa_target.as_ref().map(|v| &v.lease),
             self.transmission.as_ref().map(|v| &v.lease),
             self.depth.as_ref().map(|v| &v.lease),
             self.overlay_depth.as_ref().map(|v| &v.lease),
@@ -229,6 +232,7 @@ impl StaticSceneView {
             self.instances.as_ref().map(|v| &v.lease),
             self.gizmo_vertices.as_ref().map(|v| &v.lease),
             self.hdr.as_ref().map(|v| &v.lease),
+            self.aa_target.as_ref().map(|v| &v.lease),
             self.transmission.as_ref().map(|v| &v.lease),
             self.depth.as_ref().map(|v| &v.lease),
             self.overlay_depth.as_ref().map(|v| &v.lease),
@@ -351,6 +355,8 @@ impl StaticSceneView {
         self.depth = None;
         self.overlay_depth = None;
         self.hdr = None;
+        self.aa_target = None;
+        self.timing_pool.clear();
         self.transmission = None;
         self.outline = None;
         self.stats = StaticViewStats::default();

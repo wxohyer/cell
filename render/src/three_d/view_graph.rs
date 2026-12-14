@@ -17,6 +17,7 @@ pub(super) enum Stage {
     LinearOverlay,
     SelectionMask,
     SelectionFilter,
+    Tonemap,
     Display,
     SelectionComposite,
     Gizmo,
@@ -34,11 +35,13 @@ pub(super) struct Features {
     pub depth_overlay: bool,
     pub selection: bool,
     pub gizmo: bool,
+    pub split_aa: bool,
 }
 pub(super) struct ViewGraph {
     pub features: Features,
     pub compiled: CompiledGraph,
     stages: Vec<Stage>,
+    aa_resource: Option<usize>,
     shadow_resource: Option<usize>,
     transmission_resources: Vec<usize>,
     overlay_depth_resource: Option<usize>,
@@ -51,8 +54,8 @@ impl ViewGraph {
             .map(|p| self.stages[p.id.index()])
     }
     /// Exact allocation groups consumed by the view target adapter. Only compiled slots count.
-    pub fn target_bytes(&self) -> [u64; 5] {
-        let mut bytes = [0; 5];
+    pub fn target_bytes(&self) -> [u64; 6] {
+        let mut bytes = [0; 6];
         for slot in &self.compiled.transient_slots {
             if self
                 .shadow_resource
@@ -81,6 +84,12 @@ impl ViewGraph {
                 .is_some_and(|r| slot.resources.contains(&r))
             {
                 group = 4;
+            }
+            if self
+                .aa_resource
+                .is_some_and(|r| slot.resources.contains(&r))
+            {
+                group = 5;
             }
             for mip in 0..d.mip_levels {
                 bytes[group] += u64::from((d.extent.width >> mip).max(1))
@@ -344,8 +353,30 @@ impl ViewGraph {
             )?;
             selection = Some((mask, horizontal, d));
         }
+        let aa = if features.split_aa {
+            let d = descriptor(
+                TextureFormat::Rgba16Float,
+                &[TextureUsage::ColorAttachment, TextureUsage::Sampled],
+            );
+            let image = graph.texture(d.clone(), ResourceLifetime::Transient, false)?;
+            let p = pass(&mut graph, &mut stages, Stage::Tonemap)?;
+            graph.read_texture(p, hdr, hdr_desc.binding(TextureUsage::Sampled))?;
+            let image = graph.write_texture(
+                p,
+                image,
+                d.binding(TextureUsage::ColorAttachment),
+                WriteMode::Discard,
+            )?;
+            Some((image, d))
+        } else {
+            None
+        };
         let p = pass(&mut graph, &mut stages, Stage::Display)?;
-        graph.read_texture(p, hdr, hdr_desc.binding(TextureUsage::Sampled))?;
+        if let Some((image, d)) = &aa {
+            graph.read_texture(p, *image, d.binding(TextureUsage::Sampled))?;
+        } else {
+            graph.read_texture(p, hdr, hdr_desc.binding(TextureUsage::Sampled))?;
+        }
         output = graph.write_texture(
             p,
             output,
@@ -377,6 +408,7 @@ impl ViewGraph {
             features,
             compiled: graph.compile()?,
             stages,
+            aa_resource: aa.map(|(h, _)| h.resource_index()),
             shadow_resource: shadow.map(|(h, _)| h.resource_index()),
             transmission_resources,
             overlay_depth_resource: overlay_depth.map(|(h, _)| h.resource_index()),
@@ -399,6 +431,7 @@ mod tests {
             depth_overlay: false,
             selection: false,
             gizmo: false,
+            split_aa: false,
         }
     }
     #[test]
@@ -409,6 +442,19 @@ mod tests {
             [Stage::Clear, Stage::Display]
         );
         assert_eq!(g.compiled.transient_slots.len(), 2);
+    }
+    #[test]
+    fn split_display_preserves_hdr_until_tonemap_and_charges_both_images() {
+        let g = ViewGraph::compile(Features {
+            split_aa: true,
+            ..features()
+        })
+        .unwrap();
+        assert_eq!(
+            g.stages().collect::<Vec<_>>(),
+            [Stage::Clear, Stage::Tonemap, Stage::Display]
+        );
+        assert_eq!(g.target_bytes(), [32768, 16384, 0, 0, 0, 32768]);
     }
     #[test]
     fn full_graph_orders_actual_stages_and_retains_mask() {
@@ -471,6 +517,7 @@ mod tests {
                 5 * 3 * 4,
                 0,
                 (5 * 3 + 2 + 1) * 8 + 5 * 3 * 4 * 2,
+                0,
                 0
             ]
         );

@@ -5,6 +5,9 @@ use cell_graphics::paint_image::ExternalImageId;
 use render::{RenderContext, UiMeshRenderer, core::resource_budget::*, three_d::*};
 use std::sync::Arc;
 async fn context() -> RenderContext<'static> {
+    context_with_features(wgpu::Features::empty()).await
+}
+async fn context_with_features(required_features: wgpu::Features) -> RenderContext<'static> {
     let descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     #[cfg(target_arch = "wasm32")]
     let descriptor = wgpu::InstanceDescriptor {
@@ -17,6 +20,7 @@ async fn context() -> RenderContext<'static> {
     eprintln!("View graph GPU: {:?}", adapter.get_info());
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
+            required_features,
             required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
             ..Default::default()
         })
@@ -139,6 +143,7 @@ async fn failed_resize_keeps_accepted_graph_targets_and_consumer_charge() {
     let renderer =
         StaticSceneRenderer::with_consumer(&ctx, Default::default(), consumer.clone()).unwrap();
     let mut view = StaticSceneView::new(&renderer, Default::default());
+    view.set_raster_quality(cell_3d::display::QualityProfile::High);
     let mut ui = UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
     let small = ui
         .external_images_mut()
@@ -171,6 +176,10 @@ async fn failed_resize_keeps_accepted_graph_targets_and_consumer_charge() {
     wait(&ctx).await;
     let signature = view.graph_signature();
     let stats = view.stats();
+    // The consumer can admit the base frame but not another 32 KiB of AA.
+    assert!(stats.filters.edge_antialiasing);
+    assert_eq!(stats.aa_bytes, 0);
+    assert_eq!(stats.display_draw_calls, 1);
     let charge = consumer.stats();
     let physical = view_bytes(&ctx);
     let texture_id = view.linear_color().unwrap().clone();
@@ -208,4 +217,58 @@ fn compiled_stages_drive_overlay_and_target_submission_lifetime_native() {
 #[test]
 fn failed_resize_keeps_accepted_graph_targets_and_consumer_charge_native() {
     pollster::block_on(failed_resize_keeps_accepted_graph_targets_and_consumer_charge());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires CELL_GPU_TIMING=1 and an adapter supporting timestamp queries"]
+fn timing_and_high_aa_survive_view_release_until_submission_completes() {
+    assert!(std::env::var_os("CELL_GPU_TIMING").is_some());
+    pollster::block_on(async {
+        let ctx = context_with_features(wgpu::Features::TIMESTAMP_QUERY).await;
+        let renderer = StaticSceneRenderer::try_new(&ctx, Default::default()).unwrap();
+        let mut view = StaticSceneView::new(&renderer, Default::default());
+        view.set_raster_quality(cell_3d::display::QualityProfile::High);
+        let mut ui = UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let output = ui
+            .external_images_mut()
+            .create_target(
+                ExternalImageId::new(),
+                64,
+                64,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+            )
+            .unwrap();
+        let readback = || {
+            ctx.device_resources()
+                .budget()
+                .stats()
+                .by_class
+                .get(&ResourceClass::Readback)
+                .copied()
+                .unwrap_or(0)
+        };
+        let before = (view_bytes(&ctx), readback());
+        let mut commands = ctx.device().create_command_encoder(&Default::default());
+        let mut pins = ctx.device_resources().new_frame().unwrap();
+        renderer.pin_frame(&mut pins).unwrap();
+        // Three sample opportunities before any GPU work can finish. Only two
+        // pairs of readback and resolve buffers may be allocated.
+        for frame in 0..61 {
+            renderer
+                .encode(&mut view, &mut commands, &output, camera(), [0.; 4])
+                .unwrap();
+            view.pin_frame(&mut pins).unwrap();
+            assert_eq!(readback() - before.1, if frame < 30 { 256 } else { 512 });
+        }
+        assert_eq!(view.graph_pass_names(), ["Clear", "Tonemap", "Display"]);
+        view.release_targets();
+        assert_eq!(view_bytes(&ctx) - before.0, 64 * 64 * 20);
+        assert_eq!(readback() - before.1, 512);
+        ctx.device_resources()
+            .submit_tracked(commands.finish(), pins)
+            .unwrap();
+        wait(&ctx).await;
+        assert_eq!((view_bytes(&ctx), readback()), before);
+    });
 }

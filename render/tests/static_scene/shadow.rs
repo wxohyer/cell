@@ -436,6 +436,56 @@ fn section_clipped_caster_leaves_no_shadow_native() {
     pollster::block_on(section_clipped_caster_leaves_no_shadow());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn mapped_upload_reuses_capacity_across_instance_changes_and_grows_safely() {
+    use render::core::frame_resources::FrameResourceBudget;
+    pollster::block_on(async {
+        let ctx = context().await;
+        let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut f = Fixture::new(32);
+        let draws = f.projection.draws.clone();
+        let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+        let mut view = StaticSceneView::new(&renderer, Default::default());
+        let output = target(&ctx);
+        // The current camera and two instances fit 8 KiB. 32 require 16 KiB.
+        for (count, reused) in [(1, false), (2, true), (1, true), (32, false), (2, true)] {
+            f.projection.draws = draws[..count].to_vec();
+            renderer.update(&f.projection, &f.source).unwrap();
+            let mut pins = ctx.device_resources().new_frame().unwrap();
+            let mut commands = encoder(&ctx);
+            let mut budget = FrameResourceBudget::new(Default::default());
+            renderer
+                .encode_batched_model(
+                    &mut view,
+                    &mut commands,
+                    StaticSceneFrame {
+                        target: &output,
+                        camera: camera(),
+                        clear: [0.; 4],
+                    },
+                    &f.source,
+                    &mut budget,
+                    &mut pins,
+                )
+                .unwrap();
+            let stats = view.stats();
+            assert_eq!(stats.reused_frame_upload, reused, "count {count}");
+            assert_eq!(
+                stats.dynamic_upload_bytes,
+                stats.camera_upload_bytes + 112 * count as u64
+            );
+            let buffer = copy(&ctx, &mut commands, &output);
+            ctx.device_resources()
+                .submit_tracked(commands.finish(), pins)
+                .unwrap();
+            let result = read(&ctx, buffer).await;
+            assert_eq!(at(&result, 32, 32), [255, 0, 0, 255]);
+        }
+        validation(scope).await;
+    });
+}
+
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 async fn rigid_model_pages_preserve_pixels_and_reuse_geometry_across_poses() {
     use render::core::frame_resources::{FrameResourceBudget, FrameResourceLimits};

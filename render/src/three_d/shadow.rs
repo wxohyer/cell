@@ -108,8 +108,8 @@ impl ShadowShared {
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("shadow.pcf.sampler"),
                 compare: Some(wgpu::CompareFunction::LessEqual),
-                mag_filter: wgpu::FilterMode::Nearest,
-                min_filter: wgpu::FilterMode::Nearest,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
                 address_mode_u: wgpu::AddressMode::ClampToEdge,
                 address_mode_v: wgpu::AddressMode::ClampToEdge,
                 ..Default::default()

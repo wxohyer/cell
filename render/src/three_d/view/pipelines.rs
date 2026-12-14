@@ -12,11 +12,17 @@ pub(super) fn pipeline_index(blend: bool, mask: bool, double_sided: bool, mirror
         + usize::from(mirror)
         + usize::from(mask) * MASK_PIPELINE_BIT
 }
+// Stable variant keys within the shared display pipeline family (5).
+pub(super) const DIRECT: usize = 0;
+pub(super) const FUSED_AA: usize = 1;
+pub(super) const RESOLVE_AA: usize = 2;
+pub(super) const TONEMAP_FP16: usize = 3;
+
 pub(in super::super) fn tonemap_pipeline(
     device: &wgpu::Device,
     camera: &wgpu::BindGroupLayout,
     hdr: &wgpu::BindGroupLayout,
-    edge_antialiasing: bool,
+    variant: usize,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("render.three_d.tonemap.shader"),
@@ -38,14 +44,18 @@ pub(in super::super) fn tonemap_pipeline(
         },
         fragment: Some(wgpu::FragmentState {
             module: &shader,
-            entry_point: Some(if edge_antialiasing {
-                "fs_antialiased"
-            } else {
-                "fs_main"
+            entry_point: Some(match variant {
+                RESOLVE_AA => "fs_aa_resolve",
+                FUSED_AA => "fs_antialiased",
+                _ => "fs_main",
             }),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                format: if variant == TONEMAP_FP16 {
+                    wgpu::TextureFormat::Rgba16Float
+                } else {
+                    wgpu::TextureFormat::Rgba8UnormSrgb
+                },
                 blend: None,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
@@ -239,6 +249,7 @@ mod preview_budget_tests {
                 depth_overlay: true,
                 selection: true,
                 gizmo: false,
+                split_aa: false,
             })
             .unwrap();
             let bytes = graph.target_bytes();

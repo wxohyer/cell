@@ -169,6 +169,9 @@ pub struct StaticViewStats {
     pub gizmo_bytes: u64,
     pub gizmo_upload_bytes: u64,
     pub hdr_bytes: u64,
+    /// Display-linear intermediate (High only); zero on the single-pass path.
+    pub aa_bytes: u64,
+    /// Includes both full-screen draws when tonemapping precedes edge AA.
     pub display_draw_calls: usize,
     /// Color mip chain plus frozen opaque and per-draw exit depth targets.
     pub transmission_bytes: u64,
@@ -225,6 +228,8 @@ pub struct StaticSceneView {
     depth: Option<Arc<Charged<DepthTarget>>>,
     overlay_depth: Option<Arc<Charged<DepthTarget>>>,
     hdr: Option<Arc<Charged<HdrTarget>>>,
+    aa_target: Option<Arc<Charged<HdrTarget>>>,
+    timing_pool: Vec<timing::TimingBuffers>,
     transmission: Option<Arc<Charged<transmission::Targets>>>,
     outline: Option<Arc<Charged<super::outline::OutlineTargets>>>,
     graph: Option<ViewGraph>,
@@ -257,6 +262,6 @@ mod scene_view;
 mod timing;
 mod upload;
 
-pub(super) use pipelines::{MASK_PIPELINE_BIT, pipeline_for, tonemap_pipeline};
 use pipelines::{CLAY_PIPELINE_BIT, WIREFRAME_PIPELINE_BIT, pipeline_index};
+pub(super) use pipelines::{MASK_PIPELINE_BIT, pipeline_for, tonemap_pipeline};
 use scene_view::{Batch, BatchKey};

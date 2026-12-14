@@ -196,7 +196,7 @@ impl StaticSceneRenderer {
                         &self.device,
                         &self.view_layout,
                         &self.hdr_layout,
-                        variant != 0,
+                        variant,
                     ),
                     6 => super::environment::pipeline(
                         &self.device,

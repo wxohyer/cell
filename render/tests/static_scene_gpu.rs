@@ -689,8 +689,11 @@ async fn edge_antialiasing_softens_diagonals_and_preserves_flat_regions() {
     let mut view = StaticSceneView::new(&renderer, Default::default());
     let output = target(&ctx);
     let hard = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    assert_eq!(view.stats().display_draw_calls, 1);
     view.set_edge_antialiasing(true);
     let smooth = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    assert_eq!(view.stats().display_draw_calls, 1);
+    assert_eq!(view.stats().aa_bytes, 0);
 
     near(at(&hard, 32, 32), [255; 4]);
     near(at(&hard, 2, 32), [0, 0, 0, 255]);
@@ -747,12 +750,40 @@ async fn edge_antialiasing_softens_diagonals_and_preserves_flat_regions() {
         let frame = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
         let aa = quality != QualityProfile::Low;
         assert_eq!(&frame, if aa { &smooth } else { &hard });
+        let split = quality == QualityProfile::High;
+        assert_eq!(view.stats().display_draw_calls, if split { 2 } else { 1 });
+        assert_eq!(
+            view.stats().aa_bytes,
+            if split {
+                u64::from(WIDTH * HEIGHT) * 8
+            } else {
+                0
+            }
+        );
+        assert_eq!(view.graph_pass_names().contains(&"Tonemap"), split);
         let stats = view.last_encoded_stats().unwrap();
         assert_eq!(stats.target_size, (WIDTH, HEIGHT));
         assert_eq!(stats.quality, Some(quality));
         assert_eq!(stats.filters.edge_antialiasing, aa);
         assert!(!stats.filters.high_quality_pbr && !stats.studio_ibl);
     }
+
+    let mut constrained = StaticSceneView::new(
+        &renderer,
+        StaticViewLimits {
+            max_hdr_bytes: u64::from(WIDTH * HEIGHT) * 8,
+            ..Default::default()
+        },
+    );
+    constrained.set_raster_quality(QualityProfile::High);
+    assert_eq!(
+        pixels(&ctx, &renderer, &mut constrained, &output, camera()).await,
+        smooth
+    );
+    assert_eq!(constrained.stats().display_draw_calls, 1);
+    assert_eq!(constrained.stats().aa_bytes, 0);
+    assert!(constrained.stats().filters.edge_antialiasing);
+    assert!(!constrained.graph_pass_names().contains(&"Tonemap"));
     validation(scope).await;
 }
 
@@ -760,6 +791,89 @@ async fn edge_antialiasing_softens_diagonals_and_preserves_flat_regions() {
 #[test]
 fn edge_antialiasing_softens_diagonals_and_preserves_flat_regions_native() {
     pollster::block_on(edge_antialiasing_softens_diagonals_and_preserves_flat_regions());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn selection_takes_priority_over_warm_high_quality_antialiasing() {
+    use cell_3d::display::QualityProfile;
+
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let fixture = Fixture::new(1);
+    let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let post_bytes = u64::from(WIDTH * HEIGHT) * 8;
+    let mut view = StaticSceneView::new(
+        &renderer,
+        StaticViewLimits {
+            // Room for HDR plus either the High AA intermediate or the selection masks.
+            max_hdr_bytes: post_bytes * 2,
+            ..Default::default()
+        },
+    );
+    view.set_raster_quality(QualityProfile::High);
+    let output = target(&ctx);
+    let baseline = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    assert_eq!(view.stats().display_draw_calls, 2);
+    assert_eq!(view.stats().aa_bytes, post_bytes);
+
+    let mut environment =
+        StaticEnvironment::editor(math::Vec2::new(WIDTH as f32, HEIGHT as f32), 5.);
+    environment.grid = false;
+    environment.sky = false;
+    let selected = BTreeMap::from([(
+        fixture.projection.draws[0].id.clone(),
+        SceneHighlight::Selected,
+    )]);
+    let mut commands = encoder(&ctx);
+    renderer
+        .encode_with_editor_overlay(
+            &mut view,
+            &mut commands,
+            StaticSceneFrame {
+                target: &output,
+                camera: camera(),
+                clear: [0.; 4],
+            },
+            &environment,
+            &StaticEditorOverlay {
+                highlights: Some(&selected),
+                transforms: &BTreeMap::new(),
+                gizmo: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(view.stats().display_draw_calls, 1);
+    assert_eq!(view.stats().aa_bytes, 0);
+    assert_eq!(view.stats().highlight_bytes, post_bytes);
+    assert!(!view.graph_pass_names().contains(&"Tonemap"));
+    let mut pins = ctx.device_resources().new_frame().unwrap();
+    renderer.pin_frame(&mut pins).unwrap();
+    view.pin_frame(&mut pins).unwrap();
+    let selected = copy(&ctx, &mut commands, &output);
+    ctx.device_resources()
+        .submit_tracked(commands.finish(), pins)
+        .unwrap();
+    let selected = read(&ctx, selected).await;
+    assert!(at(&selected, 14, 32)[3] > at(&baseline, 14, 32)[3]);
+
+    assert_eq!(
+        pixels(&ctx, &renderer, &mut view, &output, camera()).await,
+        baseline
+    );
+    assert_eq!(view.stats().display_draw_calls, 2);
+    assert_eq!(view.stats().aa_bytes, post_bytes);
+    assert_eq!(view.stats().highlight_bytes, 0);
+    assert!(view.graph_pass_names().contains(&"Tonemap"));
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn selection_takes_priority_over_warm_high_quality_antialiasing_native() {
+    pollster::block_on(selection_takes_priority_over_warm_high_quality_antialiasing());
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]

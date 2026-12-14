@@ -242,7 +242,7 @@ impl BlueprintViews {
                             | Gesture::Disconnect { .. }
                             | Gesture::DisconnectWire { .. },
                         ) => true,
-                        None => false,
+                        Some(Gesture::SpawnBranch { .. }) | None => false,
                     };
                     let deferred = view.interaction.deferred_drag.as_ref().is_some_and(|draft| {
                         !draft.released && draft.position() != draft.expected.position

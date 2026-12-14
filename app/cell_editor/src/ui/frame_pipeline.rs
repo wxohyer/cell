@@ -500,8 +500,17 @@ impl CellEditor {
         let mut prepare = |scene: &mut eui::UiScene| {
             inspector.sync_group_interaction(scene, views);
         };
+        let branch_shortcut = &mut self.branch_shortcut;
+        let track_branch = branch_shortcut.held()
+            || input
+                .events()
+                .iter()
+                .any(blueprint_spawn_input::is_branch_key);
         let mut input_error = None;
         let mut filter = |scene: &mut eui::UiScene, event: &input::UiInputEvent| {
+            if track_branch {
+                views.set_branch_spawn_press(branch_shortcut.observe(scene, event));
+            }
             if scene_curve_keys_consumed
                 && matches!(
                     event.kind,
@@ -549,8 +558,10 @@ impl CellEditor {
             size,
             input,
             prepare_pointer.then_some(&mut prepare),
-            (blueprint_input_view.is_some() || scene_curve_keys_consumed).then_some(&mut filter),
+            (blueprint_input_view.is_some() || scene_curve_keys_consumed || track_branch)
+                .then_some(&mut filter),
         );
+        views.set_branch_spawn_press(false);
         if let Some(error) = input_error {
             self.show_project_message(
                 "blueprint-run-input",

@@ -41,6 +41,9 @@ impl View {
                     ctx.stop_propagation();
                     return;
                 }
+                if self.begin_branch_spawn(ctx, document, point) {
+                    return;
+                }
                 self.begin_canvas_selection(
                     ctx,
                     document,
@@ -63,6 +66,51 @@ impl View {
                 }
             }
         }
+    }
+
+    fn begin_branch_spawn(
+        &mut self,
+        ctx: &mut EventContext<'_>,
+        document: &Arc<BlueprintEditor>,
+        point: Vec2,
+    ) -> bool {
+        let context = {
+            let state = self.state.borrow();
+            if !state.input_actions.spawn_branch
+                || state.debug_surface.graph_trial
+                || self.node_search.visible()
+                || self.inline_editor.field.is_some()
+                || state.org.organization_layout.is_some()
+                || state.operation_reason(NODE_CREATE).is_some()
+            {
+                return false;
+            }
+            state.author.context
+        };
+        let Some(geometry) = context.and_then(|c| self.capture_gesture_geometry(c)) else {
+            return false;
+        };
+        if !contains(geometry.bounds, point) || !self.blank_canvas_point(document, point) {
+            return false;
+        }
+        let position = (point - geometry.origin) / geometry.scale;
+        if !position.x.is_finite() || !position.y.is_finite() {
+            return false;
+        }
+        self.inline_editor.last_value_click = None;
+        self.interaction.gesture = Some(Gesture::SpawnBranch {
+            context: geometry.context,
+            start: point,
+            position,
+            dragged: false,
+        });
+        self.interaction.gesture_geometry = Some(geometry);
+        self.remember_gesture_selection();
+        self.clear_hover();
+        ctx.capture_pointer();
+        ctx.request_focus();
+        ctx.stop_propagation();
+        true
     }
 
     fn begin_disconnect(

@@ -12,6 +12,13 @@ impl View {
         document: &Arc<BlueprintEditor>,
     ) {
         if matches!(self.kind, Kind::Canvas) {
+            if matches!(self.interaction.gesture, Some(Gesture::SpawnBranch { .. }))
+                && matches!(pointer.phase, PointerPhase::Begin | PointerPhase::End)
+                && pointer.button != eui::PointerButton::Primary
+            {
+                ctx.stop_propagation();
+                return;
+            }
             if self.route_context_request(ctx, pointer, document)
                 || self.handle_organization_region(ctx, pointer, document)
                 || self.handle_organization_point(ctx, pointer, document)
@@ -200,6 +207,9 @@ impl View {
                         self.org.last_organization_click = None;
                     }
                     *end = point;
+                }
+                Gesture::SpawnBranch { start, dragged, .. } => {
+                    *dragged |= (point - *start).length_squared() >= 16.;
                 }
                 Gesture::Disconnect { .. } | Gesture::DisconnectWire { .. } => {}
             }

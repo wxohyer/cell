@@ -5,6 +5,7 @@ mod bootstrap;
 mod browser_and_outcomes;
 mod commands_and_dialogs;
 mod frame_pipeline;
+mod blueprint_spawn_input;
 mod workbench_layout;
 mod host_application;
 mod scene_and_inspector;
@@ -469,6 +470,7 @@ pub struct CellEditor {
     global_settings: global_settings::GlobalSettingsState,
     basic_edits: basic_edit::BasicEditState,
     input_state: EditorInputState,
+    branch_shortcut: blueprint_spawn_input::BranchShortcut,
     disconnect_cursor_visible: bool,
     node_drag_cursor_visible: bool,
     #[cfg(not(target_arch = "wasm32"))]

@@ -247,6 +247,12 @@ pub(super) enum Gesture {
         node: NodeId,
         pin: usize,
     },
+    SpawnBranch {
+        context: BlueprintEditContext,
+        start: Vec2,
+        position: Vec2,
+        dragged: bool,
+    },
     DisconnectWire {
         context: BlueprintEditContext,
         node: NodeId,
@@ -260,7 +266,8 @@ impl Gesture {
             Self::Node { context, .. }
             | Self::Wire { context, .. }
             | Self::Disconnect { context, .. }
-            | Self::DisconnectWire { context, .. } => *context,
+            | Self::DisconnectWire { context, .. }
+            | Self::SpawnBranch { context, .. } => *context,
         }
     }
 }

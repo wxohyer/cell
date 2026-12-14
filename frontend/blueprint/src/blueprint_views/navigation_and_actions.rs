@@ -185,6 +185,11 @@ impl BlueprintViews {
         }
     }
 
+    /// 每个有序输入边沿临时设置，由命中的作者画布在按下时消费。
+    pub fn set_branch_spawn_press(&self, spawn_branch: bool) {
+        self.state.borrow_mut().input_actions.spawn_branch = spawn_branch;
+    }
+
     pub fn set_input_actions(&self, actions: BlueprintInputActions) {
         let mut state = self.state.borrow_mut();
         if state.input_actions != actions {

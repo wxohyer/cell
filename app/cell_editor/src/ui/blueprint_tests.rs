@@ -1849,3 +1849,125 @@ fn standalone_effect_palette_creates_typed_controls_and_timeline() {
         .document;
     assert_eq!(graph.connections.len(), 3);
 }
+
+fn branch_key(collector: &mut UiInputCollector, pressed: bool) {
+    collector.key_input(input::UiInputKey::Character("b".into()), pressed, false);
+}
+
+#[test]
+fn branch_hotkey_creates_once_at_pointer_in_separate_or_combined_frames() {
+    for split in [false, true] {
+        let (temporary, mut editor, asset) = fixture();
+        let before = nodes(&editor);
+        let before_revision = editor
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document_revision;
+        let geometry = editor.blueprint_views.canvas_geometry().unwrap();
+        let point = geometry.bounds.max - Vec2::new(110., 85.);
+        let mut collector = UiInputCollector::default();
+        collector.pointer_moved(point);
+        branch_key(&mut collector, true);
+        collector.primary_pressed();
+        if split {
+            input(&mut editor, &mut collector);
+            assert_eq!(nodes(&editor), before, "Down starts a draft, not a command");
+        }
+        collector.primary_released();
+        branch_key(&mut collector, false);
+        input(&mut editor, &mut collector);
+        settle(&mut editor, None);
+        let snapshot = editor.project_controller.blueprint_snapshot().unwrap();
+        let added: Vec<_> = snapshot
+            .document
+            .nodes
+            .iter()
+            .filter(|n| !before.contains(&n.id))
+            .collect();
+        assert_eq!(added.len(), 1, "split={split}");
+        assert_eq!(added[0].template, NodeTemplate::Branch);
+        assert!((added[0].position - (point - geometry.origin) / geometry.scale).length() < 0.01);
+        assert_eq!(snapshot.document_revision, before_revision + 1);
+        let branch = added[0].id;
+        click(&mut editor, "撤销");
+        assert_eq!(nodes(&editor), before);
+
+        if split {
+            click(&mut editor, "重做");
+            assert!(nodes(&editor).contains(&branch));
+            click(&mut editor, "保存蓝图");
+            drop(editor);
+            let mut reopened = app(&temporary);
+            let outcome = reopened
+                .project_controller
+                .open_project(ProjectSelection::NativePath(
+                    temporary
+                        .path()
+                        .join("blueprint.cell")
+                        .to_string_lossy()
+                        .into_owned(),
+                ));
+            settle(&mut reopened, Some(outcome));
+            open(&mut reopened, asset);
+            let snapshot = reopened.project_controller.blueprint_snapshot().unwrap();
+            assert_eq!(
+                snapshot.document.node(branch).unwrap().template,
+                NodeTemplate::Branch
+            );
+        }
+    }
+}
+
+#[test]
+fn branch_hotkey_ignores_non_overlapping_keys_nodes_drags_and_focus_loss() {
+    let (_temporary, mut app, _) = fixture();
+    let existing = create_node(&mut app, NodeTemplate::PrintString);
+    let before = nodes(&app);
+    let history = app.project_controller.history_state_for_test();
+    let geometry = app.blueprint_views.canvas_geometry().unwrap();
+    let blank = geometry.bounds.max - Vec2::new(110., 85.);
+    let body = geometry.origin + Vec2::new(130., 112.) * geometry.scale;
+    let mut collector = UiInputCollector::default();
+
+    // Same input frame, but the key was already up when the click occurred.
+    branch_key(&mut collector, true);
+    branch_key(&mut collector, false);
+    collector.pointer_moved(blank);
+    collector.primary_pressed();
+    collector.primary_released();
+    input(&mut app, &mut collector);
+
+    collector.pointer_moved(body);
+    branch_key(&mut collector, true);
+    collector.primary_pressed();
+    collector.primary_released();
+    branch_key(&mut collector, false);
+    input(&mut app, &mut collector);
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller.blueprint_selected_node(),
+        Some(existing)
+    );
+
+    collector.pointer_moved(blank);
+    branch_key(&mut collector, true);
+    collector.primary_pressed();
+    collector.pointer_moved(blank + Vec2::new(20., 0.));
+    collector.pointer_moved(blank);
+    collector.primary_released();
+    branch_key(&mut collector, false);
+    input(&mut app, &mut collector);
+
+    branch_key(&mut collector, true);
+    collector.primary_pressed();
+    collector.focus_lost();
+    collector.focus_gained();
+    collector.pointer_moved(blank);
+    collector.primary_pressed();
+    collector.primary_released();
+    input(&mut app, &mut collector);
+    settle(&mut app, None);
+    assert_eq!(nodes(&app), before);
+    assert_eq!(app.project_controller.history_state_for_test(), history);
+}

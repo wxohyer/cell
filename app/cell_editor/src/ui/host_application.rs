@@ -235,6 +235,7 @@ impl EuiApplication for CellEditor {
             .set_input_actions(crate::blueprint_surface::BlueprintInputActions {
                 author_shortcuts_managed: true,
                 disconnect: input.active("blueprint.disconnect"),
+                spawn_branch: false,
                 disconnect_modifiers: input.modifier_mask("blueprint.disconnect"),
                 confirm: input.just_triggered("editor.confirm"),
                 cancel: input.just_triggered("editor.cancel"),

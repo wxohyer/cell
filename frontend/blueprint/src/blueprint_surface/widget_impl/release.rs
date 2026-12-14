@@ -130,6 +130,19 @@ impl View {
                 scale,
                 ..
             } => self.release_wire(ctx, document, context, (node, pin), point, (origin, scale)),
+            Gesture::SpawnBranch {
+                start,
+                position,
+                dragged,
+                ..
+            } => (!dragged
+                && (point - start).length_squared() < 16.
+                && contains(self.bounds, point)
+                && self.blank_canvas_point(document, point))
+            .then_some(BlueprintEditKind::Create {
+                template: blueprint_editor::NodeTemplate::Branch,
+                position,
+            }),
             Gesture::DisconnectWire { node, pin, .. } => {
                 let (origin, scale) = self.transform(document);
                 (self.hit_wire(document, point, origin, scale) == Some((node, pin)))

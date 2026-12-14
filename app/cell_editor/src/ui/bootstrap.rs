@@ -441,6 +441,7 @@ impl CellEditor {
             global_settings: Default::default(),
             basic_edits: basic_edit::BasicEditState::default(),
             input_state: EditorInputState::default(),
+            branch_shortcut: Default::default(),
             disconnect_cursor_visible: false,
             node_drag_cursor_visible: false,
             #[cfg(not(target_arch = "wasm32"))]

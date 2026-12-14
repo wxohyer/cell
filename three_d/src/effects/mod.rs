@@ -4,6 +4,7 @@ mod builtin_textures;
 mod controls;
 pub use controls::EffectControls;
 mod evaluate;
+pub mod fields;
 pub mod fire_object_ops;
 mod fire_system;
 pub mod history;

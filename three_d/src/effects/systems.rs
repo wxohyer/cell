@@ -14,12 +14,9 @@ impl EffectWind {
     /// Convert world acceleration to solver units, respecting the solver's force limit
     /// even for very small instance scales.
     pub fn in_local_space(self, matrix: [[f64; 4]; 4]) -> crate::asset::AssetResult<Self> {
-        let inverse = super::volume_evaluate::affine(matrix)
-            .try_inverse()
-            .ok_or(crate::asset::AssetError::Invalid("singular fire anchor"))?;
-        let [x, y, z] = inverse.transform_vector(self.0.map(f64::from));
-        let scale = (x.hypot(y).hypot(z) / 49.999).max(1.);
-        Ok(Self([x, y, z].map(|v| (v / scale) as f32)))
+        super::fields::FieldSpace::new(matrix)?
+            .to_local(self.into())?
+            .fire_wind()
     }
 
     pub fn is_calm(&self) -> bool {

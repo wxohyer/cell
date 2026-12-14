@@ -126,6 +126,7 @@ little-endian half通道拒绝NaN／Infinity；与RGBA8共享同一Blob、typed�
 [烟火定义](src/effects/fire_system.rs) 独立保存模拟、渲染参数和有序对象。每个系统最多 32 个对象和 262,144 个体素。
 [工作台](../frontend/asset_preview/README.md) 负责将定义投影到 `cell_fire`，求解器和 GPU 资源不进入作品文档。
 每个烟火系统通过 `anchor` 引用共享锚点。EffectProgram 在同一次求值中输出粒子、表面、解析气体层和烟火的冻结参数。
+粒子与烟火共用[物理场采样协议](docs/effect-fields.md)，其中包含坐标、固定步、反馈和 FluidSystem 网格样例。
 Scene 和 Prefab 复用 EffectComponent。GPU 稀疏场由视图持有，详见[场景运行与呈现](../player/docs/scene-runtime.md)。
 营火的起始参数见[营火 Effect 样本](src/effects/fixtures/campfire.fx)。
 `runtime::PlaybackGroup` 提供 120Hz 采样、暂停、逐帧、有界 Seek；`AnimatorPlayback` 根据显式

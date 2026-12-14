@@ -422,9 +422,8 @@ impl EffectProgram {
         let mut position = transform_point(matrix, local);
         if matches!(e.motion, Motion::Ballistic { .. }) && !self.asset.wind.is_calm() {
             let seconds = age / f64::from(TICK_RATE);
-            for (point, wind) in position.iter_mut().zip(self.asset.wind.0) {
-                *point += 0.5 * f64::from(wind) * seconds * seconds;
-            }
+            fields::FieldSample::from(self.asset.wind)
+                .apply_uniform_acceleration(&mut position, seconds);
         }
         frame.particles.push(ParticleDraw {
             id: ParticleId {
@@ -521,7 +520,7 @@ pub(crate) fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| a[i] - b[i])
 }
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(super) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| a[i] * b[i]).sum()
 }
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {

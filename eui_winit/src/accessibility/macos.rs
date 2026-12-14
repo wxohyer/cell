@@ -1,3 +1,4 @@
+use crate::app::HostUserEvent;
 use accesskit::{
     Action, ActionData, ActionHandler, ActionRequest, ActivationHandler, Node, NodeId, Role,
     TreeId, TreeInfo, TreeUpdate,
@@ -110,13 +111,13 @@ impl SemanticConversionCache {
 }
 #[derive(Default)]
 struct HostWake {
-    proxy: Mutex<Option<EventLoopProxy<crate::HostUserEvent>>>,
+    proxy: Mutex<Option<EventLoopProxy<HostUserEvent>>>,
 }
 impl HostWake {
     fn request(&self, window: &Weak<Window>) {
         if let Some(window) = window.upgrade() {
             if let Some(proxy) = lock_or_recover(&self.proxy).as_ref() {
-                let _ = proxy.send_event(crate::HostUserEvent::Accessibility(window.id()));
+                let _ = proxy.send_event(HostUserEvent::Accessibility(window.id()));
             } else {
                 window.request_redraw();
             }
@@ -200,7 +201,7 @@ impl MacAccessibility {
             window: Arc::clone(window),
         })
     }
-    pub fn set_event_loop_proxy(&self, proxy: EventLoopProxy<crate::HostUserEvent>) {
+    pub fn set_event_loop_proxy(&self, proxy: EventLoopProxy<HostUserEvent>) {
         *lock_or_recover(&self.wake.proxy) = Some(proxy);
     }
     pub fn needs_frame(&self) -> bool {

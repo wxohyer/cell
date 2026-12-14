@@ -30,7 +30,7 @@ impl HostAccessibility {
     #[cfg(target_os = "macos")]
     pub fn set_event_loop_proxy(
         &self,
-        proxy: winit::event_loop::EventLoopProxy<crate::HostUserEvent>,
+        proxy: winit::event_loop::EventLoopProxy<crate::app::HostUserEvent>,
     ) {
         if let Some(adapter) = &self.adapter {
             adapter.set_event_loop_proxy(proxy);

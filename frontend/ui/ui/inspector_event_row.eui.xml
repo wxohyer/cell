@@ -3,7 +3,7 @@
     <Icon icon-ref="cell/editor/event" size="16"/>
     <Label id="ui-row-event-label" class="inspector-label" slot-grow="1"/>
     <Button id="ui-row-toggle" class="ui-inspector-event-action"/>
-    <Dropdown id="ui-row-more" class="ui-inspector-event-more" label="⋯" placement="bottom-right">
+    <Dropdown id="ui-row-more" class="ui-inspector-event-more" label="更多" placement="bottom-right">
       <MenuItem key="bind-options" label="绑定已有事件…"/>
       <MenuItem key="unbind" label="解除绑定"/>
     </Dropdown>

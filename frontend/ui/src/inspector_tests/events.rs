@@ -50,6 +50,10 @@ fn event_group_is_compact_and_secondary_menu_never_creates_a_handler() {
         .with_widget(menu, |w| w.bounds())
         .unwrap();
     assert!(
+        menu_bounds.width() >= 20. && menu_bounds.height() >= 20.,
+        "事件更多菜单必须可见并能点击: {menu_bounds:?}"
+    );
+    assert!(
         button_bounds.width() >= 24.0 && button_bounds.height() >= 20.0,
         "事件动作按钮必须具有可见宽高: {button_bounds:?}"
     );

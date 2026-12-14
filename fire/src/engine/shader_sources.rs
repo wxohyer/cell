@@ -38,6 +38,8 @@ pub const FLUID_SOURCE: &str = concat!(
     "\n",
     include_str!("shaders/smoke.wgsl"),
     "\n",
+    include_str!("shaders/particle-advection.wgsl"),
+    "\n",
     include_str!("shaders/force-fields.wgsl"),
     "\n",
 );
@@ -50,3 +52,10 @@ pub fn fluid_first_order_source() -> String {
         1,
     )
 }
+
+/// Shared sparse addresses for consumers of the encoded camera volume.
+pub const VOLUME_ADDRESSES: &str = concat!(
+    include_str!("shaders/pool.wgsl"),
+    "\n",
+    include_str!("shaders/volume-bricks.wgsl"),
+);

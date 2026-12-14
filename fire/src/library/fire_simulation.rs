@@ -36,11 +36,48 @@ pub struct ForceFrame {
     pub targets: Option<Vec<Source>>,
 }
 
+/// A single fixed step's transient rigid boundary. It never acquires an object ID
+/// or enters PreviewConfiguration. Positions and velocities are simulation-local.
+#[derive(Clone)]
+pub struct SceneBoundary {
+    pub(crate) shape: ColliderFrame,
+    pub(crate) pivot: Vec3,
+    pub(crate) linear: Vec3,
+    pub(crate) angular: Vec3,
+}
+
+impl SceneBoundary {
+    pub fn new(collider: &mut Collider, voxel_size: f32) -> Result<Self> {
+        Ok(Self {
+            pivot: collider.transform().position(),
+            shape: collider.frame(voxel_size)?,
+            linear: [0.; 3],
+            angular: [0.; 3],
+        })
+    }
+
+    /// Translation in m/s and angular velocity in radians/s around the collider origin.
+    pub fn with_velocity(mut self, linear: Vec3, angular: Vec3) -> Result<Self> {
+        ensure!(
+            linear.iter().chain(&angular).all(|v| v.is_finite()),
+            "碰撞速度无效"
+        );
+        self.linear = linear;
+        self.angular = angular;
+        Ok(self)
+    }
+
+    pub fn shape(&self) -> &ColliderFrame {
+        &self.shape
+    }
+}
+
 pub struct SimulationFrame {
     pub options: SimulationOptions,
     pub sources: Vec<Source>,
     pub forces: Vec<ForceFrame>,
     pub colliders: Vec<ColliderFrame>,
+    pub scene_boundaries: Vec<SceneBoundary>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -673,6 +710,7 @@ impl FireSimulation {
             sources,
             forces,
             colliders,
+            scene_boundaries: Vec::new(),
         })
     }
 
@@ -682,6 +720,18 @@ impl FireSimulation {
         delta_seconds: f64,
         backend: &mut impl SimulationBackend,
     ) -> Result<bool> {
+        self.update_with_boundaries(delta_seconds, backend, &[])
+    }
+
+    /// Only the supplied step sees these boundaries. A deletion is an empty input;
+    /// resetting or sampling the author configuration cannot resurrect a scene body.
+    pub fn update_with_boundaries(
+        &mut self,
+        delta_seconds: f64,
+        backend: &mut impl SimulationBackend,
+        boundaries: &[SceneBoundary],
+    ) -> Result<bool> {
+        ensure!(boundaries.len() <= 32, "场景碰撞体超出预算");
         ensure!(
             delta_seconds.is_finite() && delta_seconds >= 0.0,
             "仿真时间增量无效"
@@ -698,7 +748,9 @@ impl FireSimulation {
         let dropped = self.dropped + rest - remainder;
         ensure!(dropped.is_finite(), "丢弃的仿真时间累积溢出");
         let next_step = self.steps.checked_add(1).context("仿真步数已用尽")?;
-        backend.step(&self.collect_frame()?, FIXED_DT as f32)?;
+        let mut frame = self.collect_frame()?;
+        frame.scene_boundaries.extend_from_slice(boundaries);
+        backend.step(&frame, FIXED_DT as f32)?;
         self.accumulator = remainder;
         self.dropped = dropped;
         self.steps = next_step;

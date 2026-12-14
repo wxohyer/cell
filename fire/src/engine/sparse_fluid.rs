@@ -43,7 +43,7 @@ const OCTETS: u64 = 84;
 const SMOKE_RENDER: u64 = 144;
 const SCENE_BUFFER_SIZES: [(u32, u64); 8] = [
     (9, 80),
-    (10, 112),
+    (10, 144),
     (25, 4),
     (26, 4),
     (27, 48),
@@ -232,6 +232,7 @@ fn buffer(device: &wgpu::Device, name: &str, size: u64, usage: wgpu::BufferUsage
     })
 }
 
+pub mod particle_advection;
 mod setup_and_scene;
 mod simulation;
 

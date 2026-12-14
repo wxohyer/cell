@@ -13,6 +13,11 @@ pub(super) enum Stage {
     Fluid,
     DepthSnapshot,
     DepthOverlay,
+    HeatProject,
+    HeatSnapshot,
+    HeatRefract,
+    BloomDownsample,
+    BloomUpsample,
     Grid,
     OpaqueSnapshot,
     FluidBaseSnapshot,
@@ -43,6 +48,8 @@ pub(super) struct Features {
     pub selection: bool,
     pub gizmo: bool,
     pub split_aa: bool,
+    pub heat: bool,
+    pub bloom: bool,
 }
 pub(super) struct ViewGraph {
     pub features: Features,
@@ -254,8 +261,57 @@ impl ViewGraph {
                 let (h, d) = overlay_depth
                     .as_ref()
                     .expect("depth snapshot precedes overlay");
+                if features.heat {
+                    // Persistent optical targets have independent, optional view leases.
+                    let projected = descriptor(
+                        TextureFormat::R16Float,
+                        &[TextureUsage::ColorAttachment, TextureUsage::Sampled],
+                    );
+                    let field =
+                        graph.texture(projected.clone(), ResourceLifetime::Persistent, false)?;
+                    let project = pass(&mut graph, &mut stages, Stage::HeatProject)?;
+                    graph.read_texture(project, *h, d.binding(TextureUsage::Sampled))?;
+                    let field = graph.write_texture(
+                        project,
+                        field,
+                        projected.binding(TextureUsage::ColorAttachment),
+                        WriteMode::Discard,
+                    )?;
+                    let background = descriptor(
+                        TextureFormat::Rgba16Float,
+                        &[TextureUsage::CopyDestination, TextureUsage::Sampled],
+                    );
+                    let frozen =
+                        graph.texture(background.clone(), ResourceLifetime::Persistent, false)?;
+                    let snapshot = pass(&mut graph, &mut stages, Stage::HeatSnapshot)?;
+                    graph.read_texture(
+                        snapshot,
+                        hdr,
+                        hdr_desc.binding(TextureUsage::CopySource),
+                    )?;
+                    let frozen = graph.write_texture(
+                        snapshot,
+                        frozen,
+                        background.binding(TextureUsage::CopyDestination),
+                        WriteMode::Discard,
+                    )?;
+                    let warp = pass(&mut graph, &mut stages, Stage::HeatRefract)?;
+                    graph.read_texture(warp, *h, d.binding(TextureUsage::Sampled))?;
+                    graph.read_texture(warp, field, projected.binding(TextureUsage::Sampled))?;
+                    graph.read_texture(warp, frozen, background.binding(TextureUsage::Sampled))?;
+                    hdr = graph.write_texture(
+                        warp,
+                        hdr,
+                        hdr_desc.binding(TextureUsage::ColorAttachment),
+                        WriteMode::Preserve,
+                    )?;
+                }
                 let p = pass(&mut graph, &mut stages, stage)?;
                 graph.read_texture(p, *h, d.binding(TextureUsage::Sampled))?;
+                // Smoke lighting is encoded inside the overlay, after the depth passes.
+                for (map, desc) in &shadows {
+                    graph.read_texture(p, *map, desc.binding(TextureUsage::Sampled))?;
+                }
                 hdr = graph.write_texture(
                     p,
                     hdr,
@@ -396,6 +452,31 @@ impl ViewGraph {
                 graph.read_texture(p, depth, depth_desc.binding(TextureUsage::DepthAttachment))?;
             }
         }
+        if features.bloom {
+            let mut d = descriptor(
+                TextureFormat::Rgba16Float,
+                &[TextureUsage::ColorAttachment, TextureUsage::Sampled],
+            );
+            d.extent.width = d.extent.width.div_ceil(2);
+            d.extent.height = d.extent.height.div_ceil(2);
+            let half = graph.texture(d.clone(), ResourceLifetime::Persistent, false)?;
+            let down = pass(&mut graph, &mut stages, Stage::BloomDownsample)?;
+            graph.read_texture(down, hdr, hdr_desc.binding(TextureUsage::Sampled))?;
+            let half = graph.write_texture(
+                down,
+                half,
+                d.binding(TextureUsage::ColorAttachment),
+                WriteMode::Discard,
+            )?;
+            let up = pass(&mut graph, &mut stages, Stage::BloomUpsample)?;
+            graph.read_texture(up, half, d.binding(TextureUsage::Sampled))?;
+            hdr = graph.write_texture(
+                up,
+                hdr,
+                hdr_desc.binding(TextureUsage::ColorAttachment),
+                WriteMode::Preserve,
+            )?;
+        }
         let mut selection = None;
         if features.selection {
             let d = descriptor(
@@ -503,6 +584,8 @@ mod tests {
             selection: false,
             gizmo: false,
             split_aa: false,
+            heat: false,
+            bloom: false,
         }
     }
     #[test]
@@ -658,6 +741,50 @@ mod tests {
         assert_eq!(g.target_bytes()[4], 64 * 64 * 4);
         assert_eq!(ViewGraph::compile(features()).unwrap().target_bytes()[4], 0);
     }
+    #[test]
+    fn fire_optics_freeze_before_volumes_and_bloom_before_tonemap() {
+        let graph = ViewGraph::compile(Features {
+            size: (127, 65),
+            opaque: true,
+            depth_overlay: true,
+            heat: true,
+            bloom: true,
+            split_aa: true,
+            selection: true,
+            gizmo: true,
+            ..features()
+        })
+        .unwrap();
+        let stages: Vec<_> = graph.stages().collect();
+        let index = |s| stages.iter().position(|stage| *stage == s).unwrap();
+        for pair in [
+            Stage::DepthSnapshot,
+            Stage::HeatProject,
+            Stage::HeatRefract,
+            Stage::DepthOverlay,
+            Stage::BloomDownsample,
+            Stage::BloomUpsample,
+            Stage::Tonemap,
+            Stage::Display,
+            Stage::SelectionComposite,
+            Stage::Gizmo,
+        ]
+        .windows(2)
+        {
+            assert!(index(pair[0]) < index(pair[1]), "{stages:?}");
+        }
+        assert!(index(Stage::HeatSnapshot) < index(Stage::HeatRefract));
+        assert!(
+            graph
+                .compiled
+                .resources
+                .iter()
+                .any(|r| matches!(&r.descriptor,
+            ResourceDescriptor::Texture(t) if t.extent.width == 64 && t.extent.height == 33
+                && r.lifetime == ResourceLifetime::Persistent))
+        );
+    }
+
     #[test]
     fn time_and_camera_are_not_graph_inputs() {
         let a = ViewGraph::compile(features()).unwrap();

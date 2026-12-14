@@ -16,8 +16,11 @@ pub const FLUID_KERNELS: &[(&str, &[u32])] = &[
             0, 1, 2, 3, 6, 8, 9, 11, 12, 26, 27, 30, 31, 37, 63, 64, 65, 66, 70, 71, 73,
         ],
     ),
-    ("computeDivergence", &[0, 1, 7, 8, 15, 37, 63, 64, 65, 66]),
-    ("project", &[0, 1, 4, 6, 37, 63, 64, 65, 66, 71]),
+    (
+        "computeDivergence",
+        &[0, 1, 7, 8, 10, 15, 25, 37, 63, 64, 65, 66, 71],
+    ),
+    ("project", &[0, 1, 4, 6, 10, 25, 37, 63, 64, 65, 66, 71]),
     (
         "evolveFields",
         &[
@@ -47,6 +50,10 @@ pub const FLUID_KERNELS: &[(&str, &[u32])] = &[
     ),
     ("zeroFieldBricks", &[0, 6, 16, 49, 58, 59, 63, 64, 65, 66]),
     ("growFreeList", &[46, 47, 51]),
+    (
+        "advectParticles",
+        &[0, 1, 8, 63, 64, 65, 66, 76, 77, 78, 79],
+    ),
 ];
 pub const PRESSURE_KERNELS: &[(&str, &[u32])] = &[
     ("initializePressure", &[0, 2, 4, 6, 8, 12, 63, 64, 65, 66]),
@@ -73,16 +80,23 @@ pub const PRESSURE_KERNELS: &[(&str, &[u32])] = &[
 ];
 pub const LIGHTING_KERNELS: &[(&str, &[u32])] = &[
     ("exportPages", &[5, 10, 12, 13]),
-    ("smoothSmoke", &[0, 1, 2, 7, 8, 9, 10, 12, 13, 14]),
-    ("smoothCoarseSmoke", &[0, 1, 2, 8, 9, 10, 12, 13, 14, 17]),
+    ("smoothSmoke", &[0, 1, 2, 7, 8, 9, 10, 12, 13, 14, 31, 32]),
+    (
+        "smoothCoarseSmoke",
+        &[0, 1, 2, 8, 9, 10, 12, 13, 14, 17, 31, 32],
+    ),
     ("buildOccupancy", &[0, 1, 4, 8, 9, 10, 12, 13, 14]),
     (
         "buildLighting",
-        &[0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 18, 19, 20, 21],
+        &[
+            0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 18, 19, 20, 21, 22, 23, 24,
+        ],
     ),
     (
         "lightFresh",
-        &[0, 1, 2, 3, 6, 8, 9, 10, 11, 12, 13, 18, 19, 20, 21],
+        &[
+            0, 1, 2, 3, 6, 8, 9, 10, 11, 12, 13, 18, 19, 20, 21, 22, 23, 24,
+        ],
     ),
 ];
 pub const SCENE_LIGHT_KERNELS: &[(&str, &[u32])] =
@@ -131,11 +145,11 @@ pub fn fluid_binding_layout(binding: u32, scalar_correction: bool) -> BindGroupL
     use TextureFormat::*;
     use TextureViewDimension::{D2, D3};
     let ty = match binding {
-        0 | 22 | 51 => buffer(BufferBindingType::Uniform),
-        4 | 9 | 10 | 23 | 25 | 26 | 27 | 30 | 31 | 37 | 49 | 70 | 71 => {
+        0 | 22 | 51 | 79 => buffer(BufferBindingType::Uniform),
+        4 | 9 | 10 | 23 | 25 | 26 | 27 | 30 | 31 | 37 | 49 | 70 | 71 | 76 | 77 => {
             buffer(BufferBindingType::Storage { read_only: true })
         }
-        7 | 36 | 39 | 41 | 43 | 45 | 46 | 47 | 48 | 57 | 60 | 61 | 72 => {
+        7 | 36 | 39 | 41 | 43 | 45 | 46 | 47 | 48 | 57 | 60 | 61 | 72 | 78 => {
             buffer(BufferBindingType::Storage { read_only: false })
         }
         8 | 12 => BindingType::Sampler(SamplerBindingType::Filtering),
@@ -174,6 +188,9 @@ pub fn render_binding_layout(binding: u32) -> Option<BindGroupLayoutEntry> {
     use TextureFormat::*;
     use TextureViewDimension::{D2, D3};
     let ty = match binding {
+        22 => texture(TextureSampleType::Depth, D2),
+        23 => texture(TextureSampleType::Depth, TextureViewDimension::D2Array),
+        24 => BindingType::Sampler(SamplerBindingType::Comparison),
         0 | 18 | 19 => buffer(BufferBindingType::Uniform),
         16 => buffer(BufferBindingType::Storage { read_only: false }),
         6 | 12 | 13 | 14 | 15 => buffer(BufferBindingType::Storage { read_only: true }),
@@ -182,7 +199,8 @@ pub fn render_binding_layout(binding: u32) -> Option<BindGroupLayoutEntry> {
         4 => storage_texture(Rg16Float, D3),
         5 => storage_texture(R32Float, D2),
         17 => storage_texture(R16Float, D3),
-        1 | 8 | 20 | 21 => texture(TextureSampleType::Float { filterable: true }, D3),
+        32 => buffer(BufferBindingType::Uniform),
+        1 | 8 | 20 | 21 | 31 => texture(TextureSampleType::Float { filterable: true }, D3),
         9 | 10 => texture(TextureSampleType::Float { filterable: false }, D2),
         11 => texture(TextureSampleType::Float { filterable: true }, D2),
         _ => return None,

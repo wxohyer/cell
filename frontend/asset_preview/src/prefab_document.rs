@@ -75,6 +75,10 @@ impl PrefabDocument {
             },
         )
     }
+    pub fn set_display_quality(&mut self, quality: cell_3d::display::QualityProfile) {
+        self.preview.set_display_quality(quality);
+    }
+
     fn set_status(&self, ui: &mut DeclarativeUi, value: String) {
         ui.runtime_mut()
             .scene_mut()
@@ -106,23 +110,15 @@ impl PrefabDocument {
                 .as_ref()
                 .is_none_or(|old| !Arc::ptr_eq(old, snapshot))
         {
-            // Read-only prefab previews have no display selector. Keep the original
-            // unlit profile for other assets, and use the Scene rig for lit effect surfaces.
-            use cell_3d::display::{DisplayPreset, DisplayRequest, LightingSource, ViewPurpose};
-            let mut request = ScenePreview::default_display_request();
-            if snapshot
-                .effects
-                .values()
-                .any(|fx| fx.has_fire() || fx.has_fluid())
-            {
-                request =
-                    DisplayRequest::preset(DisplayPreset::EditPreview, ViewPurpose::SceneEdit);
-                if snapshot.projection.lights.is_empty()
-                    && snapshot.projection.area_lights.is_empty()
-                {
-                    request.lighting = LightingSource::StudioLights;
-                }
-            }
+            let request = prefab_request(
+                self.preview.display_request().quality,
+                snapshot
+                    .effects
+                    .values()
+                    .any(|fx| fx.has_fire() || fx.has_fluid()),
+                !snapshot.projection.lights.is_empty()
+                    || !snapshot.projection.area_lights.is_empty(),
+            );
             if let Err(error) = self.preview.set_display_request(request) {
                 self.error = Some(error);
                 return;
@@ -296,9 +292,46 @@ impl PrefabDocument {
     }
 }
 
+/// A new read-only snapshot can change the rig, never the host quality.
+fn prefab_request(
+    quality: cell_3d::display::QualityProfile,
+    needs_lighting: bool,
+    authored_lights: bool,
+) -> cell_3d::display::DisplayRequest {
+    use cell_3d::display::{DisplayPreset, DisplayRequest, LightingSource, ViewPurpose};
+    let mut request = ScenePreview::default_display_request();
+    if needs_lighting {
+        request = DisplayRequest::preset(DisplayPreset::EditPreview, ViewPurpose::SceneEdit);
+        if !authored_lights {
+            request.lighting = LightingSource::StudioLights;
+        }
+    }
+    request.quality = quality;
+    request
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefab_render_quality_survives_replacing_fire_and_unlit_snapshots() {
+        use cell_3d::display::{LightingSource, QualityProfile::*};
+        let (_, mut document) = PrefabDocument::new();
+        for tier in [High, Balanced, Low, High] {
+            document.set_display_quality(tier);
+            for (fire, lights) in [(true, false), (false, false), (true, true)] {
+                let request =
+                    prefab_request(document.preview.display_request().quality, fire, lights);
+                document.preview.set_display_request(request).unwrap();
+                let plan = document.preview.resolved_display_plan().unwrap();
+                assert_eq!((plan.requested.quality, plan.actual.quality), (tier, tier));
+                if fire && !lights {
+                    assert_eq!(plan.requested.lighting, LightingSource::StudioLights);
+                }
+            }
+        }
+    }
 
     #[test]
     fn prefab_preview_has_isolated_viewport_and_read_only_tools() {

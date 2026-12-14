@@ -52,6 +52,9 @@ pub struct FireDraw {
     pub local_wind: EffectWind,
     pub seed: u32,
     pub tint: [f32; 4],
+    /// Shared, immutable analytic trajectories for reconstructing intermediate fixed steps.
+    /// Only mixed frames carry tracks. No GPU state or offsets enter the author asset.
+    pub particle_tracks: Arc<[ParticleTrack]>,
     pub phase_ticks: f64,
     pub cycle: i64,
 }
@@ -86,11 +89,11 @@ impl Default for EffectInstance {
 #[derive(Clone, Debug)]
 pub struct EffectProgram {
     asset: EffectAsset,
-    paths: BTreeMap<LocalId, CompiledPath>,
+    paths: BTreeMap<LocalId, Arc<CompiledPath>>,
     fire: Vec<(LocalId, Arc<FireSimulationDefinition>)>,
     fluid: Vec<(LocalId, Arc<FluidSystemDefinition>)>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct PathPoint {
     distance: f64,
     segment: usize,
@@ -98,7 +101,7 @@ struct PathPoint {
     tangent: [f64; 3],
     normal: [f64; 3],
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct CompiledPath {
     segments: Vec<[[f64; 3]; 4]>,
     points: Vec<PathPoint>,
@@ -110,7 +113,7 @@ impl EffectAsset {
         let paths = self
             .paths
             .iter()
-            .map(|p| (p.id.clone(), CompiledPath::new(p)))
+            .map(|p| (p.id.clone(), Arc::new(CompiledPath::new(p))))
             .collect();
         Ok(EffectProgram {
             asset: self.clone(),
@@ -252,19 +255,34 @@ impl EffectProgram {
                 local_wind: self.asset.wind.in_local_space(local_to_world)?,
                 seed,
                 tint,
+                particle_tracks: Arc::default(),
                 phase_ticks: phase,
                 cycle,
             });
         }
-        for e in self
+        let mut tracks = Vec::new();
+        for (system, e) in self
             .asset
             .systems
             .iter()
             .filter(|system| system.enabled)
-            .filter_map(EffectSystem::particles)
-            .flat_map(|system| &system.emitters)
+            .filter_map(|s| s.particles().map(|p| (&s.id, p)))
+            .flat_map(|(id, system)| system.emitters.iter().map(move |e| (id, e)))
         {
             let matrix = matrix_mul(self.anchor(&e.anchor, instance), e.transform.matrix());
+            let track = ParticleTrack {
+                system: system.clone(),
+                emitter: e.id.clone(),
+                seed,
+                lifetime_ticks: e.lifetime_ticks,
+                matrix,
+                wind: self.asset.wind,
+                motion: e.motion.clone(),
+                path: match &e.motion {
+                    Motion::Path { path, .. } => Some(self.paths[path].clone()),
+                    Motion::Ballistic { .. } => None,
+                },
+            };
             let first_particle = frame.particles.len();
             let history = controls.and_then(|c| c.emitters.get(&e.id));
             for birth_cycle in if self.asset.play_mode == PlayMode::Periodic {
@@ -277,17 +295,7 @@ impl EffectProgram {
                 let cycle_start = birth_cycle * i64::from(self.asset.duration_ticks);
                 if let Some(history) = history {
                     history.births(e, cycle_start, local_t, |index, age| {
-                        self.particle(
-                            e,
-                            seed,
-                            birth_cycle,
-                            0,
-                            index,
-                            age,
-                            matrix,
-                            instance,
-                            &mut frame,
-                        );
+                        self.particle(e, &track, birth_cycle, 0, index, age, instance, &mut frame);
                     })?;
                 } else if rate > 0 {
                     let total =
@@ -308,14 +316,13 @@ impl EffectProgram {
                     for k in lo..hi {
                         self.particle(
                             e,
-                            seed,
+                            &track,
                             birth_cycle,
                             0,
                             k,
                             (local_t * rate as f64
                                 - (e.window[0] as u64 * rate as u64 + k as u64 * 120) as f64)
                                 / rate as f64,
-                            matrix,
                             instance,
                             &mut frame,
                         );
@@ -330,12 +337,11 @@ impl EffectProgram {
                         for k in 0..b.count {
                             self.particle(
                                 e,
-                                seed,
+                                &track,
                                 birth_cycle,
                                 1,
                                 index + k,
                                 local_t - b.tick as f64,
-                                matrix,
                                 instance,
                                 &mut frame,
                             );
@@ -357,6 +363,15 @@ impl EffectProgram {
                         }
                     }
                 }
+            }
+            if !frame.fire.is_empty() && frame.particles.len() > first_particle {
+                tracks.push(track);
+            }
+        }
+        if !tracks.is_empty() {
+            let tracks: Arc<[ParticleTrack]> = tracks.into();
+            for draw in &mut frame.fire {
+                draw.particle_tracks = tracks.clone();
             }
         }
         for s in &self.asset.surfaces {
@@ -410,25 +425,71 @@ impl EffectProgram {
     fn particle(
         &self,
         e: &Emitter,
-        seed: u32,
+        track: &ParticleTrack,
         cycle: i64,
         kind: u8,
         index: u32,
         age: f64,
-        matrix: [[f64; 4]; 4],
         instance: &EffectInstance,
         frame: &mut EffectFrame,
     ) {
-        let lifetime = e.lifetime_ticks[0]
-            + random_word(seed, &e.id, kind, index, 0)
-                % (e.lifetime_ticks[1] - e.lifetime_ticks[0] + 1);
+        let lifetime = track.lifetime(kind, index);
         if age < 0. || age >= lifetime as f64 {
             return;
         }
         let u = age / lifetime as f64;
-        let random = |c| random_unit(seed, &e.id, kind, index, c);
-        let local = match &e.motion {
-            Motion::Path { path, radius } => self.paths[path].sample(
+        let matrix = track.matrix;
+        let scale = (0..3)
+            .map(|i| matrix[i][0].hypot(matrix[i][1]).hypot(matrix[i][2]))
+            .fold(0., f64::max);
+        let position = track.sample(kind, index, age, u);
+        frame.particles.push(ParticleDraw {
+            id: ParticleId {
+                emitter: e.id.clone(),
+                cycle,
+                kind,
+                index,
+            },
+            position,
+            size: sample_scalar(&e.size_over_life, u) * scale,
+            color: color(sample_array(&e.color_over_life, u), instance.tint),
+            output: output(&e.output, age / 120., u, instance.intensity),
+        });
+    }
+}
+/// Frozen emitter kinematics. A later solver catch-up uses the same path,
+/// RNG and wind as the original particle without evaluating the whole effect again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParticleTrack {
+    pub system: LocalId,
+    pub emitter: LocalId,
+    seed: u32,
+    lifetime_ticks: [u32; 2],
+    matrix: [[f64; 4]; 4],
+    wind: EffectWind,
+    motion: Motion,
+    path: Option<Arc<CompiledPath>>,
+}
+
+impl ParticleTrack {
+    fn lifetime(&self, kind: u8, index: u32) -> u32 {
+        let [min, max] = self.lifetime_ticks;
+        min + random_word(self.seed, &self.emitter, kind, index, 0) % (max - min + 1)
+    }
+
+    pub fn position_at(&self, id: &ParticleId, seconds: f64) -> Option<[f64; 3]> {
+        let age = seconds * f64::from(TICK_RATE);
+        let lifetime = f64::from(self.lifetime(id.kind, id.index));
+        if id.emitter != self.emitter || !(0.0..lifetime).contains(&age) {
+            return None;
+        }
+        Some(self.sample(id.kind, id.index, age, age / lifetime))
+    }
+
+    fn sample(&self, kind: u8, index: u32, age: f64, u: f64) -> [f64; 3] {
+        let random = |c| random_unit(self.seed, &self.emitter, kind, index, c);
+        let local = match &self.motion {
+            Motion::Path { radius, .. } => self.path.as_ref().expect("compiled path").sample(
                 u,
                 radius * random(1).sqrt(),
                 random(2) * std::f64::consts::TAU,
@@ -447,29 +508,15 @@ impl EffectProgram {
                 std::array::from_fn(|i| dir[i] * v * sec + 0.5 * acceleration[i] * sec * sec)
             }
         };
-        let scale = (0..3)
-            .map(|i| matrix[i][0].hypot(matrix[i][1]).hypot(matrix[i][2]))
-            .fold(0., f64::max);
-        let mut position = transform_point(matrix, local);
-        if matches!(e.motion, Motion::Ballistic { .. }) && !self.asset.wind.is_calm() {
+        let mut position = transform_point(self.matrix, local);
+        if matches!(self.motion, Motion::Ballistic { .. }) && !self.wind.is_calm() {
             let seconds = age / f64::from(TICK_RATE);
-            fields::FieldSample::from(self.asset.wind)
-                .apply_uniform_acceleration(&mut position, seconds);
+            fields::FieldSample::from(self.wind).apply_uniform_acceleration(&mut position, seconds);
         }
-        frame.particles.push(ParticleDraw {
-            id: ParticleId {
-                emitter: e.id.clone(),
-                cycle,
-                kind,
-                index,
-            },
-            position,
-            size: sample_scalar(&e.size_over_life, u) * scale,
-            color: color(sample_array(&e.color_over_life, u), instance.tint),
-            output: output(&e.output, age / 120., u, instance.intensity),
-        });
+        position
     }
 }
+
 fn color(a: [f64; 4], b: [f64; 4]) -> [f32; 4] {
     std::array::from_fn(|i| (a[i] * b[i]) as f32)
 }

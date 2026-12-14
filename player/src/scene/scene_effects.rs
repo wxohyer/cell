@@ -10,6 +10,9 @@ use std::{
     sync::Arc,
 };
 
+mod fire_colliders;
+pub use fire_colliders::freeze_fire_colliders;
+
 /// Runtime-only choices. These never alter Animator author components.
 #[derive(Default)]
 pub struct ExecutionAnimationSampling {

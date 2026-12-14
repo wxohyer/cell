@@ -401,6 +401,13 @@ mod tests {
     }
 }
 
+mod collisions;
+pub use collisions::{
+    MAX_COLLISION_TRIANGLES, MAX_SCENE_BODIES, SceneBodies, SceneBody, SceneShape,
+};
 mod lighting;
 mod runtime;
-pub use runtime::{MAX_SCENE_FIRE_SYSTEMS, SceneFireRenderer};
+pub use runtime::{
+    FireLayerStats, FireViewOptions, FireViewStats, MAX_SCENE_FIRE_SYSTEMS, ParticleProjection,
+    SceneFireRenderer,
+};

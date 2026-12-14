@@ -482,6 +482,7 @@ impl CellEditor {
         )?;
         let mut scene_presentation =
             crate::runtime_scene_surface::RuntimeScenePresentation::default();
+        scene_presentation.set_display_quality(self.render_quality.profile());
         if input.entry == crate::run_compile::RunEntryKind::Scene {
             let scene = input
                 .scenes

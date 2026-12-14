@@ -70,11 +70,11 @@ impl LightPacker {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("fire.light.pack"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("../three_d/shadow/point_projection.wgsl"),
-                    "\n",
-                    include_str!("lighting.wgsl")
-                )
+                [
+                    cell_fire::engine::scattering::POINT_PROJECTION,
+                    include_str!("lighting.wgsl"),
+                ]
+                .join("\n")
                 .into(),
             ),
         });

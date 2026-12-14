@@ -111,6 +111,7 @@ pub struct EditorDocuments {
     closing: BTreeMap<String, cell_project::ProjectDocumentBaseline>,
     material_images: std::collections::BTreeSet<ExternalImageId>,
     scene_camera_inertia_active: bool,
+    scene_quality: cell_3d::display::QualityProfile,
     effect_bindings: Option<crate::effect_binding_dialog::EffectBindingDialog>,
     #[cfg(feature = "pathtrace")]
     recipe_trace_waker: Option<eui_winit::HostWaker>,

@@ -1,5 +1,5 @@
 //! Forward the scene's admitted GPU emitters to each active smoke lattice.
-//! This pass is independent of geometry and the surface shadow atlas.
+//! Shadow slots are resolved after final budget admission, by camera index.
 use super::lighting::{CameraUniform, LightUniform};
 use super::{StaticCamera, StaticSceneView};
 use cell_fire::engine::scattering::{
@@ -75,12 +75,16 @@ impl StaticSceneView {
             0.
         };
         let space = ScatteringSpace {
+            lamps: bytemuck::Zeroable::zeroed(),
             local_to_view: world
                 .relative_columns_f32(camera.origin)
                 .ok_or("烟火散射坐标超出范围")?,
             view_to_local: local
                 .relative_columns_f32([0.; 3])
                 .ok_or("烟火散射逆变换超出范围")?,
+            shadow_matrix: [[0.; 4]; 4],
+            shadow_params: [0.; 4],
+            shadow_slots: [0; 4],
             eye: [0.; 4],
             tint: draw.tint,
             sun: [0.; 4],
@@ -105,14 +109,50 @@ impl StaticSceneView {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         camera: &CameraUniform,
+        first_gpu_light: usize,
+        lamps: &super::lighting::SmokeLamps,
+        plan: Option<&super::shadow::ShadowPlan>,
     ) {
         let batches = &self.gpu_light_batches;
+        let maps = self
+            .shadow
+            .as_ref()
+            .zip(plan)
+            .filter(|(s, _)| s.maps.point_size != 0 || s.maps.directional != 0);
+        let uniform = maps.map(|(_, p)| p.uniform());
         for mut receiver in self.volume_receivers.drain(..) {
             receiver.space.eye = camera.scattering_eye();
-            (receiver.space.sun, receiver.space.irradiance) = camera.scattering_sun();
-            let slots =
-                super::shadow::point_slots(0, batches.iter().map(|b| b.count), MAX_SCATTER_LIGHTS);
-            let sources = slots.map(|(batch, slot, _)| IncidentSource {
+            for (dest, &(index, mut lamp)) in receiver.space.lamps.iter_mut().zip(&lamps.selected) {
+                if let Some(u) = uniform.filter(|_| plan.is_some_and(|p| p.maps.point_size > 0)) {
+                    lamp.cone[3] = shadow_slot(u.point_indices, index) as f32;
+                }
+                *dest = lamp;
+            }
+            let (sun, irradiance, sun_id) = camera.scattering_sun();
+            receiver.space.sun = sun;
+            receiver.space.irradiance = irradiance;
+            if let Some(u) = uniform
+                && sun_id.is_some_and(|i| u.params[0] == i as f32)
+                && u.params[3] > 0.
+            {
+                receiver.space.shadow_matrix = u.matrix;
+                receiver.space.shadow_params = u.params;
+            }
+            receiver
+                .target
+                .set_geometry(maps.map(|(s, _)| (&s.view, &s.point_view)));
+            let slots = super::shadow::point_slots(
+                first_gpu_light,
+                batches.iter().map(|b| b.count),
+                MAX_SCATTER_LIGHTS,
+            )
+            .collect::<Vec<_>>();
+            if let Some(u) = uniform.filter(|_| plan.is_some_and(|p| p.maps.point_size > 0)) {
+                for (i, &(_, _, index)) in slots.iter().enumerate() {
+                    receiver.space.shadow_slots[i] = shadow_slot(u.point_indices, index);
+                }
+            }
+            let sources = slots.into_iter().map(|(batch, slot, _)| IncidentSource {
                 buffer: &batches[batch].buffer,
                 offset: (slot * size_of::<LightUniform>()) as u64,
                 local: receiver.own_batch == Some(batch),
@@ -122,4 +162,19 @@ impl StaticSceneView {
                 .encode(queue, encoder, &receiver.space, sources);
         }
     }
+}
+
+fn shadow_slot(indices: [u32; 4], camera_index: u32) -> u32 {
+    indices
+        .iter()
+        .position(|&i| i == camera_index)
+        .map_or(0, |slot| slot as u32 + 1)
+}
+
+#[test]
+fn fire_volume_slots_are_selected_by_admitted_camera_index() {
+    let maps = [93, 89, u32::MAX, u32::MAX];
+    assert_eq!(shadow_slot(maps, 89), 2);
+    assert_eq!(shadow_slot(maps, 93), 1);
+    assert_eq!(shadow_slot(maps, 95), 0);
 }

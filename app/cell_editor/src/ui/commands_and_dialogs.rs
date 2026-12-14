@@ -1200,6 +1200,18 @@ impl CellEditor {
     ) {
         if self.render_quality != preferences.render_quality {
             self.render_quality = preferences.render_quality;
+            let quality = self.render_quality.profile();
+            self.editor_documents
+                .apply_scene_quality_preference(quality);
+            if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+                live.scene_presentation.set_display_quality(quality);
+            }
+            if let Some(view) = self.application_run_ui.view {
+                crate::application_run_surface::ApplicationRunSurface::invalidate_changed_view(
+                    self.declarative.runtime_mut().scene_mut(),
+                    view,
+                );
+            }
         }
         self.realtime_rendering = crate::editor_documents::RealtimeRendering {
             ui: preferences.ui_realtime_rendering,

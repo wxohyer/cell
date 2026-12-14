@@ -470,6 +470,22 @@ impl EditorDocuments {
         preview.resolved_display_plan().ok().map(|plan| plan.demand)
     }
 
+    pub(crate) fn apply_scene_quality_preference(
+        &mut self,
+        quality: cell_3d::display::QualityProfile,
+    ) {
+        self.scene_quality = quality;
+        for record in self.records.values_mut() {
+            if let Surface::Scene(document) = &mut record.surface {
+                document.preview.set_display_quality(quality);
+            } else if let Surface::Preview(preview) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::Prefab(prefab) = preview.as_mut()
+            {
+                prefab.set_display_quality(quality);
+            }
+        }
+    }
+
     pub(crate) fn set_scene_display_preset(
         &mut self,
         preset: cell_3d::display::DisplayPreset,

@@ -91,6 +91,7 @@ impl EditorDocuments {
             closing: BTreeMap::new(),
             material_images: Default::default(),
             scene_camera_inertia_active: false,
+            scene_quality: cell_3d::display::QualityProfile::High,
             effect_bindings: None,
             #[cfg(feature = "pathtrace")]
             recipe_trace_waker: None,
@@ -318,7 +319,8 @@ impl EditorDocuments {
                         (root, Surface::Preview(Box::new(view)))
                     }
                     EditorKind::Scene | EditorKind::Prefab => {
-                        let (root, document) = SceneDocumentView::new_with_theme(&ui.theme());
+                        let (root, mut document) = SceneDocumentView::new_with_theme(&ui.theme());
+                        document.preview.set_display_quality(self.scene_quality);
                         (root, Surface::Scene(Box::new(document)))
                     }
                     EditorKind::Ui => {

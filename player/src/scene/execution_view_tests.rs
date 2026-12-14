@@ -1529,7 +1529,14 @@ fn host_frame_source(
     ctx.device()
         .poll(wgpu::PollType::Wait {
             submission_index: None,
-            timeout: Some(std::time::Duration::from_secs(20)),
+            // Allow cold software Vulkan shader compilation on headless CI.
+            timeout: Some(std::time::Duration::from_secs(
+                std::env::var("CELL_LIGHT_QA_TIMEOUT_SECS")
+                    .ok()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(20)
+                    .clamp(1, 300),
+            )),
         })
         .unwrap();
     let pixels = if let Some(buffer) = buffer {
@@ -2430,6 +2437,45 @@ fn mixed_fire_runtime_matches_pause_and_releases_retired_layers() {
         "fire did not change the particle frame"
     );
     assert_eq!(mixed, settle(&mut view, &host).1);
+    // Compare tier caps on one accepted, paused field, isolated from distance LOD.
+    assert_eq!(view.raster_quality(), QualityProfile::High);
+    let step = view.presented_fire_stats().unwrap().layers[0].simulation_step;
+    assert_eq!(step, 18);
+    view.set_fire_view_options(render::fire_scene::FireViewOptions {
+        lod: false,
+        max_history_bytes: 1,
+        ..Default::default()
+    });
+    let mut rays = Vec::new();
+    for (tier, orders) in [
+        (QualityProfile::High, 3),
+        (QualityProfile::Balanced, 2),
+        (QualityProfile::Low, 1),
+        (QualityProfile::High, 3),
+    ] {
+        view.set_raster_quality(tier);
+        let (initial, _) = settle(&mut view, &host);
+        assert!(initial.is_none(), "tier switch restarted the simulation");
+        let stats = view.presented_fire_stats().unwrap();
+        assert_eq!((stats.requested, stats.effective), (tier, tier));
+        assert_eq!(stats.layers[0].simulation_step, step);
+        assert_eq!(stats.history_bytes, 0);
+        assert_eq!(stats.scattering_orders, orders);
+        assert_eq!(sample, host.sample());
+        rays.push(stats.layers[0].ray_limit);
+        eprintln!("paused tier {stats:?}");
+    }
+    assert_eq!(
+        rays,
+        [
+            rays[0],
+            rays[0].div_ceil(2).max(8),
+            rays[0].div_ceil(4).max(8),
+            rays[0]
+        ]
+    );
+    assert!(rays[0] > rays[1] && rays[1] > rays[2]);
+    view.set_fire_view_options(Default::default());
     assert_eq!(sample, host.sample());
     assert!(!view.cpu_preparation_pending());
     host.runtime().set_active(entity, false).unwrap();
@@ -3155,4 +3201,477 @@ fn fire_scattering_directional_shadow_without_fire_lights() {
     eprintln!("directional: {open} {occluded} {behind}");
     assert!(open > occluded + 1000);
     assert!(behind.abs_diff(open) < 200);
+}
+
+/// The fixed seed (3), camera and cold receiver match the existing cross-layer
+/// test. The side wall never projects into x=174..198, y=138..164, including
+/// after the small camera pan. No floor or mesh in this scene receives shadows.
+fn smoke_probe_source(flame: bool) -> SceneResourceSnapshot {
+    let mut source = smoke_only_scene(if flame { 2 } else { 1 }, [9.72, 1.1, 3.55]);
+    let effect = Arc::make_mut(source.effects.values_mut().next().unwrap());
+    let mut fires = effect.systems.iter_mut().filter_map(EffectSystem::fire_mut);
+    if flame {
+        let key = fires.next().unwrap();
+        key.lighting.intensity = 20.;
+        key.flame.brightness = 16.;
+        key.flame.color = [1., 0., 0.];
+        key.smoke.density = 0.;
+        key.smoke.shadow_density = 0.;
+        let FireObjectKind::Emitter(e) = &mut key.objects[0].kind else {
+            unreachable!()
+        };
+        e.position = [-1.44, 0.35, 0.];
+        e.radius = 0.5;
+    }
+    let plume = fires.next().unwrap();
+    plume.lighting.illuminate_scene = false;
+    plume.flame.brightness = 0.;
+    plume.smoke.color = [0.76; 3];
+    plume.smoke.density = 2.;
+    plume.smoke.shadow_density = 0.;
+    plume.motion.buoyancy = 0.;
+    plume.motion.smoke_weight = 0.;
+    let FireObjectKind::Emitter(e) = &mut plume.objects[0].kind else {
+        unreachable!()
+    };
+    e.position = [0.85, 0.75, 0.];
+    e.shape = FireShape::Sphere;
+    e.radius = 0.52;
+    e.emission = FireEmission {
+        smoke: 3.,
+        ..Default::default()
+    };
+    source
+}
+
+fn smoke_pose(translation: [f64; 3], yaw_degrees: f64) -> SceneTransform {
+    let half = yaw_degrees.to_radians() / 2.;
+    SceneTransform {
+        translation,
+        rotation: [0., half.sin(), 0., half.cos()],
+        ..Default::default()
+    }
+}
+
+fn smoke_fixture_entity(
+    source: &mut SceneResourceSnapshot,
+    name: &str,
+    pose: SceneTransform,
+    kind: SceneComponentKind,
+) -> ProjectedEntityId {
+    let mut ids = SystemIdGenerator;
+    let scene = &mut source.scene;
+    let entity = scene.create_entity(&mut ids, None, name).unwrap();
+    scene.set_transform(entity, pose).unwrap();
+    scene.add_component(&mut ids, entity, kind).unwrap();
+    ProjectedEntityId::Author(entity)
+}
+
+fn smoke_screen(source: &mut SceneResourceSnapshot, cast_shadows: bool) -> ProjectedEntityId {
+    use cell_3d::parametric::{CubeMesh, ParametricSurface};
+    smoke_fixture_entity(
+        source,
+        "Baffle",
+        smoke_pose([9.7, 0.9, 0.], 0.),
+        SceneComponentKind::CubeMesh(CubeMesh {
+            length: 0.12,
+            width: 1.8,
+            height: 2.2,
+            surface: ParametricSurface {
+                cast_shadows,
+                receive_shadows: false,
+                material: None,
+            },
+            ..Default::default()
+        }),
+    )
+}
+
+struct SmokeProbe {
+    host: RenderFixture,
+    view: SceneExecutionView,
+    image: ExternalImageId,
+    ui: render::UiMeshRenderer,
+}
+
+fn smoke_patch(pixels: &[u8], left: usize, top: usize) -> [u32; 3] {
+    std::array::from_fn(|c| {
+        (top..top + 26)
+            .flat_map(|y| (left..left + 24).map(move |x| 4 * (y * 256 + x) + c))
+            .map(|p| u32::from(pixels[p]))
+            .sum()
+    })
+}
+
+impl SmokeProbe {
+    fn new(ctx: &render::RenderContext, mut source: SceneResourceSnapshot) -> Self {
+        source.projection = project_static_scene(
+            &source.scene,
+            &source.resources,
+            Default::default(),
+            &|| false,
+        )
+        .unwrap();
+        source.resources.generated = source.projection.generated.clone();
+        source
+            .prepared
+            .prepare_generated(&source.projection)
+            .unwrap();
+        let mut host = RenderFixture::new(Arc::new(source), Default::default());
+        host.runtime().advance(0.6).unwrap();
+        host.runtime().pause();
+        Self {
+            host,
+            view: SceneExecutionView::default(),
+            image: ExternalImageId::new(),
+            ui: render::UiMeshRenderer::new_with_format(ctx, wgpu::TextureFormat::Rgba8UnormSrgb),
+        }
+    }
+
+    fn active(&mut self, entity: ProjectedEntityId, enabled: bool) {
+        self.host.runtime().set_active(entity, enabled).unwrap();
+    }
+    fn pose(&mut self, entity: ProjectedEntityId, pose: SceneTransform) {
+        self.host.runtime().set_transform(entity, pose).unwrap();
+    }
+
+    /// Measured wall time includes streaming, simulation catch-up and readback.
+    /// Only the first image advances the solver to fixed step 36.
+    fn read(&mut self, ctx: &render::RenderContext, tag: &str) -> Vec<u8> {
+        let started = std::time::Instant::now();
+        let sample = self.host.sample();
+        for attempt in 1..=80 {
+            let (pixels, _) = host_frame(
+                ctx,
+                self.ui.external_images_mut(),
+                &mut self.view,
+                &self.host,
+                self.image,
+                256,
+                Default::default(),
+            )
+            .unwrap();
+            self.view.world_view_presented();
+            if let Some(pixels) = pixels
+                && self.view.complete_frame_ready(
+                    &self.host,
+                    Rect::from_min_max(Vec2::ZERO, Vec2::splat(256.)),
+                )
+            {
+                assert_eq!(self.host.sample(), sample);
+                assert_eq!(pixels.len(), 4 * 256 * 256);
+                let stats = self.view.last_encoded_stats().unwrap();
+                let record = format!(
+                    "{tag} seed=3 seconds=0.6 host_frames={attempt} wall_ms={:.3} rgb_sum={:?} shadow_draws={} shadow_bytes={}",
+                    started.elapsed().as_secs_f64() * 1000.,
+                    smoke_patch(&pixels, 174, 138),
+                    stats.shadow_draw_calls,
+                    stats.shadow_bytes
+                );
+                eprintln!("{record}");
+                if let Some(path) = std::env::var_os("CELL_LIGHT_QA") {
+                    let folder = std::path::Path::new(&path);
+                    std::fs::write(folder.join(format!("{tag}.rgba")), &pixels).unwrap();
+                    std::fs::write(folder.join(format!("{tag}.txt")), record).unwrap();
+                }
+                return pixels;
+            }
+        }
+        panic!("paused smoke probe {tag} did not settle");
+    }
+
+    fn rgb(&mut self, ctx: &render::RenderContext, tag: &str) -> [u32; 3] {
+        smoke_patch(&self.read(ctx, tag), 174, 138)
+    }
+}
+
+#[test]
+#[ignore = "requires sparse fire GPU, directional and six-face shadows"]
+fn fire_scattering_baffle_casts_into_smoke_without_receiving_surfaces() {
+    let ctx = fire_test_context();
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut source = smoke_probe_source(true);
+    let wall = smoke_screen(&mut source, true);
+    let inert = smoke_screen(&mut source, false);
+    let camera = ProjectedEntityId::Author(
+        source.scene.components[&source.scene.main_camera.unwrap()].entity,
+    );
+    smoke_fixture_entity(
+        &mut source,
+        "Blue fill from +X",
+        smoke_pose([0.; 3], 90.),
+        SceneComponentKind::DirectionalLight(cell_3d::light::DirectionalLight {
+            color_linear: [0., 0., 1.],
+            illuminance_lux: 8.,
+        }),
+    );
+    let mut probe = SmokeProbe::new(&ctx, source);
+    probe.active(wall, false);
+    probe.active(inert, false);
+    let time = probe.host.sample();
+    let clear = probe.read(&ctx, "01-open");
+    let open = smoke_patch(&clear, 174, 138);
+    probe.active(inert, true);
+    let no_cast = probe.rgb(&ctx, "01-cast-off");
+    assert_eq!(
+        probe.view.last_encoded_stats().unwrap().shadow_draw_calls,
+        0
+    );
+    probe.active(inert, false);
+    probe.active(wall, true);
+    let blocked = probe.read(&ctx, "01-block-fire");
+    let dark = smoke_patch(&blocked, 174, 138);
+    let stats = probe.view.last_encoded_stats().unwrap();
+    assert_eq!(stats.point_shadow_lights, 1);
+    assert!(stats.point_shadow_resolution > 0 && stats.shadow_draw_calls >= 7);
+    let request = probe.view.resolved_plan().unwrap().requested;
+    probe.view.test_display_override = Some(cell_3d::display::DisplayRequest {
+        shadows: false,
+        ..request
+    });
+    let off = probe.rgb(&ctx, "01-shadows-off");
+    assert_eq!(
+        probe.view.last_encoded_stats().unwrap().shadow_draw_calls,
+        0
+    );
+    probe.view.test_display_override = None;
+    probe.pose(wall, smoke_pose([7., 0.9, 0.], 0.));
+    let behind_light = probe.rgb(&ctx, "01-behind-flame");
+    probe.pose(wall, smoke_pose([9.7, 0.9, 2.], 0.));
+    let outside = probe.rgb(&ctx, "01-off-axis");
+    // This position lies beyond the smoke from the flame, and between
+    // the smoke and the blue directional light. Only blue should dim.
+    probe.pose(wall, smoke_pose([12.4, 0.9, 0.], 0.));
+    let behind_smoke = probe.rgb(&ctx, "01-block-sun");
+    probe.pose(wall, smoke_pose([9.7, 0.9, 0.], 0.));
+    probe.pose(camera, smoke_pose([9.82, 1.1, 3.55], 0.));
+    let panned_dark = probe.rgb(&ctx, "01-panned-blocked");
+    probe.active(wall, false);
+    let panned_open = probe.rgb(&ctx, "01-panned-open");
+    assert_eq!(probe.host.sample(), time);
+    assert!(pollster::block_on(scope.pop()).is_none());
+    for lit in [open, no_cast, off, behind_light, outside, behind_smoke] {
+        assert!(lit[0] > dark[0] + 1000, "flame light {lit:?} vs {dark:?}");
+    }
+    assert!(panned_open[0] > panned_dark[0] + 1000);
+    assert!(
+        dark[2] > behind_smoke[2] + 1000,
+        "blue fill vanished or leaked"
+    );
+    // The key's own visible emission is left of the moving screen.
+    let flame = smoke_patch(&clear, 45, 151)[0];
+    assert!(flame > 50 * 24 * 26);
+    assert!(smoke_patch(&blocked, 45, 151)[0].abs_diff(flame) < flame / 20);
+}
+
+/// Yaw a scene spot about +Y, taking local -Z as the beam direction,
+/// on the same frozen plume as an independently animated finite red point.
+/// A zero-energy authored light prevents automatic fallback to studio lights
+/// while the actual test lamps are removed.
+#[test]
+#[ignore = "requires sparse fire GPU, scene lights and volume readback"]
+fn fire_scattering_scene_point_and_spot_follow_range_cone_and_window() {
+    use cell_3d::display::{DisplayRequest, LightingSource};
+    use cell_3d::light::{PointLight, SpotLight};
+    let ctx = fire_test_context();
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut source = smoke_probe_source(false);
+    let left = smoke_screen(&mut source, true);
+    let right = smoke_screen(&mut source, true);
+    let near = smoke_pose([12.05, 0.75, 0.], 0.);
+    let point = smoke_fixture_entity(
+        &mut source,
+        "Red point",
+        near,
+        SceneComponentKind::PointLight(PointLight {
+            color_linear: [1., 0., 0.],
+            intensity_candela: 18.,
+            range_meters: Some(4.),
+        }),
+    );
+    let spot_position = [8.55, 0.75, 0.];
+    let spot = smoke_fixture_entity(
+        &mut source,
+        "Blue spot",
+        smoke_pose(spot_position, -90.),
+        SceneComponentKind::SpotLight(SpotLight {
+            color_linear: [0., 0., 1.],
+            intensity_candela: 70.,
+            range_meters: Some(6.),
+            inner_cone_angle_rad: 8_f64.to_radians(),
+            outer_cone_angle_rad: 15_f64.to_radians(),
+        }),
+    );
+    smoke_fixture_entity(
+        &mut source,
+        "Zero energy",
+        near,
+        SceneComponentKind::PointLight(PointLight {
+            color_linear: [0., 1., 0.],
+            intensity_candela: 0.,
+            range_meters: None,
+        }),
+    );
+    let mut probe = SmokeProbe::new(&ctx, source);
+    for entity in [point, spot, left, right] {
+        probe.active(entity, false);
+    }
+    let time = probe.host.sample();
+    let zero = probe.rgb(&ctx, "03-zero");
+    let request = probe.view.resolved_plan().unwrap().requested;
+    assert_eq!(request.lighting, LightingSource::Scene);
+    probe.active(point, true);
+    let red = probe.rgb(&ctx, "03-near");
+    probe.pose(point, smoke_pose([13.55, 0.75, 0.], 0.));
+    let far = probe.rgb(&ctx, "03-far");
+    probe.pose(point, smoke_pose([16., 0.75, 0.], 0.));
+    let beyond = probe.rgb(&ctx, "03-out-of-range");
+    probe.active(point, false);
+    probe.active(spot, true);
+    let blue = probe.rgb(&ctx, "03-spot");
+    probe.pose(spot, smoke_pose(spot_position, 0.));
+    let turned = probe.rgb(&ctx, "03-spot-turned");
+    probe.pose(spot, smoke_pose(spot_position, -90.));
+    probe.pose(point, near);
+    probe.active(point, true);
+    let both = probe.rgb(&ctx, "03-mixed");
+    probe.view.test_display_override = Some(DisplayRequest {
+        lighting: LightingSource::None,
+        ..request
+    });
+    let disabled = probe.rgb(&ctx, "03-direct-off");
+    probe.view.test_display_override = None;
+    probe.active(left, true);
+    let blocked = probe.rgb(&ctx, "03-closed");
+    let draws = probe.view.last_encoded_stats().unwrap().shadow_draw_calls;
+    // Each screen is 1.8 m wide along Z. Leave a 0.20 m vertical slit
+    // halfway to the smoke, then slide the whole frame off the beam.
+    probe.pose(left, smoke_pose([9.7, 0.9, -1.], 0.));
+    probe.pose(right, smoke_pose([9.7, 0.9, 1.], 0.));
+    probe.active(right, true);
+    let slit = probe.rgb(&ctx, "03-slit");
+    probe.pose(left, smoke_pose([9.7, 0.9, -2.], 0.));
+    probe.pose(right, smoke_pose([9.7, 0.9, 2.], 0.));
+    let open = probe.rgb(&ctx, "03-window-open");
+    probe.active(spot, false);
+    probe.active(point, false);
+    let removed = probe.rgb(&ctx, "03-removed");
+    probe.view.test_display_override = Some(DisplayRequest {
+        lighting: LightingSource::StudioLights,
+        shadows: false,
+        ..request
+    });
+    let studio = probe.rgb(&ctx, "03-studio");
+    assert!(pollster::block_on(scope.pop()).is_none());
+    assert_eq!(time, probe.host.sample());
+    assert!(
+        red[0] > far[0] + 1000 && far[0] > beyond[0] + 500,
+        "point near={red:?} far={far:?} beyond={beyond:?}"
+    );
+    assert!(
+        blue[2] > turned[2] + 1000,
+        "spot on={blue:?} turned={turned:?}"
+    );
+    assert!(
+        both[0] > blue[0] + 1000 && both[2] > red[2] + 1000,
+        "mixed={both:?}"
+    );
+    assert!(draws >= 6 && both[2] > blocked[2] + 1000);
+    assert!(
+        blocked[0] > zero[0] + 1000,
+        "occluder incorrectly killed red fill"
+    );
+    assert!(
+        slit[2] > blocked[2] + 500 && open[2] > slit[2] + 500,
+        "window closed={blocked:?} slit={slit:?} open={open:?}"
+    );
+    assert!(studio[1] > zero[1] + 500);
+    for dark in [beyond, turned, disabled, removed] {
+        assert!(
+            dark.into_iter().zip(zero).all(|(a, b)| a.abs_diff(b) < 500),
+            "residual light {dark:?} vs zero {zero:?}"
+        );
+    }
+}
+
+/// A lit smoke-only receiver, one admitted fire and one unbounded scene
+/// point. Alternating which ray is blocked detects swapped shadow slots.
+#[test]
+#[ignore = "requires sparse fire GPU and mixed light readback"]
+fn fire_scattering_scene_point_keeps_its_identity_beside_fire() {
+    let ctx = fire_test_context();
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut source = smoke_probe_source(true);
+    use cell_3d::parametric::{CubeMesh, ParametricSurface};
+    let mut ids = SystemIdGenerator;
+    let prefab = version();
+    let mut document = PrefabDocument::new(prefab.asset, "Baffle");
+    document
+        .scene
+        .add_component(
+            &mut ids,
+            document.root,
+            SceneComponentKind::CubeMesh(CubeMesh {
+                length: 0.12,
+                width: 1.8,
+                height: 2.2,
+                surface: ParametricSurface {
+                    receive_shadows: false,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    source.current_versions.insert(prefab.asset, prefab);
+    source.resources.prefabs.insert(
+        prefab.asset,
+        Arc::new(Versioned {
+            version: prefab,
+            document,
+        }),
+    );
+    let instance = source
+        .scene
+        .instantiate_prefab(&mut ids, None, prefab.asset, "Moving baffle")
+        .unwrap();
+    source
+        .scene
+        .set_transform(instance, smoke_pose([9.7, 0.9, 0.], 0.))
+        .unwrap();
+    let wall = ProjectedEntityId::Author(instance);
+    let lamp = smoke_fixture_entity(
+        &mut source,
+        "Blue point",
+        smoke_pose([13.3, 0.75, 0.], 0.),
+        SceneComponentKind::PointLight(cell_3d::light::PointLight {
+            color_linear: [0., 0., 1.],
+            intensity_candela: 65.,
+            range_meters: None,
+        }),
+    );
+    let mut probe = SmokeProbe::new(&ctx, source);
+    probe.active(wall, false);
+    let both = probe.rgb(&ctx, "03-fire-and-point");
+    probe.active(wall, true);
+    let point = probe.rgb(&ctx, "03-hide-fire");
+    probe.pose(wall, smoke_pose([12.2, 0.9, 0.], 0.));
+    let fire = probe.rgb(&ctx, "03-hide-point");
+    // The beam to [10.85, 0.75, 0] crosses the -X/-Z cube-face boundary.
+    // Reposition only the runtime Prefab instance; no new simulation tick.
+    probe.pose(wall, smoke_pose([12.2, 0.9, 1.35], 0.));
+    for (z, tag) in [(2.15, "x"), (2.45, "seam"), (2.75, "z")] {
+        probe.pose(lamp, smoke_pose([13.3, 0.75, z], 0.));
+        probe.active(wall, true);
+        let blocked = probe.rgb(&ctx, &format!("03-prefab-{tag}-blocked"));
+        probe.active(wall, false);
+        let open = probe.rgb(&ctx, &format!("03-prefab-{tag}-open"));
+        assert!(
+            open[2] > blocked[2] + 1000,
+            "face {tag} open={open:?} blocked={blocked:?}"
+        );
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
+    assert!(both[0] > point[0] + 1000 && fire[0] > point[0] + 1000);
+    assert!(both[2] > fire[2] + 1000 && point[2] > fire[2] + 1000);
 }

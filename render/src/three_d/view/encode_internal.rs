@@ -15,6 +15,39 @@ fn budget_pressure(error: &ResourceBudgetError) -> bool {
     )
 }
 
+/// Optional optical targets never displace the main image or an admitted AA pass.
+fn optional_optics<T>(
+    renderer: &StaticSceneRenderer,
+    available: &mut u64,
+    wanted: bool,
+    bytes: u64,
+    cached: Option<&Arc<Charged<T>>>,
+    allocate: impl FnOnce() -> T,
+) -> Result<Option<Arc<Charged<T>>>, StaticRenderError> {
+    if !wanted || bytes > *available {
+        return Ok(None);
+    }
+    let target = if let Some(cached) = cached {
+        Arc::clone(cached)
+    } else {
+        let reservation = match renderer.resources.budget().reserve(
+            renderer.consumer(),
+            view_key(),
+            ResourceInfo {
+                class: ResourceClass::ViewTarget,
+                bytes,
+            },
+        ) {
+            Ok(reservation) => reservation,
+            Err(e) if budget_pressure(&e) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        charged(allocate(), reservation)?
+    };
+    *available -= bytes;
+    Ok(Some(target))
+}
+
 impl StaticSceneRenderer {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn encode_internal(
@@ -342,6 +375,7 @@ impl StaticSceneRenderer {
                 camera,
                 settings,
                 super::super::shadow::ShadowLighting {
+                    volume_receiver: !view.volume_receivers.is_empty(),
                     mode: view.shading.mode,
                     scene_lights: view.shadow_settings.is_some() && view.scene_lights_enabled,
                     studio_intensity: if view.shadow_settings.is_some() {
@@ -371,12 +405,23 @@ impl StaticSceneRenderer {
         // Fire uses the view's explicit shadow request, independently of a
         // directional light or the optional high-quality environment fallback.
         let casters = batches[..opaque_batches].iter().any(|b| b.key.cast_shadow);
-        let smoke = std::mem::take(&mut view.smoke_volumes);
+        let surface_receiver = self.draws.iter().any(|(draw, _, _)| draw.receive_shadows);
+        // The surface smoke atlas is independent of the transport lattice. A
+        // volume-only view may need geometry depth, never a surface atlas.
+        let mut smoke = std::mem::take(&mut view.smoke_volumes);
+        if !surface_receiver {
+            smoke.clear();
+        }
+        let lamps = if view.volume_receivers.is_empty() || !view.accepts_effect_lights() {
+            Default::default()
+        } else {
+            camera_data.smoke_lamps(first_gpu_light)
+        };
         let point_settings = view.shadow_settings.filter(|_| {
             view.accepts_effect_lights()
-                && !view.gpu_light_batches.is_empty()
+                && (!view.gpu_light_batches.is_empty() || !lamps.selected.is_empty())
                 && (casters || !smoke.is_empty())
-                && self.draws.iter().any(|(d, _, _)| d.receive_shadows)
+                && (!view.volume_receivers.is_empty() || surface_receiver)
         });
         let mut shadow_plan = super::super::shadow::ShadowPlan::new(
             directional,
@@ -384,6 +429,7 @@ impl StaticSceneRenderer {
             &self.device.limits(),
             first_gpu_light,
             &view.gpu_light_batches,
+            &lamps,
             casters,
             smoke,
         );
@@ -516,6 +562,10 @@ impl StaticSceneRenderer {
             .is_some_and(|t| t.3 == (width, height));
         let mut features = Features {
             split_aa: want_split && reuse_aa,
+            heat: depth_overlay.is_some()
+                && !view.heat_sources.is_empty()
+                && view.heat_target.is_some(),
+            bloom: view.bloom_enabled && view.bloom_target.is_some(),
             size: (width, height),
             shadows: shadow_plan.as_ref().map_or_default(|p| p.maps),
             background: studio_background.is_some() || sky_pipeline.is_some(),
@@ -581,6 +631,14 @@ impl StaticSceneRenderer {
                 .is_none_or(|v| v.size != (width, height));
         // Optional cached copies yield to resized targets and larger base uploads.
         // Previously submitted pages are retained independently by their frame pins.
+        if !view.frame_unpinned {
+            if replace_hdr || !view.bloom_enabled || view.optics.bloom_intensity == 0. {
+                view.bloom_target = None;
+            }
+            if replace_hdr || !features.depth_overlay || view.heat_sources.is_empty() {
+                view.heat_target = None;
+            }
+        }
         if packing.is_none()
             || replace_hdr
             || replace_depth
@@ -712,6 +770,7 @@ impl StaticSceneRenderer {
         let mut shadow_reservation = None;
         let mut shadow_upload_reservation = None;
         if let Some(plan) = &mut shadow_plan {
+            let lamp_bytes = plan.lamp_faces.len() as u64 * super::super::shadow::MATRIX_BYTES;
             let reserve = |view: &StaticSceneView, maps: super::super::shadow::ShadowMaps| -> Result<(Option<Reservation>, Reservation), ResourceBudgetError> {
                 let target = if view
                     .shadow
@@ -736,7 +795,7 @@ impl StaticSceneRenderer {
                     view_key(),
                     ResourceInfo {
                         class: ResourceClass::Upload,
-                        bytes: CAMERA_BYTES + super::super::shadow::SHADOW_UNIFORM_BYTES,
+                        bytes: CAMERA_BYTES + super::super::shadow::SHADOW_UNIFORM_BYTES + if maps.point_size > 0 { lamp_bytes } else { 0 },
                     },
                 )?;
                 Ok((target, upload))
@@ -900,6 +959,7 @@ impl StaticSceneRenderer {
                 };
                 let mut bytes = bytemuck::bytes_of(&shadow_camera).to_vec();
                 bytes.extend_from_slice(bytemuck::bytes_of(&plan.uniform()));
+                bytes.extend_from_slice(bytemuck::cast_slice(&plan.lamp_faces));
                 Some(charged(
                     self.device
                         .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -983,7 +1043,37 @@ impl StaticSceneRenderer {
             };
             (None, self.auxiliary_pipeline(5, variant)?)
         };
-        if features.split_aa != split_aa {
+        let heat_requested = features.depth_overlay && !view.heat_sources.is_empty();
+        let bloom_requested = view.bloom_enabled && view.optics.bloom_intensity > 0.;
+        let mut available =
+            view.limits.max_hdr_bytes - base_color_bytes - if split_aa { aa_bytes } else { 0 };
+        let size = (width, height);
+        let (bloom, heat) = {
+            let _transaction = self.resources.allocation_transaction();
+            let bloom = optional_optics(
+                self,
+                &mut available,
+                bloom_requested,
+                optics::bloom_bytes(size),
+                view.bloom_target.as_ref().filter(|v| v.size == size),
+                || optics::Bloom::new(&self.device, size),
+            )?;
+            let heat = optional_optics(
+                self,
+                &mut available,
+                heat_requested,
+                optics::heat_bytes(size),
+                view.heat_target.as_ref().filter(|v| v.size == size),
+                || optics::Heat::new(&self.device, size),
+            )?;
+            (bloom, heat)
+        };
+        if features.split_aa != split_aa
+            || features.bloom != bloom.is_some()
+            || features.heat != heat.is_some()
+        {
+            features.bloom = bloom.is_some();
+            features.heat = heat.is_some();
             features.split_aa = split_aa;
             graph_candidate = Some(
                 ViewGraph::compile(features)
@@ -1002,6 +1092,8 @@ impl StaticSceneRenderer {
             })
             .transpose()?;
         view.retain_retired_targets();
+        view.bloom_target = bloom;
+        view.heat_target = heat;
         if let Some(instances) = new_instances {
             view.instances = Some(instances);
             view.instance_capacity = instance_bytes;
@@ -1079,7 +1171,16 @@ impl StaticSceneRenderer {
             environment_bytes,
             instance_bytes,
         )?;
-        view.encode_scattering(&self.queue, encoder, &camera_data);
+        // Only stage the light records here. The depth overlay consumes the shadow
+        // textures in its compute passes, after every face has been written.
+        view.encode_scattering(
+            &self.queue,
+            encoder,
+            &camera_data,
+            first_gpu_light,
+            &lamps,
+            shadow_plan.as_ref(),
+        );
         // The regular camera upload clears every slot. Patch this frame's
         // additional lights afterwards, before the first geometry pass.
         for GpuLightBatch { buffer, count, .. } in view.gpu_light_batches.drain(..) {
@@ -1121,19 +1222,42 @@ impl StaticSceneRenderer {
             camera_upload_bytes: CAMERA_BYTES,
             hdr_bytes: u64::from(width) * u64::from(height) * 8,
             aa_bytes: view.aa_target.as_ref().map_or(0, |t| t.lease.info().bytes),
+            bloom_bytes: view
+                .bloom_target
+                .as_ref()
+                .map_or(0, |t| t.lease.info().bytes),
+            heat_bytes: view
+                .heat_target
+                .as_ref()
+                .map_or(0, |t| t.lease.info().bytes),
+            bloom_budget_limited: bloom_requested && !features.bloom,
+            heat_budget_limited: heat_requested && !features.heat,
             transmission_bytes: target_bytes[3],
             environment_upload_bytes: environment_bytes,
             constant_bytes: CAMERA_BYTES + super::super::environment::UNIFORM_BYTES,
             dynamic_upload_bytes,
             gizmo_bytes: view.gizmo_capacity,
             gizmo_upload_bytes: gizmo_bytes,
-            point_shadow_lights: features.shadows.points,
+            volume_scene_lights: lamps.selected.len() as u32,
+            volume_scene_lights_dropped: lamps.dropped as u32,
+            volume_scene_shadow_lights: shadow_plan
+                .as_ref()
+                .map_or(0, |p| (p.lamp_faces.len() / 6) as u32),
+            point_shadow_lights: features.shadows.points
+                - shadow_plan
+                    .as_ref()
+                    .map_or(0, |p| (p.lamp_faces.len() / 6) as u32),
             smoke_shadow_volumes: features.shadows.smoke,
             point_shadow_resolution: features.shadows.point_size,
             shadow_bytes: view.shadow.as_ref().map_or(0, |s| s.lease.info().bytes),
             shadow_upload_bytes: shadow_upload.as_ref().map_or(0, |s| s.lease.info().bytes),
             ..Default::default()
         };
+        let heat_sources = std::mem::take(&mut view.heat_sources);
+        let bloom_params = view
+            .bloom_target
+            .as_ref()
+            .map(|b| b.params(&self.device, view.optics, content_rect));
         let mut linear_overlay = linear_overlay;
         let mut depth_overlay = depth_overlay;
         let stages: Vec<_> = view
@@ -1170,6 +1294,7 @@ impl StaticSceneRenderer {
             palettes: &palettes,
             rigid: &rigid,
             shadow_plan: shadow_plan.as_ref(),
+            shadow_upload: shadow_upload.as_deref().map(|b| &b.value),
             sky_pipeline: sky_pipeline.as_ref(),
             grid_pipeline: grid_pipeline.as_ref(),
             studio_background: studio_background.as_ref(),
@@ -1327,6 +1452,50 @@ impl StaticSceneRenderer {
                     )?;
                     stage_index += 1;
                 }
+                Stage::HeatProject | Stage::HeatSnapshot | Stage::HeatRefract => {
+                    let heat = view
+                        .heat_target
+                        .as_ref()
+                        .ok_or(StaticRenderError::Missing("thermal targets"))?;
+                    let depth = &view
+                        .overlay_depth
+                        .as_ref()
+                        .ok_or(StaticRenderError::Missing("thermal depth"))?
+                        .1;
+                    let hdr = &view
+                        .hdr
+                        .as_ref()
+                        .ok_or(StaticRenderError::Missing("thermal HDR"))?
+                        .1;
+                    match stages[stage_index] {
+                        Stage::HeatProject => {
+                            heat.project(&self.device, encoder, &heat_sources, depth)
+                        }
+                        Stage::HeatSnapshot => heat.snapshot(encoder, hdr),
+                        _ => heat.refract(&self.device, encoder, hdr, depth),
+                    }
+                    stage_index += 1;
+                }
+                Stage::BloomDownsample | Stage::BloomUpsample => {
+                    let bloom = view
+                        .bloom_target
+                        .as_ref()
+                        .ok_or(StaticRenderError::Missing("bloom targets"))?;
+                    bloom.encode(
+                        &self.device,
+                        encoder,
+                        &view
+                            .hdr
+                            .as_ref()
+                            .ok_or(StaticRenderError::Missing("bloom HDR"))?
+                            .1,
+                        bloom_params
+                            .as_ref()
+                            .ok_or(StaticRenderError::Missing("bloom parameters"))?,
+                        stages[stage_index] == Stage::BloomDownsample,
+                    );
+                    stage_index += 1;
+                }
                 Stage::SelectionMask => {
                     self.encode_selection_mask(view, encoder, &pass_ctx, &mut timing, &mut stats)?;
                     stage_index += 1;
@@ -1386,6 +1555,15 @@ impl StaticSceneRenderer {
             .outline
             .as_ref()
             .map_or(0, |o| u64::from(o.size.0) * u64::from(o.size.1) * 8);
+        if view.stats.bloom_bytes != stats.bloom_bytes
+            || view.stats.heat_bytes != stats.heat_bytes
+            || view.stats.bloom_budget_limited != stats.bloom_budget_limited
+            || view.stats.heat_budget_limited != stats.heat_budget_limited
+        {
+            log::debug!(target: "cell_scene_quality",
+                "stage=optics bloom_bytes={} heat_bytes={} bloom_budget_limited={} heat_budget_limited={}",
+                stats.bloom_bytes, stats.heat_bytes, stats.bloom_budget_limited, stats.heat_budget_limited);
+        }
         if view.stats.quality != stats.quality
             || view.stats.filters != filters
             || view.stats.target_size != stats.target_size

@@ -86,7 +86,7 @@ Z 使用 `clamp(uvw.z * depth - 0.5, 0, depth - 1)` 后显式插值，禁止跨�
 后续粒子 pass 才把快照用作只读附件，两者不在同一 pass 混用。
 新深度桥在已准入样本上建立有预算的深度绑定；旧粒子 `encode` 保持零分配。
 深度快照的复制、resize 重叠和提交保活由 Scene view 负责，Effect 资源仍由 prepared 租约保活。
-没有新增独立 queue submit。Bloom、体积与透明物体的全局交织排序尚不支持。
+没有新增独立 queue submit。体积与透明物体的全局交织排序尚不支持。
 
 ## 体积无贡献计算回归
 
@@ -162,11 +162,16 @@ Apple M4/Metal 8项实际GPU回归通过，同测试体wasm编译通过。它们
 
 ## 稀疏烟火
 
-Scene 和 Prefab 的 [SceneFireRenderer](../src/fire_scene/runtime.rs) 与解析特效读取同一组冻结输入。
-视图使用独立的 FirePreview，按局部锚点到相机的深度从远到近合成烟火，再绘制解析特效。
-在单采样 Rgba16Float 上保持目标 alpha，通过 Depth32Float 将体积积分限制在不透明表面之前。
-透视和正交相机使用同一个局部空间逆投影，支持锚点旋转、镜像和非均匀缩放。
-相互穿插的透明层没有逐像素联合排序。
+求解输入和运动边界见[烟火与场景刚体](fire-collisions.md)。
+
+Scene、Prefab 和运行视图的 [SceneFireRenderer](../src/fire_scene/runtime.rs) 消费同一组冻结输入。各域独立求解。单域沿用原有射线或深度切片路径。多域按实例和系统身份稳定准入，使用[联合相机射线](../../fire/src/engine/shaders/volume-joint.wgsl)。从透视或正交近裁面出发，按各域稀疏盒出入口分段，相同深度同时处理，跳过真空与零长区间。每段按最细有效步长分配样本，累加局部光程加权的消光、散射与自发光，再统一积算透射率。仿射逆变换保留镜像、非均匀缩放与相机位于域内的情形。Depth32Float 裁掉不透明表面后方的光程，线性 Rgba16Float 只混合 RGB，保留目标 alpha。其后绘制解析特效，透明网格、玻璃和粒子不参加烟域联合积分。
+
+[联合合成器](../../fire/src/library/scene_volume_renderer/joint.rs) 每域绑定原有场、烟和入射光三张纹理，四域加共享页表、光谱、深度及低分辨率结果共 16 个采样纹理槽。逐帧在 GPU 复制有效页表行，最多 512 个稀疏盒、64 MiB 页表。混档取最细分辨率。低分辨率中间图最多 32 MiB，超额直接全分辨率积分。清屏深度使用过滤后结果，有不透明深度的像素按原始深度重新积分。回归使用固定种子 202602、第 6 步，在真实稀疏场上反转槽位，分别打印重叠区及边缘的半精度误差。
+
+```sh
+cargo test --locked -p cell_fire --lib joint_pages
+cargo test --locked -p render --lib fire_joint_camera -- --include-ignored --nocapture --test-threads=1
+```
 
 启用「照亮场景」时，几何绘制前先按发射器归约同一模拟步的发光体素。归约使用体积着色的温度光谱、烟尘、颜色和亮度。
 [灯光打包](../src/fire_scene/lighting.wgsl) 在 GPU 上把亮度加权中心变换到相机相对坐标，将线性 RGB 积分转换为点光的颜色和强度。实例颜色、透明度、强度及「照明强度」同时影响结果。缩放以等体积尺度的平方调整光强。
@@ -229,7 +234,7 @@ Depth32Float 数组，各面复用[方向光阴影](directional-shadows.md)的�
 「烟雾 → 散射」控制 Henyey–Greenstein 相函数，零为各向同性，正值偏向前向散射。
 「阴影密度」控制光源到烟雾采样点之间的消光。关闭视图阴影或设为零仍保留散射。
 每条入射线在当前连续烟域内最多采样 24 次，按求解器局部距离累加光学厚度。
-自阴影只计算当前系统的当前稀疏包围盒，其他系统由共享烟域补充。模型向烟雾内部投影仍未接入。
+自阴影只计算当前系统的当前稀疏包围盒，其他系统由共享烟域补充。烟雾本身可作为几何阴影接收者。体积在深度图写完后按相机灯索引读取实际分配的六面图及有效主光图，采用 3×3 比较过滤。直射和多阶注入分别乘一次烟雾透射和几何可见度，无图时仅跳过几何遮挡。
 有视图光照的烟域每次呈现都重新计算入射光，暂停时移动相机也不会复用其他视角的散射结果。
 
 ### 跨烟域遮挡与多次散射
@@ -259,3 +264,24 @@ Depth32Float 数组，各面复用[方向光阴影](directional-shadows.md)的�
 ```sh
 cargo test --locked -p cell_player --features scene --lib fire_scattering_ -- --include-ignored --nocapture --test-threads=1
 ```
+
+### 普通灯照亮烟雾
+
+体积取相机接纳的点光与聚光灯，按线性亮度乘光强降序、相同亮度按相机槽位稳定取前四盏。
+火光另有四盏入射预算，主方向光不占以上槽位。点光和聚光使用表面同一套逆平方、有限范围与锥角余弦衰减。
+几何阴影共用至多四组六面图，至少容纳两组时优先为一盏普通灯保留一组。剩余空位再给普通灯。
+无几何贴图仍计算各灯的烟雾透射。无直射光时不补默认太阳。相机统计中的
+`volume_scene_lights`、`volume_scene_lights_dropped` 和 `volume_scene_shadow_lights` 分别记录普通入选、溢出和有几何图的灯数。
+
+固定步速度查询和粒子位移投影见[烟火速度场与粒子随流](particle-advection.md)。
+
+### 热折射、烟雾细节和辉光
+
+Scene、Prefab 与运行视图以本视图的 `FireOptics` 参数控制热折射和烟雾细节。两者默认强度分别为 0.65 与 0.12，设为 0 可分别关闭。使用 `ScenePreview::set_fire_optics` 或 `SceneExecutionView::set_fire_optics(controls, bloom)` 进行运行时对照。Scene 与 Prefab 把辉光开关写入原有 `DisplayRequest.bloom`，Player 默认关闭。控件不写入作品，修改时保留求解步与有效场。
+
+* 热折射使用当前稀疏场里的归一化热量。每域沿相机射线在不透明深度之前积分，最多 32 个完整步加每个相交盒的余段。各域叠加到本帧清零的 R16Float 热图。热梯度驱动对冻结 HDR 快照的位移，幅度小于 3 像素。边界、较近的不透明像素和跨深度采样会保留原色。选择框、Gizmo、窗口 UI 均在其后绘制。此近似仅处理求解器当前可见砖块目录，未处理透明材质间的多层折射。
+* 细节在 [烟雾滤波](../../fire/src/engine/shaders/lighting.wgsl) 中重建，读取同一步速度池，以局部烟格坐标和交错速度的三个分量做短时平流。每 30 个固定步交叉淡化两个相位，位移上限 6 格。仅调制原有非零密度，偏差不超过 25%。全、半分辨率、联合积分和烟影共用渲染副本，不写回速度、密度或热量。
+* 辉光在烟火与粒子合成之后提取 HDR 高亮，按 2×2 降采样，以归一化帐篷核上采样并加回 RGB。默认阈值 1、软过渡半宽 0.5、增益 0.12，可用 `FireOptics` 独立调节。内容矩形以外不采样或写光，保留目标 alpha 和原有曝光。亮度比较发生在显示映射前。
+* 主图、阴影和 AA 优先。热折射按每像素 10 字节加 4 组 80 字节常量预算，辉光按半尺寸向上取整的 8 字节纹素加 32 字节常量预算。查看 `StaticViewStats` 的 `heat_bytes`、`bloom_bytes`、`heat_budget_limited` 和 `bloom_budget_limited`。能力不支持时，计划保留原有 `BloomUnavailable` 原因。数字不含驱动管线和求解器本体。
+
+原生自动化对照采用种子 37、6 个 1/60 秒固定步、64×64 线性棋盘、左半屏不透明遮挡和亮度 16 的高光。设置 `CELL_LIGHT_QA` 为已存在的目录，可保留原始 RGBA16Float 及固定映射 PNG。运行 `cargo test --locked -p render --lib fire_optics -- --include-ignored --nocapture --test-threads=1`。逐项比较 base、heat、detail、bloom、all，暂停重绘应与 all 相同，复位应回到 base，清场应仅剩棋盘。另一个自动用例通过 StaticSceneRenderer 入口切换 35×55 与 61×85，曝光增益 0.4 与 1，在 0.0001 暗底、半亮背景、方形内容黑边和仅够主图的预算下检验输出。仍需在本机观察快速运动时的轮廓。

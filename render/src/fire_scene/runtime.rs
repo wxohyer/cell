@@ -1,6 +1,7 @@
 //! Scene、Prefab 和运行视图共用的烟火呈现状态。只消费已接受的机械帧，
 //! 只有收到该次呈现回执后才允许提交求解器命令。
 use super::build_scene_with_ignition;
+use super::collisions::{CollisionHistory, SceneBodies};
 use super::lighting::{LightPacker, PackedLights};
 use crate::{
     RenderContext,
@@ -8,9 +9,20 @@ use crate::{
     fire_preview::{FirePreview, FirePreviewLimits},
     three_d::StaticCamera,
 };
-use cell_3d::effects::{FireDraw, TICK_RATE};
+use cell_3d::{
+    display::QualityProfile,
+    effects::{FireDraw, TICK_RATE},
+};
 use cell_fire::engine::scattering::transport::{MAX_MEDIA, SmokeTransport};
 use cell_fire::library::fire_simulation::{FIXED_DT, FireSimulation};
+use cell_fire::library::scene_volume_renderer::joint::JointVolumeRenderer;
+use std::sync::Arc;
+
+mod particles;
+pub use particles::ParticleProjection;
+
+mod temporal;
+pub use temporal::{FireLayerStats, FireViewOptions, FireViewStats};
 
 /// Limit the number of independent sparse grids per view, including mounted prefabs.
 pub const MAX_SCENE_FIRE_SYSTEMS: usize = cell_3d::effects::MAX_FIRE_SYSTEMS;
@@ -23,8 +35,57 @@ struct Layer {
     scene: FireSimulation,
     gpu: FirePreview,
     lights: Option<PackedLights>,
+    bodies: Arc<SceneBodies>,
+    collisions: CollisionHistory,
     step: u32,
     cycle: i64,
+    last_ray_budget: Option<FireRayBudget>,
+    flow: particles::ParticleFlow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FireRayBudget {
+    requested: QualityProfile,
+    effective: QualityProfile,
+    authored_steps: u32,
+    ray_step_limit: Option<u32>,
+}
+
+impl FireRayBudget {
+    fn resolve(requested: QualityProfile, effective: QualityProfile, authored_steps: u32) -> Self {
+        let ray_step_limit = match effective {
+            QualityProfile::High => None,
+            QualityProfile::Balanced => Some(authored_steps.div_ceil(2).max(8)),
+            QualityProfile::Low => Some(authored_steps.div_ceil(4).max(8)),
+        };
+        Self {
+            requested,
+            effective,
+            authored_steps,
+            ray_step_limit,
+        }
+    }
+
+    fn log(self, instance: u64, simulation_step: u32) {
+        let profile_cap = Self::resolve(self.requested, self.effective, self.authored_steps)
+            .ray_step_limit
+            .unwrap_or(self.authored_steps);
+        let reason = match (self.requested == self.effective, self.ray_step_limit) {
+            (false, _) => "resolved_view_policy",
+            (true, Some(limit)) if limit < profile_cap => "projected_lod",
+            (true, Some(limit)) if limit >= self.authored_steps => "authored_minimum",
+            (true, Some(_)) => "quality_sampling_budget",
+            (true, None) => "authored_baseline",
+        };
+        log::debug!(
+            target: "cell_fire_quality",
+            "instance={instance} step={simulation_step} requested={:?} effective={:?} authored_ray_steps={} effective_ray_step_limit={} reason={reason}",
+            self.requested,
+            self.effective,
+            self.authored_steps,
+            self.ray_step_limit.unwrap_or(self.authored_steps),
+        );
+    }
 }
 
 /// Editing lighting must not rewind a burning volume. Keep the conservative
@@ -40,9 +101,13 @@ fn same_field(a: &FireDraw, b: &FireDraw) -> bool {
     adjusted == *b.definition
 }
 
+fn target_step(draw: &FireDraw) -> u32 {
+    (draw.phase_ticks / (f64::from(TICK_RATE) * FIXED_DT) + 1e-9).floor() as u32
+}
+
 impl Layer {
     fn target(&self) -> u32 {
-        (self.draw.phase_ticks / (f64::from(TICK_RATE) * FIXED_DT) + 1e-9).floor() as u32
+        target_step(&self.draw)
     }
 
     fn rewind(&self) -> bool {
@@ -62,24 +127,47 @@ impl Layer {
                 true,
                 self.draw.local_wind,
             )?;
+            self.collisions = CollisionHistory::default();
+            self.flow.reset_history();
             self.cycle = self.draw.cycle;
             self.step = 0;
         }
         let count = (target - self.step).min(STEPS_PER_PRESENT);
+        if count == 0 {
+            // A paused edit changes the next starting pose, never the simulation time.
+            self.collisions
+                .step(&self.bodies, self.draw.local_to_world, self.scene.grid(), 0);
+        }
         for _ in 0..count {
-            self.gpu.step(&mut self.scene).map_err(|e| e.to_string())?;
+            let boundaries = self.collisions.step(
+                &self.bodies,
+                self.draw.local_to_world,
+                self.scene.grid(),
+                target - self.step,
+            );
+            self.gpu
+                .step_with(&mut self.scene, |scene, solver| {
+                    scene.update_with_boundaries(FIXED_DT, solver, &boundaries)
+                })
+                .map_err(|e| e.to_string())?;
             self.step += 1;
+            self.flow.step(&self.gpu, &self.draw, self.step);
         }
         // Even the final step must be drawn once if a seek ended on a paused frame.
-        Ok(count != 0)
+        let readback = self.flow.capture(&self.gpu);
+        Ok(count != 0 || readback)
     }
 }
 
 #[derive(Default)]
 pub struct SceneFireRenderer {
     layers: Vec<Layer>,
+    bodies: Arc<SceneBodies>,
+    quality: Option<(QualityProfile, QualityProfile)>,
     packer: Option<LightPacker>,
     transport: Option<SmokeTransport>,
+    joint: Option<JointVolumeRenderer>,
+    history: temporal::History,
     encoded: bool,
     dirty: bool,
     warning: Option<String>,
@@ -87,6 +175,12 @@ pub struct SceneFireRenderer {
 }
 
 impl SceneFireRenderer {
+    /// Stage the matching mechanical sample. A pending streamed upload may
+    /// replace this candidate, but only prepared layers see the accepted snapshot.
+    pub fn stage_colliders(&mut self, bodies: Arc<SceneBodies>) {
+        self.bodies = bodies;
+    }
+
     pub fn pending(&self) -> bool {
         self.dirty || self.needs_redraw()
     }
@@ -98,11 +192,13 @@ impl SceneFireRenderer {
             && self
                 .layers
                 .iter()
-                .any(|l| l.rewind() || l.step != l.target())
+                .any(|l| l.rewind() || l.step != l.target() || l.flow.pending())
     }
 
     pub fn warning(&self) -> Option<&str> {
-        self.warning.as_deref()
+        self.warning
+            .as_deref()
+            .or_else(|| self.layers.iter().find_map(|l| l.collisions.warning()))
     }
 
     fn disable(&mut self, reason: String) {
@@ -110,7 +206,9 @@ impl SceneFireRenderer {
             log::warn!("{reason}");
             self.warning = Some(reason);
         }
+        self.history = Default::default();
         self.layers.clear();
+        self.joint = None;
         self.transport = None;
         self.dirty = false;
         self.encoded = false;
@@ -126,8 +224,14 @@ impl SceneFireRenderer {
         encoder: &mut wgpu::CommandEncoder,
         camera: StaticCamera,
         view: &mut crate::three_d::StaticSceneView,
+        requested_quality: QualityProfile,
     ) -> Result<bool, String> {
-        self.encoded = false;
+        self.abandon_candidate();
+        let optics = view.fire_optics();
+        self.history.optics = [
+            optics.heat_strength.to_bits(),
+            optics.smoke_detail.to_bits(),
+        ];
         view.clear_effect_lighting();
         let count: usize = inputs.iter().map(|i| i.frame.fire.len()).sum();
         if count == 0 {
@@ -144,6 +248,16 @@ impl SceneFireRenderer {
             self.disable("当前 GPU 不支持实时烟火，其他特效仍可播放".into());
             return Ok(false);
         }
+        self.quality = Some((
+            requested_quality,
+            view.applied_raster_quality()
+                .unwrap_or(QualityProfile::High),
+        ));
+        let orders = match self.quality.map(|q| q.1) {
+            Some(QualityProfile::Balanced) => 2,
+            Some(QualityProfile::Low) => 1,
+            _ => 3,
+        };
         let mut next = Vec::with_capacity(count);
         for input in inputs {
             for draw in &input.frame.fire {
@@ -175,6 +289,10 @@ impl SceneFireRenderer {
                         scene,
                         gpu,
                         lights: None,
+                        bodies: self.bodies.clone(),
+                        collisions: CollisionHistory::default(),
+                        last_ray_budget: None,
+                        flow: Default::default(),
                         step: 0,
                         cycle: draw.cycle,
                     }
@@ -201,12 +319,31 @@ impl SceneFireRenderer {
                         .configure(super::options(&draw.definition))
                         .map_err(|e| e.to_string())?;
                 }
+                layer.bodies = self.bodies.clone();
                 layer.gpu.begin_scene_frame();
+                layer.gpu.set_scene_orders(orders);
+                layer.flow.stage(draw, &input.frame.particles);
                 layer.draw = draw.clone();
                 next.push(layer);
             }
         }
+        // Keep emitter admission, scattering slots and the coefficient sum
+        // independent of snapshot iteration order and camera motion.
+        next.sort_by(|a, b| (a.instance, &a.draw.system).cmp(&(b.instance, &b.draw.system)));
         self.layers = next;
+        let ready = self
+            .layers
+            .iter()
+            .filter(|l| l.step != 0 && !l.rewind() && l.draw.tint[3] > 0.)
+            .count();
+        if ready < 2 {
+            self.joint = None;
+        } else if self.joint.is_none() {
+            self.joint = Some(
+                JointVolumeRenderer::new(context.device(), context.queue())
+                    .map_err(|e| e.to_string())?,
+            );
+        }
         // A non-luminous grid still receives directional and neighbouring fire light.
         let emits = |layer: &Layer| {
             let light = layer.draw.definition.lighting;
@@ -216,6 +353,19 @@ impl SceneFireRenderer {
                 && layer.step != 0
                 && !layer.rewind()
         };
+        let optics = view.fire_optics();
+        for layer in &mut self.layers {
+            if layer.step != 0
+                && !layer.rewind()
+                && layer.draw.tint[3] > 0.
+                && let Some(heat) = layer
+                    .gpu
+                    .prepare_optics(&layer.scene, encoder, camera, &layer.draw, optics)
+                    .map_err(|e| e.to_string())?
+            {
+                view.heat_sources.push(heat);
+            }
+        }
         if let Some(transport) = &mut self.transport {
             transport.begin_frame();
         }
@@ -291,7 +441,7 @@ impl SceneFireRenderer {
             }
         }
         if let (Some(transport), Some(lights)) = (&mut self.transport, shared_lights) {
-            transport.finish_frame(context.queue(), lights);
+            transport.finish_frame(context.queue(), lights, orders);
         } else {
             self.transport = None;
         }
@@ -308,32 +458,79 @@ impl SceneFireRenderer {
         if let Some(transport) = &mut self.transport {
             transport.encode(encoder);
         }
-        // Composite the more distant grids first. The scene's opaque depth clips each ray.
-        let distance = |l: &Layer| {
-            let p = l.draw.local_to_world[3];
-            (0..3)
-                .map(|i| (p[i] - camera.origin[i]) * camera.forward[i])
-                .sum::<f64>()
-        };
-        self.layers
-            .sort_by(|a, b| distance(b).total_cmp(&distance(a)));
+        let mut media = Vec::new();
+        let (requested, effective) = self
+            .quality
+            .unwrap_or((QualityProfile::High, QualityProfile::High));
+        let destination = hdr;
+        let target = self.history.start(
+            encoder,
+            camera,
+            destination,
+            (requested, effective),
+            &self.layers,
+        );
+        let hdr = target.as_ref().unwrap_or(destination);
         for layer in &mut self.layers {
-            if layer.step == 0 || layer.rewind() {
+            if layer.step == 0 || layer.rewind() || layer.draw.tint[3] == 0. {
                 continue;
             }
             layer
                 .gpu
-                .encode_transformed(
-                    &layer.scene,
-                    encoder,
-                    camera,
-                    layer.draw.local_to_world,
-                    layer.draw.tint,
-                    hdr,
-                    depth,
-                )
+                .set_history_target(target.is_some() && self.joint.is_none());
+            let budget = self.history.budget(layer);
+            if self.joint.is_some() {
+                if let Some(domain) = layer
+                    .gpu
+                    .prepare_joint_transformed(
+                        &layer.scene,
+                        encoder,
+                        camera,
+                        layer.draw.local_to_world,
+                        layer.draw.tint,
+                        hdr,
+                        depth,
+                        budget.ray_step_limit,
+                    )
+                    .map_err(|e| e.to_string())?
+                {
+                    media.push(domain);
+                }
+            } else {
+                layer
+                    .gpu
+                    .encode_transformed_with_ray_limit(
+                        &layer.scene,
+                        encoder,
+                        camera,
+                        layer.draw.local_to_world,
+                        layer.draw.tint,
+                        hdr,
+                        depth,
+                        budget.ray_step_limit,
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+            if layer.last_ray_budget != Some(budget) {
+                budget.log(layer.instance, layer.step);
+                layer.last_ray_budget = Some(budget);
+            }
+        }
+        if let Some(joint) = &mut self.joint {
+            joint.set_history_target(target.is_some());
+            let inverse = crate::fire_preview::scene_inverse(camera).map_err(|e| e.to_string())?;
+            joint
+                .encode(encoder, inverse.to_cols_array_2d(), hdr, depth, &media)
                 .map_err(|e| e.to_string())?;
         }
+        self.history.finish(
+            encoder,
+            destination,
+            depth,
+            &self.layers,
+            self.transport.is_some(),
+            self.joint.as_ref().map_or(0, |j| j.memory_bytes()),
+        );
         Ok(())
     }
 
@@ -348,6 +545,7 @@ impl SceneFireRenderer {
         if !std::mem::take(&mut self.encoded) {
             return;
         }
+        self.history.presented();
         self.dirty = false;
         for layer in &mut self.layers {
             match layer.presented() {
@@ -358,6 +556,30 @@ impl SceneFireRenderer {
                     break;
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fire_quality_keeps_high_authored_and_limits_camera_rays_by_effective_tier() {
+        use QualityProfile::*;
+        for (authored, medium, low) in [(8, 8, 8), (9, 8, 8), (129, 65, 33), (1024, 512, 256)] {
+            assert_eq!(
+                FireRayBudget::resolve(High, High, authored).ray_step_limit,
+                None
+            );
+            assert_eq!(
+                FireRayBudget::resolve(High, Balanced, authored).ray_step_limit,
+                Some(medium)
+            );
+            assert_eq!(
+                FireRayBudget::resolve(High, Low, authored).ray_step_limit,
+                Some(low)
+            );
         }
     }
 }

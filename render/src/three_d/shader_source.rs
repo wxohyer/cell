@@ -3,13 +3,13 @@ const NO_SHADOW: &str = "fn direct_shadow(world:vec3<f32>,normal:vec3<f32>,light
 fn environment_visibility(world:vec3<f32>,normal:vec3<f32>,receive:f32)->f32{return 1.0;}";
 pub fn static_preview_shader_source(shadowed: bool) -> String {
     let shadow = if shadowed {
-        concat!(
-            include_str!("shadow/point_projection.wgsl"),
-            "\n",
-            include_str!("shadow_sample.wgsl")
-        )
+        [
+            cell_fire::engine::scattering::POINT_PROJECTION,
+            include_str!("shadow_sample.wgsl"),
+        ]
+        .join("\n")
     } else {
-        NO_SHADOW
+        NO_SHADOW.to_owned()
     };
     format!(
         "{}\n{}\n{}\n{}",

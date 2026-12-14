@@ -30,7 +30,7 @@ fn scatteredFire(box: FireProBox, p: vec3f) -> vec3f {
     let viewRay = incoming * inverseSqrt(max(dot(incoming,incoming), 1e-10));
     var result = vec3f(0.);
     let own = u32(scattering.attenuation.w);
-    if own != 0u {
+    if own != 0u && media.info.y >= 2u {
         let uv = (media.grids[own-1u].toGrid * vec4f(position,1.)).xyz;
         result = textureSampleLevel(scatteredLight,linearSampler,slabUV(uv,own-1u),0.).rgb;
     }
@@ -38,8 +38,18 @@ fn scatteredFire(box: FireProBox, p: vec3f) -> vec3f {
         let localSun = normalize((scattering.view_to_local * scattering.sun).xyz);
         let toEdge = localSun * exitDistance(box,p,localSun);
         let sunPhase = scatteringPhase(dot(viewRay,scattering.sun.xyz));
-        let visibility = mediaVisibility(position,scattering.sun.xyz,1e20,own);
+        let visibility = sunVisibility(position) * mediaVisibility(position,scattering.sun.xyz,1e20,own);
         result += scattering.irradiance.xyz * (sunPhase * smokeTransmission(box,p,toEdge) * visibility);
+    }
+    for (var i = 0u; i < 4u; i++) {
+        let lamp = scattering.lamps[i];
+        if lamp.positionKind.w == 0. { break; }
+        let delta = lamp.positionKind.xyz - position;
+        let energy = sceneRadiance(lamp,delta);
+        if !any(energy > vec3f(0.)) { continue; }
+        let local = (scattering.view_to_local * vec4f(delta,0.)).xyz;
+        let phase = scatteringPhase(dot(viewRay,delta) * inverseSqrt(max(dot(delta,delta),1e-10)));
+        result += energy * (phase * smokeTransmission(box,p,local) * mediaVisibility(position,delta,1.,own));
     }
     for (var i = 0u; i < 4u; i++) {
         if scattering.kinds[i] == 0u { break; }
@@ -56,7 +66,8 @@ fn scatteredFire(box: FireProBox, p: vec3f) -> vec3f {
         let attenuation = (1. - ratio * ratio) / soft;
         let localDelta = (scattering.view_to_local * vec4f(toLight,0.)).xyz;
         let transmittance = smokeTransmission(box, p, localDelta)
-            * mediaVisibility(position,toLight,1.,own);
+            * mediaVisibility(position,toLight,1.,own)
+            * pointVisibility(-toLight,range,scattering.shadowSlots[i]);
         var energy = point.color_intensity.rgb * point.color_intensity.w;
         if scattering.kinds[i] == 2u {
             // The final volume composite already applies this emitter's tint.

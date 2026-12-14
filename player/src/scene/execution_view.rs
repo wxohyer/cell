@@ -18,8 +18,14 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct SceneExecutionView {
     gpu: Option<RuntimeGpu>,
+    particle_flow_weight: Option<f32>,
+    fire_view: render::fire_scene::FireViewOptions,
     initialization_deferred: bool,
+    fire_optics: FireOptics,
+    bloom: bool,
     quality_override: Option<QualityProfile>,
+    #[cfg(test)]
+    test_display_override: Option<cell_3d::display::DisplayRequest>,
     camera_plan: Option<crate::scene::camera::RunCameraPlan>,
 }
 /// Each eye owns its render target and camera. Both consume the exact same
@@ -114,6 +120,7 @@ struct RuntimeGpu {
     effects: EffectRenderer,
     fire: render::fire_scene::SceneFireRenderer,
     fluid: render::fluid_scene::SceneFluidRenderer,
+    colliders_pending: bool,
     gaussian: GaussianRenderer,
     gaussian_source: Option<Arc<cell_3d::gaussian::GaussianCloud>>,
     sample: Option<cell_3d::runtime::TimeSample>,
@@ -385,6 +392,31 @@ impl render::three_d::SceneRenderSource for CompositeResources<'_> {
 }
 
 impl SceneExecutionView {
+    /// Blend between analytic and advected particles without changing playback.
+    pub fn set_particle_flow_weight(&mut self, weight: f32) {
+        self.particle_flow_weight = Some(weight);
+        if let Some(gpu) = &mut self.gpu {
+            gpu.rendered = None;
+            gpu.deferred_frame = true;
+        }
+    }
+
+    /// View-local controls. No simulation, document or project state is changed.
+    pub fn set_fire_view_options(&mut self, options: render::fire_scene::FireViewOptions) {
+        if self.fire_view != options {
+            self.fire_view = options;
+            if let Some(gpu) = &mut self.gpu {
+                gpu.fire.reset_history();
+                gpu.rendered = None;
+                gpu.deferred_frame = true;
+            }
+        }
+    }
+
+    pub fn presented_fire_stats(&self) -> Option<&render::fire_scene::FireViewStats> {
+        self.gpu.as_ref()?.fire.presented_stats()
+    }
+
     /// Host-only preference. Invalidate the picture, not the accepted simulation
     /// sample, upload progress, shared geometry or already presented interaction.
     pub fn set_raster_quality(&mut self, quality: QualityProfile) {
@@ -399,6 +431,19 @@ impl SceneExecutionView {
     }
     pub fn raster_quality(&self) -> QualityProfile {
         self.quality_override.unwrap_or(QualityProfile::High)
+    }
+    /// Visual settings are scoped to this eye and survive disposable GPU rebuilds.
+    pub fn set_fire_optics(&mut self, controls: FireOptics, bloom: bool) {
+        let controls = controls.bounded();
+        if self.fire_optics == controls && self.bloom == bloom {
+            return;
+        }
+        self.fire_optics = controls;
+        self.bloom = bloom;
+        if let Some(gpu) = &mut self.gpu {
+            gpu.rendered = None;
+            gpu.deferred_frame = true;
+        }
     }
     pub fn last_encoded_stats(&self) -> Option<StaticViewStats> {
         self.gpu.as_ref()?.view.last_encoded_stats()
@@ -552,6 +597,9 @@ impl SceneExecutionView {
         view_camera: ViewCameraSource,
         textures: &WorldTextures,
     ) -> Result<(), String> {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.fire.abandon_candidate();
+        }
         self.initialization_deferred = false;
         if let Some(gpu) = &mut self.gpu {
             gpu.fluid.mark_encoded(false);
@@ -581,7 +629,21 @@ impl SceneExecutionView {
         }
         let domain = frame.context.device_resources();
         let max_dimension = frame.context.device().limits().max_texture_dimension_2d;
-        let plan = runtime_plan(projection, self.raster_quality(), max_dimension)?;
+        let plan =
+            runtime_plan_with_bloom(projection, self.raster_quality(), max_dimension, self.bloom)?;
+        #[cfg(test)]
+        let plan = match self.test_display_override {
+            Some(request) => ResolvedRenderPlan::resolve(
+                request,
+                RenderPolicyCapabilities {
+                    max_dimension,
+                    ..Default::default()
+                },
+                RenderPolicyBudget::default(),
+            )
+            .map_err(|e| e.to_string())?,
+            None => plan,
+        };
         if self
             .gpu
             .as_ref()
@@ -637,6 +699,7 @@ impl SceneExecutionView {
                 effects,
                 fire: Default::default(),
                 fluid: Default::default(),
+                colliders_pending: false,
                 gaussian,
                 gaussian_source,
                 sample: None,
@@ -701,6 +764,7 @@ impl SceneExecutionView {
                     .begin_streamed_update(&ready_projection, &resources)
             }
             .map_err(|e| e.to_string())?;
+            gpu.colliders_pending = true;
             gpu.sample = sample;
             gpu.sample_epoch = Some(sample_epoch);
             gpu.residency = Some(source.residency_generation);
@@ -750,6 +814,23 @@ impl SceneExecutionView {
             // Keep the previous complete image. Mixing the new FX sample with an old mechanical
             // pose would desynchronize the teaching scene. Only the Host pumps the device queue.
             return Ok(());
+        }
+        if std::mem::take(&mut gpu.colliders_pending)
+            && snapshot
+                .effect_inputs
+                .iter()
+                .any(|i| !i.frame.fire.is_empty())
+        {
+            let accepted = gpu
+                .renderer
+                .scene_draw_identities()
+                .collect::<std::collections::BTreeSet<_>>();
+            gpu.fire
+                .stage_colliders(super::scene_effects::freeze_fire_colliders(
+                    projection,
+                    &resources.sources,
+                    |id| accepted.contains(id),
+                ));
         }
         let (width, height) = target_size(
             size,
@@ -842,10 +923,14 @@ impl SceneExecutionView {
         } else {
             None
         };
+        let particles = gpu.fire.particle_projection(
+            &snapshot.effect_inputs,
+            self.particle_flow_weight.unwrap_or(1.),
+        );
         let Some(effects) = gpu
             .effects
             .prepare_managed_with_budget(
-                &snapshot.effect_inputs,
+                &particles.inputs(),
                 EffectCamera {
                     scene: camera,
                     right: camera_pose.right,
@@ -940,6 +1025,16 @@ impl SceneExecutionView {
         } else {
             None
         };
+        gpu.fire.configure_history(
+            frame.context,
+            gpu.renderer.consumer(),
+            self.fire_view,
+            match self.camera_plan.as_ref() {
+                Some(crate::scene::camera::RunCameraPlan::Authored(id)) => Some(*id),
+                _ => None,
+            },
+            snapshot.sample.request_generation,
+        );
         let mut overlay_error = None;
         let Some(_) = gpu.fluid.prepare(
             frame.context,
@@ -954,12 +1049,14 @@ impl SceneExecutionView {
             gpu.deferred_frame = true;
             return Ok(());
         };
+        gpu.view.set_fire_optics(self.fire_optics);
         let fire = gpu.fire.prepare(
             frame.context,
             &snapshot.effect_inputs,
             frame.encoder,
             camera,
             &mut gpu.view,
+            gpu.plan.requested.quality,
         )?;
         let result = if effects.has_volumes() || world_draw.is_some() || fire {
             gpu.renderer.encode_with_linear_depth_overlay(
@@ -1031,6 +1128,7 @@ impl SceneExecutionView {
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        gpu.fire.pin_history(frame.pins)?;
         gpu.fire.mark_encoded(result.is_ok());
         gpu.fluid.mark_encoded(result.is_ok());
         if result.is_ok() {
@@ -1061,15 +1159,26 @@ impl SceneExecutionView {
     }
 }
 
+#[cfg(test)]
 fn runtime_plan(
     projection: &cell_3d::projection::SceneProjection,
     quality: QualityProfile,
     max_dimension: u32,
 ) -> Result<ResolvedRenderPlan, String> {
+    runtime_plan_with_bloom(projection, quality, max_dimension, false)
+}
+
+fn runtime_plan_with_bloom(
+    projection: &cell_3d::projection::SceneProjection,
+    quality: QualityProfile,
+    max_dimension: u32,
+    bloom: bool,
+) -> Result<ResolvedRenderPlan, String> {
     use cell_3d::display::{DisplayPreset, DisplayRequest, LightingSource, ViewPurpose};
     let mut request =
         DisplayRequest::preset(DisplayPreset::RuntimeQuality, ViewPurpose::RunPreview);
     request.quality = quality;
+    request.bloom = bloom;
     // Imported/static teaching scenes often have no authored light. Studio defaults belong only
     // to this observation view; even a Point-only authored rig retains its original lighting.
     if projection.lights.is_empty() && projection.area_lights.is_empty() {

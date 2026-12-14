@@ -47,7 +47,7 @@ impl Default for RenderPolicyCapabilities {
             flat_color: true,
             studio_ibl: true,
             shadows: true,
-            bloom: false,
+            bloom: true,
             max_dimension: 8192,
         }
     }
@@ -237,6 +237,7 @@ impl ResolvedRenderPlan {
         // deferred IBL upload must not change how the previous view is resolved.
         view.set_directional_shadows(shadows)?;
         view.set_raster_quality(self.actual.quality);
+        view.set_bloom(self.actual.bloom);
         view.set_preview_light_intensity(self.actual.studio_light_intensity)?;
         view.scene_lights_enabled = self.actual.lighting == LightingSource::Scene;
         view.set_shading(ShadingSettings {
@@ -349,6 +350,18 @@ mod tests {
         }
     }
     #[test]
+    fn bloom_request_is_admitted_independently_of_exposure() {
+        let mut request =
+            DisplayRequest::preset(DisplayPreset::RuntimeQuality, ViewPurpose::RunPreview);
+        request.bloom = true;
+        let plan =
+            ResolvedRenderPlan::resolve(request, Default::default(), Default::default()).unwrap();
+        assert!(plan.actual.bloom);
+        assert_eq!(plan.actual.exposure, request.exposure);
+        assert!(!plan.reasons.contains(&RenderPolicyReason::BloomUnavailable));
+    }
+
+    #[test]
     fn resolved_demand_reports_fallback_and_budget_constraints() {
         let mut request = DisplayRequest::preset(DisplayPreset::EditFast, ViewPurpose::RunPreview);
         let plan = ResolvedRenderPlan::resolve(
@@ -373,6 +386,7 @@ mod tests {
             request,
             RenderPolicyCapabilities {
                 studio_ibl: false,
+                bloom: false,
                 max_dimension: 1024,
                 ..Default::default()
             },

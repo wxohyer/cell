@@ -27,8 +27,11 @@ use std::{
 pub struct ScenePreview {
     pub scene_evaluations: usize,
     gpu: Option<PreviewGpu>,
+    particle_flow_weight: Option<f32>,
+    fire_view: render::fire_scene::FireViewOptions,
     palette: ViewportPalette,
     display_request: Option<cell_3d::display::DisplayRequest>,
+    fire_optics: render::three_d::FireOptics,
     pub selected: Option<SceneEntityId>,
     pub hover_probe: Option<(Vec2, Rect)>,
     hover_key: Option<(Vec2, Rect, StaticCamera)>,
@@ -171,6 +174,30 @@ struct PreviewGpu {
         u64,
     )>,
 }
+
+impl PreviewGpu {
+    fn stage_fire_colliders(&mut self) {
+        if self
+            .accepted_effects
+            .inputs()
+            .iter()
+            .any(|i| !i.frame.fire.is_empty())
+        {
+            let bodies = self
+                .accepted_source
+                .as_ref()
+                .map_or_else(Default::default, |s| {
+                    cell_player::scene::scene_effects::freeze_fire_colliders(
+                        &self.ready_projection,
+                        &[s.runtime_snapshot().as_ref()],
+                        |_| true,
+                    )
+                });
+            self.fire.stage_colliders(bodies);
+        }
+    }
+}
+
 #[derive(Clone)]
 /// 绑定精确作者身份的临时组件参数覆盖，只用于视图候选准备。
 pub struct ParameterPreview {
@@ -183,6 +210,20 @@ pub struct ParameterPreview {
     pub kind: SceneComponentKind,
 }
 impl ScenePreview {
+    /// View-local controls. No simulation, document or project state is changed.
+    pub fn set_fire_view_options(&mut self, options: render::fire_scene::FireViewOptions) {
+        if self.fire_view != options {
+            self.fire_view = options;
+            if let Some(gpu) = &mut self.gpu {
+                gpu.fire.reset_history();
+            }
+        }
+    }
+
+    pub fn presented_fire_stats(&self) -> Option<&render::fire_scene::FireViewStats> {
+        self.gpu.as_ref()?.fire.presented_stats()
+    }
+
     /// 捕获最后成功编码的完整图像，不捕获待处理导航请求。
     pub fn capture_editor_view(&self) -> Result<cell_player::scene::camera::EditorViewSnapshot, String> {
         self.gpu
@@ -239,6 +280,11 @@ impl ScenePreview {
         self.gpu_budget_deferred = false;
         self.gpu_prepare_warning = None;
     }
+    /// View-only comparison. The accepted frame and 60 Hz simulation are unchanged.
+    pub fn set_particle_flow_weight(&mut self, weight: f32) {
+        self.particle_flow_weight = Some(weight);
+    }
+
     pub fn fire_needs_redraw(&self) -> bool {
         self.gpu
             .as_ref()
@@ -283,6 +329,17 @@ impl ScenePreview {
         true
     }
 
+    /// Runtime-only visual controls. Bloom enablement stays in DisplayRequest.
+    pub fn set_fire_optics(&mut self, controls: render::three_d::FireOptics) {
+        let controls = controls.bounded();
+        if self.fire_optics != controls {
+            self.fire_optics = controls;
+            if let Some(gpu) = &mut self.gpu {
+                gpu.commit_rejection = None;
+            }
+        }
+    }
+
     pub fn set_display_request(
         &mut self,
         request: cell_3d::display::DisplayRequest,
@@ -299,6 +356,18 @@ impl ScenePreview {
         }
         Ok(())
     }
+    /// Host quality preference. Preserve lighting, authored assets and the presentation clock.
+    pub fn set_display_quality(&mut self, quality: cell_3d::display::QualityProfile) {
+        let mut request = self.display_request();
+        if request.quality != quality {
+            request.quality = quality;
+            self.display_request = Some(request);
+            if let Some(gpu) = &mut self.gpu {
+                gpu.commit_rejection = None;
+            }
+        }
+    }
+
     pub fn display_request(&self) -> cell_3d::display::DisplayRequest {
         self.display_request
             .unwrap_or_else(Self::default_display_request)
@@ -777,6 +846,9 @@ impl ScenePreview {
         bounds: Rect,
         snapshot: Option<&Arc<SceneResourceSnapshot>>,
     ) -> Result<bool, String> {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.fire.abandon_candidate();
+        }
         self.gpu_budget_deferred = false;
         if let Some(gpu) = &mut self.gpu {
             gpu.fluid.mark_encoded(false);
@@ -1021,6 +1093,7 @@ impl ScenePreview {
             if residency_only_unchanged {
                 gpu.accepted_source = snapshot.cloned();
                 gpu.accepted_effects = self.effects.freeze_frame();
+                gpu.stage_fire_colliders();
                 gpu.prepared_residency = key.residency;
                 gpu.prepared_evaluation_revision = key.evaluation_revision;
                 gpu.requested_gpu_key = Some(key);
@@ -1097,6 +1170,7 @@ impl ScenePreview {
                     gpu.prepared_evaluation_revision = accepted.key.evaluation_revision;
                     gpu.accepted_source = accepted.source;
                     gpu.accepted_effects = accepted.effects;
+                    gpu.stage_fire_colliders();
                     self.hover_key = None;
                 }
                 Ok(false) => {}
@@ -1131,14 +1205,17 @@ impl ScenePreview {
             self.gpu_budget_deferred = true;
             return Ok(false);
         }
+        let inputs = gpu.accepted_effects.inputs();
+        let particles = gpu
+            .fire
+            .particle_projection(&inputs, self.particle_flow_weight.unwrap_or(1.));
         if self.fit_requested {
+            let bounds = self
+                .effects
+                .bounds
+                .or_else(|| snapshot.and_then(|s| s.projection.bounds));
             self.orbit
-                .fit(
-                    self.effects
-                        .bounds
-                        .or_else(|| snapshot.and_then(|s| s.projection.bounds)),
-                    size,
-                )
+                .fit(particles.extend_bounds(bounds), size)
                 .map_err(|e| e.to_string())?;
             self.fit_requested = false;
         }
@@ -1371,11 +1448,10 @@ impl ScenePreview {
         } else {
             None
         };
-        let inputs = gpu.accepted_effects.inputs();
         let prepared = gpu
             .effects_renderer
             .prepare_managed_with_budget(
-                &inputs,
+                &particles.inputs(),
                 render::effects::EffectCamera {
                     scene: camera,
                     right: camera_pose.right,
@@ -1399,6 +1475,13 @@ impl ScenePreview {
             camera,
             clear: ViewportPalette::linear(self.palette.background).map(f64::from),
         };
+        gpu.fire.configure_history(
+            frame.context,
+            gpu.renderer.consumer(),
+            self.fire_view,
+            self.observing_camera,
+            sample.request_generation,
+        );
         let mut overlay_error = None;
         if gpu
             .fluid
@@ -1416,9 +1499,15 @@ impl ScenePreview {
             self.gpu_budget_deferred = true;
             return Ok(false);
         }
-        let fire =
-            gpu.fire
-                .prepare(frame.context, &inputs, frame.encoder, camera, &mut gpu.view)?;
+        gpu.view.set_fire_optics(self.fire_optics);
+        let fire = gpu.fire.prepare(
+            frame.context,
+            &inputs,
+            frame.encoder,
+            camera,
+            &mut gpu.view,
+            plan.requested.quality,
+        )?;
         let result = if prepared.has_volumes() || fire {
             gpu.renderer.encode_with_editor_and_linear_depth_overlay(
                 &mut gpu.view,
@@ -1488,6 +1577,7 @@ impl ScenePreview {
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        gpu.fire.pin_history(frame.pins)?;
         gpu.fire.mark_encoded(result.is_ok());
         gpu.fluid.mark_encoded(result.is_ok());
         if result.is_ok() {

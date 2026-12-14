@@ -62,6 +62,34 @@ fn listed(group: vec3u, result: ptr<function, ListedBrick>) -> bool {
   return index < activeBricks[0] && slotted(activeBricks[1u + index], result);
 }
 
+// A local-space ripple transported by the actual staggered velocity field.
+// Each phase fades completely before its advection window wraps. No density
+// appears outside the reconstructed support; all receivers see the same copy.
+@group(0) @binding(31) var flowVelocity: texture_3d<f32>;
+@group(0) @binding(32) var<uniform> flowDetail: vec4f;
+fn flowPattern(p: vec3f) -> f32 {
+  return sin(dot(p, vec3f(.83, .54, -.47))) * sin(dot(p, vec3f(.32, -.74, .67)));
+}
+
+fn flowDensity(box: FireProBox, shift: u32, cell: vec3i, value: f32) -> f32 {
+  if flowDetail.x <= 0.0 || value <= .002 { return value; }
+  let position = vec3f(cell) + .5;
+  let vShift = fireProPoolShift(textureDimensions(fields).x, textureDimensions(flowVelocity).x, fieldShift());
+  let vCell = position * exp2(f32(vShift) - f32(shift));
+  let velocity = vec3f(
+    fireProField(flowVelocity, linearSampler, pages, box, vShift, vCell - vec3f(.5, 0, 0)).x,
+    fireProField(flowVelocity, linearSampler, pages, box, vShift, vCell - vec3f(0, .5, 0)).y,
+    fireProField(flowVelocity, linearSampler, pages, box, vShift, vCell - vec3f(0, 0, .5)).z);
+  let metres = u.grid.x * exp2(f32(fieldShift() - shift));
+  let flow = velocity * (.5 / metres);
+  let displacement = flow * min(1.0, 6.0 / max(.001, length(flow)));
+  let a = flowDetail.y;
+  let b = fract(a + .5);
+  let ripple = mix(flowPattern(position - displacement * b), flowPattern(position - displacement * a),
+      1.0 - abs(2.0 * a - 1.0));
+  return value * (1.0 + flowDetail.x * ripple * smoothstep(.002, .04, value));
+}
+
 // A rendering-only copy: smoke gets the separable [1,2,1]/4 filter in each axis;
 // heat, flame lifetime and fuel retain their original values. Eight half-cell-offset
 // trilinear fetches evaluate the 27-cell stencil. Read world neighbors through the
@@ -98,7 +126,7 @@ fn smoothSmoke(
         shift,
         vec3f(cell) + offset).x;
     }
-    textureStore(renderFieldOutput, origin + local, vec4f(max(0.0, density * .125), original.yzw));
+    textureStore(renderFieldOutput, origin + local, vec4f(flowDensity(work.box, shift, cell, max(0.0, density * .125)), original.yzw));
   }
 }
 
@@ -128,7 +156,7 @@ fn smoothCoarseSmoke(
       density += fireProField(smokeDensity, linearSampler, pages, work.box, shift,
         vec3f(cell) + offset).x;
     }
-    textureStore(renderSmokeOutput, origin + local, vec4f(max(0.0, density * .125), 0, 0, 0));
+    textureStore(renderSmokeOutput, origin + local, vec4f(flowDensity(work.box, shift, cell, max(0.0, density * .125)), 0, 0, 0));
   }
 }
 

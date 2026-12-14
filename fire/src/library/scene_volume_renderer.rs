@@ -11,6 +11,8 @@ use super::{
 use crate::engine::volume_lighting::{OpticalParameters, RenderSource, VolumeLighting};
 use crate::gpu_timing::GpuTiming;
 
+pub mod joint;
+
 const MARCH: &str = concat!(
     include_str!("../engine/shaders/fire-emission.wgsl"),
     "\n",
@@ -22,6 +24,9 @@ const MARCH: &str = concat!(
     "\n",
     include_str!("../engine/shaders/volume-march.wgsl"),
 );
+
+mod optics;
+pub use optics::{HeatSource, heat_shader_source};
 
 const DEFAULT_MATERIAL: &str = r"
 fn volumeMaterial(f: vec4f, albedo: vec3f, position: vec3f, params: vec4f) -> VolumeMaterial {
@@ -108,6 +113,10 @@ pub struct SceneVolumeRenderer {
     smoke_params: Option<SmokeParams>,
     device: wgpu::Device,
     volume: wgpu::RenderPipeline,
+    // The temporal layer owns its alpha. Direct rendering still honours the caller's mask.
+    history_variant: Option<(wgpu::ShaderModule, wgpu::PipelineLayout)>,
+    history_pipeline: Option<wgpu::RenderPipeline>,
+    history_target: bool,
     slice_pipeline: wgpu::ComputePipeline,
     frame_uniform: wgpu::Buffer,
     slice_uniform: wgpu::Buffer,
@@ -118,6 +127,8 @@ pub struct SceneVolumeRenderer {
     debug: DebugField,
     debug_bricks: bool,
     tint: [f32; 4],
+    camera_ray_step_limit: Option<u32>,
+    scene_orders: u32,
     timing: Option<GpuTiming>,
 }
 
@@ -211,31 +222,10 @@ impl SceneVolumeRenderer {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let volume = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("体积合成"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("volume_vertex"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("volume_fragment"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask,
-                })],
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let volume = Self::pipeline(device, &shader, &layout, target_format, write_mask);
+        let history_variant = (target_format == wgpu::TextureFormat::Rgba16Float
+            && !write_mask.contains(wgpu::ColorWrites::ALPHA))
+        .then_some((shader, layout));
         let slice_shader = make_shader(
             "半分辨率体积切片",
             &[
@@ -308,6 +298,9 @@ impl SceneVolumeRenderer {
         Ok(Self {
             device: device.clone(),
             volume,
+            history_variant,
+            history_pipeline: None,
+            history_target: false,
             slice_pipeline,
             smoke_params: None,
             frame_uniform: uniform(size_of::<FrameUniform>() as u64, "体积帧参数"),
@@ -319,8 +312,64 @@ impl SceneVolumeRenderer {
             debug: DebugField::Beauty,
             debug_bricks: false,
             tint: [1.; 4],
+            camera_ray_step_limit: None,
+            scene_orders: 3,
             timing: GpuTiming::new(device, queue, &["体积光照", "射线切片", "体积合成"]),
         })
+    }
+
+    fn pipeline(
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        layout: &wgpu::PipelineLayout,
+        target_format: wgpu::TextureFormat,
+        write_mask: wgpu::ColorWrites,
+    ) -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("体积合成"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("volume_vertex"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("volume_fragment"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+
+    /// Only for a private transparent intermediate. The final HDR pass keeps host alpha.
+    pub fn set_history_target(&mut self, enabled: bool) {
+        self.history_target = enabled;
+        if enabled && let Some((shader, layout)) = self.history_variant.take() {
+            self.history_pipeline = Some(Self::pipeline(
+                &self.device,
+                &shader,
+                &layout,
+                wgpu::TextureFormat::Rgba16Float,
+                wgpu::ColorWrites::ALL,
+            ));
+        }
+    }
+
+    /// Borrow after encoding this frame's volume. Rebind after every directory change.
+    pub fn motion_directory(&self) -> Option<(&wgpu::Texture, &wgpu::Texture)> {
+        let (pages, boxes, _, _) = self.lighting.render_textures()?;
+        Some((pages, boxes))
     }
 
     pub fn set_debug(&mut self, field: DebugField) {
@@ -330,6 +379,29 @@ impl SceneVolumeRenderer {
     /// RGB 调制辐亮度，alpha 淡出整个预乘体积。该参数不改变模拟场或光照缓存。
     pub fn set_instance_tint(&mut self, tint: [f32; 4]) {
         self.tint = tint;
+    }
+
+    /// Apply before both field preparation and the camera pass. The solver grid never changes.
+    pub fn set_scene_orders(&mut self, orders: u32) {
+        self.scene_orders = orders.clamp(1, 3);
+    }
+
+    fn light_grid(
+        &self,
+        authored: crate::engine::pool_layout::GridDivisor,
+    ) -> crate::engine::pool_layout::GridDivisor {
+        use crate::engine::pool_layout::GridDivisor::*;
+        match (self.scene_orders, authored) {
+            (1, _) => Quarter,
+            (2, Full) => Half,
+            _ => authored,
+        }
+    }
+
+    /// A presentation-only cap shared by direct and half-resolution camera marching.
+    /// The authored sampling setting, light transport and solver are unaffected.
+    pub fn set_camera_ray_step_limit(&mut self, limit: Option<u32>) {
+        self.camera_ray_step_limit = limit.map(|steps| steps.clamp(8, 1024));
     }
 
     pub fn show_bricks(&mut self, enabled: bool) {
@@ -406,7 +478,7 @@ impl SceneVolumeRenderer {
             encoder,
             source,
             optics,
-            options.rendering.lighting_divisor,
+            self.light_grid(options.rendering.lighting_divisor),
         )?;
         let smoke = smoke_slot.and_then(|slot| {
             SmokeGrid::prepare(
@@ -431,6 +503,67 @@ impl SceneVolumeRenderer {
             )?
         };
         Ok(SceneLighting { lights, smoke })
+    }
+
+    // Both camera paths must consume this frame's pending scattering exactly once.
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_camera(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &RenderSource<'_>,
+        grid: SimulationGrid,
+        options: SimulationOptions,
+        view: &VolumeView<'_>,
+        camera_ray_step_limit: Option<u32>,
+        timed: bool,
+    ) -> Result<SliceUniform> {
+        let optics = optical_parameters(source, grid, options, view.sunlight);
+        let [sr, sg, sb] = options.smoke.color;
+        let scene_lit = self.lighting.has_scene_lighting();
+        self.lighting.encode(
+            queue,
+            encoder,
+            source,
+            optics,
+            self.light_grid(options.rendering.lighting_divisor),
+            if timed {
+                self.timing.as_ref().and_then(|timer| timer.compute(0))
+            } else {
+                None
+            },
+        )?;
+        Ok(SliceUniform {
+            inverse_view_projection: view.inverse_view_projection,
+            optical: optics.optical,
+            light: optics.light,
+            // 相机与切片在烟雾向量的第四通道读取火焰消光。烟尘发光单独传入。
+            smoke: [sr, sg, sb, options.flame.opacity],
+            fire: optics.fire,
+            grid: [
+                grid.voxel_size,
+                optics.grid[1],
+                source.boxes.len() as f32,
+                options.flame.opacity,
+            ],
+            // The scene key is already integrated into incident RGB. Empty
+            // bricks have unit directional visibility, so suppress the preview key here.
+            scene_light: if scene_lit {
+                [0.; 4]
+            } else {
+                view.sunlight_color
+            },
+            ambient_light: view.ambient,
+            sampling: [
+                camera_ray_step_limit.map_or(options.rendering.ray_steps, |limit| {
+                    options.rendering.ray_steps.min(limit)
+                }) as f32,
+                source.step as f32 / 60.0,
+                options.rendering.filter as u8 as f32,
+                options.flame.soot_glow,
+            ],
+            material_params: view.material_params,
+        })
     }
 
     /// 在模拟之后编码光照、半分辨率切片和合成。编码器必须实际提交。
@@ -458,11 +591,16 @@ impl SceneVolumeRenderer {
         let limit = self.device.limits().max_texture_dimension_3d;
         ensure!(viewport.iter().all(|&value| value > 0), "体积视口不能为空");
         // 大视口可能超过三维切片上限，此时直接在最终像素上积分。
-        let half = options.rendering.half_resolution
+        let divisor = 5 - self.scene_orders;
+        let half = (options.rendering.half_resolution || self.scene_orders < 3)
             && self.debug == DebugField::Beauty
-            && viewport.iter().all(|edge| edge.div_ceil(2) <= limit);
+            && viewport.iter().all(|edge| edge.div_ceil(divisor) <= limit);
         let [width, height, depth] = if half {
-            [viewport[0].div_ceil(2), viewport[1].div_ceil(2), 8]
+            [
+                viewport[0].div_ceil(divisor),
+                viewport[1].div_ceil(divisor),
+                2 + 2 * self.scene_orders,
+            ]
         } else {
             [1; 3]
         };
@@ -489,16 +627,15 @@ impl SceneVolumeRenderer {
                 view_formats: &[],
             }));
         }
-        let optics = optical_parameters(source, grid, options, view.sunlight);
-        let [sr, sg, sb] = options.smoke.color;
-        let scene_lit = self.lighting.has_scene_lighting();
-        self.lighting.encode(
+        let slice = self.prepare_camera(
             queue,
             encoder,
             source,
-            optics,
-            options.rendering.lighting_divisor,
-            self.timing.as_ref().and_then(|timer| timer.compute(0)),
+            grid,
+            options,
+            view,
+            self.camera_ray_step_limit,
+            true,
         )?;
         let (pages, boxes, occupancy, incident) = self
             .lighting
@@ -508,35 +645,6 @@ impl SceneVolumeRenderer {
             (source.field_scratch, source.field_scratch)
         } else {
             (source.field, source.smoke_scratch)
-        };
-        let slice = SliceUniform {
-            inverse_view_projection: view.inverse_view_projection,
-            optical: optics.optical,
-            light: optics.light,
-            // 相机与切片在烟雾向量的第四通道读取火焰消光。烟尘发光单独传入。
-            smoke: [sr, sg, sb, options.flame.opacity],
-            fire: optics.fire,
-            grid: [
-                grid.voxel_size,
-                optics.grid[1],
-                source.boxes.len() as f32,
-                options.flame.opacity,
-            ],
-            // The scene key is already integrated into incident RGB. Empty
-            // bricks have unit directional visibility, so suppress the preview key here.
-            scene_light: if scene_lit {
-                [0.; 4]
-            } else {
-                view.sunlight_color
-            },
-            ambient_light: view.ambient,
-            sampling: [
-                options.rendering.ray_steps as f32,
-                source.step as f32 / 60.0,
-                options.rendering.filter as u8 as f32,
-                options.flame.soot_glow,
-            ],
-            material_params: view.material_params,
         };
         let (range, signed, _) = self.debug.scale();
         let frame = FrameUniform {
@@ -610,7 +718,11 @@ impl SceneVolumeRenderer {
             timestamp_writes: self.timing.as_ref().and_then(|timer| timer.render(2)),
             ..Default::default()
         });
-        pass.set_pipeline(&self.volume);
+        pass.set_pipeline(if self.history_target {
+            self.history_pipeline.as_ref().unwrap_or(&self.volume)
+        } else {
+            &self.volume
+        });
         pass.set_bind_group(0, &groups.composite, &[]);
         pass.draw(0..3, 0..1);
         drop(pass);

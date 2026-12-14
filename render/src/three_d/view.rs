@@ -171,6 +171,11 @@ pub struct StaticViewStats {
     pub hdr_bytes: u64,
     /// Display-linear intermediate (High only); zero on the single-pass path.
     pub aa_bytes: u64,
+    /// Extra view allocations, including the small optical uniforms.
+    pub bloom_bytes: u64,
+    pub heat_bytes: u64,
+    pub bloom_budget_limited: bool,
+    pub heat_budget_limited: bool,
     /// Includes both full-screen draws when tonemapping precedes edge AA.
     pub display_draw_calls: usize,
     /// Color mip chain plus frozen opaque and per-draw exit depth targets.
@@ -183,6 +188,10 @@ pub struct StaticViewStats {
     pub highlight_bytes: u64,
     /// Combined shadow maps, volume density atlas and their uniforms.
     pub shadow_bytes: u64,
+    /// Ordinary point and spot lamps that participate in smoke scattering.
+    pub volume_scene_lights: u32,
+    pub volume_scene_lights_dropped: u32,
+    pub volume_scene_shadow_lights: u32,
     /// Fire lights with geometry or smoke shadows, excluding authored lights.
     pub point_shadow_lights: u32,
     /// Depth resolution per face, zero for smoke-only shadows.
@@ -237,6 +246,11 @@ pub struct StaticSceneView {
     overlay_depth: Option<Arc<Charged<DepthTarget>>>,
     hdr: Option<Arc<Charged<HdrTarget>>>,
     aa_target: Option<Arc<Charged<HdrTarget>>>,
+    bloom_enabled: bool,
+    optics: FireOptics,
+    pub(crate) heat_sources: Vec<cell_fire::library::scene_volume_renderer::HeatSource>,
+    heat_target: Option<Arc<Charged<optics::Heat>>>,
+    bloom_target: Option<Arc<Charged<optics::Bloom>>>,
     timing_pool: Vec<timing::TimingBuffers>,
     transmission: Option<Arc<Charged<transmission::Targets>>>,
     outline: Option<Arc<Charged<super::outline::OutlineTargets>>>,
@@ -248,7 +262,7 @@ pub struct StaticSceneView {
     pub(super) volume_receivers: Vec<super::lighting_scattering::VolumeReceiver>,
     pub(super) smoke_volumes: Vec<super::shadow::SmokeVolume>,
     shadow_status: DirectionalShadowStatus,
-    shadow: Option<Arc<Charged<super::shadow::ShadowTargets>>>,
+    pub(super) shadow: Option<Arc<Charged<super::shadow::ShadowTargets>>>,
     shading: ShadingSettings,
     mesh_preview_shading: Option<(ResourceVersion, MeshPreviewShading)>,
     viewport_palette: Option<ViewportPalette>,
@@ -266,6 +280,8 @@ pub struct StaticSceneView {
     stats: StaticViewStats,
 }
 
+mod optics;
+pub use optics::FireOptics;
 mod encode_entry;
 mod encode_internal;
 mod pipelines;

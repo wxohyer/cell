@@ -15,6 +15,7 @@ pub(super) struct PassContext<'a> {
     pub pipelines: &'a BTreeMap<(u8, usize), Arc<SharedGpuResource<StaticPipeline>>>,
     pub palettes: &'a BTreeMap<usize, &'a super::super::scene::SkinPalette>,
     pub rigid: &'a rigid::Prepared,
+    pub shadow_upload: Option<&'a wgpu::Buffer>,
     pub shadow_plan: Option<&'a super::super::shadow::ShadowPlan>,
     pub sky_pipeline: Option<&'a Arc<SharedGpuResource<StaticPipeline>>>,
     pub grid_pipeline: Option<&'a Arc<SharedGpuResource<StaticPipeline>>>,
@@ -121,7 +122,11 @@ impl StaticSceneRenderer {
             for (index, light) in plan.points.iter().enumerate() {
                 for face in 0..6 {
                     encoder.copy_buffer_to_buffer(
-                        &light.buffer,
+                        light
+                            .buffer
+                            .as_ref()
+                            .or(ctx.shadow_upload)
+                            .ok_or(StaticRenderError::Missing("lamp faces"))?,
                         light.faces_offset + face as u64 * MATRIX_BYTES,
                         &shadow.camera,
                         0,

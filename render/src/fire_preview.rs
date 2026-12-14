@@ -217,7 +217,7 @@ impl FirePreview {
             color,
             depth,
             sunlight,
-            sunlight_color: [1.; 4],
+            sunlight_color: [0.; 4],
             ambient: [0.1, 0.1, 0.1, 0.15],
             material_params: [0.; 4],
         };

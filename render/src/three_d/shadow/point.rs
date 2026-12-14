@@ -34,7 +34,7 @@ impl ShadowMaps {
 }
 
 pub(in crate::three_d) struct PointShadow {
-    pub buffer: wgpu::Buffer,
+    pub buffer: Option<wgpu::Buffer>,
     pub faces_offset: u64,
     camera_index: u32,
 }
@@ -44,15 +44,18 @@ pub(in crate::three_d) struct ShadowPlan {
     pub points: Vec<PointShadow>,
     pub smoke: Vec<SmokeVolume>,
     pub maps: ShadowMaps,
+    pub lamp_faces: Vec<[[f32; 4]; 4]>,
 }
 
 impl ShadowPlan {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         directional: Option<DirectionalPlan>,
         settings: Option<DirectionalShadowSettings>,
         limits: &wgpu::Limits,
         first_light: usize,
         batches: &[GpuLightBatch],
+        lamps: &super::super::lighting::SmokeLamps,
         casters: bool,
         mut smoke: Vec<SmokeVolume>,
     ) -> Option<Self> {
@@ -61,8 +64,9 @@ impl ShadowPlan {
             ..Default::default()
         };
         let mut points = Vec::new();
+        let mut lamp_faces = Vec::new();
         if let Some(settings) = settings
-            && !batches.is_empty()
+            && (!batches.is_empty() || (casters && !lamps.selected.is_empty()))
             && limits.max_bind_groups >= 4
         {
             let size = match settings.resolution {
@@ -77,15 +81,31 @@ impl ShadowPlan {
             };
             // Slots in each batch are already ranked by the current emission.
             // Take one from each fire before assigning additional faces.
-            for (batch, slot, camera_index) in
-                point_slots(first_light, batches.iter().map(|b| b.count), count)
-            {
+            // When two or more facesets fit, reserve one for an ordinary light.
+            let reserve = usize::from(casters && count > 1 && !lamps.selected.is_empty());
+            for (batch, slot, camera_index) in point_slots(
+                first_light,
+                batches.iter().map(|b| b.count),
+                count - reserve,
+            ) {
                 points.push(PointShadow {
-                    buffer: batches[batch].buffer.clone(),
+                    buffer: Some(batches[batch].buffer.clone()),
                     faces_offset: batches[batch].faces_offset
                         + slot as u64 * u64::from(FACES) * MATRIX_BYTES,
                     camera_index,
                 });
+            }
+            if casters {
+                for &(camera_index, lamp) in lamps.selected.iter().take(count - points.len()) {
+                    points.push(PointShadow {
+                        buffer: None,
+                        faces_offset: super::super::lighting::CAMERA_BYTES
+                            + SHADOW_UNIFORM_BYTES
+                            + lamp_faces.len() as u64 * MATRIX_BYTES,
+                        camera_index,
+                    });
+                    lamp_faces.extend(lamp_matrices(lamp));
+                }
             }
             if !points.is_empty() {
                 maps.points = points.len() as u32;
@@ -111,6 +131,7 @@ impl ShadowPlan {
         }
         (directional.is_some() || !points.is_empty()).then_some(Self {
             directional,
+            lamp_faces,
             smoke,
             points,
             maps,
@@ -124,6 +145,7 @@ impl ShadowPlan {
 
     pub fn drop_points(&mut self) {
         self.drop_smoke();
+        self.lamp_faces.clear();
         self.points.clear();
         self.maps.point_size = 0;
         self.maps.points = 0;
@@ -206,5 +228,48 @@ mod tests {
         assert_eq!(maps.bytes(), 16 * 1024 * 1024 + MAX_POINT_BYTES + 2);
         let smoke = ShadowMaps { smoke: 4, ..maps };
         assert_eq!(smoke.bytes(), 18 * 1024 * 1024 + MAX_POINT_BYTES);
+    }
+}
+
+// Match point-projection.wgsl. Matrices are appended to the existing
+// per-frame shadow upload and copied in face order like fire light matrices.
+fn lamp_matrices(lamp: cell_fire::engine::scattering::SceneLamp) -> [[[f32; 4]; 4]; 6] {
+    let [x, y, z, _] = lamp.position_kind;
+    let near = (lamp.direction_range[3] * 0.0002).clamp(0.0001, 0.05);
+    let axis = |i: i32| {
+        let mut v = [0.; 3];
+        v[i.unsigned_abs() as usize - 1] = i.signum() as f32;
+        v
+    };
+    [
+        [3, 2, 1],
+        [-3, 2, -1],
+        [1, 3, 2],
+        [1, -3, -2],
+        [-1, 2, 3],
+        [1, 2, -3],
+    ]
+    .map(|face| {
+        let [r, u, d] = face.map(axis);
+        let col = |i: usize| [r[i] * 0.96875, u[i] * 0.96875, d[i], d[i]];
+        let mut offset = std::array::from_fn(|i| -x * col(0)[i] - y * col(1)[i] - z * col(2)[i]);
+        offset[2] -= near;
+        [col(0), col(1), col(2), offset]
+    })
+}
+
+#[test]
+fn fire_authored_lamp_face_basis_and_near_plane() {
+    let mut lamp = cell_fire::engine::scattering::SceneLamp::zeroed();
+    lamp.position_kind = [3., -5., 9., 2.];
+    lamp.direction_range[3] = 10.;
+    for (i, m) in lamp_matrices(lamp).into_iter().enumerate() {
+        let mut p = lamp.position_kind;
+        p[3] = 1.;
+        p[i / 2] += if i % 2 == 0 { 1. } else { -1. };
+        for (row, want) in [0., 0., 0.998, 1.].into_iter().enumerate() {
+            let q = (0..4).map(|j| p[j] * m[j][row]).sum::<f32>();
+            assert!((q - want).abs() < 1e-5);
+        }
     }
 }

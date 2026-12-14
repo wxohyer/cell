@@ -59,7 +59,46 @@ pub(super) struct CameraUniform {
     pub(super) wire_color: [f32; 4],
     lights: [LightUniform; super::area_lighting::MAX_RENDER_LIGHTS],
 }
+#[derive(Default)]
+pub(super) struct SmokeLamps {
+    pub selected: Vec<(u32, cell_fire::engine::scattering::SceneLamp)>,
+    pub dropped: usize,
+}
+
 impl CameraUniform {
+    /// Use only the admitted ordinary prefix. Never re-add the dominant
+    /// directional light, GPU emission slots or zero-energy placeholders.
+    pub(super) fn smoke_lamps(&self, prefix: usize) -> SmokeLamps {
+        let mut ranked = self.lights[..prefix]
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| {
+                let [r, g, b, intensity] = l.color_intensity;
+                let power = (r * 0.2126 + g * 0.7152 + b * 0.0722) * intensity;
+                (l.position_kind[3] > 0. && power > 0.).then_some((i, power))
+            })
+            .collect::<Vec<_>>();
+        ranked.sort_by(|(a, x), (b, y)| y.total_cmp(x).then(a.cmp(b)));
+        let dropped = ranked.len().saturating_sub(4);
+        let selected = ranked
+            .into_iter()
+            .take(4)
+            .map(|(i, _)| {
+                let l = self.lights[i];
+                (
+                    i as u32,
+                    cell_fire::engine::scattering::SceneLamp {
+                        position_kind: l.position_kind,
+                        direction_range: l.direction_range,
+                        color_intensity: l.color_intensity,
+                        cone: l.cone,
+                    },
+                )
+            })
+            .collect();
+        SmokeLamps { selected, dropped }
+    }
+
     pub(super) fn scattering_sun(&self) -> ([f32; 4], [f32; 4], Option<usize>) {
         let mut sun = ([0.; 4], [0.; 4], None);
         let mut peak = 0.;
@@ -349,4 +388,19 @@ impl Instance {
             normal,
         })
     }
+}
+
+#[test]
+fn fire_ordinary_lamps_exclude_sun_gpu_tail_and_zero_energy() {
+    let mut camera = CameraUniform::zeroed();
+    for (i, l) in camera.lights[..8].iter_mut().enumerate() {
+        l.position_kind[3] = if i == 2 { 0. } else { 1. };
+        l.color_intensity = [1., 1., 1., [1., 0., 20., 2., 4., 2., 3., 10.][i]];
+    }
+    let set = camera.smoke_lamps(7);
+    assert_eq!(set.dropped, 1);
+    assert_eq!(
+        set.selected.iter().map(|s| s.0).collect::<Vec<_>>(),
+        [4, 6, 3, 5]
+    );
 }

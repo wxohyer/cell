@@ -5,7 +5,14 @@ struct FirePoint {
     direction_range: vec4f,
     color_intensity: vec4f,
 }
+struct SceneLamp {
+    positionKind: vec4f,
+    directionRange: vec4f,
+    colorIntensity: vec4f,
+    cone: vec4f,
+}
 struct FireScattering {
+    lamps: array<SceneLamp, 4>,
     local_to_view: mat4x4f,
     view_to_local: mat4x4f,
     eye: vec4f,
@@ -65,4 +72,29 @@ fn pointVisibility(delta: vec3f, range: f32, slot: u32) -> f32 {
         }
     }
     return sum / 9.;
+}
+
+// Matches the surface shader's photometric units, inverse square falloff,
+// finite range and linear interpolation in cosine space. A zero range is
+// unbounded for an authored light (unlike an unoccupied dynamic fire slot).
+fn sceneRadiance(lamp: SceneLamp, toLight: vec3f) -> vec3f {
+    let d2 = max(dot(toLight,toLight),.0001);
+    let range = lamp.directionRange.w;
+    var a = 1. / d2;
+    if range > 0. {
+        let ratio = d2 / (range*range);
+        a *= clamp(1.-ratio*ratio,0.,1.);
+    }
+    if lamp.positionKind.w > 1.5 {
+        let angle = dot(-toLight * inverseSqrt(d2),lamp.directionRange.xyz);
+        let width = lamp.cone.x - lamp.cone.y;
+        if width < .00001 {
+            a *= select(0.,1.,angle >= lamp.cone.y - .000001);
+        } else {
+            a *= clamp((angle-lamp.cone.y)/width,0.,1.);
+        }
+    }
+    if a <= 0. { return vec3f(0.); }
+    let geometry = pointVisibility(-toLight,range,u32(lamp.cone.w));
+    return lamp.colorIntensity.rgb * (lamp.colorIntensity.w * a * geometry);
 }

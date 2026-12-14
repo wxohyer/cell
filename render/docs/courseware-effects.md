@@ -242,3 +242,11 @@ Depth32Float 数组，各面复用[方向光阴影](directional-shadows.md)的�
 ```sh
 cargo test --locked -p cell_player --features scene --lib fire_scattering_ -- --include-ignored --nocapture --test-threads=1
 ```
+
+### 普通灯照亮烟雾
+
+体积取相机接纳的点光与聚光灯，按线性亮度乘光强降序、相同亮度按相机槽位稳定取前四盏。
+火光另有四盏入射预算，主方向光不占以上槽位。点光和聚光使用表面同一套逆平方、有限范围与锥角余弦衰减。
+几何阴影共用至多四组六面图，至少容纳两组时优先为一盏普通灯保留一组。剩余空位再给普通灯。
+无几何贴图仍计算各灯的烟雾透射。无直射光时不补默认太阳。相机统计中的
+`volume_scene_lights`、`volume_scene_lights_dropped` 和 `volume_scene_shadow_lights` 分别记录普通入选、溢出和有几何图的灯数。

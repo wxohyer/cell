@@ -12,7 +12,18 @@ const RECORD_BYTES: u64 = 3 * 16;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
+pub struct SceneLamp {
+    pub position_kind: [f32; 4],
+    pub direction_range: [f32; 4],
+    pub color_intensity: [f32; 4],
+    /// cos(inner), cos(outer), reserved, one-based shadow layer.
+    pub cone: [f32; 4],
+}
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
 pub struct ScatteringSpace {
+    pub lamps: [SceneLamp; 4],
     pub local_to_view: [[f32; 4]; 4],
     pub view_to_local: [[f32; 4]; 4],
     /// Perspective eye (w=1) or orthographic forward vector (w=0).

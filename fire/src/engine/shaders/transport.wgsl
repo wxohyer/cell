@@ -20,6 +20,15 @@ fn inject(@builtin(global_invocation_id) id: vec3u) {
             mean += scattering.irradiance.xyz * sunVisibility(p) * mediaVisibility(p,scattering.sun.xyz,1e20,0u);
         }
         for (var i = 0u; i < 4u; i++) {
+            let lamp = scattering.lamps[i];
+            if lamp.positionKind.w == 0. { break; }
+            let delta = lamp.positionKind.xyz - p;
+            let energy = sceneRadiance(lamp,delta);
+            if any(energy > vec3f(0.)) {
+                mean += energy * mediaVisibility(p,delta,1.,0u);
+            }
+        }
+        for (var i = 0u; i < 4u; i++) {
             if scattering.kinds[i] == 0u { break; }
             let point = scattering.points[i];
             let delta = point.position_kind.xyz - p;

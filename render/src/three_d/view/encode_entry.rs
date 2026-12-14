@@ -119,7 +119,9 @@ impl StaticSceneRenderer {
                     ShadingMode::Scene | ShadingMode::MaterialPreview
                 )
             {
-                CAMERA_BYTES + super::super::shadow::SHADOW_UNIFORM_BYTES
+                CAMERA_BYTES
+                    + super::super::shadow::SHADOW_UNIFORM_BYTES
+                    + 24 * super::super::shadow::MATRIX_BYTES
             } else {
                 0
             },

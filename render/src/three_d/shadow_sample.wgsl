@@ -57,7 +57,7 @@ fn point_visibility(world: vec3f, normal: vec3f, l: vec3f, index: u32, slot: u32
     let source = camera.lights[index];
     let delta = world - source.position_kind.xyz;
     let range = source.direction_range.w;
-    if range <= 0. || dot(delta,delta) >= range*range { return 1.; }
+    if range > 0. && dot(delta,delta) >= range*range { return 1.; }
     var visibility = 1.;
     if shadow.flags.y != 0u {
         visibility = point_depth_visibility(delta,normal,l,range,slot);

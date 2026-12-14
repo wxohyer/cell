@@ -372,9 +372,14 @@ impl StaticSceneRenderer {
         // directional light or the optional high-quality environment fallback.
         let casters = batches[..opaque_batches].iter().any(|b| b.key.cast_shadow);
         let smoke = std::mem::take(&mut view.smoke_volumes);
+        let lamps = if view.volume_receivers.is_empty() || !view.accepts_effect_lights() {
+            Default::default()
+        } else {
+            camera_data.smoke_lamps(first_gpu_light)
+        };
         let point_settings = view.shadow_settings.filter(|_| {
             view.accepts_effect_lights()
-                && !view.gpu_light_batches.is_empty()
+                && (!view.gpu_light_batches.is_empty() || !lamps.selected.is_empty())
                 && (casters || !smoke.is_empty())
                 && (!view.volume_receivers.is_empty() || self.draws.iter().any(|(d, _, _)| d.receive_shadows))
         });
@@ -384,6 +389,7 @@ impl StaticSceneRenderer {
             &self.device.limits(),
             first_gpu_light,
             &view.gpu_light_batches,
+            &lamps,
             casters,
             smoke,
         );
@@ -697,6 +703,7 @@ impl StaticSceneRenderer {
         let mut shadow_reservation = None;
         let mut shadow_upload_reservation = None;
         if let Some(plan) = &mut shadow_plan {
+            let lamp_bytes = plan.lamp_faces.len() as u64 * super::super::shadow::MATRIX_BYTES;
             let reserve = |view: &StaticSceneView, maps: super::super::shadow::ShadowMaps| -> Result<(Option<Reservation>, Reservation), ResourceBudgetError> {
                 let target = if view
                     .shadow
@@ -721,7 +728,7 @@ impl StaticSceneRenderer {
                     view_key(),
                     ResourceInfo {
                         class: ResourceClass::Upload,
-                        bytes: CAMERA_BYTES + super::super::shadow::SHADOW_UNIFORM_BYTES,
+                        bytes: CAMERA_BYTES + super::super::shadow::SHADOW_UNIFORM_BYTES + if maps.point_size > 0 { lamp_bytes } else { 0 },
                     },
                 )?;
                 Ok((target, upload))
@@ -885,6 +892,7 @@ impl StaticSceneRenderer {
                 };
                 let mut bytes = bytemuck::bytes_of(&shadow_camera).to_vec();
                 bytes.extend_from_slice(bytemuck::bytes_of(&plan.uniform()));
+                bytes.extend_from_slice(bytemuck::cast_slice(&plan.lamp_faces));
                 Some(charged(
                     self.device
                         .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1066,7 +1074,14 @@ impl StaticSceneRenderer {
         )?;
         // Only stage the light records here. The depth overlay consumes the shadow
         // textures in its compute passes, after every face has been written.
-        view.encode_scattering(&self.queue, encoder, &camera_data, first_gpu_light, shadow_plan.as_ref());
+        view.encode_scattering(
+            &self.queue,
+            encoder,
+            &camera_data,
+            first_gpu_light,
+            &lamps,
+            shadow_plan.as_ref(),
+        );
         // The regular camera upload clears every slot. Patch this frame's
         // additional lights afterwards, before the first geometry pass.
         for GpuLightBatch { buffer, count, .. } in view.gpu_light_batches.drain(..) {
@@ -1114,7 +1129,15 @@ impl StaticSceneRenderer {
             dynamic_upload_bytes,
             gizmo_bytes: view.gizmo_capacity,
             gizmo_upload_bytes: gizmo_bytes,
-            point_shadow_lights: features.shadows.points,
+            volume_scene_lights: lamps.selected.len() as u32,
+            volume_scene_lights_dropped: lamps.dropped as u32,
+            volume_scene_shadow_lights: shadow_plan
+                .as_ref()
+                .map_or(0, |p| (p.lamp_faces.len() / 6) as u32),
+            point_shadow_lights: features.shadows.points
+                - shadow_plan
+                    .as_ref()
+                    .map_or(0, |p| (p.lamp_faces.len() / 6) as u32),
             smoke_shadow_volumes: features.shadows.smoke,
             point_shadow_resolution: features.shadows.point_size,
             shadow_bytes: view.shadow.as_ref().map_or(0, |s| s.lease.info().bytes),
@@ -1155,6 +1178,7 @@ impl StaticSceneRenderer {
             palettes: &palettes,
             rigid: &rigid,
             shadow_plan: shadow_plan.as_ref(),
+            shadow_upload: shadow_upload.as_deref().map(|b| &b.value),
             sky_pipeline: sky_pipeline.as_ref(),
             grid_pipeline: grid_pipeline.as_ref(),
             studio_background: studio_background.as_ref(),

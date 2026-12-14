@@ -42,6 +42,16 @@ fn scatteredFire(box: FireProBox, p: vec3f) -> vec3f {
         result += scattering.irradiance.xyz * (sunPhase * smokeTransmission(box,p,toEdge) * visibility);
     }
     for (var i = 0u; i < 4u; i++) {
+        let lamp = scattering.lamps[i];
+        if lamp.positionKind.w == 0. { break; }
+        let delta = lamp.positionKind.xyz - position;
+        let energy = sceneRadiance(lamp,delta);
+        if !any(energy > vec3f(0.)) { continue; }
+        let local = (scattering.view_to_local * vec4f(delta,0.)).xyz;
+        let phase = scatteringPhase(dot(viewRay,delta) * inverseSqrt(max(dot(delta,delta),1e-10)));
+        result += energy * (phase * smokeTransmission(box,p,local) * mediaVisibility(position,delta,1.,own));
+    }
+    for (var i = 0u; i < 4u; i++) {
         if scattering.kinds[i] == 0u { break; }
         let point = scattering.points[i];
         let range = point.direction_range.w;

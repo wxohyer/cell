@@ -183,6 +183,10 @@ pub struct StaticViewStats {
     pub highlight_bytes: u64,
     /// Combined shadow maps, volume density atlas and their uniforms.
     pub shadow_bytes: u64,
+    /// Ordinary point and spot lamps that participate in smoke scattering.
+    pub volume_scene_lights: u32,
+    pub volume_scene_lights_dropped: u32,
+    pub volume_scene_shadow_lights: u32,
     /// Fire lights with geometry or smoke shadows, excluding authored lights.
     pub point_shadow_lights: u32,
     /// Depth resolution per face, zero for smoke-only shadows.

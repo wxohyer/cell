@@ -75,6 +75,7 @@ impl StaticSceneView {
             0.
         };
         let space = ScatteringSpace {
+            lamps: bytemuck::Zeroable::zeroed(),
             local_to_view: world
                 .relative_columns_f32(camera.origin)
                 .ok_or("烟火散射坐标超出范围")?,
@@ -109,6 +110,7 @@ impl StaticSceneView {
         encoder: &mut wgpu::CommandEncoder,
         camera: &CameraUniform,
         first_gpu_light: usize,
+        lamps: &super::lighting::SmokeLamps,
         plan: Option<&super::shadow::ShadowPlan>,
     ) {
         let batches = &self.gpu_light_batches;
@@ -120,6 +122,12 @@ impl StaticSceneView {
         let uniform = maps.map(|(_, p)| p.uniform());
         for mut receiver in self.volume_receivers.drain(..) {
             receiver.space.eye = camera.scattering_eye();
+            for (dest, &(index, mut lamp)) in receiver.space.lamps.iter_mut().zip(&lamps.selected) {
+                if let Some(u) = uniform.filter(|_| plan.is_some_and(|p| p.maps.point_size > 0)) {
+                    lamp.cone[3] = shadow_slot(u.point_indices, index) as f32;
+                }
+                *dest = lamp;
+            }
             let (sun, irradiance, sun_id) = camera.scattering_sun();
             receiver.space.sun = sun;
             receiver.space.irradiance = irradiance;

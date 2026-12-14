@@ -286,7 +286,9 @@ impl SelectedDocumentPort {
         let mut assets = Vec::new();
         let mut next_cursor = None;
         loop {
-            let batch_limit = (target_limit.saturating_sub(assets.len()) + 1).min(256);
+            // list_project_documents accepts at most 128 entries per read.
+            // A larger asset page can span several reads, including the lookahead.
+            let batch_limit = (target_limit.saturating_sub(assets.len()) + 1).min(128);
             let list = self
                 .session
                 .list_project_documents(source, after, batch_limit)
@@ -643,13 +645,16 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                 None
             };
             self.exact_project(query.project, query.expected_revision)?;
+            // The document port uses the product's fixed policy. A missing
+            // main document does not mean that the role itself is unknown.
+            let main = crate::session_api::main_entrypoint_policy();
             Ok(ProjectEntrypointView {
                 project: query.project,
                 project_revision: query.expected_revision,
                 policy_generation: 0,
                 entry,
+                policy: (query.role == main.role).then_some(main),
                 role: query.role,
-                policy: None,
             })
         })
     }

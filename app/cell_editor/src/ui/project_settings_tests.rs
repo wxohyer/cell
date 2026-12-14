@@ -164,6 +164,30 @@ fn activate(app: &mut CellEditor, id: WidgetId) {
     pump(app);
 }
 #[test]
+fn document_settings_read_exposes_main_policy_and_preserves_unknown_roles() {
+    let (_temp, mut app, bp) = blueprint_fixture();
+    let before = current_main(&app);
+    assert_eq!(
+        before.policy,
+        Some(crate::session_api::main_entrypoint_policy())
+    );
+    let (port, _) = app.project_controller.project_settings_source().unwrap();
+    let unknown = pollster::block_on(port.query_entrypoint(ProjectEntrypointQuery {
+        project: before.project,
+        expected_revision: before.project_revision,
+        role: "other".into(),
+    }))
+    .unwrap();
+    assert!(unknown.policy.is_none());
+    assert!(unknown.entry.is_none());
+    app.open_project_settings().unwrap();
+    wait_settings(&mut app);
+    let snapshot = app.project_settings.snapshot.as_ref().unwrap();
+    assert!(snapshot.assets.iter().any(|asset| asset.asset == bp));
+    assert_eq!(current_main(&app), before);
+}
+
+#[test]
 fn settings_picker_confirms_three_main_types_once_without_saving_dirty_author() {
     let (_temp, mut app, bp) = fixture();
     let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);

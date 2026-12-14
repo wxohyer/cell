@@ -113,6 +113,10 @@ pub struct SceneVolumeRenderer {
     smoke_params: Option<SmokeParams>,
     device: wgpu::Device,
     volume: wgpu::RenderPipeline,
+    // The temporal layer owns its alpha. Direct rendering still honours the caller's mask.
+    history_variant: Option<(wgpu::ShaderModule, wgpu::PipelineLayout)>,
+    history_pipeline: Option<wgpu::RenderPipeline>,
+    history_target: bool,
     slice_pipeline: wgpu::ComputePipeline,
     frame_uniform: wgpu::Buffer,
     slice_uniform: wgpu::Buffer,
@@ -218,31 +222,10 @@ impl SceneVolumeRenderer {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let volume = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("体积合成"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("volume_vertex"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("volume_fragment"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask,
-                })],
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let volume = Self::pipeline(device, &shader, &layout, target_format, write_mask);
+        let history_variant = (target_format == wgpu::TextureFormat::Rgba16Float
+            && !write_mask.contains(wgpu::ColorWrites::ALPHA))
+        .then_some((shader, layout));
         let slice_shader = make_shader(
             "半分辨率体积切片",
             &[
@@ -315,6 +298,9 @@ impl SceneVolumeRenderer {
         Ok(Self {
             device: device.clone(),
             volume,
+            history_variant,
+            history_pipeline: None,
+            history_target: false,
             slice_pipeline,
             smoke_params: None,
             frame_uniform: uniform(size_of::<FrameUniform>() as u64, "体积帧参数"),
@@ -330,6 +316,60 @@ impl SceneVolumeRenderer {
             scene_orders: 3,
             timing: GpuTiming::new(device, queue, &["体积光照", "射线切片", "体积合成"]),
         })
+    }
+
+    fn pipeline(
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        layout: &wgpu::PipelineLayout,
+        target_format: wgpu::TextureFormat,
+        write_mask: wgpu::ColorWrites,
+    ) -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("体积合成"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("volume_vertex"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("volume_fragment"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+
+    /// Only for a private transparent intermediate. The final HDR pass keeps host alpha.
+    pub fn set_history_target(&mut self, enabled: bool) {
+        self.history_target = enabled;
+        if enabled && let Some((shader, layout)) = self.history_variant.take() {
+            self.history_pipeline = Some(Self::pipeline(
+                &self.device,
+                &shader,
+                &layout,
+                wgpu::TextureFormat::Rgba16Float,
+                wgpu::ColorWrites::ALL,
+            ));
+        }
+    }
+
+    /// Borrow after encoding this frame's volume. Rebind after every directory change.
+    pub fn motion_directory(&self) -> Option<(&wgpu::Texture, &wgpu::Texture)> {
+        let (pages, boxes, _, _) = self.lighting.render_textures()?;
+        Some((pages, boxes))
     }
 
     pub fn set_debug(&mut self, field: DebugField) {
@@ -678,7 +718,11 @@ impl SceneVolumeRenderer {
             timestamp_writes: self.timing.as_ref().and_then(|timer| timer.render(2)),
             ..Default::default()
         });
-        pass.set_pipeline(&self.volume);
+        pass.set_pipeline(if self.history_target {
+            self.history_pipeline.as_ref().unwrap_or(&self.volume)
+        } else {
+            &self.volume
+        });
         pass.set_bind_group(0, &groups.composite, &[]);
         pass.draw(0..3, 0..1);
         drop(pass);

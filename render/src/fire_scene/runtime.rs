@@ -21,6 +21,9 @@ use std::sync::Arc;
 mod particles;
 pub use particles::ParticleProjection;
 
+mod temporal;
+pub use temporal::{FireLayerStats, FireViewOptions, FireViewStats};
+
 /// Limit the number of independent sparse grids per view, including mounted prefabs.
 pub const MAX_SCENE_FIRE_SYSTEMS: usize = cell_3d::effects::MAX_FIRE_SYSTEMS;
 const _: () = assert!(MAX_SCENE_FIRE_SYSTEMS <= MAX_MEDIA);
@@ -64,8 +67,12 @@ impl FireRayBudget {
     }
 
     fn log(self, instance: u64, simulation_step: u32) {
+        let profile_cap = Self::resolve(self.requested, self.effective, self.authored_steps)
+            .ray_step_limit
+            .unwrap_or(self.authored_steps);
         let reason = match (self.requested == self.effective, self.ray_step_limit) {
             (false, _) => "resolved_view_policy",
+            (true, Some(limit)) if limit < profile_cap => "projected_lod",
             (true, Some(limit)) if limit >= self.authored_steps => "authored_minimum",
             (true, Some(_)) => "quality_sampling_budget",
             (true, None) => "authored_baseline",
@@ -160,6 +167,7 @@ pub struct SceneFireRenderer {
     packer: Option<LightPacker>,
     transport: Option<SmokeTransport>,
     joint: Option<JointVolumeRenderer>,
+    history: temporal::History,
     encoded: bool,
     dirty: bool,
     warning: Option<String>,
@@ -198,6 +206,7 @@ impl SceneFireRenderer {
             log::warn!("{reason}");
             self.warning = Some(reason);
         }
+        self.history = Default::default();
         self.layers.clear();
         self.joint = None;
         self.transport = None;
@@ -217,7 +226,12 @@ impl SceneFireRenderer {
         view: &mut crate::three_d::StaticSceneView,
         requested_quality: QualityProfile,
     ) -> Result<bool, String> {
-        self.encoded = false;
+        self.abandon_candidate();
+        let optics = view.fire_optics();
+        self.history.optics = [
+            optics.heat_strength.to_bits(),
+            optics.smoke_detail.to_bits(),
+        ];
         view.clear_effect_lighting();
         let count: usize = inputs.iter().map(|i| i.frame.fire.len()).sum();
         if count == 0 {
@@ -448,15 +462,23 @@ impl SceneFireRenderer {
         let (requested, effective) = self
             .quality
             .unwrap_or((QualityProfile::High, QualityProfile::High));
+        let destination = hdr;
+        let target = self.history.start(
+            encoder,
+            camera,
+            destination,
+            (requested, effective),
+            &self.layers,
+        );
+        let hdr = target.as_ref().unwrap_or(destination);
         for layer in &mut self.layers {
             if layer.step == 0 || layer.rewind() || layer.draw.tint[3] == 0. {
                 continue;
             }
-            let budget = FireRayBudget::resolve(
-                requested,
-                effective,
-                layer.scene.options().rendering.ray_steps,
-            );
+            layer
+                .gpu
+                .set_history_target(target.is_some() && self.joint.is_none());
+            let budget = self.history.budget(layer);
             if self.joint.is_some() {
                 if let Some(domain) = layer
                     .gpu
@@ -495,11 +517,20 @@ impl SceneFireRenderer {
             }
         }
         if let Some(joint) = &mut self.joint {
+            joint.set_history_target(target.is_some());
             let inverse = crate::fire_preview::scene_inverse(camera).map_err(|e| e.to_string())?;
             joint
                 .encode(encoder, inverse.to_cols_array_2d(), hdr, depth, &media)
                 .map_err(|e| e.to_string())?;
         }
+        self.history.finish(
+            encoder,
+            destination,
+            depth,
+            &self.layers,
+            self.transport.is_some(),
+            self.joint.as_ref().map_or(0, |j| j.memory_bytes()),
+        );
         Ok(())
     }
 
@@ -514,6 +545,7 @@ impl SceneFireRenderer {
         if !std::mem::take(&mut self.encoded) {
             return;
         }
+        self.history.presented();
         self.dirty = false;
         for layer in &mut self.layers {
             match layer.presented() {

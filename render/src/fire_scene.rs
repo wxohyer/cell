@@ -407,4 +407,7 @@ pub use collisions::{
 };
 mod lighting;
 mod runtime;
-pub use runtime::{MAX_SCENE_FIRE_SYSTEMS, ParticleProjection, SceneFireRenderer};
+pub use runtime::{
+    FireLayerStats, FireViewOptions, FireViewStats, MAX_SCENE_FIRE_SYSTEMS, ParticleProjection,
+    SceneFireRenderer,
+};

@@ -2373,6 +2373,45 @@ fn mixed_fire_runtime_matches_pause_and_releases_retired_layers() {
         "fire did not change the particle frame"
     );
     assert_eq!(mixed, settle(&mut view, &host).1);
+    // Compare tier caps on one accepted, paused field, isolated from distance LOD.
+    assert_eq!(view.raster_quality(), QualityProfile::High);
+    let step = view.presented_fire_stats().unwrap().layers[0].simulation_step;
+    assert_eq!(step, 18);
+    view.set_fire_view_options(render::fire_scene::FireViewOptions {
+        lod: false,
+        max_history_bytes: 1,
+        ..Default::default()
+    });
+    let mut rays = Vec::new();
+    for (tier, orders) in [
+        (QualityProfile::High, 3),
+        (QualityProfile::Balanced, 2),
+        (QualityProfile::Low, 1),
+        (QualityProfile::High, 3),
+    ] {
+        view.set_raster_quality(tier);
+        let (initial, _) = settle(&mut view, &host);
+        assert!(initial.is_none(), "tier switch restarted the simulation");
+        let stats = view.presented_fire_stats().unwrap();
+        assert_eq!((stats.requested, stats.effective), (tier, tier));
+        assert_eq!(stats.layers[0].simulation_step, step);
+        assert_eq!(stats.history_bytes, 0);
+        assert_eq!(stats.scattering_orders, orders);
+        assert_eq!(sample, host.sample());
+        rays.push(stats.layers[0].ray_limit);
+        eprintln!("paused tier {stats:?}");
+    }
+    assert_eq!(
+        rays,
+        [
+            rays[0],
+            rays[0].div_ceil(2).max(8),
+            rays[0].div_ceil(4).max(8),
+            rays[0]
+        ]
+    );
+    assert!(rays[0] > rays[1] && rays[1] > rays[2]);
+    view.set_fire_view_options(Default::default());
     assert_eq!(sample, host.sample());
     assert!(!view.cpu_preparation_pending());
     host.runtime().set_active(entity, false).unwrap();

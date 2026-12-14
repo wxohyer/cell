@@ -28,6 +28,7 @@ pub struct ScenePreview {
     pub scene_evaluations: usize,
     gpu: Option<PreviewGpu>,
     particle_flow_weight: Option<f32>,
+    fire_view: render::fire_scene::FireViewOptions,
     palette: ViewportPalette,
     display_request: Option<cell_3d::display::DisplayRequest>,
     fire_optics: render::three_d::FireOptics,
@@ -208,6 +209,20 @@ pub struct ParameterPreview {
     pub kind: SceneComponentKind,
 }
 impl ScenePreview {
+    /// View-local controls. No simulation, document or project state is changed.
+    pub fn set_fire_view_options(&mut self, options: render::fire_scene::FireViewOptions) {
+        if self.fire_view != options {
+            self.fire_view = options;
+            if let Some(gpu) = &mut self.gpu {
+                gpu.fire.reset_history();
+            }
+        }
+    }
+
+    pub fn presented_fire_stats(&self) -> Option<&render::fire_scene::FireViewStats> {
+        self.gpu.as_ref()?.fire.presented_stats()
+    }
+
     /// 捕获最后成功编码的完整图像，不捕获待处理导航请求。
     pub fn capture_editor_view(&self) -> Result<cell_player::scene::camera::EditorViewSnapshot, String> {
         self.gpu
@@ -825,6 +840,9 @@ impl ScenePreview {
         bounds: Rect,
         snapshot: Option<&Arc<SceneResourceSnapshot>>,
     ) -> Result<bool, String> {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.fire.abandon_candidate();
+        }
         self.gpu_budget_deferred = false;
         let gizmo_candidate = self.interaction.visual_component_edit();
         let parametric = snapshot.and_then(|source| {
@@ -1447,6 +1465,13 @@ impl ScenePreview {
             camera,
             clear: ViewportPalette::linear(self.palette.background).map(f64::from),
         };
+        gpu.fire.configure_history(
+            frame.context,
+            gpu.renderer.consumer(),
+            self.fire_view,
+            self.observing_camera,
+            sample.request_generation,
+        );
         let mut overlay_error = None;
         gpu.view.set_fire_optics(self.fire_optics);
         let fire = gpu.fire.prepare(
@@ -1526,6 +1551,7 @@ impl ScenePreview {
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        gpu.fire.pin_history(frame.pins)?;
         gpu.fire.mark_encoded(result.is_ok());
         if result.is_ok() {
             gpu.presented_projection = display_projection;

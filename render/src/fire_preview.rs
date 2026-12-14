@@ -410,6 +410,14 @@ impl FirePreview {
         self.solver.as_ref()
     }
 
+    pub(crate) fn motion_directory(&self) -> Option<(&wgpu::Texture, &wgpu::Texture)> {
+        self.volume.motion_directory()
+    }
+
+    pub(crate) fn set_history_target(&mut self, enabled: bool) {
+        self.volume.set_history_target(enabled);
+    }
+
     pub fn stats(&self, scene: &FireSimulation) -> Option<SimulationStats> {
         self.solver
             .as_ref()
@@ -478,7 +486,7 @@ pub(crate) fn scene_inverse(camera: StaticCamera) -> Result<Mat4> {
         .context("烟火相机不可逆")
 }
 
-fn scene_projection(
+pub(crate) fn scene_projection(
     camera: StaticCamera,
     local_to_world: [[f64; 4]; 4],
 ) -> Result<([[f32; 4]; 4], [f32; 4])> {

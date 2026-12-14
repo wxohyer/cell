@@ -314,6 +314,18 @@ impl RuntimeScenePresentation {
     ) -> Option<std::sync::Arc<cell_player::scene::world_ui::WorldUiPresentation>> {
         self.view.world_view_presented()
     }
+    /// Wake only after shared resource progress if a paused frame was deferred.
+    pub(crate) fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+        if self.render_failed {
+            return Default::default();
+        }
+        eui_winit::FrameDemand {
+            cpu_preparation_pending: self.view.cpu_preparation_pending(),
+            budget_deferred: self.view.budget_deferred(),
+            ..Default::default()
+        }
+    }
+
     pub fn needs_frame(&self) -> bool {
         !self.render_failed
             && (self.dirty || self.view.cpu_preparation_pending() || self.view.fire_needs_redraw())

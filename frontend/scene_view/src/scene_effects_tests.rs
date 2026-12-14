@@ -1583,5 +1583,34 @@ fn paused_mixed_scene_seek_redraws_until_the_requested_frame_then_sleeps() {
         assert!(!preview.gpu_resources_pending_for_test());
         assert!(!draw(&mut preview));
     }
+    use cell_3d::display::QualityProfile::*;
+    let step = preview.presented_fire_stats().unwrap().layers[0].simulation_step;
+    preview.set_fire_view_options(render::fire_scene::FireViewOptions {
+        lod: false,
+        ..Default::default()
+    });
+    let accepted = preview.playback_position();
+    let evaluations = preview.scene_evaluations;
+    let mut limits = Vec::new();
+    for quality in [High, Balanced, Low, High] {
+        preview.set_display_quality(quality);
+        assert!(!draw(&mut preview));
+        let stats = preview.presented_fire_stats().unwrap();
+        assert_eq!((stats.requested, stats.effective), (quality, quality));
+        assert_eq!(stats.layers[0].simulation_step, step);
+        assert_eq!(preview.playback_position(), accepted);
+        assert_eq!(preview.scene_evaluations, evaluations);
+        limits.push(stats.layers[0].ray_limit);
+        eprintln!("paused scene {stats:?}");
+    }
+    assert_eq!(
+        limits,
+        [
+            limits[0],
+            limits[0].div_ceil(2).max(8),
+            limits[0].div_ceil(4).max(8),
+            limits[0]
+        ]
+    );
     assert!(pollster::block_on(scope.pop()).is_none());
 }

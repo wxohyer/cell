@@ -404,7 +404,13 @@ impl StaticSceneRenderer {
         // Fire uses the view's explicit shadow request, independently of a
         // directional light or the optional high-quality environment fallback.
         let casters = batches[..opaque_batches].iter().any(|b| b.key.cast_shadow);
-        let smoke = std::mem::take(&mut view.smoke_volumes);
+        let surface_receiver = self.draws.iter().any(|(draw, _, _)| draw.receive_shadows);
+        // The surface smoke atlas is independent of the transport lattice. A
+        // volume-only view may need geometry depth, never a surface atlas.
+        let mut smoke = std::mem::take(&mut view.smoke_volumes);
+        if !surface_receiver {
+            smoke.clear();
+        }
         let lamps = if view.volume_receivers.is_empty() || !view.accepts_effect_lights() {
             Default::default()
         } else {
@@ -414,7 +420,7 @@ impl StaticSceneRenderer {
             view.accepts_effect_lights()
                 && (!view.gpu_light_batches.is_empty() || !lamps.selected.is_empty())
                 && (casters || !smoke.is_empty())
-                && (!view.volume_receivers.is_empty() || self.draws.iter().any(|(d, _, _)| d.receive_shadows))
+                && (!view.volume_receivers.is_empty() || surface_receiver)
         });
         let mut shadow_plan = super::super::shadow::ShadowPlan::new(
             directional,

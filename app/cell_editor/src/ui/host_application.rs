@@ -301,10 +301,15 @@ impl EuiApplication for CellEditor {
         demand.merge(self.editor_documents.recipe_trace_readback_demand());
         demand.merge(self.model_material_frame_demand());
         if let Some(live) = self.application_run_ui.shared.borrow().as_ref()
-            && live.authorized && live.surface_visible
-            && let Some(effect) = live.effect_presentation.as_ref()
+            && live.authorized
+            && live.surface_visible
         {
-            demand.merge(effect.demand());
+            if let Some(effect) = live.effect_presentation.as_ref() {
+                demand.merge(effect.demand());
+            }
+            if live.host.scene_host.active_scene().is_some() {
+                demand.merge(live.scene_presentation.gpu_frame_demand());
+            }
         }
         let thumbnail = self.asset_thumbnail_host.frame_demand();
         demand.merge(eui_winit::FrameDemand {

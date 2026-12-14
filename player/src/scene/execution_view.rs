@@ -19,6 +19,7 @@ use std::sync::Arc;
 pub struct SceneExecutionView {
     gpu: Option<RuntimeGpu>,
     particle_flow_weight: Option<f32>,
+    fire_view: render::fire_scene::FireViewOptions,
     initialization_deferred: bool,
     fire_optics: FireOptics,
     bloom: bool,
@@ -393,6 +394,22 @@ impl SceneExecutionView {
         }
     }
 
+    /// View-local controls. No simulation, document or project state is changed.
+    pub fn set_fire_view_options(&mut self, options: render::fire_scene::FireViewOptions) {
+        if self.fire_view != options {
+            self.fire_view = options;
+            if let Some(gpu) = &mut self.gpu {
+                gpu.fire.reset_history();
+                gpu.rendered = None;
+                gpu.deferred_frame = true;
+            }
+        }
+    }
+
+    pub fn presented_fire_stats(&self) -> Option<&render::fire_scene::FireViewStats> {
+        self.gpu.as_ref()?.fire.presented_stats()
+    }
+
     /// Host-only preference. Invalidate the picture, not the accepted simulation
     /// sample, upload progress, shared geometry or already presented interaction.
     pub fn set_raster_quality(&mut self, quality: QualityProfile) {
@@ -569,6 +586,9 @@ impl SceneExecutionView {
         view_camera: ViewCameraSource,
         textures: &WorldTextures,
     ) -> Result<(), String> {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.fire.abandon_candidate();
+        }
         self.initialization_deferred = false;
         let Some(snapshot) = runtime.render_snapshot() else {
             self.clear();
@@ -984,6 +1004,16 @@ impl SceneExecutionView {
         } else {
             None
         };
+        gpu.fire.configure_history(
+            frame.context,
+            gpu.renderer.consumer(),
+            self.fire_view,
+            match self.camera_plan.as_ref() {
+                Some(crate::scene::camera::RunCameraPlan::Authored(id)) => Some(*id),
+                _ => None,
+            },
+            snapshot.sample.request_generation,
+        );
         let mut overlay_error = None;
         gpu.view.set_fire_optics(self.fire_optics);
         let fire = gpu.fire.prepare(
@@ -1064,6 +1094,7 @@ impl SceneExecutionView {
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        gpu.fire.pin_history(frame.pins)?;
         gpu.fire.mark_encoded(result.is_ok());
         if result.is_ok() {
             gpu.rendered = Some(render_key);

@@ -8,6 +8,7 @@ description = "GUI-free Cell editor project session assembly, automation engine,
 # Cross-crate fixtures and deterministic controls for editor integration tests.
 test-support = []
 default = ["memory-first-authoring", "memory-authoring-test"]
+all-widgets = ["ui_editor/all-widgets", "cell_publish/all-widgets"]
 memory-first-authoring = [
     "cell_project/memory-first-authoring",
     "blueprint_editor/memory-first-authoring",

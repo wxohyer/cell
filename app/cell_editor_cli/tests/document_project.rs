@@ -47,6 +47,78 @@ fn id() -> String {
     format!("projectcmd:{}", uuid::Uuid::new_v4())
 }
 
+#[cfg(feature = "all-widgets")]
+#[test]
+fn terminal_math_formula_widget_survives_save_and_cold_query() {
+    let root =
+        Workspace(std::env::temp_dir().join(format!("formula-cli-{}", uuid::Uuid::new_v4())));
+    std::fs::create_dir(&root.0).unwrap();
+    let path = root.0.join("Formula.cell");
+    let project = passed(&path, &["--name", "Formula", "project", "create"], None);
+    let execute = |revision: &Value, command: Value| {
+        passed(
+            &path,
+            &["--write", "command", "execute"],
+            Some(json!({"expected_revision":revision, "command_id":id(), "command":command})),
+        )
+    };
+    let created = execute(
+        &project["project_revision"],
+        json!({
+            "command":"create_asset",
+            "parent":{"entry":"project", "id":project["project"]},
+            "name":"Formula.eui", "kind":{"custom":"ui"}
+        }),
+    );
+    let asset = &created["command"]["diff"]["changes"][0]["entry"]["key"]["id"];
+    let query = json!({
+        "schema_version":1, "asset":asset,
+        "query":{"kinds":[], "include_descendants":true}
+    });
+    let initial = passed(&path, &["document", "query"], Some(query.clone()));
+    let root_widget = initial["snapshot"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["reference"]["kind"] == "ui.widget" && node["label"] == "root")
+        .unwrap();
+    let added = execute(
+        &initial["project_revision"],
+        json!({
+            "command":"apply_semantic_action", "asset":asset,
+            "request":{
+                "request_id":format!("semreq:{}",uuid::Uuid::new_v4()),
+                "target":root_widget["reference"], "operation":"ui.widget_create",
+                "arguments":{
+                    "ui.widget_kind":{"kind":"text","value":"MathFormula"},
+                    "ui.name":{"kind":"text","value":"Equation"}
+                },
+                "expected_revision":initial["document_revision"], "dry_run":false
+            }
+        }),
+    );
+    passed(
+        &path,
+        &["--write", "project", "save"],
+        Some(json!({"expected_revision":added["command"]["revision"], "command_id":id()})),
+    );
+    let saved = passed(
+        &path,
+        &["--source", "saved", "document", "query"],
+        Some(query),
+    );
+    let formula = saved["snapshot"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["reference"]["kind"] == "ui.widget" && node["label"] == "Equation")
+        .unwrap();
+    assert_eq!(
+        formula["properties"]["ui.tag"]["value"]["value"],
+        "MathFormula"
+    );
+}
+
 #[test]
 fn terminal_document_project_create_author_save_and_cold_open() {
     let root =

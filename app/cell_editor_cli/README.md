@@ -17,7 +17,8 @@ cargo run --locked -p cell_editor_cli -- --help
   - `tools/list` 按当前 Host、会话、来源和授权动态过滤（只读模式不暴露写工具且拒绝写调用），并通过 `resources/read` 暴露 `cell://capabilities`、`cell://agent/capabilities` 等只读能力资源；stdout 严格只输出 JSON-RPC 协议帧（与 `--json`/`--agent` 互斥）。
 - 本地工程直接调用：`--project PATH`；默认只读，支持的终端写命令按下节显式提交。
 - 连接现有编辑器：`instances` 查找实例，再用 `--instance ID` 附着；无窗口长会话用 `session serve`、`session list` 和 `--session ID`。细节见[构建与连接](#构建与连接)和[无窗口长会话](#独立可写长会话c4a)。
-- `mcp` 默认开启；`runtime`、`pathtrace`、`oidn` 是 CLI 的非默认 Cargo feature（按需引入 `cell_editor` 对应能力）；实际依赖关系见 [Cargo 配置](Cargo.toml)。已发布 `.cellapp` 的独立运行不使用此 CLI，见 [Cell 运行器](../cell/README.md)。
+- 默认开启 `mcp` 和 `all-widgets`。后者通过无窗口 Host 启用与桌面相同的 UI 作者和发布控件集，支持读取和编辑含 `MathFormula` 等可选控件的文档。使用 `--no-default-features` 构建时，可显式指定 `--features all-widgets` 保留这些控件。
+- `runtime`、`pathtrace`、`oidn` 是 CLI 的非默认 Cargo feature（按需引入 `cell_editor` 对应能力）。实际依赖关系见 [Cargo 配置](Cargo.toml)。已发布 `.cellapp` 的独立运行不使用此 CLI，见 [Cell 运行器](../cell/README.md)。
 
 ## 原生文档分区工程
 

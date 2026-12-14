@@ -16,7 +16,7 @@ impl TreeGrid {
     fn row_semantics(&self, row: &RowState) -> WidgetSemantics {
         let expanded = row.is_branch().then_some(row.data.expanded);
         let mut actions = Vec::new();
-        if self.enabled {
+        if self.enabled && self.inline.is_none() {
             actions.extend([SemanticsActionKind::Focus, SemanticsActionKind::Activate]);
             if let Some(expanded) = expanded {
                 actions.push(if expanded {
@@ -60,7 +60,21 @@ impl BoundedSemanticsWidget for TreeGrid {
     }
 
     fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(0)
+        Some(usize::from(self.inline.is_some()))
+    }
+
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn crate::Widget> {
+        if index != 0 {
+            return None;
+        }
+        Some(self.inline.as_ref()?.root.as_ref())
+    }
+
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn crate::Widget> {
+        if index != 0 {
+            return None;
+        }
+        Some(self.inline.as_mut()?.root.as_mut())
     }
 
     fn semantics_children(&self) -> Vec<SemanticsNode> {
@@ -76,7 +90,11 @@ impl BoundedSemanticsWidget for TreeGrid {
             }
         };
         // 范围直接从视口求出。屏外祖先的子树从第一个可见层级开始公开。
+        let editing = self.inline_position();
         for position in self.visible_range(self.row_viewport()) {
+            if editing == Some(position) {
+                continue;
+            }
             let row = self
                 .rows
                 .at(position)
@@ -113,7 +131,7 @@ impl BoundedSemanticsWidget for TreeGrid {
         target: WidgetId,
         action: &SemanticsAction,
     ) -> Option<WidgetUpdate> {
-        if !self.enabled {
+        if !self.enabled || self.inline.is_some() {
             return None;
         }
         let (position, id) = self

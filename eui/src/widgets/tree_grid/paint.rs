@@ -156,7 +156,11 @@ impl TreeGrid {
             renderer.push_clip(viewport);
             let mut stats = TreeGridPaintStats::default();
             let request = FontRequest::role(self.style.font_role);
+            let editing = self.inline_position();
             for position in self.visible_range(body_clip) {
+                if Some(position) == editing {
+                    continue;
+                }
                 let row = self
                     .rows
                     .at(position)
@@ -179,7 +183,9 @@ impl TreeGrid {
             self.paint_stats.set(stats);
             renderer.pop_clip();
         }
-        if let Some(bar) = self.scrollbar() {
+        if self.inline.is_none()
+            && let Some(bar) = self.scrollbar()
+        {
             let pressed = matches!(self.press, Some(Press::Scrollbar { .. }));
             let color = if pressed {
                 self.style.muted

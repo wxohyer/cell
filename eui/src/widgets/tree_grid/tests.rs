@@ -658,3 +658,60 @@ fn set_columns_preserves_user_resized_column_ratios_across_layout_updates() {
     assert_eq!(grid(&runtime).column_width(0), Some(120.0));
     assert_eq!(grid(&runtime).column_width(1), Some(200.0));
 }
+
+#[test]
+fn inline_editor_holds_the_row_identity_and_cancels_without_a_virtual_selection() {
+    use crate::{TextInput, Widget};
+    let (mut ui, mut input) = mount((1..=25).map(|n| member(n, "row")).collect());
+    update(&mut ui, &mut input);
+    let host = grid(&ui).id();
+    change_grid(&mut ui, |g| {
+        g.set_selected(Some(id(25)));
+    });
+    let revision = grid(&ui).visible_index_revision();
+    for anchor in [Some(id(25)), None] {
+        let edit = TextInput::new();
+        let field = edit.id();
+        ui.scene_mut()
+            .with_widget_mut(host, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<TreeGrid>()
+                    .unwrap()
+                    .set_inline_editor(anchor, Some(Box::new(edit)));
+            })
+            .unwrap();
+        ui.scene_mut().request_focus(field);
+        update(&mut ui, &mut input);
+        let bounds = ui.scene().with_widget(field, |w| w.bounds()).unwrap();
+        let body = grid(&ui).body_bounds();
+        assert!(bounds.height() > 0. && bounds.min.y >= body.min.y && bounds.max.y <= body.max.y);
+        if let Some(row) = anchor {
+            assert_eq!(grid(&ui).row_bounds(row).unwrap().min.y, bounds.min.y);
+        } else {
+            assert_eq!(body.min.y, bounds.min.y);
+        }
+        assert_eq!(ui.scene().navigation_modal_scope(), None);
+        assert_eq!(ui.scene().focused_widget(), Some(field));
+        let frame = key(&mut ui, &mut input, UiInputKey::Escape);
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter(|a| a.source == host && a.kind == UiActionKind::EditCancelled)
+                .count(),
+            1
+        );
+        ui.scene_mut()
+            .with_widget_mut(host, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<TreeGrid>()
+                    .unwrap()
+                    .set_inline_editor(None, None);
+            })
+            .unwrap();
+        update(&mut ui, &mut input);
+        assert_eq!(grid(&ui).visible_index_revision(), revision);
+        assert_eq!(grid(&ui).selected(), Some(id(25)));
+        assert!(ui.scene().with_widget(field, |_| ()).is_none());
+    }
+}

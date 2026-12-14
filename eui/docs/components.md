@@ -331,6 +331,11 @@ TreeNode 的 `enabled` 仅限制该项，展开后的启用子项仍可通过指
 
 ## TreeGrid
 
+通过 `UiScene::with_widget_mut` 调用 `set_inline_editor(Some(row_id), Some(child))` 可在指定行挂载
+真实编辑控件；传入空行 ID 则在表头下预留新增行。正文不插入临时数据，不改变选择、行 ID 和
+展开状态。编辑中表格暂停虚拟行导航，长内容由子控件内部滚动。Esc 或点击表格其它行发出
+`EditCancelled`。草稿与确认属于宿主；退出时调用 `set_inline_editor(None, None)`。
+
 `TreeGrid` 为有界视口中的树形表格。调用方提供列标题和宽度，以及带稳定 ID 的行和父 ID。
 第一列绘制层级缩进及展开箭头；其它列按各自边界裁剪。行数据由一棵保留式 Widget 绘制，
 表头固定在正文上方，滚动时只访问与可见裁剪相交的数据行。宿主可用 `set_columns`

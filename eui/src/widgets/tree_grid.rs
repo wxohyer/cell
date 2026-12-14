@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{Theme, UiModifiers, layout::LayoutSupport, renderer::Renderer};
 
+mod inline;
 mod interaction;
 mod paint;
 mod semantics;
@@ -326,6 +327,7 @@ pub struct TreeGrid {
     id: WidgetId,
     columns: Vec<TreeGridColumn>,
     rows: Rows,
+    inline: Option<inline::InlineEditor>,
     style: TreeGridStyle,
     theme_managed: bool,
     marker_mode: crate::ThemeMode,
@@ -367,6 +369,7 @@ impl TreeGrid {
             id: Uuid::new_v4(),
             columns,
             rows: Rows::default(),
+            inline: None,
             style: style.normalized(),
             theme_managed,
             marker_mode: crate::ThemeMode::Dark,
@@ -649,6 +652,11 @@ impl TreeGrid {
     /// 查询落在表格本地滚动视口内的行矩形。祖先裁剪由 Scene 处理。
     pub fn row_bounds(&self, id: TreeGridRowId) -> Option<Rect> {
         let position = self.rows.position(id)?;
+        if let Some(editor) = &self.inline
+            && editor.row == Some(id)
+        {
+            return intersect(editor.root.bounds(), self.row_viewport());
+        }
         intersect(self.row_rect(position), self.row_viewport())
     }
 
@@ -735,7 +743,9 @@ impl TreeGrid {
 
     fn row_rect(&self, position: usize) -> Rect {
         let viewport = self.row_viewport();
-        let y = viewport.min.y + (position as f32 * self.style.row_height - self.offset);
+        let y = viewport.min.y
+            + (position as f32 * self.style.row_height - self.offset)
+            + self.inline_shift(position);
         Rect::from_min_max(
             Vec2::new(viewport.min.x, y),
             Vec2::new(viewport.max.x, y + self.style.row_height),
@@ -748,7 +758,8 @@ impl TreeGrid {
             return 0..0;
         };
         let index = |y| (y - viewport.min.y + self.offset) / self.style.row_height;
-        let start = (index(clip.min.y).floor() as usize).min(self.visible_row_count());
+        let shift = self.inline.as_ref().map_or(0., |editor| editor.height);
+        let start = (index(clip.min.y - shift).floor() as usize).min(self.visible_row_count());
         let end = (index(clip.max.y).ceil() as usize).min(self.visible_row_count());
         start..end
     }
@@ -823,6 +834,7 @@ impl Widget for TreeGrid {
             self.request_paint();
         }
         self.set_scroll_offset(self.offset);
+        self.layout_inline();
     }
 
     fn bounds(&self) -> Rect {
@@ -831,6 +843,24 @@ impl Widget for TreeGrid {
 
     fn render(&self, renderer: &mut Renderer) {
         self.paint(renderer);
+        if let Some(editor) = &self.inline {
+            renderer.push_clip(self.body_bounds());
+            renderer.draw_rect(editor.root.bounds(), Some(self.style.background), None);
+            renderer.render_widget(editor.root.as_ref());
+            renderer.pop_clip();
+        }
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if let Some(editor) = &self.inline {
+            visitor(editor.root.as_ref());
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(editor) = &mut self.inline {
+            visitor(editor.root.as_mut());
+        }
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
@@ -864,7 +894,9 @@ impl Widget for TreeGrid {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        self.handle_grid_event(ctx, event);
+        if !self.inline_event(ctx, event) {
+            self.handle_grid_event(ctx, event);
+        }
     }
 
     fn widget_policy(&self) -> WidgetPolicy {
@@ -912,10 +944,13 @@ impl WidgetSurface for TreeGrid {
     }
 
     fn accepts_wheel_input(&self) -> bool {
-        self.enabled && (self.focused || self.max_scroll_offset() > 0.0)
+        self.inline.is_none() && self.enabled && (self.focused || self.max_scroll_offset() > 0.0)
     }
 
     fn handle_scroll(&mut self, delta: Vec2) -> bool {
-        self.enabled && delta.y.is_finite() && self.set_scroll_offset(self.offset + delta.y)
+        self.inline.is_none()
+            && self.enabled
+            && delta.y.is_finite()
+            && self.set_scroll_offset(self.offset + delta.y)
     }
 }

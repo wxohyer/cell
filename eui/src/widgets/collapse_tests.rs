@@ -655,3 +655,70 @@ fn header_and_body_follow_the_outer_corner_profile() {
         CornerRadii::new(0.0, 0.0, 10.0, 11.0)
     );
 }
+
+#[test]
+fn child_popup_over_header_does_not_toggle_group() {
+    use crate::widgets::{Dropdown, DropdownPlacement, MenuEntry};
+    let mut menu = Dropdown::new("更多");
+    menu.push(MenuEntry::item("bind", "绑定")).unwrap();
+    menu.set_placement(DropdownPlacement::TopLeft);
+    menu.set_open(true);
+    let id = menu.id();
+    let mut group = Collapse::new();
+    let group_id = group.id();
+    group
+        .add_item(CollapseItem::new("events", "事件", menu).with_expanded(true))
+        .unwrap();
+    let mut root = Panel::new();
+    root.push(group);
+    let mut scene = UiScene::new(root);
+    let viewport = Vec2::new(400., 300.);
+    scene.update(viewport, UiInput::default());
+    let popup = scene
+        .with_widget(id, |w| {
+            w.as_any()
+                .downcast_ref::<Dropdown>()
+                .unwrap()
+                .popup_bounds()
+                .unwrap()
+        })
+        .unwrap();
+    let position = popup.min + popup.size() * 0.5;
+    assert!(
+        scene
+            .with_widget(group_id, |w| w
+                .as_any()
+                .downcast_ref::<Collapse>()
+                .unwrap()
+                .items[0]
+                .can_toggle_at(position))
+            .unwrap(),
+        "{popup:?}"
+    );
+    let mut actions = vec![];
+    for pressed in [true, false] {
+        actions.extend(
+            scene
+                .update(
+                    viewport,
+                    UiInput {
+                        pointer: Some(PointerState {
+                            position,
+                            pressed,
+                            released: !pressed,
+                        }),
+                        pointer_pressed: pressed,
+                        ..Default::default()
+                    },
+                )
+                .actions,
+        );
+    }
+    assert!(
+        actions
+            .iter()
+            .any(|a| a.source == id && a.kind == UiActionKind::Activated),
+        "{actions:?}"
+    );
+    assert!(!actions.iter().any(|a| a.source == group_id), "{actions:?}");
+}

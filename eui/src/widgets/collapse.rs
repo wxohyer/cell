@@ -926,6 +926,10 @@ impl Widget for Collapse {
             }
             return;
         }
+        // 子控件的浮层可能覆盖分组标题，捕获和冒泡阶段不能再次触发标题。
+        if matches!(&event.kind, UiEventKind::Pointer(_)) && ctx.phase() != UiEventPhase::Target {
+            return;
+        }
         let handled_key = if let UiEventKind::Key(key) = &event.kind {
             if ctx.phase() != UiEventPhase::Target
                 || !ctx.is_focused()

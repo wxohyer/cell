@@ -5,7 +5,8 @@
 //! - 右侧副侧边栏（`secondary_side_bar`）：`粒子属性`（`particle-inspector`）
 //! - 底部面板（`panel`）：`粒子时间轴`（`particle-timeline`）与 `粒子曲线`（`particle-curves`）两个独立页签
 //!
-//! 切离粒子文档时自动卸载上述页签并恢复原先的侧边栏/底部面板页签与可见性，不与实时烟火模式耦合。
+//! 粒子层级也在同资源的蓝图表面保留；视觉专用属性、时间轴和曲线不覆盖蓝图面板。
+//! 切离解析型粒子文档时卸载专属页签并恢复原先的工作台配置，不与实时烟火模式耦合。
 
 use super::CellEditor;
 use crate::editor_registry::EditorKind;
@@ -26,14 +27,14 @@ use cell_3d::{
 };
 use eui::{UiAction, Widget, WidgetId};
 use eui_components::{
-    ActivityIcon, ImageViewportAction, ImageViewportGestureAction, SideBarHost, SideBarPage,
+    ActivityBar, ActivityIcon, ImageViewportAction, ImageViewportGestureAction, SideBarHost, SideBarPage,
     ViewportIntent, ViewportNavigationAction, ViewportTransformAction, ViewportTransformKind,
     Workbench, WorkbenchRegion,
 };
 use math::Vec2;
 use scene_editor_frontend::scene_transform::ModalTransform;
 
-const PARTICLE_HIERARCHY_PAGE: &str = "particle-hierarchy";
+pub(super) const PARTICLE_HIERARCHY_PAGE: &str = "particle-hierarchy";
 const PARTICLE_INSPECTOR_PAGE: &str = "particle-inspector";
 const PARTICLE_TIMELINE_PAGE: &str = "particle-timeline";
 const PARTICLE_CURVES_PAGE: &str = "particle-curves";
@@ -45,6 +46,7 @@ pub(super) struct ParticleWorkbenchDock {
     curve_panel: ParticleCurvePanel,
     visibility: ParticleVisibilityFilter,
     attached: bool,
+    hierarchy_attached: bool,
     detached_hierarchy: Option<SideBarPage>,
     detached_inspector: Option<SideBarPage>,
     detached_timeline: Option<SideBarPage>,
@@ -84,6 +86,11 @@ impl ParticleSpatialDraft {
 }
 
 impl ParticleWorkbenchDock {
+    #[cfg(test)]
+    pub(super) fn hierarchy_tree_id_for_test(&self) -> WidgetId {
+        self.hierarchy.tree_id()
+    }
+
     pub(super) fn has_open_draft(&self) -> bool {
         self.attached && (self.spatial_draft.is_some() || self.inspector.has_unconfirmed_draft())
     }
@@ -125,6 +132,7 @@ impl ParticleWorkbenchDock {
             curve_panel,
             visibility: ParticleVisibilityFilter::default(),
             attached: false,
+            hierarchy_attached: false,
             detached_hierarchy: Some(hierarchy_page),
             detached_inspector: Some(inspector_page),
             detached_timeline: Some(timeline_page),
@@ -166,16 +174,46 @@ impl CellEditor {
             .unwrap_or(false)
     }
 
-    fn set_particle_workbench_context(&mut self, active: bool) {
-        if active == self.particle_workbench.attached {
-            return;
+    pub(super) fn particle_scope_asset(&self) -> Option<db::AssetId> {
+        match self.project_controller.active_document() {
+            Some((asset, EditorKind::Effect))
+                if self.editor_documents.active_particle_asset_is(asset) =>
+            {
+                Some(asset)
+            }
+            _ => None,
         }
-        if active {
-            self.particle_workbench.prev_secondary_visible = self.particle_secondary_visible();
+    }
+
+    pub(super) fn show_particle_hierarchy(&mut self) -> bool {
+        if self.particle_scope_asset().is_none() {
+            return false;
+        }
+        self.set_particle_hierarchy_context(true);
+        self.select_particle_hierarchy();
+        self.with_workbench_mut(|w| w.set_region_visible(WorkbenchRegion::PrimarySideBar, true));
+        true
+    }
+
+    fn select_particle_hierarchy(&mut self) {
+        let scene = self.declarative.runtime_mut().scene_mut();
+        scene.with_widget_mut(self.ids.activity_bar, |widget| {
+            widget.as_any_mut().downcast_mut::<ActivityBar>().unwrap()
+                .set_active_key(Some(PARTICLE_HIERARCHY_PAGE));
+        });
+        scene.with_widget_mut(self.ids.primary_side_bar, |widget| {
+            let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
+            host.set_active_key(PARTICLE_HIERARCHY_PAGE);
+        });
+    }
+
+    fn set_particle_hierarchy_context(&mut self, active: bool) {
+        if self.particle_workbench.hierarchy_attached == active {
+            return;
         }
         let dock = &mut self.particle_workbench;
         let scene = self.declarative.runtime_mut().scene_mut();
-
+        let restore_activity = (!active).then(|| dock.prev_primary_key.clone()).flatten();
         // 1. 左侧主侧边栏：粒子层级
         scene.with_widget_mut(self.ids.primary_side_bar, |widget| {
             let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
@@ -184,7 +222,6 @@ impl CellEditor {
                 if let Some(page) = dock.detached_hierarchy.take() {
                     host.insert_page(0, page);
                 }
-                host.set_active_key(PARTICLE_HIERARCHY_PAGE);
             } else {
                 let restore = host.active_key() == Some(PARTICLE_HIERARCHY_PAGE);
                 if let Some(page) = host.remove_page(PARTICLE_HIERARCHY_PAGE) {
@@ -196,6 +233,30 @@ impl CellEditor {
                 dock.prev_primary_key = None;
             }
         });
+
+        scene.with_widget_mut(self.ids.activity_bar, |widget| {
+            let bar = widget.as_any_mut().downcast_mut::<ActivityBar>().unwrap();
+            let was_selected = bar.active_key() == Some(PARTICLE_HIERARCHY_PAGE);
+            bar.set_visible(PARTICLE_HIERARCHY_PAGE, active);
+            if !active && was_selected
+                && let Some(key) = restore_activity.as_deref()
+            {
+                bar.set_active_key(Some(key));
+            }
+        });
+        dock.hierarchy_attached = active;
+        self.sync_command_states();
+    }
+
+    fn set_particle_workbench_context(&mut self, active: bool) {
+        if active == self.particle_workbench.attached {
+            return;
+        }
+        if active {
+            self.particle_workbench.prev_secondary_visible = self.particle_secondary_visible();
+        }
+        let dock = &mut self.particle_workbench;
+        let scene = self.declarative.runtime_mut().scene_mut();
 
         // 2. 右侧副侧边栏：粒子属性
         scene.with_widget_mut(self.ids.secondary_side_bar, |widget| {
@@ -254,15 +315,13 @@ impl CellEditor {
         let prev_secondary_visible = dock.prev_secondary_visible;
 
         if active {
+            self.select_particle_hierarchy();
             self.set_project_panel_collapsed(false);
             self.with_workbench_mut(|w| {
                 w.set_region_visible(WorkbenchRegion::SecondarySideBar, true);
                 w.set_region_visible(WorkbenchRegion::Panel, true);
             });
         } else {
-            self.particle_workbench.inspector.retire(&mut self.declarative);
-            self.particle_workbench.visibility = ParticleVisibilityFilter::default();
-            self.particle_workbench.active_asset = None;
             if !prev_secondary_visible {
                 self.with_workbench_mut(|w| {
                     w.set_region_visible(WorkbenchRegion::SecondarySideBar, false);
@@ -272,33 +331,32 @@ impl CellEditor {
     }
 
     pub(super) fn sync_particle_workbench(&mut self) {
-        let active_asset = match self.project_controller.active_document() {
-            Some((asset, EditorKind::Effect))
-                if !self.author_surface_is_blueprint()
-                    && self
-                        .editor_documents
-                        .active_effect()
-                        .is_some_and(|effect| effect.is_particle_mode()) =>
-            {
-                Some(asset)
-            }
-            _ => None,
-        };
-
-        let Some(asset) = active_asset else {
+        let Some(asset) = self.particle_scope_asset() else {
             self.cancel_particle_spatial_draft();
             self.particle_workbench.pointer = None;
             self.set_particle_workbench_context(false);
+            self.set_particle_hierarchy_context(false);
+            if self.particle_workbench.active_asset.take().is_some() {
+                self.particle_workbench.inspector.retire(&mut self.declarative);
+                self.particle_workbench.visibility = ParticleVisibilityFilter::default();
+            }
             return;
         };
 
         if self.particle_workbench.active_asset != Some(asset) {
             self.cancel_particle_spatial_draft();
             self.particle_workbench.pointer = None;
+            self.particle_workbench.inspector.retire(&mut self.declarative);
             self.particle_workbench.visibility = ParticleVisibilityFilter::default();
             self.particle_workbench.active_asset = Some(asset);
         }
-        self.set_particle_workbench_context(true);
+        let visual = !self.author_surface_is_blueprint();
+        self.set_particle_hierarchy_context(true);
+        self.set_particle_workbench_context(visual);
+        if !visual {
+            self.cancel_particle_spatial_draft();
+            self.particle_workbench.pointer = None;
+        }
 
         if let Some((version, lease, result)) =
             self.project_controller.take_effect_author_receipt()
@@ -307,7 +365,12 @@ impl CellEditor {
                 .inspector
                 .complete(&mut self.declarative, version, lease, result);
         }
-        let frame = self.project_controller.effect_author_frame(asset);
+        let frame = self.project_controller.effect_author_frame(asset).map(|mut frame| {
+            // The hierarchy remains usable in Logic; unconfirmed structure edits
+            // still belong to the visible particle inspector on the visual surface.
+            frame.writable &= visual;
+            frame
+        });
         self.particle_workbench
             .inspector
             .sync(&mut self.declarative, frame);
@@ -319,7 +382,7 @@ impl CellEditor {
         let visibility = self.particle_workbench.visibility.clone();
         let selected = self.particle_workbench.inspector.selected().clone();
         let has_draft = self.particle_workbench.inspector.has_unconfirmed_draft();
-        if let Some(effect) = self.editor_documents.active_effect_mut() {
+        if visual && let Some(effect) = self.editor_documents.active_effect_mut() {
             let candidate = self.particle_workbench.inspector.preview_candidate();
             effect.sync_particle_preview(visibility, selected, candidate, has_draft);
         }
@@ -344,6 +407,9 @@ impl CellEditor {
         self.particle_workbench
             .hierarchy
             .sync(scene, asset_ref, selected, visibility, writable);
+        if !visual {
+            return;
+        }
         scene.with_widget_mut_preserving_structure(timeline_id, |w| {
             if let Some(tl) = w.as_any_mut().downcast_mut::<ParticleTimelineWidget>() {
                 tl.sync_state(asset_ref, selected, visibility, phase);
@@ -656,21 +722,16 @@ impl CellEditor {
     }
 
     pub(super) fn handle_particle_workbench_action(&mut self, action: &UiAction) -> bool {
-        if !self.particle_workbench.attached {
-            return false;
-        }
-        let Some((asset, EditorKind::Effect)) = self.project_controller.active_document() else {
+        let Some(asset) = self.particle_scope_asset() else {
             return false;
         };
-        if !self.particle_workbench.attached
-            || !self
-                .editor_documents
-                .active_effect()
-                .is_some_and(|effect| effect.is_particle_mode())
+        if !self.particle_workbench.hierarchy_attached
+            || self.particle_workbench.active_asset != Some(asset)
         {
             return false;
         }
-        if self.handle_particle_viewport_action(asset, action) {
+        let visual = self.particle_workbench.attached && !self.author_surface_is_blueprint();
+        if visual && self.handle_particle_viewport_action(asset, action) {
             return true;
         }
 
@@ -700,17 +761,17 @@ impl CellEditor {
                 ParticleHierarchyAction::ShowAll => {
                     self.particle_workbench.visibility = ParticleVisibilityFilter::default();
                 }
-                ParticleHierarchyAction::AddEmitter => {
+                ParticleHierarchyAction::AddEmitter if visual => {
                     self.particle_workbench
                         .inspector
                         .add_emitter(&mut self.declarative);
                 }
-                ParticleHierarchyAction::AddPath => {
+                ParticleHierarchyAction::AddPath if visual => {
                     self.particle_workbench
                         .inspector
                         .add_path(&mut self.declarative);
                 }
-                ParticleHierarchyAction::AddAnchor => {
+                ParticleHierarchyAction::AddAnchor if visual => {
                     self.particle_workbench
                         .inspector
                         .add_anchor(&mut self.declarative);
@@ -718,10 +779,17 @@ impl CellEditor {
                 ParticleHierarchyAction::SetQuery(query) => {
                     self.particle_workbench.hierarchy.set_query(query);
                 }
-                ParticleHierarchyAction::Handled => {}
+                ParticleHierarchyAction::AddEmitter
+                | ParticleHierarchyAction::AddPath
+                | ParticleHierarchyAction::AddAnchor
+                | ParticleHierarchyAction::Handled => {}
             }
             self.sync_particle_workbench();
             return true;
+        }
+
+        if !visual {
+            return false;
         }
 
         // 2. 底部粒子时间轴动作

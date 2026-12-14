@@ -340,6 +340,11 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
                 ActivityTarget::PrimarySideBar
             ),
             (
+                "particle-hierarchy".into(),
+                ActivityGroup::Primary,
+                ActivityTarget::PrimarySideBar,
+            ),
+            (
                 "blueprint-hierarchy-view".into(),
                 ActivityGroup::Primary,
                 ActivityTarget::PrimarySideBar
@@ -1005,6 +1010,7 @@ fn macos_uses_native_file_edit_and_help_menus() {
             "view.model-hierarchy",
             "view.ui-hierarchy",
             "view.blueprint-hierarchy",
+            "view.particle-hierarchy",
             "view.blueprint-variables",
             "view.blueprint-functions",
             "view.blueprint-maximize",

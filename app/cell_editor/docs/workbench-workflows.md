@@ -51,6 +51,8 @@ Scene 和 Prefab 各有内容与 Logic 表面。Prefab Logic 编辑定义资产�
 
 ## 图片、模型、特效与声音
 
+- 打开粒子资源后，左侧 ActivityBar 和「视图 → 粒子层级」都可以显示层级。切到同一粒子的蓝图仍可查看、筛选和选择发射器等对象；新增发射器、路径或锚点请回到粒子视觉编辑面。
+
 - 特效资源页的「蓝图」在确认无图且项目可写时创建空图。已有图照常打开。对内置粒子可在「试跑当前图」后切换到「显示运行画面」，看蓝图实际控制的发射器。见 [特效蓝图首版验收](../../../docs/architecture/fx-blueprint-first-pass.md)。
 
 - 图片单击使用临时预览页签，双击或 Enter 固定。画布聚焦时 `F`／Home 适应，`1` 原始大小，`+`／`-` 缩放，方向键平移，`Q`／`E` 旋转，`B` 切换背景。支持静态图片及 HDR 显示；部分多帧格式只预览首帧，部分压缩格式仅支持二维基级。参见[图片资源浏览器](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/image-resource-browser-plan.md)和[渲染合同](../../../render/docs/raster-images.md)。

@@ -412,6 +412,9 @@ impl CellEditor {
             self.show_declaration_editor(blueprint_functions::MemberPage::Variables);
             return true;
         }
+        if execution == CellEditorCommandExecution::OpenParticleHierarchy {
+            return self.show_particle_hierarchy();
+        }
         if let CellEditorCommandExecution::OpenHierarchy(kind) = execution {
             self.show_hierarchy(kind);
             self.refresh_scene_ui();
@@ -462,6 +465,9 @@ impl CellEditor {
             )
         {
             return false;
+        }
+        if command == CellEditorCommand::ParticleHierarchy {
+            return self.particle_scope_asset().is_some();
         }
         if matches!(
             command,

@@ -364,6 +364,14 @@ impl EditorDocuments {
         }
     }
 
+    pub(crate) fn active_particle_asset_is(&self, asset: AssetId) -> bool {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get(key))
+            .is_some_and(|record| record.asset == asset)
+            && self.active_effect().is_some_and(|effect| effect.is_particle_document())
+    }
+
     pub(crate) fn active_effect_mut(
         &mut self,
     ) -> Option<&mut asset_preview::effect_document::EffectDocument> {

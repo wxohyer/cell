@@ -2047,3 +2047,109 @@ fn ue_quick_create_routes_every_flow_chord_through_the_workbench() {
         }
     }
 }
+
+#[test]
+fn particle_hierarchy_opens_from_activity_and_view_menu_in_effect_blueprint() {
+    const VIEW: &str = "particle-hierarchy";
+    let (_temporary, mut editor) = open_effect_blueprint();
+    let active = editor.project_controller.active_document().unwrap();
+    assert!(editor.author_surface_is_blueprint());
+    assert_eq!(active.1, EditorKind::Effect);
+    let item = |app: &CellEditor| {
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.activity_bar, |w| {
+                let bar = w
+                    .as_any()
+                    .downcast_ref::<eui_components::ActivityBar>()
+                    .unwrap();
+                let visible = bar
+                    .items()
+                    .iter()
+                    .any(|item| item.key == VIEW && item.visible);
+                (visible, bar.active_key() == Some(VIEW))
+            })
+            .unwrap()
+    };
+    let revision = editor
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document_revision;
+    assert!(item(&editor).0);
+    assert!(editor.tool_view_owner(VIEW).is_some());
+    assert!(editor.tool_view_owner("particle-inspector").is_none());
+    assert!(editor.tool_view_owner("particle-timeline").is_none());
+
+    assert!(editor.execute_command_id("view.blueprint-hierarchy"));
+    settle(&mut editor, None);
+    assert!(!editor.tool_view_visible(VIEW));
+
+    // Click the actual ActivityBar item, not a synthetic command dispatch.
+    let bounds = editor
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(editor.ids.activity_bar, |w| {
+            w.as_any()
+                .downcast_ref::<eui_components::ActivityBar>()
+                .unwrap()
+                .item_bounds_for_key(VIEW)
+        })
+        .flatten()
+        .expect("visible particle ActivityBar item");
+    let mut pointer = UiInputCollector::default();
+    pointer.pointer_moved((bounds.min + bounds.max) * 0.5);
+    pointer.primary_pressed();
+    input(&mut editor, &mut pointer);
+    pointer.primary_released();
+    input(&mut editor, &mut pointer);
+    settle(&mut editor, None);
+    assert!(editor.tool_view_visible(VIEW));
+    assert!(item(&editor).1);
+    assert!(editor.author_surface_is_blueprint());
+    assert_eq!(editor.project_controller.active_document(), Some(active));
+
+    editor.with_workbench_mut(|w| w.set_region_visible(WorkbenchRegion::PrimarySideBar, false));
+    settle(&mut editor, None);
+    assert!(!editor.tool_view_visible(VIEW));
+    assert!(editor.execute_command_id("view.particle-hierarchy"));
+    settle(&mut editor, None);
+    assert!(editor.tool_view_visible(VIEW));
+    assert_eq!(editor.project_controller.active_document(), Some(active));
+    assert_eq!(
+        editor
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document_revision,
+        revision
+    );
+    assert!(
+        editor
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(
+                editor.particle_workbench.hierarchy_tree_id_for_test(),
+                |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::TreeView>()
+                        .unwrap()
+                        .roots()
+                        .iter()
+                        .any(|root| root.children.iter().any(|child| child.label == "emitter_1"))
+                }
+            )
+            .unwrap_or(false),
+        "the same particle emitter tree is populated in Logic"
+    );
+
+    let other = create_asset(&mut editor, ProjectAssetTemplate::Blueprint);
+    open(&mut editor, other);
+    assert!(!item(&editor).0);
+    assert!(editor.tool_view_owner(VIEW).is_none());
+    assert!(!editor.execute_command_id("view.particle-hierarchy"));
+}

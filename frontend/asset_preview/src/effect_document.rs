@@ -224,7 +224,12 @@ impl EffectDocument {
     }
 
     pub fn is_particle_mode(&self) -> bool {
-        self.active && !self.fire_mode && self.preview.fire.is_none()
+        self.active && self.is_particle_document()
+    }
+
+    /// The resource kind stays available while Logic suspends its visual preview.
+    pub fn is_particle_document(&self) -> bool {
+        !self.fire_mode && self.preview.fire.is_none()
     }
 
     pub fn particle_author_lease(&self) -> EffectViewLease {

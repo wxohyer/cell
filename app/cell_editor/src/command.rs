@@ -71,6 +71,7 @@ pub enum CellEditorCommand {
     ModelHierarchy,
     UiHierarchy,
     BlueprintHierarchy,
+    ParticleHierarchy,
     BlueprintVariables,
     BlueprintFunctions,
     ManageFunctionLibraries,
@@ -135,6 +136,7 @@ impl CellEditorCommand {
             Self::ModelHierarchy => "view.model-hierarchy",
             Self::UiHierarchy => "view.ui-hierarchy",
             Self::BlueprintHierarchy => "view.blueprint-hierarchy",
+            Self::ParticleHierarchy => "view.particle-hierarchy",
             Self::BlueprintVariables => "view.blueprint-variables",
             Self::BlueprintFunctions => "view.blueprint-functions",
             Self::ManageFunctionLibraries => "run.function-library-authorization",
@@ -199,6 +201,7 @@ impl CellEditorCommand {
             Self::ModelHierarchy => "模型层级",
             Self::UiHierarchy => "UI 层级",
             Self::BlueprintHierarchy => "蓝图层级",
+            Self::ParticleHierarchy => "粒子层级",
             Self::BlueprintVariables => "当前蓝图变量",
             Self::BlueprintFunctions => "当前蓝图函数",
             Self::ManageFunctionLibraries => "函数包执行授权…",
@@ -264,6 +267,7 @@ impl CellEditorCommand {
             | Self::ModelHierarchy
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
+            | Self::ParticleHierarchy
             | Self::BlueprintVariables
             | Self::BlueprintFunctions
             | Self::ManageFunctionLibraries
@@ -332,6 +336,7 @@ impl CellEditorCommand {
             | Self::ModelHierarchy
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
+            | Self::ParticleHierarchy
             | Self::BlueprintVariables
             | Self::BlueprintFunctions
             | Self::ManageFunctionLibraries
@@ -403,6 +408,7 @@ pub const VIEW_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::ModelHierarchy,
     CellEditorCommand::UiHierarchy,
     CellEditorCommand::BlueprintHierarchy,
+    CellEditorCommand::ParticleHierarchy,
     CellEditorCommand::BlueprintVariables,
     CellEditorCommand::BlueprintFunctions,
     CellEditorCommand::BlueprintMaximize,
@@ -473,6 +479,7 @@ pub enum CellEditorCommandExecution {
     NeedsProjectSettings,
     NeedsGlbSelection,
     OpenHierarchy(EditorKind),
+    OpenParticleHierarchy,
     OpenVariables,
     OpenFunctions,
     ToggleOutputConsole,
@@ -616,6 +623,7 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::ModelHierarchy
             | CellEditorCommand::UiHierarchy
             | CellEditorCommand::BlueprintHierarchy
+            | CellEditorCommand::ParticleHierarchy
             | CellEditorCommand::BlueprintVariables
             | CellEditorCommand::BlueprintFunctions
             | CellEditorCommand::OutputConsole
@@ -810,6 +818,9 @@ impl CellEditorCommandRegistry {
             }
             CellEditorCommand::BlueprintFunctions => {
                 return CellEditorCommandExecution::OpenFunctions;
+            }
+            CellEditorCommand::ParticleHierarchy => {
+                return CellEditorCommandExecution::OpenParticleHierarchy;
             }
             CellEditorCommand::BlueprintVariables => {
                 return CellEditorCommandExecution::OpenVariables;

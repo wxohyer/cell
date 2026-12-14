@@ -2000,6 +2000,7 @@ dependencies = [
  "eui",
  "input",
  "math",
+ "web-time",
 ]
 
 [[package]]
@@ -5574,6 +5575,7 @@ dependencies = [
  "input",
  "math",
  "ui_editor",
+ "web-time",
 ]
 
 [[package]]

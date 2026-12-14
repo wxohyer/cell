@@ -851,7 +851,7 @@ impl AuthorView {
                 if pointer.button == eui::PointerButton::Primary
                     && canvas_ruler_corner_contains(self.bounds, pointer.position)
                 {
-                    let now = std::time::Instant::now();
+                    let now = web_time::Instant::now();
                     let is_double = self.last_ruler_corner_click.is_some_and(|prev| {
                         now.saturating_duration_since(prev)
                             <= std::time::Duration::from_millis(400)
@@ -1073,7 +1073,7 @@ impl AuthorView {
                                     s.document.as_ref().and_then(|d| d.nodes.get(&node))
                                 && is_inline_text_editable_tag(&doc_node.tag)
                             {
-                                let now = std::time::Instant::now();
+                                let now = web_time::Instant::now();
                                 let is_double = self.last_primary_click.is_some_and(
                                     |(prev_node, prev_pos, prev_time)| {
                                         prev_node == node

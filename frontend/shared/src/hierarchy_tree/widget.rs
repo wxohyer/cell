@@ -159,7 +159,7 @@ pub(super) struct Hierarchy {
     pub(super) rename_context: Option<HierarchyContext>,
     pub(super) rename_bounds: Rect,
     pub(super) rename_focus_pending: bool,
-    pub(super) last_primary_click: Option<(String, Vec2, std::time::Instant)>,
+    pub(super) last_primary_click: Option<(String, Vec2, web_time::Instant)>,
     pub(super) dirty: bool,
 }
 
@@ -732,7 +732,7 @@ impl Hierarchy {
                         && !pointer.modifiers.command
                         && !pointer.modifiers.alt;
                     if plain_click && !self.tree().is_row_accessory_at(local) {
-                        let now = std::time::Instant::now();
+                        let now = web_time::Instant::now();
                         let is_double = self.last_primary_click.as_ref().is_some_and(
                             |(prev_key, prev_pos, prev_time)| {
                                 prev_key == &key

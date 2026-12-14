@@ -372,7 +372,7 @@ impl EditorDocuments {
                     EditorKind::Model => cell_icons::builtin::resources::MODEL,
                     EditorKind::Scene => cell_icons::builtin::resources::SCENE_3D,
                     EditorKind::Prefab => cell_icons::builtin::resources::PREFAB,
-                    EditorKind::Effect => cell_icons::builtin::resources::PARTICLE_EFFECT,
+                    EditorKind::Effect => cell_icons::builtin::resources::PARTICLE_SYSTEM,
                     EditorKind::RenderRecipe => {
                         cell_icons::builtin::resources::MESH_BOX
                     }

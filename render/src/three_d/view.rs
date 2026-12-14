@@ -171,6 +171,11 @@ pub struct StaticViewStats {
     pub hdr_bytes: u64,
     /// Display-linear intermediate (High only); zero on the single-pass path.
     pub aa_bytes: u64,
+    /// Extra view allocations, including the small optical uniforms.
+    pub bloom_bytes: u64,
+    pub heat_bytes: u64,
+    pub bloom_budget_limited: bool,
+    pub heat_budget_limited: bool,
     /// Includes both full-screen draws when tonemapping precedes edge AA.
     pub display_draw_calls: usize,
     /// Color mip chain plus frozen opaque and per-draw exit depth targets.
@@ -240,6 +245,11 @@ pub struct StaticSceneView {
     overlay_depth: Option<Arc<Charged<DepthTarget>>>,
     hdr: Option<Arc<Charged<HdrTarget>>>,
     aa_target: Option<Arc<Charged<HdrTarget>>>,
+    bloom_enabled: bool,
+    optics: FireOptics,
+    pub(crate) heat_sources: Vec<cell_fire::library::scene_volume_renderer::HeatSource>,
+    heat_target: Option<Arc<Charged<optics::Heat>>>,
+    bloom_target: Option<Arc<Charged<optics::Bloom>>>,
     timing_pool: Vec<timing::TimingBuffers>,
     transmission: Option<Arc<Charged<transmission::Targets>>>,
     outline: Option<Arc<Charged<super::outline::OutlineTargets>>>,
@@ -269,6 +279,8 @@ pub struct StaticSceneView {
     stats: StaticViewStats,
 }
 
+mod optics;
+pub use optics::FireOptics;
 mod encode_entry;
 mod encode_internal;
 mod pipelines;

@@ -108,6 +108,36 @@ impl FirePreview {
         self.solver.is_some()
     }
 
+    pub(crate) fn prepare_optics(
+        &mut self,
+        scene: &FireSimulation,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: StaticCamera,
+        draw: &cell_3d::effects::FireDraw,
+        optics: crate::three_d::FireOptics,
+    ) -> Result<Option<cell_fire::library::scene_volume_renderer::HeatSource>> {
+        use cell_fire::library::fire_simulation::SimulationBackend;
+        let solver = self.solver.as_ref().context("稀疏烟火预览尚未准备")?;
+        self.volume
+            .set_flow_detail(solver.velocity(), optics.smoke_detail);
+        if optics.heat_strength == 0. {
+            return Ok(None);
+        }
+        let (inverse, sunlight) = scene_projection(camera, draw.local_to_world)?;
+        self.encoded_unconfirmed = true;
+        self.lighting_prepared = true;
+        self.volume.prepare_heat(
+            &self.queue,
+            encoder,
+            &solver.render_source(),
+            scene.grid(),
+            scene.options(),
+            sunlight,
+            inverse,
+            draw.tint[3].clamp(0., 1.) * optics.heat_strength,
+        )
+    }
+
     /// 使设备上的布局与场景网格一致。初始化或换网格会提交一次旋度噪声生成，
     /// 宿主应在确认主帧提交后调用，随后共享编码回调可以直接调用 `encode`。
     pub fn prepare(&mut self, scene: &FireSimulation) -> Result<()> {

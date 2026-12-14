@@ -6,7 +6,7 @@
 不改写现有 PBR 的低强度环境项；工作室双灯与 IBL 分别开关。
 
 调用方可查询 requested、actual、demand 与 reasons。缺少的 Feature 必须降级并报告，不能以枚举或请求值
-宣称已实现。当前 FlatColor 与[单主方向光阴影](directional-shadows.md)已实现，Bloom 仍受能力标记限制。
+宣称已实现。当前 FlatColor 与[单主方向光阴影](directional-shadows.md)已实现，[HDR 辉光](courseware-effects.md)受设备能力和视图预算限制。
 主光阴影状态可查询 `view.shadow_status()`。同一开关还控制[烟火点光阴影](courseware-effects.md#烟火点光阴影)，每帧实际分配的点光阴影数见 `view.last_encoded_stats()`。两者均受投影和接收标志及设备预算约束。
 所有调用方直接提供 `DisplayRequest`；原 ShadingSettings/studio 转换入口及其迁移测试已删除。
 UnlitTextured、SceneLit 与 FlatColor 的直接光、IBL 和阴影由当前请求独立表达。

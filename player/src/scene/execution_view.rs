@@ -20,6 +20,8 @@ pub struct SceneExecutionView {
     gpu: Option<RuntimeGpu>,
     particle_flow_weight: Option<f32>,
     initialization_deferred: bool,
+    fire_optics: FireOptics,
+    bloom: bool,
     quality_override: Option<QualityProfile>,
     #[cfg(test)]
     test_display_override: Option<cell_3d::display::DisplayRequest>,
@@ -406,6 +408,19 @@ impl SceneExecutionView {
     pub fn raster_quality(&self) -> QualityProfile {
         self.quality_override.unwrap_or(QualityProfile::High)
     }
+    /// Visual settings are scoped to this eye and survive disposable GPU rebuilds.
+    pub fn set_fire_optics(&mut self, controls: FireOptics, bloom: bool) {
+        let controls = controls.bounded();
+        if self.fire_optics == controls && self.bloom == bloom {
+            return;
+        }
+        self.fire_optics = controls;
+        self.bloom = bloom;
+        if let Some(gpu) = &mut self.gpu {
+            gpu.rendered = None;
+            gpu.deferred_frame = true;
+        }
+    }
     pub fn last_encoded_stats(&self) -> Option<StaticViewStats> {
         self.gpu.as_ref()?.view.last_encoded_stats()
     }
@@ -580,7 +595,8 @@ impl SceneExecutionView {
         }
         let domain = frame.context.device_resources();
         let max_dimension = frame.context.device().limits().max_texture_dimension_2d;
-        let plan = runtime_plan(projection, self.raster_quality(), max_dimension)?;
+        let plan =
+            runtime_plan_with_bloom(projection, self.raster_quality(), max_dimension, self.bloom)?;
         #[cfg(test)]
         let plan = match self.test_display_override {
             Some(request) => ResolvedRenderPlan::resolve(
@@ -969,6 +985,7 @@ impl SceneExecutionView {
             None
         };
         let mut overlay_error = None;
+        gpu.view.set_fire_optics(self.fire_optics);
         let fire = gpu.fire.prepare(
             frame.context,
             &snapshot.effect_inputs,
@@ -1074,15 +1091,26 @@ impl SceneExecutionView {
     }
 }
 
+#[cfg(test)]
 fn runtime_plan(
     projection: &cell_3d::projection::SceneProjection,
     quality: QualityProfile,
     max_dimension: u32,
 ) -> Result<ResolvedRenderPlan, String> {
+    runtime_plan_with_bloom(projection, quality, max_dimension, false)
+}
+
+fn runtime_plan_with_bloom(
+    projection: &cell_3d::projection::SceneProjection,
+    quality: QualityProfile,
+    max_dimension: u32,
+    bloom: bool,
+) -> Result<ResolvedRenderPlan, String> {
     use cell_3d::display::{DisplayPreset, DisplayRequest, LightingSource, ViewPurpose};
     let mut request =
         DisplayRequest::preset(DisplayPreset::RuntimeQuality, ViewPurpose::RunPreview);
     request.quality = quality;
+    request.bloom = bloom;
     // Imported/static teaching scenes often have no authored light. Studio defaults belong only
     // to this observation view; even a Point-only authored rig retains its original lighting.
     if projection.lights.is_empty() && projection.area_lights.is_empty() {

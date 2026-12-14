@@ -106,6 +106,7 @@ struct Groups {
     pages: wgpu::Buffer,
     active: wgpu::Buffer,
     zeroed: wgpu::Buffer,
+    detail_velocity: Option<wgpu::Texture>,
     groups: HashMap<&'static str, wgpu::BindGroup>,
 }
 
@@ -122,6 +123,9 @@ pub struct VolumeLighting {
     directory: Option<Directory>,
     pools: Option<Pools>,
     groups: Vec<Groups>,
+    detail_params: wgpu::Buffer,
+    detail_velocity: Option<wgpu::Texture>,
+    detail_strength: f32,
     box_scratch: Vec<[f32; 4]>,
     vacant_scratch: Vec<f32>,
     last_step: Option<u64>,
@@ -215,6 +219,14 @@ impl VolumeLighting {
             directory: None,
             pools: None,
             groups: Vec::new(),
+            detail_params: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("烟雾重建参数"),
+                size: 16,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            detail_velocity: None,
+            detail_strength: 0.,
             box_scratch: Vec::new(),
             vacant_scratch: Vec::new(),
             last_step: None,
@@ -387,6 +399,20 @@ impl VolumeLighting {
         Ok(true)
     }
 
+    pub(crate) fn set_flow_detail(&mut self, velocity: &wgpu::Texture, strength: f32) {
+        let strength = if strength.is_finite() {
+            strength.clamp(0., 0.25)
+        } else {
+            0.
+        };
+        if self.detail_strength != strength {
+            // Paused view: refresh the display copy and derived lighting, never the solver.
+            self.invalidate();
+            self.detail_strength = strength;
+        }
+        self.detail_velocity = (strength > 0.).then(|| velocity.clone());
+    }
+
     fn prepare_groups(&self, source: &RenderSource<'_>) -> Result<Groups> {
         let directory = self.directory.as_ref().context("渲染页表尚未初始化")?;
         let pools = self.pools.as_ref().context("光照池尚未初始化")?;
@@ -423,6 +449,11 @@ impl VolumeLighting {
             &self.spectrum,
         ]
         .map(|texture| texture.create_view(&Default::default()));
+        let flow = self
+            .detail_velocity
+            .as_ref()
+            .unwrap_or(source.field)
+            .create_view(&Default::default());
         let transport = self.transport.as_ref().unwrap_or(&self.empty_transport);
         let maps = self.scattering.geometry();
         let groups = LIGHTING_KERNELS
@@ -456,6 +487,8 @@ impl VolumeLighting {
                             13 => directory.tiles.as_entire_binding(),
                             14 => source.active.as_entire_binding(),
                             17 => TextureView(&smoke),
+                            31 => TextureView(&flow),
+                            32 => self.detail_params.as_entire_binding(),
                             18 => self.scattering.0.as_entire_binding(),
                             19 => transport.params.as_entire_binding(),
                             20 => TextureView(&transport.density),
@@ -485,6 +518,7 @@ impl VolumeLighting {
             pages: source.brick_pages.clone(),
             active: source.active.clone(),
             zeroed: source.zeroed.clone(),
+            detail_velocity: self.detail_velocity.clone(),
             groups,
         })
     }
@@ -586,7 +620,8 @@ impl VolumeLighting {
         let maps = self.scattering.geometry();
         self.groups.retain(|g| g.maps == maps);
         let group_index = self.groups.iter().position(|group| {
-            &group.field == source.field
+            group.detail_velocity == self.detail_velocity
+                && &group.field == source.field
                 && &group.smoke == source.smoke
                 && &group.field_scratch == source.field_scratch
                 && &group.smoke_scratch == source.smoke_scratch
@@ -623,6 +658,13 @@ impl VolumeLighting {
             pass.dispatch_workgroups(groups.min(DISPATCH_ROW), groups.div_ceil(DISPATCH_ROW), 1);
         }
         if stepped || changed || resized {
+            // Two overlapping 0.5 s advection windows. Keep the phase exact even for long runs.
+            let phase = (source.step % 30) as f32 / 30.;
+            queue.write_buffer(
+                &self.detail_params,
+                0,
+                bytemuck::bytes_of(&[self.detail_strength, phase, 0., 0.]),
+            );
             let coarse = source.field != source.smoke;
             set_pipeline(
                 &mut pass,
@@ -692,6 +734,7 @@ impl VolumeLighting {
         // Only the two 1³ fallback views belong to this solver. The host
         // owns one shared transport atlas set for the whole scene view.
         self.scattering.0.size()
+            + self.detail_params.size()
             + self.empty_transport.params.size()
             + 2
             + 8

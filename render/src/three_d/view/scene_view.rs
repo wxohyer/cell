@@ -78,6 +78,11 @@ impl StaticSceneView {
             overlay_depth: None,
             hdr: None,
             aa_target: None,
+            bloom_enabled: false,
+            optics: Default::default(),
+            heat_sources: Vec::new(),
+            heat_target: None,
+            bloom_target: None,
             timing_pool: Vec::new(),
             transmission: None,
             outline: None,
@@ -146,6 +151,8 @@ impl StaticSceneView {
             self.gizmo_vertices.as_ref().map(|v| &v.lease),
             self.hdr.as_ref().map(|v| &v.lease),
             self.aa_target.as_ref().map(|v| &v.lease),
+            self.heat_target.as_ref().map(|v| &v.lease),
+            self.bloom_target.as_ref().map(|v| &v.lease),
             self.transmission.as_ref().map(|v| &v.lease),
             self.depth.as_ref().map(|v| &v.lease),
             self.overlay_depth.as_ref().map(|v| &v.lease),
@@ -240,6 +247,8 @@ impl StaticSceneView {
             self.gizmo_vertices.as_ref().map(|v| &v.lease),
             self.hdr.as_ref().map(|v| &v.lease),
             self.aa_target.as_ref().map(|v| &v.lease),
+            self.heat_target.as_ref().map(|v| &v.lease),
+            self.bloom_target.as_ref().map(|v| &v.lease),
             self.transmission.as_ref().map(|v| &v.lease),
             self.depth.as_ref().map(|v| &v.lease),
             self.overlay_depth.as_ref().map(|v| &v.lease),
@@ -324,6 +333,7 @@ impl StaticSceneView {
         self.gpu_light_batches.clear();
         self.smoke_volumes.clear();
         self.volume_receivers.clear();
+        self.heat_sources.clear();
     }
 
     /// Dynamic effect lights accompany both the Scene and studio rigs.
@@ -375,6 +385,9 @@ impl StaticSceneView {
         self.overlay_depth = None;
         self.hdr = None;
         self.aa_target = None;
+        self.heat_sources.clear();
+        self.heat_target = None;
+        self.bloom_target = None;
         self.timing_pool.clear();
         self.transmission = None;
         self.outline = None;

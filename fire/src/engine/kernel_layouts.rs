@@ -80,8 +80,11 @@ pub const PRESSURE_KERNELS: &[(&str, &[u32])] = &[
 ];
 pub const LIGHTING_KERNELS: &[(&str, &[u32])] = &[
     ("exportPages", &[5, 10, 12, 13]),
-    ("smoothSmoke", &[0, 1, 2, 7, 8, 9, 10, 12, 13, 14]),
-    ("smoothCoarseSmoke", &[0, 1, 2, 8, 9, 10, 12, 13, 14, 17]),
+    ("smoothSmoke", &[0, 1, 2, 7, 8, 9, 10, 12, 13, 14, 31, 32]),
+    (
+        "smoothCoarseSmoke",
+        &[0, 1, 2, 8, 9, 10, 12, 13, 14, 17, 31, 32],
+    ),
     ("buildOccupancy", &[0, 1, 4, 8, 9, 10, 12, 13, 14]),
     (
         "buildLighting",
@@ -196,7 +199,8 @@ pub fn render_binding_layout(binding: u32) -> Option<BindGroupLayoutEntry> {
         4 => storage_texture(Rg16Float, D3),
         5 => storage_texture(R32Float, D2),
         17 => storage_texture(R16Float, D3),
-        1 | 8 | 20 | 21 => texture(TextureSampleType::Float { filterable: true }, D3),
+        32 => buffer(BufferBindingType::Uniform),
+        1 | 8 | 20 | 21 | 31 => texture(TextureSampleType::Float { filterable: true }, D3),
         9 | 10 => texture(TextureSampleType::Float { filterable: false }, D2),
         11 => texture(TextureSampleType::Float { filterable: true }, D2),
         _ => return None,

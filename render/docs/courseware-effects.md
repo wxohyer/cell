@@ -86,7 +86,7 @@ Z 使用 `clamp(uvw.z * depth - 0.5, 0, depth - 1)` 后显式插值，禁止跨�
 后续粒子 pass 才把快照用作只读附件，两者不在同一 pass 混用。
 新深度桥在已准入样本上建立有预算的深度绑定；旧粒子 `encode` 保持零分配。
 深度快照的复制、resize 重叠和提交保活由 Scene view 负责，Effect 资源仍由 prepared 租约保活。
-没有新增独立 queue submit。Bloom、体积与透明物体的全局交织排序尚不支持。
+没有新增独立 queue submit。体积与透明物体的全局交织排序尚不支持。
 
 ## 体积无贡献计算回归
 
@@ -254,3 +254,14 @@ cargo test --locked -p cell_player --features scene --lib fire_scattering_ -- --
 `volume_scene_lights`、`volume_scene_lights_dropped` 和 `volume_scene_shadow_lights` 分别记录普通入选、溢出和有几何图的灯数。
 
 固定步速度查询和粒子位移投影见[烟火速度场与粒子随流](particle-advection.md)。
+
+### 热折射、烟雾细节和辉光
+
+Scene、Prefab 与运行视图以本视图的 `FireOptics` 参数控制热折射和烟雾细节。两者默认强度分别为 0.65 与 0.12，设为 0 可分别关闭。使用 `ScenePreview::set_fire_optics` 或 `SceneExecutionView::set_fire_optics(controls, bloom)` 进行运行时对照。Scene 与 Prefab 把辉光开关写入原有 `DisplayRequest.bloom`，Player 默认关闭。控件不写入作品，修改时保留求解步与有效场。
+
+* 热折射使用当前稀疏场里的归一化热量。每域沿相机射线在不透明深度之前积分，最多 32 个完整步加每个相交盒的余段。各域叠加到本帧清零的 R16Float 热图。热梯度驱动对冻结 HDR 快照的位移，幅度小于 3 像素。边界、较近的不透明像素和跨深度采样会保留原色。选择框、Gizmo、窗口 UI 均在其后绘制。此近似仅处理求解器当前可见砖块目录，未处理透明材质间的多层折射。
+* 细节在 [烟雾滤波](../../fire/src/engine/shaders/lighting.wgsl) 中重建，读取同一步速度池，以局部烟格坐标和交错速度的三个分量做短时平流。每 30 个固定步交叉淡化两个相位，位移上限 6 格。仅调制原有非零密度，偏差不超过 25%。全、半分辨率、联合积分和烟影共用渲染副本，不写回速度、密度或热量。
+* 辉光在烟火与粒子合成之后提取 HDR 高亮，按 2×2 降采样，以归一化帐篷核上采样并加回 RGB。默认阈值 1、软过渡半宽 0.5、增益 0.12，可用 `FireOptics` 独立调节。内容矩形以外不采样或写光，保留目标 alpha 和原有曝光。亮度比较发生在显示映射前。
+* 主图、阴影和 AA 优先。热折射按每像素 10 字节加 4 组 80 字节常量预算，辉光按半尺寸向上取整的 8 字节纹素加 32 字节常量预算。查看 `StaticViewStats` 的 `heat_bytes`、`bloom_bytes`、`heat_budget_limited` 和 `bloom_budget_limited`。能力不支持时，计划保留原有 `BloomUnavailable` 原因。数字不含驱动管线和求解器本体。
+
+原生自动化对照采用种子 37、6 个 1/60 秒固定步、64×64 线性棋盘、左半屏不透明遮挡和亮度 16 的高光。设置 `CELL_LIGHT_QA` 为已存在的目录，可保留原始 RGBA16Float 及固定映射 PNG。运行 `cargo test --locked -p render --lib fire_optics -- --include-ignored --nocapture --test-threads=1`。逐项比较 base、heat、detail、bloom、all，暂停重绘应与 all 相同，复位应回到 base，清场应仅剩棋盘。另一个自动用例通过 StaticSceneRenderer 入口切换 35×55 与 61×85，曝光增益 0.4 与 1，在 0.0001 暗底、半亮背景、方形内容黑边和仅够主图的预算下检验输出。仍需在本机观察快速运动时的轮廓。

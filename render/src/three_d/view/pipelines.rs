@@ -250,6 +250,8 @@ mod preview_budget_tests {
                 selection: true,
                 gizmo: false,
                 split_aa: false,
+                heat: false,
+                bloom: false,
             })
             .unwrap();
             let bytes = graph.target_bytes();

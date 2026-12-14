@@ -30,6 +30,7 @@ pub struct ScenePreview {
     particle_flow_weight: Option<f32>,
     palette: ViewportPalette,
     display_request: Option<cell_3d::display::DisplayRequest>,
+    fire_optics: render::three_d::FireOptics,
     pub selected: Option<SceneEntityId>,
     pub hover_probe: Option<(Vec2, Rect)>,
     hover_key: Option<(Vec2, Rect, StaticCamera)>,
@@ -305,6 +306,17 @@ impl ScenePreview {
         }
         self.palette = palette;
         true
+    }
+
+    /// Runtime-only visual controls. Bloom enablement stays in DisplayRequest.
+    pub fn set_fire_optics(&mut self, controls: render::three_d::FireOptics) {
+        let controls = controls.bounded();
+        if self.fire_optics != controls {
+            self.fire_optics = controls;
+            if let Some(gpu) = &mut self.gpu {
+                gpu.commit_rejection = None;
+            }
+        }
     }
 
     pub fn set_display_request(
@@ -1436,6 +1448,7 @@ impl ScenePreview {
             clear: ViewportPalette::linear(self.palette.background).map(f64::from),
         };
         let mut overlay_error = None;
+        gpu.view.set_fire_optics(self.fire_optics);
         let fire = gpu.fire.prepare(
             frame.context,
             &inputs,

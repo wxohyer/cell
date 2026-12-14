@@ -339,6 +339,19 @@ impl SceneFireRenderer {
                 && layer.step != 0
                 && !layer.rewind()
         };
+        let optics = view.fire_optics();
+        for layer in &mut self.layers {
+            if layer.step != 0
+                && !layer.rewind()
+                && layer.draw.tint[3] > 0.
+                && let Some(heat) = layer
+                    .gpu
+                    .prepare_optics(&layer.scene, encoder, camera, &layer.draw, optics)
+                    .map_err(|e| e.to_string())?
+            {
+                view.heat_sources.push(heat);
+            }
+        }
         if let Some(transport) = &mut self.transport {
             transport.begin_frame();
         }

@@ -25,6 +25,9 @@ const MARCH: &str = concat!(
     include_str!("../engine/shaders/volume-march.wgsl"),
 );
 
+mod optics;
+pub use optics::{HeatSource, heat_shader_source};
+
 const DEFAULT_MATERIAL: &str = r"
 fn volumeMaterial(f: vec4f, albedo: vec3f, position: vec3f, params: vec4f) -> VolumeMaterial {
     return VolumeMaterial(f, albedo);

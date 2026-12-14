@@ -60,7 +60,7 @@ impl FireView {
 #[derive(Clone, Copy)]
 struct FireRun {
     generation: u64,
-    origin: u64,
+    origin_seconds: f64,
 }
 
 struct FireLayer {
@@ -84,23 +84,25 @@ struct FireLayer {
 impl FireLayer {
     fn playback(&self, clock: &PlaybackGroup) -> (u64, Option<FireRun>) {
         let warm = u64::from(WARMUP[self.view.warmup].0);
-        let phase = fixed_steps(clock.phase_seconds());
+        let phase = clock.phase_seconds();
         if !clock.looping || !self.settings.has_continuous_emitter() {
-            return (phase + warm, None);
+            return (fixed_steps(phase) + warm, None);
         }
-        let absolute = fixed_steps(clock.time_seconds());
+        let absolute = clock.time_seconds();
         let generation = clock.sample().request_generation;
         // A cancelled scrub can return to the previously parked, still warm run.
         let run = self
             .run
             .into_iter()
             .chain(self.checkpoint.as_ref().and_then(|(_, run, _)| *run))
-            .find(|r| !self.restart && r.generation == generation && r.origin <= absolute)
+            .find(|r| !self.restart && r.generation == generation && r.origin_seconds <= absolute)
             .unwrap_or(FireRun {
                 generation,
-                origin: absolute.saturating_sub(phase),
+                origin_seconds: absolute - phase,
             });
-        (absolute - run.origin + warm, Some(run))
+        // A period can be an odd number of 120 Hz ticks. Quantize only
+        // after subtracting the origin, just as in the Scene/Player path.
+        (fixed_steps(absolute - run.origin_seconds) + warm, Some(run))
     }
 
     fn target(&self, clock: &PlaybackGroup) -> u64 {
@@ -666,6 +668,25 @@ mod tests {
         assert_eq!(preview.layers[0].target(&clock), 29);
         clock.reset();
         assert_eq!(preview.layers[0].target(&clock), 0);
+    }
+
+    #[test]
+    fn late_start_quantizes_after_subtracting_a_half_step_cycle_origin() {
+        let mut clock = PlaybackGroup::new(15. / 120.).unwrap();
+        clock.playing = true;
+        clock.advance(16. / 120.).unwrap(); // cycle 1, phase 1 tick
+        clock.speed = 0.5;
+        let asset = crate::effect_preview::tests::mixed_effect();
+        let mut preview = FireEffectPreview::default();
+        preview.update(&asset).unwrap();
+        let layer = &mut preview.layers[0];
+        let (tick, run) = layer.playback(&clock);
+        layer.run = run;
+        assert_eq!(tick, 0);
+        for local_tick in 2..=31 {
+            clock.advance(FIXED_DT).unwrap();
+            assert_eq!(layer.target(&clock), local_tick / 2);
+        }
     }
 
     #[test]

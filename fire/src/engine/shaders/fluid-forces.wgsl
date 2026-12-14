@@ -181,6 +181,38 @@ fn applyForces(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id
   storeLoaded(p, vec4f(enforceFaces(sourced, pos), 0));
 }
 
+// Impose the same face flux on the RHS and the projected MAC velocity.
+// A boundary velocity is needed only at a fluid/solid interface. The pressure
+// stencil remains Neumann there. Authored bodies win overlaps (buildSolids order).
+fn boundaryFlux(solid: vec3f, face: vec3f, axis: u32) -> f32 {
+  if u.bricks.z == 0.0 {
+    return 0.0;
+  }
+  let cell = fieldCell(solid);
+  if u.counts.w > .5 && cell.y < 0 {
+    return 0.0;
+  }
+  // An adjacent solid may belong to a different tile. Use the bounded body list.
+  for (var i = 0u; i < u32(u.counts.y); i++) {
+    let body = colliders[i];
+    if insideCollider(body, cell) {
+      let v = body.linear.xyz + cross(body.angular.xyz, face - body.center.xyz);
+      let limit = 2.0 * u.grid[axis] / u.grid.w;
+      return clamp(v[axis], -limit, limit);
+    }
+  }
+  return 0.0;
+}
+
+// Only evaluated for fluid cells. A solid cell's divergence is ignored.
+fn faceFlux(w: vec3f, offset: vec3f, axis: u32, value: f32) -> f32 {
+  let neighbor = w + offset;
+  if solidAt(neighbor) {
+    return boundaryFlux(neighbor, w + .5 * offset, axis);
+  }
+  return value;
+}
+
 @compute @workgroup_size(8, 4, 4)
 fn computeDivergence(@builtin(workgroup_id) group: vec3u,
   @builtin(local_invocation_id) local: vec3u) {
@@ -191,14 +223,19 @@ fn computeDivergence(@builtin(workgroup_id) group: vec3u,
   let p = cell.id;
   let h = u.grid.xyz;
   let reference = min(h.x, min(h.y, h.z));
-  let centered = cellVelocity(p);
-  let divergence = (centered.x - cellVelocity(p - vec3i(1,
-        0,
-        0)).x) / h.x + (centered.y - cellVelocity(p - vec3i(0,
-        1,
-        0)).y) / h.y + (centered.z - cellVelocity(p - vec3i(0,
-        0,
-        1)).z) / h.z;
+  var hi = cellVelocity(p);
+  var lo = vec3f(cellVelocity(p - vec3i(1, 0, 0)).x,
+                 cellVelocity(p - vec3i(0, 1, 0)).y,
+                 cellVelocity(p - vec3i(0, 0, 1)).z);
+  if u.bricks.z > .5 && !solidAt(center(p)) {
+    for (var axis = 0u; axis < 3u; axis++) {
+      var offset = vec3f(0);
+      offset[axis] = h[axis];
+      hi[axis] = faceFlux(center(p), offset, axis, hi[axis]);
+      lo[axis] = faceFlux(center(p), -offset, axis, lo[axis]);
+    }
+  }
+  let divergence = (hi.x - lo.x) / h.x + (hi.y - lo.y) / h.y + (hi.z - lo.z) / h.z;
   writeScalar(p, reference * reference * (divergence - velocityCellAverage(expansionRate, p).x));
 }
 
@@ -233,7 +270,7 @@ fn projectComponent(p: vec3i,
   value: f32) -> f32 {
   let neighbor = p + offset;
   if solidAt(center(neighbor)) {
-    return 0;
+    return boundaryFlux(center(neighbor), .5 * (center(p) + center(neighbor)), axis);
   }
   // Faces with no pressure unknown on either side belong to the ambient ring.
   if !centerUnknown && !pressureUnknown(neighbor) {
@@ -250,14 +287,24 @@ fn project(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) lo
   }
   let p = cell.id;
   if solidAt(center(p)) {
-    storeVector(p, vec4f(0));
+    var flux = vec3f(0);
+    if u.bricks.z > .5 {
+      for (var axis = 0u; axis < 3u; axis++) {
+        var offset = vec3f(0);
+        offset[axis] = u.grid[axis];
+        if !solidAt(center(p) + offset) {
+          flux[axis] = boundaryFlux(center(p), center(p) + .5 * offset, axis);
+        }
+      }
+    }
+    storeVector(p, vec4f(flux, 0));
     return;
   }
   let centerPressure = cellPressure(p);
   let v = cellVelocity(p);
   // 三个速度分量共享同一中心格的压力拓扑查询。
   let centerUnknown = pressureUnknown(p);
-  // Each face's solid test also enforces zero flux: no second geometry traversal.
+  // Static boundaries still impose zero flux without a second traversal.
   let projected = vec3f(projectComponent(p, vec3i(1, 0, 0), 0u, centerUnknown, centerPressure, v.x),
     projectComponent(p, vec3i(0, 1, 0), 1u, centerUnknown, centerPressure, v.y),
     projectComponent(p, vec3i(0, 0, 1), 2u, centerUnknown, centerPressure, v.z));

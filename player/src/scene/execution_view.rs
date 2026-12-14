@@ -109,6 +109,7 @@ struct RuntimeGpu {
     view: StaticSceneView,
     effects: EffectRenderer,
     fire: render::fire_scene::SceneFireRenderer,
+    colliders_pending: bool,
     gaussian: GaussianRenderer,
     gaussian_source: Option<Arc<cell_3d::gaussian::GaussianCloud>>,
     sample: Option<cell_3d::runtime::TimeSample>,
@@ -637,6 +638,7 @@ impl SceneExecutionView {
                 view,
                 effects,
                 fire: Default::default(),
+                colliders_pending: false,
                 gaussian,
                 gaussian_source,
                 sample: None,
@@ -696,6 +698,7 @@ impl SceneExecutionView {
                     .begin_streamed_update(&ready_projection, &resources)
             }
             .map_err(|e| e.to_string())?;
+            gpu.colliders_pending = true;
             gpu.sample = sample;
             gpu.sample_epoch = Some(sample_epoch);
             gpu.residency = Some(source.residency_generation);
@@ -745,6 +748,23 @@ impl SceneExecutionView {
             // Keep the previous complete image. Mixing the new FX sample with an old mechanical
             // pose would desynchronize the teaching scene. Only the Host pumps the device queue.
             return Ok(());
+        }
+        if std::mem::take(&mut gpu.colliders_pending)
+            && snapshot
+                .effect_inputs
+                .iter()
+                .any(|i| !i.frame.fire.is_empty())
+        {
+            let accepted = gpu
+                .renderer
+                .scene_draw_identities()
+                .collect::<std::collections::BTreeSet<_>>();
+            gpu.fire
+                .stage_colliders(super::scene_effects::freeze_fire_colliders(
+                    projection,
+                    &resources.sources,
+                    |id| accepted.contains(id),
+                ));
         }
         let (width, height) = target_size(
             size,

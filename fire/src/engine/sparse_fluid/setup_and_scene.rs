@@ -630,12 +630,18 @@ impl SparseFluid {
         }
         let mut colliders = Vec::new();
         let mut occupancy = Vec::<u32>::new();
-        for collider in &frame.colliders {
+        let shapes = frame.colliders.iter().map(|shape| (shape, None)).chain(
+            frame
+                .scene_boundaries
+                .iter()
+                .map(|body| (&body.shape, Some(body))),
+        );
+        for (collider, body) in shapes {
             collider_bins.push((
                 u32::try_from(colliders.len())?,
                 Some(Bounds::collider(collider, cell).lattice(tile_width)),
             ));
-            let mut data = [0_u32; 28];
+            let mut data = [0_u32; 36];
             let mut analytic = |center: Vec3, extent: Vec3, axes: [Vec3; 3], shape: f32| {
                 data[..4]
                     .copy_from_slice(&[center[0], center[1], center[2], shape].map(f32::to_bits));
@@ -668,6 +674,13 @@ impl SparseFluid {
                     occupancy.extend_from_slice(occupancy_words);
                 }
             };
+            if let Some(body) = body {
+                // Mesh masks use lo/size for occupancy. The otherwise unused center
+                // stores the same local pivot as the analytic primitives.
+                data[..3].copy_from_slice(&body.pivot.map(f32::to_bits));
+                data[28..31].copy_from_slice(&body.linear.map(f32::to_bits));
+                data[32..35].copy_from_slice(&body.angular.map(f32::to_bits));
+            }
             colliders.push(data);
         }
         let mut forces = vec![[0.0; 4]; frame.forces.len() * 5];
@@ -924,7 +937,7 @@ impl SparseFluid {
         ]);
         data[16..20].copy_from_slice(&[
             f32::from(self.geometry_dirty),
-            frame.colliders.len() as f32,
+            (frame.colliders.len() + frame.scene_boundaries.len()) as f32,
             mesh_records as f32,
             f32::from(options.grid.ground),
         ]);
@@ -949,6 +962,12 @@ impl SparseFluid {
             (self.tiles * TILE_BRICK_COUNT) as f32,
             self.brick_dispatch_count() as f32,
         ]);
+        data[34] = f32::from(
+            frame
+                .scene_boundaries
+                .iter()
+                .any(|body| body.linear != [0.; 3] || body.angular != [0.; 3]),
+        );
         data[36..40].copy_from_slice(&[
             options.fuel.ignition_heat,
             options.fuel.burn_rate,

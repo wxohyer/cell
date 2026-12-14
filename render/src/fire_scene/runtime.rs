@@ -1,6 +1,7 @@
 //! Scene、Prefab 和运行视图共用的烟火呈现状态。只消费已接受的机械帧，
 //! 只有收到该次呈现回执后才允许提交求解器命令。
 use super::build_scene_with_ignition;
+use super::collisions::{CollisionHistory, SceneBodies};
 use super::lighting::{LightPacker, PackedLights};
 use crate::{
     RenderContext,
@@ -15,6 +16,7 @@ use cell_3d::{
 use cell_fire::engine::scattering::transport::{MAX_MEDIA, SmokeTransport};
 use cell_fire::library::fire_simulation::{FIXED_DT, FireSimulation};
 use cell_fire::library::scene_volume_renderer::joint::JointVolumeRenderer;
+use std::sync::Arc;
 
 /// Limit the number of independent sparse grids per view, including mounted prefabs.
 pub const MAX_SCENE_FIRE_SYSTEMS: usize = cell_3d::effects::MAX_FIRE_SYSTEMS;
@@ -27,6 +29,8 @@ struct Layer {
     scene: FireSimulation,
     gpu: FirePreview,
     lights: Option<PackedLights>,
+    bodies: Arc<SceneBodies>,
+    collisions: CollisionHistory,
     step: u32,
     cycle: i64,
     last_ray_budget: Option<FireRayBudget>,
@@ -108,12 +112,28 @@ impl Layer {
                 true,
                 self.draw.local_wind,
             )?;
+            self.collisions = CollisionHistory::default();
             self.cycle = self.draw.cycle;
             self.step = 0;
         }
         let count = (target - self.step).min(STEPS_PER_PRESENT);
+        if count == 0 {
+            // A paused edit changes the next starting pose, never the simulation time.
+            self.collisions
+                .step(&self.bodies, self.draw.local_to_world, self.scene.grid(), 0);
+        }
         for _ in 0..count {
-            self.gpu.step(&mut self.scene).map_err(|e| e.to_string())?;
+            let boundaries = self.collisions.step(
+                &self.bodies,
+                self.draw.local_to_world,
+                self.scene.grid(),
+                target - self.step,
+            );
+            self.gpu
+                .step_with(&mut self.scene, |scene, solver| {
+                    scene.update_with_boundaries(FIXED_DT, solver, &boundaries)
+                })
+                .map_err(|e| e.to_string())?;
             self.step += 1;
         }
         // Even the final step must be drawn once if a seek ended on a paused frame.
@@ -124,6 +144,7 @@ impl Layer {
 #[derive(Default)]
 pub struct SceneFireRenderer {
     layers: Vec<Layer>,
+    bodies: Arc<SceneBodies>,
     quality: Option<(QualityProfile, QualityProfile)>,
     packer: Option<LightPacker>,
     transport: Option<SmokeTransport>,
@@ -135,6 +156,12 @@ pub struct SceneFireRenderer {
 }
 
 impl SceneFireRenderer {
+    /// Stage the matching mechanical sample. A pending streamed upload may
+    /// replace this candidate, but only prepared layers see the accepted snapshot.
+    pub fn stage_colliders(&mut self, bodies: Arc<SceneBodies>) {
+        self.bodies = bodies;
+    }
+
     pub fn pending(&self) -> bool {
         self.dirty || self.needs_redraw()
     }
@@ -150,7 +177,9 @@ impl SceneFireRenderer {
     }
 
     pub fn warning(&self) -> Option<&str> {
-        self.warning.as_deref()
+        self.warning
+            .as_deref()
+            .or_else(|| self.layers.iter().find_map(|l| l.collisions.warning()))
     }
 
     fn disable(&mut self, reason: String) {
@@ -235,6 +264,8 @@ impl SceneFireRenderer {
                         scene,
                         gpu,
                         lights: None,
+                        bodies: self.bodies.clone(),
+                        collisions: CollisionHistory::default(),
                         last_ray_budget: None,
                         step: 0,
                         cycle: draw.cycle,
@@ -262,6 +293,7 @@ impl SceneFireRenderer {
                         .configure(super::options(&draw.definition))
                         .map_err(|e| e.to_string())?;
                 }
+                layer.bodies = self.bodies.clone();
                 layer.gpu.begin_scene_frame();
                 layer.gpu.set_scene_orders(orders);
                 layer.draw = draw.clone();

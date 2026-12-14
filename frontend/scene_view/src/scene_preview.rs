@@ -170,6 +170,30 @@ struct PreviewGpu {
         u64,
     )>,
 }
+
+impl PreviewGpu {
+    fn stage_fire_colliders(&mut self) {
+        if self
+            .accepted_effects
+            .inputs()
+            .iter()
+            .any(|i| !i.frame.fire.is_empty())
+        {
+            let bodies = self
+                .accepted_source
+                .as_ref()
+                .map_or_else(Default::default, |s| {
+                    cell_player::scene::scene_effects::freeze_fire_colliders(
+                        &self.ready_projection,
+                        &[s.runtime_snapshot().as_ref()],
+                        |_| true,
+                    )
+                });
+            self.fire.stage_colliders(bodies);
+        }
+    }
+}
+
 #[derive(Clone)]
 /// 绑定精确作者身份的临时组件参数覆盖，只用于视图候选准备。
 pub struct ParameterPreview {
@@ -1023,6 +1047,7 @@ impl ScenePreview {
             if residency_only_unchanged {
                 gpu.accepted_source = snapshot.cloned();
                 gpu.accepted_effects = self.effects.freeze_frame();
+                gpu.stage_fire_colliders();
                 gpu.prepared_residency = key.residency;
                 gpu.prepared_evaluation_revision = key.evaluation_revision;
                 gpu.requested_gpu_key = Some(key);
@@ -1099,6 +1124,7 @@ impl ScenePreview {
                     gpu.prepared_evaluation_revision = accepted.key.evaluation_revision;
                     gpu.accepted_source = accepted.source;
                     gpu.accepted_effects = accepted.effects;
+                    gpu.stage_fire_colliders();
                     self.hover_key = None;
                 }
                 Ok(false) => {}

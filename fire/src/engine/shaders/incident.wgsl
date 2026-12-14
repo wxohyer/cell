@@ -9,6 +9,9 @@ struct FireScattering {
     local_to_view: mat4x4f,
     view_to_local: mat4x4f,
     eye: vec4f,
+    shadowMatrix: mat4x4f,
+    shadowParams: vec4f,
+    shadowSlots: vec4u,
     tint: vec4f,
     sun: vec4f,
     irradiance: vec4f,
@@ -17,3 +20,49 @@ struct FireScattering {
     points: array<FirePoint, 4>,
 }
 @group(0) @binding(18) var<uniform> scattering: FireScattering;
+
+@group(0) @binding(22) var sunDepth: texture_depth_2d;
+@group(0) @binding(23) var pointDepth: texture_depth_2d_array;
+@group(0) @binding(24) var shadowSampler: sampler_comparison;
+
+fn sunVisibility(p: vec3f) -> f32 {
+    let params = scattering.shadowParams;
+    if params.w <= 0. { return 1.; }
+    let q = scattering.shadowMatrix * vec4f(p,1.);
+    let uv = vec2f(.5) + vec2f(.5,-.5) * q.xy;
+    if q.z < 0. || any(uv < vec2f(0.)) || any(uv > vec2f(1.)) { return 1.; }
+    // The projection is fitted to solid geometry. Smoke beyond the farthest
+    // caster still receives its shadow. Depth 1 is the unobstructed clear.
+    let depth = min(.999999, q.z - params.y);
+    var sum = 0.;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            sum += textureSampleCompareLevel(sunDepth,shadowSampler,uv + vec2f(f32(x),f32(y))*params.w,depth);
+        }
+    }
+    return sum / 9.;
+}
+
+// delta points from the light to the voxel. No surface normal or slope bias.
+fn pointVisibility(delta: vec3f, range: f32, slot: u32) -> f32 {
+    if slot == 0u { return 1.; }
+    let a = abs(delta);
+    var face = select(5u,4u,delta.z >= 0.);
+    if a.x >= max(a.y,a.z) { face = select(1u,0u,delta.x >= 0.); }
+    else if a.y >= a.z { face = select(3u,2u,delta.y >= 0.); }
+    let p = transpose(point_basis(face)) * delta;
+    let near = point_near(range);
+    if p.z <= near { return 1.; }
+    let texel = 1. / f32(textureDimensions(pointDepth,0).x);
+    let uv = vec2f(.5) + vec2f(.5,-.5) * (p.xy * POINT_FACE_SCALE / p.z);
+    let depth = 1. - near * (1. + .65 * texel) / p.z;
+    let layer = i32((slot - 1u)*6u + face);
+    var sum = 0.;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            sum += textureSampleCompareLevel(pointDepth, shadowSampler,
+                uv + vec2f(f32(x),f32(y))*texel,layer,depth);
+        }
+    }
+    return sum / 9.;
+}

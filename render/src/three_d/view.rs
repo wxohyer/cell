@@ -247,7 +247,7 @@ pub struct StaticSceneView {
     pub(super) volume_receivers: Vec<super::lighting_scattering::VolumeReceiver>,
     pub(super) smoke_volumes: Vec<super::shadow::SmokeVolume>,
     shadow_status: DirectionalShadowStatus,
-    shadow: Option<Arc<Charged<super::shadow::ShadowTargets>>>,
+    pub(super) shadow: Option<Arc<Charged<super::shadow::ShadowTargets>>>,
     shading: ShadingSettings,
     mesh_preview_shading: Option<(ResourceVersion, MeshPreviewShading)>,
     viewport_palette: Option<ViewportPalette>,

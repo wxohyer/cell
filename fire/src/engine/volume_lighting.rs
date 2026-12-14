@@ -98,6 +98,7 @@ struct Pools {
 }
 
 struct Groups {
+    maps: super::scattering::DepthViews,
     field: wgpu::Texture,
     smoke: wgpu::Texture,
     field_scratch: wgpu::Texture,
@@ -423,6 +424,7 @@ impl VolumeLighting {
         ]
         .map(|texture| texture.create_view(&Default::default()));
         let transport = self.transport.as_ref().unwrap_or(&self.empty_transport);
+        let maps = self.scattering.geometry();
         let groups = LIGHTING_KERNELS
             .iter()
             .filter(|&&(name, _)| {
@@ -458,6 +460,9 @@ impl VolumeLighting {
                             19 => transport.params.as_entire_binding(),
                             20 => TextureView(&transport.density),
                             21 => TextureView(&transport.indirect),
+                            22 => TextureView(&maps.0),
+                            23 => TextureView(&maps.1),
+                            24 => Sampler(&self.scattering.3),
                             _ => anyhow::bail!("未知体积光照绑定 {binding}"),
                         };
                         Ok(wgpu::BindGroupEntry { binding, resource })
@@ -472,6 +477,7 @@ impl VolumeLighting {
             })
             .collect::<Result<_>>()?;
         Ok(Groups {
+            maps,
             field: source.field.clone(),
             smoke: source.smoke.clone(),
             field_scratch: source.field_scratch.clone(),
@@ -577,6 +583,8 @@ impl VolumeLighting {
             return Ok(false);
         }
         queue.write_buffer(&self.parameters, 0, bytemuck::bytes_of(&params));
+        let maps = self.scattering.geometry();
+        self.groups.retain(|g| g.maps == maps);
         let group_index = self.groups.iter().position(|group| {
             &group.field == source.field
                 && &group.smoke == source.smoke
@@ -648,6 +656,7 @@ impl VolumeLighting {
     }
 
     pub fn invalidate(&mut self) {
+        self.scattering.set_geometry(None);
         self.set_transport(None);
         self.pending_scattering = false;
         self.last_step = None;

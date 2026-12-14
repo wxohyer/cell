@@ -341,6 +341,7 @@ impl StaticSceneRenderer {
                 camera,
                 settings,
                 super::super::shadow::ShadowLighting {
+                    volume_receiver: !view.volume_receivers.is_empty(),
                     mode: view.shading.mode,
                     scene_lights: view.shadow_settings.is_some() && view.scene_lights_enabled,
                     studio_intensity: if view.shadow_settings.is_some() {
@@ -375,7 +376,7 @@ impl StaticSceneRenderer {
             view.accepts_effect_lights()
                 && !view.gpu_light_batches.is_empty()
                 && (casters || !smoke.is_empty())
-                && self.draws.iter().any(|(d, _, _)| d.receive_shadows)
+                && (!view.volume_receivers.is_empty() || self.draws.iter().any(|(d, _, _)| d.receive_shadows))
         });
         let mut shadow_plan = super::super::shadow::ShadowPlan::new(
             directional,
@@ -1063,7 +1064,9 @@ impl StaticSceneRenderer {
             environment_bytes,
             instance_bytes,
         )?;
-        view.encode_scattering(&self.queue, encoder, &camera_data);
+        // Only stage the light records here. The depth overlay consumes the shadow
+        // textures in its compute passes, after every face has been written.
+        view.encode_scattering(&self.queue, encoder, &camera_data, first_gpu_light, shadow_plan.as_ref());
         // The regular camera upload clears every slot. Patch this frame's
         // additional lights afterwards, before the first geometry pass.
         for GpuLightBatch { buffer, count, .. } in view.gpu_light_batches.drain(..) {

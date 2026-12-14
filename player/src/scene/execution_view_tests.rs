@@ -1529,7 +1529,14 @@ fn host_frame_source(
     ctx.device()
         .poll(wgpu::PollType::Wait {
             submission_index: None,
-            timeout: Some(std::time::Duration::from_secs(20)),
+            // Allow cold software Vulkan shader compilation on headless CI.
+            timeout: Some(std::time::Duration::from_secs(
+                std::env::var("CELL_LIGHT_QA_TIMEOUT_SECS")
+                    .ok()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(20)
+                    .clamp(1, 300),
+            )),
         })
         .unwrap();
     let pixels = if let Some(buffer) = buffer {
@@ -3091,4 +3098,265 @@ fn fire_scattering_directional_shadow_without_fire_lights() {
     eprintln!("directional: {open} {occluded} {behind}");
     assert!(open > occluded + 1000);
     assert!(behind.abs_diff(open) < 200);
+}
+
+/// The fixed seed (3), camera and cold receiver match the existing cross-layer
+/// test. The side wall never projects into x=174..198, y=138..164, including
+/// after the small camera pan. No floor or mesh in this scene receives shadows.
+fn smoke_probe_source(flame: bool) -> SceneResourceSnapshot {
+    let mut source = smoke_only_scene(if flame { 2 } else { 1 }, [9.72, 1.1, 3.55]);
+    let effect = Arc::make_mut(source.effects.values_mut().next().unwrap());
+    let mut fires = effect.systems.iter_mut().filter_map(EffectSystem::fire_mut);
+    if flame {
+        let key = fires.next().unwrap();
+        key.lighting.intensity = 20.;
+        key.flame.brightness = 16.;
+        key.flame.color = [1., 0., 0.];
+        key.smoke.density = 0.;
+        key.smoke.shadow_density = 0.;
+        let FireObjectKind::Emitter(e) = &mut key.objects[0].kind else {
+            unreachable!()
+        };
+        e.position = [-1.44, 0.35, 0.];
+        e.radius = 0.5;
+    }
+    let plume = fires.next().unwrap();
+    plume.lighting.illuminate_scene = false;
+    plume.flame.brightness = 0.;
+    plume.smoke.color = [0.76; 3];
+    plume.smoke.density = 2.;
+    plume.smoke.shadow_density = 0.;
+    plume.motion.buoyancy = 0.;
+    plume.motion.smoke_weight = 0.;
+    let FireObjectKind::Emitter(e) = &mut plume.objects[0].kind else {
+        unreachable!()
+    };
+    e.position = [0.85, 0.75, 0.];
+    e.shape = FireShape::Sphere;
+    e.radius = 0.52;
+    e.emission = FireEmission {
+        smoke: 3.,
+        ..Default::default()
+    };
+    source
+}
+
+fn smoke_pose(translation: [f64; 3], yaw_degrees: f64) -> SceneTransform {
+    let half = yaw_degrees.to_radians() / 2.;
+    SceneTransform {
+        translation,
+        rotation: [0., half.sin(), 0., half.cos()],
+        ..Default::default()
+    }
+}
+
+fn smoke_fixture_entity(
+    source: &mut SceneResourceSnapshot,
+    name: &str,
+    pose: SceneTransform,
+    kind: SceneComponentKind,
+) -> ProjectedEntityId {
+    let mut ids = SystemIdGenerator;
+    let scene = &mut source.scene;
+    let entity = scene.create_entity(&mut ids, None, name).unwrap();
+    scene.set_transform(entity, pose).unwrap();
+    scene.add_component(&mut ids, entity, kind).unwrap();
+    ProjectedEntityId::Author(entity)
+}
+
+fn smoke_screen(source: &mut SceneResourceSnapshot, cast_shadows: bool) -> ProjectedEntityId {
+    use cell_3d::parametric::{CubeMesh, ParametricSurface};
+    smoke_fixture_entity(
+        source,
+        "Baffle",
+        smoke_pose([9.7, 0.9, 0.], 0.),
+        SceneComponentKind::CubeMesh(CubeMesh {
+            length: 0.12,
+            width: 1.8,
+            height: 2.2,
+            surface: ParametricSurface {
+                cast_shadows,
+                receive_shadows: false,
+                material: None,
+            },
+            ..Default::default()
+        }),
+    )
+}
+
+struct SmokeProbe {
+    host: RenderFixture,
+    view: SceneExecutionView,
+    image: ExternalImageId,
+    ui: render::UiMeshRenderer,
+}
+
+fn smoke_patch(pixels: &[u8], left: usize, top: usize) -> [u32; 3] {
+    std::array::from_fn(|c| {
+        (top..top + 26)
+            .flat_map(|y| (left..left + 24).map(move |x| 4 * (y * 256 + x) + c))
+            .map(|p| u32::from(pixels[p]))
+            .sum()
+    })
+}
+
+impl SmokeProbe {
+    fn new(ctx: &render::RenderContext, mut source: SceneResourceSnapshot) -> Self {
+        source.projection = project_static_scene(
+            &source.scene,
+            &source.resources,
+            Default::default(),
+            &|| false,
+        )
+        .unwrap();
+        source.resources.generated = source.projection.generated.clone();
+        source
+            .prepared
+            .prepare_generated(&source.projection)
+            .unwrap();
+        let mut host = RenderFixture::new(Arc::new(source), Default::default());
+        host.runtime().advance(0.6).unwrap();
+        host.runtime().pause();
+        Self {
+            host,
+            view: SceneExecutionView::default(),
+            image: ExternalImageId::new(),
+            ui: render::UiMeshRenderer::new_with_format(ctx, wgpu::TextureFormat::Rgba8UnormSrgb),
+        }
+    }
+
+    fn active(&mut self, entity: ProjectedEntityId, enabled: bool) {
+        self.host.runtime().set_active(entity, enabled).unwrap();
+    }
+    fn pose(&mut self, entity: ProjectedEntityId, pose: SceneTransform) {
+        self.host.runtime().set_transform(entity, pose).unwrap();
+    }
+
+    /// Measured wall time includes streaming, simulation catch-up and readback.
+    /// Only the first image advances the solver to fixed step 36.
+    fn read(&mut self, ctx: &render::RenderContext, tag: &str) -> Vec<u8> {
+        let started = std::time::Instant::now();
+        let sample = self.host.sample();
+        for attempt in 1..=80 {
+            let (pixels, _) = host_frame(
+                ctx,
+                self.ui.external_images_mut(),
+                &mut self.view,
+                &self.host,
+                self.image,
+                256,
+                Default::default(),
+            )
+            .unwrap();
+            self.view.world_view_presented();
+            if let Some(pixels) = pixels
+                && self.view.complete_frame_ready(
+                    &self.host,
+                    Rect::from_min_max(Vec2::ZERO, Vec2::splat(256.)),
+                )
+            {
+                assert_eq!(self.host.sample(), sample);
+                assert_eq!(pixels.len(), 4 * 256 * 256);
+                let stats = self.view.last_encoded_stats().unwrap();
+                let record = format!(
+                    "{tag} seed=3 seconds=0.6 host_frames={attempt} wall_ms={:.3} rgb_sum={:?} shadow_draws={} shadow_bytes={}",
+                    started.elapsed().as_secs_f64() * 1000.,
+                    smoke_patch(&pixels, 174, 138),
+                    stats.shadow_draw_calls,
+                    stats.shadow_bytes
+                );
+                eprintln!("{record}");
+                if let Some(path) = std::env::var_os("CELL_LIGHT_QA") {
+                    let folder = std::path::Path::new(&path);
+                    std::fs::write(folder.join(format!("{tag}.rgba")), &pixels).unwrap();
+                    std::fs::write(folder.join(format!("{tag}.txt")), record).unwrap();
+                }
+                return pixels;
+            }
+        }
+        panic!("paused smoke probe {tag} did not settle");
+    }
+
+    fn rgb(&mut self, ctx: &render::RenderContext, tag: &str) -> [u32; 3] {
+        smoke_patch(&self.read(ctx, tag), 174, 138)
+    }
+}
+
+#[test]
+#[ignore = "requires sparse fire GPU, directional and six-face shadows"]
+fn fire_scattering_baffle_casts_into_smoke_without_receiving_surfaces() {
+    let ctx = fire_test_context();
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut source = smoke_probe_source(true);
+    let wall = smoke_screen(&mut source, true);
+    let inert = smoke_screen(&mut source, false);
+    let camera = ProjectedEntityId::Author(
+        source.scene.components[&source.scene.main_camera.unwrap()].entity,
+    );
+    smoke_fixture_entity(
+        &mut source,
+        "Blue fill from +X",
+        smoke_pose([0.; 3], 90.),
+        SceneComponentKind::DirectionalLight(cell_3d::light::DirectionalLight {
+            color_linear: [0., 0., 1.],
+            illuminance_lux: 8.,
+        }),
+    );
+    let mut probe = SmokeProbe::new(&ctx, source);
+    probe.active(wall, false);
+    probe.active(inert, false);
+    let time = probe.host.sample();
+    let clear = probe.read(&ctx, "01-open");
+    let open = smoke_patch(&clear, 174, 138);
+    probe.active(inert, true);
+    let no_cast = probe.rgb(&ctx, "01-cast-off");
+    assert_eq!(
+        probe.view.last_encoded_stats().unwrap().shadow_draw_calls,
+        0
+    );
+    probe.active(inert, false);
+    probe.active(wall, true);
+    let blocked = probe.read(&ctx, "01-block-fire");
+    let dark = smoke_patch(&blocked, 174, 138);
+    let stats = probe.view.last_encoded_stats().unwrap();
+    assert_eq!(stats.point_shadow_lights, 1);
+    assert!(stats.point_shadow_resolution > 0 && stats.shadow_draw_calls >= 7);
+    let request = probe.view.resolved_plan().unwrap().requested;
+    probe.view.test_display_override = Some(cell_3d::display::DisplayRequest {
+        shadows: false,
+        ..request
+    });
+    let off = probe.rgb(&ctx, "01-shadows-off");
+    assert_eq!(
+        probe.view.last_encoded_stats().unwrap().shadow_draw_calls,
+        0
+    );
+    probe.view.test_display_override = None;
+    probe.pose(wall, smoke_pose([7., 0.9, 0.], 0.));
+    let behind_light = probe.rgb(&ctx, "01-behind-flame");
+    probe.pose(wall, smoke_pose([9.7, 0.9, 2.], 0.));
+    let outside = probe.rgb(&ctx, "01-off-axis");
+    // This position lies beyond the smoke from the flame, and between
+    // the smoke and the blue directional light. Only blue should dim.
+    probe.pose(wall, smoke_pose([12.4, 0.9, 0.], 0.));
+    let behind_smoke = probe.rgb(&ctx, "01-block-sun");
+    probe.pose(wall, smoke_pose([9.7, 0.9, 0.], 0.));
+    probe.pose(camera, smoke_pose([9.82, 1.1, 3.55], 0.));
+    let panned_dark = probe.rgb(&ctx, "01-panned-blocked");
+    probe.active(wall, false);
+    let panned_open = probe.rgb(&ctx, "01-panned-open");
+    assert_eq!(probe.host.sample(), time);
+    assert!(pollster::block_on(scope.pop()).is_none());
+    for lit in [open, no_cast, off, behind_light, outside, behind_smoke] {
+        assert!(lit[0] > dark[0] + 1000, "flame light {lit:?} vs {dark:?}");
+    }
+    assert!(panned_open[0] > panned_dark[0] + 1000);
+    assert!(
+        dark[2] > behind_smoke[2] + 1000,
+        "blue fill vanished or leaked"
+    );
+    // The key's own visible emission is left of the moving screen.
+    let flame = smoke_patch(&clear, 45, 151)[0];
+    assert!(flame > 50 * 24 * 26);
+    assert!(smoke_patch(&blocked, 45, 151)[0].abs_diff(flame) < flame / 20);
 }

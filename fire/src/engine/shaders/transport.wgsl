@@ -17,7 +17,7 @@ fn inject(@builtin(global_invocation_id) id: vec3u) {
     if sigma > 1e-5 {
         let p = gridPosition(id,edge);
         if any(scattering.irradiance.xyz > vec3f(0.)) {
-            mean += scattering.irradiance.xyz * mediaVisibility(p,scattering.sun.xyz,1e20,0u);
+            mean += scattering.irradiance.xyz * sunVisibility(p) * mediaVisibility(p,scattering.sun.xyz,1e20,0u);
         }
         for (var i = 0u; i < 4u; i++) {
             if scattering.kinds[i] == 0u { break; }
@@ -28,7 +28,7 @@ fn inject(@builtin(global_invocation_id) id: vec3u) {
             if r <= 0. || d2 >= r*r { continue; }
             let ratio = d2 / (r*r);
             let falloff = (1.-ratio*ratio) / (d2 + m.softRadius.x);
-            let visibility = mediaVisibility(p,delta,1.,0u);
+            let visibility = mediaVisibility(p,delta,1.,0u) * pointVisibility(-delta,r,scattering.shadowSlots[i]);
             mean += point.color_intensity.rgb * (point.color_intensity.w * falloff * visibility);
         }
     }

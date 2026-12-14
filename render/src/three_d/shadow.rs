@@ -164,6 +164,7 @@ impl ShadowShared {
 pub(super) struct ShadowTargets {
     pub view: wgpu::TextureView,
     pub faces: Vec<wgpu::TextureView>,
+    pub point_view: wgpu::TextureView,
     smoke: wgpu::TextureView,
     pub camera: wgpu::Buffer,
     pub camera_binding: wgpu::BindGroup,
@@ -266,6 +267,7 @@ impl ShadowTargets {
         });
         Self {
             faces,
+            point_view,
             smoke,
             view,
             camera,
@@ -291,6 +293,7 @@ fn unit(a: [f64; 3]) -> Option<[f64; 3]> {
     (l.is_finite() && l > 1e-12).then(|| a.map(|v| v / l))
 }
 pub(super) struct ShadowLighting {
+    pub volume_receiver: bool,
     pub mode: ShadingMode,
     pub scene_lights: bool,
     pub studio_intensity: f32,
@@ -306,6 +309,7 @@ pub(super) fn prepare(
     transforms: Option<&BTreeMap<cell_3d::projection::DrawIdentity, math::core::Affine3d>>,
 ) -> Result<DirectionalPlan, DirectionalShadowStatus> {
     let ShadowLighting {
+        volume_receiver,
         mode,
         scene_lights,
         studio_intensity,
@@ -369,7 +373,7 @@ pub(super) fn prepare(
     {
         return Err(DirectionalShadowStatus::NoCasters);
     }
-    if !renderer.draws.iter().any(|(d, _, _)| d.receive_shadows) {
+    if !volume_receiver && !renderer.draws.iter().any(|(d, _, _)| d.receive_shadows) {
         return Err(DirectionalShadowStatus::NoReceivers);
     }
     let up_hint = if direction[1].abs() > 0.95 {

@@ -248,6 +248,10 @@ impl ViewGraph {
                     .expect("depth snapshot precedes overlay");
                 let p = pass(&mut graph, &mut stages, stage)?;
                 graph.read_texture(p, *h, d.binding(TextureUsage::Sampled))?;
+                // Smoke lighting is encoded inside the overlay, after the depth passes.
+                for (map, desc) in &shadows {
+                    graph.read_texture(p, *map, desc.binding(TextureUsage::Sampled))?;
+                }
                 hdr = graph.write_texture(
                     p,
                     hdr,

@@ -6,6 +6,8 @@ use crate::library::smoke_shadow::{SmokeGrid, SmokePacker};
 pub const MAX_MEDIA: usize = 4;
 const EDGE: u32 = 32;
 pub(crate) const COMMON: &str = concat!(
+    include_str!("../shaders/point-projection.wgsl"),
+    "\n",
     include_str!("../shaders/incident.wgsl"),
     "\n",
     include_str!("../shaders/transport-common.wgsl"),
@@ -181,18 +183,28 @@ impl SmokeTransport {
                 1 if orders == 3 => (21, TextureView(&self.input.indirect)),
                 _ => (21, TextureView(&self.scratch)),
             };
-            let entries = [
+            let maps = lights.geometry();
+            let mut entries = vec![
                 (2, Sampler(&self.sampler)),
                 (3, TextureView(output)),
                 (19, self.input.params.as_entire_binding()),
                 (20, TextureView(&self.input.density)),
                 source,
             ];
+            if i == 0 {
+                entries.extend([
+                    (22, TextureView(&maps.0)),
+                    (23, TextureView(&maps.1)),
+                    (24, Sampler(&lights.3)),
+                ]);
+            }
             let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("烟雾散射阶次"),
                 layout: &kernel.get_bind_group_layout(0),
                 entries: &entries
-                    .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource }),
+                    .into_iter()
+                    .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+                    .collect::<Vec<_>>(),
             });
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("烟雾散射阶次"),

@@ -78,11 +78,15 @@ pub const LIGHTING_KERNELS: &[(&str, &[u32])] = &[
     ("buildOccupancy", &[0, 1, 4, 8, 9, 10, 12, 13, 14]),
     (
         "buildLighting",
-        &[0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 18, 19, 20, 21],
+        &[
+            0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 18, 19, 20, 21, 22, 23, 24,
+        ],
     ),
     (
         "lightFresh",
-        &[0, 1, 2, 3, 6, 8, 9, 10, 11, 12, 13, 18, 19, 20, 21],
+        &[
+            0, 1, 2, 3, 6, 8, 9, 10, 11, 12, 13, 18, 19, 20, 21, 22, 23, 24,
+        ],
     ),
 ];
 pub const SCENE_LIGHT_KERNELS: &[(&str, &[u32])] =
@@ -174,6 +178,9 @@ pub fn render_binding_layout(binding: u32) -> Option<BindGroupLayoutEntry> {
     use TextureFormat::*;
     use TextureViewDimension::{D2, D3};
     let ty = match binding {
+        22 => texture(TextureSampleType::Depth, D2),
+        23 => texture(TextureSampleType::Depth, TextureViewDimension::D2Array),
+        24 => BindingType::Sampler(SamplerBindingType::Comparison),
         0 | 18 | 19 => buffer(BufferBindingType::Uniform),
         16 => buffer(BufferBindingType::Storage { read_only: false }),
         6 | 12 | 13 | 14 | 15 => buffer(BufferBindingType::Storage { read_only: true }),

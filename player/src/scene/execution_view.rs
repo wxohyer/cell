@@ -20,6 +20,8 @@ pub struct SceneExecutionView {
     gpu: Option<RuntimeGpu>,
     initialization_deferred: bool,
     quality_override: Option<QualityProfile>,
+    #[cfg(test)]
+    test_display_override: Option<cell_3d::display::DisplayRequest>,
     camera_plan: Option<crate::scene::camera::RunCameraPlan>,
 }
 /// Each eye owns its render target and camera. Both consume the exact same
@@ -568,6 +570,19 @@ impl SceneExecutionView {
         let domain = frame.context.device_resources();
         let max_dimension = frame.context.device().limits().max_texture_dimension_2d;
         let plan = runtime_plan(projection, self.raster_quality(), max_dimension)?;
+        #[cfg(test)]
+        let plan = match self.test_display_override {
+            Some(request) => ResolvedRenderPlan::resolve(
+                request,
+                RenderPolicyCapabilities {
+                    max_dimension,
+                    ..Default::default()
+                },
+                RenderPolicyBudget::default(),
+            )
+            .map_err(|e| e.to_string())?,
+            None => plan,
+        };
         if self
             .gpu
             .as_ref()

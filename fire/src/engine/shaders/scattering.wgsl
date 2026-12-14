@@ -38,7 +38,7 @@ fn scatteredFire(box: FireProBox, p: vec3f) -> vec3f {
         let localSun = normalize((scattering.view_to_local * scattering.sun).xyz);
         let toEdge = localSun * exitDistance(box,p,localSun);
         let sunPhase = scatteringPhase(dot(viewRay,scattering.sun.xyz));
-        let visibility = mediaVisibility(position,scattering.sun.xyz,1e20,own);
+        let visibility = sunVisibility(position) * mediaVisibility(position,scattering.sun.xyz,1e20,own);
         result += scattering.irradiance.xyz * (sunPhase * smokeTransmission(box,p,toEdge) * visibility);
     }
     for (var i = 0u; i < 4u; i++) {
@@ -56,7 +56,8 @@ fn scatteredFire(box: FireProBox, p: vec3f) -> vec3f {
         let attenuation = (1. - ratio * ratio) / soft;
         let localDelta = (scattering.view_to_local * vec4f(toLight,0.)).xyz;
         let transmittance = smokeTransmission(box, p, localDelta)
-            * mediaVisibility(position,toLight,1.,own);
+            * mediaVisibility(position,toLight,1.,own)
+            * pointVisibility(-toLight,range,scattering.shadowSlots[i]);
         var energy = point.color_intensity.rgb * point.color_intensity.w;
         if scattering.kinds[i] == 2u {
             // The final volume composite already applies this emitter's tint.

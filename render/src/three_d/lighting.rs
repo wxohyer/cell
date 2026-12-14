@@ -60,10 +60,10 @@ pub(super) struct CameraUniform {
     lights: [LightUniform; super::area_lighting::MAX_RENDER_LIGHTS],
 }
 impl CameraUniform {
-    pub(super) fn scattering_sun(&self) -> ([f32; 4], [f32; 4]) {
-        let mut sun = ([0.; 4], [0.; 4]);
+    pub(super) fn scattering_sun(&self) -> ([f32; 4], [f32; 4], Option<usize>) {
+        let mut sun = ([0.; 4], [0.; 4], None);
         let mut peak = 0.;
-        for light in &self.lights[..self.light_count()] {
+        for (index, light) in self.lights[..self.light_count()].iter().enumerate() {
             if light.position_kind[3] != 0. {
                 continue;
             }
@@ -72,7 +72,11 @@ impl CameraUniform {
             if energy > peak {
                 peak = energy;
                 let [x, y, z, _] = light.direction_range;
-                sun = ([-x, -y, -z, 0.], [r * power, g * power, b * power, 0.]);
+                sun = (
+                    [-x, -y, -z, 0.],
+                    [r * power, g * power, b * power, 0.],
+                    Some(index),
+                );
             }
         }
         sun

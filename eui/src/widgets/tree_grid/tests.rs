@@ -684,7 +684,10 @@ fn inline_editor_holds_the_row_identity_and_cancels_without_a_virtual_selection(
         update(&mut ui, &mut input);
         let bounds = ui.scene().with_widget(field, |w| w.bounds()).unwrap();
         let body = grid(&ui).body_bounds();
-        assert!(bounds.height() > 0. && bounds.min.y >= body.min.y && bounds.max.y <= body.max.y);
+        assert!(
+            bounds.height() > 0. && bounds.min.y >= body.min.y && bounds.max.y <= body.max.y,
+            "editor {anchor:?}: {bounds:?} in {body:?}"
+        );
         if let Some(row) = anchor {
             assert_eq!(grid(&ui).row_bounds(row).unwrap().min.y, bounds.min.y);
         } else {

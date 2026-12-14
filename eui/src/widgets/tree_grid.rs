@@ -688,6 +688,7 @@ impl TreeGrid {
 
     fn content_height(&self) -> f32 {
         self.visible_row_count() as f32 * self.style.row_height
+            + self.inline_shift(self.visible_row_count())
     }
 
     fn rebuild_visible(

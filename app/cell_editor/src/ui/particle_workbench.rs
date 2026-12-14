@@ -19,9 +19,9 @@ use cell_3d::{
 };
 use eui::{UiAction, Widget, WidgetId};
 use eui_components::{
-    ActivityBar, ActivityIcon, ImageViewportAction, ImageViewportGestureAction, SideBarHost, SideBarPage,
-    ViewportIntent, ViewportNavigationAction, ViewportTransformAction, ViewportTransformKind,
-    Workbench, WorkbenchRegion,
+    ActivityBar, ActivityIcon, ImageViewportAction, ImageViewportGestureAction, SideBarHost,
+    SideBarPage, ViewportIntent, ViewportNavigationAction, ViewportTransformAction,
+    ViewportTransformKind, Workbench, WorkbenchRegion,
 };
 use math::Vec2;
 use scene_editor_frontend::scene_transform::ModalTransform;
@@ -190,7 +190,10 @@ impl CellEditor {
     fn select_particle_hierarchy(&mut self) {
         let scene = self.declarative.runtime_mut().scene_mut();
         scene.with_widget_mut(self.ids.activity_bar, |widget| {
-            widget.as_any_mut().downcast_mut::<ActivityBar>().unwrap()
+            widget
+                .as_any_mut()
+                .downcast_mut::<ActivityBar>()
+                .unwrap()
                 .set_active_key(Some(PARTICLE_HIERARCHY_PAGE));
         });
         scene.with_widget_mut(self.ids.primary_side_bar, |widget| {
@@ -230,7 +233,8 @@ impl CellEditor {
             let bar = widget.as_any_mut().downcast_mut::<ActivityBar>().unwrap();
             let was_selected = bar.active_key() == Some(PARTICLE_HIERARCHY_PAGE);
             bar.set_visible(PARTICLE_HIERARCHY_PAGE, active);
-            if !active && was_selected
+            if !active
+                && was_selected
                 && let Some(key) = restore_activity.as_deref()
             {
                 bar.set_active_key(Some(key));
@@ -362,12 +366,14 @@ impl CellEditor {
             self.particle_workbench.pointer = None;
         }
 
-        if let Some((version, lease, result)) =
-            self.project_controller.take_effect_author_receipt()
+        if let Some((version, lease, result)) = self.project_controller.take_effect_author_receipt()
         {
-            self.particle_workbench
-                .inspector
-                .complete(&mut self.declarative, version, lease, result);
+            self.particle_workbench.inspector.complete(
+                &mut self.declarative,
+                version,
+                lease,
+                result,
+            );
         }
         let frame = self.project_controller.effect_author_frame(asset);
         if let Some(effect) = self.editor_documents.active_effect_mut() {
@@ -413,9 +419,18 @@ impl CellEditor {
             .and_then(|i| {
                 let (lit, bricks, debug) =
                     self.editor_documents.active_effect()?.fire_view_state(i)?;
-                Some((i, lit, bricks, debug))
+                let warmup = self
+                    .editor_documents
+                    .active_effect()?
+                    .fire_warmup_label(i)?;
+                Some((i, lit, bricks, debug, warmup))
             });
         let scene = self.declarative.runtime_mut().scene_mut();
+        let diagnostic = fire_state.and_then(|state| {
+            self.editor_documents
+                .active_effect()?
+                .fire_diagnostics(state.0)
+        });
         let hierarchy = &mut self.particle_workbench.hierarchy;
         hierarchy.sync(scene, asset_ref, selected, visibility, writable);
         hierarchy.sync_fire_controls(scene, fire_state);
@@ -424,6 +439,7 @@ impl CellEditor {
         }
         scene.with_widget_mut_preserving_structure(timeline_id, |w| {
             if let Some(tl) = w.as_any_mut().downcast_mut::<ParticleTimelineWidget>() {
+                tl.set_diagnostics(diagnostic);
                 tl.sync_state(asset_ref, selected, visibility, phase);
             }
         });
@@ -457,11 +473,15 @@ impl CellEditor {
         let selected = self.particle_workbench.inspector.selected();
         let visibility = &self.particle_workbench.visibility;
         let timeline_id = self.particle_workbench.timeline_id;
+        let diagnostic = asset_ref
+            .and_then(|a| selected.system_index(a))
+            .and_then(|i| effect.fire_diagnostics(i));
         self.declarative
             .runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(timeline_id, |w| {
                 if let Some(tl) = w.as_any_mut().downcast_mut::<ParticleTimelineWidget>() {
+                    tl.set_diagnostics(diagnostic);
                     tl.sync_state(asset_ref, selected, visibility, phase);
                 }
             });
@@ -728,10 +748,9 @@ impl CellEditor {
             EffectAuthorDecision::Apply(request) => {
                 let version = request.version;
                 let lease = request.lease;
-                if let Err(error) = PreviewProjectPort::apply_effect_author(
-                    &mut self.project_controller,
-                    *request,
-                ) {
+                if let Err(error) =
+                    PreviewProjectPort::apply_effect_author(&mut self.project_controller, *request)
+                {
                     self.particle_workbench.inspector.complete(
                         &mut self.declarative,
                         version,
@@ -770,7 +789,8 @@ impl CellEditor {
             match h_act {
                 ParticleHierarchyAction::ToggleIgnition(i)
                 | ParticleHierarchyAction::ToggleBricks(i)
-                | ParticleHierarchyAction::CycleDebug(i) => {
+                | ParticleHierarchyAction::SetWarmup(i, _)
+                | ParticleHierarchyAction::SetDebug(i, _) => {
                     if visual && let Some(effect) = self.editor_documents.active_effect_mut() {
                         match h_act {
                             ParticleHierarchyAction::ToggleIgnition(_) => {
@@ -779,7 +799,13 @@ impl CellEditor {
                             ParticleHierarchyAction::ToggleBricks(_) => {
                                 effect.toggle_fire_bricks(i)
                             }
-                            _ => effect.cycle_fire_debug(i),
+                            ParticleHierarchyAction::SetWarmup(_, choice) => {
+                                effect.set_fire_warmup(i, choice)
+                            }
+                            ParticleHierarchyAction::SetDebug(_, choice) => {
+                                effect.set_fire_debug(i, choice)
+                            }
+                            _ => unreachable!(),
                         }
                     }
                 }
@@ -856,6 +882,16 @@ impl CellEditor {
         };
         if let Some(tl_act) = timeline_action {
             match tl_act {
+                ParticleTimelineAction::BeginScrub => {
+                    if let Some(effect) = self.editor_documents.active_effect_mut() {
+                        effect.begin_particle_scrub();
+                    }
+                }
+                ParticleTimelineAction::FinishScrub { cancel } => {
+                    if let Some(effect) = self.editor_documents.active_effect_mut() {
+                        effect.finish_particle_scrub(cancel);
+                    }
+                }
                 ParticleTimelineAction::Scrub(phase) => {
                     if let Some(effect) = self.editor_documents.active_effect_mut() {
                         effect.seek_particle_phase(phase);

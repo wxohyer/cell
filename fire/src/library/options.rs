@@ -66,13 +66,20 @@ pub enum DebugField {
     Expansion,
     Pressure,
     Divergence,
+    IncidentLight,
+    SmokeShadow,
 }
 
 impl DebugField {
     /// 调试色带的范围、是否有符号及单位。
     pub fn scale(self) -> (f32, bool, &'static str) {
         match self {
-            Self::Beauty | Self::Lifetime | Self::Smoke | Self::Flame => (1.0, false, ""),
+            Self::Beauty
+            | Self::Lifetime
+            | Self::Smoke
+            | Self::Flame
+            | Self::IncidentLight
+            | Self::SmokeShadow => (1.0, false, ""),
             Self::Heat => (4.0, false, ""),
             Self::Velocity => (4.0, false, "m/s"),
             Self::Fuel => (2.0, false, ""),

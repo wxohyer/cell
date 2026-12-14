@@ -1,13 +1,13 @@
 //! 特效文档的可丢弃烟火投影。系统身份决定场的复用，文档的播放头决定目标步。
 use crate::particle_editor::{ParticleSelection, ParticleVisibilityFilter};
-use cell_3d::{asset::LocalId, effects::*, runtime::PlaybackGroup};
+use cell_3d::{asset::LocalId, display::QualityProfile, effects::*, runtime::PlaybackGroup};
 use cell_fire::library::{
     fire_simulation::{FIXED_DT, FireSimulation},
     options::DebugField,
 };
 use render::fire_scene::{build_scene_with_ignition, grid, options};
 use render::{
-    fire_preview::{FirePreview, FirePreviewLimits},
+    fire_preview::{FireCheckpoint, FirePreview, FirePreviewLimits},
     three_d::StaticCamera,
 };
 use std::{sync::Arc, time::Duration};
@@ -16,12 +16,23 @@ use web_time::Instant;
 const STEP: Duration = Duration::from_nanos(16_666_667);
 pub(super) const MAX_SIZE: [f32; 2] = [600., 430.];
 
-const DEBUG_FIELDS: &[(DebugField, &str)] = &[
+// 单层最多保留一个返回点，超过预算时直接从头重算。
+const CHECKPOINT_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const WARMUP: &[(u32, &str)] = &[
+    (0, "预热关"),
+    (30, "预热 0.5s"),
+    (60, "预热 1s"),
+    (120, "预热 2s"),
+];
+
+pub(crate) const DEBUG_FIELDS: &[(DebugField, &str)] = &[
     (DebugField::Beauty, "正常"),
     (DebugField::Lifetime, "寿命"),
-    (DebugField::Heat, "热量"),
-    (DebugField::Smoke, "烟雾"),
+    (DebugField::Heat, "温度"),
+    (DebugField::Smoke, "密度"),
     (DebugField::Velocity, "速度"),
+    (DebugField::IncidentLight, "光照"),
+    (DebugField::SmokeShadow, "阴影"),
     (DebugField::Flame, "火焰"),
     (DebugField::Fuel, "燃料"),
     (DebugField::Vorticity, "涡量"),
@@ -35,6 +46,7 @@ struct FireView {
     extinguished: bool,
     bricks: bool,
     debug_index: usize,
+    warmup: usize,
 }
 
 impl FireView {
@@ -56,11 +68,97 @@ struct FireLayer {
     gpu: Option<(Arc<wgpu::Device>, FirePreview)>,
     tick: u32,
     restart: bool,
+    checkpoint: Option<(u32, Box<FireCheckpoint>)>,
+    step_ms: Option<f64>,
+}
+
+impl FireLayer {
+    fn target(&self, clock: &PlaybackGroup) -> u32 {
+        target_tick(clock) + WARMUP[self.view.warmup].0
+    }
+
+    fn apply_quality(&mut self, quality: QualityProfile) -> Result<(), String> {
+        let mut opts = self.scene.options();
+        opts.rendering = options(&self.settings).rendering;
+        if quality != QualityProfile::High {
+            let cap = if quality == QualityProfile::Low {
+                64
+            } else {
+                128
+            };
+            opts.rendering.ray_steps = opts.rendering.ray_steps.min(cap);
+            opts.rendering.half_resolution = true;
+        }
+        if opts != self.scene.options() {
+            self.scene.configure(opts).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    // 只有已提交的帧能切换求解器，快照与活动场从不共享可写纹理。
+    fn advance_to(&mut self, target: u32, paused: bool) -> Result<(u32, bool), String> {
+        let (_, gpu) = self.gpu.as_mut().ok_or("烟火 GPU 尚未就绪")?;
+        gpu.submitted();
+        gpu.prepare(&self.scene).map_err(|e| e.to_string())?;
+        let mut changed = false;
+        if self.restart || target < self.tick {
+            let initial = build_scene_with_ignition(
+                &self.settings,
+                self.scene.grid().seed,
+                !self.view.extinguished,
+                self.wind,
+            )?;
+            if paused
+                && !self.restart
+                && self.checkpoint.is_none()
+                && gpu
+                    .stats(&self.scene)
+                    .is_some_and(|stats| stats.estimated_memory_bytes <= CHECKPOINT_BYTES)
+            {
+                let old = std::mem::replace(&mut self.scene, initial);
+                self.checkpoint = gpu
+                    .park_field(old)
+                    .map(|field| (self.tick, Box::new(field)));
+                gpu.prepare(&self.scene).map_err(|e| e.to_string())?;
+            } else {
+                gpu.reset(&mut self.scene).map_err(|e| e.to_string())?;
+                self.scene = initial;
+            }
+            self.view.apply(&mut self.scene);
+            self.tick = 0;
+            self.step_ms = None;
+            self.restart = false;
+            changed = true;
+        }
+        if self
+            .checkpoint
+            .as_ref()
+            .is_some_and(|(tick, _)| *tick <= target && *tick > self.tick)
+            && let Some((tick, field)) = self.checkpoint.take()
+        {
+            self.scene = gpu.restore_field(*field).map_err(|e| e.to_string())?;
+            self.view.apply(&mut self.scene);
+            self.tick = tick;
+            self.step_ms = None;
+            changed = true;
+        }
+        let count = (target - self.tick).min(2);
+        if count > 0 {
+            let start = Instant::now();
+            for _ in 0..count {
+                gpu.step(&mut self.scene).map_err(|e| e.to_string())?;
+                self.tick += 1;
+            }
+            self.step_ms = Some(start.elapsed().as_secs_f64() * 1000. / f64::from(count));
+        }
+        Ok((count, changed))
+    }
 }
 
 #[derive(Default)]
 pub(super) struct FireEffectPreview {
     layers: Vec<FireLayer>,
+    quality: Option<QualityProfile>,
     unsupported: bool,
     encoded: bool,
     last_present: Option<Instant>,
@@ -70,6 +168,93 @@ pub(super) struct FireEffectPreview {
 }
 
 impl FireEffectPreview {
+    pub(super) fn quality(&self) -> QualityProfile {
+        self.quality.unwrap_or(QualityProfile::High)
+    }
+
+    pub(super) fn set_quality(&mut self, quality: QualityProfile) {
+        self.quality = Some(quality);
+    }
+
+    pub(super) fn warmup_label(&self, index: usize) -> Option<&'static str> {
+        let layer = self.layers.iter().find(|l| l.index == index)?;
+        Some(WARMUP[layer.view.warmup].1)
+    }
+
+    pub(super) fn set_warmup(&mut self, index: usize, choice: usize) {
+        if choice < WARMUP.len()
+            && let Some(layer) = self.layers.iter_mut().find(|l| l.index == index)
+            && layer.view.warmup != choice
+        {
+            layer.view.warmup = choice;
+            layer.restart = true;
+            layer.checkpoint = None;
+            self.suspend();
+        }
+    }
+
+    pub(super) fn diagnostics(&self, index: usize, clock: &PlaybackGroup) -> Option<String> {
+        let layer = self.layers.iter().find(|l| l.index == index)?;
+        if self.unsupported {
+            return Some("当前设备不支持实时烟火".into());
+        }
+        if !layer.visible {
+            return Some("烟火已隐藏".into());
+        }
+        let quality = match self.quality() {
+            QualityProfile::High => "高",
+            QualityProfile::Balanced => "中",
+            QualityProfile::Low => "低",
+        };
+        let target = layer.target(clock);
+        let warm = WARMUP[layer.view.warmup].0;
+        let stage = if warm > 0 && (layer.restart || layer.tick < warm) {
+            "预热"
+        } else if layer.restart || layer.tick != target {
+            "重算"
+        } else {
+            "模拟"
+        };
+        let mut info = format!(
+            "{} · {quality}档 · {stage} {}/{target} 步",
+            DEBUG_FIELDS[layer.view.debug_index].1, layer.tick
+        );
+        if let Some(stats) = layer
+            .gpu
+            .as_ref()
+            .and_then(|(_, gpu)| gpu.stats(&layer.scene))
+        {
+            info.push_str(&format!(
+                " · {} 体素{} · {:.1} MiB",
+                stats.active_voxels,
+                if stats.grid_limited {
+                    "（网格受限）"
+                } else {
+                    ""
+                },
+                stats.estimated_memory_bytes as f64 / 1048576.
+            ));
+        }
+        if let Some(ms) = layer.step_ms {
+            info.push_str(&format!(" · CPU {ms:.2} ms/步"));
+        }
+        Some(info)
+    }
+
+    pub(super) fn restart_playback(&mut self) {
+        self.suspend();
+        for layer in &mut self.layers {
+            layer.checkpoint = None;
+            layer.restart |= layer.tick != 0;
+        }
+    }
+
+    pub(super) fn release_checkpoints(&mut self) {
+        for layer in &mut self.layers {
+            layer.checkpoint = None;
+        }
+    }
+
     pub(super) fn fire_view_state(&self, index: usize) -> Option<(bool, bool, &'static str)> {
         let view = self.layers.iter().find(|layer| layer.index == index)?.view;
         Some((
@@ -88,6 +273,7 @@ impl FireEffectPreview {
                 layer.view.extinguished,
                 layer.wind,
             )?;
+            layer.checkpoint = None;
             layer.view.extinguished = !layer.view.extinguished;
             layer.view.apply(&mut layer.scene);
         }
@@ -97,6 +283,15 @@ impl FireEffectPreview {
     pub(super) fn toggle_fire_bricks(&mut self, index: usize) {
         if let Some(layer) = self.layers.iter_mut().find(|layer| layer.index == index) {
             layer.view.bricks = !layer.view.bricks;
+            layer.view.apply(&mut layer.scene);
+        }
+    }
+
+    pub(super) fn set_debug(&mut self, index: usize, choice: usize) {
+        if choice < DEBUG_FIELDS.len()
+            && let Some(layer) = self.layers.iter_mut().find(|l| l.index == index)
+        {
+            layer.view.debug_index = choice;
             layer.view.apply(&mut layer.scene);
         }
     }
@@ -170,6 +365,12 @@ impl FireEffectPreview {
                     .position(|layer| layer.id == system.id)
                     .unwrap();
                 let mut layer = self.layers.swap_remove(slot);
+                if layer.settings != *settings
+                    || layer.wind != wind
+                    || layer.local_to_world != local_to_world
+                {
+                    layer.checkpoint = None;
+                }
                 if let Some(scene) = scene {
                     if layer.tick == 0 {
                         layer.scene = scene;
@@ -205,6 +406,8 @@ impl FireEffectPreview {
                     gpu: None,
                     tick: 0,
                     restart: false,
+                    checkpoint: None,
+                    step_ms: None,
                 }
             };
             layer.index = index;
@@ -228,6 +431,9 @@ impl FireEffectPreview {
     ) {
         for layer in &mut self.layers {
             layer.visible = filter.is_system_visible(layer.index, selected, asset);
+            if !layer.visible {
+                layer.checkpoint = None;
+            }
         }
         if !self.is_active() {
             self.suspend();
@@ -249,6 +455,7 @@ impl FireEffectPreview {
         // 无烟火能力的设备仍能播放同一文档内的粒子和表面。
         self.unsupported = !FirePreview::supported(&device);
         if self.unsupported {
+            self.release_checkpoints();
             return Ok(());
         }
         for layer in self.layers.iter_mut().filter(|l| l.visible) {
@@ -257,6 +464,8 @@ impl FireEffectPreview {
                 .as_ref()
                 .is_none_or(|(current, _)| !Arc::ptr_eq(current, &device))
             {
+                layer.checkpoint = None;
+                layer.step_ms = None;
                 let preview = FirePreview::new(
                     &device,
                     context.queue(),
@@ -288,7 +497,9 @@ impl FireEffectPreview {
         color: &wgpu::TextureView,
         depth: &wgpu::TextureView,
     ) -> Result<(), String> {
+        let quality = self.quality();
         for layer in self.layers.iter_mut().filter(|l| l.visible) {
+            layer.apply_quality(quality)?;
             let (_, gpu) = layer.gpu.as_mut().ok_or("烟火 GPU 尚未就绪")?;
             if gpu.is_prepared() {
                 gpu.encode_transformed(
@@ -325,7 +536,7 @@ impl FireEffectPreview {
             .replace(now)
             .map_or(Duration::ZERO, |last| now - last);
         let mut changed = false;
-        if clock.playing && foreground {
+        if clock.playing && foreground && !self.needs_present(clock) {
             self.accrued = (self.accrued + elapsed.min(STEP * 2)).min(STEP * 2);
             if self.accrued >= STEP {
                 clock.advance(FIXED_DT).map_err(|e| e.to_string())?;
@@ -335,32 +546,10 @@ impl FireEffectPreview {
         } else {
             self.accrued = Duration::ZERO;
         }
-        let target = target_tick(clock);
         let mut steps = 0;
         for layer in self.layers.iter_mut().filter(|l| l.visible) {
-            let (_, gpu) = layer.gpu.as_mut().ok_or("烟火 GPU 尚未就绪")?;
-            gpu.submitted();
-            gpu.prepare(&layer.scene).map_err(|e| e.to_string())?;
-            if layer.restart || target < layer.tick {
-                gpu.reset(&mut layer.scene).map_err(|e| e.to_string())?;
-                // reset 会清除待发爆发，重建初始对象以保证回放一致。
-                layer.scene = build_scene_with_ignition(
-                    &layer.settings,
-                    layer.scene.grid().seed,
-                    !layer.view.extinguished,
-                    layer.wind,
-                )?;
-                layer.view.apply(&mut layer.scene);
-                layer.tick = 0;
-                layer.restart = false;
-                changed = true;
-            }
-            // 逆向逐帧、拖动时间轴或重显后分帧重放，避免阻塞交互线程。
-            let count = (target - layer.tick).min(2);
-            for _ in 0..count {
-                gpu.step(&mut layer.scene).map_err(|e| e.to_string())?;
-                layer.tick += 1;
-            }
+            let (count, replaced) = layer.advance_to(layer.target(clock), !clock.playing)?;
+            changed |= replaced;
             steps = steps.max(count);
         }
         if !clock.playing || !foreground {
@@ -393,7 +582,7 @@ impl FireEffectPreview {
             && self
                 .layers
                 .iter()
-                .any(|layer| layer.visible && (layer.restart || layer.tick != target_tick(clock)))
+                .any(|layer| layer.visible && (layer.restart || layer.tick != layer.target(clock)))
     }
 
     pub(super) fn status(&self) -> String {
@@ -431,6 +620,49 @@ fn target_tick(clock: &PlaybackGroup) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quality_and_warmup_follow_the_system_through_reorder_and_loop() {
+        let mut asset = crate::effect_preview::tests::mixed_effect();
+        let mut preview = FireEffectPreview::default();
+        preview.update(&asset).unwrap();
+        preview.set_warmup(1, 2);
+        preview.set_debug(1, 6);
+        asset.systems.swap(1, 2);
+        preview.update(&asset).unwrap();
+        let layer = &mut preview.layers[1];
+        assert_eq!(layer.index, 2);
+        assert_eq!(
+            DEBUG_FIELDS[layer.view.debug_index].0,
+            DebugField::SmokeShadow
+        );
+        let mut clock = PlaybackGroup::new(2.).unwrap();
+        clock.playing = true;
+        clock.advance(2.25).unwrap();
+        assert_eq!(layer.target(&clock), 75);
+        layer.tick = 75;
+        layer.restart = false;
+        let original = options(&layer.settings);
+        for (quality, cap) in [
+            (QualityProfile::Balanced, 128),
+            (QualityProfile::Low, 64),
+            (QualityProfile::High, 1024),
+        ] {
+            layer.apply_quality(quality).unwrap();
+            assert_eq!(
+                layer.scene.options().rendering.ray_steps,
+                cap.min(original.rendering.ray_steps)
+            );
+            assert_eq!(layer.tick, 75);
+            assert!(!layer.restart);
+        }
+        assert_eq!(layer.scene.options(), original);
+        preview.restart_playback();
+        clock.reset();
+        assert!(preview.layers[1].restart);
+        assert_eq!(preview.layers[1].target(&clock), 60);
+        assert_eq!(preview.layers[0].target(&clock), 0);
+    }
 
     #[test]
     fn global_wind_survives_reignition_without_mutating_local_forces() {

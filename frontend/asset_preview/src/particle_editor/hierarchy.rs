@@ -1,4 +1,5 @@
 //! 特效工作台的左侧结构浏览器（Hierarchy）与预览期显隐过滤。
+use crate::fire_effect_preview::{DEBUG_FIELDS, WARMUP};
 use cell_3d::{
     asset::LocalId,
     effects::{
@@ -300,7 +301,8 @@ pub enum ParticleHierarchyAction {
     AddSystem(SystemTemplate),
     ToggleIgnition(usize),
     ToggleBricks(usize),
-    CycleDebug(usize),
+    SetDebug(usize, usize),
+    SetWarmup(usize, usize),
     AddFireObject(FireObjectType),
     Select(ParticleSelection),
     ToggleVisibility(String),
@@ -360,7 +362,9 @@ pub struct ParticleHierarchyPanel {
     footer: WidgetId,
     footer_visibility: WidgetId,
     fire_visibility: WidgetId,
-    fire_buttons: [WidgetId; 3],
+    fire_buttons: [WidgetId; 2],
+    fire_debug: WidgetId,
+    fire_warmup: WidgetId,
     fire_index: Option<usize>,
     query: String,
     last_key: Option<HierarchySnapshotKey>,
@@ -504,22 +508,40 @@ impl ParticleHierarchyPanel {
         let footer_visibility = footer_bar.push(budget);
         let mut controls = eui::HBox::new();
         controls.set_padding(Vec2::ZERO);
-        controls.set_spacing(4.);
-        let fire_buttons = ["熄火", "砖块", "调试"].map(|label| {
-            let button = compact_toolbar_button(label);
-            let id = button.id();
-            controls
-                .add_child_with_slot(
-                    Box::new(button),
-                    eui::LinearSlot {
-                        grow: 1.,
-                        cross_align: Align::Stretch,
-                        ..Default::default()
-                    },
-                )
-                .expect("fire preview controls");
-            id
+        controls.set_spacing(3.);
+        let fire_buttons = ["熄火", "砖块"].map(|label| {
+            let mut button = eui::Button::new(label);
+            button.set_theme_style(|_, style| {
+                style.font_size = 11.;
+                style.padding = Vec2::new(3., 2.);
+                style.min_size = Vec2::new(0., 22.);
+            });
+            controls.push(button)
         });
+        fn add_choice<const WIDTH: u16>(controls: &mut eui::HBox, labels: Vec<String>) -> WidgetId {
+            let mut select = eui::Select::new(labels);
+            select.set_theme_style(|_, style| {
+                style.size = Vec2::new(f32::from(WIDTH), 22.);
+                style.padding = Vec2::new(4., 0.);
+                style.action_width = 15.;
+                style.font_size = 11.;
+                style.option_height = 23.;
+                style.popup_width = 116.;
+            });
+            select.set_popup_row_limit(Some(DEBUG_FIELDS.len()));
+            controls.push(select)
+        }
+        let fire_debug = add_choice::<50>(
+            &mut controls,
+            DEBUG_FIELDS
+                .iter()
+                .map(|(_, name)| name.to_string())
+                .collect(),
+        );
+        let fire_warmup = add_choice::<76>(
+            &mut controls,
+            WARMUP.iter().map(|(_, name)| name.to_string()).collect(),
+        );
         let mut fire_controls = eui::Visibility::new(eui::WidgetVisibility::Collapsed);
         fire_controls.set_child(Box::new(controls));
         let fire_visibility = footer_bar.push(fire_controls);
@@ -576,6 +598,8 @@ impl ParticleHierarchyPanel {
                 footer_visibility,
                 fire_visibility,
                 fire_buttons,
+                fire_debug,
+                fire_warmup,
                 fire_index: None,
                 query: String::new(),
                 last_key: None,
@@ -590,7 +614,7 @@ impl ParticleHierarchyPanel {
     pub fn sync_fire_controls(
         &mut self,
         scene: &mut UiScene,
-        state: Option<(usize, bool, bool, &'static str)>,
+        state: Option<(usize, bool, bool, &'static str, &'static str)>,
     ) {
         self.fire_index = state.map(|v| v.0);
         for (id, show) in [
@@ -611,12 +635,28 @@ impl ParticleHierarchyPanel {
                 });
             }
         }
-        if let Some((_, lit, bricks, debug)) = state {
+        if let Some((_, lit, bricks, debug, warmup)) = state {
             let labels = [
                 if lit { "熄火" } else { "点火" },
-                if bricks { "砖块 ✓" } else { "砖块" },
-                debug,
+                if bricks { "砖块✓" } else { "砖块" },
             ];
+            for (id, selected) in [
+                (
+                    self.fire_debug,
+                    DEBUG_FIELDS.iter().position(|(_, name)| *name == debug),
+                ),
+                (
+                    self.fire_warmup,
+                    WARMUP.iter().position(|(_, name)| *name == warmup),
+                ),
+            ] {
+                scene.with_widget_mut_preserving_structure(id, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<eui::Select>()
+                        .unwrap()
+                        .set_selected(selected);
+                });
+            }
             for (id, label) in self.fire_buttons.into_iter().zip(labels) {
                 scene.with_widget_mut_preserving_structure(id, |w| {
                     w.as_any_mut()
@@ -818,17 +858,25 @@ impl ParticleHierarchyPanel {
                 _ => ParticleHierarchyAction::Handled,
             });
         }
+        if let Some(i) = self.fire_index
+            && action.kind == UiActionKind::SelectionChanged
+            && let UiActionValue::Selection { index, .. } = action.value
+        {
+            if action.source == self.fire_debug {
+                return Some(ParticleHierarchyAction::SetDebug(i, index));
+            }
+            if action.source == self.fire_warmup {
+                return Some(ParticleHierarchyAction::SetWarmup(i, index));
+            }
+        }
         if action.kind == UiActionKind::Activated {
             if let Some(i) = self.fire_index {
-                let [ignition, bricks, debug] = self.fire_buttons;
+                let [ignition, bricks] = self.fire_buttons;
                 if action.source == ignition {
                     return Some(ParticleHierarchyAction::ToggleIgnition(i));
                 }
                 if action.source == bricks {
                     return Some(ParticleHierarchyAction::ToggleBricks(i));
-                }
-                if action.source == debug {
-                    return Some(ParticleHierarchyAction::CycleDebug(i));
                 }
             }
             if action.source == self.solo {
@@ -1286,6 +1334,40 @@ mod layout_tests {
         );
         ops::delete_system(&mut asset, first).unwrap();
         assert_eq!(ParticleSelection::from_key(&key, &asset), None);
+    }
+
+    #[test]
+    fn fire_diagnostics_are_selectable_in_the_narrow_hierarchy() {
+        let (root, mut panel) = ParticleHierarchyPanel::new();
+        let mut scene = UiScene::from_boxed(root);
+        let size = Vec2::new(220., 500.);
+        scene.update(size, UiInput::default());
+        panel.sync_fire_controls(&mut scene, Some((1, true, true, "阴影", "预热 0.5s")));
+        scene.update(size, UiInput::default());
+        let mut edge = 0.;
+        for id in [
+            panel.fire_buttons[0],
+            panel.fire_buttons[1],
+            panel.fire_debug,
+            panel.fire_warmup,
+        ] {
+            let rect = scene.with_widget(id, Widget::bounds).unwrap();
+            assert!(
+                rect.min.x >= edge && rect.width() > 20. && rect.max.x <= size.x,
+                "{rect:?}"
+            );
+            edge = rect.max.x;
+        }
+        for (id, selected) in [(panel.fire_debug, 6), (panel.fire_warmup, 1)] {
+            assert_eq!(
+                scene.with_widget(id, |w| w
+                    .as_any()
+                    .downcast_ref::<eui::Select>()
+                    .unwrap()
+                    .selected()),
+                Some(Some(selected))
+            );
+        }
     }
 
     #[test]

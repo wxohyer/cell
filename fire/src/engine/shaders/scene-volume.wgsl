@@ -116,6 +116,23 @@ fn fireProSceneVolume(
       } else if displayField > 7.5 && displayField < 8.5 {
         // The flames' target divergence, on the field grid.
         scalar = fireProField(solverField, linearSampler, pages, cursor.box, shift, cell).x;
+      } else if displayField > 10.5 {
+        // Same sparse lighting grid as fireProShade. RGB is local incident glow,
+        // W is key-light transmittance. Weight opacity by smoke, not brightness.
+        let lightShift = fireProPoolShift(textureDimensions(fields).x, textureDimensions(lighting).x, shift);
+        let ratio = f32(1u << (shift - lightShift));
+        let incident = fireProLight(lighting, linearSampler, pages, cursor.box, lightShift, cell / ratio);
+        let density = fireProField(smokeField, linearSampler, pages, cursor.box,
+          shift - u32(log2(smokeDivisor)), cell / smokeDivisor).x;
+        let incoming = max(vec3f(0), incident.rgb * .65
+          + fireProDirect(ray.direction, optical, light, sceneLight) * incident.w);
+        let energy = dot(incoming, vec3f(.2126, .7152, .0722));
+        let signal = select(energy / (1.0 + energy), 1.0 - incident.w, displayField > 11.5);
+        let opacity = 1.0 - exp(-max(0.0, density) * ds / grid.x * .2);
+        radiance += transmittance * fireProHeatMap(clamp(signal, 0.0, 1.0)) * opacity;
+        transmittance *= 1.0 - opacity;
+        t += ds;
+        continue;
       } else if displayField > 8.5 {
         // The solver's pressure, a velocity times a cell, and the divergence it solved for,
         // 1/s times a cell squared, on the velocity grid.

@@ -45,6 +45,7 @@ pub struct EffectDocument {
     image: ExternalImageId,
     preview: EffectPreview,
     clock: Option<PlaybackGroup>,
+    scrub_origin: Option<PlaybackGroup>,
     version: Option<ResourceVersion>,
     active: bool,
     error: Option<String>,
@@ -76,6 +77,7 @@ impl EffectDocument {
                 image,
                 preview,
                 clock: None,
+                scrub_origin: None,
                 version: None,
                 active: false,
                 error: None,
@@ -167,6 +169,31 @@ impl EffectDocument {
         self.preview.fire.fire_view_state(index)
     }
 
+    pub fn fire_warmup_label(&self, index: usize) -> Option<&'static str> {
+        self.preview.fire.warmup_label(index)
+    }
+
+    pub fn fire_diagnostics(&self, index: usize) -> Option<String> {
+        self.preview.fire.diagnostics(index, self.clock.as_ref()?)
+    }
+
+    pub fn set_fire_debug(&mut self, index: usize, choice: usize) {
+        self.preview.fire.set_debug(index, choice);
+        self.feedback = true;
+    }
+
+    pub fn set_fire_warmup(&mut self, index: usize, choice: usize) {
+        self.preview.fire.set_warmup(index, choice);
+        self.feedback = true;
+    }
+
+    pub fn set_effect_quality(&mut self, quality: cell_3d::display::QualityProfile) {
+        if self.preview.fire.quality() != quality {
+            self.preview.fire.set_quality(quality);
+            self.feedback = true;
+        }
+    }
+
     pub fn toggle_fire_ignition(&mut self, index: usize) {
         if let Err(error) = self.preview.fire.toggle_fire_ignition(index) {
             self.error = Some(error);
@@ -236,6 +263,7 @@ impl EffectDocument {
         asset: AssetId,
         cmd: ParticleCommand,
     ) {
+        self.scrub_origin = None;
         match cmd {
             ParticleCommand::TogglePlay => {
                 self.preview.fire.suspend();
@@ -247,7 +275,7 @@ impl EffectDocument {
                 }
             }
             ParticleCommand::StopReset => {
-                self.preview.fire.suspend();
+                self.preview.fire.restart_playback();
                 if let Some(c) = &mut self.clock {
                     c.playing = false;
                     c.reset();
@@ -296,6 +324,22 @@ impl EffectDocument {
             }
         }
         self.sample();
+    }
+
+    pub fn begin_particle_scrub(&mut self) {
+        self.scrub_origin = self.clock.clone();
+        self.preview.fire.suspend();
+    }
+
+    pub fn finish_particle_scrub(&mut self, cancel: bool) {
+        if let Some(origin) = self.scrub_origin.take()
+            && cancel
+        {
+            self.clock = Some(origin);
+            self.preview.fire.suspend();
+            self.sample();
+            self.feedback = true;
+        }
     }
 
     pub fn seek_particle_phase(&mut self, phase: f64) {
@@ -352,6 +396,8 @@ impl EffectDocument {
                         generation: self.author_generation,
                     },
                 );
+                self.finish_particle_scrub(true);
+                self.preview.fire.release_checkpoints();
                 self.particle_draft_dirty = false;
                 self.particle_transform_feedback = None;
                 let _ = self.preview.set_spatial_draft(None);
@@ -464,6 +510,7 @@ impl EffectDocument {
         if self.preview.is_ready() {
             self.preview.clear_resources();
         }
+        self.scrub_origin = None;
         self.particles = 0;
         self.error = error;
     }
@@ -485,6 +532,7 @@ impl EffectDocument {
                 .as_ref()
                 .is_none_or(|c| c.duration_seconds() != duration)
         {
+            self.scrub_origin = None;
             let periodic = effect.play_mode == cell_3d::effects::PlayMode::Periodic;
             let old_clock = self.clock.take().filter(|_| previous.is_some());
             self.clock = PlaybackGroup::new(duration).ok().map(|mut clock| {
@@ -797,6 +845,45 @@ mod tests {
         )
         .unwrap();
         (port, ui)
+    }
+
+    #[test]
+    fn fire_warmup_and_scrub_cancel_only_change_view_state() {
+        let definition = cell_3d::asset::AssetDocument::new(cell_3d::asset::AssetData::Effect(
+            crate::effect_preview::tests::mixed_effect(),
+        ))
+        .encode()
+        .unwrap();
+        let (mut port, mut ui) = unsaved_effect(definition);
+        let (_, mut doc) = EffectDocument::new();
+        let asset = port.author.asset;
+        doc.sync(&mut ui, &mut port, asset, true);
+        let before = doc.particle_preview_asset().unwrap().clone();
+        let clock = doc.clock.as_ref().unwrap().sample();
+        doc.set_fire_warmup(1, 1);
+        doc.set_effect_quality(cell_3d::display::QualityProfile::Low);
+        assert_eq!(doc.fire_warmup_label(1), Some("预热 0.5s"));
+        assert_eq!(doc.fire_warmup_label(2), Some("预热关"));
+        assert!(
+            doc.fire_diagnostics(1)
+                .unwrap()
+                .contains("低档 · 预热 0/30")
+        );
+        assert_eq!(doc.clock.as_ref().unwrap().sample(), clock);
+        doc.begin_particle_scrub();
+        doc.seek_particle_phase(0.25);
+        doc.seek_particle_phase(0.6);
+        assert!(!doc.is_playing());
+        doc.finish_particle_scrub(true);
+        assert!(doc.is_playing());
+        assert_eq!(doc.clock.as_ref().unwrap().sample(), clock);
+        doc.begin_particle_scrub();
+        doc.seek_particle_phase(0.25);
+        doc.finish_particle_scrub(false);
+        assert_eq!(doc.particle_phase(), 0.25);
+        assert!(!doc.is_playing());
+        assert_eq!(doc.particle_preview_asset(), Some(&before));
+        assert!(!doc.has_unconfirmed_author_draft());
     }
 
     #[test]

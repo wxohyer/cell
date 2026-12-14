@@ -34,7 +34,9 @@ struct TimelineTrack {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParticleTimelineAction {
+    BeginScrub,
     Scrub(f64),
+    FinishScrub { cancel: bool },
     Select(ParticleSelection),
 }
 
@@ -46,6 +48,7 @@ pub struct ParticleTimelineWidget {
     phase: f64,
     tracks: Vec<TimelineTrack>,
     scrubbing: bool,
+    diagnostics: Option<String>,
     palette: eui::ThemePalette,
     dirty: bool,
 }
@@ -59,8 +62,16 @@ impl ParticleTimelineWidget {
             phase: 0.,
             tracks: Vec::new(),
             scrubbing: false,
+            diagnostics: None,
             palette: Theme::default().palette,
             dirty: true,
+        }
+    }
+
+    pub fn set_diagnostics(&mut self, info: Option<String>) {
+        if self.diagnostics != info {
+            self.diagnostics = info;
+            self.dirty = true;
         }
     }
 
@@ -149,6 +160,12 @@ impl ParticleTimelineWidget {
             return None;
         }
         match (&action.kind, &action.value) {
+            (UiActionKind::EditStarted, _) => Some(ParticleTimelineAction::BeginScrub),
+            (UiActionKind::EditConfirmed | UiActionKind::EditCancelled, _) => {
+                Some(ParticleTimelineAction::FinishScrub {
+                    cancel: action.kind == UiActionKind::EditCancelled,
+                })
+            }
             (UiActionKind::ValueChanged, UiActionValue::Number(phase)) if phase.is_finite() => {
                 Some(ParticleTimelineAction::Scrub(phase.clamp(0., 1.)))
             }
@@ -165,9 +182,18 @@ impl ParticleTimelineWidget {
         }
     }
 
+    fn footer_height(&self) -> f32 {
+        if self.diagnostics.is_some() && self.bounds.height() >= RULER_HEIGHT * 2. + TRACK_HEIGHT {
+            RULER_HEIGHT
+        } else {
+            0.
+        }
+    }
+
     // Keep the selected track in view when a short dock cannot fit every system.
     fn visible_tracks(&self) -> std::ops::Range<usize> {
-        let count = (((self.bounds.height() - RULER_HEIGHT) / TRACK_HEIGHT).floor() as usize)
+        let count = (((self.bounds.height() - RULER_HEIGHT - self.footer_height()) / TRACK_HEIGHT)
+            .floor() as usize)
             .min(self.tracks.len());
         let start = self
             .tracks
@@ -221,13 +247,33 @@ impl Widget for ParticleTimelineWidget {
         }
     }
 
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            focus_policy: eui::FocusPolicy::Click,
+            ..Default::default()
+        }
+    }
+
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if self.scrubbing
+            && (matches!(&event.kind, UiEventKind::Pointer(p) if p.kind == PointerEventKind::Cancel)
+                || matches!(&event.kind, UiEventKind::Key(k) if k.key == eui::UiKey::Escape)
+                || matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out))
+        {
+            self.scrubbing = false;
+            ctx.release_pointer();
+            ctx.emit_action(UiActionKind::EditCancelled);
+            ctx.stop_propagation();
+            return;
+        }
         let UiEventKind::Pointer(pointer) = &event.kind else {
             return;
         };
         match pointer.kind {
             PointerEventKind::Down if pointer.button == PointerButton::Primary => {
-                if !rect_contains(self.bounds, pointer.position) {
+                if !rect_contains(self.bounds, pointer.position)
+                    || pointer.position.y >= self.bounds.max.y - self.footer_height()
+                {
                     return;
                 }
                 let local_x = pointer.position.x - self.bounds.min.x;
@@ -247,14 +293,20 @@ impl Widget for ParticleTimelineWidget {
                     }
                 } else if local_x >= LABEL_COL_WIDTH {
                     self.scrubbing = true;
+                    ctx.request_focus();
+                    ctx.capture_pointer();
+                    ctx.emit_action(UiActionKind::EditStarted);
                     self.emit_scrub(ctx, pointer.position.x);
                 }
             }
             PointerEventKind::Move if self.scrubbing && pointer.pressed => {
                 self.emit_scrub(ctx, pointer.position.x);
             }
-            PointerEventKind::Up | PointerEventKind::Cancel => {
+            PointerEventKind::Up if self.scrubbing => {
                 self.scrubbing = false;
+                self.emit_scrub(ctx, pointer.position.x);
+                ctx.release_pointer();
+                ctx.emit_action(UiActionKind::EditConfirmed);
             }
             _ => {}
         }
@@ -320,7 +372,7 @@ impl Widget for ParticleTimelineWidget {
         }
 
         // Tracks
-        let dur_f = f32::from(self.duration_ticks.min(u16::MAX as u32) as u16).max(1.);
+        let dur_f = self.duration_ticks.max(1) as f32;
         for (row, track) in self.tracks[self.visible_tracks()].iter().enumerate() {
             let y0 = self.bounds.min.y + RULER_HEIGHT + row as f32 * TRACK_HEIGHT;
             let row_rect = Rect::from_min_max(
@@ -413,6 +465,16 @@ impl Widget for ParticleTimelineWidget {
             Some(palette.danger),
             None,
         );
+        if let Some(info) = &self.diagnostics
+            && self.footer_height() > 0.
+        {
+            let origin = Vec2::new(self.bounds.min.x, self.bounds.max.y - self.footer_height());
+            let footer = Rect::from_min_max(origin, self.bounds.max);
+            renderer.push_clip(footer);
+            renderer.draw_rect(footer, Some(palette.elevated), None);
+            renderer.draw_text(origin + Vec2::new(8., 4.), info, palette.text, 10.5, None);
+            renderer.pop_clip();
+        }
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
@@ -454,5 +516,54 @@ fn truncate_label(s: &str, max_chars: usize) -> String {
         let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
         out.push('…');
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eui::{PointerState, UiInput, UiScene};
+
+    #[test]
+    fn scrub_capture_can_cancel_and_release_outside_the_track() {
+        let widget = ParticleTimelineWidget::new();
+        let id = widget.id();
+        let mut scene = UiScene::new(widget);
+        let size = Vec2::new(520., 140.);
+        scene.update(size, UiInput::default());
+        let mut input = |x: f32, pressed: bool, released: bool, cancel: bool| {
+            let frame = scene.update(
+                size,
+                UiInput {
+                    pointer: Some(PointerState {
+                        position: Vec2::new(x, 12.),
+                        pressed,
+                        released,
+                    }),
+                    pointer_pressed: pressed && !cancel,
+                    cancel,
+                    ..Default::default()
+                },
+            );
+            frame
+                .actions
+                .iter()
+                .filter_map(|a| ParticleTimelineWidget::parse_action(id, None, a))
+                .collect::<Vec<_>>()
+        };
+        use ParticleTimelineAction::*;
+        assert_eq!(
+            input(312., true, false, false),
+            vec![BeginScrub, Scrub(0.5)]
+        );
+        assert!(input(312., true, false, true).contains(&FinishScrub { cancel: true }));
+        assert!(input(400., false, true, false).is_empty());
+        assert_eq!(
+            input(312., true, false, false),
+            vec![BeginScrub, Scrub(0.5)]
+        );
+        let actions = input(540., false, true, false);
+        assert!(actions.contains(&Scrub(1.)));
+        assert_eq!(actions.last(), Some(&FinishScrub { cancel: false }));
     }
 }

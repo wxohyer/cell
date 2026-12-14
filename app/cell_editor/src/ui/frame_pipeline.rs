@@ -131,6 +131,20 @@ impl CellEditor {
                             | asset_preview::model_controls::ControlTab::Ray
                     ) && model.feedback_pending()
                 });
+        if let Some(effect) = self.editor_documents.active_effect_mut() {
+            use crate::global_preferences::RenderQuality;
+            use cell_3d::display::QualityProfile;
+            effect.set_effect_quality(match self.render_quality {
+                RenderQuality::High => QualityProfile::High,
+                RenderQuality::Medium => QualityProfile::Balanced,
+                RenderQuality::Low => QualityProfile::Low,
+            });
+        }
+        // 暂停中的烟火也会分帧预热或回退。先读取回执，避免漏掉完成的最后一帧。
+        let effect_feedback = self
+            .editor_documents
+            .active_effect()
+            .is_some_and(|effect| effect.feedback_pending());
         self.editor_documents
             .flush_material_feedback(&mut self.declarative);
         self.thumbnail_activity.observe(input);
@@ -138,11 +152,13 @@ impl CellEditor {
         if let Err(error) = self.editor_documents.tick_scene_animation(delta_seconds) {
             self.set_scene_preview_error(Some(error));
         }
-        if self
+        let playing = self
             .editor_documents
-            .tick_preview_animations(&mut self.declarative, delta_seconds)
-        {
+            .tick_preview_animations(&mut self.declarative, delta_seconds);
+        if playing {
             self.sync_model_controls();
+        }
+        if playing || effect_feedback {
             self.sync_particle_timeline_playhead();
         }
         self.editor_documents

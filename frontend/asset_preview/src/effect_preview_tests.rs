@@ -910,5 +910,97 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
     assert!(!preview.fire.needs_present(&clock));
     let reset = campfire_pixels(&context, images, id, &mut preview);
     assert!(differences(&reset, &mixed) > 10);
+    // 返回已呈现的时间点，允许超预算设备从头重放。
+    clock.seek(8. / 60.).unwrap();
+    preview.sample(clock.sample()).unwrap();
+    let mut replay = campfire_pixels(&context, images, id, &mut preview);
+    for _ in 0..4 {
+        if !preview.fire.needs_present(&clock) {
+            break;
+        }
+        preview
+            .fire
+            .presented(web_time::Instant::now(), true, &mut clock)
+            .unwrap();
+        replay = campfire_pixels(&context, images, id, &mut preview);
+    }
+    assert!(!preview.fire.needs_present(&clock));
+    assert!(
+        differences(&mixed, &replay) < 5,
+        "返回同一模拟步后画面应一致"
+    );
+
+    // 清空返回点后再走一次完全重算，避免只验证快照命中。
+    preview.fire.restart_playback();
+    campfire_pixels(&context, images, id, &mut preview);
+    for _ in 0..4 {
+        preview
+            .fire
+            .presented(web_time::Instant::now(), true, &mut clock)
+            .unwrap();
+        replay = campfire_pixels(&context, images, id, &mut preview);
+    }
+    assert!(!preview.fire.needs_present(&clock));
+    assert!(
+        differences(&mixed, &replay) < 5,
+        "相同初始条件应能重算同一画面"
+    );
+
+    let time = clock.sample();
+    preview
+        .fire
+        .set_quality(cell_3d::display::QualityProfile::Low);
+    campfire_pixels(&context, images, id, &mut preview);
+    assert!(
+        !preview
+            .fire
+            .presented(web_time::Instant::now(), true, &mut clock)
+            .unwrap()
+    );
+    assert_eq!(clock.sample(), time);
+    assert!(
+        preview
+            .fire
+            .diagnostics(1, &clock)
+            .unwrap()
+            .contains("低档 · 模拟 8/8")
+    );
+    preview.fire.set_warmup(1, 1);
+    clock.playing = true;
+    for i in 0..19 {
+        campfire_pixels(&context, images, id, &mut preview);
+        assert!(
+            preview
+                .fire
+                .presented(web_time::Instant::now(), true, &mut clock)
+                .unwrap()
+        );
+        assert_eq!(clock.sample(), time, "预热重算时不得推进作品时间 {i}");
+    }
+    assert!(!preview.fire.needs_present(&clock));
+    assert!(
+        preview
+            .fire
+            .diagnostics(1, &clock)
+            .unwrap()
+            .contains("38/38")
+    );
+    assert!(preview.fire.diagnostics(2, &clock).unwrap().contains("8/8"));
+    clock.playing = false;
+    let mut light = Vec::new();
+    for name in ["寿命", "温度", "密度", "速度", "光照", "阴影"] {
+        preview.fire.cycle_fire_debug(1);
+        assert_eq!(preview.fire.fire_view_state(1).unwrap().2, name);
+        if name == "光照" {
+            light = campfire_pixels(&context, images, id, &mut preview);
+        } else if name == "阴影" {
+            let shadow = campfire_pixels(&context, images, id, &mut preview);
+            assert!(
+                differences(&light, &shadow) > 5,
+                "光照和透射阴影必须读出不同信号"
+            );
+        }
+    }
+    assert_eq!(clock.sample(), time);
     assert_eq!(pollster::block_on(scope.pop()).map(|e| e.to_string()), None);
 }

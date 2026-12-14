@@ -40,6 +40,13 @@ impl Default for FirePreviewLimits {
     }
 }
 
+/// 仅用于同一预览的回退。整个求解器连同待发事件一起移动，不回读体素。
+pub struct FireCheckpoint {
+    device: wgpu::Device,
+    solver: SparseFluid,
+    scene: FireSimulation,
+}
+
 /// 同一个预览只保存运行中的 GPU 体积与合成资源。
 pub struct FirePreview {
     device: wgpu::Device,
@@ -300,6 +307,24 @@ impl FirePreview {
         self.solver
             .as_ref()
             .map(|solver| scene.stats(solver, &self.volume))
+    }
+
+    /// 呈现完成后将当前场移出，下一次 prepare 从初始条件重新分配。
+    pub fn park_field(&mut self, scene: FireSimulation) -> Option<FireCheckpoint> {
+        let solver = self.solver.take()?;
+        self.volume.reset();
+        Some(FireCheckpoint {
+            device: self.device.clone(),
+            solver,
+            scene,
+        })
+    }
+
+    pub fn restore_field(&mut self, checkpoint: FireCheckpoint) -> Result<FireSimulation> {
+        ensure!(self.device == checkpoint.device, "烟火快照设备已变化");
+        self.solver = Some(checkpoint.solver);
+        self.volume.reset();
+        Ok(checkpoint.scene)
     }
 
     fn create_solver(&self, grid: SimulationGrid, max_voxels: u32) -> Result<SparseFluid> {

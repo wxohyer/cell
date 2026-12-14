@@ -539,6 +539,7 @@ impl EffectPreview {
         gpu.view.set_viewport_palette(Some(palette));
         let raw = size * frame.scale_factor;
         self.fire.prepare(frame.context)?;
+        gpu.view.set_raster_quality(self.fire.quality());
         let down = if self.fire.is_active() {
             (MAX_SIZE[0] / raw.x.max(1.))
                 .min(MAX_SIZE[1] / raw.y.max(1.))

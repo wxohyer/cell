@@ -702,7 +702,7 @@ fn fixture(kind: FixtureKind) -> Fixture {
     let mut app =
         CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
     app.project_controller
-        .set_user_state_root_for_test(directory.path().join("user-state"));
+        .set_product_user_state_provider_for_test(directory.path().join("user-state"));
     let outcome = app
         .project_controller
         .create_project(ProjectSelection::NativePath(
@@ -2014,7 +2014,7 @@ fn ui_button_fixture() -> UiFixture {
     let mut app =
         CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
     app.project_controller
-        .set_user_state_root_for_test(directory.path().join("user-state"));
+        .set_product_user_state_provider_for_test(directory.path().join("user-state"));
     let outcome = app
         .project_controller
         .create_project(ProjectSelection::NativePath(

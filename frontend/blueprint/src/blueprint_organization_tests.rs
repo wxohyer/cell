@@ -2047,3 +2047,41 @@ fn layout_only_host_allows_preview_and_commit_but_not_comment_commands() {
         }]
     ));
 }
+
+#[test]
+fn ue_quick_create_comment_uses_the_author_organization_command() {
+    let (views, mut scene, nodes) = fixture();
+    for selected in [&nodes[..], &[][..]] {
+        views.set_selections(selected, selected.first().copied());
+        scene.request_keyboard_focus(scene.root().id());
+        scene.update(Vec2::new(1000., 700.), Default::default());
+        scene.render(Vec2::new(1000., 700.));
+        views.set_quick_create_input(None, true, false);
+        scene.update_with_event(
+            Vec2::new(1000., 700.),
+            Default::default(),
+            UiEventKind::KeyState {
+                key: input::UiInputKey::Character("c".into()),
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            },
+        );
+        views.set_quick_create_input(None, false, false);
+        let actions = views.take_edit_actions();
+        let [
+            BlueprintEditAction {
+                kind:
+                    BlueprintEditKind::Organize {
+                        operation: OrganizationOperation::PutComment { comment },
+                    },
+                ..
+            },
+        ] = actions.as_slice()
+        else {
+            panic!("one comment command expected, got {actions:?}");
+        };
+        assert_eq!(comment.members, selected);
+        assert!(comment.size.iter().all(|x| *x > 0.));
+    }
+}

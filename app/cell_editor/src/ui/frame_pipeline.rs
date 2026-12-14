@@ -500,16 +500,25 @@ impl CellEditor {
         let mut prepare = |scene: &mut eui::UiScene| {
             inspector.sync_group_interaction(scene, views);
         };
-        let branch_shortcut = &mut self.branch_shortcut;
-        let track_branch = branch_shortcut.held()
+        let quick_create_shortcuts = &mut self.quick_create_shortcuts;
+        let track_quick_create = quick_create_shortcuts.held()
             || input
                 .events()
                 .iter()
-                .any(blueprint_spawn_input::is_branch_key);
+                .any(blueprint_spawn_input::is_quick_create_key);
         let mut input_error = None;
         let mut filter = |scene: &mut eui::UiScene, event: &input::UiInputEvent| {
-            if track_branch {
-                views.set_branch_spawn_press(branch_shortcut.observe(scene, event));
+            if track_quick_create {
+                let intent = quick_create_shortcuts.observe(scene, event);
+                use blueprint_spawn_input::QuickCreateIntent::{Comment, FocusSelection, Node};
+                views.set_quick_create_input(
+                    match intent {
+                        Some(Node(template)) => Some(template),
+                        _ => None,
+                    },
+                    matches!(intent, Some(Comment)),
+                    matches!(intent, Some(FocusSelection)),
+                );
             }
             if scene_curve_keys_consumed
                 && matches!(
@@ -558,10 +567,12 @@ impl CellEditor {
             size,
             input,
             prepare_pointer.then_some(&mut prepare),
-            (blueprint_input_view.is_some() || scene_curve_keys_consumed || track_branch)
+            (blueprint_input_view.is_some() || scene_curve_keys_consumed || track_quick_create)
                 .then_some(&mut filter),
         );
-        views.set_branch_spawn_press(false);
+        if track_quick_create {
+            views.set_quick_create_input(None, false, false);
+        }
         if let Some(error) = input_error {
             self.show_project_message(
                 "blueprint-run-input",

@@ -470,7 +470,7 @@ pub struct CellEditor {
     global_settings: global_settings::GlobalSettingsState,
     basic_edits: basic_edit::BasicEditState,
     input_state: EditorInputState,
-    branch_shortcut: blueprint_spawn_input::BranchShortcut,
+    quick_create_shortcuts: blueprint_spawn_input::QuickCreateShortcuts,
     disconnect_cursor_visible: bool,
     node_drag_cursor_visible: bool,
     #[cfg(not(target_arch = "wasm32"))]

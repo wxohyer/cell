@@ -8,7 +8,8 @@ impl BlueprintViews {
     }
 
     pub fn tick_pan_inertia(&self, scene: &mut eui::UiScene, delta_seconds: f32) {
-        if let Some(node) = self.state.borrow_mut().viewport.pending_focus_node.take() {
+        let pending_focus = self.state.borrow_mut().viewport.pending_focus_node.take();
+        if let Some(node) = pending_focus {
             self.focus_node_if_outside_viewport(scene, node);
         }
         let ids = self.state.borrow().view_ids.clone();
@@ -185,9 +186,17 @@ impl BlueprintViews {
         }
     }
 
-    /// 每个有序输入边沿临时设置，由命中的作者画布在按下时消费。
-    pub fn set_branch_spawn_press(&self, spawn_branch: bool) {
-        self.state.borrow_mut().input_actions.spawn_branch = spawn_branch;
+    /// 每个有序输入边沿临时设置，由目标作者画布消费。
+    pub fn set_quick_create_input(
+        &self,
+        spawn_node: Option<blueprint_editor::NodeTemplate>,
+        create_comment: bool,
+        focus_selection: bool,
+    ) {
+        let mut state = self.state.borrow_mut();
+        state.input_actions.spawn_node = spawn_node;
+        state.input_actions.create_comment = create_comment;
+        state.input_actions.focus_selection = focus_selection;
     }
 
     pub fn set_input_actions(&self, actions: BlueprintInputActions) {

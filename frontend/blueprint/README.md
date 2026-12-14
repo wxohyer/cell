@@ -9,7 +9,9 @@
 
 ## 节点操作
 
-- 按住 **B**，在可编辑蓝图画布空白处单击左键，会在点击位置创建 Branch（分支）；拖动不创建，节点、引脚和连线上的点击保持原行为。创建与右键搜索使用同一命令，可以一次撤销。
+- 按 [Unreal Engine 的键位](https://dev.epicgames.com/documentation/en-us/unreal-engine/blueprint-editor-cheat-sheet-in-unreal-engine)，在可编辑画布空白处按住下列键再单击左键：**B** Branch、**D** Delay、**S** Sequence、**G** Gate、**F** ForEach、**M** MultiGate、**N** Do N、**O** Do Once、**P** BeginPlay。
+  拖动不创建；点节点、引脚或连线保持原行为。创建沿用右键搜索的命令，可一次撤销。事件图已有启动入口时，**P** 定位它；函数图不添加启动入口。只按 **F** 再松开，仍可聚焦选区或全览。
+- 在支持注释的画布中，单按 **C** 给选区加注释；无选区时在视口中央创建空注释。只支持布局整理的独立蓝图不会写入注释。
 
 - 主动点选图中节点时，如果右侧属性页被其他页签盖住，会切回属性页。清空选择、调试定位和后台刷新不会切页；手动关闭的侧栏保持关闭。
 

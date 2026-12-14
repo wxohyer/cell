@@ -10,8 +10,11 @@ pub struct BlueprintInputActions {
     /// 作者快捷键归应用管理，独立视图夹具保留本地路由。
     pub author_shortcuts_managed: bool,
     pub disconnect: bool,
-    /// Host 已按当前有序主指针边沿解释的创建分支意图，不是帧级按键状态。
-    pub spawn_branch: bool,
+    /// Host 按当前有序主指针边沿解释的创建节点意图。
+    pub spawn_node: Option<blueprint_editor::NodeTemplate>,
+    /// Host 按当前有序键盘边沿解释的加注释意图。
+    pub create_comment: bool,
+    pub focus_selection: bool,
     /// Input 提供的无歧义修饰键配置；在窄适配器按当前指针事件求值。
     pub disconnect_modifiers: Option<eui::UiModifiers>,
     pub confirm: bool,

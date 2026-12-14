@@ -1971,3 +1971,79 @@ fn branch_hotkey_ignores_non_overlapping_keys_nodes_drags_and_focus_loss() {
     assert_eq!(nodes(&app), before);
     assert_eq!(app.project_controller.history_state_for_test(), history);
 }
+
+#[test]
+fn ue_quick_create_routes_every_flow_chord_through_the_workbench() {
+    for (key, template) in [
+        ("d", NodeTemplate::Delay),
+        ("s", NodeTemplate::Sequence),
+        ("g", NodeTemplate::Gate),
+        ("f", NodeTemplate::ForEach),
+        ("m", NodeTemplate::MultiGate),
+        ("n", NodeTemplate::DoN),
+        ("o", NodeTemplate::DoOnce),
+        ("p", NodeTemplate::BeginPlay),
+    ] {
+        let (_temporary, mut editor, _) = fixture();
+        let before = nodes(&editor);
+        let geometry = editor.blueprint_views.canvas_geometry().unwrap();
+        let point = geometry.bounds.max - Vec2::new(110., 85.);
+        let mut collector = UiInputCollector::default();
+        editor.process_input(&input::InputManager::new().next_frame(), SIZE);
+
+        // Give the canvas keyboard focus, exercising the F camera-shortcut conflict.
+        editor
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .request_focus(geometry.widget);
+        input(&mut editor, &mut collector);
+
+        collector.pointer_moved(point);
+        collector.key_input(input::UiInputKey::Character(key.into()), true, false);
+        if template == NodeTemplate::ForEach {
+            input(&mut editor, &mut collector);
+            let same = editor.blueprint_views.canvas_geometry().unwrap();
+            assert_eq!(
+                same.origin, geometry.origin,
+                "F down must not start moving the view"
+            );
+        }
+        collector.primary_pressed();
+        collector.primary_released();
+        collector.key_input(input::UiInputKey::Character(key.into()), false, false);
+        input(&mut editor, &mut collector);
+        settle(&mut editor, None);
+        let snapshot = editor.project_controller.blueprint_snapshot().unwrap();
+        if template == NodeTemplate::BeginPlay {
+            assert_eq!(
+                nodes(&editor),
+                before,
+                "P must not duplicate the startup entry"
+            );
+            let entry = snapshot
+                .document
+                .nodes
+                .iter()
+                .find(|n| n.template == template)
+                .unwrap();
+            assert_eq!(
+                editor.project_controller.blueprint_selected_node(),
+                Some(entry.id)
+            );
+        } else {
+            let added: Vec<_> = snapshot
+                .document
+                .nodes
+                .iter()
+                .filter(|n| !before.contains(&n.id))
+                .collect();
+            assert_eq!(added.len(), 1, "{key}");
+            assert_eq!(added[0].template, template, "{key}");
+            assert!(
+                (added[0].position - (point - geometry.origin) / geometry.scale).length() < 0.01,
+                "{key}"
+            );
+        }
+    }
+}

@@ -130,19 +130,54 @@ impl View {
                 scale,
                 ..
             } => self.release_wire(ctx, document, context, (node, pin), point, (origin, scale)),
-            Gesture::SpawnBranch {
+            Gesture::SpawnNode {
+                template,
                 start,
                 position,
                 dragged,
                 ..
-            } => (!dragged
-                && (point - start).length_squared() < 16.
-                && contains(self.bounds, point)
-                && self.blank_canvas_point(document, point))
-            .then_some(BlueprintEditKind::Create {
-                template: blueprint_editor::NodeTemplate::Branch,
-                position,
-            }),
+            } => {
+                if dragged
+                    || (point - start).length_squared() >= 16.
+                    || !contains(self.bounds, point)
+                    || !self.blank_canvas_point(document, point)
+                    || self.state.borrow().operation_reason(NODE_CREATE).is_some()
+                {
+                    return None;
+                }
+                if template == blueprint_editor::NodeTemplate::BeginPlay {
+                    // 入口属于事件图。主图已带启动入口时，定位它而不是新增第二个。
+                    if document.nodes.iter().any(|n| {
+                        n.template == blueprint_editor::NodeTemplate::FunctionEntry
+                    }) {
+                        return None;
+                    }
+                    let entry = {
+                        let state = self.state.borrow();
+                        if let Some(metadata) = state.qualified_inspector_metadata() {
+                            let GraphTarget::Definition { graph, .. } = context.graph;
+                            if metadata.definition.main_event_graph.is_some_and(|main| main != graph) {
+                                return None;
+                            }
+                            metadata.definition.handlers.iter().find_map(|handler| {
+                                (handler.graph == graph && handler.host_event == "blueprint.ready")
+                                    .then_some(handler.entry)
+                                    .filter(|id| document.node(*id).is_some())
+                            })
+                        } else {
+                            document.nodes.iter().find(|n| n.template == template).map(|n| n.id)
+                        }
+                    };
+                    if let Some(entry) = entry {
+                        self.apply_pointer_selection(ctx, Some(entry));
+                        let mut state = self.state.borrow_mut();
+                        state.viewport.pending_focus_node = Some(entry);
+                        state.viewport.pan_inertia_active = true;
+                        return None;
+                    }
+                }
+                Some(BlueprintEditKind::Create { template, position })
+            }
             Gesture::DisconnectWire { node, pin, .. } => {
                 let (origin, scale) = self.transform(document);
                 (self.hit_wire(document, point, origin, scale) == Some((node, pin)))

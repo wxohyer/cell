@@ -545,6 +545,29 @@ fn selected_edge(
         .iter()
         .find(|edge| edge.to_node == node && edge.to_pin == index)
 }
+fn comment_operation(
+    document: &BlueprintEditor,
+    nodes: &[NodeId],
+    empty_anchor: Option<Vec2>,
+) -> Option<OrganizationOperation> {
+    let (position, size) = if nodes.is_empty() {
+        let anchor = empty_anchor?;
+        ([anchor.x, anchor.y], [280., 160.])
+    } else {
+        selection_bounds(document, nodes)?
+    };
+    Some(OrganizationOperation::PutComment {
+        comment: CommentBox {
+            id: new_presentation_id(),
+            title: "区块".into(),
+            position,
+            size,
+            color: [0.22, 0.43, 0.58, 0.18],
+            members: nodes.to_vec(),
+        },
+    })
+}
+
 fn selection_bounds(document: &BlueprintEditor, nodes: &[NodeId]) -> Option<([f32; 2], [f32; 2])> {
     if nodes.is_empty() {
         return None;
@@ -564,6 +587,33 @@ fn selection_bounds(document: &BlueprintEditor, nodes: &[NodeId]) -> Option<([f3
 }
 
 impl View {
+    pub(super) fn quick_create_comment(&mut self, document: &BlueprintEditor) -> bool {
+        if self.node_search.visible() || self.inline_editor.field.is_some() {
+            return false;
+        }
+        let context = {
+            let state = self.state.borrow();
+            if state.debug_surface.graph_trial || state.org.organization_layout.is_some() {
+                return false;
+            }
+            state.author.context
+        };
+        let Some(geometry) = context.and_then(|context| self.capture_gesture_geometry(context)) else {
+            return false;
+        };
+        let anchor = (geometry.bounds.min + geometry.bounds.max) * 0.5 - geometry.origin;
+        let anchor = anchor / geometry.scale - Vec2::new(140., 80.);
+        let mut state = self.state.borrow_mut();
+        let Some(operation) = comment_operation(document, &state.selection.selected_nodes, Some(anchor)) else {
+            return false;
+        };
+        if let Some(reason) = state.organization_scope_reason(Some(&operation)) {
+            state.ui_feedback.push(reason);
+            return true;
+        }
+        state.queue_organization(geometry.context, operation)
+    }
+
     pub(super) fn organization_layout_pending(&self) -> bool {
         if !matches!(self.kind, Kind::Canvas) {
             return false;
@@ -1168,21 +1218,10 @@ impl View {
                 },
             );
         }
-        if let Some((position, size)) = selection_bounds(document, &state.selection.selected_nodes) {
-            add(
-                "为选区添加注释",
-                writable,
-                OrganizationIntent::Edit(OrganizationOperation::PutComment {
-                    comment: CommentBox {
-                        id: new_presentation_id(),
-                        title: "区块".into(),
-                        position,
-                        size,
-                        color: [0.22, 0.43, 0.58, 0.18],
-                        members: state.selection.selected_nodes.clone(),
-                    },
-                }),
-            );
+        if let Some((position, _)) = selection_bounds(document, &state.selection.selected_nodes) {
+            if let Some(operation) = comment_operation(document, &state.selection.selected_nodes, None) {
+                add("为选区添加注释", writable, OrganizationIntent::Edit(operation));
+            }
             add(
                 "折叠为命名区块",
                 writable,

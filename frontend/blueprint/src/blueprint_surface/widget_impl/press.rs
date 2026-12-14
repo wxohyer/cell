@@ -41,7 +41,7 @@ impl View {
                     ctx.stop_propagation();
                     return;
                 }
-                if self.begin_branch_spawn(ctx, document, point) {
+                if self.begin_quick_node(ctx, document, point) {
                     return;
                 }
                 self.begin_canvas_selection(
@@ -68,16 +68,18 @@ impl View {
         }
     }
 
-    fn begin_branch_spawn(
+    fn begin_quick_node(
         &mut self,
         ctx: &mut EventContext<'_>,
         document: &Arc<BlueprintEditor>,
         point: Vec2,
     ) -> bool {
-        let context = {
+        let (template, context) = {
             let state = self.state.borrow();
-            if !state.input_actions.spawn_branch
-                || state.debug_surface.graph_trial
+            let Some(template) = state.input_actions.spawn_node else {
+                return false;
+            };
+            if state.debug_surface.graph_trial
                 || self.node_search.visible()
                 || self.inline_editor.field.is_some()
                 || state.org.organization_layout.is_some()
@@ -85,7 +87,7 @@ impl View {
             {
                 return false;
             }
-            state.author.context
+            (template, state.author.context)
         };
         let Some(geometry) = context.and_then(|c| self.capture_gesture_geometry(c)) else {
             return false;
@@ -98,7 +100,8 @@ impl View {
             return false;
         }
         self.inline_editor.last_value_click = None;
-        self.interaction.gesture = Some(Gesture::SpawnBranch {
+        self.interaction.gesture = Some(Gesture::SpawnNode {
+            template,
             context: geometry.context,
             start: point,
             position,
@@ -500,7 +503,7 @@ impl View {
             Some((s.selection.selected, s.selection.selected_nodes.clone()));
     }
 
-    fn apply_pointer_selection(&mut self, ctx: &mut EventContext<'_>, selected: Option<NodeId>) {
+    pub(super) fn apply_pointer_selection(&mut self, ctx: &mut EventContext<'_>, selected: Option<NodeId>) {
         {
             let mut s = self.state.borrow_mut();
             if matches!(self.kind, Kind::Canvas)

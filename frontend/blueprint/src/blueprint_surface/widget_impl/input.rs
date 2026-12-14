@@ -80,6 +80,15 @@ impl View {
         {
             return;
         }
+        if matches!(self.kind, Kind::Canvas)
+            && matches!(&event.kind, UiEventKind::KeyState { pressed: true, .. })
+            && self.state.borrow().input_actions.create_comment
+            && self.quick_create_comment(&document)
+        {
+            ctx.request_layout();
+            ctx.stop_propagation();
+            return;
+        }
         if editor_input::is_key_event(event) && self.route_shortcut(ctx, event, &document) {
             return;
         }
@@ -193,7 +202,12 @@ impl View {
             ctx.stop_propagation();
             return true;
         }
-        if editor_input::focus_shortcut(event) {
+        let actions = self.state.borrow().input_actions;
+        // In the workbench bare F focuses on release; an F + click is ForEach instead.
+        if (actions.focus_selection
+            && matches!(&event.kind, UiEventKind::KeyState { pressed: false, .. }))
+            || (!actions.author_shortcuts_managed && editor_input::focus_shortcut(event))
+        {
             let selected = self.state.borrow().selection.selected_nodes.clone();
             let handled = if !selected.is_empty() && self.smooth_focus_nodes(document, &selected) {
                 true

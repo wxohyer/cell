@@ -1,17 +1,21 @@
 //! Strict CPU SVG documents. Public types contain no backend or GPU handles.
 use math::{Color32, Vec2};
-use quick_xml::{Reader, events::Event};
 use resvg::{tiny_skia, usvg};
-use std::{
-    collections::{HashMap, HashSet},
-    str::FromStr,
-};
-include!("svg/validation.rs");
+mod style;
+mod validation;
 #[path = "svg/vector.rs"]
 mod vector;
 pub use vector::{VectorGeometry, VectorVertex};
 mod gradient;
 pub use gradient::{VectorGradient, VectorSpan, VectorStop};
+
+pub const MAX_SOURCE_BYTES: usize = 1024 * 1024;
+
+/// File-picker/asset metadata classification only; callers still qualify the bytes.
+pub fn has_svg_extension(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SvgError {
@@ -37,14 +41,14 @@ pub struct SvgDocument {
 }
 impl SvgDocument {
     pub fn parse(bytes: &[u8], available: usize) -> Result<Self, SvgError> {
-        if bytes.len() > 1024 * 1024 {
+        if bytes.len() > MAX_SOURCE_BYTES {
             return Err(SvgError::Budget("source exceeds 1 MiB".into()));
         }
         if Self::normalization_cost(bytes.len()) > available {
             return Err(SvgError::Budget("normalized sources".into()));
         }
-        let view_box = validate_svg(bytes)?;
-        let tree = usvg::Tree::from_data(bytes, &usvg::Options::default())
+        let (source, view_box) = validation::normalize_svg(bytes)?;
+        let tree = usvg::Tree::from_data(&source, &usvg::Options::default())
             .map_err(|e| SvgError::Invalid(e.to_string()))?;
         if tree.size().width() > 4096. || tree.size().height() > 4096. {
             return Err(SvgError::Budget("SVG viewport".into()));
@@ -54,6 +58,10 @@ impl SvgDocument {
             view_box,
             bytes_len: bytes.len(),
         })
+    }
+    /// Exact SVG viewport in source coordinates; raster sizes round these up.
+    pub fn viewport_size(&self) -> Vec2 {
+        Vec2::new(self.tree.size().width(), self.tree.size().height())
     }
     pub fn size(&self) -> (u32, u32) {
         (
@@ -74,7 +82,7 @@ impl SvgDocument {
         Self::normalization_cost(self.bytes_len)
     }
     pub fn validate_symbolic(&self) -> Result<(), SvgError> {
-        validate_symbolic_group(self.tree.root(), &mut None)
+        validation::validate_symbolic(self.tree.root())
     }
     /// Straight RGBA8. The icon profile's coverage and rounding remain unchanged.
     pub fn rasterize(&self, width: u32, height: u32, symbolic: bool) -> Result<Vec<u8>, SvgError> {

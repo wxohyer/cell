@@ -195,3 +195,32 @@ fn truncated_rasters_return_errors() {
         }
     }
 }
+
+#[test]
+fn svg_browser_preview_keeps_transparency_and_bounds_large_output() {
+    let bytes = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="2048">
+      <rect width="2048" height="2048" style="fill:red"/>
+    </svg>"#;
+    let thumbnail = decode_image_preview_for_interest(bytes, "Circuit.SVG", false).unwrap();
+    assert!(Arc::ptr_eq(
+        &thumbnail.preview.pixels,
+        &thumbnail.thumbnail.pixels
+    ));
+    assert_eq!(thumbnail.preview.width, THUMBNAIL_EDGE);
+    assert!(thumbnail.vector.is_none());
+    let p = decode_image_preview(bytes, "Circuit.SVG").unwrap();
+    assert_eq!(p.format, "SVG");
+    assert!(p.vector.is_some());
+    assert_eq!(p.source_size, (4096, 2048));
+    assert_eq!((p.preview.width, p.preview.height), (2048, 1024));
+    assert_eq!((p.thumbnail.width, p.thumbnail.height), (160, 80));
+    for img in [p.preview, p.thumbnail] {
+        assert_eq!(
+            img.pixels.len(),
+            img.width as usize * img.height as usize * 4
+        );
+        assert_eq!(&img.pixels[..4], &[255, 0, 0, 255]);
+        assert_eq!(&img.pixels[img.pixels.len() - 4..], &[0, 0, 0, 0]);
+    }
+    assert!(decode_image_preview(b"<svg><text>unsupported</text></svg>", "bad.svg").is_err());
+}

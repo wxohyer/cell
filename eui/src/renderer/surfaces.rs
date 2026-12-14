@@ -26,6 +26,11 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    /// Physical pixels per local paint unit, including any active canvas transform.
+    pub fn paint_device_scale(&self) -> f32 {
+        self.font.scale_factor() * self.paint_scale
+    }
+
     pub(crate) fn set_surfaces(
         &mut self,
         surfaces: &'a mut crate::surface::UiSurfaces,

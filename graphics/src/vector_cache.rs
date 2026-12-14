@@ -68,20 +68,7 @@ impl VectorCache {
         if bytes > self.max_bytes {
             return Err(SvgError::Budget("vector cache entry".into()));
         }
-        while self.stats.bytes.saturating_add(bytes) > self.max_bytes || self.entries.len() >= 256 {
-            let victim = self
-                .entries
-                .iter()
-                .filter(|(_, e)| Arc::strong_count(&e.geometry) == 1)
-                .min_by_key(|(_, e)| e.used)
-                .map(|(k, _)| *k);
-            let Some(victim) = victim else {
-                return Err(SvgError::Budget(
-                    "vector cache pinned by active frames".into(),
-                ));
-            };
-            self.stats.bytes -= self.entries.remove(&victim).unwrap().geometry.byte_len();
-        }
+        self.make_room(bytes)?;
         self.stats.bytes += bytes;
         self.entries.insert(
             key,
@@ -92,6 +79,42 @@ impl VectorCache {
             },
         );
         Ok(geometry)
+    }
+    fn make_room(&mut self, bytes: usize) -> Result<(), SvgError> {
+        const MAX_ENTRIES: usize = 256;
+        let needed_bytes = self.stats.bytes.saturating_sub(self.max_bytes - bytes);
+        let needed_entries = (self.entries.len() + 1).saturating_sub(MAX_ENTRIES);
+        if needed_bytes == 0 && needed_entries == 0 {
+            return Ok(());
+        }
+        // Select victims without mutating the cache. If pinned geometry makes
+        // admission impossible, a failed miss must not destroy valid hits.
+        let mut candidates: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| Arc::strong_count(&entry.geometry) == 1)
+            .map(|(key, entry)| (*key, entry.used, entry.geometry.byte_len()))
+            .collect();
+        candidates.sort_unstable_by_key(|candidate| candidate.1);
+        let mut freed = 0;
+        let mut cut = 0;
+        for (_, _, bytes) in &candidates {
+            freed += bytes;
+            cut += 1;
+            if freed >= needed_bytes && cut >= needed_entries {
+                break;
+            }
+        }
+        if freed < needed_bytes || cut < needed_entries {
+            return Err(SvgError::Budget(
+                "vector cache pinned by active frames".into(),
+            ));
+        }
+        for (key, _, _) in &candidates[..cut] {
+            self.entries.remove(key);
+        }
+        self.stats.bytes -= freed;
+        Ok(())
     }
     pub fn clear_unused(&mut self) {
         self.entries
@@ -141,6 +164,38 @@ mod tests {
             Err(SvgError::Budget(_))
         ));
         assert!(Arc::ptr_eq(&a, &cache.prepare(&doc, 1., false).unwrap()));
+    }
+
+    #[test]
+    fn failed_multi_entry_admission_preserves_an_unpinned_hit() {
+        let small = doc();
+        let big = Arc::new(SvgDocument::parse(
+            br#"<svg viewBox="0 0 24 24"><path d="M0 0H10V20H0Z"/><path d="M14 0H24V20H14Z"/></svg>"#,
+            65536,
+        ).unwrap());
+        let bytes = small.tessellate(0.25, false).unwrap().byte_len();
+        assert_eq!(big.tessellate(0.25, false).unwrap().byte_len(), bytes * 2);
+        let mut cache = VectorCache::new(bytes * 2);
+        let pinned = cache.prepare(&small, 1., false).unwrap();
+        let free = Arc::downgrade(&cache.prepare(&small, 2., false).unwrap());
+
+        assert!(matches!(
+            cache.prepare(&big, 1., false),
+            Err(SvgError::Budget(_))
+        ));
+        assert_eq!(cache.stats().bytes, bytes * 2);
+        let cached = free
+            .upgrade()
+            .expect("failed admission must preserve the unpinned entry");
+        assert!(Arc::ptr_eq(
+            &cached,
+            &cache.prepare(&small, 2., false).unwrap()
+        ));
+        drop(cached);
+        drop(pinned);
+        assert!(cache.prepare(&big, 1., false).is_ok());
+        assert!(free.upgrade().is_none());
+        assert_eq!(cache.stats().bytes, bytes * 2);
     }
     #[test]
     fn cache_does_not_retain_obsolete_normalized_source() {

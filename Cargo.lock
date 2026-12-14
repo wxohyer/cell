@@ -1122,6 +1122,7 @@ dependencies = [
 name = "cell_project"
 version = "0.1.0"
 dependencies = [
+ "cell_graphics",
  "cell_id",
  "cell_permission",
  "cell_semantics",

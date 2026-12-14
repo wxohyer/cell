@@ -88,7 +88,7 @@ fn vector_rejects_unsupported_without_changing_raster_profile() {
     }
     for s in [
         r#"<svg viewBox="0 0 10 10"><text>Hello</text></svg>"#,
-        r#"<svg viewBox="0 0 10 10"><path style="fill:red" d="M0 0H10"/></svg>"#,
+        r#"<svg viewBox="0 0 10 10"><path style="filter:url(#soft)" d="M0 0H10"/></svg>"#,
     ] {
         assert!(matches!(
             SvgDocument::parse(s.as_bytes(), 1 << 20),
@@ -290,4 +290,90 @@ fn gradient_stroke_and_fill_order_share_paint() {
             .spans
             .is_empty()
     );
+}
+
+#[test]
+fn inline_style_has_same_vector_and_raster_as_attributes() {
+    let styled = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="display:block;color:#104080">
+      <title>style remains ordinary text</title>
+      <defs><linearGradient id="accent"><stop offset="0" style="stop-color: #ff5600; stop-opacity:50%"/><stop offset="1" stop-color="#4080ff"/></linearGradient></defs>
+      <g style="stroke:currentColor; stroke-width: 1.5; stroke-linecap:round">
+        <rect x="2" y="2" width="20" height="20" fill="black" style="FILL:yellow; fill: url(&#35;accent) !IMPORTANT; fill: blue"/>
+        <path d="M6 12h12" style="fill:none; stroke-opacity:.5"/>
+      </g>
+    </svg>"##;
+    let attributes = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" display="block" color="#104080">
+      <title>style remains ordinary text</title>
+      <defs><linearGradient id="accent"><stop offset="0" stop-color="#ff5600" stop-opacity="50%"/><stop offset="1" stop-color="#4080ff"/></linearGradient></defs>
+      <g stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <rect x="2" y="2" width="20" height="20" fill="url(#accent)"/>
+        <path d="M6 12h12" fill="none" stroke-opacity=".5"/>
+      </g>
+    </svg>"##;
+    let a = doc(styled);
+    let b = doc(attributes);
+    assert_eq!(a.bytes_len(), styled.len());
+    assert_eq!(a.view_box(), b.view_box());
+    assert_eq!(
+        a.rasterize(64, 64, false).unwrap(),
+        b.rasterize(64, 64, false).unwrap()
+    );
+    let a = a.tessellate(0.1, false).unwrap();
+    let b = b.tessellate(0.1, false).unwrap();
+    assert_eq!(a.indices, b.indices);
+    assert_eq!(a.gradients, b.gradients);
+    assert_eq!(a.spans, b.spans);
+    assert_eq!(
+        a.vertices
+            .iter()
+            .map(|v| (v.position, v.color))
+            .collect::<Vec<_>>(),
+        b.vertices
+            .iter()
+            .map(|v| (v.position, v.color))
+            .collect::<Vec<_>>()
+    );
+    assert!(!a.gradients.is_empty());
+}
+
+#[test]
+fn inline_style_keeps_the_profile_strict_and_bounded() {
+    let wrap = |style: &str| {
+        format!(r#"<svg viewBox="0 0 24 24"><rect width="24" height="24" style="{style}"/></svg>"#)
+    };
+    for value in [
+        "mask:url(#x)",
+        "filter:url(#x)",
+        "background:red",
+        "--theme:red",
+        "fill:url(https://example.invalid/red.svg#paint)",
+        "stroke-width:bad",
+        "fill:url(#missing)",
+        "fill:red!important!",
+        "fill:red /* comment */",
+    ] {
+        assert!(
+            SvgDocument::parse(wrap(value).as_bytes(), 1 << 20).is_err(),
+            "{value}"
+        );
+    }
+    assert!(matches!(
+        SvgDocument::parse(wrap(&"fill:red;".repeat(33)).as_bytes(), 1 << 20),
+        Err(SvgError::Budget(_))
+    ));
+    assert!(matches!(
+        SvgDocument::parse(wrap(&" ".repeat(4097)).as_bytes(), 1 << 20),
+        Err(SvgError::Budget(_))
+    ));
+    let no_style = br#"<svg viewBox="0 0 24 24"><title>This text says style</title></svg>"#;
+    assert!(matches!(
+        super::validation::normalize_svg(no_style).unwrap().0,
+        std::borrow::Cow::Borrowed(_)
+    ));
+    let d = doc(&wrap("fill:red; opacity:.5"));
+    assert!(d.rasterize(24, 24, false).is_ok());
+    assert!(matches!(
+        d.tessellate(0.1, false),
+        Err(SvgError::Unsupported(_))
+    ));
 }

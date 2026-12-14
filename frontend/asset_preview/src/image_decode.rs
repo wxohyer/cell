@@ -30,10 +30,25 @@ pub struct ImageRaster {
 pub struct ImagePreview {
     pub thumbnail: ImageRaster,
     pub preview: ImageRaster,
+    /// Qualified source document, resident only for a full SVG preview.
+    pub vector: Option<SvgPreviewSource>,
     pub source_size: (u32, u32),
     pub format: String,
     pub color_info: String,
     pub note: String,
+}
+
+#[derive(Clone)]
+pub struct SvgPreviewSource(pub Arc<cell_graphics::svg::SvgDocument>);
+
+impl std::fmt::Debug for SvgPreviewSource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SvgPreviewSource")
+            .field("size", &self.0.size())
+            .field("source_bytes", &self.0.bytes_len())
+            .finish()
+    }
 }
 
 /// 容器解析后的内部 RGBA 缓冲与说明，随后生成有界预览及缩略图。
@@ -47,6 +62,15 @@ pub(super) struct DecodedImage {
 }
 
 pub fn decode_image_preview(bytes: &[u8], name: &str) -> Result<ImagePreview, String> {
+    decode_image_preview_for_interest(bytes, name, true)
+}
+
+/// A thumbnail-only SVG request never creates a full-size RGBA buffer.
+pub fn decode_image_preview_for_interest(
+    bytes: &[u8],
+    name: &str,
+    full: bool,
+) -> Result<ImagePreview, String> {
     if bytes.is_empty() {
         return Err("图片文件为空".into());
     }
@@ -54,6 +78,9 @@ pub fn decode_image_preview(bytes: &[u8], name: &str) -> Result<ImagePreview, St
         return Err("图片来源超过 64 MiB 读取限制".into());
     }
     let extension = name.rsplit_once('.').map(|(_, s)| s.to_ascii_lowercase());
+    if cell_graphics::svg::has_svg_extension(name) {
+        return decode_svg(bytes, full);
+    }
     let decoded = if bytes.starts_with(b"DDS ") || extension.as_deref() == Some("dds") {
         dds::decode(bytes)?
     } else if bytes.starts_with(b"\xabKTX ") || matches!(extension.as_deref(), Some("ktx" | "ktx2"))
@@ -63,6 +90,47 @@ pub fn decode_image_preview(bytes: &[u8], name: &str) -> Result<ImagePreview, St
         decode_raster(bytes, extension.as_deref())?
     };
     finish_preview(decoded)
+}
+
+fn decode_svg(bytes: &[u8], full: bool) -> Result<ImagePreview, String> {
+    use cell_graphics::svg::{MAX_SOURCE_BYTES, SvgDocument};
+    let doc = SvgDocument::parse(bytes, SvgDocument::normalization_cost(MAX_SOURCE_BYTES))
+        .map_err(|e| e.to_string())?;
+    let (width, height) = doc.size();
+    let raster = |edge: u32| {
+        let longest = u64::from(width.max(height));
+        let fit = |n: u32| ((u64::from(n) * u64::from(edge)) / longest).max(1) as u32;
+        let (width, height) = if longest > u64::from(edge) {
+            (fit(width), fit(height))
+        } else {
+            (width, height)
+        };
+        let pixels = doc
+            .rasterize(width, height, false)
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>(ImageRaster {
+            pixels: pixels.into(),
+            width,
+            height,
+        })
+    };
+    // Render separately at each resolution rather than allocating source-sized RGBA
+    // or downsampling a preview for every browser row.
+    let thumbnail = raster(THUMBNAIL_EDGE)?;
+    let preview = if !full || width.max(height) <= THUMBNAIL_EDGE {
+        thumbnail.clone()
+    } else {
+        raster(2048)?
+    };
+    Ok(ImagePreview {
+        thumbnail,
+        preview,
+        vector: full.then(|| SvgPreviewSource(Arc::new(doc))),
+        source_size: (width, height),
+        format: "SVG".into(),
+        color_info: "sRGB RGBA".into(),
+        note: "项目保留 SVG 原文件".into(),
+    })
 }
 
 #[cfg(test)]
@@ -303,6 +371,7 @@ fn finish_preview_with_cancel(
     Ok(ImagePreview {
         thumbnail,
         preview,
+        vector: None,
         source_size: (width, height),
         format,
         color_info,

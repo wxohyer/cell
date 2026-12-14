@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::image_decode::{
-    MAX_DECODED_BYTES, MAX_SOURCE_BYTES, decode_image_preview, preview_from_owned_rgba,
+    MAX_DECODED_BYTES, MAX_SOURCE_BYTES, decode_image_preview_for_interest, preview_from_owned_rgba,
 };
 use asset_preview::image_request::{ImagePreviewInterest, ImageRequestKey, ImageScope};
 use cell_project::ProjectRevision;
@@ -184,6 +184,89 @@ impl ProjectController {
             },
             "导入图片",
             CommandCompletionEffects::default(),
+        )
+    }
+
+    pub(super) fn import_document_svg_files(
+        &mut self,
+        destination: ProjectEntryRef,
+        files: Vec<cell_project::ProjectImportFile>,
+        label: &str,
+    ) -> ProjectControllerOutcome {
+        use cell_id::IdGeneratorExt;
+        const OP: &str = "导入 SVG";
+        if !self.can_modify_project() {
+            return outcome("当前项目不可导入图片");
+        }
+        let Some(session) = self.session.clone() else {
+            return outcome("未打开项目");
+        };
+        let Some(document) = session.document_session() else {
+            return outcome("当前工程没有文档资源导入端口");
+        };
+        let revision = match document.current_revision() {
+            Ok(revision) => revision,
+            Err(error) => return scene_port_outcome(error),
+        };
+        let project = session.manifest().project_id;
+        if matches!(destination, ProjectEntryRef::Project { id } if id != project) {
+            return outcome("目标工程已改变，未导入图片");
+        }
+        let mut ids = cell_id::SystemIdGenerator;
+        let command_id = ids.generate();
+        let resources = files
+            .into_iter()
+            .map(|file| {
+                cell_project::ProjectDocumentResourceImport::raw_image(
+                    file,
+                    &destination,
+                    ids.generate(),
+                    ids.generate(),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>();
+        let resources = match resources {
+            Ok(resources) => resources,
+            Err(error) => return outcome(format!("无法导入 SVG 图片批次：{error}")),
+        };
+        let command = ProjectCommand::ImportDocumentResources { resources };
+        let generation = self.session_binding_generation;
+        let label = label.to_owned();
+        let pending = format!("{label}…");
+        self.dispatch_task(
+            move || async move {
+                let result = crate::session_api::execute_document_resource_command(
+                    session
+                        .document_session()
+                        .expect("captured document project"),
+                    revision,
+                    command_id,
+                    command,
+                )
+                .await
+                .map(|(result, _)| result)
+                .map_err(|failure| match failure.ticket {
+                    Some(ticket) => ProjectSessionPortError::new(
+                        failure.error.code(),
+                        OP,
+                        format!(
+                            "{}；请按原票据核实：{}",
+                            failure.error,
+                            serde_json::to_string(&ticket)
+                                .expect("original resource command ticket")
+                        ),
+                    ),
+                    None => failure.error,
+                });
+                ProjectTaskEvent::PackageImportCompleted {
+                    project,
+                    session,
+                    generation,
+                    label,
+                    result,
+                }
+            },
+            pending,
         )
     }
 
@@ -689,12 +772,15 @@ async fn read_preview_with_context(
         .ok_or_else(|| image_error("图片没有可读取的内容块"))?;
     let limit = if resource.cell_texture {
         cell_3d::asset::MAX_DESCRIPTOR_BYTES as u64
+    } else if cell_graphics::svg::has_svg_extension(&resource.name) {
+        cell_graphics::svg::MAX_SOURCE_BYTES as u64
     } else {
         MAX_SOURCE_BYTES
     };
     let bytes = read_block(&session, key, content, limit, &context).await?;
     if !resource.cell_texture {
-        let preview = decode_image_preview(&bytes, &resource.name).map_err(image_error);
+        let preview = decode_image_preview_for_interest(&bytes, &resource.name, key.full)
+            .map_err(image_error);
         super::read_tasks::checkpoint(&context)?;
         return preview;
     }

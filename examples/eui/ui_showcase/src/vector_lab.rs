@@ -26,10 +26,11 @@ enum SampleId {
     Stroke,
     LinearGradient,
     RadialGradient,
+    InlineStyle,
     Invalid,
 }
 
-const SAMPLES: [(SampleId, &str, &[u8]); 8] = [
+const SAMPLES: [(SampleId, &str, &[u8]); 9] = [
     (
         SampleId::Hole,
         "孔洞 · evenodd",
@@ -64,6 +65,11 @@ const SAMPLES: [(SampleId, &str, &[u8]); 8] = [
         SampleId::RadialGradient,
         "径向渐变 · 偏心",
         include_bytes!("../assets/svg/radial-gradient.svg"),
+    ),
+    (
+        SampleId::InlineStyle,
+        "内联样式",
+        include_bytes!("../assets/svg/inline-style.svg"),
     ),
     (
         SampleId::Invalid,

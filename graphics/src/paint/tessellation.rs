@@ -589,31 +589,42 @@ pub(super) fn finite_paint_point(value: Vec2) -> bool {
     value.x.is_finite() && value.y.is_finite()
 }
 
+#[inline]
+fn scale_point(p: Vec2, scale: Vec2) -> Vec2 {
+    Vec2::new(p.x * scale.x, p.y * scale.y)
+}
+
 pub(super) fn scaled_vertex(
     mut vertex: Vertex,
     delta: Vec2,
-    scale: f32,
+    scale: Vec2,
     destination_clip: Option<Rect>,
 ) -> Result<Vertex, &'static str> {
-    vertex.pos = vertex.pos * scale + delta;
+    vertex.pos = scale_point(vertex.pos, scale) + delta;
     if !finite_paint_point(vertex.pos) {
         return Err("transformed vertex is not finite");
     }
+    let isotropic_scale = if scale.x == scale.y {
+        scale.x
+    } else {
+        (scale.x * scale.y).sqrt()
+    };
     if vertex.mode < -0.5 {
         // ui.wgsl analytic modes: UV is local distance from the shape center;
-        // data is half-size, radius, and stroke width / shadow blur in pixels.
-        vertex.uv *= scale;
-        for value in &mut vertex.data {
-            *value *= scale;
-        }
+        // data is half-size (xy), corner radius (z), and stroke width / shadow blur (w) in pixels.
+        vertex.uv = scale_point(vertex.uv, scale);
+        vertex.data[0] *= scale.x;
+        vertex.data[1] *= scale.y;
+        vertex.data[2] *= scale.x.min(scale.y);
+        vertex.data[3] *= isotropic_scale;
         if !finite_paint_point(vertex.uv) || vertex.data.iter().any(|value| !value.is_finite()) {
             return Err("transformed analytic dimensions are not finite");
         }
     } else if vertex.mode > 5.5 && vertex.mode <= 8.5 {
         // Texture SDF keeps atlas UVs; distance range and effect width use the
         // transformed pixel units. Prepared image indices (modes 9+) stay intact.
-        vertex.data[0] *= scale;
-        vertex.data[1] *= scale;
+        vertex.data[0] *= isotropic_scale;
+        vertex.data[1] *= isotropic_scale;
         if !vertex.data[0].is_finite() || !vertex.data[1].is_finite() {
             return Err("transformed SDF dimensions are not finite");
         }
@@ -631,11 +642,11 @@ pub(super) fn scaled_vertex(
 pub(super) fn scaled_glyph(
     mut glyph: GlyphQuad,
     delta: Vec2,
-    scale: f32,
+    scale: Vec2,
     destination_clip: Option<Rect>,
 ) -> Result<GlyphQuad, &'static str> {
-    glyph.min = glyph.min * scale + delta;
-    glyph.max = glyph.max * scale + delta;
+    glyph.min = scale_point(glyph.min, scale) + delta;
+    glyph.max = scale_point(glyph.max, scale) + delta;
     if !finite_paint_point(glyph.min) || !finite_paint_point(glyph.max) {
         return Err("transformed glyph is not finite");
     }
@@ -653,11 +664,11 @@ pub(super) fn scaled_subtree_clip(
     min: Vec2,
     max: Vec2,
     delta: Vec2,
-    scale: f32,
+    scale: Vec2,
     destination_clip: Option<Rect>,
 ) -> Result<(Vec2, Vec2), &'static str> {
-    let scaled_min = min * scale;
-    let scaled_max = max * scale;
+    let scaled_min = scale_point(min, scale);
+    let scaled_max = scale_point(max, scale);
     for (before, after) in [
         (min.x, scaled_min.x + delta.x),
         (min.y, scaled_min.y + delta.y),

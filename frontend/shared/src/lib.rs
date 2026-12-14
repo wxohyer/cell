@@ -3,6 +3,7 @@
 //! 本包不拥有作者状态、ProjectSession 或渲染设备，也不提供万能领域控制器。
 //! 各领域前端贡献自己的视图，外壳通过本包的注册与模板合同装配。
 
+pub mod canvas_overscroll;
 pub mod color_editor;
 pub mod field_rows;
 pub mod hierarchy_intent;

@@ -398,7 +398,31 @@ impl UiMeshBuilder {
         scale: f32,
         destination_clip: Option<Rect>,
     ) -> Result<(), &'static str> {
-        if !scale.is_finite() || scale <= 0.0 || !finite_paint_point(delta) {
+        self.scale_xy_translate_since(
+            vertex_start,
+            glyph_start,
+            delta,
+            Vec2::splat(scale),
+            destination_clip,
+        )
+    }
+
+    /// Anisotropic variant of [`Self::scale_translate_since`], transforming
+    /// appended geometry with `(p.x * scale.x + delta.x, p.y * scale.y + delta.y)`.
+    pub fn scale_xy_translate_since(
+        &mut self,
+        vertex_start: usize,
+        glyph_start: usize,
+        delta: Vec2,
+        scale: Vec2,
+        destination_clip: Option<Rect>,
+    ) -> Result<(), &'static str> {
+        if !scale.x.is_finite()
+            || !scale.y.is_finite()
+            || scale.x <= 0.0
+            || scale.y <= 0.0
+            || !finite_paint_point(delta)
+        {
             return Err("transform requires a finite positive scale and finite translation");
         }
         if vertex_start > self.mesh.vertices.len() || glyph_start > self.mesh.glyphs.len() {

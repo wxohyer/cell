@@ -44,10 +44,11 @@ impl AuthorView {
             return;
         }
         let step = canvas_grid_step(zoom);
-        let world_min = Vec2::new(-s.canvas.pan.x / zoom, -s.canvas.pan.y / zoom);
+        let render_pan = clamp_canvas_pan(s.canvas.pan, viewport, s.canvas.viewport, zoom, s.mode);
+        let world_min = Vec2::new(-render_pan.x / zoom, -render_pan.y / zoom);
         let world_max = Vec2::new(
-            (viewport.width() - s.canvas.pan.x) / zoom,
-            (viewport.height() - s.canvas.pan.y) / zoom,
+            (viewport.width() - render_pan.x) / zoom,
+            (viewport.height() - render_pan.y) / zoom,
         );
         let first_x = (world_min.x / step).floor() - 1.0;
         let first_y = (world_min.y / step).floor() - 1.0;
@@ -57,7 +58,7 @@ impl AuthorView {
         let count_y = ((world_max.y / step).ceil() - first_y)
             .clamp(0.0, 512.0)
             .ceil() as usize;
-        let origin = viewport.min + s.canvas.pan;
+        let origin = viewport.min + render_pan;
         let minor = style.minor;
         let major = style.major;
         let axis = style.axis;
@@ -120,14 +121,25 @@ impl AuthorView {
         }
         r.pop_clip();
     }
+    #[cfg(test)]
     pub(super) fn render_canvas_rulers(&self, r: &mut Renderer, s: &State, style: &CanvasStyle) {
+        self.render_canvas_rulers_with_pan(r, s, style, s.canvas.pan);
+    }
+
+    pub(super) fn render_canvas_rulers_with_pan(
+        &self,
+        r: &mut Renderer,
+        s: &State,
+        style: &CanvasStyle,
+        render_pan: Vec2,
+    ) {
         let viewport = self.bounds;
         let zoom = s.canvas.zoom;
         if !zoom.is_finite() || zoom <= 0.0 {
             return;
         }
         let step = canvas_grid_step(zoom);
-        let origin = viewport.min + s.canvas.pan;
+        let origin = viewport.min + render_pan;
         let top = Rect::from_min_max(
             viewport.min,
             Vec2::new(viewport.max.x, viewport.min.y + CANVAS_RULER_SIZE),
@@ -159,8 +171,8 @@ impl AuthorView {
             Some(ruler_line),
             None,
         );
-        let world_min_x = (-s.canvas.pan.x + CANVAS_RULER_SIZE) / zoom;
-        let world_max_x = (viewport.width() - s.canvas.pan.x) / zoom;
+        let world_min_x = (-render_pan.x + CANVAS_RULER_SIZE) / zoom;
+        let world_max_x = (viewport.width() - render_pan.x) / zoom;
         let first_x = (world_min_x / step).floor() - 1.0;
         let count_x = ((world_max_x / step).ceil() - first_x)
             .clamp(0.0, 512.0)
@@ -191,8 +203,8 @@ impl AuthorView {
                 );
             }
         }
-        let world_min_y = (-s.canvas.pan.y + CANVAS_RULER_SIZE) / zoom;
-        let world_max_y = (viewport.height() - s.canvas.pan.y) / zoom;
+        let world_min_y = (-render_pan.y + CANVAS_RULER_SIZE) / zoom;
+        let world_max_y = (viewport.height() - render_pan.y) / zoom;
         let first_y = (world_min_y / step).floor() - 1.0;
         let count_y = ((world_max_y / step).ceil() - first_y)
             .clamp(0.0, 512.0)
@@ -242,7 +254,8 @@ impl AuthorView {
             viewport.min + canvas_ruler_offset(s.mode),
             viewport.max,
         );
-        let to_screen = |pt: Vec2| viewport.min + s.canvas.pan + pt * s.canvas.zoom;
+        let render_pan = clamp_canvas_pan(s.canvas.pan, viewport, s.canvas.viewport, s.canvas.zoom, s.mode);
+        let to_screen = |pt: Vec2| viewport.min + render_pan + pt * s.canvas.zoom;
         let accent = style.accent;
         r.push_clip(content_clip);
 
@@ -274,7 +287,7 @@ impl AuthorView {
         if let Some(node_geo) = g.nodes.get(&drag.base.node) {
             let _ = r.render_scaled_translated_clipped(
                 content_clip,
-                viewport.min + s.canvas.pan + world_delta * s.canvas.zoom,
+                viewport.min + render_pan + world_delta * s.canvas.zoom,
                 s.canvas.zoom,
                 |r| {
                     let _ = p.scene().with_widget(node_geo.widget, |w| r.render_widget(w));
@@ -492,7 +505,8 @@ impl AuthorView {
             viewport.min + canvas_ruler_offset(s.mode),
             viewport.max,
         );
-        let to_screen = |pt: Vec2| viewport.min + s.canvas.pan + pt * s.canvas.zoom;
+        let render_pan = clamp_canvas_pan(s.canvas.pan, viewport, s.canvas.viewport, s.canvas.zoom, s.mode);
+        let to_screen = |pt: Vec2| viewport.min + render_pan + pt * s.canvas.zoom;
         let line_color = style.measurement;
         let ext_color = style.measurement.with_alpha(120);
         r.push_clip(content_clip);

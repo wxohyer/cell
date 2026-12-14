@@ -179,12 +179,30 @@ impl Widget for AuthorView {
                             .map(|p| &p.preview)
                     })
                     .or(s.preview.as_ref());
+                let overscroll = canvas_pan_overscroll(
+                    s.canvas.pan,
+                    viewport,
+                    s.canvas.viewport,
+                    s.canvas.zoom,
+                    s.mode,
+                );
+                let render_pan = s.canvas.pan - overscroll;
+                let stretch_bounds = Rect::from_min_max(
+                    viewport.min + canvas_ruler_offset(s.mode),
+                    viewport.max,
+                );
+                let stretch = CanvasStretchTransform::from_overscroll(stretch_bounds, overscroll);
                 let to_screen = |rect: Rect| {
                     Rect::from_min_max(
-                        viewport.min + s.canvas.pan + rect.min * s.canvas.zoom,
-                        viewport.min + s.canvas.pan + rect.max * s.canvas.zoom,
+                        viewport.min + render_pan + rect.min * s.canvas.zoom,
+                        viewport.min + render_pan + rect.max * s.canvas.zoom,
                     )
                 };
+                let _ = r.render_stretched_clipped(
+                    stretch_bounds,
+                    stretch.pivot,
+                    stretch.scale,
+                    |r| {
                 if design_mode {
                     // 画板衬底位于网格和作品下方，使用当前可见预览的实际根边界。
                     if let Some(document) = &s.document
@@ -201,7 +219,7 @@ impl Widget for AuthorView {
                         s.chrome.painted_canvas_grid.set(Some(PaintedUiCanvasGrid {
                             image: s.chrome.grid_image,
                             bounds: viewport,
-                            view_origin: -s.canvas.pan / s.canvas.zoom,
+                            view_origin: -render_pan / s.canvas.zoom,
                             zoom: s.canvas.zoom,
                             minor_color: style.minor,
                             major_color: style.major,
@@ -221,7 +239,7 @@ impl Widget for AuthorView {
                 if let Some(p) = displayed {
                     let _ = r.render_scaled_translated_clipped(
                         viewport,
-                        viewport.min + s.canvas.pan,
+                        viewport.min + render_pan,
                         s.canvas.zoom,
                         |r| r.render_scene_root(p.scene()),
                     );
@@ -275,12 +293,12 @@ impl Widget for AuthorView {
                             && let Some(n) = g.nodes.get(&hover_id).filter(|node| node.visible)
                         {
                             r.push_clip(Rect::from_min_max(
-                                viewport.min + s.canvas.pan + n.clip_rect.min * s.canvas.zoom,
-                                viewport.min + s.canvas.pan + n.clip_rect.max * s.canvas.zoom,
+                                viewport.min + render_pan + n.clip_rect.min * s.canvas.zoom,
+                                viewport.min + render_pan + n.clip_rect.max * s.canvas.zoom,
                             ));
                             let b = Rect::from_min_max(
-                                viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
-                                viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
+                                viewport.min + render_pan + n.actual_bounds.min * s.canvas.zoom,
+                                viewport.min + render_pan + n.actual_bounds.max * s.canvas.zoom,
                             );
                             r.draw_rect(
                                 b,
@@ -357,12 +375,12 @@ impl Widget for AuthorView {
                             .filter(|node| node.visible)
                         {
                             r.push_clip(Rect::from_min_max(
-                                viewport.min + s.canvas.pan + n.clip_rect.min * s.canvas.zoom,
-                                viewport.min + s.canvas.pan + n.clip_rect.max * s.canvas.zoom,
+                                viewport.min + render_pan + n.clip_rect.min * s.canvas.zoom,
+                                viewport.min + render_pan + n.clip_rect.max * s.canvas.zoom,
                             ));
                             let b = Rect::from_min_max(
-                                viewport.min + s.canvas.pan + n.actual_bounds.min * s.canvas.zoom,
-                                viewport.min + s.canvas.pan + n.actual_bounds.max * s.canvas.zoom,
+                                viewport.min + render_pan + n.actual_bounds.min * s.canvas.zoom,
+                                viewport.min + render_pan + n.actual_bounds.max * s.canvas.zoom,
                             );
                             if dup_preview_nodes.is_some() {
                                 Self::draw_dashed_rect(r, b, style.accent.with_alpha(135));
@@ -376,18 +394,18 @@ impl Widget for AuthorView {
                                 if let Some(n) = g.nodes.get(clone_id).filter(|node| node.visible) {
                                     r.push_clip(Rect::from_min_max(
                                         viewport.min
-                                            + s.canvas.pan
+                                            + render_pan
                                             + n.clip_rect.min * s.canvas.zoom,
                                         viewport.min
-                                            + s.canvas.pan
+                                            + render_pan
                                             + n.clip_rect.max * s.canvas.zoom,
                                     ));
                                     let b = Rect::from_min_max(
                                         viewport.min
-                                            + s.canvas.pan
+                                            + render_pan
                                             + n.actual_bounds.min * s.canvas.zoom,
                                         viewport.min
-                                            + s.canvas.pan
+                                            + render_pan
                                             + n.actual_bounds.max * s.canvas.zoom,
                                     );
                                     r.draw_rect(b, None, Some(StrokeStyle::new(dup_accent, 1.5)));
@@ -431,8 +449,8 @@ impl Widget for AuthorView {
                                     style.accent
                                 };
                                 let screen_group = Rect::from_min_max(
-                                    viewport.min + s.canvas.pan + group_bounds.min * s.canvas.zoom,
-                                    viewport.min + s.canvas.pan + group_bounds.max * s.canvas.zoom,
+                                    viewport.min + render_pan + group_bounds.min * s.canvas.zoom,
+                                    viewport.min + render_pan + group_bounds.max * s.canvas.zoom,
                                 );
                                 Self::draw_dashed_rect(r, screen_group, accent.with_alpha(175));
                                 if self.interaction.drag().is_some() {
@@ -511,10 +529,10 @@ impl Widget for AuthorView {
                                 {
                                     let sb = Rect::from_min_max(
                                         viewport.min
-                                            + s.canvas.pan
+                                            + render_pan
                                             + scope_geo.actual_bounds.min * s.canvas.zoom,
                                         viewport.min
-                                            + s.canvas.pan
+                                            + render_pan
                                             + scope_geo.actual_bounds.max * s.canvas.zoom,
                                     );
                                     Self::draw_dashed_rect(r, sb, accent.with_alpha(190));
@@ -576,10 +594,10 @@ impl Widget for AuthorView {
                                     if let Some(n) = g.nodes.get(&id).filter(|node| node.visible) {
                                         let b = Rect::from_min_max(
                                             viewport.min
-                                                + s.canvas.pan
+                                                + render_pan
                                                 + n.actual_bounds.min * s.canvas.zoom,
                                             viewport.min
-                                                + s.canvas.pan
+                                                + render_pan
                                                 + n.actual_bounds.max * s.canvas.zoom,
                                         );
                                         let will_deselect = marquee.mode == MarqueeMode::Toggle
@@ -604,8 +622,8 @@ impl Widget for AuthorView {
                                 }
                             }
                             let screen_rect = Rect::from_min_max(
-                                viewport.min + s.canvas.pan + world_rect.min * s.canvas.zoom,
-                                viewport.min + s.canvas.pan + world_rect.max * s.canvas.zoom,
+                                viewport.min + render_pan + world_rect.min * s.canvas.zoom,
+                                viewport.min + render_pan + world_rect.max * s.canvas.zoom,
                             );
                             r.draw_rect(
                                 screen_rect,
@@ -665,25 +683,25 @@ impl Widget for AuthorView {
                                 let (start, end) = match guide.axis {
                                     GuideAxis::Vertical => {
                                         let x = viewport.min.x
-                                            + s.canvas.pan.x
+                                            + render_pan.x
                                             + guide.pos * s.canvas.zoom;
                                         let y0 = viewport.min.y
-                                            + s.canvas.pan.y
+                                            + render_pan.y
                                             + guide.span_start * s.canvas.zoom;
                                         let y1 = viewport.min.y
-                                            + s.canvas.pan.y
+                                            + render_pan.y
                                             + guide.span_end * s.canvas.zoom;
                                         (Vec2::new(x, y0), Vec2::new(x, y1))
                                     }
                                     GuideAxis::Horizontal => {
                                         let y = viewport.min.y
-                                            + s.canvas.pan.y
+                                            + render_pan.y
                                             + guide.pos * s.canvas.zoom;
                                         let x0 = viewport.min.x
-                                            + s.canvas.pan.x
+                                            + render_pan.x
                                             + guide.span_start * s.canvas.zoom;
                                         let x1 = viewport.min.x
-                                            + s.canvas.pan.x
+                                            + render_pan.x
                                             + guide.span_end * s.canvas.zoom;
                                         (Vec2::new(x0, y), Vec2::new(x1, y))
                                     }
@@ -713,10 +731,10 @@ impl Widget for AuthorView {
                             };
                             let b = Rect::from_min_max(
                                 viewport.min
-                                    + s.canvas.pan
+                                    + render_pan
                                     + target_node.actual_bounds.min * s.canvas.zoom,
                                 viewport.min
-                                    + s.canvas.pan
+                                    + render_pan
                                     + target_node.actual_bounds.max * s.canvas.zoom,
                             );
                             if !handles.is_empty() || self.interaction.drag().is_some() {
@@ -817,10 +835,11 @@ impl Widget for AuthorView {
                 } else {
                     draw_row(r, 1, "在 Project 中打开 UI 布局资源", false);
                 }
+                });
                 if design_mode {
                     self.render_alignment_bar(r, &s, &style);
                     self.render_zoom_bar(r, &s, &style);
-                    self.render_canvas_rulers(r, &s, &style);
+                    self.render_canvas_rulers_with_pan(r, &s, &style, render_pan);
                     self.render_context_menu(r, &s, &style);
                 }
             }),

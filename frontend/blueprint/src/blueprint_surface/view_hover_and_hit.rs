@@ -30,7 +30,8 @@ impl View {
                 self.bounds.size(),
             )));
         }
-        let (origin, scale) = self.transform(&document);
+        let (raw_origin, scale) = self.transform(&document);
+        let origin = raw_origin - self.pan_overscroll(&document);
         // 不能在每个节点拖动帧重建全部命中曲线；活动手势持有原目标，仅为静止作者投影预热。
         if self.interaction.gesture.is_none()
             && self.state.borrow().pending.pending_move.is_none()

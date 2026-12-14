@@ -32,18 +32,38 @@ impl View {
                     Some(self.colors().grid_style().background),
                     None,
                 );
-                r.draw_external_image(s.viewport.grid.image, self.bounds, Color32::white());
                 if let Some(document) = &s.author.document {
-                    let (origin, scale) = self.transform(document);
-                    self.paint_canvas(
-                        r,
-                        &CanvasFrame {
-                            state: &s,
-                            document,
-                            origin,
-                            scale,
+                    let (raw_origin, scale) = self.transform(document);
+                    let overscroll = self.pan_overscroll(document);
+                    let origin = raw_origin - overscroll;
+                    let stretch = camera_motion::CanvasStretchTransform::from_overscroll(
+                        self.bounds,
+                        overscroll,
+                    );
+                    let _ = r.render_stretched_clipped(
+                        self.bounds,
+                        stretch.pivot,
+                        stretch.scale,
+                        |r| {
+                            r.draw_external_image(
+                                s.viewport.grid.image,
+                                self.bounds,
+                                Color32::white(),
+                            );
+                            self.paint_canvas(
+                                r,
+                                &CanvasFrame {
+                                    state: &s,
+                                    document,
+                                    origin,
+                                    scale,
+                                },
+                            );
                         },
                     );
+                    self.paint_return_to_nodes_pill(r, document);
+                } else {
+                    r.draw_external_image(s.viewport.grid.image, self.bounds, Color32::white());
                 }
                 if let Some(point) = s.viewport.disconnect_cursor {
                     r.draw_icon(
@@ -162,8 +182,7 @@ impl View {
         self.paint_focus_pulse(r, d, origin, scale);
         self.vfx
             .paint(r, d, self.bounds, origin, scale, |node| self.node_rect(node, origin, scale));
-        self.paint_overscroll_edge_glow(r, d);
-        self.paint_return_to_nodes_pill(r, d);
+
     }
 
     fn paint_focus_pulse(&self, r: &mut Renderer, d: &BlueprintEditor, origin: Vec2, scale: f32) {
@@ -198,64 +217,6 @@ impl View {
             None,
             Some(stroke(self.colors().palette.accent.with_alpha(alpha), 2.0)),
         );
-    }
-
-    fn paint_overscroll_edge_glow(&self, r: &mut Renderer, d: &BlueprintEditor) {
-        let over = self.pan_overscroll(d);
-        if over.x.abs() <= 1.0 && over.y.abs() <= 1.0 {
-            return;
-        }
-        let draw_band = |r: &mut Renderer, rect: Rect, amount: f32| {
-            let strength = (amount / 180.0).clamp(0.0, 1.0);
-            let alpha = (20.0 + strength * 52.0).round() as u8;
-            r.draw_rect(
-                rect,
-                Some(self.colors().palette.accent.with_alpha(alpha)),
-                None,
-            );
-        };
-        if over.x > 1.0 {
-            let w = (8.0 + (over.x / 180.0).min(1.0) * 14.0).min(self.bounds.width() * 0.2);
-            draw_band(
-                r,
-                Rect::from_min_max(
-                    self.bounds.min,
-                    Vec2::new(self.bounds.min.x + w, self.bounds.max.y),
-                ),
-                over.x,
-            );
-        } else if over.x < -1.0 {
-            let w = (8.0 + (-over.x / 180.0).min(1.0) * 14.0).min(self.bounds.width() * 0.2);
-            draw_band(
-                r,
-                Rect::from_min_max(
-                    Vec2::new(self.bounds.max.x - w, self.bounds.min.y),
-                    self.bounds.max,
-                ),
-                -over.x,
-            );
-        }
-        if over.y > 1.0 {
-            let h = (8.0 + (over.y / 180.0).min(1.0) * 14.0).min(self.bounds.height() * 0.2);
-            draw_band(
-                r,
-                Rect::from_min_max(
-                    self.bounds.min,
-                    Vec2::new(self.bounds.max.x, self.bounds.min.y + h),
-                ),
-                over.y,
-            );
-        } else if over.y < -1.0 {
-            let h = (8.0 + (-over.y / 180.0).min(1.0) * 14.0).min(self.bounds.height() * 0.2);
-            draw_band(
-                r,
-                Rect::from_min_max(
-                    Vec2::new(self.bounds.min.x, self.bounds.max.y - h),
-                    self.bounds.max,
-                ),
-                -over.y,
-            );
-        }
     }
 
     fn paint_return_to_nodes_pill(&self, r: &mut Renderer, d: &BlueprintEditor) {

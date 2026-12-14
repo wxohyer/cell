@@ -115,7 +115,17 @@ fn fire_temporal_profile_presented_domains() {
     definition.grid.max_voxels = 65536;
     let definition = Arc::new(definition);
     let resources = EffectRenderResources::default();
-    for count in [1, 2, 4] {
+    let selected = std::env::var("CELL_FIRE_PROFILE_DOMAINS").unwrap_or_else(|_| "1,2,4".into());
+    let domains = selected
+        .split(',')
+        .map(|n| match n.trim() {
+            "1" => 1,
+            "2" => 2,
+            "4" => 4,
+            _ => panic!("CELL_FIRE_PROFILE_DOMAINS must list 1, 2, or 4"),
+        })
+        .collect::<Vec<usize>>();
+    for count in [1, 2, 4].into_iter().filter(|c| domains.contains(c)) {
         eprintln!("starting {count} domains");
         let mut fire = SceneFireRenderer::default();
         let mut frame = EffectFrame::default();
@@ -285,13 +295,26 @@ fn fire_temporal_profile_presented_domains() {
                     "domains={count} snapshot={snapshot} lit={lit}"
                 );
                 assert!(data.chunks_exact(8).all(|v| v[6..] == [0, 0x3c]));
+                let name = format!("07b-{count}-{snapshot}-{edge}.rgba16f");
+                if let Some(path) = std::env::var_os("CELL_FIRE_PROFILE_REFERENCE") {
+                    // Compare before writing any new output. Equal dimensions
+                    // alone are not enough to establish pixel equivalence.
+                    let path = std::path::Path::new(&path).join(&name);
+                    let reference = std::fs::read(&path)
+                        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                    assert_eq!(reference.len(), data.len(), "{name}");
+                    if let Some(byte) = data.iter().zip(&reference).position(|(a, b)| a != b) {
+                        panic!(
+                            "{name} differs at pixel {}, byte {}: expected {}, got {}",
+                            byte / 8,
+                            byte % 8,
+                            reference[byte],
+                            data[byte],
+                        );
+                    }
+                }
                 if let Some(path) = std::env::var_os("CELL_LIGHT_QA") {
-                    std::fs::write(
-                        std::path::Path::new(&path)
-                            .join(format!("07b-{count}-{snapshot}-{edge}.rgba16f")),
-                        &data,
-                    )
-                    .unwrap();
+                    std::fs::write(std::path::Path::new(&path).join(name), &data).unwrap();
                 }
                 match snapshot {
                     0 => {

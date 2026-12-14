@@ -123,3 +123,9 @@ CELL_LIGHT_QA=/tmp/cell-fire-07b CELL_FIRE_PROFILE_FRAMES=8 CELL_FIRE_PROFILE_ED
 随后冻结同一模拟步，回读 `07b-域数-序号-边长.rgba16f`，逐行紧排线性小端半精度 RGBA。
 序号 0 至 5 依次是 High、Balanced、Low、High 零历史预算、近处全遮挡、相机横移到画外。
 后两组应全黑，所有组目标 alpha 均保持 1。独立像素测试另验证历史参与、遮挡、快速平移与邻域剔除。
+
+`CELL_FIRE_PROFILE_DOMAINS=2` 只运行双域，`1` 和 `4` 分别选择单域、四域。
+可用逗号组合，默认 `1,2,4`。验证不改画质的优化时，先用未改版本输出基准，
+再设置 `CELL_FIRE_PROFILE_REFERENCE` 为该目录，在同一适配器、驱动、种子、帧数和边长下重跑。
+测试按字节比较所选组每组六张 RGBA16F（默认共 18 张），差异会指出首个不一致的像素和字节。
+若需保存新结果，`CELL_LIGHT_QA` 指向另一个目录。这是冻结样本回归，不证明跨后端一致或所有动态帧无差异。

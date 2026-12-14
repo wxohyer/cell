@@ -316,3 +316,95 @@ fn instance_variable_confirmation_paints_selected_grid_row_without_tab_switch() 
         .unwrap();
     painted(&app, right, before, &[row]);
 }
+
+#[test]
+fn inline_member_creation_cancel_and_confirm_use_real_history_once() {
+    use input::UiInputKey;
+    for function in [false, true] {
+        let (_temporary, mut app, _) = fixture();
+        assert_member_trees(&app);
+        let control = |app: &mut CellEditor, key: &str| {
+            if function {
+                app.function_tree
+                    .as_mut()
+                    .unwrap()
+                    .outputs_mut()
+                    .into_iter()
+                    .find_map(|output| output.id(key))
+                    .unwrap()
+            } else {
+                variable_control(app, key)
+            }
+        };
+        let before = author_state(&app);
+        let mut input = UiInputCollector::default();
+        let frame = |app: &mut CellEditor, input: &mut UiInputCollector| {
+            let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+            app.process_frame(frame, SIZE);
+        };
+        for cancel in [true, false] {
+            let add = control(
+                &mut app,
+                if function {
+                    "function-add"
+                } else {
+                    "member-add"
+                },
+            );
+            let rect = app
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(add, |w| w.bounds())
+                .unwrap();
+            click(&mut app, rect);
+            let name = control(&mut app, "member-name");
+            let scene = app.declarative.runtime().scene();
+            assert_eq!(scene.focused_widget(), Some(name));
+            assert_eq!(scene.navigation_modal_scope(), None);
+            input.insert_text("InlineCounter");
+            frame(&mut app, &mut input);
+            assert_eq!(author_state(&app), before);
+            let key = if cancel {
+                UiInputKey::Escape
+            } else {
+                UiInputKey::Enter
+            };
+            input.key_input(key.clone(), true, false);
+            input.key_input(key, false, false);
+            frame(&mut app, &mut input);
+            if cancel {
+                settle(&mut app, None);
+                assert_eq!(author_state(&app), before);
+                assert!(app.blueprint_member_submission.is_none());
+            }
+        }
+        await_accepted_declaration(&mut app);
+        settle(&mut app, None);
+        let after = author_state(&app);
+        assert_eq!(after.history.2, before.history.2 + 1);
+        assert_eq!(after.document_revision, before.document_revision + 1);
+        let definition = after.definition.unwrap();
+        if function {
+            assert!(
+                definition
+                    .interfaces
+                    .iter()
+                    .any(|item| item.name == "InlineCounter")
+            );
+        } else {
+            assert!(
+                definition
+                    .variables
+                    .iter()
+                    .any(|item| item.name == "InlineCounter")
+            );
+        }
+        app.handle_blueprint_command("blueprint-undo");
+        settle(&mut app, None);
+        let undone = author_state(&app);
+        assert_eq!(undone.history.2, before.history.2);
+        assert_eq!(undone.history.3, 1);
+        assert_eq!(undone.definition, before.definition);
+    }
+}

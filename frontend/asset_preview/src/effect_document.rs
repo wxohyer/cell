@@ -73,6 +73,7 @@ pub struct EffectDocument {
     particles: usize,
     feedback: bool,
     author_generation: u64,
+    parked_particle: Option<Box<crate::particle_editor::inspector::ParticleTabState>>,
     particle_draft_dirty: bool,
     particle_transform_feedback: Option<String>,
 }
@@ -217,6 +218,7 @@ impl EffectDocument {
                 particles: 0,
                 feedback: false,
                 author_generation: 0,
+                parked_particle: None,
                 particle_draft_dirty: false,
                 particle_transform_feedback: None,
             },
@@ -230,6 +232,24 @@ impl EffectDocument {
     /// The resource kind stays available while Logic suspends its visual preview.
     pub fn is_particle_document(&self) -> bool {
         !self.fire_mode && self.preview.fire.is_none()
+    }
+
+    pub fn park_particle_panel(
+        &mut self,
+        inspector: &mut crate::particle_editor::ParticleInspector,
+        ui: &mut DeclarativeUi,
+    ) {
+        self.parked_particle = inspector.suspend_tab(ui);
+    }
+
+    pub fn sync_particle_panel(
+        &mut self,
+        inspector: &mut crate::particle_editor::ParticleInspector,
+        ui: &mut DeclarativeUi,
+        frame: Option<crate::effect_author_inspector::EffectAuthorFrame<'_>>,
+        visual: bool,
+    ) {
+        inspector.sync_tab(ui, frame, visual, &mut self.parked_particle);
     }
 
     pub fn particle_author_lease(&self) -> EffectViewLease {

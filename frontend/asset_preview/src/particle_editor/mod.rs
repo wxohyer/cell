@@ -444,6 +444,64 @@ mod tests {
     }
 
     #[test]
+    fn particle_tab_resumes_local_history_only_for_unchanged_author() {
+        for changed in [false, true] {
+            let (mut ui, mut inspector, author, lease) = inspector_fixture();
+            let mut next = author.clone();
+            next.project_revision = ProjectRevision::new(3);
+            if changed {
+                next.document.revision += 1;
+            }
+            fn frame(
+                source: &ProjectAuthorDocument,
+                lease: EffectViewLease,
+            ) -> EffectAuthorFrame<'_> {
+                EffectAuthorFrame {
+                    project: source.project,
+                    asset: source.asset,
+                    project_revision: source.project_revision,
+                    lease,
+                    author: Some(source),
+                    writable: true,
+                    pending: false,
+                    unknown: false,
+                    error: None,
+                }
+            }
+            inspector.sync(&mut ui, Some(frame(&author, lease)));
+            assert!(inspector.add_emitter(&mut ui));
+            let mut parked = inspector.suspend_tab(&mut ui);
+            inspector.sync_tab(&mut ui, None, true, &mut parked);
+            assert!(inspector.draft().is_none());
+            let renewed = EffectViewLease {
+                generation: lease.generation + 2,
+                ..lease
+            };
+            inspector.sync_tab(&mut ui, Some(frame(&next, renewed)), false, &mut parked);
+            assert!(!inspector.can_apply());
+            inspector.sync(&mut ui, Some(frame(&next, renewed)));
+            assert!(parked.is_none());
+            if changed {
+                assert_eq!(inspector.draft().unwrap().emitters.len(), 1);
+                assert!(!inspector.has_unconfirmed_draft());
+                assert!(!inspector.can_undo());
+                continue;
+            }
+            assert_eq!(inspector.selected(), &ParticleSelection::Emitter(1));
+            assert!(inspector.undo(&mut ui));
+            assert_eq!(inspector.draft().unwrap().emitters.len(), 1);
+            assert!(inspector.redo(&mut ui));
+            let Some(EffectAuthorDecision::Apply(request)) = inspector.apply(&mut ui) else {
+                panic!("expected a single apply");
+            };
+            assert_eq!(request.lease, renewed);
+            assert_eq!(request.version.project_revision, next.project_revision);
+            assert_eq!(request.definition.emitters.len(), 2);
+            assert!(inspector.apply(&mut ui).is_none());
+        }
+    }
+
+    #[test]
     fn emitter_add_duplicate_delete_and_last_layer_guard() {
         let (mut ui, mut inspector, author, lease) = inspector_fixture();
         inspector.sync(

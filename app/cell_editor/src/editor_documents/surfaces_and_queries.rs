@@ -372,6 +372,25 @@ impl EditorDocuments {
             && self.active_effect().is_some_and(|effect| effect.is_particle_document())
     }
 
+    pub(crate) fn effect_by_viewport_mut(
+        &mut self,
+        owner: eui::WidgetId,
+    ) -> Option<&mut asset_preview::effect_document::EffectDocument> {
+        self.records.values_mut().find_map(|record| {
+            let Surface::Preview(document) = &mut record.surface else {
+                return None;
+            };
+            match document.as_mut() {
+                asset_preview::document::PreviewDocument::Effect(effect)
+                    if effect.particle_author_lease().owner == owner =>
+                {
+                    Some(effect.as_mut())
+                }
+                _ => None,
+            }
+        })
+    }
+
     pub(crate) fn active_effect_mut(
         &mut self,
     ) -> Option<&mut asset_preview::effect_document::EffectDocument> {

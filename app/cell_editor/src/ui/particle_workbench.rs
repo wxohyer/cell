@@ -330,6 +330,18 @@ impl CellEditor {
         }
     }
 
+    fn park_particle_panel(&mut self) {
+        let inspector = &mut self.particle_workbench.inspector;
+        if let Some(effect) = inspector
+            .owner()
+            .and_then(|owner| self.editor_documents.effect_by_viewport_mut(owner))
+        {
+            effect.park_particle_panel(inspector, &mut self.declarative);
+        } else {
+            inspector.retire(&mut self.declarative);
+        }
+    }
+
     pub(super) fn sync_particle_workbench(&mut self) {
         let Some(asset) = self.particle_scope_asset() else {
             self.cancel_particle_spatial_draft();
@@ -337,7 +349,7 @@ impl CellEditor {
             self.set_particle_workbench_context(false);
             self.set_particle_hierarchy_context(false);
             if self.particle_workbench.active_asset.take().is_some() {
-                self.particle_workbench.inspector.retire(&mut self.declarative);
+                self.park_particle_panel();
                 self.particle_workbench.visibility = ParticleVisibilityFilter::default();
             }
             return;
@@ -346,7 +358,7 @@ impl CellEditor {
         if self.particle_workbench.active_asset != Some(asset) {
             self.cancel_particle_spatial_draft();
             self.particle_workbench.pointer = None;
-            self.particle_workbench.inspector.retire(&mut self.declarative);
+            self.park_particle_panel();
             self.particle_workbench.visibility = ParticleVisibilityFilter::default();
             self.particle_workbench.active_asset = Some(asset);
         }
@@ -365,15 +377,15 @@ impl CellEditor {
                 .inspector
                 .complete(&mut self.declarative, version, lease, result);
         }
-        let frame = self.project_controller.effect_author_frame(asset).map(|mut frame| {
-            // The hierarchy remains usable in Logic; unconfirmed structure edits
-            // still belong to the visible particle inspector on the visual surface.
-            frame.writable &= visual;
-            frame
-        });
-        self.particle_workbench
-            .inspector
-            .sync(&mut self.declarative, frame);
+        let frame = self.project_controller.effect_author_frame(asset);
+        if let Some(effect) = self.editor_documents.active_effect_mut() {
+            effect.sync_particle_panel(
+                &mut self.particle_workbench.inspector,
+                &mut self.declarative,
+                frame,
+                visual,
+            );
+        }
         if self.particle_workbench.spatial_draft.is_some() && !self.particle_spatial_session_valid()
         {
             self.cancel_particle_spatial_draft();

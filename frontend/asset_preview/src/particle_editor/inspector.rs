@@ -104,6 +104,16 @@ const fn fspec(field: NumField, min: f64, max: f64, step: f64, integer: bool) ->
     }
 }
 
+// Only the open document owns this state while the shared panel is detached.
+// Widget edit sessions and submission authority never travel with a draft.
+pub struct ParticleTabState {
+    baseline: Baseline,
+    draft: EffectAsset,
+    history: ParticleDraftHistory,
+    selected: ParticleSelection,
+    indices: [usize; 5],
+}
+
 struct Baseline {
     version: EffectAuthorVersion,
     lease: EffectViewLease,
@@ -1016,6 +1026,39 @@ impl ParticleInspector {
         ))))
     }
 
+    pub fn owner(&self) -> Option<WidgetId> {
+        Some(self.baseline.as_ref()?.lease.owner)
+    }
+
+    pub fn suspend_tab(&mut self, ui: &mut DeclarativeUi) -> Option<Box<ParticleTabState>> {
+        self.cancel_active_numeric_edit();
+        let state = if self.submitted || self.unknown {
+            None
+        } else {
+            self.baseline
+                .take()
+                .zip(self.draft.take())
+                .zip(self.history.take())
+                .map(|((baseline, draft), history)| {
+                    Box::new(ParticleTabState {
+                        baseline,
+                        draft,
+                        history,
+                        selected: self.selected.clone(),
+                        indices: [
+                            self.burst_index,
+                            self.size_key_index,
+                            self.color_key_index,
+                            self.path_seg_index,
+                            self.vol_color_index,
+                        ],
+                    })
+                })
+        };
+        self.retire(ui);
+        state
+    }
+
     pub fn retire(&mut self, ui: &mut DeclarativeUi) {
         self.preview_authorized = false;
         self.baseline = None;
@@ -1081,6 +1124,16 @@ impl ParticleInspector {
     }
 
     pub fn sync(&mut self, ui: &mut DeclarativeUi, frame: Option<EffectAuthorFrame<'_>>) {
+        self.sync_tab(ui, frame, true, &mut None);
+    }
+
+    pub fn sync_tab(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        frame: Option<EffectAuthorFrame<'_>>,
+        visual: bool,
+        parked: &mut Option<Box<ParticleTabState>>,
+    ) {
         let Some(frame) = frame else {
             self.preview_authorized = false;
             self.writable = false;
@@ -1091,7 +1144,7 @@ impl ParticleInspector {
             self.cancel_draft(ui);
         }
         self.unknown = frame.unknown;
-        self.writable = frame.writable;
+        self.writable = visual && frame.writable;
         self.pending = frame.pending;
         self.source_error = frame.error.map(str::to_owned);
         self.preview_authorized = frame.author.is_some() && frame.error.is_none();
@@ -1102,6 +1155,35 @@ impl ParticleInspector {
                 project_revision: frame.project_revision,
                 author_revision: author.document.revision,
             };
+            if frame.error.is_none()
+                && let Some(state) = parked.take()
+            {
+                let mut base = state.baseline;
+                if base.lease.owner == frame.lease.owner
+                    && base.version.project == version.project
+                    && base.version.asset == version.asset
+                    && base.version.author_revision == version.author_revision
+                    && base.hash == db::BlobId::for_bytes(&author.document.bytes)
+                {
+                    base.version = version;
+                    base.lease = frame.lease;
+                    self.baseline = Some(base);
+                    self.history = Some(state.history);
+                    self.draft = Some(state.draft);
+                    self.selected = state.selected;
+                    [
+                        self.burst_index,
+                        self.size_key_index,
+                        self.color_key_index,
+                        self.path_seg_index,
+                        self.vol_color_index,
+                    ] = state.indices;
+                    self.mark_dirty_preview_only();
+                    if !frame.writable && !frame.pending && !frame.unknown && self.dirty {
+                        self.cancel_draft(ui);
+                    }
+                }
+            }
             if self
                 .baseline
                 .as_ref()

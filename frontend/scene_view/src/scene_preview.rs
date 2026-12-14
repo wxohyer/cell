@@ -27,6 +27,7 @@ use std::{
 pub struct ScenePreview {
     pub scene_evaluations: usize,
     gpu: Option<PreviewGpu>,
+    particle_flow_weight: Option<f32>,
     palette: ViewportPalette,
     display_request: Option<cell_3d::display::DisplayRequest>,
     pub selected: Option<SceneEntityId>,
@@ -261,6 +262,11 @@ impl ScenePreview {
         self.gpu_budget_deferred = false;
         self.gpu_prepare_warning = None;
     }
+    /// View-only comparison. The accepted frame and 60 Hz simulation are unchanged.
+    pub fn set_particle_flow_weight(&mut self, weight: f32) {
+        self.particle_flow_weight = Some(weight);
+    }
+
     pub fn fire_needs_redraw(&self) -> bool {
         self.gpu.as_ref().is_some_and(|g| g.fire.needs_redraw())
     }
@@ -1159,14 +1165,17 @@ impl ScenePreview {
             self.gpu_budget_deferred = true;
             return Ok(false);
         }
+        let inputs = gpu.accepted_effects.inputs();
+        let particles = gpu
+            .fire
+            .particle_projection(&inputs, self.particle_flow_weight.unwrap_or(1.));
         if self.fit_requested {
+            let bounds = self
+                .effects
+                .bounds
+                .or_else(|| snapshot.and_then(|s| s.projection.bounds));
             self.orbit
-                .fit(
-                    self.effects
-                        .bounds
-                        .or_else(|| snapshot.and_then(|s| s.projection.bounds)),
-                    size,
-                )
+                .fit(particles.extend_bounds(bounds), size)
                 .map_err(|e| e.to_string())?;
             self.fit_requested = false;
         }
@@ -1399,11 +1408,10 @@ impl ScenePreview {
         } else {
             None
         };
-        let inputs = gpu.accepted_effects.inputs();
         let prepared = gpu
             .effects_renderer
             .prepare_managed_with_budget(
-                &inputs,
+                &particles.inputs(),
                 render::effects::EffectCamera {
                     scene: camera,
                     right: camera_pose.right,

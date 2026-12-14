@@ -38,6 +38,8 @@ pub const FLUID_SOURCE: &str = concat!(
     "\n",
     include_str!("shaders/smoke.wgsl"),
     "\n",
+    include_str!("shaders/particle-advection.wgsl"),
+    "\n",
     include_str!("shaders/force-fields.wgsl"),
     "\n",
 );

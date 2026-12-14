@@ -18,6 +18,7 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct SceneExecutionView {
     gpu: Option<RuntimeGpu>,
+    particle_flow_weight: Option<f32>,
     initialization_deferred: bool,
     quality_override: Option<QualityProfile>,
     #[cfg(test)]
@@ -381,6 +382,15 @@ impl render::three_d::SceneRenderSource for CompositeResources<'_> {
 }
 
 impl SceneExecutionView {
+    /// Blend between analytic and advected particles without changing playback.
+    pub fn set_particle_flow_weight(&mut self, weight: f32) {
+        self.particle_flow_weight = Some(weight);
+        if let Some(gpu) = &mut self.gpu {
+            gpu.rendered = None;
+            gpu.deferred_frame = true;
+        }
+    }
+
     /// Host-only preference. Invalidate the picture, not the accepted simulation
     /// sample, upload progress, shared geometry or already presented interaction.
     pub fn set_raster_quality(&mut self, quality: QualityProfile) {
@@ -856,10 +866,14 @@ impl SceneExecutionView {
         } else {
             None
         };
+        let particles = gpu.fire.particle_projection(
+            &snapshot.effect_inputs,
+            self.particle_flow_weight.unwrap_or(1.),
+        );
         let Some(effects) = gpu
             .effects
             .prepare_managed_with_budget(
-                &snapshot.effect_inputs,
+                &particles.inputs(),
                 EffectCamera {
                     scene: camera,
                     right: camera_pose.right,

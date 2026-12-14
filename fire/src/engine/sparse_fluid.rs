@@ -232,6 +232,7 @@ fn buffer(device: &wgpu::Device, name: &str, size: u64, usage: wgpu::BufferUsage
     })
 }
 
+pub mod particle_advection;
 mod setup_and_scene;
 mod simulation;
 

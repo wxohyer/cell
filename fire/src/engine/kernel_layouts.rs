@@ -50,6 +50,10 @@ pub const FLUID_KERNELS: &[(&str, &[u32])] = &[
     ),
     ("zeroFieldBricks", &[0, 6, 16, 49, 58, 59, 63, 64, 65, 66]),
     ("growFreeList", &[46, 47, 51]),
+    (
+        "advectParticles",
+        &[0, 1, 8, 63, 64, 65, 66, 76, 77, 78, 79],
+    ),
 ];
 pub const PRESSURE_KERNELS: &[(&str, &[u32])] = &[
     ("initializePressure", &[0, 2, 4, 6, 8, 12, 63, 64, 65, 66]),
@@ -138,11 +142,11 @@ pub fn fluid_binding_layout(binding: u32, scalar_correction: bool) -> BindGroupL
     use TextureFormat::*;
     use TextureViewDimension::{D2, D3};
     let ty = match binding {
-        0 | 22 | 51 => buffer(BufferBindingType::Uniform),
-        4 | 9 | 10 | 23 | 25 | 26 | 27 | 30 | 31 | 37 | 49 | 70 | 71 => {
+        0 | 22 | 51 | 79 => buffer(BufferBindingType::Uniform),
+        4 | 9 | 10 | 23 | 25 | 26 | 27 | 30 | 31 | 37 | 49 | 70 | 71 | 76 | 77 => {
             buffer(BufferBindingType::Storage { read_only: true })
         }
-        7 | 36 | 39 | 41 | 43 | 45 | 46 | 47 | 48 | 57 | 60 | 61 | 72 => {
+        7 | 36 | 39 | 41 | 43 | 45 | 46 | 47 | 48 | 57 | 60 | 61 | 72 | 78 => {
             buffer(BufferBindingType::Storage { read_only: false })
         }
         8 | 12 => BindingType::Sampler(SamplerBindingType::Filtering),

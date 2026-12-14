@@ -252,3 +252,5 @@ cargo test --locked -p cell_player --features scene --lib fire_scattering_ -- --
 几何阴影共用至多四组六面图，至少容纳两组时优先为一盏普通灯保留一组。剩余空位再给普通灯。
 无几何贴图仍计算各灯的烟雾透射。无直射光时不补默认太阳。相机统计中的
 `volume_scene_lights`、`volume_scene_lights_dropped` 和 `volume_scene_shadow_lights` 分别记录普通入选、溢出和有几何图的灯数。
+
+固定步速度查询和粒子位移投影见[烟火速度场与粒子随流](particle-advection.md)。

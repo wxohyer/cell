@@ -376,6 +376,10 @@ impl FirePreview {
         scene.reset(solver, &mut self.volume)
     }
 
+    pub(crate) fn solver(&self) -> Option<&SparseFluid> {
+        self.solver.as_ref()
+    }
+
     pub fn stats(&self, scene: &FireSimulation) -> Option<SimulationStats> {
         self.solver
             .as_ref()

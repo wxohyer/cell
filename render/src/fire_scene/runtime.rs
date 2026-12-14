@@ -18,6 +18,9 @@ use cell_fire::library::fire_simulation::{FIXED_DT, FireSimulation};
 use cell_fire::library::scene_volume_renderer::joint::JointVolumeRenderer;
 use std::sync::Arc;
 
+mod particles;
+pub use particles::ParticleProjection;
+
 /// Limit the number of independent sparse grids per view, including mounted prefabs.
 pub const MAX_SCENE_FIRE_SYSTEMS: usize = cell_3d::effects::MAX_FIRE_SYSTEMS;
 const _: () = assert!(MAX_SCENE_FIRE_SYSTEMS <= MAX_MEDIA);
@@ -34,6 +37,7 @@ struct Layer {
     step: u32,
     cycle: i64,
     last_ray_budget: Option<FireRayBudget>,
+    flow: particles::ParticleFlow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,9 +94,13 @@ fn same_field(a: &FireDraw, b: &FireDraw) -> bool {
     adjusted == *b.definition
 }
 
+fn target_step(draw: &FireDraw) -> u32 {
+    (draw.phase_ticks / (f64::from(TICK_RATE) * FIXED_DT) + 1e-9).floor() as u32
+}
+
 impl Layer {
     fn target(&self) -> u32 {
-        (self.draw.phase_ticks / (f64::from(TICK_RATE) * FIXED_DT) + 1e-9).floor() as u32
+        target_step(&self.draw)
     }
 
     fn rewind(&self) -> bool {
@@ -113,6 +121,7 @@ impl Layer {
                 self.draw.local_wind,
             )?;
             self.collisions = CollisionHistory::default();
+            self.flow.reset_history();
             self.cycle = self.draw.cycle;
             self.step = 0;
         }
@@ -135,9 +144,11 @@ impl Layer {
                 })
                 .map_err(|e| e.to_string())?;
             self.step += 1;
+            self.flow.step(&self.gpu, &self.draw, self.step);
         }
         // Even the final step must be drawn once if a seek ended on a paused frame.
-        Ok(count != 0)
+        let readback = self.flow.capture(&self.gpu);
+        Ok(count != 0 || readback)
     }
 }
 
@@ -173,7 +184,7 @@ impl SceneFireRenderer {
             && self
                 .layers
                 .iter()
-                .any(|l| l.rewind() || l.step != l.target())
+                .any(|l| l.rewind() || l.step != l.target() || l.flow.pending())
     }
 
     pub fn warning(&self) -> Option<&str> {
@@ -267,6 +278,7 @@ impl SceneFireRenderer {
                         bodies: self.bodies.clone(),
                         collisions: CollisionHistory::default(),
                         last_ray_budget: None,
+                        flow: Default::default(),
                         step: 0,
                         cycle: draw.cycle,
                     }
@@ -296,6 +308,7 @@ impl SceneFireRenderer {
                 layer.bodies = self.bodies.clone();
                 layer.gpu.begin_scene_frame();
                 layer.gpu.set_scene_orders(orders);
+                layer.flow.stage(draw, &input.frame.particles);
                 layer.draw = draw.clone();
                 next.push(layer);
             }

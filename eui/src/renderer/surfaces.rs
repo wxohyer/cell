@@ -559,6 +559,84 @@ impl<'a> Renderer<'a> {
             .map_or(0, |pending| pending.samples.len())
     }
 
+    /// 以 `pivot` 为锚点按非等比缩放 `scale`（如 Android EdgeEffect 越界拉伸）绘制区域，
+    /// 并裁剪到 `viewport` 与当前祖先裁剪的交集。
+    /// 当 `scale == Vec2::ONE` 时零开销直接调用 `paint`。
+    pub fn render_stretched_clipped(
+        &mut self,
+        viewport: Rect,
+        pivot: Vec2,
+        scale: Vec2,
+        paint: impl FnOnce(&mut Self),
+    ) -> Result<(), crate::layout::LayoutError> {
+        let invalid = |reason| crate::layout::LayoutError::new("paint.transform", reason);
+        if !scale.x.is_finite()
+            || !scale.y.is_finite()
+            || scale.x <= 0.0
+            || scale.y <= 0.0
+            || !finite_paint_point(pivot)
+            || !finite_paint_point(viewport.min)
+            || !finite_paint_point(viewport.max)
+            || viewport.min.x > viewport.max.x
+            || viewport.min.y > viewport.max.y
+        {
+            return Err(invalid(
+                "requires positive finite stretch scale, finite pivot, and ordered viewport",
+            ));
+        }
+        if (scale.x - 1.0).abs() <= 1e-6 && (scale.y - 1.0).abs() <= 1e-6 {
+            paint(self);
+            return Ok(());
+        }
+        let delta = Vec2::new(pivot.x * (1.0 - scale.x), pivot.y * (1.0 - scale.y));
+        let destination_clip = self
+            .current_clip()
+            .map(|current| intersect_rect(current, viewport))
+            .unwrap_or(viewport);
+        let source_clip = Rect::from_min_max(
+            Vec2::new(
+                (destination_clip.min.x - delta.x) / scale.x,
+                (destination_clip.min.y - delta.y) / scale.y,
+            ),
+            Vec2::new(
+                (destination_clip.max.x - delta.x) / scale.x,
+                (destination_clip.max.y - delta.y) / scale.y,
+            ),
+        );
+        if !finite_paint_point(source_clip.min) || !finite_paint_point(source_clip.max) {
+            return Err(invalid("inverse source clip is not representable"));
+        }
+        let checkpoint = self.builder.checkpoint();
+        let widget_capture = self.widget_capture.clone();
+        let clip_depth = self.clip_stack.len();
+        self.clip_stack.push(source_clip);
+        let capture = self.begin_capture();
+        let replacements = self.replacement_count();
+        let previous_scale = self.paint_scale;
+        self.paint_scale *= (scale.x * scale.y).sqrt();
+        self.transformed_paint_depth += 1;
+        paint(self);
+        self.transformed_paint_depth -= 1;
+        self.paint_scale = previous_scale;
+        self.clip_stack.truncate(clip_depth);
+        if let Err(reason) = self.builder.scale_xy_translate_since(
+            capture.vertex_start,
+            capture.glyph_start,
+            delta,
+            scale,
+            Some(destination_clip),
+        ) {
+            self.builder.truncate(checkpoint);
+            self.widget_capture = widget_capture;
+            if let Some(pending) = &mut self.surface_replacements {
+                pending.samples.truncate(replacements);
+            }
+            return Err(invalid(reason));
+        }
+        self.transform_replacements_xy(replacements, delta, scale, destination_clip);
+        Ok(())
+    }
+
     pub(super) fn transform_replacements(
         &mut self,
         start: usize,
@@ -566,11 +644,25 @@ impl<'a> Renderer<'a> {
         scale: f32,
         clip: Rect,
     ) {
+        self.transform_replacements_xy(start, delta, Vec2::splat(scale), clip);
+    }
+
+    pub(super) fn transform_replacements_xy(
+        &mut self,
+        start: usize,
+        delta: Vec2,
+        scale: Vec2,
+        clip: Rect,
+    ) {
         let Some(pending) = &mut self.surface_replacements else {
             return;
         };
-        let transform =
-            |rect: Rect| Rect::from_min_max(rect.min * scale + delta, rect.max * scale + delta);
+        let transform = |rect: Rect| {
+            Rect::from_min_max(
+                Vec2::new(rect.min.x * scale.x + delta.x, rect.min.y * scale.y + delta.y),
+                Vec2::new(rect.max.x * scale.x + delta.x, rect.max.y * scale.y + delta.y),
+            )
+        };
         for sample in &mut pending.samples[start..] {
             sample.rect = transform(sample.rect);
             sample.clip = Some(

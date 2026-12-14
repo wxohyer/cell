@@ -98,12 +98,66 @@ impl Appearance {
     }
 }
 
+/// 编辑器渲染质量档位。
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RenderQuality {
+    /// 最高画质与完整渲染细节（默认）。
+    #[default]
+    High,
+    /// 均衡画质与性能。
+    Medium,
+    /// 优先保证流畅度与低负载。
+    Low,
+}
+
+impl RenderQuality {
+    #[cfg(test)]
+    pub(crate) const ALL: [Self; 3] = [Self::High, Self::Medium, Self::Low];
+
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Self::High => 0,
+            Self::Medium => 1,
+            Self::Low => 2,
+        }
+    }
+
+    pub(crate) fn from_index(index: usize) -> Option<Self> {
+        match index {
+            0 => Some(Self::High),
+            1 => Some(Self::Medium),
+            2 => Some(Self::Low),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "high" => Some(Self::High),
+            "medium" => Some(Self::Medium),
+            "low" => Some(Self::Low),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub(crate) struct GlobalPreferences {
     pub appearance: Appearance,
     pub native_accessibility: bool,
     pub show_status_fps: bool,
+    pub render_quality: RenderQuality,
     pub ui_realtime_rendering: bool,
     pub scene_realtime_rendering: bool,
     pub ui_offscreen_rendering: bool,
@@ -118,6 +172,7 @@ impl Default for GlobalPreferences {
             appearance: Appearance::Default,
             native_accessibility: true,
             show_status_fps: false,
+            render_quality: RenderQuality::High,
             ui_realtime_rendering: false,
             scene_realtime_rendering: false,
             ui_offscreen_rendering: true,
@@ -364,5 +419,34 @@ mod tests {
         assert_ne!(default_theme.palette.canvas, light_theme.palette.canvas);
         assert_ne!(default_theme.palette.canvas, dark_theme.palette.canvas);
         assert_ne!(light_theme.palette.canvas, dark_theme.palette.canvas);
+    }
+
+    #[test]
+    fn render_quality_defaults_to_high_and_round_trips() {
+        let store = cell_storage::MemoryStorage::default();
+        let fresh = GlobalPreferences::read(&store).unwrap();
+        assert_eq!(fresh.render_quality, RenderQuality::High);
+
+        store
+            .write_atomic(
+                &GlobalPreferences::path(),
+                br#"{"ui_realtime_rendering":true}"#,
+                &OperationContext::default(),
+            )
+            .unwrap();
+        let legacy = GlobalPreferences::read(&store).unwrap();
+        assert_eq!(legacy.render_quality, RenderQuality::High);
+
+        for quality in RenderQuality::ALL {
+            let preferences = GlobalPreferences {
+                render_quality: quality,
+                ..Default::default()
+            };
+            preferences.write(&store).unwrap();
+            let saved = GlobalPreferences::read(&store).unwrap();
+            assert_eq!(saved.render_quality, quality);
+            assert_eq!(RenderQuality::from_key(quality.key()), Some(quality));
+            assert_eq!(RenderQuality::from_index(quality.index()), Some(quality));
+        }
     }
 }

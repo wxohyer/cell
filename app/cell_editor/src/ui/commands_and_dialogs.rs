@@ -1198,6 +1198,9 @@ impl CellEditor {
         &mut self,
         preferences: &crate::global_preferences::GlobalPreferences,
     ) {
+        if self.render_quality != preferences.render_quality {
+            self.render_quality = preferences.render_quality;
+        }
         self.realtime_rendering = crate::editor_documents::RealtimeRendering {
             ui: preferences.ui_realtime_rendering,
             scene: preferences.scene_realtime_rendering,

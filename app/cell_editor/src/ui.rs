@@ -340,6 +340,7 @@ struct EditorInputState {
 pub struct CellEditor {
     status_fps: Option<status_fps::FrameRate>,
     realtime_rendering: crate::editor_documents::RealtimeRendering,
+    render_quality: crate::global_preferences::RenderQuality,
     ui_offscreen_rendering: bool,
     #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     automation_lifecycle: automation_lifecycle::AutomationLifecycleState,

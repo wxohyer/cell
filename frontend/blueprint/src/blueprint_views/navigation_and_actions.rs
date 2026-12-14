@@ -67,23 +67,25 @@ impl BlueprintViews {
                         view.camera.fitted.set(None);
                     }
                 } else if view.camera.pan_inertia.is_active() {
-                    let delta = view.camera.pan_inertia.advance(delta_seconds);
-                    if delta != Vec2::ZERO {
-                        let applied = if let Some(doc) = document.as_deref() {
-                            view.apply_rubber_band_pan(delta, doc)
-                        } else {
-                            view.camera.pan += delta;
-                            delta
-                        };
-                        if applied != Vec2::ZERO {
-                            moved = true;
-                        }
-                        if let Some(doc) = document.as_deref()
-                            && view.pan_overscroll(doc).length_squared() > 0.25
-                        {
-                            view.camera.pan_inertia.cancel();
-                            view.camera.pan_bouncing = true;
-                        }
+                    let pan_bounds = document
+                        .as_deref()
+                        .and_then(|doc| view.canvas_pan_bounds(doc));
+                    let (step_moved, entered_bounce) =
+                        camera_motion::step_pan_inertia_with_overscroll(
+                            &mut view.camera.pan,
+                            &mut view.camera.pan_inertia,
+                            &mut view.camera.pan_bounce_velocity,
+                            pan_bounds,
+                            delta_seconds,
+                        );
+                    moved |= step_moved;
+                    if entered_bounce
+                        || (!view.camera.pan_inertia.is_active()
+                            && camera_motion::pan_overscroll(view.camera.pan, pan_bounds)
+                                .length_squared()
+                                > 0.01)
+                    {
+                        view.camera.pan_bouncing = true;
                     }
                 } else if view.camera.pan_bouncing && view.interaction.drag.is_none() {
                     if let Some(doc) = document.as_deref() {

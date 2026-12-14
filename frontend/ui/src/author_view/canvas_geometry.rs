@@ -652,14 +652,11 @@ impl ResizeHandle {
     }
 }
 
-pub(super) const MIN_ARTBOARD_VISIBLE_MARGIN: f32 = 80.0;
-const RUBBER_BAND_INITIAL_SCALE: f32 = 0.55;
-const RUBBER_BAND_STIFFNESS: f32 = 60.0;
-const RUBBER_BAND_MAX_OVERSCROLL: f32 = 180.0;
-const BOUNCE_SPRING_OMEGA: f32 = 16.0;
-const FOCUS_SPRING_OMEGA: f32 = 14.0;
-const BOUNCE_STOP_EPSILON: f32 = 0.25;
-const BOUNCE_STOP_VELOCITY: f32 = 2.0;
+pub(super) use editor_ui_shared::canvas_overscroll::{
+    BOUNCE_STOP_EPSILON, BOUNCE_STOP_VELOCITY, CanvasStretchTransform, FOCUS_SPRING_OMEGA,
+    MIN_VISIBLE_MARGIN as MIN_ARTBOARD_VISIBLE_MARGIN,
+    step_critically_damped_axis, step_pan_inertia_with_overscroll,
+};
 const NODE_VISIBLE_MIN_PX: f32 = 16.0;
 
 pub(super) fn canvas_ruler_offset(mode: UiAuthorMode) -> Vec2 {
@@ -686,29 +683,38 @@ pub(super) fn canvas_ruler_corner_contains(bounds: Rect, point: Vec2) -> bool {
         && point.y < bounds.max.y
 }
 
-/// 计算画布平移的安全边界 `[min_pan, max_pan]`，保证画板至少保留可见余量在视口内。
+/// 计算画布平移的安全边界 `[min_pan, max_pan]`，保证画板在视口可用区内至少保留可见余量。
+/// 视口或画板尺寸无效时返回 `None`，调用方退回为不限制。
 pub(super) fn canvas_pan_bounds(
     bounds: Rect,
     viewport: Vec2,
     zoom: f32,
     mode: UiAuthorMode,
 ) -> Option<(Vec2, Vec2)> {
-    if !zoom.is_finite() || zoom <= 0.0 || viewport.x <= 0.0 || viewport.y <= 0.0 {
+    if !zoom.is_finite() || zoom <= 0.0 {
         return None;
     }
     let size = bounds.size();
-    let inset = canvas_ruler_offset(mode);
-    let available = size - inset;
-    if available.x <= 0.0 || available.y <= 0.0 {
+    let art = viewport * zoom;
+    if !size.x.is_finite()
+        || !size.y.is_finite()
+        || size.x <= 0.0
+        || size.y <= 0.0
+        || !art.x.is_finite()
+        || !art.y.is_finite()
+        || art.x <= 0.0
+        || art.y <= 0.0
+    {
         return None;
     }
-    let artboard = viewport * zoom;
-    let axis_bounds = |avail: f32, art: f32, inset_a: f32, size_a: f32| -> (f32, f32) {
+    let inset = canvas_ruler_offset(mode);
+    let axis_bounds = |size_a: f32, inset_a: f32, art_a: f32| -> (f32, f32) {
+        let avail = (size_a - inset_a).max(1.0);
         let visible = MIN_ARTBOARD_VISIBLE_MARGIN
             .min(avail * 0.5)
-            .min(art * 0.5)
+            .min(art_a * 0.5)
             .max(1.0);
-        let min_p = inset_a + visible - art;
+        let min_p = inset_a + visible - art_a;
         let max_p = size_a - visible;
         if min_p > max_p {
             let mid = (min_p + max_p) * 0.5;
@@ -717,11 +723,12 @@ pub(super) fn canvas_pan_bounds(
             (min_p, max_p)
         }
     };
-    let (min_x, max_x) = axis_bounds(available.x, artboard.x, inset.x, size.x);
-    let (min_y, max_y) = axis_bounds(available.y, artboard.y, inset.y, size.y);
+    let (min_x, max_x) = axis_bounds(size.x, inset.x, art.x);
+    let (min_y, max_y) = axis_bounds(size.y, inset.y, art.y);
     Some((Vec2::new(min_x, min_y), Vec2::new(max_x, max_y)))
 }
 
+/// 将平移夹紧到安全边界内；尺寸无效时原样返回。
 pub(super) fn clamp_canvas_pan(
     pan: Vec2,
     bounds: Rect,
@@ -729,12 +736,13 @@ pub(super) fn clamp_canvas_pan(
     zoom: f32,
     mode: UiAuthorMode,
 ) -> Vec2 {
-    let Some((min_pan, max_pan)) = canvas_pan_bounds(bounds, viewport, zoom, mode) else {
-        return pan;
-    };
-    Vec2::new(pan.x.clamp(min_pan.x, max_pan.x), pan.y.clamp(min_pan.y, max_pan.y))
+    editor_ui_shared::canvas_overscroll::clamp_pan(
+        pan,
+        canvas_pan_bounds(bounds, viewport, zoom, mode),
+    )
 }
 
+/// 返回当前平移超出安全边界的位移量（在安全区内为 `Vec2::ZERO`）。
 pub(super) fn canvas_pan_overscroll(
     pan: Vec2,
     bounds: Rect,
@@ -742,45 +750,13 @@ pub(super) fn canvas_pan_overscroll(
     zoom: f32,
     mode: UiAuthorMode,
 ) -> Vec2 {
-    pan - clamp_canvas_pan(pan, bounds, viewport, zoom, mode)
+    editor_ui_shared::canvas_overscroll::pan_overscroll(
+        pan,
+        canvas_pan_bounds(bounds, viewport, zoom, mode),
+    )
 }
 
-fn apply_rubber_band_axis(pos: f32, delta: f32, min_p: f32, max_p: f32) -> f32 {
-    if !delta.is_finite() || delta == 0.0 {
-        return pos;
-    }
-    let raw_next = pos + delta;
-    if raw_next >= min_p && raw_next <= max_p {
-        return raw_next;
-    }
-    // 朝向安全区内部返回时保持 1:1 跟手，不施加阻尼。
-    if (pos < min_p && delta > 0.0) || (pos > max_p && delta < 0.0) {
-        return raw_next;
-    }
-    // 先用 1:1 走到边界，再对超出部分施加手机式渐进橡皮筋阻尼。
-    let (boundary, current_over, extra) = if delta < 0.0 {
-        if pos > min_p {
-            (min_p, 0.0, raw_next - min_p)
-        } else {
-            (min_p, min_p - pos, delta)
-        }
-    } else if pos < max_p {
-        (max_p, 0.0, raw_next - max_p)
-    } else {
-        (max_p, pos - max_p, delta)
-    };
-    let ratio = 1.0 + current_over / RUBBER_BAND_STIFFNESS;
-    let scale = RUBBER_BAND_INITIAL_SCALE / (ratio * ratio);
-    let damped = extra * scale;
-    let next_over = (current_over + damped.abs()).min(RUBBER_BAND_MAX_OVERSCROLL);
-    if delta < 0.0 {
-        boundary - next_over
-    } else {
-        boundary + next_over
-    }
-}
-
-/// 对平移增量施加越界橡皮筋阻尼：安全区内 1:1 移动，越界后阻力渐增并设有软上限。
+/// 在安全区内 1:1 平移，超出安全区后施加橡皮筋渐进阻尼。
 pub(super) fn apply_rubber_band_pan_delta(
     pan: Vec2,
     delta: Vec2,
@@ -789,44 +765,14 @@ pub(super) fn apply_rubber_band_pan_delta(
     zoom: f32,
     mode: UiAuthorMode,
 ) -> Vec2 {
-    let Some((min_pan, max_pan)) = canvas_pan_bounds(bounds, viewport, zoom, mode) else {
-        return pan + delta;
-    };
-    Vec2::new(
-        apply_rubber_band_axis(pan.x, delta.x, min_pan.x, max_pan.x),
-        apply_rubber_band_axis(pan.y, delta.y, min_pan.y, max_pan.y),
+    editor_ui_shared::canvas_overscroll::apply_rubber_band_pan_delta(
+        pan,
+        delta,
+        canvas_pan_bounds(bounds, viewport, zoom, mode),
     )
 }
 
-fn step_critically_damped_axis(
-    pos: &mut f32,
-    vel: &mut f32,
-    target: f32,
-    omega: f32,
-    dt: f32,
-) -> bool {
-    let x = *pos - target;
-    if x.abs() <= BOUNCE_STOP_EPSILON && vel.abs() <= BOUNCE_STOP_VELOCITY {
-        let snapped = *pos != target;
-        *pos = target;
-        *vel = 0.0;
-        return snapped;
-    }
-    let exp = (-omega * dt).exp();
-    let c = *vel + omega * x;
-    let next_x = (x + c * dt) * exp;
-    let next_v = (*vel - c * omega * dt) * exp;
-    if next_x.abs() <= BOUNCE_STOP_EPSILON && next_v.abs() <= BOUNCE_STOP_VELOCITY {
-        *pos = target;
-        *vel = 0.0;
-    } else {
-        *pos = target + next_x;
-        *vel = next_v;
-    }
-    true
-}
-
-/// 使用临界阻尼弹簧将越界画布平滑回弹至安全边界，返回本帧是否发生位移。
+/// 推进越界回弹动画，返回本帧是否发生了位置变化。
 pub(super) fn step_pan_bounce_back(
     pan: &mut Vec2,
     velocity: &mut Vec2,
@@ -836,31 +782,27 @@ pub(super) fn step_pan_bounce_back(
     mode: UiAuthorMode,
     dt: f32,
 ) -> bool {
-    if !dt.is_finite() || dt <= 0.0 {
-        return false;
-    }
-    let target = clamp_canvas_pan(*pan, bounds, viewport, zoom, mode);
-    let dt = dt.min(0.05);
-    let moved_x =
-        step_critically_damped_axis(&mut pan.x, &mut velocity.x, target.x, BOUNCE_SPRING_OMEGA, dt);
-    let moved_y =
-        step_critically_damped_axis(&mut pan.y, &mut velocity.y, target.y, BOUNCE_SPRING_OMEGA, dt);
-    moved_x || moved_y
+    editor_ui_shared::canvas_overscroll::step_pan_bounce_back(
+        pan,
+        velocity,
+        canvas_pan_bounds(bounds, viewport, zoom, mode),
+        dt,
+    )
 }
 
-/// 使用临界阻尼弹簧将画布平滑缓动到指定目标位置，返回 `(本帧是否位移, 是否已到位)`。
+/// 推进向目标平移点（如选中节点自动聚焦）的平滑动画，返回 `(moved, settled)`。
 pub(super) fn step_pan_to_target(
     pan: &mut Vec2,
     velocity: &mut Vec2,
     target: Vec2,
     dt: f32,
 ) -> (bool, bool) {
-    if !dt.is_finite() || dt <= 0.0 {
+    let dt = dt.clamp(0.0, 0.05);
+    if dt <= 0.0 {
         let settled = (*pan - target).length() <= BOUNCE_STOP_EPSILON
             && velocity.length() <= BOUNCE_STOP_VELOCITY;
         return (false, settled);
     }
-    let dt = dt.min(0.05);
     let moved_x =
         step_critically_damped_axis(&mut pan.x, &mut velocity.x, target.x, FOCUS_SPRING_OMEGA, dt);
     let moved_y =

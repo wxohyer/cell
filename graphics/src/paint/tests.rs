@@ -937,3 +937,36 @@ fn live_region_splits_draw_ranges_and_propagates_through_append() {
     assert!(!mesh.draw_ranges[2].live);
     assert_eq!(mesh.draw_ranges[2].count, 6);
 }
+
+#[test]
+fn subtree_anisotropic_stretch_scales_axes_independently_and_preserves_analytic_dims() {
+    let mut builder = UiMeshBuilder::new();
+    let rect = Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(50.0, 60.0));
+    // Analytic rounded rect (mode < -0.5)
+    builder.add_quad_with_attributes(
+        rect,
+        Color32::white(),
+        Vec2::new(-20.0, -20.0),
+        Vec2::new(20.0, 20.0),
+        -1.0,
+        [20.0, 20.0, 6.0, 1.0],
+        None,
+    );
+    let scale = Vec2::new(1.06, 1.0);
+    let pivot = Vec2::new(10.0, 20.0);
+    let delta = Vec2::new(pivot.x * (1.0 - scale.x), pivot.y * (1.0 - scale.y));
+    let viewport = Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(200.0, 200.0));
+    builder
+        .scale_xy_translate_since(0, 0, delta, scale, Some(viewport))
+        .unwrap();
+    let verts = &builder.mesh.vertices;
+    assert_eq!(verts.len(), 4);
+    // Anchor at pivot stays fixed; opposite X stretches by 1.06 while Y stays 1.0.
+    assert!((verts[0].pos.x - 10.0).abs() < 1e-4);
+    assert!((verts[0].pos.y - 20.0).abs() < 1e-4);
+    assert!((verts[2].pos.x - (10.0 + 40.0 * 1.06)).abs() < 1e-4);
+    assert!((verts[2].pos.y - 60.0).abs() < 1e-4);
+    assert!((verts[0].data[0] - 20.0 * 1.06).abs() < 1e-4);
+    assert!((verts[0].data[1] - 20.0).abs() < 1e-4);
+    assert!((verts[0].data[2] - 6.0).abs() < 1e-4);
+}

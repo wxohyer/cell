@@ -33,8 +33,24 @@ impl AuthorView {
     ) -> Option<Rect> {
         let node = g.nodes.get(&edit.node).filter(|n| n.visible)?;
         let raw = Rect::from_min_max(
-            self.bounds.min + s.canvas.pan + node.actual_bounds.min * s.canvas.zoom,
-            self.bounds.min + s.canvas.pan + node.actual_bounds.max * s.canvas.zoom,
+            self.bounds.min
+                + clamp_canvas_pan(
+                    s.canvas.pan,
+                    self.bounds,
+                    s.canvas.viewport,
+                    s.canvas.zoom,
+                    s.mode,
+                )
+                + node.actual_bounds.min * s.canvas.zoom,
+            self.bounds.min
+                + clamp_canvas_pan(
+                    s.canvas.pan,
+                    self.bounds,
+                    s.canvas.viewport,
+                    s.canvas.zoom,
+                    s.mode,
+                )
+                + node.actual_bounds.max * s.canvas.zoom,
         );
         let width = raw.width().max(84.0);
         let height = raw.height().max(24.0);

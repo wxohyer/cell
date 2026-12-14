@@ -318,6 +318,7 @@ impl CellEditor {
         let mut app = Self {
             status_fps: None,
             realtime_rendering: Default::default(),
+            render_quality: preferences.render_quality,
             ui_offscreen_rendering: surface_cache_enabled,
             #[cfg(feature = "read-scale-benchmark")]
             read_scale_benchmark: read_scale_benchmark::Driver::from_environment(),

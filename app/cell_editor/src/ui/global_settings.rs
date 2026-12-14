@@ -1,7 +1,10 @@
 use super::*;
-use crate::global_preferences::{Appearance, GlobalPreferences};
+use crate::global_preferences::{Appearance, GlobalPreferences, RenderQuality};
 use crate::ui::appearance_card::AppearanceCard;
-use eui::{Button, Checkbox, Label, Modal, Switch, TextInput, TreeView, Typography, UiScene};
+use eui::{
+    Button, Checkbox, Label, Modal, SegmentedControl, Switch, TextInput, TreeView, Typography,
+    UiScene,
+};
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 enum Category {
@@ -65,6 +68,14 @@ const APPEARANCE_SEARCH_TEXT: &str =
 
 fn appearance_matches_query(query: &str) -> bool {
     let contents = APPEARANCE_SEARCH_TEXT.to_lowercase();
+    query.split_whitespace().all(|part| contents.contains(part))
+}
+
+const RENDER_QUALITY_SEARCH_TEXT: &str =
+    "渲染 渲染质量 画质 质量 高 中 低 render quality high medium low performance 性能";
+
+fn render_quality_matches_query(query: &str) -> bool {
+    let contents = RENDER_QUALITY_SEARCH_TEXT.to_lowercase();
     query.split_whitespace().all(|part| contents.contains(part))
 }
 
@@ -257,6 +268,16 @@ struct AppearanceRowIds {
 }
 
 #[derive(Clone, Copy)]
+struct RenderQualityRowIds {
+    row: WidgetId,
+    modified_marker: WidgetId,
+    category_visibility: WidgetId,
+    restore_visibility: WidgetId,
+    restore: WidgetId,
+    control: WidgetId,
+}
+
+#[derive(Clone, Copy)]
 struct McpInfoIds {
     visibility: WidgetId,
     status: WidgetId,
@@ -279,6 +300,7 @@ pub(super) struct GlobalSettingsIds {
     message: WidgetId,
     close: WidgetId,
     appearance: AppearanceRowIds,
+    render_quality: RenderQualityRowIds,
     rows: [RowIds; SETTINGS.len()],
     mcp_info: McpInfoIds,
 }
@@ -347,6 +369,14 @@ impl GlobalSettingsIds {
                     id("appearance-dark")?,
                 ],
             },
+            render_quality: RenderQualityRowIds {
+                row: id("render-quality-row")?,
+                modified_marker: id("render-quality-modified-marker")?,
+                category_visibility: id("render-quality-category-visible")?,
+                restore_visibility: id("render-quality-restore-visible")?,
+                restore: id("render-quality-restore")?,
+                control: id("render-quality")?,
+            },
             rows: [
                 row(first)?,
                 row(second)?,
@@ -370,6 +400,12 @@ impl GlobalSettingsIds {
     fn prepare_rows(&self, scene: &mut UiScene) {
         update::<Button>(scene, self.appearance.restore, |button| {
             button.set_semantics_label(Some("恢复默认 · 外观".into()));
+        });
+        update::<Button>(scene, self.render_quality.restore, |button| {
+            button.set_semantics_label(Some("恢复默认 · 渲染质量".into()));
+        });
+        update::<SegmentedControl>(scene, self.render_quality.control, |control| {
+            control.set_semantics_label(Some("渲染质量".into()));
         });
         for (setting, row) in SETTINGS.iter().zip(self.rows) {
             let unavailable = setting.preference.unavailable_reason();
@@ -474,6 +510,14 @@ impl GlobalSettingsState {
         }
     }
 
+    fn shows_render_quality(&self, modified: bool) -> bool {
+        if self.filtering() {
+            (!self.modified_only || modified) && render_quality_matches_query(&self.query)
+        } else {
+            self.category.includes(Category::Render)
+        }
+    }
+
     fn render(&self, ids: GlobalSettingsIds, scene: &mut UiScene, mcp_info: &McpRuntimeInfo) {
         let defaults = GlobalPreferences::default();
         let mut total_modified = 0;
@@ -505,6 +549,34 @@ impl GlobalSettingsState {
                 card.set_selected(self.preferences.appearance == appearance);
             });
         }
+
+        let render_quality_modified = self.preferences.render_quality != defaults.render_quality;
+        total_modified += usize::from(render_quality_modified);
+        let render_quality_shown = self.shows_render_quality(render_quality_modified);
+        total_visible += usize::from(render_quality_shown);
+        visible(scene, ids.render_quality.row, render_quality_shown);
+        set_visibility(
+            scene,
+            ids.render_quality.modified_marker,
+            if render_quality_modified {
+                eui::WidgetVisibility::Visible
+            } else {
+                eui::WidgetVisibility::Hidden
+            },
+        );
+        visible(
+            scene,
+            ids.render_quality.category_visibility,
+            self.filtering() || self.category == Category::All,
+        );
+        visible(
+            scene,
+            ids.render_quality.restore_visibility,
+            render_quality_modified,
+        );
+        update::<SegmentedControl>(scene, ids.render_quality.control, |control| {
+            control.set_selected_index(self.preferences.render_quality.index());
+        });
 
         for (setting, row) in SETTINGS.iter().zip(ids.rows) {
             let checked = setting.preference.get(&self.preferences);
@@ -725,6 +797,21 @@ impl CellEditor {
             (
                 id,
                 UiActionKind::SelectionChanged,
+                UiActionValue::Selection { index, key },
+            ) if id == ids.render_quality.control => {
+                let quality = match key {
+                    Some(UiSelectionKey::Text(key)) => RenderQuality::from_key(key),
+                    _ => RenderQuality::from_index(*index),
+                };
+                let Some(quality) = quality else {
+                    return false;
+                };
+                self.change_global_render_quality(quality, None);
+                return true;
+            }
+            (
+                id,
+                UiActionKind::SelectionChanged,
                 UiActionValue::Selection {
                     key: Some(UiSelectionKey::Text(key)),
                     ..
@@ -757,6 +844,13 @@ impl CellEditor {
                         self.change_global_appearance(
                             GlobalPreferences::default().appearance,
                             Some(ids.appearance.cards[0]),
+                        );
+                        return true;
+                    }
+                    if action.source == ids.render_quality.restore {
+                        self.change_global_render_quality(
+                            GlobalPreferences::default().render_quality,
+                            Some(ids.render_quality.control),
                         );
                         return true;
                     }
@@ -822,6 +916,51 @@ impl CellEditor {
                     Some(self.ids.global_settings.filter)
                 } else {
                     restored_card
+                };
+                if let Some(focused_widget) = focused_widget {
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .request_focus(focused_widget);
+                }
+            }
+            Err(error) => {
+                self.global_settings.notice = format!("保存失败：{error}");
+            }
+        }
+        self.render_global_settings();
+    }
+
+    fn change_global_render_quality(
+        &mut self,
+        render_quality: RenderQuality,
+        restored_control: Option<WidgetId>,
+    ) {
+        let result = GlobalPreferences::load().and_then(|mut preferences| {
+            if preferences.render_quality != render_quality {
+                preferences.render_quality = render_quality;
+                preferences.save()?;
+            }
+            Ok(preferences)
+        });
+        match result {
+            Ok(preferences) => {
+                self.apply_global_rendering_preferences(&preferences);
+                self.global_settings.preferences = preferences;
+                self.global_settings.notice = if self.global_settings.restart_pending() {
+                    "已保存 · 有更改将在重启后生效"
+                } else if restored_control.is_some() {
+                    "已恢复默认值"
+                } else {
+                    "已自动保存"
+                }
+                .into();
+                let focused_widget = if self.global_settings.modified_only
+                    && GlobalPreferences::default().render_quality == render_quality
+                {
+                    Some(self.ids.global_settings.filter)
+                } else {
+                    restored_control
                 };
                 if let Some(focused_widget) = focused_widget {
                     self.declarative
@@ -1186,6 +1325,116 @@ mod tests {
             assert_eq!(
                 app.declarative.theme().palette.canvas,
                 appearance.theme().palette.canvas
+            );
+        }
+    }
+
+    #[test]
+    fn global_settings_render_quality_defaults_high_and_filters_under_render_category() {
+        let mut app = CellEditor::new();
+        app.present_global_settings(GlobalPreferences::default());
+        let ids = app.ids.global_settings;
+        app.runtime_mut().render(Vec2::new(1440.0, 900.0));
+
+        // 默认选中高（index 0），未修改不显示恢复按钮
+        {
+            let scene = app.declarative.runtime().scene();
+            let selected = scene
+                .with_widget(ids.render_quality.control, |w| {
+                    w.as_any()
+                        .downcast_ref::<SegmentedControl>()
+                        .unwrap()
+                        .selected_index()
+                })
+                .unwrap();
+            assert_eq!(selected, Some(0));
+            assert_eq!(
+                scene.with_widget(ids.render_quality.restore_visibility, |w| w.visibility()),
+                Some(eui::WidgetVisibility::Collapsed)
+            );
+        }
+
+        // 切换到渲染分类时展示渲染质量行
+        assert!(app.handle_global_settings_action(
+            &UiAction::new(ids.navigation, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::Text("render".into())),
+                }
+            )
+        ));
+        assert_eq!(
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(ids.render_quality.row, |w| w.visibility()),
+            Some(eui::WidgetVisibility::Visible)
+        );
+        assert_eq!(
+            visible_settings(&app),
+            [
+                "ui-realtime",
+                "scene-realtime",
+                "ui-offscreen",
+                "model-ray-tracing"
+            ]
+        );
+
+        // 搜索“渲染质量”可命中渲染质量行
+        assert!(app.handle_global_settings_action(
+            &UiAction::new(ids.search, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text("渲染质量".into()))
+        ));
+        assert_eq!(
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(ids.render_quality.row, |w| w.visibility()),
+            Some(eui::WidgetVisibility::Visible)
+        );
+        assert!(visible_settings(&app).is_empty());
+
+        // 非默认档位（中 / 低）同步选中索引、修改标记与恢复默认按钮，并被“仅已修改”筛出
+        for quality in [RenderQuality::Medium, RenderQuality::Low] {
+            app.present_global_settings(GlobalPreferences {
+                render_quality: quality,
+                ..GlobalPreferences::default()
+            });
+            app.apply_global_rendering_preferences(&GlobalPreferences {
+                render_quality: quality,
+                ..GlobalPreferences::default()
+            });
+            assert_eq!(app.render_quality, quality);
+
+            let scene = app.declarative.runtime().scene();
+            let selected = scene
+                .with_widget(ids.render_quality.control, |w| {
+                    w.as_any()
+                        .downcast_ref::<SegmentedControl>()
+                        .unwrap()
+                        .selected_index()
+                })
+                .unwrap();
+            assert_eq!(selected, Some(quality.index()));
+            assert_eq!(
+                scene.with_widget(ids.render_quality.restore_visibility, |w| w.visibility()),
+                Some(eui::WidgetVisibility::Visible)
+            );
+            assert_eq!(
+                scene.with_widget(ids.render_quality.modified_marker, |w| w.visibility()),
+                Some(eui::WidgetVisibility::Visible)
+            );
+
+            assert!(app.handle_global_settings_action(
+                &UiAction::new(ids.filter, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(true))
+            ));
+            assert_eq!(
+                app.declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(ids.render_quality.row, |w| w.visibility()),
+                Some(eui::WidgetVisibility::Visible)
             );
         }
     }

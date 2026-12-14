@@ -344,6 +344,33 @@
                       </HBox>
                     </VBox>
                   </Visibility>
+                  <Visibility id="global-settings-render-quality-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="12 8 12 0" spacing="8" slot-cross-align="stretch">
+                        <Visibility id="global-settings-render-quality-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-render-quality-category-visible"><Label class="ce-global-category" text="渲染"/></Visibility>
+                            <Label slot-cross-align="center" class="ce-global-row-title" text="渲染质量"/>
+                          </HBox>
+                          <Typography class="ce-global-description" variant="paragraph" slot-cross-align="stretch">控制此设备上编辑器视口与预览的整体渲染质量，默认为高。</Typography>
+                        </VBox>
+                        <HBox padding="0" spacing="7">
+                          <Visibility id="global-settings-render-quality-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-render-quality-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <SegmentedControl slot-cross-align="center" id="global-settings-render-quality" class="ce-global-segmented" size="small" selected="0" semantics-label="渲染质量">
+                            <Item key="high" text="高"/>
+                            <Item key="medium" text="中"/>
+                            <Item key="low" text="低"/>
+                          </SegmentedControl>
+                        </HBox>
+                      </HBox>
+                    </VBox>
+                  </Visibility>
                   <Visibility id="global-settings-ui-realtime-row" slot-cross-align="stretch">
                     <VBox padding="0" spacing="0">
                       <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>

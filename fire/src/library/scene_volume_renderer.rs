@@ -118,6 +118,8 @@ pub struct SceneVolumeRenderer {
     debug: DebugField,
     debug_bricks: bool,
     tint: [f32; 4],
+    camera_ray_step_limit: Option<u32>,
+    scene_orders: u32,
     timing: Option<GpuTiming>,
 }
 
@@ -319,6 +321,8 @@ impl SceneVolumeRenderer {
             debug: DebugField::Beauty,
             debug_bricks: false,
             tint: [1.; 4],
+            camera_ray_step_limit: None,
+            scene_orders: 3,
             timing: GpuTiming::new(device, queue, &["体积光照", "射线切片", "体积合成"]),
         })
     }
@@ -330,6 +334,29 @@ impl SceneVolumeRenderer {
     /// RGB 调制辐亮度，alpha 淡出整个预乘体积。该参数不改变模拟场或光照缓存。
     pub fn set_instance_tint(&mut self, tint: [f32; 4]) {
         self.tint = tint;
+    }
+
+    /// Apply before both field preparation and the camera pass. The solver grid never changes.
+    pub fn set_scene_orders(&mut self, orders: u32) {
+        self.scene_orders = orders.clamp(1, 3);
+    }
+
+    fn light_grid(
+        &self,
+        authored: crate::engine::pool_layout::GridDivisor,
+    ) -> crate::engine::pool_layout::GridDivisor {
+        use crate::engine::pool_layout::GridDivisor::*;
+        match (self.scene_orders, authored) {
+            (1, _) => Quarter,
+            (2, Full) => Half,
+            _ => authored,
+        }
+    }
+
+    /// A presentation-only cap shared by direct and half-resolution camera marching.
+    /// The authored sampling setting, light transport and solver are unaffected.
+    pub fn set_camera_ray_step_limit(&mut self, limit: Option<u32>) {
+        self.camera_ray_step_limit = limit.map(|steps| steps.clamp(8, 1024));
     }
 
     pub fn show_bricks(&mut self, enabled: bool) {
@@ -406,7 +433,7 @@ impl SceneVolumeRenderer {
             encoder,
             source,
             optics,
-            options.rendering.lighting_divisor,
+            self.light_grid(options.rendering.lighting_divisor),
         )?;
         let smoke = smoke_slot.and_then(|slot| {
             SmokeGrid::prepare(
@@ -458,11 +485,16 @@ impl SceneVolumeRenderer {
         let limit = self.device.limits().max_texture_dimension_3d;
         ensure!(viewport.iter().all(|&value| value > 0), "体积视口不能为空");
         // 大视口可能超过三维切片上限，此时直接在最终像素上积分。
-        let half = options.rendering.half_resolution
+        let divisor = 5 - self.scene_orders;
+        let half = (options.rendering.half_resolution || self.scene_orders < 3)
             && self.debug == DebugField::Beauty
-            && viewport.iter().all(|edge| edge.div_ceil(2) <= limit);
+            && viewport.iter().all(|edge| edge.div_ceil(divisor) <= limit);
         let [width, height, depth] = if half {
-            [viewport[0].div_ceil(2), viewport[1].div_ceil(2), 8]
+            [
+                viewport[0].div_ceil(divisor),
+                viewport[1].div_ceil(divisor),
+                2 + 2 * self.scene_orders,
+            ]
         } else {
             [1; 3]
         };
@@ -497,7 +529,7 @@ impl SceneVolumeRenderer {
             encoder,
             source,
             optics,
-            options.rendering.lighting_divisor,
+            self.light_grid(options.rendering.lighting_divisor),
             self.timing.as_ref().and_then(|timer| timer.compute(0)),
         )?;
         let (pages, boxes, occupancy, incident) = self
@@ -531,7 +563,10 @@ impl SceneVolumeRenderer {
             },
             ambient_light: view.ambient,
             sampling: [
-                options.rendering.ray_steps as f32,
+                self.camera_ray_step_limit
+                    .map_or(options.rendering.ray_steps, |limit| {
+                        options.rendering.ray_steps.min(limit)
+                    }) as f32,
                 source.step as f32 / 60.0,
                 options.rendering.filter as u8 as f32,
                 options.flame.soot_glow,

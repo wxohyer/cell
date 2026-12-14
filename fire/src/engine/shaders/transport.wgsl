@@ -114,7 +114,7 @@ fn propagate(id: vec3u, last: bool) {
             mean += gatherRay(p,corner*.57735027) * .075;
         }
         if last { mean += prev.rgb / prev.a; }
-        else { mean *= prev.a; }
+        else if media.info.y == 3u { mean *= prev.a; }
     }
     textureStore(outputLight,id,vec4f(min(mean,vec3f(60000.)),prev.a));
 }

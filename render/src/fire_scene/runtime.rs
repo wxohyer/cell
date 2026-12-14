@@ -8,7 +8,10 @@ use crate::{
     fire_preview::{FirePreview, FirePreviewLimits},
     three_d::StaticCamera,
 };
-use cell_3d::effects::{FireDraw, TICK_RATE};
+use cell_3d::{
+    display::QualityProfile,
+    effects::{FireDraw, TICK_RATE},
+};
 use cell_fire::engine::scattering::transport::{MAX_MEDIA, SmokeTransport};
 use cell_fire::library::fire_simulation::{FIXED_DT, FireSimulation};
 
@@ -25,6 +28,48 @@ struct Layer {
     lights: Option<PackedLights>,
     step: u32,
     cycle: i64,
+    last_ray_budget: Option<FireRayBudget>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FireRayBudget {
+    requested: QualityProfile,
+    effective: QualityProfile,
+    authored_steps: u32,
+    ray_step_limit: Option<u32>,
+}
+
+impl FireRayBudget {
+    fn resolve(requested: QualityProfile, effective: QualityProfile, authored_steps: u32) -> Self {
+        let ray_step_limit = match effective {
+            QualityProfile::High => None,
+            QualityProfile::Balanced => Some(authored_steps.div_ceil(2).max(8)),
+            QualityProfile::Low => Some(authored_steps.div_ceil(4).max(8)),
+        };
+        Self {
+            requested,
+            effective,
+            authored_steps,
+            ray_step_limit,
+        }
+    }
+
+    fn log(self, instance: u64, simulation_step: u32) {
+        let reason = match (self.requested == self.effective, self.ray_step_limit) {
+            (false, _) => "resolved_view_policy",
+            (true, Some(limit)) if limit >= self.authored_steps => "authored_minimum",
+            (true, Some(_)) => "quality_sampling_budget",
+            (true, None) => "authored_baseline",
+        };
+        log::debug!(
+            target: "cell_fire_quality",
+            "instance={instance} step={simulation_step} requested={:?} effective={:?} authored_ray_steps={} effective_ray_step_limit={} reason={reason}",
+            self.requested,
+            self.effective,
+            self.authored_steps,
+            self.ray_step_limit.unwrap_or(self.authored_steps),
+        );
+    }
 }
 
 /// Editing lighting must not rewind a burning volume. Keep the conservative
@@ -78,6 +123,7 @@ impl Layer {
 #[derive(Default)]
 pub struct SceneFireRenderer {
     layers: Vec<Layer>,
+    quality: Option<(QualityProfile, QualityProfile)>,
     packer: Option<LightPacker>,
     transport: Option<SmokeTransport>,
     encoded: bool,
@@ -126,6 +172,7 @@ impl SceneFireRenderer {
         encoder: &mut wgpu::CommandEncoder,
         camera: StaticCamera,
         view: &mut crate::three_d::StaticSceneView,
+        requested_quality: QualityProfile,
     ) -> Result<bool, String> {
         self.encoded = false;
         view.clear_effect_lighting();
@@ -144,6 +191,16 @@ impl SceneFireRenderer {
             self.disable("当前 GPU 不支持实时烟火，其他特效仍可播放".into());
             return Ok(false);
         }
+        self.quality = Some((
+            requested_quality,
+            view.applied_raster_quality()
+                .unwrap_or(QualityProfile::High),
+        ));
+        let orders = match self.quality.map(|q| q.1) {
+            Some(QualityProfile::Balanced) => 2,
+            Some(QualityProfile::Low) => 1,
+            _ => 3,
+        };
         let mut next = Vec::with_capacity(count);
         for input in inputs {
             for draw in &input.frame.fire {
@@ -175,6 +232,7 @@ impl SceneFireRenderer {
                         scene,
                         gpu,
                         lights: None,
+                        last_ray_budget: None,
                         step: 0,
                         cycle: draw.cycle,
                     }
@@ -202,6 +260,7 @@ impl SceneFireRenderer {
                         .map_err(|e| e.to_string())?;
                 }
                 layer.gpu.begin_scene_frame();
+                layer.gpu.set_scene_orders(orders);
                 layer.draw = draw.clone();
                 next.push(layer);
             }
@@ -291,7 +350,7 @@ impl SceneFireRenderer {
             }
         }
         if let (Some(transport), Some(lights)) = (&mut self.transport, shared_lights) {
-            transport.finish_frame(context.queue(), lights);
+            transport.finish_frame(context.queue(), lights, orders);
         } else {
             self.transport = None;
         }
@@ -317,13 +376,21 @@ impl SceneFireRenderer {
         };
         self.layers
             .sort_by(|a, b| distance(b).total_cmp(&distance(a)));
+        let (requested, effective) = self
+            .quality
+            .unwrap_or((QualityProfile::High, QualityProfile::High));
         for layer in &mut self.layers {
             if layer.step == 0 || layer.rewind() {
                 continue;
             }
+            let budget = FireRayBudget::resolve(
+                requested,
+                effective,
+                layer.scene.options().rendering.ray_steps,
+            );
             layer
                 .gpu
-                .encode_transformed(
+                .encode_transformed_with_ray_limit(
                     &layer.scene,
                     encoder,
                     camera,
@@ -331,8 +398,13 @@ impl SceneFireRenderer {
                     layer.draw.tint,
                     hdr,
                     depth,
+                    budget.ray_step_limit,
                 )
                 .map_err(|e| e.to_string())?;
+            if layer.last_ray_budget != Some(budget) {
+                budget.log(layer.instance, layer.step);
+                layer.last_ray_budget = Some(budget);
+            }
         }
         Ok(())
     }
@@ -358,6 +430,30 @@ impl SceneFireRenderer {
                     break;
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fire_quality_keeps_high_authored_and_limits_camera_rays_by_effective_tier() {
+        use QualityProfile::*;
+        for (authored, medium, low) in [(8, 8, 8), (9, 8, 8), (129, 65, 33), (1024, 512, 256)] {
+            assert_eq!(
+                FireRayBudget::resolve(High, High, authored).ray_step_limit,
+                None
+            );
+            assert_eq!(
+                FireRayBudget::resolve(High, Balanced, authored).ray_step_limit,
+                Some(medium)
+            );
+            assert_eq!(
+                FireRayBudget::resolve(High, Low, authored).ray_step_limit,
+                Some(low)
+            );
         }
     }
 }

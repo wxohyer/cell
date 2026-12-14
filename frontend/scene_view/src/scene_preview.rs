@@ -293,6 +293,18 @@ impl ScenePreview {
         }
         Ok(())
     }
+    /// Host quality preference. Preserve lighting, authored assets and the presentation clock.
+    pub fn set_display_quality(&mut self, quality: cell_3d::display::QualityProfile) {
+        let mut request = self.display_request();
+        if request.quality != quality {
+            request.quality = quality;
+            self.display_request = Some(request);
+            if let Some(gpu) = &mut self.gpu {
+                gpu.commit_rejection = None;
+            }
+        }
+    }
+
     pub fn display_request(&self) -> cell_3d::display::DisplayRequest {
         self.display_request
             .unwrap_or_else(Self::default_display_request)
@@ -1390,9 +1402,14 @@ impl ScenePreview {
             clear: ViewportPalette::linear(self.palette.background).map(f64::from),
         };
         let mut overlay_error = None;
-        let fire =
-            gpu.fire
-                .prepare(frame.context, &inputs, frame.encoder, camera, &mut gpu.view)?;
+        let fire = gpu.fire.prepare(
+            frame.context,
+            &inputs,
+            frame.encoder,
+            camera,
+            &mut gpu.view,
+            plan.requested.quality,
+        )?;
         let result = if prepared.has_volumes() || fire {
             gpu.renderer.encode_with_editor_and_linear_depth_overlay(
                 &mut gpu.view,

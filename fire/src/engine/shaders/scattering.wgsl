@@ -30,7 +30,7 @@ fn scatteredFire(box: FireProBox, p: vec3f) -> vec3f {
     let viewRay = incoming * inverseSqrt(max(dot(incoming,incoming), 1e-10));
     var result = vec3f(0.);
     let own = u32(scattering.attenuation.w);
-    if own != 0u {
+    if own != 0u && media.info.y >= 2u {
         let uv = (media.grids[own-1u].toGrid * vec4f(position,1.)).xyz;
         result = textureSampleLevel(scatteredLight,linearSampler,slabUV(uv,own-1u),0.).rgb;
     }

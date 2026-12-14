@@ -155,7 +155,8 @@ impl SmokeTransport {
 
     /// Every receiver has the same admitted view-space lights. Local tint
     /// compensation belongs to the final direct pass only.
-    pub fn finish_frame(&mut self, queue: &wgpu::Queue, lights: ScatteringTarget) {
+    pub fn finish_frame(&mut self, queue: &wgpu::Queue, lights: ScatteringTarget, orders: u32) {
+        self.frame.info[1] = orders.clamp(1, 3);
         queue.write_buffer(&self.input.params, 0, bytemuck::bytes_of(&self.frame));
         self.lights = Some(lights);
     }
@@ -165,18 +166,19 @@ impl SmokeTransport {
         let Some(lights) = self.lights.take() else {
             return;
         };
-        if self.frame.info[0] == 0 {
+        let orders = self.frame.info[1];
+        if self.frame.info[0] == 0 || orders < 2 {
             return;
         }
-        for (i, kernel) in self.kernels.iter().enumerate() {
-            let output = if i == 1 {
+        for (i, kernel) in self.kernels.iter().take(orders as usize).enumerate() {
+            let output = if (i == 1) == (orders == 3) {
                 &self.scratch
             } else {
                 &self.input.indirect
             };
             let source = match i {
                 0 => (18, lights.0.as_entire_binding()),
-                1 => (21, TextureView(&self.input.indirect)),
+                1 if orders == 3 => (21, TextureView(&self.input.indirect)),
                 _ => (21, TextureView(&self.scratch)),
             };
             let entries = [

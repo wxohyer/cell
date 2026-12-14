@@ -926,6 +926,7 @@ impl SceneExecutionView {
             frame.encoder,
             camera,
             &mut gpu.view,
+            gpu.plan.requested.quality,
         )?;
         let result = if effects.has_volumes() || world_draw.is_some() || fire {
             gpu.renderer.encode_with_linear_depth_overlay(

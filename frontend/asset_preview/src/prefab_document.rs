@@ -75,6 +75,10 @@ impl PrefabDocument {
             },
         )
     }
+    pub fn set_display_quality(&mut self, quality: cell_3d::display::QualityProfile) {
+        self.preview.set_display_quality(quality);
+    }
+
     fn set_status(&self, ui: &mut DeclarativeUi, value: String) {
         ui.runtime_mut()
             .scene_mut()
@@ -119,6 +123,7 @@ impl PrefabDocument {
                     request.lighting = LightingSource::StudioLights;
                 }
             }
+            request.quality = self.preview.display_request().quality;
             if let Err(error) = self.preview.set_display_request(request) {
                 self.error = Some(error);
                 return;

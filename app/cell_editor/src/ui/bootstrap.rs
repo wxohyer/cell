@@ -273,6 +273,7 @@ impl CellEditor {
                 .expect("document tabs"),
         );
         editor_documents.set_effect_modal(ids.effect_binding_modal);
+        editor_documents.apply_scene_quality_preference(preferences.render_quality.profile());
         let (output_root, run_output) =
             crate::run_output::RunOutputPanel::new(&declarative.theme());
         let output_slot = declarative

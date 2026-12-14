@@ -113,6 +113,10 @@ impl StaticSceneView {
         self.edge_antialiasing_override = None;
     }
 
+    pub(crate) fn applied_raster_quality(&self) -> Option<cell_3d::display::QualityProfile> {
+        self.quality
+    }
+
     /// Smooth high-contrast edges during display mapping, after linear scene overlays.
     pub fn set_edge_antialiasing(&mut self, enabled: bool) {
         self.edge_antialiasing_override = Some(enabled);

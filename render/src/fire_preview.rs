@@ -158,9 +158,33 @@ impl FirePreview {
         encoder: &mut wgpu::CommandEncoder,
         camera: StaticCamera,
         local_to_world: [[f64; 4]; 4],
+        tint: [f32; 4],
+        color: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+    ) -> Result<()> {
+        self.encode_transformed_with_ray_limit(
+            scene,
+            encoder,
+            camera,
+            local_to_world,
+            tint,
+            color,
+            depth,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn encode_transformed_with_ray_limit(
+        &mut self,
+        scene: &FireSimulation,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: StaticCamera,
+        local_to_world: [[f64; 4]; 4],
         mut tint: [f32; 4],
         color: &wgpu::TextureView,
         depth: &wgpu::TextureView,
+        ray_step_limit: Option<u32>,
     ) -> Result<()> {
         ensure!(
             self.format == wgpu::TextureFormat::Rgba16Float,
@@ -182,7 +206,10 @@ impl FirePreview {
             ambient: [0.1, 0.1, 0.1, 0.15],
             material_params: [0.; 4],
         };
-        self.encode_tinted(scene, encoder, &view, tint)
+        self.volume.set_camera_ray_step_limit(ray_step_limit);
+        let result = self.encode_tinted(scene, encoder, &view, tint);
+        self.volume.set_camera_ray_step_limit(None);
+        result
     }
 
     pub(crate) fn scattering_target(
@@ -197,6 +224,10 @@ impl FirePreview {
 
     /// A host can abandon the encoder after preparing lights but before the
     /// overlay. A subsequent unlit frame must not inherit that preparation.
+    pub(crate) fn set_scene_orders(&mut self, orders: u32) {
+        self.volume.set_scene_orders(orders);
+    }
+
     pub(crate) fn begin_scene_frame(&mut self) {
         if self.encoded_unconfirmed {
             self.volume.invalidate();

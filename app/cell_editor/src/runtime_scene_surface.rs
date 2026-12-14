@@ -61,6 +61,13 @@ impl RuntimeScenePresentation {
             render_failed: false,
         }
     }
+    pub(crate) fn set_display_quality(&mut self, quality: cell_3d::display::QualityProfile) {
+        if self.view.raster_quality() != quality {
+            self.view.set_raster_quality(quality);
+            self.dirty = true;
+        }
+    }
+
     /// Retire only transient viewport input. Image, observer, arranged bounds
     /// and GPU presentation remain intact; no runtime or author values change.
     pub fn retire_input(&mut self) {

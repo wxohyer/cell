@@ -115,6 +115,15 @@ impl RenderQuality {
     #[cfg(test)]
     pub(crate) const ALL: [Self; 3] = [Self::High, Self::Medium, Self::Low];
 
+    pub(crate) fn profile(self) -> cell_3d::display::QualityProfile {
+        use cell_3d::display::QualityProfile;
+        match self {
+            Self::High => QualityProfile::High,
+            Self::Medium => QualityProfile::Balanced,
+            Self::Low => QualityProfile::Low,
+        }
+    }
+
     pub(crate) fn index(self) -> usize {
         match self {
             Self::High => 0,
@@ -423,6 +432,10 @@ mod tests {
 
     #[test]
     fn render_quality_defaults_to_high_and_round_trips() {
+        use cell_3d::display::QualityProfile;
+        assert_eq!(RenderQuality::High.profile(), QualityProfile::High);
+        assert_eq!(RenderQuality::Medium.profile(), QualityProfile::Balanced);
+        assert_eq!(RenderQuality::Low.profile(), QualityProfile::Low);
         let store = cell_storage::MemoryStorage::default();
         let fresh = GlobalPreferences::read(&store).unwrap();
         assert_eq!(fresh.render_quality, RenderQuality::High);

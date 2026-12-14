@@ -1,3 +1,15 @@
+use super::{SvgError, style::InlineStyle, usvg};
+use quick_xml::{Reader, Writer, XmlVersion, events::Event};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    str::FromStr,
+};
+
+pub(super) fn validate_symbolic(group: &usvg::Group) -> Result<(), SvgError> {
+    validate_symbolic_group(group, &mut None)
+}
+
 fn validate_symbolic_group(
     group: &usvg::Group,
     color: &mut Option<usvg::Color>,
@@ -29,7 +41,9 @@ fn validate_symbolic_group(
     Ok(())
 }
 
-fn validate_svg(bytes: &[u8]) -> Result<Option<[f32; 4]>, SvgError> {
+pub(super) type NormalizedSvg<'a> = (Cow<'a, [u8]>, Option<[f32; 4]>);
+
+pub(super) fn normalize_svg(bytes: &[u8]) -> Result<NormalizedSvg<'_>, SvgError> {
     let mut reader = Reader::from_reader(bytes);
     let mut depth = 0usize;
     let mut nodes = 0usize;
@@ -38,7 +52,12 @@ fn validate_svg(bytes: &[u8]) -> Result<Option<[f32; 4]>, SvgError> {
     let mut root = false;
     let mut ids = HashMap::new();
     let mut paint_references = Vec::new();
+    // Borrow the original document unless there is an actual inline style.
+    let inspect_style = bytes.windows(5).any(|part| part == b"style");
+    let mut rewritten = None::<Writer<Vec<u8>>>;
+    let mut copied_until = 0;
     loop {
+        let start = reader.buffer_position() as usize;
         let event = reader
             .read_event()
             .map_err(|e| SvgError::Invalid(e.to_string()))?;
@@ -76,16 +95,34 @@ fn validate_svg(bytes: &[u8]) -> Result<Option<[f32; 4]>, SvgError> {
                 ) {
                     return Err(SvgError::Unsupported(tag.into()));
                 }
+                let style = if inspect_style {
+                    e.try_get_attribute("style")
+                        .map_err(|e| SvgError::Invalid(e.to_string()))?
+                        .map(|a| a.normalized_value(XmlVersion::Implicit1_0))
+                        .transpose()
+                        .map_err(|e| SvgError::Invalid(e.to_string()))?
+                } else {
+                    None
+                };
+                let style = style.as_deref().map(InlineStyle::parse).transpose()?;
+                let mut replacement = style.as_ref().map(|_| {
+                    let mut tag = e.clone().into_owned();
+                    tag.clear_attributes();
+                    tag
+                });
                 for a in e.attributes() {
                     let a = a.map_err(|e| SvgError::Invalid(e.to_string()))?;
                     let key = std::str::from_utf8(a.key.as_ref())
                         .map_err(|e| SvgError::Invalid(e.to_string()))?;
+                    if key == "style" || style.as_ref().is_some_and(|s| s.overrides(key)) {
+                        continue;
+                    }
                     let v = a
-                        .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                        .normalized_value(XmlVersion::Implicit1_0)
                         .map_err(|e| SvgError::Invalid(e.to_string()))?;
                     if key.ends_with("href")
                         || key.starts_with("on")
-                        || matches!(key, "filter" | "mask" | "clip-path" | "style" | "class")
+                        || matches!(key, "filter" | "mask" | "clip-path" | "class")
                     {
                         return Err(SvgError::Unsupported(format!("attribute {key}")));
                     }
@@ -104,6 +141,12 @@ fn validate_svg(bytes: &[u8]) -> Result<Option<[f32; 4]>, SvgError> {
                     validate_attribute(key, &v, &mut paint_references)?;
                     if key == "id" && ids.insert(v.to_string(), tag.to_owned()).is_some() {
                         return Err(SvgError::Invalid(format!("duplicate SVG id: {v}")));
+                    }
+                    if let Some(tag) = &mut replacement {
+                        // Preserve original attributes, including namespaces.
+                        // BytesStart serializes attributes using double quotes; write the
+                        // decoded value through the escaping attribute conversion.
+                        tag.push_attribute((key, v.as_ref()));
                     }
                     if key == "d" {
                         validate_path(&v, &mut commands)?;
@@ -148,6 +191,25 @@ fn validate_svg(bytes: &[u8]) -> Result<Option<[f32; 4]>, SvgError> {
                         }
                     }
                 }
+                if let (Some(mut tag), Some(style)) = (replacement, style) {
+                    for (key, value) in style.properties() {
+                        validate_attribute(key, value, &mut paint_references)?;
+                        tag.push_attribute((key, value));
+                    }
+                    let writer = rewritten
+                        .get_or_insert_with(|| Writer::new(Vec::with_capacity(bytes.len())));
+                    writer
+                        .get_mut()
+                        .extend_from_slice(&bytes[copied_until..start]);
+                    writer
+                        .write_event(if matches!(event, Event::Start(_)) {
+                            Event::Start(tag)
+                        } else {
+                            Event::Empty(tag)
+                        })
+                        .map_err(|error| SvgError::Invalid(error.to_string()))?;
+                    copied_until = reader.buffer_position() as usize;
+                }
                 if nodes > 4096 {
                     return Err(SvgError::Budget("SVG nodes".into()));
                 }
@@ -187,7 +249,14 @@ fn validate_svg(bytes: &[u8]) -> Result<Option<[f32; 4]>, SvgError> {
             return Err(SvgError::Invalid(format!("missing gradient: {reference}")));
         }
     }
-    Ok(view_box)
+    let source = if let Some(writer) = rewritten {
+        let mut source = writer.into_inner();
+        source.extend_from_slice(&bytes[copied_until..]);
+        Cow::Owned(source)
+    } else {
+        Cow::Borrowed(bytes)
+    };
+    Ok((source, view_box))
 }
 
 /// The small-icon profile is explicit: do not let usvg's recovery defaults turn

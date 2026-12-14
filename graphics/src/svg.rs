@@ -1,12 +1,8 @@
 //! Strict CPU SVG documents. Public types contain no backend or GPU handles.
 use math::{Color32, Vec2};
-use quick_xml::{Reader, events::Event};
 use resvg::{tiny_skia, usvg};
-use std::{
-    collections::{HashMap, HashSet},
-    str::FromStr,
-};
-include!("svg/validation.rs");
+mod style;
+mod validation;
 #[path = "svg/vector.rs"]
 mod vector;
 pub use vector::{VectorGeometry, VectorVertex};
@@ -43,8 +39,8 @@ impl SvgDocument {
         if Self::normalization_cost(bytes.len()) > available {
             return Err(SvgError::Budget("normalized sources".into()));
         }
-        let view_box = validate_svg(bytes)?;
-        let tree = usvg::Tree::from_data(bytes, &usvg::Options::default())
+        let (source, view_box) = validation::normalize_svg(bytes)?;
+        let tree = usvg::Tree::from_data(&source, &usvg::Options::default())
             .map_err(|e| SvgError::Invalid(e.to_string()))?;
         if tree.size().width() > 4096. || tree.size().height() > 4096. {
             return Err(SvgError::Budget("SVG viewport".into()));
@@ -74,7 +70,7 @@ impl SvgDocument {
         Self::normalization_cost(self.bytes_len)
     }
     pub fn validate_symbolic(&self) -> Result<(), SvgError> {
-        validate_symbolic_group(self.tree.root(), &mut None)
+        validation::validate_symbolic(self.tree.root())
     }
     /// Straight RGBA8. The icon profile's coverage and rounding remain unchanged.
     pub fn rasterize(&self, width: u32, height: u32, symbolic: bool) -> Result<Vec<u8>, SvgError> {

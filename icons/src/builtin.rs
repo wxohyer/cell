@@ -83,6 +83,7 @@ pub mod editor {
     pub const NODE_ADD: IconRef = IconRef::from_static("cell/editor/node-add");
     pub const OUTPUT: IconRef = IconRef::from_static("cell/editor/output");
     pub const PAN: IconRef = IconRef::from_static("cell/editor/pan");
+    pub const PARTICLE_HIERARCHY: IconRef = IconRef::from_static("cell/editor/particle-hierarchy");
     pub const PIN_CONNECT: IconRef = IconRef::from_static("cell/editor/pin-connect");
     pub const PIN_DISCONNECT: IconRef = IconRef::from_static("cell/editor/pin-disconnect");
     pub const PREVIEW: IconRef = IconRef::from_static("cell/editor/preview");
@@ -522,6 +523,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/output.svg" => include_bytes!("../packs/cell/assets/editor/output.svg"),
             // sha256: df006d08a11fb7fcb767bebb044c460dce158b3020ed7ad869c52e042551505c
             "assets/editor/pan.svg" => include_bytes!("../packs/cell/assets/editor/pan.svg"),
+            // sha256: 832e3d28c705ec50247596d28ee95d2ad5e788d8c985c70d2dd1f6256e0acdc7
+            "assets/editor/particle-hierarchy.svg" => {
+                include_bytes!("../packs/cell/assets/editor/particle-hierarchy.svg")
+            }
             // sha256: 92d46ea93640f9b805e957c60b3364df6d7deb5d13383482f96e91e7d9d5acf1
             "assets/editor/pin-connect.svg" => {
                 include_bytes!("../packs/cell/assets/editor/pin-connect.svg")

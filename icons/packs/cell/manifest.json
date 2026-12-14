@@ -1502,6 +1502,28 @@
       "license": "Cell-owned"
     },
     {
+      "name": "editor/particle-hierarchy",
+      "category": "editor",
+      "tags": [
+        "particle",
+        "hierarchy"
+      ],
+      "description": "Particle Hierarchy",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/particle-hierarchy.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "editor/pin-connect",
       "category": "editor",
       "tags": [

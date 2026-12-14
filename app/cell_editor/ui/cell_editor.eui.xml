@@ -92,7 +92,7 @@
           <ActivityItem key="scene-hierarchy-view" label="Scene Hierarchy" icon-ref="cell/resources/scene-3d"/>
           <ActivityItem key="model-hierarchy-view" label="Model Hierarchy" icon-ref="cell/editor/model-hierarchy"/>
           <ActivityItem key="ui-hierarchy-view" label="UI Hierarchy" icon-ref="cell/editor/ui-hierarchy"/>
-          <ActivityItem key="particle-hierarchy" label="粒子层级" icon-ref="cell/resources/mesh-box" visible="false"/>
+          <ActivityItem key="particle-hierarchy" label="粒子层级" icon-ref="cell/editor/particle-hierarchy" visible="false"/>
           <ActivityItem key="blueprint-hierarchy-view" label="Blueprint Hierarchy" icon-ref="cell/editor/blueprint-hierarchy"/>
           <ActivityItem key="ui-resource-author" label="UI 资源组合" icon-ref="cell/navigation/layout-grid"/>
           <ActivityItem key="blueprint-variables" label="当前蓝图变量" icon-ref="cell/editor/instance-variable"/>

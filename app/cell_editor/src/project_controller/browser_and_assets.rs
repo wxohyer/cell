@@ -699,6 +699,20 @@ impl ProjectController {
         if self.has_pending_operation() {
             return outcome("项目操作正在进行，请稍候");
         }
+        let command = match command {
+            ProjectCommand::ImportFiles { destination, files }
+                if self
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.document_session().is_some())
+                    && files
+                        .iter()
+                        .any(|f| cell_graphics::svg::has_svg_extension(&f.name)) =>
+            {
+                return self.import_document_svg_files(destination, files, label);
+            }
+            command => command,
+        };
         if matches!(command, ProjectCommand::Undo | ProjectCommand::Redo)
             && self
                 .session

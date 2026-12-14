@@ -6,6 +6,48 @@ use super::resources::{
 use super::*;
 use db::BlobReference;
 
+impl ProjectDocumentResourceImport {
+    /// Prepare raw image data for the same v3 resource transaction used by other assets.
+    /// This does not grant authorization and never transforms the source bytes.
+    pub fn raw_image(
+        file: crate::ProjectImportFile,
+        destination: &crate::ProjectEntryRef,
+        asset: db::AssetId,
+        revision: db::AssetRevisionId,
+    ) -> Result<Self> {
+        crate::transaction::validate_name(&file.name)?;
+        if !matches!(
+            crate::transaction::imported_kind(&file.name),
+            AssetKind::Image
+        ) {
+            return Err(unsupported(
+                "raw image import requires a supported image extension",
+            ));
+        }
+        let path = match destination {
+            crate::ProjectEntryRef::Project { .. } => db::AssetPath::new(&file.name),
+            crate::ProjectEntryRef::Folder { path } => {
+                db::AssetPath::new(format!("{}/{}", path.as_str(), file.name))
+            }
+            _ => return Err(invalid("image import destination must be a folder")),
+        }
+        .map_err(|error| invalid(error.to_string()))?;
+        Ok(Self {
+            asset: db::AssetImport {
+                id: asset,
+                kind: AssetKind::Image,
+                path,
+                display_name: file.name,
+                tags: BTreeSet::new(),
+                message: "Import image source".into(),
+                bytes: file.bytes,
+            },
+            revision,
+            blobs: Vec::new(),
+        })
+    }
+}
+
 fn validate_import_size(resources: &[ProjectDocumentResourceImport]) -> Result<()> {
     if resources.is_empty() {
         return Err(invalid("resolved resource import is empty"));
@@ -257,6 +299,9 @@ impl<S: AsyncStorage> Session<S> {
             authorize(&self.metadata.policies, &self.principal, &view)?;
             requirements.insert(view);
             let kind = &asset.kind;
+            if *kind == AssetKind::Image {
+                crate::transaction::validate_svg_source(asset.path.as_str(), &asset.bytes)?;
+            }
             let mut adapters = self.domains.iter().filter(|adapter| adapter.supports(kind));
             let adapter = adapters.next();
             if adapters.next().is_some() {

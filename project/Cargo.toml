@@ -14,6 +14,7 @@ resource-mutex-test-support = []
 packed-object-test-support = []
 
 [dependencies]
+cell_graphics = { workspace = true }
 cell_id = { workspace = true, features = ["system-generator"] }
 cell_permission = { workspace = true }
 cell_semantics = { workspace = true }

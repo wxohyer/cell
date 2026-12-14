@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 112" style="color:#1e4266">
+  <title>Switch, lamp and battery in a simple series circuit</title>
+  <g style="fill:none;stroke:currentColor;stroke-width:4;stroke-linejoin:round;stroke-linecap:round">
+    <path d="M49 24H32Q24 24 24 32V80Q24 88 32 88H89 M104 88H160Q168 88 168 80V37 M168 15V13Q168 8 163 8H113L82 24"/>
+    <path d="M89 75V101 M104 81V95"/>
+    <circle cx="168" cy="26" r="11"/>
+    <path d="M161 19L175 33 M175 19L161 33"/>
+  </g>
+  <g style="fill:#218bb4;stroke:none">
+    <circle cx="52" cy="24" r="5"/>
+    <circle cx="79" cy="24" r="5"/>
+  </g>
+</svg>

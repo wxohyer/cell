@@ -9,6 +9,14 @@ pub use vector::{VectorGeometry, VectorVertex};
 mod gradient;
 pub use gradient::{VectorGradient, VectorSpan, VectorStop};
 
+pub const MAX_SOURCE_BYTES: usize = 1024 * 1024;
+
+/// File-picker/asset metadata classification only; callers still qualify the bytes.
+pub fn has_svg_extension(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SvgError {
     Invalid(String),
@@ -33,7 +41,7 @@ pub struct SvgDocument {
 }
 impl SvgDocument {
     pub fn parse(bytes: &[u8], available: usize) -> Result<Self, SvgError> {
-        if bytes.len() > 1024 * 1024 {
+        if bytes.len() > MAX_SOURCE_BYTES {
             return Err(SvgError::Budget("source exceeds 1 MiB".into()));
         }
         if Self::normalization_cost(bytes.len()) > available {

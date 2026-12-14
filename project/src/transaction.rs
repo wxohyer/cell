@@ -521,8 +521,9 @@ pub(crate) fn prepare_resource_path_candidate(
     // Validate cheap command invariants before cloning the full project state.
     match command {
         ProjectCommand::RenameEntry { name, .. } => validate_name(name)?,
-        ProjectCommand::MoveEntries { targets, .. }
-        | ProjectCommand::DeleteEntries { targets } => validate_target_batch(targets)?,
+        ProjectCommand::MoveEntries { targets, .. } | ProjectCommand::DeleteEntries { targets } => {
+            validate_target_batch(targets)?
+        }
         _ => {}
     }
     let mut after = state.clone();
@@ -1063,6 +1064,7 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
             let destination_path = destination_folder(&after, destination)?;
             for file in files {
                 validate_name(&file.name)?;
+                validate_svg_source(&file.name, &file.bytes)?;
                 let path = join_optional(destination_path.as_deref(), &file.name)?;
                 if !after.path_is_available(&path) {
                     return Err(path_conflict(&path));
@@ -1241,9 +1243,8 @@ fn rewrite_folder_prefix(
         .filter(|path| path.as_str() == before.as_str() || path.as_str().starts_with(&prefix))
         .cloned()
         .collect::<BTreeSet<_>>();
-    let is_outside_folder = |path: &AssetPath| {
-        state.folders.contains(path) && !moving_folders.contains(path)
-    };
+    let is_outside_folder =
+        |path: &AssetPath| state.folders.contains(path) && !moving_folders.contains(path);
     let mut rewritten_folders = Vec::with_capacity(moving_folders.len());
     for folder in &moving_folders {
         let suffix = folder
@@ -1403,6 +1404,25 @@ pub(crate) fn import_requires_adapter(name: &str) -> bool {
     })
 }
 
+/// A generic image remains raw original content. SVG is qualified before a
+/// Project Command can publish its candidate, including content replacement.
+pub(crate) fn validate_svg_source(name: &str, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+    use cell_graphics::svg::{MAX_SOURCE_BYTES, SvgDocument, SvgError, has_svg_extension};
+    if !has_svg_extension(name) {
+        return Ok(());
+    }
+    SvgDocument::parse(bytes, SvgDocument::normalization_cost(MAX_SOURCE_BYTES))
+        .map(|_| ())
+        .map_err(|error| {
+            let code = match &error {
+                SvgError::Budget(_) => ProjectErrorCode::BudgetExceeded,
+                SvgError::Unsupported(_) => ProjectErrorCode::Unsupported,
+                SvgError::Invalid(_) => ProjectErrorCode::InvalidRequest,
+            };
+            ProjectCommandError::new(code, format!("{name}: {error}"))
+        })
+}
+
 pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
     match name
         .rsplit_once('.')
@@ -1420,7 +1440,7 @@ pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
         // authored texture format and its renderer-specific metadata.
         Some(
             "png" | "jpg" | "jpeg" | "bmp" | "tga" | "webp" | "gif" | "tif" | "tiff" | "hdr"
-            | "exr" | "dds" | "ktx" | "ktx2",
+            | "exr" | "dds" | "ktx" | "ktx2" | "svg",
         ) => db::AssetKind::Image,
         Some("celltexture") => db::AssetKind::Texture,
         Some("gltf" | "glb" | "fbx" | "cellmodel") => db::AssetKind::Model,

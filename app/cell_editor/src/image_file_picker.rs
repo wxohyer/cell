@@ -10,7 +10,7 @@ const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_BATCH_BYTES: u64 = 128 * 1024 * 1024;
 const EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "bmp", "tga", "webp", "gif", "tif", "tiff", "hdr", "exr", "dds", "ktx",
-    "ktx2",
+    "ktx2", "svg",
 ];
 
 #[derive(Clone, Copy)]
@@ -170,6 +170,11 @@ fn validate_sources<'a>(
                 "不支持所选文件“{name}”；支持的来源格式：{}",
                 policy.extensions.join("、")
             ));
+        }
+        if cell_graphics::svg::has_svg_extension(name)
+            && size > cell_graphics::svg::MAX_SOURCE_BYTES as u64
+        {
+            return Err(format!("SVG 文件“{name}”超过 1 MiB 导入限制"));
         }
         if size > policy.max_file_bytes {
             return Err(format!(
@@ -438,6 +443,18 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn svg_uses_the_source_limit_before_reading() {
+        let max = cell_graphics::svg::MAX_SOURCE_BYTES as u64;
+        assert!(validate_selection([("circuit.SVG", max)]).is_ok());
+        assert!(
+            validate_selection([("circuit.svg", max + 1)])
+                .unwrap_err()
+                .contains("1 MiB")
+        );
+        assert!(validate_selection([("photo.png", max + 1)]).is_ok());
     }
 
     #[test]

@@ -75,6 +75,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 &crate::AuthorizationRequirement::asset(&self.state.catalog, capability, *asset),
             )?;
         }
+        crate::transaction::validate_svg_source(record.path.as_str(), bytes)?;
         adapter.validate_content_only_commit(&record.kind, bytes)?;
         let mut candidate = self.state.clone();
         let revision = candidate

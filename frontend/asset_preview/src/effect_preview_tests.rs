@@ -1012,8 +1012,13 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
     );
     preview.fire.set_warmup(1, 1);
     clock.playing = true;
+    let cold = campfire_pixels(&context, images, id, &mut preview);
     for i in 0..19 {
-        campfire_pixels(&context, images, id, &mut preview);
+        let partial = campfire_pixels(&context, images, id, &mut preview);
+        assert!(
+            differences(&partial, &cold) < 5,
+            "预热未完成时泄露了中间画面 {i}"
+        );
         assert!(preview.presented(true, &mut clock).unwrap());
         assert_eq!(clock.sample(), time, "预热重算时不得推进作品时间 {i}");
     }
@@ -1026,6 +1031,11 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
             .contains("38/38")
     );
     assert!(preview.fire.diagnostics(2, &clock).unwrap().contains("8/8"));
+    let warm = campfire_pixels(&context, images, id, &mut preview);
+    assert!(
+        differences(&warm, &cold) > 5,
+        "预热结束后应直接显示成熟的场"
+    );
     clock.playing = false;
     let mut light = Vec::new();
     for name in ["寿命", "温度", "密度", "速度", "光照", "阴影"] {

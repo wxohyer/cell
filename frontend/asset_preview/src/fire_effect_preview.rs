@@ -55,6 +55,14 @@ impl FireView {
     }
 }
 
+/// Fixed-step origin of this field, not a second playback clock. A field started
+/// late replays just its current phase; a live field crosses wraps without rewind.
+#[derive(Clone, Copy)]
+struct FireRun {
+    generation: u64,
+    origin: u64,
+}
+
 struct FireLayer {
     id: LocalId,
     index: usize,
@@ -65,15 +73,44 @@ struct FireLayer {
     wind: EffectWind,
     scene: FireSimulation,
     gpu: Option<(Arc<wgpu::Device>, FirePreview)>,
-    tick: u32,
+    tick: u64,
+    run: Option<FireRun>,
     restart: bool,
-    checkpoint: Option<(u32, Box<FireCheckpoint>)>,
+    caught_up: bool,
+    checkpoint: Option<(u64, Option<FireRun>, Box<FireCheckpoint>)>,
     step_ms: Option<f64>,
 }
 
 impl FireLayer {
-    fn target(&self, clock: &PlaybackGroup) -> u32 {
-        target_tick(clock) + WARMUP[self.view.warmup].0
+    fn playback(&self, clock: &PlaybackGroup) -> (u64, Option<FireRun>) {
+        let warm = u64::from(WARMUP[self.view.warmup].0);
+        let phase = fixed_steps(clock.phase_seconds());
+        if !clock.looping || !self.settings.has_continuous_emitter() {
+            return (phase + warm, None);
+        }
+        let absolute = fixed_steps(clock.time_seconds());
+        let generation = clock.sample().request_generation;
+        // A cancelled scrub can return to the previously parked, still warm run.
+        let run = self
+            .run
+            .into_iter()
+            .chain(self.checkpoint.as_ref().and_then(|(_, run, _)| *run))
+            .find(|r| !self.restart && r.generation == generation && r.origin <= absolute)
+            .unwrap_or(FireRun {
+                generation,
+                origin: absolute.saturating_sub(phase),
+            });
+        (absolute - run.origin + warm, Some(run))
+    }
+
+    fn target(&self, clock: &PlaybackGroup) -> u64 {
+        self.playback(clock).0
+    }
+
+    fn publishable(&self) -> bool {
+        // Keep the scene and other systems visible while the hidden field warms.
+        // A late start must reach warmup + the requested phase, not merely warmup.
+        !self.restart && (self.view.warmup == 0 || self.caught_up)
     }
 
     fn apply_quality(&mut self, quality: QualityProfile) -> Result<(), String> {
@@ -95,7 +132,8 @@ impl FireLayer {
     }
 
     // 只有已提交的帧能切换求解器，快照与活动场从不共享可写纹理。
-    fn advance_to(&mut self, target: u32, paused: bool) -> Result<(u32, bool), String> {
+    fn advance_to(&mut self, clock: &PlaybackGroup) -> Result<(u32, bool), String> {
+        let (target, run) = self.playback(clock);
         let (_, gpu) = self.gpu.as_mut().ok_or("烟火 GPU 尚未就绪")?;
         gpu.submitted();
         gpu.prepare(&self.scene).map_err(|e| e.to_string())?;
@@ -107,7 +145,7 @@ impl FireLayer {
                 !self.view.extinguished,
                 self.wind,
             )?;
-            if paused
+            if !clock.playing
                 && !self.restart
                 && self.checkpoint.is_none()
                 && gpu
@@ -117,7 +155,7 @@ impl FireLayer {
                 let old = std::mem::replace(&mut self.scene, initial);
                 self.checkpoint = gpu
                     .park_field(old)
-                    .map(|field| (self.tick, Box::new(field)));
+                    .map(|field| (self.tick, self.run, Box::new(field)));
                 gpu.prepare(&self.scene).map_err(|e| e.to_string())?;
             } else {
                 gpu.reset(&mut self.scene).map_err(|e| e.to_string())?;
@@ -132,8 +170,8 @@ impl FireLayer {
         if self
             .checkpoint
             .as_ref()
-            .is_some_and(|(tick, _)| *tick <= target && *tick > self.tick)
-            && let Some((tick, field)) = self.checkpoint.take()
+            .is_some_and(|(tick, _, _)| *tick <= target && *tick > self.tick)
+            && let Some((tick, _, field)) = self.checkpoint.take()
         {
             self.scene = gpu.restore_field(*field).map_err(|e| e.to_string())?;
             self.view.apply(&mut self.scene);
@@ -141,7 +179,7 @@ impl FireLayer {
             self.step_ms = None;
             changed = true;
         }
-        let count = (target - self.tick).min(2);
+        let count = (target - self.tick).min(2) as u32;
         if count > 0 {
             let start = Instant::now();
             for _ in 0..count {
@@ -150,6 +188,8 @@ impl FireLayer {
             }
             self.step_ms = Some(start.elapsed().as_secs_f64() * 1000. / f64::from(count));
         }
+        self.run = run;
+        self.caught_up = self.tick == target;
         Ok((count, changed))
     }
 }
@@ -203,7 +243,7 @@ impl FireEffectPreview {
             QualityProfile::Low => "低",
         };
         let target = layer.target(clock);
-        let warm = WARMUP[layer.view.warmup].0;
+        let warm = u64::from(WARMUP[layer.view.warmup].0);
         let stage = if warm > 0 && (layer.restart || layer.tick < warm) {
             "预热"
         } else if layer.restart || layer.tick != target {
@@ -401,7 +441,9 @@ impl FireEffectPreview {
                     scene: scene.expect("新网格已准备好场景"),
                     gpu: None,
                     tick: 0,
+                    run: None,
                     restart: false,
+                    caught_up: false,
                     checkpoint: None,
                     step_ms: None,
                 }
@@ -429,6 +471,7 @@ impl FireEffectPreview {
             layer.visible = filter.is_system_visible(layer.index, selected, asset);
             if !layer.visible {
                 layer.checkpoint = None;
+                layer.run = None;
             }
         }
         if !self.is_active() {
@@ -461,6 +504,8 @@ impl FireEffectPreview {
                 .is_none_or(|(current, _)| !Arc::ptr_eq(current, &device))
             {
                 layer.checkpoint = None;
+                layer.run = None;
+                layer.caught_up = false;
                 layer.step_ms = None;
                 let preview = FirePreview::new(
                     &device,
@@ -494,7 +539,11 @@ impl FireEffectPreview {
         depth: &wgpu::TextureView,
     ) -> Result<(), String> {
         let quality = self.quality();
-        for layer in self.layers.iter_mut().filter(|l| l.visible) {
+        for layer in self
+            .layers
+            .iter_mut()
+            .filter(|l| l.visible && l.publishable())
+        {
             layer.apply_quality(quality)?;
             let (_, gpu) = layer.gpu.as_mut().ok_or("烟火 GPU 尚未就绪")?;
             if gpu.is_prepared() {
@@ -525,7 +574,7 @@ impl FireEffectPreview {
         let mut changed = false;
         let mut steps = 0;
         for layer in self.layers.iter_mut().filter(|l| l.visible) {
-            let (count, replaced) = layer.advance_to(layer.target(clock), !clock.playing)?;
+            let (count, replaced) = layer.advance_to(clock)?;
             changed |= replaced;
             steps = steps.max(count);
         }
@@ -587,13 +636,64 @@ fn bursts(settings: &FireSimulationDefinition) -> impl Iterator<Item = (&LocalId
         })
 }
 
-fn target_tick(clock: &PlaybackGroup) -> u32 {
-    (clock.phase_seconds() / FIXED_DT + 1e-9).floor() as u32
+fn fixed_steps(seconds: f64) -> u64 {
+    (seconds / FIXED_DT + 1e-9).floor() as u64
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn continuous_fire_crosses_wraps_but_seek_and_late_start_are_phase_local() {
+        let asset = crate::effect_preview::tests::mixed_effect();
+        let mut preview = FireEffectPreview::default();
+        preview.update(&asset).unwrap();
+        let layer = &mut preview.layers[0];
+        let mut clock = PlaybackGroup::new(2.).unwrap();
+        clock.playing = true;
+        clock.advance(119. / 60.).unwrap();
+        (layer.tick, layer.run) = layer.playback(&clock);
+        assert_eq!(layer.tick, 119);
+        clock.advance(1. / 60.).unwrap();
+        assert_eq!(layer.target(&clock), 120);
+        clock.advance(360.25).unwrap();
+        assert_eq!(layer.target(&clock), 21735);
+        assert_eq!(preview.layers[1].target(&clock), 15);
+        clock.seek(0.5).unwrap();
+        assert_eq!(preview.layers[0].target(&clock), 30);
+        clock.step_frame(false);
+        assert_eq!(preview.layers[0].target(&clock), 29);
+        clock.reset();
+        assert_eq!(preview.layers[0].target(&clock), 0);
+    }
+
+    #[test]
+    fn burst_only_fire_repeats_and_prewarm_never_publishes_a_partial_field() {
+        let mut asset = crate::effect_preview::tests::mixed_effect();
+        fire_object_ops::set_burst_mode(asset.systems[1].fire_mut().unwrap(), 0, true).unwrap();
+        let mut preview = FireEffectPreview::default();
+        preview.update(&asset).unwrap();
+        let mut clock = PlaybackGroup::new(2.).unwrap();
+        clock.playing = true;
+        let layer = &mut preview.layers[0];
+        (layer.tick, layer.run) = layer.playback(&clock);
+        clock.advance(2.25).unwrap();
+        assert_eq!(layer.target(&clock), 15);
+        layer.caught_up = true;
+        preview.set_warmup(1, 1);
+        let layer = &mut preview.layers[0];
+        assert!(
+            !layer.publishable(),
+            "the previous field is no longer current"
+        );
+        layer.restart = false;
+        for step in 0..=45 {
+            layer.tick = step;
+            layer.caught_up = layer.tick == layer.target(&clock);
+            assert_eq!(layer.publishable(), step == 45);
+        }
+    }
 
     #[test]
     fn quality_and_warmup_follow_the_system_through_reorder_and_loop() {

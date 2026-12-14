@@ -227,7 +227,11 @@ impl CellEditor {
             self.inspector_host
                 .material
                 .cancel_draft(&mut self.declarative);
-            self.cancel_particle_unconfirmed_draft();
+            if input.cancel_requested() {
+                self.cancel_particle_unconfirmed_draft();
+            } else {
+                self.interrupt_particle_input();
+            }
             self.recipe_inspector.cancel_draft(&mut self.declarative);
             self.sync_recipe_candidate();
             self.sync_material_overlay();

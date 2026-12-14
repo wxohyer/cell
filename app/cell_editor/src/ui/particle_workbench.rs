@@ -495,6 +495,23 @@ impl CellEditor {
             });
     }
 
+    /// 失焦只中断正在进行的交互，不等同于“取消草稿”。
+    pub(super) fn interrupt_particle_input(&mut self) {
+        self.cancel_particle_spatial_draft();
+        self.particle_workbench.pointer = None;
+        if self.particle_workbench.attached {
+            if let Some(effect) = self.editor_documents.active_effect_mut() {
+                effect.finish_particle_scrub(true);
+            }
+            self.particle_workbench
+                .curve_panel
+                .retire_inputs(self.declarative.runtime_mut().scene_mut());
+            self.particle_workbench
+                .inspector
+                .interrupt_input(&mut self.declarative);
+        }
+    }
+
     pub(super) fn cancel_particle_unconfirmed_draft(&mut self) {
         if self.cancel_particle_spatial_draft() {
             return;

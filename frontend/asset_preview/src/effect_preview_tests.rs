@@ -32,7 +32,7 @@ use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use serde_json::json;
 use std::collections::BTreeMap;
 
-fn fixture() -> Arc<AssetResourceSnapshot> {
+pub(crate) fn fixture() -> Arc<AssetResourceSnapshot> {
     let mut ids = SystemIdGenerator;
     let root = ResourceVersion {
         asset: ids.generate(),

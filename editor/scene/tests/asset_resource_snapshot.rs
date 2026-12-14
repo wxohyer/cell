@@ -917,6 +917,72 @@ fn shared_cpu_geometry_survives_other_snapshot_close_and_stays_charged_through_d
 }
 
 #[test]
+fn effect_texture_rechecks_access_and_presence_before_reusing_warm_pixels() {
+    use cell_project::ProjectDomainAdapter;
+    pollster::block_on(async {
+        let mut port = Port::new();
+        let cache = Arc::new(ResourceCache::default());
+        let mut ids = SequenceIdGenerator::new(85_000_000);
+        let effect = ResourceVersion {
+            asset: ids.generate(),
+            revision: ids.generate(),
+        };
+        let adapter = scene_editor::EffectAdapter::new();
+        let mut document = adapter
+            .decode(&adapter.create_document(effect.asset).unwrap())
+            .unwrap();
+        let AssetData::Effect(definition) = &mut document.data else {
+            unreachable!()
+        };
+        definition.resources[0].source = cell_3d::effects::EffectResourceSource::Asset(AssetRef {
+            asset: port.texture.asset,
+            revision: Some(port.texture.revision),
+        });
+        port.insert(effect, document, vec![], true);
+        let kind = scene_editor::effect_asset_kind();
+        let previous = load_shared_asset(&port, effect, kind.clone(), &cache, None)
+            .await
+            .unwrap();
+        assert!(previous.textures.contains_key(&port.texture));
+        port.reads.borrow_mut().clear();
+        port.fault = Fault::Deny(port.texture.asset);
+        let denied = load_shared_asset(&port, effect, kind.clone(), &cache, Some(&previous))
+            .await
+            .unwrap_err();
+        assert_eq!(denied.code(), Code::PermissionDenied);
+        assert!(
+            port.reads
+                .borrow()
+                .contains(&(port.texture, "content".into()))
+        );
+        assert!(payload_reads(&port).is_empty());
+
+        port.fault = Fault::None;
+        let catalog = port.catalog.clone();
+        port.catalog.assets.remove(&port.texture.asset);
+        port.catalog.revisions.remove(&port.texture.revision);
+        let missing = load_shared_asset(&port, effect, kind.clone(), &cache, Some(&previous))
+            .await
+            .unwrap_err();
+        assert_eq!(missing.code(), Code::NotFound);
+        assert!(payload_reads(&port).is_empty());
+
+        port.catalog = catalog;
+        port.reads.borrow_mut().clear();
+        let restored = load_shared_asset(&port, effect, kind, &cache, Some(&previous))
+            .await
+            .unwrap();
+        assert!(
+            port.reads
+                .borrow()
+                .contains(&(port.texture, "content".into()))
+        );
+        assert_eq!(restored.blocks, previous.blocks);
+        assert_eq!(restored.stats.reused_resource_bytes, 4);
+    });
+}
+
+#[test]
 fn warm_shared_cpu_cache_does_not_bypass_texture_descriptor_authorization() {
     pollster::block_on(async {
         let mut port = Port::new();

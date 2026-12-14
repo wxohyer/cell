@@ -647,4 +647,4 @@ impl EffectPreview {
 }
 #[cfg(test)]
 #[path = "effect_preview_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -314,7 +314,7 @@ impl EffectDocument {
             .as_ref()
             .map_or((false, true), |c| (c.playing, c.looping));
         ParticleToolbarState {
-            playing,
+            playing: playing && self.preview.is_ready(),
             looping,
             guides: self.preview.guides,
             ground: self.preview.ground,
@@ -566,15 +566,24 @@ impl EffectDocument {
             }
             self.preview.clear_resources();
         }
-        if author.is_none() && !self.preview.is_ready() {
-            self.error = frame.and_then(|frame| frame.error).map(str::to_owned);
+        let Some((version, effect)) = author else {
+            self.retire_particle_preview(frame.and_then(|frame| frame.error).map(str::to_owned));
             self.update_widgets(ui);
             return;
-        }
+        };
 
         controller.request_model_preview(asset);
-        if let Some(data) = controller.model_preview_data(asset)
+        if let Some(error) = controller.model_preview_error(asset) {
+            self.retire_particle_preview(Some(error.into()));
+        } else if let Some(data) = controller.model_preview_data(asset)
             && let ModelPreviewData::Effect(snapshot) = data.as_ref()
+            && snapshot.project == version.project
+            && snapshot.project_revision == version.project_revision
+            && snapshot.root.asset == asset
+            && snapshot
+                .effects
+                .get(&snapshot.root)
+                .is_some_and(|source| source.resources == effect.resources)
         {
             let preserve_camera = self.version == Some(snapshot.root) && !self.preview.is_ready();
             let previous_fit = self.preview.fit_requested;
@@ -594,13 +603,22 @@ impl EffectDocument {
                     }
                     self.sample();
                 }
-                Err(error) => self.error = Some(error),
+                Err(error) => self.retire_particle_preview(Some(error)),
             }
-        }
-        if let Some(error) = controller.model_preview_error(asset) {
-            self.error = Some(error.into());
+        } else {
+            self.retire_particle_preview(None);
         }
         self.update_widgets(ui);
+    }
+
+    fn retire_particle_preview(&mut self, error: Option<String>) {
+        // Keep the clock and camera for a retry of this version, but never sample
+        // a previous texture set while waiting for the current authorization.
+        if self.preview.is_ready() {
+            self.preview.clear_resources();
+        }
+        self.particles = 0;
+        self.error = error;
     }
 
     fn sync_builtin_particle_author(&mut self, version: EffectAuthorVersion, effect: &EffectAsset) {
@@ -652,7 +670,7 @@ impl EffectDocument {
     }
 
     fn sample(&mut self) {
-        if self.preview.fire.is_some() {
+        if self.preview.fire.is_some() || !self.preview.is_ready() {
             return;
         }
         if let Some(clock) = &self.clock {
@@ -888,7 +906,11 @@ impl EffectDocument {
     }
 
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
-        if !self.active || !self.preview.is_ready() {
+        if !self.preview.is_ready() {
+            frame.images.unregister(self.image);
+            return;
+        }
+        if !self.active {
             return;
         }
         let bounds = ui
@@ -1005,6 +1027,9 @@ mod tests {
     struct PagedParticlePort {
         author: ProjectAuthorDocument,
         lease: Option<EffectViewLease>,
+        author_error: Option<&'static str>,
+        preview: Option<Arc<ModelPreviewData>>,
+        preview_error: Option<&'static str>,
     }
 
     impl PreviewProjectPort for PagedParticlePort {
@@ -1021,24 +1046,28 @@ mod tests {
                 asset,
                 project_revision: self.author.project_revision,
                 lease: self.lease?,
-                author: Some(&self.author),
+                author: self.author_error.is_none().then_some(&self.author),
                 writable: true,
                 pending: false,
                 unknown: false,
-                error: None,
+                error: self.author_error,
             })
         }
         fn request_model_preview(&mut self, _: AssetId) -> bool {
-            panic!("内置贴图粒子的作者预览不应请求原始资源索引");
+            assert!(
+                self.author.saved_revision.is_some(),
+                "内置贴图粒子的作者预览不应请求原始资源索引"
+            );
+            false
         }
         fn retry_model_preview(&mut self, _: AssetId) -> bool {
             false
         }
         fn model_preview_data(&self, _: AssetId) -> Option<Arc<ModelPreviewData>> {
-            None
+            self.preview.clone()
         }
         fn model_preview_error(&self, _: AssetId) -> Option<&str> {
-            Some("模型资源版本身份不匹配")
+            self.preview_error
         }
         fn image_preview(&self, _: AssetId) -> Option<&ImagePreview> {
             None
@@ -1090,6 +1119,9 @@ mod tests {
                 references: vec![],
             },
             lease: None,
+            author_error: None,
+            preview: None,
+            preview_error: Some("模型资源版本身份不匹配"),
         };
         let mut ui = DeclarativeUi::new_with_theme(
             "<DockPanel/>",
@@ -1111,6 +1143,158 @@ mod tests {
         port.author.project_revision = ProjectRevision::new(2);
         doc.sync(&mut ui, &mut port, asset, true);
         assert_eq!(doc.particle_phase(), phase);
+    }
+
+    #[test]
+    fn external_particle_preview_retires_stale_frames_and_recovers_at_the_same_revision() {
+        use cell_3d::asset::{AssetData, AssetDocument};
+        let snapshot = crate::effect_preview::tests::fixture();
+        let asset = snapshot.root.asset;
+        let effect = snapshot.effects[&snapshot.root].as_ref().clone();
+        let definition = AssetDocument::new(AssetData::Effect(effect))
+            .encode()
+            .unwrap();
+        let authorized = Arc::new(ModelPreviewData::Effect(snapshot.clone()));
+        let mut port = PagedParticlePort {
+            author: ProjectAuthorDocument {
+                project: snapshot.project,
+                asset,
+                project_revision: snapshot.project_revision,
+                saved_revision: Some(snapshot.root.revision),
+                document: cell_project::ProjectWorkingCopy {
+                    domain: "cell.effect".into(),
+                    revision: 1,
+                    bytes: Arc::new(definition).into(),
+                    dirty: false,
+                },
+                references: vec![],
+            },
+            lease: None,
+            author_error: None,
+            preview: Some(authorized.clone()),
+            preview_error: None,
+        };
+        let mut ui = DeclarativeUi::new_with_theme(
+            "<DockPanel/>",
+            "",
+            &eui::WidgetFactoryRegistry::new(),
+            Default::default(),
+            eui::Theme::dark(),
+            eui::font::FontAtlas::default(),
+        )
+        .unwrap();
+        let (_, mut doc) = EffectDocument::new();
+        let restore =
+            |doc: &mut EffectDocument, port: &mut PagedParticlePort, ui: &mut DeclarativeUi| {
+                port.author_error = None;
+                port.preview_error = None;
+                port.preview = Some(authorized.clone());
+                doc.sync(ui, port, asset, true);
+                assert!(doc.particle_toolbar_state().ready);
+                assert!(doc.error.is_none());
+                doc.seek_particle_phase(137.5 / 960.);
+                assert_eq!(doc.preview.surface_count(), 1);
+            };
+        let unavailable = |doc: &EffectDocument, expected: &str| {
+            assert_eq!(doc.particle_status_summary(), expected);
+            assert!(!doc.particle_toolbar_state().ready);
+            assert!(!doc.is_playing());
+            assert_eq!(doc.preview.surface_count(), 0);
+        };
+        restore(&mut doc, &mut port, &mut ui);
+        let mut missing = snapshot.clone();
+        Arc::make_mut(&mut missing).textures.clear();
+        port.preview = Some(Arc::new(ModelPreviewData::Effect(missing)));
+        doc.sync(&mut ui, &mut port, asset, true);
+        unavailable(&doc, "粒子错误：特效贴图缺失");
+
+        restore(&mut doc, &mut port, &mut ui);
+        port.preview = None;
+        port.preview_error = Some("无权读取贴图");
+        doc.sync(&mut ui, &mut port, asset, true);
+        unavailable(&doc, "粒子错误：无权读取贴图");
+
+        restore(&mut doc, &mut port, &mut ui);
+        port.preview = None;
+        doc.sync(&mut ui, &mut port, asset, true);
+        unavailable(&doc, "正在加载…");
+
+        restore(&mut doc, &mut port, &mut ui);
+        // An old resource receipt must not override a newer denial for its author.
+        port.author_error = Some("无权读取特效");
+        doc.sync(&mut ui, &mut port, asset, true);
+        unavailable(&doc, "粒子错误：无权读取特效");
+        restore(&mut doc, &mut port, &mut ui);
+
+        // The same asset id in a late receipt cannot authorize a new project revision.
+        port.author.project_revision = ProjectRevision::new(4);
+        doc.sync(&mut ui, &mut port, asset, true);
+        unavailable(&doc, "正在加载…");
+        let mut current = snapshot;
+        Arc::make_mut(&mut current).project_revision = port.author.project_revision;
+        port.preview = Some(Arc::new(ModelPreviewData::Effect(current)));
+        doc.sync(&mut ui, &mut port, asset, true);
+        assert_eq!(doc.preview.surface_count(), 1);
+        assert!(doc.error.is_none());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a native GPU"]
+    fn external_particle_preview_unregisters_retired_gpu_image() {
+        let context = pollster::block_on(async {
+            let instance = Arc::new(wgpu::Instance::new(
+                wgpu::InstanceDescriptor::new_without_display_handle(),
+            ));
+            let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+            eprintln!("Particle preview GPU: {:?}", adapter.get_info());
+            let (device, queue) = adapter
+                .request_device(&wgpu::DeviceDescriptor {
+                    required_limits: wgpu::Limits::downlevel_defaults()
+                        .using_resolution(adapter.limits()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            render::RenderContext::new(instance, device, queue, None, None)
+        });
+        let scope = context
+            .device()
+            .push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut renderer =
+            render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let images = renderer.external_images_mut();
+        let ui = DeclarativeUi::new_with_theme(
+            "<DockPanel/>",
+            "",
+            &eui::WidgetFactoryRegistry::new(),
+            Default::default(),
+            eui::Theme::dark(),
+            eui::font::FontAtlas::default(),
+        )
+        .unwrap();
+        let (_, mut doc) = EffectDocument::new();
+        doc.active = true;
+        doc.preview
+            .set_source(crate::effect_preview::tests::fixture())
+            .unwrap();
+        doc.preview
+            .sample(cell_3d::runtime::TimeSample::from_ticks(137.5, 0).unwrap())
+            .unwrap();
+        let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::splat(192.));
+        crate::preview_resource_frame::settle(&context, images, |frame| {
+            doc.preview.encode(frame, doc.image, bounds)?;
+            Ok(frame.images.get(doc.image).is_some()
+                && doc.gpu_frame_demand() == Default::default())
+        });
+        assert!(images.get(doc.image).is_some());
+        doc.retire_particle_preview(Some("无权读取贴图".into()));
+        crate::preview_resource_frame::settle(&context, images, |frame| {
+            doc.encode(&ui, frame);
+            assert!(frame.images.get(doc.image).is_none());
+            Ok(true)
+        });
+        assert!(pollster::block_on(scope.pop()).is_none());
     }
 
     #[test]

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101d29">
+  <title>Cell · 流体试验场</title>
+  <link data-trunk rel="rust" data-target-name="cell_fluid_lab" data-wasm-opt="0">
+  <style>
+    html, body, canvas { width: 100%; height: 100%; margin: 0; display: block; overflow: hidden; background: #101d29; }
+    #workbench-startup-status { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; color: #e7e3de; font: 16px system-ui; pointer-events: none; }
+    #workbench-startup-status[data-stage="ready"] { display: none; }
+  </style>
+</head>
+<body>
+  <div id="workbench-startup-status" role="status">
+    <strong>流体试验场</strong>
+    <span id="workbench-startup-status-text">正在初始化 WebGPU…</span>
+  </div>
+</body>
+</html>

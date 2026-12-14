@@ -1001,6 +1001,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "cell_fluid"
+version = "0.1.0"
+
+[[package]]
+name = "cell_fluid_lab"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "cell_fluid",
+ "cell_icons",
+ "eui",
+ "eui_components",
+ "eui_winit",
+ "math",
+ "pollster",
+ "wasm-bindgen",
+ "web-time",
+ "wgpu",
+]
+
+[[package]]
 name = "cell_function_numeric_fixture"
 version = "0.1.0"
 dependencies = [

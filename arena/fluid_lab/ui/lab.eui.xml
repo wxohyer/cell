@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<DockPanel class="root" padding="0">
+  <Top size="64">
+    <Frame class="bar"><DockPanel class="toolbar">
+      <Left size="164"><Label class="brand" text="Fluid Lab"/></Left>
+      <Right size="268"><HBox class="tools">
+        <Select id="view" class="picker mode" value="surface">
+          <Option value="surface" label="水面着色"/>
+          <Option value="depth" label="水深分布"/>
+          <Option value="velocity" label="流速分布"/>
+          <Option value="grid" label="计算网格"/>
+        </Select>
+        <Button id="camera" class="btn fit" icon-ref="cell/navigation/fit-view" text="重置视角" on-click="camera"/>
+      </HBox></Right>
+      <Center><HBox class="tools">
+        <Select id="scene" class="picker preset" value="ripples">
+          <Option value="still" label="静水池"/>
+          <Option value="ripples" label="水面波纹"/>
+          <Option value="dam" label="水坝开闸"/>
+          <Option value="baffle" label="挡板绕流"/>
+          <Option value="inlet" label="注水与排水"/>
+        </Select>
+        <Button id="play" class="btn main" icon-ref="cell/actions/pause" text="暂停" on-click="play"/>
+        <Button id="step" class="btn" icon-ref="cell/actions/step-over" text="单步" on-click="step"/>
+        <Button id="reset" class="btn" icon-ref="cell/actions/reset" text="重启" on-click="reset"/>
+      </HBox></Center>
+    </DockPanel></Frame>
+  </Top>
+  <Bottom size="36">
+    <Frame class="bar"><DockPanel class="status">
+      <Right size="250"><Label class="small" bind="performance"/></Right>
+      <Center><Label class="notice" bind="notice"/></Center>
+    </DockPanel></Frame>
+  </Bottom>
+  <Right size="292">
+    <Frame class="side"><ScrollView class="scroll" padding="0" horizontal-scroll="false">
+      <VBox class="panel">
+        <VBox class="section">
+          <Label class="heading" text="模拟区域"/>
+          <Label class="small" text="8 × 8 m　 平底水槽　 60 Hz"/>
+          <Select id="resolution" class="picker" value="128">
+            <Option value="64" label="64 × 64　精简"/>
+            <Option value="128" label="128 × 128　标准"/>
+            <Option value="256" label="256 × 256　精细"/>
+          </Select>
+        </VBox>
+        <VBox class="section">
+          <Label class="heading" text="水流控制"/>
+          <HBox><Label class="key" text="入口流量"/><Label class="value" bind="inflowText"/></HBox>
+          <Slider id="inflow" class="slider" bind="inflow" min="0" max="2" value="0"/>
+          <HBox><Label class="key" text="出口流量"/><Label class="value" bind="outflowText"/></HBox>
+          <Slider id="outflow" class="slider" bind="outflow" min="0" max="2" value="0"/>
+          <HBox><Label class="key" text="X 轴加速度"/><Label class="value" bind="axText"/></HBox>
+          <Slider id="ax" class="slider" bind="ax" min="-2" max="2" value="0"/>
+          <HBox><Label class="key" text="Z 轴加速度"/><Label class="value" bind="azText"/></HBox>
+          <Slider id="az" class="slider" bind="az" min="-2" max="2" value="0"/>
+          <HBox><Label class="key" text="阻尼系数"/><Label class="value" bind="dragText"/></HBox>
+          <Slider id="drag" class="slider" bind="drag" min="0" max="2" value="0.12"/>
+        </VBox>
+        <VBox class="section">
+          <Label class="heading" text="水面扰动"/>
+          <Checkbox id="repeat" class="toggle" text="每 2 秒施加扰动" bind="repeat" checked="true"/>
+          <Button id="pulse" class="btn pulse" text="施加一次扰动" on-click="pulse"/>
+        </VBox>
+        <VBox class="section">
+          <Label class="heading" text="水量平衡"/>
+          <HBox><Label class="key" text="累计注入"/><Label class="value" bind="added"/></HBox>
+          <HBox><Label class="key" text="累计排出"/><Label class="value" bind="removed"/></HBox>
+          <HBox><Label class="key" text="守恒误差"/><Label class="value" bind="error"/></HBox>
+        </VBox>
+      </VBox>
+    </ScrollView></Frame>
+  </Right>
+  <Center><DockPanel padding="0">
+    <Bottom size="82"><Frame class="metrics"><HBox class="strip">
+      <VBox slot-grow="1"><Label class="small" text="模拟时间"/><Label class="number accent" bind="time"/></VBox>
+      <VBox slot-grow="1"><Label class="small" text="总水量"/><Label class="number" bind="volume"/></VBox>
+      <VBox slot-grow="1"><Label class="small" text="最大水深"/><Label class="number" bind="depth"/></VBox>
+      <VBox slot-grow="1"><Label class="small" text="峰值流速"/><Label class="number" bind="speed"/></VBox>
+      <VBox slot-grow="1"><Label class="small" text="求解耗时 P95"/><Label class="number" bind="cost"/></VBox>
+    </HBox></Frame></Bottom>
+    <Center><ImageViewport id="viewport" alt="浅水模拟，单击水面施加扰动，拖动旋转，滚轮缩放"/></Center>
+  </DockPanel></Center>
+</DockPanel>

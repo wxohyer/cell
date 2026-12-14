@@ -1,0 +1,29 @@
+[package]
+name = "cell_fluid_lab"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "fluid-lab"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+bytemuck = { workspace = true }
+cell_fluid = { workspace = true }
+cell_icons = { workspace = true, features = ["builtin"] }
+eui = { path = "../../eui" }
+eui_components = { workspace = true }
+eui_winit = { workspace = true }
+math = { path = "../../math" }
+web-time = { workspace = true }
+wgpu = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+pollster = { workspace = true }

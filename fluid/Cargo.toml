@@ -1,0 +1,9 @@
+[package]
+name = "cell_fluid"
+version = "0.1.0"
+edition = "2024"
+description = "Bounded CPU shallow-water simulation for Cell"
+readme = "README.md"
+
+[lib]
+path = "src/lib.rs"

@@ -15,6 +15,7 @@ members = [
     "graphics",
     "render",
     "fire",
+    "fluid",
     "blueprint",
     "blueprint_codec",
     "blueprint_definition",
@@ -61,6 +62,7 @@ members = [
     "arena/sdf",
     "arena/gaussian_splatting",
     "arena/fire_lab",
+    "arena/fluid_lab",
     "arena/fire_editor",
     "arena/altas",
     "arena/console",
@@ -80,6 +82,7 @@ resolver = "3"
 
 [workspace.dependencies]
 cell_fire = { path = "fire" }
+cell_fluid = { path = "fluid" }
 cell_perf = { path = "perf" }
 cell_editor = { path = "app/cell_editor" }
 cell_editor_protocol = { path = "editor/protocol" }
@@ -264,6 +267,13 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.cell_fire_lab]
+opt-level = 2
+
+# 浅水试验场在开发构建中也按 60 Hz 的固定步运行。
+[profile.dev.package.cell_fluid]
+opt-level = 3
+
+[profile.test.package.cell_fluid]
 opt-level = 2
 
 [profile.test.package.eui]

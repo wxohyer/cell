@@ -1,0 +1,39 @@
+Label { padding: 0; color: #e2eaf4; font-size: 13; }
+HBox, VBox { padding: 0; spacing: 6; background: #00000000; border-color: none; }
+.root { background: #101d29; }
+.bar, .side, .metrics { padding: 0; background: #162332; border-color: #293b4b; border-width: 1; corner-radius: 0; }
+.toolbar { padding: 13 20; }
+.brand { font-size: 23; font-weight: 600; color: #75e4ed; }
+.tools { spacing: 10; }
+.btn {
+  width: 86; height: 36; min-height: 36; padding: 5 9;
+  font-size: 13; color: #e0edf6; background: #22364a; background-hover: #31485d;
+  border-color: #354b60; border-width: 1; corner-radius: 7;
+}
+.main { color: #092f38; background: #73dfe6; background-hover: #9ceff2; border-color: #73dfe6; }
+.fit { width: 112; }
+.pulse { width: 242; background: #1a414e; background-hover: #225665; color: #89ebed; border-color: #316370; }
+.picker {
+  width: 242; height: 36; min-height: 36; padding: 6 12; font-size: 13;
+  background: #101c29; color: #e1eef7; border-color: #3b5265; border-width: 1;
+  popup-background: #1d3041; popup-border-color: #41546c;
+  hover-background: #2a4053; selected-background: #1a5360; corner-radius: 6;
+}
+.preset { width: 150; }
+.mode { width: 146; }
+.side, .panel, .scroll { background: #152231; }
+.scroll { border-width: 0; }
+.panel { padding: 18 22; spacing: 17; }
+.section { spacing: 6; }
+.heading { font-size: 15; font-weight: 600; color: #f1f7ff; padding: 2 0; }
+.key { min-width: 119; color: #b8cada; }
+.value, .notice { color: #7cdce5; }
+.toggle { font-size: 13; color: #bfd1df; padding: 1 0; }
+.slider { width: 242; height: 20; track-color: #34485c; fill-color: #4bbdcc; handle-color: #ddfbff; }
+.metrics { background: #13202e; }
+.strip { padding: 16 24; spacing: 16; }
+.small { font-size: 12; color: #98b0c5; }
+.number { font-size: 19; color: #ebf5ff; }
+.accent { color: #76e1eb; }
+.status { padding: 7 20; }
+.notice { font-size: 12; }

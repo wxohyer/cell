@@ -10,7 +10,7 @@ use cell_fire::{
         fire_simulation::{FIXED_DT, FireSimulation, SimulationStats},
         options::SimulationGrid,
         scene_lights::ScenePointLight,
-        scene_volume_renderer::SceneVolumeRenderer,
+        scene_volume_renderer::{SceneVolumeRenderer, joint::JointMedium},
     },
 };
 use math::core::{Affine3d, Mat4, Vec4};
@@ -181,11 +181,26 @@ impl FirePreview {
         encoder: &mut wgpu::CommandEncoder,
         camera: StaticCamera,
         local_to_world: [[f64; 4]; 4],
-        mut tint: [f32; 4],
+        tint: [f32; 4],
         color: &wgpu::TextureView,
         depth: &wgpu::TextureView,
         ray_step_limit: Option<u32>,
     ) -> Result<()> {
+        let (view, tint) = self.transformed_view(camera, local_to_world, tint, color, depth)?;
+        self.volume.set_camera_ray_step_limit(ray_step_limit);
+        let result = self.encode_tinted(scene, encoder, &view, tint);
+        self.volume.set_camera_ray_step_limit(None);
+        result
+    }
+
+    fn transformed_view<'a>(
+        &self,
+        camera: StaticCamera,
+        local_to_world: [[f64; 4]; 4],
+        mut tint: [f32; 4],
+        color: &'a wgpu::TextureView,
+        depth: &'a wgpu::TextureView,
+    ) -> Result<(VolumeView<'a>, [f32; 4])> {
         ensure!(
             self.format == wgpu::TextureFormat::Rgba16Float,
             "场景烟火要求线性 HDR 目标"
@@ -206,10 +221,38 @@ impl FirePreview {
             ambient: [0.1, 0.1, 0.1, 0.15],
             material_params: [0.; 4],
         };
-        self.volume.set_camera_ray_step_limit(ray_step_limit);
-        let result = self.encode_tinted(scene, encoder, &view, tint);
-        self.volume.set_camera_ray_step_limit(None);
-        result
+        Ok((view, tint))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_joint_transformed(
+        &mut self,
+        scene: &FireSimulation,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: StaticCamera,
+        local_to_world: [[f64; 4]; 4],
+        tint: [f32; 4],
+        color: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        ray_step_limit: Option<u32>,
+    ) -> Result<Option<JointMedium>> {
+        let (view, tint) = self.transformed_view(camera, local_to_world, tint, color, depth)?;
+        let mut matrix = scene_to_local(camera, local_to_world)?
+            .columns()
+            .map(|[x, y, z]| [x as f32, y as f32, z as f32, 0.]);
+        matrix[3][3] = 1.;
+        self.begin_volume(scene, &view)?;
+        let solver = self.solver.as_ref().context("稀疏烟火预览尚未准备")?;
+        self.volume.prepare_joint(
+            &self.queue,
+            encoder,
+            scene,
+            solver,
+            &view,
+            matrix,
+            tint,
+            ray_step_limit,
+        )
     }
 
     pub(crate) fn scattering_target(
@@ -271,6 +314,13 @@ impl FirePreview {
         view: &VolumeView<'_>,
         tint: [f32; 4],
     ) -> Result<()> {
+        self.begin_volume(scene, view)?;
+        let solver = self.solver.as_ref().context("稀疏烟火预览尚未准备")?;
+        self.volume.set_instance_tint(tint);
+        scene.encode_volume(&self.queue, encoder, solver, &mut self.volume, view)
+    }
+
+    fn begin_volume(&mut self, scene: &FireSimulation, view: &VolumeView<'_>) -> Result<()> {
         let solver = self.solver.as_ref().context("稀疏烟火预览尚未准备")?;
         ensure!(
             solver.grid() == scene.grid(),
@@ -283,8 +333,7 @@ impl FirePreview {
             self.volume.invalidate();
         }
         self.encoded_unconfirmed = true;
-        self.volume.set_instance_tint(tint);
-        scene.encode_volume(&self.queue, encoder, solver, &mut self.volume, view)
+        Ok(())
     }
 
     pub fn submitted(&mut self) {
@@ -388,15 +437,19 @@ pub(crate) fn scene_to_local(
         .context("烟火锚点不可逆")
 }
 
+pub(crate) fn scene_inverse(camera: StaticCamera) -> Result<Mat4> {
+    let [a, b, c, d] = camera.view_projection.map(Vec4::from);
+    Mat4::from_cols(a, b, c, d)
+        .try_inverse()
+        .context("烟火相机不可逆")
+}
+
 fn scene_projection(
     camera: StaticCamera,
     local_to_world: [[f64; 4]; 4],
 ) -> Result<([[f32; 4]; 4], [f32; 4])> {
     let to_local = scene_to_local(camera, local_to_world)?;
-    let [a, b, c, d] = camera.view_projection.map(Vec4::from);
-    let inverse = Mat4::from_cols(a, b, c, d)
-        .try_inverse()
-        .context("烟火相机不可逆")?;
+    let inverse = scene_inverse(camera)?;
     let offset = to_local.columns()[3];
     let clip_to_local = inverse.to_cols_array_2d().map(|[x, y, z, w]| {
         let [x, y, z] = to_local.transform_vector([x, y, z].map(f64::from));

@@ -142,11 +142,14 @@ Apple M4/Metal 8项实际GPU回归通过，同测试体wasm编译通过。它们
 
 ## 稀疏烟火
 
-Scene 和 Prefab 的 [SceneFireRenderer](../src/fire_scene/runtime.rs) 与解析特效读取同一组冻结输入。
-视图使用独立的 FirePreview，按局部锚点到相机的深度从远到近合成烟火，再绘制解析特效。
-在单采样 Rgba16Float 上保持目标 alpha，通过 Depth32Float 将体积积分限制在不透明表面之前。
-透视和正交相机使用同一个局部空间逆投影，支持锚点旋转、镜像和非均匀缩放。
-相互穿插的透明层没有逐像素联合排序。
+Scene、Prefab 和运行视图的 [SceneFireRenderer](../src/fire_scene/runtime.rs) 消费同一组冻结输入。各域独立求解。单域沿用原有射线或深度切片路径。多域按实例和系统身份稳定准入，使用[联合相机射线](../../fire/src/engine/shaders/volume-joint.wgsl)。从透视或正交近裁面出发，按各域稀疏盒出入口分段，相同深度同时处理，跳过真空与零长区间。每段按最细有效步长分配样本，累加局部光程加权的消光、散射与自发光，再统一积算透射率。仿射逆变换保留镜像、非均匀缩放与相机位于域内的情形。Depth32Float 裁掉不透明表面后方的光程，线性 Rgba16Float 只混合 RGB，保留目标 alpha。其后绘制解析特效，透明网格、玻璃和粒子不参加烟域联合积分。
+
+[联合合成器](../../fire/src/library/scene_volume_renderer/joint.rs) 每域绑定原有场、烟和入射光三张纹理，四域加共享页表、光谱、深度及低分辨率结果共 16 个采样纹理槽。逐帧在 GPU 复制有效页表行，最多 512 个稀疏盒、64 MiB 页表。混档取最细分辨率。低分辨率中间图最多 32 MiB，超额直接全分辨率积分。清屏深度使用过滤后结果，有不透明深度的像素按原始深度重新积分。回归使用固定种子 202602、第 6 步，在真实稀疏场上反转槽位，分别打印重叠区及边缘的半精度误差。
+
+```sh
+cargo test --locked -p cell_fire --lib joint_pages
+cargo test --locked -p render --lib fire_joint_camera -- --include-ignored --nocapture --test-threads=1
+```
 
 启用「照亮场景」时，几何绘制前先按发射器归约同一模拟步的发光体素。归约使用体积着色的温度光谱、烟尘、颜色和亮度。
 [灯光打包](../src/fire_scene/lighting.wgsl) 在 GPU 上把亮度加权中心变换到相机相对坐标，将线性 RGB 积分转换为点光的颜色和强度。实例颜色、透明度、强度及「照明强度」同时影响结果。缩放以等体积尺度的平方调整光强。

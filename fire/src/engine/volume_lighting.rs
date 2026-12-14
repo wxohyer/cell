@@ -284,7 +284,7 @@ impl VolumeLighting {
                 [PAGE_COLUMNS, page_rows.next_power_of_two().min(limit), 1],
                 wgpu::TextureDimension::D2,
                 wgpu::TextureFormat::R32Float,
-                box_usage | wgpu::TextureUsages::STORAGE_BINDING,
+                box_usage | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
             );
             let boxes = texture(
                 &self.device,

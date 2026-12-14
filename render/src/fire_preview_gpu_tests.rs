@@ -191,6 +191,69 @@ fn compose(
     opaque_depth: f32,
     draw: Option<SceneDraw>,
 ) -> Vec<[u16; 3]> {
+    let pixels = compose_with(domain, opaque_depth, |encoder, color_view, depth_view| {
+        let device = domain.device();
+        if let Some(draw) = draw {
+            if draw.mask_left {
+                let plane =
+                    matrix(draw.camera.view_projection).mul_vec4(Vec4::new(0., 0., 1.5, 1.));
+                mask_left(device, encoder, depth_view, plane.z / plane.w);
+            }
+            let anchor = [
+                [0., 0.75, 0., 0.],
+                [-1., 0., 0., 0.],
+                [0., 0., 0.8, 0.],
+                [ORIGIN[0] + 0.7, ORIGIN[1], ORIGIN[2], 1.],
+            ];
+            preview
+                .encode_transformed(
+                    scene,
+                    encoder,
+                    draw.camera,
+                    anchor,
+                    draw.tint,
+                    color_view,
+                    depth_view,
+                )
+                .unwrap();
+        } else {
+            let camera = Mat4::look_at_rh(
+                Point3::new(0.0, 0.7, 3.0),
+                Point3::new(0.0, 0.7, 0.0),
+                Vec3::Y,
+            );
+            let inverse = Mat4::perspective_rh(0.75, 1.0, 0.05, 12.0)
+                .mul_mat4(&camera)
+                .inverse()
+                .unwrap()
+                .to_cols_array_2d();
+            preview
+                .encode(
+                    scene,
+                    encoder,
+                    &VolumeView {
+                        inverse_view_projection: inverse,
+                        size: [SIZE; 2],
+                        color: color_view,
+                        depth: depth_view,
+                        sunlight: [0.0, 1.0, 0.0, 0.0],
+                        sunlight_color: [0.0; 4],
+                        ambient: [0.0; 4],
+                        material_params: [0.0; 4],
+                    },
+                )
+                .unwrap();
+        }
+    });
+    preview.submitted();
+    pixels
+}
+
+fn compose_with(
+    domain: &DeviceResources,
+    opaque_depth: f32,
+    encode: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView, &wgpu::TextureView),
+) -> Vec<[u16; 3]> {
     use wgpu::{BufferUsages, TextureFormat, TextureUsages as Usage};
 
     let device = domain.device();
@@ -239,56 +302,7 @@ fn compose(
         }),
         ..Default::default()
     }));
-    if let Some(draw) = draw {
-        if draw.mask_left {
-            let plane = matrix(draw.camera.view_projection).mul_vec4(Vec4::new(0., 0., 1.5, 1.));
-            mask_left(device, &mut encoder, &depth_view, plane.z / plane.w);
-        }
-        let anchor = [
-            [0., 0.75, 0., 0.],
-            [-1., 0., 0., 0.],
-            [0., 0., 0.8, 0.],
-            [ORIGIN[0] + 0.7, ORIGIN[1], ORIGIN[2], 1.],
-        ];
-        preview
-            .encode_transformed(
-                scene,
-                &mut encoder,
-                draw.camera,
-                anchor,
-                draw.tint,
-                &color_view,
-                &depth_view,
-            )
-            .unwrap();
-    } else {
-        let camera = Mat4::look_at_rh(
-            Point3::new(0.0, 0.7, 3.0),
-            Point3::new(0.0, 0.7, 0.0),
-            Vec3::Y,
-        );
-        let inverse = Mat4::perspective_rh(0.75, 1.0, 0.05, 12.0)
-            .mul_mat4(&camera)
-            .inverse()
-            .unwrap()
-            .to_cols_array_2d();
-        preview
-            .encode(
-                scene,
-                &mut encoder,
-                &VolumeView {
-                    inverse_view_projection: inverse,
-                    size: [SIZE; 2],
-                    color: &color_view,
-                    depth: &depth_view,
-                    sunlight: [0.0, 1.0, 0.0, 0.0],
-                    sunlight_color: [0.0; 4],
-                    ambient: [0.0; 4],
-                    material_params: [0.0; 4],
-                },
-            )
-            .unwrap();
-    }
+    encode(&mut encoder, &color_view, &depth_view);
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("共享烟火回归读回"),
         size: u64::from(ROW_BYTES * SIZE),
@@ -310,7 +324,6 @@ fn compose(
     domain
         .submit_tracked(encoder.finish(), domain.new_frame().unwrap())
         .unwrap();
-    preview.submitted();
     let (sender, receiver) = std::sync::mpsc::channel();
     let bytes = readback.slice(..);
     bytes.map_async(wgpu::MapMode::Read, move |result| {
@@ -319,7 +332,13 @@ fn compose(
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,
-            timeout: Some(Duration::from_secs(10)),
+            timeout: Some(Duration::from_secs(
+                if std::env::var_os("CELL_LIGHT_QA_TIMEOUT_SECS").is_some() {
+                    180
+                } else {
+                    10
+                },
+            )),
         })
         .unwrap();
     receiver.recv().unwrap().unwrap();
@@ -393,4 +412,170 @@ fn mask_left(
     pass.set_pipeline(&pipeline);
     pass.set_scissor_rect(0, 0, SIZE / 2, SIZE);
     pass.draw(0..3, 0..1);
+}
+
+/// Exercise real sparse fields at one frozen step. Reverse the GPU slots
+/// themselves so the host's stable admission order cannot mask an order bug.
+#[test]
+#[ignore = "需要支持稀疏烟火的 GPU 及 HDR 回读"]
+fn fire_joint_camera_mixes_coincident_disjoint_and_mirrored_domains() {
+    use cell_fire::library::scene_volume_renderer::joint::JointVolumeRenderer;
+    pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_features: OPTIONAL_FEATURES,
+                required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let domain = DeviceResources::new(instance, device, queue, DeviceBudgetLimits::default());
+        let validation = domain
+            .device()
+            .push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut joint = JointVolumeRenderer::new(domain.device(), domain.queue()).unwrap();
+        let mut solvers = Vec::new();
+        for _ in 0..4 {
+            let mut preview = FirePreview::new(
+                domain.device(),
+                domain.queue(),
+                FORMAT,
+                FirePreviewLimits::default(),
+            )
+            .unwrap();
+            let mut options = SimulationOptions::default();
+            options.grid.max_voxels = 65_536;
+            options.flame.brightness = 0.;
+            options.smoke.color = [0.5; 3];
+            options.rendering.ray_steps = 64;
+            let mut scene = FireSimulation::new(
+                SimulationGrid {
+                    brick_size: BrickSize::Eight,
+                    voxel_size: 0.08,
+                    seed: 202602,
+                    ..Default::default()
+                },
+                options,
+            )
+            .unwrap();
+            let mut smoke = EmitterOptions::preset(EmitterKind::Smoke);
+            smoke.emission.heat = 0.;
+            scene
+                .add_emitter(smoke, RigidTransform::translation([0., 0.65, 0.]).unwrap())
+                .unwrap();
+            for _ in 0..6 {
+                assert!(preview.step(&mut scene).unwrap());
+            }
+            solvers.push((preview, scene));
+        }
+        for (count, ortho, half, spacing, z) in [
+            (2, false, false, 0., 0.), // exact overlap
+            (2, true, true, 0.13, 0.),
+            (2, true, false, 0.70, 0.),    // separated
+            (4, false, true, 0.10, 0.),    // mirrored non-uniform scales
+            (4, false, false, 0.05, 2.95), // near plane inside smoke
+        ] {
+            let camera = camera(ortho, 12.);
+            let mut sample = |reverse: bool, mask: bool| {
+                let pixels = compose_with(&domain, 1., |encoder, color, depth| {
+                    if mask {
+                        mask_left(domain.device(), encoder, depth, 0.);
+                    }
+                    let mut media = Vec::new();
+                    for (i, (preview, scene)) in solvers.iter_mut().take(count).enumerate() {
+                        let mut options = scene.options();
+                        options.rendering.half_resolution = half;
+                        scene.configure(options).unwrap();
+                        preview.begin_scene_frame();
+                        let tint = if i % 2 == 0 {
+                            [1., 0., 0., 1.]
+                        } else {
+                            [0., 0., 1., 1.]
+                        };
+                        let x = if i % 2 == 0 { spacing } else { -spacing };
+                        let anchor = [
+                            [if i < 2 { 1. } else { -0.8 }, 0., 0., 0.],
+                            [0., 1., 0., 0.],
+                            [0., 0., if i < 2 { 1. } else { 1.5 }, 0.],
+                            [ORIGIN[0] + x, ORIGIN[1] - 0.65, ORIGIN[2] + z, 1.],
+                        ];
+                        media.push(
+                            preview
+                                .prepare_joint_transformed(
+                                    scene,
+                                    encoder,
+                                    camera,
+                                    anchor,
+                                    tint,
+                                    color,
+                                    depth,
+                                    Some(64),
+                                )
+                                .unwrap()
+                                .unwrap(),
+                        );
+                    }
+                    if reverse {
+                        media.reverse();
+                    }
+                    joint
+                        .encode(
+                            encoder,
+                            scene_inverse(camera).unwrap().to_cols_array_2d(),
+                            color,
+                            depth,
+                            &media,
+                        )
+                        .unwrap();
+                });
+                for (preview, _) in solvers.iter_mut().take(count) {
+                    preview.submitted();
+                }
+                pixels
+            };
+            let open = sample(false, false);
+            let reversed = sample(true, false);
+            let masked = sample(false, true);
+            let mut overlap = 0;
+            let mut max_ulp = [0; 2];
+            for (i, (&rgb, &other)) in open.iter().zip(&reversed).enumerate() {
+                let both = rgb[0] > 0 && rgb[2] > 0;
+                overlap += usize::from(both);
+                for c in 0..3 {
+                    assert!(rgb[c] < 0x7c00, "非有限或负辐亮度");
+                    let error = &mut max_ulp[usize::from(!both)];
+                    *error = (*error).max(rgb[c].abs_diff(other[c]));
+                }
+                if spacing == 0. {
+                    assert_eq!(rgb[0], rgb[2], "重合的红蓝烟必须对称");
+                }
+                assert_eq!(
+                    masked[i],
+                    if i % (SIZE as usize) < SIZE as usize / 2 {
+                        [0; 3]
+                    } else {
+                        rgb
+                    }
+                );
+            }
+            eprintln!(
+                "joint domains={count} ortho={ortho} half={half} x={spacing} z={z} overlap={overlap} max_ulp[overlap,edge]={max_ulp:?}"
+            );
+            assert!(
+                max_ulp.iter().all(|&x| x <= 2),
+                "反转槽位后重叠区或边缘颜色变化"
+            );
+            if spacing < 0.5 {
+                assert!(overlap > 0);
+            } else {
+                assert_eq!(overlap, 0);
+                assert!(open.iter().any(|rgb| rgb[0] > 0) && open.iter().any(|rgb| rgb[2] > 0));
+            }
+        }
+        assert!(validation.pop().await.is_none());
+    });
 }

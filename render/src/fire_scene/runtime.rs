@@ -14,6 +14,7 @@ use cell_3d::{
 };
 use cell_fire::engine::scattering::transport::{MAX_MEDIA, SmokeTransport};
 use cell_fire::library::fire_simulation::{FIXED_DT, FireSimulation};
+use cell_fire::library::scene_volume_renderer::joint::JointVolumeRenderer;
 
 /// Limit the number of independent sparse grids per view, including mounted prefabs.
 pub const MAX_SCENE_FIRE_SYSTEMS: usize = cell_3d::effects::MAX_FIRE_SYSTEMS;
@@ -126,6 +127,7 @@ pub struct SceneFireRenderer {
     quality: Option<(QualityProfile, QualityProfile)>,
     packer: Option<LightPacker>,
     transport: Option<SmokeTransport>,
+    joint: Option<JointVolumeRenderer>,
     encoded: bool,
     dirty: bool,
     warning: Option<String>,
@@ -157,6 +159,7 @@ impl SceneFireRenderer {
             self.warning = Some(reason);
         }
         self.layers.clear();
+        self.joint = None;
         self.transport = None;
         self.dirty = false;
         self.encoded = false;
@@ -265,7 +268,23 @@ impl SceneFireRenderer {
                 next.push(layer);
             }
         }
+        // Keep emitter admission, scattering slots and the coefficient sum
+        // independent of snapshot iteration order and camera motion.
+        next.sort_by(|a, b| (a.instance, &a.draw.system).cmp(&(b.instance, &b.draw.system)));
         self.layers = next;
+        let ready = self
+            .layers
+            .iter()
+            .filter(|l| l.step != 0 && !l.rewind() && l.draw.tint[3] > 0.)
+            .count();
+        if ready < 2 {
+            self.joint = None;
+        } else if self.joint.is_none() {
+            self.joint = Some(
+                JointVolumeRenderer::new(context.device(), context.queue())
+                    .map_err(|e| e.to_string())?,
+            );
+        }
         // A non-luminous grid still receives directional and neighbouring fire light.
         let emits = |layer: &Layer| {
             let light = layer.draw.definition.lighting;
@@ -367,20 +386,12 @@ impl SceneFireRenderer {
         if let Some(transport) = &mut self.transport {
             transport.encode(encoder);
         }
-        // Composite the more distant grids first. The scene's opaque depth clips each ray.
-        let distance = |l: &Layer| {
-            let p = l.draw.local_to_world[3];
-            (0..3)
-                .map(|i| (p[i] - camera.origin[i]) * camera.forward[i])
-                .sum::<f64>()
-        };
-        self.layers
-            .sort_by(|a, b| distance(b).total_cmp(&distance(a)));
+        let mut media = Vec::new();
         let (requested, effective) = self
             .quality
             .unwrap_or((QualityProfile::High, QualityProfile::High));
         for layer in &mut self.layers {
-            if layer.step == 0 || layer.rewind() {
+            if layer.step == 0 || layer.rewind() || layer.draw.tint[3] == 0. {
                 continue;
             }
             let budget = FireRayBudget::resolve(
@@ -388,23 +399,48 @@ impl SceneFireRenderer {
                 effective,
                 layer.scene.options().rendering.ray_steps,
             );
-            layer
-                .gpu
-                .encode_transformed_with_ray_limit(
-                    &layer.scene,
-                    encoder,
-                    camera,
-                    layer.draw.local_to_world,
-                    layer.draw.tint,
-                    hdr,
-                    depth,
-                    budget.ray_step_limit,
-                )
-                .map_err(|e| e.to_string())?;
+            if self.joint.is_some() {
+                if let Some(domain) = layer
+                    .gpu
+                    .prepare_joint_transformed(
+                        &layer.scene,
+                        encoder,
+                        camera,
+                        layer.draw.local_to_world,
+                        layer.draw.tint,
+                        hdr,
+                        depth,
+                        budget.ray_step_limit,
+                    )
+                    .map_err(|e| e.to_string())?
+                {
+                    media.push(domain);
+                }
+            } else {
+                layer
+                    .gpu
+                    .encode_transformed_with_ray_limit(
+                        &layer.scene,
+                        encoder,
+                        camera,
+                        layer.draw.local_to_world,
+                        layer.draw.tint,
+                        hdr,
+                        depth,
+                        budget.ray_step_limit,
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
             if layer.last_ray_budget != Some(budget) {
                 budget.log(layer.instance, layer.step);
                 layer.last_ray_budget = Some(budget);
             }
+        }
+        if let Some(joint) = &mut self.joint {
+            let inverse = crate::fire_preview::scene_inverse(camera).map_err(|e| e.to_string())?;
+            joint
+                .encode(encoder, inverse.to_cols_array_2d(), hdr, depth, &media)
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     }

@@ -11,6 +11,8 @@ use super::{
 use crate::engine::volume_lighting::{OpticalParameters, RenderSource, VolumeLighting};
 use crate::gpu_timing::GpuTiming;
 
+pub mod joint;
+
 const MARCH: &str = concat!(
     include_str!("../engine/shaders/fire-emission.wgsl"),
     "\n",
@@ -460,6 +462,67 @@ impl SceneVolumeRenderer {
         Ok(SceneLighting { lights, smoke })
     }
 
+    // Both camera paths must consume this frame's pending scattering exactly once.
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_camera(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &RenderSource<'_>,
+        grid: SimulationGrid,
+        options: SimulationOptions,
+        view: &VolumeView<'_>,
+        camera_ray_step_limit: Option<u32>,
+        timed: bool,
+    ) -> Result<SliceUniform> {
+        let optics = optical_parameters(source, grid, options, view.sunlight);
+        let [sr, sg, sb] = options.smoke.color;
+        let scene_lit = self.lighting.has_scene_lighting();
+        self.lighting.encode(
+            queue,
+            encoder,
+            source,
+            optics,
+            self.light_grid(options.rendering.lighting_divisor),
+            if timed {
+                self.timing.as_ref().and_then(|timer| timer.compute(0))
+            } else {
+                None
+            },
+        )?;
+        Ok(SliceUniform {
+            inverse_view_projection: view.inverse_view_projection,
+            optical: optics.optical,
+            light: optics.light,
+            // 相机与切片在烟雾向量的第四通道读取火焰消光。烟尘发光单独传入。
+            smoke: [sr, sg, sb, options.flame.opacity],
+            fire: optics.fire,
+            grid: [
+                grid.voxel_size,
+                optics.grid[1],
+                source.boxes.len() as f32,
+                options.flame.opacity,
+            ],
+            // The scene key is already integrated into incident RGB. Empty
+            // bricks have unit directional visibility, so suppress the preview key here.
+            scene_light: if scene_lit {
+                [0.; 4]
+            } else {
+                view.sunlight_color
+            },
+            ambient_light: view.ambient,
+            sampling: [
+                camera_ray_step_limit.map_or(options.rendering.ray_steps, |limit| {
+                    options.rendering.ray_steps.min(limit)
+                }) as f32,
+                source.step as f32 / 60.0,
+                options.rendering.filter as u8 as f32,
+                options.flame.soot_glow,
+            ],
+            material_params: view.material_params,
+        })
+    }
+
     /// 在模拟之后编码光照、半分辨率切片和合成。编码器必须实际提交。
     #[allow(clippy::too_many_arguments)]
     pub fn encode(
@@ -521,16 +584,15 @@ impl SceneVolumeRenderer {
                 view_formats: &[],
             }));
         }
-        let optics = optical_parameters(source, grid, options, view.sunlight);
-        let [sr, sg, sb] = options.smoke.color;
-        let scene_lit = self.lighting.has_scene_lighting();
-        self.lighting.encode(
+        let slice = self.prepare_camera(
             queue,
             encoder,
             source,
-            optics,
-            self.light_grid(options.rendering.lighting_divisor),
-            self.timing.as_ref().and_then(|timer| timer.compute(0)),
+            grid,
+            options,
+            view,
+            self.camera_ray_step_limit,
+            true,
         )?;
         let (pages, boxes, occupancy, incident) = self
             .lighting
@@ -540,38 +602,6 @@ impl SceneVolumeRenderer {
             (source.field_scratch, source.field_scratch)
         } else {
             (source.field, source.smoke_scratch)
-        };
-        let slice = SliceUniform {
-            inverse_view_projection: view.inverse_view_projection,
-            optical: optics.optical,
-            light: optics.light,
-            // 相机与切片在烟雾向量的第四通道读取火焰消光。烟尘发光单独传入。
-            smoke: [sr, sg, sb, options.flame.opacity],
-            fire: optics.fire,
-            grid: [
-                grid.voxel_size,
-                optics.grid[1],
-                source.boxes.len() as f32,
-                options.flame.opacity,
-            ],
-            // The scene key is already integrated into incident RGB. Empty
-            // bricks have unit directional visibility, so suppress the preview key here.
-            scene_light: if scene_lit {
-                [0.; 4]
-            } else {
-                view.sunlight_color
-            },
-            ambient_light: view.ambient,
-            sampling: [
-                self.camera_ray_step_limit
-                    .map_or(options.rendering.ray_steps, |limit| {
-                        options.rendering.ray_steps.min(limit)
-                    }) as f32,
-                source.step as f32 / 60.0,
-                options.rendering.filter as u8 as f32,
-                options.flame.soot_glow,
-            ],
-            material_params: view.material_params,
         };
         let (range, signed, _) = self.debug.scale();
         let frame = FrameUniform {

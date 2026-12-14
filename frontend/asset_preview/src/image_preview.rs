@@ -1,9 +1,13 @@
 //! 只读图像查看器；解码像素和导航均为可丢弃视图投影。
 
 use crate::{
-    image_decode::{ImagePreview, ImageRaster},
+    image_decode::{ImagePreview, ImageRaster, SvgPreviewSource},
     image_view_input::ImageViewInput,
     image_view_state::{ImageBackground, ImageViewIntent, ImageViewState},
+};
+use cell_graphics::{
+    svg::{SvgError, VectorGeometry},
+    vector_cache::VectorCache,
 };
 use eui::layout::LayoutSupport;
 use eui::{
@@ -11,15 +15,68 @@ use eui::{
     WidgetInvalidation, WidgetSemantics,
 };
 use math::{Color32, Rect, Vec2};
-use std::sync::Arc;
+use std::{cell::RefCell, sync::Arc};
 use uuid::Uuid;
 
 const FOOTER_HEIGHT: f32 = 66.0;
+const MAX_SVG_GEOMETRY_BYTES: usize = 4 * 1024 * 1024;
+
+struct VectorView {
+    cache: VectorCache,
+    failed: Option<(i32, String)>,
+}
+
+impl VectorView {
+    fn new() -> Self {
+        Self {
+            cache: VectorCache::new(MAX_SVG_GEOMETRY_BYTES),
+            failed: None,
+        }
+    }
+
+    fn prepare(
+        &mut self,
+        source: &SvgPreviewSource,
+        physical_scale: f32,
+    ) -> Result<Arc<VectorGeometry>, String> {
+        if !physical_scale.is_finite() || physical_scale <= 0.0 {
+            return Err("无效的矢量显示比例".into());
+        }
+        let scale = physical_scale.clamp(1.0 / 64.0, 16384.0);
+        let bin = scale.log2().ceil() as i32;
+        if let Some((last, message)) = &self.failed
+            && *last == bin
+        {
+            return Err(message.clone());
+        }
+        match self.cache.prepare(&source.0, scale, false) {
+            Ok(geometry) => Ok(geometry),
+            Err(error) => {
+                let message = error.to_string();
+                // Active frame pins can clear without an edit; don't cache that refusal.
+                if !matches!(error, SvgError::Budget(ref reason) if reason == "vector cache pinned by active frames")
+                {
+                    self.failed = Some((bin, message.clone()));
+                }
+                Err(message)
+            }
+        }
+    }
+}
+
+fn same_vector(a: &Option<SvgPreviewSource>, b: &Option<SvgPreviewSource>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Arc::ptr_eq(&a.0, &b.0),
+        _ => false,
+    }
+}
 
 #[derive(Clone)]
 /// 单个画布当前显示的像素与元数据，不承担独立文档或作者权威。
 struct PreviewImage {
     raster: ImageRaster,
+    vector: Option<SvgPreviewSource>,
     source_size: (u32, u32),
     format: String,
     color_info: String,
@@ -30,6 +87,7 @@ struct PreviewImage {
 pub struct ImagePreviewCanvas {
     id: WidgetId,
     image: Option<PreviewImage>,
+    vector_view: RefCell<VectorView>,
     message: String,
     error: bool,
     view: ImageViewState,
@@ -57,6 +115,7 @@ impl ImagePreviewCanvas {
         Self {
             id: Uuid::new_v4(),
             image: None,
+            vector_view: RefCell::new(VectorView::new()),
             message: "正在读取图片…".into(),
             error: false,
             view: ImageViewState::default(),
@@ -89,6 +148,7 @@ impl ImagePreviewCanvas {
                         && current.raster.height == preview.preview.height
                         && Arc::ptr_eq(&current.raster.pixels, &preview.preview.pixels)
                         && current.source_size == preview.source_size
+                        && same_vector(&current.vector, &preview.vector)
                         && current.format == preview.format
                         && current.color_info == preview.color_info
                         && current.note == preview.note
@@ -101,6 +161,7 @@ impl ImagePreviewCanvas {
     pub fn set_preview(&mut self, preview: ImagePreview) {
         self.install(PreviewImage {
             raster: preview.preview,
+            vector: preview.vector,
             source_size: preview.source_size,
             format: preview.format,
             color_info: preview.color_info,
@@ -113,6 +174,7 @@ impl ImagePreviewCanvas {
     pub fn set_image(&mut self, raster: ImageRaster, source_size: (u32, u32)) {
         self.install(PreviewImage {
             raster,
+            vector: None,
             source_size,
             format: "图片".into(),
             color_info: "RGBA8 显示投影".into(),
@@ -130,6 +192,7 @@ impl ImagePreviewCanvas {
                 || current.raster.height != image.raster.height
                 || !Arc::ptr_eq(&current.raster.pixels, &image.raster.pixels)
                 || current.source_size != image.source_size
+                || !same_vector(&current.vector, &image.vector)
         });
         let metadata_changed = self.image.as_ref().is_none_or(|current| {
             current.format != image.format
@@ -137,6 +200,7 @@ impl ImagePreviewCanvas {
                 || current.note != image.note
         });
         if source_changed {
+            *self.vector_view.get_mut() = VectorView::new();
             self.view
                 .refresh_source(image.source_size.0, image.source_size.1);
             self.input.invalidate();
@@ -160,6 +224,7 @@ impl ImagePreviewCanvas {
     fn set_message(&mut self, message: String, error: bool) {
         if self.image.is_some() || self.message != message || self.error != error {
             self.image = None;
+            *self.vector_view.get_mut() = VectorView::new();
             self.view.apply(ImageViewIntent::CancelPan);
             self.input.invalidate();
             self.message = message;
@@ -224,7 +289,7 @@ impl ImagePreviewCanvas {
         )
     }
 
-    fn footer(&self, renderer: &mut Renderer, image: &PreviewImage) {
+    fn footer(&self, renderer: &mut Renderer, image: &PreviewImage, vector_state: Option<&str>) {
         let area = self.image_viewport();
         let footer = Rect::from_min_max(Vec2::new(self.bounds.min.x, area.max.y), self.bounds.max);
         renderer.draw_rect(footer, Some(self.palette.surface), None);
@@ -249,7 +314,9 @@ impl ImagePreviewCanvas {
             self.view.rotation_degrees(),
             self.view.background().label(),
         );
-        let resolution = if (image.raster.width, image.raster.height) != image.source_size {
+        let resolution = if let Some(state) = vector_state {
+            state.to_owned()
+        } else if (image.raster.width, image.raster.height) != image.source_size {
             format!(
                 "预览 {} × {}（已降采样）",
                 image.raster.width, image.raster.height
@@ -352,16 +419,37 @@ impl Widget for ImagePreviewCanvas {
                 );
                 paint_checker(renderer, visible);
             }
-            renderer.draw_raster_rotated(
-                &image.raster.pixels,
-                image.raster.width,
-                image.raster.height,
-                rect,
-                Color32::white(),
-                self.view.radians(),
-            );
+            let vector = image.vector.as_ref().map(|source| {
+                let size = source.0.viewport_size();
+                let scale = (rect.width() / size.x).min(rect.height() / size.y);
+                let center = (rect.min + rect.max) * 0.5;
+                let half = size * scale * 0.5;
+                let geometry = self
+                    .vector_view
+                    .borrow_mut()
+                    .prepare(source, scale * renderer.paint_device_scale());
+                geometry
+                    .map(|geometry| (geometry, Rect::from_min_max(center - half, center + half)))
+            });
+            let state;
+            if let Some(Ok((geometry, fit))) = &vector {
+                renderer.draw_vector_rotated(geometry, *fit, Color32::white(), self.view.radians());
+                state = Some("矢量预览".to_owned());
+            } else {
+                renderer.draw_raster_rotated(
+                    &image.raster.pixels,
+                    image.raster.width,
+                    image.raster.height,
+                    rect,
+                    Color32::white(),
+                    self.view.radians(),
+                );
+                state = vector
+                    .and_then(Result::err)
+                    .map(|error| format!("光栅回退：{error}"));
+            }
             renderer.pop_clip();
-            self.footer(renderer, image);
+            self.footer(renderer, image, state.as_deref());
         } else {
             let width = (viewport.width() - 48.0).max(0.0);
             let origin = viewport.min + Vec2::new(24.0, (viewport.height() * 0.35).max(12.0));
@@ -426,7 +514,6 @@ impl Widget for ImagePreviewCanvas {
 }
 
 impl eui::BoundedSemanticsWidget for ImagePreviewCanvas {
-
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: eui::SemanticsRole::Group,
@@ -475,9 +562,9 @@ fn paint_checker(renderer: &mut Renderer, visible: Rect) {
 
 #[cfg(test)]
 mod tests {
-    use eui::WidgetExt;
     use super::*;
     use cell_graphics::paint_image::{PaintImage, RASTER_IMAGE_MODE};
+    use eui::WidgetExt;
     use eui::{FontAtlas, PointerState, UiInput, UiRuntime, UiScene};
 
     const SIZE: Vec2 = Vec2::new(800.0, 600.0);
@@ -657,6 +744,68 @@ mod tests {
         assert!(!canvas.error);
         assert_eq!(canvas.message, "正在读取图片…");
         assert_eq!(canvas.view, navigated);
+    }
+
+    #[test]
+    fn svg_preview_keeps_vector_paint_and_reuses_geometry_until_display_density_changes() {
+        let mut canvas = ImagePreviewCanvas::new();
+        canvas.layout(Vec2::ZERO, SIZE);
+        canvas.set_preview(
+            crate::image_decode::decode_image_preview(
+                br#"<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="blue"/></svg>"#,
+                "source.svg",
+            )
+            .unwrap(),
+        );
+        canvas.reset_original_size();
+        let mut font = FontAtlas::default();
+        let render = |canvas: &ImagePreviewCanvas, font: &mut FontAtlas| {
+            let mut paint = Renderer::new(font, None);
+            canvas.render(&mut paint);
+            let mesh = paint.into_mesh();
+            match mesh.paint_images.as_slice() {
+                [PaintImage::Vector(geometry)] => geometry.clone(),
+                _ => panic!("SVG viewport did not paint a vector"),
+            }
+        };
+        let before = render(&canvas, &mut font);
+        canvas.apply_intent(ImageViewIntent::Pan(Vec2::new(35.0, 20.0)));
+        canvas.apply_intent(ImageViewIntent::Rotate(1));
+        assert!(Arc::ptr_eq(&before, &render(&canvas, &mut font)));
+        assert_eq!(canvas.vector_view.borrow().cache.stats().tessellations, 1);
+        assert!(font.set_scale_factor(2.0));
+        let after = render(&canvas, &mut font);
+        assert!(!Arc::ptr_eq(&before, &after));
+        assert_eq!(canvas.vector_view.borrow().cache.stats().tessellations, 2);
+    }
+
+    #[test]
+    fn svg_preview_discloses_a_raster_fallback_for_unsupported_vector_features() {
+        let mut canvas = ImagePreviewCanvas::new();
+        canvas.layout(Vec2::ZERO, SIZE);
+        canvas.set_preview(crate::image_decode::decode_image_preview(
+            br#"<svg viewBox="0 0 16 16"><g opacity=".5"><rect width="16" height="16"/></g></svg>"#,
+            "opacity.svg",
+        ).unwrap());
+        let mut font = FontAtlas::default();
+        let mut paint = Renderer::new(&mut font, None);
+        canvas.render(&mut paint);
+        assert!(matches!(
+            paint.into_mesh().paint_images.as_slice(),
+            [PaintImage::Raster { .. }]
+        ));
+        assert!(
+            canvas
+                .vector_view
+                .borrow()
+                .failed
+                .as_ref()
+                .unwrap()
+                .1
+                .contains("opacity")
+        );
+        canvas.set_loading();
+        assert!(canvas.vector_view.borrow().failed.is_none());
     }
 
     #[test]

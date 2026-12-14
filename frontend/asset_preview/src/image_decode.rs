@@ -30,10 +30,25 @@ pub struct ImageRaster {
 pub struct ImagePreview {
     pub thumbnail: ImageRaster,
     pub preview: ImageRaster,
+    /// Qualified source document, resident only for a full SVG preview.
+    pub vector: Option<SvgPreviewSource>,
     pub source_size: (u32, u32),
     pub format: String,
     pub color_info: String,
     pub note: String,
+}
+
+#[derive(Clone)]
+pub struct SvgPreviewSource(pub Arc<cell_graphics::svg::SvgDocument>);
+
+impl std::fmt::Debug for SvgPreviewSource {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SvgPreviewSource")
+            .field("size", &self.0.size())
+            .field("source_bytes", &self.0.bytes_len())
+            .finish()
+    }
 }
 
 /// 容器解析后的内部 RGBA 缓冲与说明，随后生成有界预览及缩略图。
@@ -110,10 +125,11 @@ fn decode_svg(bytes: &[u8], full: bool) -> Result<ImagePreview, String> {
     Ok(ImagePreview {
         thumbnail,
         preview,
+        vector: full.then(|| SvgPreviewSource(Arc::new(doc))),
         source_size: (width, height),
         format: "SVG".into(),
         color_info: "sRGB RGBA".into(),
-        note: "已保留矢量原文件；此处为光栅预览".into(),
+        note: "项目保留 SVG 原文件".into(),
     })
 }
 
@@ -355,6 +371,7 @@ fn finish_preview_with_cancel(
     Ok(ImagePreview {
         thumbnail,
         preview,
+        vector: None,
         source_size: (width, height),
         format,
         color_info,

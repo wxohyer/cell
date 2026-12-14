@@ -257,6 +257,7 @@ mod tests {
         };
         let mut port = Port {
             image: Some(ImagePreview {
+                vector: None,
                 thumbnail: raster.clone(),
                 preview: raster,
                 source_size: (2, 2),

@@ -59,6 +59,10 @@ impl SvgDocument {
             bytes_len: bytes.len(),
         })
     }
+    /// Exact SVG viewport in source coordinates; raster sizes round these up.
+    pub fn viewport_size(&self) -> Vec2 {
+        Vec2::new(self.tree.size().width(), self.tree.size().height())
+    }
     pub fn size(&self) -> (u32, u32) {
         (
             self.tree.size().width().ceil() as u32,

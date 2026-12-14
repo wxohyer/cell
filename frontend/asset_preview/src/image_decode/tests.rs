@@ -207,8 +207,10 @@ fn svg_browser_preview_keeps_transparency_and_bounds_large_output() {
         &thumbnail.thumbnail.pixels
     ));
     assert_eq!(thumbnail.preview.width, THUMBNAIL_EDGE);
+    assert!(thumbnail.vector.is_none());
     let p = decode_image_preview(bytes, "Circuit.SVG").unwrap();
     assert_eq!(p.format, "SVG");
+    assert!(p.vector.is_some());
     assert_eq!(p.source_size, (4096, 2048));
     assert_eq!((p.preview.width, p.preview.height), (2048, 1024));
     assert_eq!((p.thumbnail.width, p.thumbnail.height), (160, 80));

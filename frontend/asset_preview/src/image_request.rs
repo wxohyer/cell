@@ -174,6 +174,7 @@ impl ImagePreviewInterest {
     pub fn install(&mut self, key: ImageRequestKey, mut preview: ImagePreview) {
         if !key.full {
             preview.preview = preview.thumbnail.clone();
+            preview.vector = None;
         }
         self.tick = self.tick.wrapping_add(1);
         self.cache.insert(
@@ -209,6 +210,11 @@ impl ImagePreviewInterest {
             .values()
             .map(|entry| {
                 entry.preview.thumbnail.pixels.len()
+                    + entry
+                        .preview
+                        .vector
+                        .as_ref()
+                        .map_or(0, |source| source.0.cost())
                     + if Arc::ptr_eq(
                         &entry.preview.thumbnail.pixels,
                         &entry.preview.preview.pixels,
@@ -226,6 +232,7 @@ impl ImagePreviewInterest {
             if Some(*asset) != active && cached.key.full {
                 cached.key.full = false;
                 cached.preview.preview = cached.preview.thumbnail.clone();
+                cached.preview.vector = None;
             }
         }
         while self.cache.len() > CACHE_ENTRIES || self.cache_bytes() > CACHE_BYTES {
@@ -277,6 +284,7 @@ mod tests {
             height: 2,
         };
         ImagePreview {
+            vector: None,
             thumbnail: small,
             preview: large,
             source_size: (2, 2),

@@ -379,6 +379,242 @@ fn effect_resource_drop_creates_playable_scene_instance_in_one_command() {
     assert!(binding.enabled);
     assert_one_accepted_edit(&before, &author_state(&fixture.app));
 }
+
+fn scene_samples(app: &CellEditor, ticks: f64) -> Vec<cell_3d::effects::EffectFrame> {
+    let snapshot = app.project_controller.scene_snapshot().unwrap();
+    let mut effects = cell_player::scene::scene_effects::SceneEffects::default();
+    effects
+        .sample(
+            snapshot,
+            None,
+            cell_3d::runtime::TimeSample::from_ticks(ticks, 0).unwrap(),
+            true,
+            true,
+            None,
+        )
+        .unwrap();
+    assert!(effects.warning.is_none(), "{:?}", effects.warning);
+    effects
+        .inputs()
+        .into_iter()
+        .map(|input| input.frame.clone())
+        .collect()
+}
+
+#[test]
+fn external_texture_effect_supports_author_but_declines_standalone_picture() {
+    use crate::ui::blueprint_tests;
+    let (mut fixture, effect) = fixture_with_effect("ExternalEffect");
+    let app = &mut fixture.app;
+    let saved = app.project_controller.save_project();
+    settle(app, Some(saved));
+    let opened = app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::OpenPinned {
+            key: effect.to_string(),
+        },
+    );
+    blueprint_tests::settle(app, Some(opened));
+    let doc = app.editor_documents.active_effect().unwrap();
+    assert!(
+        doc.particle_toolbar_state().ready,
+        "{}",
+        doc.particle_status_summary()
+    );
+    app.set_spatial_author_surface(crate::spatial_author_document::SceneAuthorSurface::Logic)
+        .unwrap();
+    blueprint_tests::settle(app, None);
+    let ready = app.project_controller.ensure_spatial_ready_handler();
+    blueprint_tests::settle(app, Some(ready));
+    let entry = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .author_definition
+        .as_ref()
+        .unwrap()
+        .handlers
+        .iter()
+        .find(|h| h.host_event == "effect.ready" && h.target.is_none())
+        .unwrap()
+        .entry;
+    let selected = app.project_controller.blueprint_select_node(Some(entry));
+    blueprint_tests::settle(app, Some(selected));
+    app.try_current_graph().unwrap();
+    blueprint_tests::wait_application_trial(app);
+    blueprint_tests::advance_trial(app, 0.1);
+    let denied = app.set_graph_trial_canvas_visible(false).unwrap_err();
+    assert!(app.application_run_ui.graph_trial_canvas_visible());
+    {
+        let shared = app.application_run_ui.shared.borrow();
+        let live = shared.as_ref().unwrap();
+        assert!(live.effect_presentation.is_none());
+        let message = live.effect_presentation_error.as_deref().unwrap();
+        assert_eq!(denied, message);
+        assert!(
+            message.contains("未开启画面") && message.contains("只支持内置粒子资源"),
+            "{message}"
+        );
+    }
+    app.stop_application_run();
+}
+
+#[test]
+fn two_builtin_effect_instances_remain_independent_after_delete_and_reopen() {
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    use cell_project::{
+        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectDocumentInitialState,
+        ProjectDomainAdapter, ProjectLifecycleCommands, ProjectLocator,
+    };
+    use cell_semantics::{SemanticActionRequest, SemanticValue};
+    // Seed an already-bound document through the lifecycle command. This isolates
+    // playback and deletion from the availability of new placement in paged editing.
+    let name = "IndependentEffects";
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join(format!("{name}.cell"));
+    let provider =
+        DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("setup"));
+    crate::session_api::configure_product_provider(&provider).unwrap();
+    let scene = SystemIdGenerator.generate();
+    let effect: db::AssetId = SystemIdGenerator.generate();
+    let adapter = scene_editor::SceneProjectAdapter::new();
+    let mut bytes = adapter.create_document(scene).unwrap();
+    for revision in 0..2 {
+        let request = SemanticActionRequest {
+            request_id: SystemIdGenerator.generate(),
+            target: scene_editor::scene_root_ref(scene),
+            operation: "scene.effect_instantiate".parse().unwrap(),
+            arguments: [
+                (
+                    "scene.effect_asset".parse().unwrap(),
+                    SemanticValue::Text(effect.to_string()),
+                ),
+                (
+                    "scene.effect_anchors".parse().unwrap(),
+                    SemanticValue::List(vec![SemanticValue::Text("origin".into())]),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            expected_revision: Some(revision),
+            dry_run: false,
+        };
+        bytes = adapter
+            .apply_action(scene, &bytes, revision, &request)
+            .unwrap()
+            .bytes;
+    }
+    let roots = adapter.decode(&bytes).unwrap().roots;
+    let [first, second] = roots[..] else {
+        panic!("two effects")
+    };
+    let initial = |id, kind, file: &str, bytes| db::AssetImport {
+        id,
+        kind,
+        path: db::AssetPath::new(file).unwrap(),
+        display_name: file.into(),
+        tags: Default::default(),
+        message: "dual Effect fixture".into(),
+        bytes,
+    };
+    let initial = ProjectDocumentInitialState {
+        main: Some(scene),
+        assets: vec![
+            initial(scene, db::AssetKind::Scene, "Empty.scene", bytes),
+            initial(
+                effect,
+                scene_editor::effect_asset_kind(),
+                "Particle.fx",
+                scene_editor::EffectAdapter::new()
+                    .create_document(effect)
+                    .unwrap(),
+            ),
+        ],
+    };
+    drop(
+        pollster::block_on(
+            ProjectLifecycleCommands::trusted_local(&provider).create_document_project(
+                ProjectCreateRequest {
+                    name: name.into(),
+                    locator: Some(ProjectLocator::DesktopPath(path.clone())),
+                },
+                initial,
+            ),
+        )
+        .unwrap(),
+    );
+    let mut app = crate::ui::blueprint_tests::app(&temporary);
+    let opened = app
+        .project_controller
+        .open_project(ProjectSelection::NativePath(
+            path.to_string_lossy().into_owned(),
+        ));
+    settle(&mut app, Some(opened));
+    for entity in [first, second] {
+        let effect_bindings = bindings(&app, entity);
+        assert_eq!(effect_bindings.len(), 1);
+        let binding = &effect_bindings[0];
+        assert_eq!(binding.effect.asset, effect);
+        assert!(binding.enabled);
+        assert_eq!(binding.phase_offset_ticks, 0);
+        assert!(matches!(
+            binding.clock,
+            cell_3d::document::EffectClockBinding::Scene { .. }
+        ));
+    }
+    let selected = app.project_controller.select_scene_entity(second);
+    settle(&mut app, Some(selected));
+    let moved = app.project_controller.scene_set_translation([10., 0., 0.]);
+    settle(&mut app, Some(moved));
+    let snapshot = app.project_controller.scene_snapshot().unwrap();
+    assert_eq!(snapshot.effects.len(), 1);
+    assert!(
+        snapshot
+            .effects
+            .values()
+            .next()
+            .unwrap()
+            .attachment
+            .is_none()
+    );
+    let frames = scene_samples(&app, 30.);
+    assert_eq!(frames.len(), 2);
+    assert!(frames.iter().all(|frame| !frame.particles.is_empty()));
+    let survivor = frames
+        .into_iter()
+        .max_by(|a, b| a.particles[0].position[0].total_cmp(&b.particles[0].position[0]))
+        .unwrap();
+    let other_binding = bindings(&app, second);
+    let deleted = app.project_controller.scene_delete_entities(vec![first]);
+    settle(&mut app, Some(deleted));
+    let check = |app: &CellEditor| {
+        assert!(
+            !app.project_controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .entities
+                .contains_key(&first)
+        );
+        assert_eq!(bindings(app, second), other_binding);
+        assert_eq!(scene_samples(app, 30.), vec![survivor.clone()]);
+        let later = scene_samples(app, 60.);
+        assert_eq!(later.len(), 1);
+        assert!(!later[0].particles.is_empty());
+        assert_ne!(later[0].particles, survivor.particles);
+    };
+    check(&app);
+    let saved = app.project_controller.save_project();
+    settle(&mut app, Some(saved));
+    let mut fixture = Fixture {
+        app,
+        _temporary: temporary,
+        first: second,
+        second: first,
+    };
+    reopen(&mut fixture, name, ProjectAccessMode::Writable, scene);
+    check(&fixture.app);
+}
 fn edit_draft(app: &mut CellEditor) {
     let actions = vec![
         text_action(app, "强度 0…16", "2.5"),

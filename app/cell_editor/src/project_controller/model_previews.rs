@@ -186,16 +186,21 @@ impl ProjectController {
             return Err("预览资源不是模型或高斯来源".into());
         }
         let revision = asset.current_revision.ok_or("模型资源没有已保存版本")?;
-        if catalog
-            .revisions
-            .get(&revision)
-            .is_none_or(|record| record.asset_id != id)
-        {
-            return Err("模型资源版本身份不匹配".into());
+        let project_revision = ProjectRevision::new(snapshot.generation);
+        match catalog.revisions.get(&revision) {
+            Some(record) if record.asset_id == id && record.id == revision => {}
+            // The directory has no raw blob inventory for a paged Effect. This only
+            // admits a request. The worker must prove its exact Saved root and pins.
+            None if asset.kind == scene_editor::effect_asset_kind()
+                && session.document_session().is_some() =>
+            {
+                session.authorize_asset_views(project, &[id], project_revision)?;
+            }
+            _ => return Err("模型资源版本身份不匹配".into()),
         }
         Ok(PreviewKey {
             project,
-            project_revision: ProjectRevision::new(snapshot.generation),
+            project_revision,
             generation: self.model_previews.interest.generation(),
             model: ResourceVersion {
                 asset: id,
@@ -493,35 +498,82 @@ async fn load_preview_with_cache(
         .await
         .map_err(PreviewReadError::from)?;
         ModelPreviewData::Prefab(Arc::new(snapshot))
-    } else if asset.kind == AssetKind::Custom("cell.effect".into()) {
-        let snapshot = AssetResourceSnapshot::load_with_cache(
-            session.as_ref(),
-            key.model,
-            asset.kind.clone(),
-            scene_editor::SceneSnapshotRequest {
-                project: key.project,
-                revision: key.project_revision,
-                limits: SceneSnapshotLimits {
-                    max_author_bytes: 0,
-                    max_descriptor_bytes: DESCRIPTOR_BYTES,
-                    max_resource_bytes: 96 * 1024 * 1024,
-                    max_resources: 128,
-                    max_blocks: 256,
-                    projection: ProjectionLimits {
-                        max_draws: 32,
-                        ..Default::default()
-                    },
+    } else if asset.kind == scene_editor::effect_asset_kind() {
+        let request = scene_editor::SceneSnapshotRequest {
+            project: key.project,
+            revision: key.project_revision,
+            limits: SceneSnapshotLimits {
+                max_author_bytes: 0,
+                max_descriptor_bytes: DESCRIPTOR_BYTES,
+                max_resource_bytes: 96 * 1024 * 1024,
+                max_resources: 128,
+                max_blocks: 256,
+                projection: ProjectionLimits {
+                    max_draws: 32,
+                    ..Default::default()
                 },
-                context: context
-                    .clone()
-                    .with_budget(DESCRIPTOR_BYTES + 96 * 1024 * 1024),
             },
-            None,
-            cell_3d::display::ResourceDemand::FULL,
-            cache.clone(),
-        )
-        .await
-        .map_err(PreviewReadError::from)?;
+            context: context
+                .clone()
+                .with_budget(DESCRIPTOR_BYTES + 96 * 1024 * 1024),
+        };
+        let demand = cell_3d::display::ResourceDemand::FULL;
+        let snapshot = if session.document_session().is_some() {
+            use crate::run_input::{RunInputLimits, RunReadPolicy, resolve_asset};
+            let limits = request.limits;
+            let input = resolve_asset(
+                session.as_ref(),
+                key.model.asset,
+                key.project_revision,
+                RunReadPolicy::SavedPublished,
+                RunInputLimits {
+                    assets: limits.max_resources,
+                    document_bytes: limits.max_descriptor_bytes,
+                    opaque_bytes: limits.max_resource_bytes,
+                    total_bytes: limits.max_descriptor_bytes + limits.max_resource_bytes,
+                    ..Default::default()
+                },
+                request.context.clone(),
+            )
+            .await?;
+            if input.project != key.project
+                || input.project_revision != key.project_revision
+                || input.root.asset != key.model.asset
+                || input.root.pinned != Some(key.model.revision)
+                || input.assets.get(&input.root).is_none_or(|root| {
+                    root.kind != asset.kind || root.saved_revision != input.root.pinned
+                })
+            {
+                return Err("特效保存版本与预览请求不一致".into());
+            }
+            let reader = crate::frozen_resource_input::FrozenResourceReader::build(
+                &input,
+                session.as_ref(),
+                input.root,
+                true,
+            )?;
+            AssetResourceSnapshot::load_with_reader(
+                &reader,
+                key.model,
+                asset.kind.clone(),
+                request,
+                None,
+                demand,
+                cache,
+            )
+            .await?
+        } else {
+            AssetResourceSnapshot::load_with_cache(
+                session.as_ref(),
+                key.model,
+                asset.kind.clone(),
+                request,
+                None,
+                demand,
+                cache,
+            )
+            .await?
+        };
         ModelPreviewData::Effect(Arc::new(snapshot))
     } else {
         let extension = crate::editor_registry::gaussian_extension(asset.path.as_str())

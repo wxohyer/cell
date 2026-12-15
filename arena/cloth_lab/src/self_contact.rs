@@ -17,6 +17,10 @@ const MAX_GRID_ENTRIES: usize = 262_144;
 const MAX_BUCKET_PROBES: usize = 2_000_000;
 const MAX_PAIRS: usize = 131_072;
 const EMPTY: u32 = u32::MAX;
+const LOCAL_MASK_WORDS: usize = 8;
+const WORD_BITS: usize = u64::BITS as usize;
+const LOCAL_MASK_LIMIT: usize = LOCAL_MASK_WORDS * WORD_BITS;
+type LocalMaskRow = [u64; LOCAL_MASK_WORDS];
 
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
 pub struct ContactStats {
@@ -281,10 +285,39 @@ enum Pair {
     EdgeEdge(usize, usize),
 }
 
+fn one_ring_mask(neighbours: &[Vec<usize>]) -> Vec<LocalMaskRow> {
+    if neighbours.len() > LOCAL_MASK_LIMIT {
+        return Vec::new();
+    }
+    neighbours
+        .iter()
+        .enumerate()
+        .map(|(i, near)| {
+            let mut row = [0; LOCAL_MASK_WORDS];
+            for j in std::iter::once(i).chain(near.iter().copied()) {
+                row[j / WORD_BITS] |= 1 << (j % WORD_BITS);
+            }
+            row
+        })
+        .collect()
+}
+
+#[inline]
+fn one_ring_local(mask: &[LocalMaskRow], neighbours: &[Vec<usize>], i: usize, j: usize) -> bool {
+    if mask.is_empty() {
+        i == j || neighbours[i].contains(&j)
+    } else {
+        mask[i][j / WORD_BITS] & (1 << (j % WORD_BITS)) != 0
+    }
+}
+
 pub struct Contact {
     faces: Vec<[usize; 3]>,
     edges: Vec<[usize; 2]>,
     neighbours: Vec<Vec<usize>>,
+    // Small single-surface meshes query one-ring membership repeatedly in
+    // broadphase. Cache only that predicate, not pairs or traversal order.
+    local_mask: Vec<LocalMaskRow>,
     vertices: Vec<usize>,
     gap: f32,
     grid: GridMode,
@@ -296,6 +329,10 @@ impl Contact {
     /// Accepts an indexed triangle sheet in metres. Invalid mesh indices or
     /// a nonpositive gap are reported by solve, without indexing bad data.
     pub fn new(triangles: &[[u32; 3]], rest: &[Vec3], thickness: f32) -> Self {
+        Self::build(triangles, rest, thickness, true)
+    }
+
+    fn build(triangles: &[[u32; 3]], rest: &[Vec3], thickness: f32, cache_one_ring: bool) -> Self {
         let mut neighbours = vec![Vec::new(); rest.len()];
         let mut edges = Vec::with_capacity(triangles.len() * 3);
         let mut faces = Vec::with_capacity(triangles.len());
@@ -325,10 +362,16 @@ impl Contact {
         let buckets = (4 * edges.len().min(MAX_GRID_ENTRIES))
             .max(64)
             .next_power_of_two();
+        let local_mask = if cache_one_ring {
+            one_ring_mask(&neighbours)
+        } else {
+            Vec::new()
+        };
         Self {
             faces,
             edges,
             neighbours,
+            local_mask,
             vertices: (0..rest.len()).collect(),
             gap: if valid { thickness } else { 0.0 },
             grid: GridMode::Single(Grid {
@@ -353,7 +396,7 @@ impl Contact {
         split: usize,
         thickness: f32,
     ) -> Self {
-        let mut contact = Self::new(triangles, rest, thickness);
+        let mut contact = Self::build(triangles, rest, thickness, false);
         if split == 0
             || split >= rest.len()
             || contact
@@ -373,7 +416,7 @@ impl Contact {
         }
         contact.vertices.retain(|&i| on_surface[i]);
         let GridMode::Single(original) = &contact.grid else {
-            unreachable!("new builds the single-body solver first");
+            unreachable!("build constructs the single-body grid first");
         };
         contact.grid = GridMode::Cross {
             grid: CrossGrid {
@@ -406,7 +449,8 @@ impl Contact {
         match &mut self.grid {
             GridMode::Single(grid) => {
                 let neighbours = &self.neighbours;
-                let local = |i: usize, j: usize| i == j || neighbours[i].contains(&j);
+                let mask = &self.local_mask;
+                let local = |i: usize, j: usize| one_ring_local(mask, neighbours, i, j);
                 grid.probes = 0;
                 grid.clear();
                 for &i in &self.vertices {
@@ -623,6 +667,30 @@ fn segment_parameters(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> Option<(f32, f32)> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_one_ring_bits_match_vec_membership_including_fallback() {
+        for size in [WORD_BITS + 1, LOCAL_MASK_LIMIT, LOCAL_MASK_LIMIT + 1] {
+            let neighbours: Vec<Vec<_>> = (0..size)
+                .map(|i| {
+                    [(i + 1) % size, (i + size - 1) % size, (i + 64) % size]
+                        .into_iter()
+                        .collect()
+                })
+                .collect();
+            let mask = one_ring_mask(&neighbours);
+            assert_eq!(mask.len(), if size <= LOCAL_MASK_LIMIT { size } else { 0 });
+            for i in 0..size {
+                for j in 0..size {
+                    assert_eq!(
+                        one_ring_local(&mask, &neighbours, i, j),
+                        i == j || neighbours[i].contains(&j),
+                        "size={size} i={i} j={j}",
+                    );
+                }
+            }
+        }
+    }
 
     const GAP: f32 = 0.018;
 

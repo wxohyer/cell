@@ -1,8 +1,9 @@
 //! Two separately meshed cloth layers, perimeter stitches, and one prescribed
-//! translating capsule. No capsule dynamics, CCD, or sewing-topology edits.
+//! translating capsule. Bounded fast vertex sweeps; no capsule dynamics,
+//! cloth-triangle CCD or sewing-topology edits.
 
 use super::{Contact, Preset, Simulation};
-use glam::Vec3;
+use glam::{DVec3, Vec3};
 
 pub const SEWN_SIDE: usize = 15;
 pub const SEWN_LAYER_NODES: usize = SEWN_SIDE * SEWN_SIDE;
@@ -61,12 +62,85 @@ pub(super) fn capsule_pose_at(t: f64) -> CapsulePose {
     }
 }
 
+/// First inward crossing of a sphere (or a circle with Y masked to zero).
+/// The stable root avoids subtracting nearly equal values at entry.
+fn inward_root(start: DVec3, delta: DVec3, radius2: f64) -> Option<f64> {
+    let c = start.length_squared() - radius2;
+    let b = start.dot(delta);
+    let a = delta.length_squared();
+    let discriminant = b * b - a * c;
+    if c < 0.0 || b >= 0.0 || discriminant <= 0.0 {
+        return None; // starts inside, moving away, or touches only tangentially
+    }
+    let t = c / (-b + discriminant.sqrt());
+    (0.0..=1.0).contains(&t).then_some(t)
+}
+
+/// Analytic vertex sweep against a fixed-Y-axis capsule in its translating
+/// frame. Both the predicted cloth vertex and capsule centre move linearly
+/// within this one substep. Not cloth-triangle CCD or a rotating obstacle.
+#[cold]
+fn project_fast_capsule(
+    p: &mut Vec3,
+    old: Vec3,
+    pose: CapsulePose,
+    previous: CapsulePose,
+    radius: f32,
+) -> bool {
+    if pose.half_segment != previous.half_segment || pose.radius != previous.radius {
+        return false;
+    }
+    let center = pose.center.as_dvec3();
+    let start = old.as_dvec3() - previous.center.as_dvec3();
+    let end = p.as_dvec3() - center;
+    let half = f64::from(pose.half_segment);
+    let radius2 = f64::from(radius).powi(2);
+    let axis_point = |q: DVec3| DVec3::Y * q.y.clamp(-half, half);
+    if start.distance_squared(axis_point(start)) < radius2 {
+        return false; // leave existing overlap to discrete depenetration
+    }
+    let delta = end - start;
+    let radial = |q: DVec3| DVec3::new(q.x, 0.0, q.z);
+    let mut entry = inward_root(radial(start), radial(delta), radius2)
+        .filter(|&t| (start.y + t * delta.y).abs() <= half);
+    for side in [-1.0, 1.0] {
+        let cap = DVec3::Y * (side * half);
+        if let Some(t) = inward_root(start - cap, delta, radius2)
+            .filter(|&t| side * (start.y + t * delta.y) >= half)
+            .filter(|&t| entry.is_none_or(|first| t < first))
+        {
+            entry = Some(t);
+        }
+    }
+    let Some(t) = entry else {
+        return false;
+    };
+    let hit = start + t * delta;
+    let Some(normal) = (hit - axis_point(hit)).try_normalize() else {
+        return false;
+    };
+    // Keep the endpoint on the incoming side of the support plane, preserving
+    // tangential displacement. The micron offset covers f64 -> f32 rounding.
+    let correction = (hit - end).dot(normal).max(0.0) + 1.0e-6;
+    *p = (center + end + correction * normal).as_vec3();
+    true
+}
+
 /// Move an interior point to the inflated capsule surface, then apply a
 /// Coulomb-limited tangential correction in the obstacle's moving frame.
 /// Collider pose/previous are fixed for all iterations within one substep.
 pub(super) fn project_capsule(p: &mut Vec3, old: Vec3, pose: CapsulePose, previous: CapsulePose) {
-    let d = *p - pose.axis_point(*p);
     let radius = pose.radius + CAPSULE_MARGIN;
+    let center_delta = pose.center - previous.center;
+    // Keep the established solver path for ordinary displacements. Fast
+    // movement exceeding half the inflated radius can miss both endpoints.
+    let fast = 0.5 * radius;
+    if ((*p - old) - center_delta).length_squared() > fast * fast
+        && project_fast_capsule(p, old, pose, previous, radius)
+    {
+        return;
+    }
+    let d = *p - pose.axis_point(*p);
     if d.length_squared() >= radius * radius {
         return;
     }
@@ -78,7 +152,7 @@ pub(super) fn project_capsule(p: &mut Vec3, old: Vec3, pose: CapsulePose, previo
         .unwrap_or(Vec3::Z);
     let depth = radius - d.length();
     *p += depth * normal;
-    let relative = (*p - old) - (pose.center - previous.center);
+    let relative = (*p - old) - center_delta;
     let tangent = relative - normal.dot(relative) * normal;
     *p -= tangent.clamp_length_max(CAPSULE_FRICTION * depth);
 }
@@ -256,6 +330,142 @@ mod tests {
             }
             project_capsule(&mut p, old, now, previous);
             assert!(p.distance(now.axis_point(p)) + 1e-5 >= now.radius + CAPSULE_MARGIN);
+        }
+    }
+
+    #[test]
+    fn fast_capsule_translation_and_both_caps_keep_the_incoming_side() {
+        let pose = CapsulePose {
+            center: Vec3::ZERO,
+            radius: SEWN_CAPSULE_RADIUS,
+            half_segment: SEWN_CAPSULE_HALF_SEGMENT,
+        };
+        let r = pose.radius + CAPSULE_MARGIN;
+        // World-space vertex is stationary; in the capsule frame it crosses
+        // from +z to -z in one substep.
+        let prev = CapsulePose {
+            center: -0.70 * Vec3::Z,
+            ..pose
+        };
+        let now = CapsulePose {
+            center: 0.70 * Vec3::Z,
+            ..pose
+        };
+        let mut p = Vec3::ZERO;
+        project_capsule(&mut p, Vec3::ZERO, now, prev);
+        assert!((p.z - now.center.z - r).abs() < 2e-6);
+        assert_eq!(p.x, 0.0);
+        assert_eq!(p.y, 0.0);
+
+        for side in [-1.0, 1.0] {
+            // Bypass the infinite-cylinder side entirely: only this sphere
+            // hemisphere can supply the first contact.
+            let dy = 0.20;
+            let y = side * (pose.half_segment + dy);
+            let old = Vec3::new(-0.75, y, 0.0);
+            let mut p = Vec3::new(0.75, y, 0.0);
+            let hit = Vec3::new(-(r * r - dy * dy).sqrt(), y, 0.0);
+            let normal = (hit - pose.axis_point(hit)).normalize();
+            project_capsule(&mut p, old, pose, pose);
+            assert!(p.distance(pose.axis_point(p)) >= r - 1e-6);
+            assert!((p - hit).dot(normal).abs() < 2e-6);
+            assert!(side * p.y > side * old.y + 0.25); // tangent not clamped away
+        }
+    }
+
+    #[test]
+    fn capsule_sweep_does_not_catch_parallel_near_misses_or_slow_grazing_chords() {
+        let pose = CapsulePose {
+            center: Vec3::ZERO,
+            radius: SEWN_CAPSULE_RADIUS,
+            half_segment: SEWN_CAPSULE_HALF_SEGMENT,
+        };
+        let r = pose.radius + CAPSULE_MARGIN;
+        // Near-parallel path passes both cylinder rims but misses the capsule.
+        let old = Vec3::new(r + 0.0001, -2.0, 0.0);
+        let end = Vec3::new(r + 0.00011, 2.0, 0.0);
+        let mut p = end;
+        project_capsule(&mut p, old, pose, pose);
+        assert_eq!(p, end);
+        // An infinite-cylinder test would report a hit well above the cap.
+        let high = pose.half_segment + r + 0.01;
+        let old = Vec3::new(-0.75, high, 0.0);
+        let end = Vec3::new(0.75, high, 0.0);
+        let mut p = end;
+        project_capsule(&mut p, old, pose, pose);
+        assert_eq!(p, end);
+        // Both endpoints clear the margin. This short chord can graze the
+        // inflated surface, but deliberately retains the legacy slow path.
+        let old = Vec3::new(r - 0.001, 0.0, -0.04);
+        let end = Vec3::new(r - 0.001, 0.0, 0.04);
+        let mut p = end;
+        project_capsule(&mut p, old, pose, pose);
+        assert_eq!(p, end);
+    }
+
+    #[test]
+    fn severe_point_motion_in_sewn_fixture_does_not_tunnel() {
+        for enabled in [false, true] {
+            let mut sim = Simulation::new(Preset::Sewn);
+            assert!(sim.set_collider_enabled(enabled));
+            let vertex = 8 * SEWN_SIDE + 4;
+            let pose = sim.capsule_pose().unwrap();
+            let relative_z = sim.positions[vertex].z - pose.center.z;
+            let radius = pose.radius + CAPSULE_MARGIN;
+            let rest = sim.positions.clone();
+            assert!(relative_z > radius);
+            // Move matching interior patches in both plies together. The
+            // shock reaches the obstacle without launching the entire seam.
+            for layer in 0..2 {
+                for row in 5..=11 {
+                    for col in 2..=8 {
+                        let i = layer * SEWN_LAYER_NODES + row * SEWN_SIDE + col;
+                        sim.velocity[i] = -480.0 * Vec3::Z;
+                    }
+                }
+            }
+            sim.step(1.0 / 240.0);
+            let p = sim.positions[vertex];
+            let end_z = p.z - sim.capsule_pose().unwrap().center.z;
+            println!(
+                "enabled={enabled} vertex={vertex} old_rel_z_m={relative_z:.6} new_rel_z_m={end_z:.6} corrected_axis_dist_m={:.6}",
+                p.distance(pose.axis_point(p))
+            );
+            assert_eq!(sim.rollbacks(), 0);
+            assert_eq!(sim.self_contact_metrics().2, 0);
+            assert!(sim.positions.iter().all(|p| p.is_finite()));
+            for (i, p) in sim.positions.iter().enumerate() {
+                if sim.is_pinned(i) {
+                    assert_eq!(*p, rest[i]);
+                }
+            }
+            let min_area2 = sim
+                .triangles
+                .iter()
+                .map(|tri| {
+                    let [a, b, c] = tri.map(|i| sim.positions[i as usize]);
+                    (b - a).cross(c - a).length()
+                })
+                .fold(f32::INFINITY, f32::min);
+            let seam = sim.sewn_seam_metrics().unwrap();
+            println!(
+                "min_twice_triangle_area_m2={min_area2:.7} max_stitch_error_m={:.7}",
+                seam.max_length_error
+            );
+            assert!(min_area2 > 1e-5, "collapsed triangles in fast fixture");
+            assert!(
+                seam.max_length_error < SEWN_STITCH_LENGTH,
+                "loss of seam constraint: {seam:?}"
+            );
+            if enabled {
+                assert!(end_z > 0.25, "tunnelled onto the opposite side: {end_z}");
+                assert!(p.distance(pose.axis_point(p)) + 1e-5 >= radius);
+            } else {
+                assert!(
+                    end_z < -radius,
+                    "control did not skip across the capsule: {end_z}"
+                );
+            }
         }
     }
 

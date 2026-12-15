@@ -373,6 +373,7 @@ impl BlueprintViews {
                     // Host 可在处理动作后立即绘制；先投影已排队的视图意图。
                     view.apply_requested_zoom();
                     view.cancel_stale();
+                    view.reveal_created_nodes();
                 }
             };
             if invalidation.needs_layout() {

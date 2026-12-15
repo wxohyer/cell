@@ -102,6 +102,7 @@ mod camera_motion;
 #[path = "blueprint_surface/pin_effects_preview.rs"]
 mod pin_effects_preview;
 mod dissolve;
+mod placement;
 use pin_effects_preview::{WireVisualPointer, WireVisualTarget};
 
 const MIN_CANVAS_ZOOM: f32 = crate::blueprint_theme::BlueprintCanvasTheme::DEFAULT.min_canvas_zoom;
@@ -215,6 +216,7 @@ struct ViewportSurfaceState {
     suppress_wheel: bool,
     pan_inertia_active: bool,
     pending_focus_node: Option<NodeId>,
+    pending_reveal: Option<placement::PendingReveal>,
     disconnect_cursor: Option<Vec2>,
 }
 

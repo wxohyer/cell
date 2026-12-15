@@ -324,14 +324,21 @@ impl CellEditor {
         self.retire_function_library_scope();
         self.consume_blueprint_member_outcome(&outcome);
         if let Some(receipt) = outcome.blueprint_submission.as_deref() {
+            let accepted = matches!(
+                receipt.result,
+                crate::project_controller::BlueprintSubmissionResult::Accepted { .. }
+            );
             self.blueprint_views.field_submission_result(
                 receipt.request,
                 receipt.binding_generation,
                 receipt.view_generation,
-                matches!(
-                    receipt.result,
-                    crate::project_controller::BlueprintSubmissionResult::Accepted { .. }
-                ),
+                accepted,
+            );
+            self.blueprint_views.creation_submission_result(
+                receipt.request,
+                receipt.binding_generation,
+                receipt.view_generation,
+                accepted,
             );
         }
         if let Some(pixels) = outcome.preview_pixels

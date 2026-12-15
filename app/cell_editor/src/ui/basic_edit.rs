@@ -704,12 +704,27 @@ impl CellEditor {
                     self.basic_status("蓝图目标缺少完整图身份，请重新选择");
                     return;
                 };
+                let Ok(fragment) = blueprint_editor::preview_blueprint_fragment(&payload) else {
+                    self.basic_status("剪贴板中的蓝图片段无效");
+                    return;
+                };
+                let Some(snapshot) = self.project_controller.blueprint_snapshot() else {
+                    self.basic_status("蓝图尚未加载");
+                    return;
+                };
+                let Some(offset) = self.blueprint_views.copy_placement_offset(
+                    self.declarative.runtime().scene(),
+                    context,
+                    &snapshot.document,
+                    &fragment,
+                    None,
+                ) else {
+                    self.basic_status("剪贴板中没有可粘贴的节点");
+                    return;
+                };
                 self.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
                     context,
-                    kind: crate::blueprint_actions::BlueprintEditKind::Paste {
-                        payload,
-                        offset: Vec2::new(32., 32.),
-                    },
+                    kind: crate::blueprint_actions::BlueprintEditKind::Paste { payload, offset },
                 })
             }
             HierarchyKind::Ui => {
@@ -781,11 +796,26 @@ impl CellEditor {
                             self.basic_status("蓝图目标缺少完整图身份，请重新选择");
                             return;
                         };
+                        let nodes = keys.iter().filter_map(|key| key.parse().ok()).collect::<Vec<_>>();
+                        let Some(snapshot) = self.project_controller.blueprint_snapshot() else {
+                            self.basic_status("蓝图尚未加载");
+                            return;
+                        };
+                        let Some(offset) = self.blueprint_views.copy_placement_offset(
+                            self.declarative.runtime().scene(),
+                            context,
+                            &snapshot.document,
+                            &snapshot.document,
+                            Some(&nodes),
+                        ) else {
+                            self.basic_status("请选择要生成副本的节点");
+                            return;
+                        };
                         self.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
                             context,
                             kind: crate::blueprint_actions::BlueprintEditKind::DuplicateMany {
-                                nodes: keys.iter().filter_map(|key| key.parse().ok()).collect(),
-                                offset: Vec2::new(32., 32.),
+                                nodes,
+                                offset,
                             },
                         })
                     }

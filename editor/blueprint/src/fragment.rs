@@ -406,6 +406,12 @@ fn decode_fragment(payload: &str) -> Result<DecodedFragment, ProjectCommandError
     })
 }
 
+/// Decode the same bounded clipboard snapshot for placement. Does not authorize
+/// a paste or resolve the fragment's dependencies against a destination.
+pub fn preview_blueprint_fragment(payload: &str) -> Result<BlueprintEditor, ProjectCommandError> {
+    Ok(decode_fragment(payload)?.graph)
+}
+
 pub(crate) fn paste_blueprint_fragment(
     document: &mut BlueprintEditor,
     payload: &str,

@@ -59,7 +59,11 @@ impl EditorDocuments {
         let mut mounted = Vec::new();
         for record in self.records.values_mut() {
             if let Some(spatial) = &mut record.spatial {
-                mounted.push(spatial.logic.template_output_mut());
+                if spatial.logic.is_none() {
+                    spatial.set_theme(theme.clone());
+                } else if let Some(logic) = &mut spatial.logic {
+                    mounted.push(logic.template_output_mut());
+                }
             }
             match &mut record.surface {
                 Surface::Scene(document) => mounted.extend(document.template_outputs_mut()),
@@ -363,9 +367,8 @@ impl EditorDocuments {
                 let title = catalog
                     .iter()
                     .find(|(id, _, _)| *id == asset)
-                    .unwrap()
-                    .1
-                    .clone();
+                    .map(|(_, name, _)| name.clone())
+                    .unwrap_or_else(|| asset.to_string());
                 let icon = match kind {
                     EditorKind::Ui => cell_icons::builtin::resources::UI_SCENE,
                     EditorKind::Blueprint => cell_icons::builtin::resources::BLUEPRINT_SCENE,
@@ -904,7 +907,10 @@ impl EditorDocuments {
                         },
                     );
                 }
-                let views = &spatial.logic.views;
+                let Some(logic) = &spatial.logic else {
+                    continue;
+                };
+                let views = &logic.views;
                 views.set_applied_receipt(controller.blueprint_applied_receipt());
                 if matches!(presentation, BlueprintPresentationState::Invalid) {
                     record.blueprint_metadata_context = None;

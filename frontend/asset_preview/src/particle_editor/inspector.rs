@@ -1277,13 +1277,24 @@ impl ParticleInspector {
         parked: &mut Option<Box<ParticleTabState>>,
     ) {
         let Some(frame) = frame else {
+            let changed = self.preview_authorized || self.writable;
             self.preview_authorized = false;
             self.writable = false;
-            self.refresh(ui);
+            if changed {
+                self.refresh(ui);
+            }
             return;
         };
+        let prev_unknown = self.unknown;
+        let prev_writable = self.writable;
+        let prev_pending = self.pending;
+        let prev_source_error = self.source_error.clone();
+        let prev_preview_authorized = self.preview_authorized;
+        let prev_dirty = self.dirty;
+        let mut content_changed = false;
         if !frame.writable && !frame.pending && !frame.unknown && self.dirty {
             self.cancel_draft(ui);
+            content_changed = true;
         }
         self.unknown = frame.unknown;
         self.writable = visual && frame.writable;
@@ -1321,6 +1332,7 @@ impl ParticleInspector {
                         self.vol_color_index,
                     ] = state.indices;
                     self.mark_dirty_preview_only();
+                    content_changed = true;
                     if !frame.writable && !frame.pending && !frame.unknown && self.dirty {
                         self.cancel_draft(ui);
                     }
@@ -1331,6 +1343,7 @@ impl ParticleInspector {
                 .as_ref()
                 .is_none_or(|b| b.version != version || b.lease != frame.lease)
             {
+                content_changed = true;
                 self.retire_inputs(ui);
                 match AssetDocument::decode(&author.document.bytes).map(|d| d.data) {
                     Ok(AssetData::Effect(definition)) => {
@@ -1386,7 +1399,16 @@ impl ParticleInspector {
         } else {
             self.writable = false;
         }
-        self.refresh(ui);
+        let state_changed = content_changed
+            || self.unknown != prev_unknown
+            || self.writable != prev_writable
+            || self.pending != prev_pending
+            || self.source_error != prev_source_error
+            || self.preview_authorized != prev_preview_authorized
+            || self.dirty != prev_dirty;
+        if state_changed {
+            self.refresh(ui);
+        }
     }
 
     pub fn complete(

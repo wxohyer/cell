@@ -48,7 +48,7 @@ impl PrefabProjectAdapter {
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
         self.snapshot_with_source(asset, prefab, revision, None)
     }
-    fn snapshot_with_source(
+    pub(crate) fn snapshot_with_source(
         &self,
         asset: AssetId,
         prefab: &PrefabDocument,
@@ -126,7 +126,95 @@ impl PrefabProjectAdapter {
         snapshot.canonicalize();
         Ok(snapshot)
     }
+
+    pub(crate) fn apply_action_to_prefab(
+        &self,
+        asset: AssetId,
+        before: &PrefabDocument,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<(PrefabDocument, cell_semantics::SemanticDiff, cell_semantics::SemanticDiff), ProjectCommandError> {
+        let descriptors = Default::default();
+        cell_project::validate_domain_request(&self.operation_schema()?, request)?;
+        let source = crate::attachment::resolved_source(&before.scene, &descriptors)?;
+        let resolved = crate::attachment::borrowed_source(source.as_ref());
+        let before_snapshot = self.snapshot_with_source(asset, before, revision, resolved)?;
+        let target = before_snapshot
+            .nodes
+            .iter()
+            .find(|node| node.reference == request.target)
+            .ok_or_else(|| {
+                error(
+                    ProjectErrorCode::InvalidTarget,
+                    "Prefab target does not belong to this definition",
+                )
+            })?;
+        if !target
+            .affordances
+            .iter()
+            .any(|action| action.operation == request.operation)
+        {
+            return Err(error(
+                ProjectErrorCode::Unsupported,
+                "operation is unavailable on this Prefab target; the definition root cannot be removed or moved",
+            ));
+        }
+        let mut translated = request.clone();
+        translated.operation = translate_name(&translated.operation, "prefab", "scene");
+        translate_ref(&mut translated.target, "prefab", "scene")?;
+        translated.arguments = translated
+            .arguments
+            .into_iter()
+            .map(|(name, mut value)| {
+                translate_value(&mut value, "prefab", "scene")?;
+                Ok((translate_name(&name, "prefab", "scene"), value))
+            })
+            .collect::<Result<_, ProjectCommandError>>()?;
+        let adapter = SceneProjectAdapter::new();
+        let mut after = before.clone();
+        if translated.operation.as_str() == "behavior.source_set" {
+            let applied =
+                blueprint_editor::attachment_authoring::apply_attachment_request_with_sources(
+                    asset.into_raw(),
+                    revision,
+                    after.scene.attachment.as_ref(),
+                    &translated,
+                    &descriptors,
+                    &crate::behavior::SceneBehaviorHost {
+                        asset: Some(asset),
+                        scene: &after.scene,
+                        is_prefab: true,
+                    },
+                    crate::behavior::project_reference,
+                )?;
+            after.scene.attachment = applied.attachment;
+        } else {
+            adapter.edit_document_for_owner_with_sources(
+                asset,
+                &mut after.scene,
+                revision,
+                &translated,
+                true,
+                &descriptors,
+            )?;
+        }
+        after.validate().map_err(prefab_error)?;
+        let next_source = crate::attachment::resolved_source(&after.scene, &descriptors)?;
+        let after_snapshot = self.snapshot_with_source(
+            asset,
+            &after,
+            revision
+                .checked_add(1)
+                .ok_or_else(|| error(ProjectErrorCode::InvalidRequest, "revision exhausted"))?,
+            crate::attachment::borrowed_source(next_source.as_ref()),
+        )?;
+        let diff = diff_complete_snapshots(&before_snapshot, &after_snapshot).map_err(invalid)?;
+        let reverse_diff =
+            diff_complete_snapshots(&after_snapshot, &before_snapshot).map_err(invalid)?;
+        Ok((after, diff, reverse_diff))
+    }
 }
+
 impl ProjectDomainAdapter for PrefabProjectAdapter {
     fn supports_document_project_creation(&self) -> bool {
         true

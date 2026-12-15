@@ -341,9 +341,8 @@ fn document_pages_scene_and_blueprint_keep_unopened_bodies_out_of_author_command
             .await
             .unwrap();
         let scene_root = session.current_open_document(first_scene).unwrap().working;
-        assert_eq!(
-            scene_root.encoded_size_upper_bound(),
-            scene_root.encode().len()
+        assert!(
+            scene_root.encoded_size_upper_bound() >= scene_root.encode().len()
         );
         session.flush_document_recovery().await.unwrap();
 

@@ -17,10 +17,12 @@ pub(crate) enum SceneAuthorSurface {
 }
 type SharedSurface = Rc<Cell<SceneAuthorSurface>>;
 pub(crate) struct SpatialAuthorView {
-    pub logic: BlueprintDocument,
+    pub logic: Option<BlueprintDocument>,
     pub surface: SharedSurface,
     pub layout_root: WidgetId,
-    local_form: WidgetId,
+    logic_layer: WidgetId,
+    local_form: Option<WidgetId>,
+    theme: eui::Theme,
     effect: bool,
     local_context: Option<crate::blueprint_actions::BlueprintEditContext>,
     local_choices: Vec<(String, cell_semantics::SemanticRef)>,
@@ -28,40 +30,62 @@ pub(crate) struct SpatialAuthorView {
 impl SpatialAuthorView {
     pub fn wrap(layout: WidgetRef, theme: &eui::Theme) -> (WidgetRef, Self) {
         let layout_root = layout.id();
-        let (logic_root, logic) = BlueprintDocument::new_with_theme(theme);
-        let logic_root = LocalReferenceForm::new(logic_root);
-        let local_form = logic_root.id();
         let surface = Rc::new(Cell::new(SceneAuthorSurface::Layout));
+        let logic_layer = SurfaceLayer::lazy(surface.clone(), SceneAuthorSurface::Logic);
+        let logic_layer_id = logic_layer.id();
         let root = Box::new(AuthorSurfaces {
             id: WidgetId::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
             children: [
                 SurfaceLayer::new(layout, surface.clone(), SceneAuthorSurface::Layout),
-                SurfaceLayer::new(
-                    Box::new(logic_root),
-                    surface.clone(),
-                    SceneAuthorSurface::Logic,
-                ),
+                logic_layer,
             ],
         });
         (
             root,
             Self {
-                logic,
+                logic: None,
                 surface,
                 layout_root,
-                local_form,
+                logic_layer: logic_layer_id,
+                local_form: None,
+                theme: theme.clone(),
                 effect: false,
                 local_context: None,
                 local_choices: Vec::new(),
             },
         )
     }
+
+    pub fn set_theme(&mut self, theme: eui::Theme) {
+        self.theme = theme;
+    }
+
+    pub fn ensure_logic(&mut self, ui: &mut eui::DeclarativeUi) -> &mut BlueprintDocument {
+        if self.logic.is_none() {
+            let (logic_root, logic) = BlueprintDocument::new_with_theme(&self.theme);
+            let logic_root = LocalReferenceForm::new(logic_root);
+            let local_form = logic_root.id();
+            let mut pending: Option<WidgetRef> = Some(Box::new(logic_root));
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut(self.logic_layer, |w| {
+                    if let Some(layer) = w.as_any_mut().downcast_mut::<SurfaceLayer>()
+                        && let Some(child) = pending.take()
+                    {
+                        layer.install_child(child);
+                    }
+                });
+            self.local_form = Some(local_form);
+            self.logic = Some(logic);
+        }
+        self.logic.as_mut().expect("logic document initialized")
+    }
 }
 struct SurfaceLayer {
     id: WidgetId,
-    child: WidgetRef,
+    child: Option<WidgetRef>,
     views: SharedSurface,
     surface: SceneAuthorSurface,
     bounds: Rect,
@@ -73,13 +97,32 @@ impl SurfaceLayer {
         let last = views.get();
         Self {
             id: WidgetId::new_v4(),
-            child,
+            child: Some(child),
             views,
             surface,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
             last,
         }
+    }
+    fn lazy(views: SharedSurface, surface: SceneAuthorSurface) -> Self {
+        let last = views.get();
+        Self {
+            id: WidgetId::new_v4(),
+            child: None,
+            views,
+            surface,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            dirty: true,
+            last,
+        }
+    }
+    fn install_child(&mut self, mut child: WidgetRef) {
+        if self.bounds.width() > 0.0 || self.bounds.height() > 0.0 {
+            child.arrange_in_slot(self.bounds);
+        }
+        self.child = Some(child);
+        self.dirty = true;
     }
 }
 impl Widget for SurfaceLayer {
@@ -90,11 +133,15 @@ impl Widget for SurfaceLayer {
         self.bounds
     }
     fn preferred_size(&self) -> Vec2 {
-        self.child.preferred_size()
+        self.child
+            .as_ref()
+            .map_or(Vec2::ZERO, |child| child.preferred_size())
     }
     fn measure(&self, input: LayoutConstraints) -> Vec2 {
-        if self.visibility().participates_in_layout() {
-            self.child.measure(input)
+        if self.visibility().participates_in_layout()
+            && let Some(child) = self.child.as_ref()
+        {
+            child.measure(input)
         } else {
             Vec2::ZERO
         }
@@ -103,18 +150,24 @@ impl Widget for SurfaceLayer {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
     fn render(&self, renderer: &mut Renderer) {
-        if self.visibility().is_visible() {
-            renderer.render_widget(self.child.as_ref());
+        if self.visibility().is_visible()
+            && let Some(child) = self.child.as_ref()
+        {
+            renderer.render_widget(child.as_ref());
         }
     }
     fn visit_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
-        if self.visibility().participates_in_layout() {
-            visit(self.child.as_ref());
+        if self.visibility().participates_in_layout()
+            && let Some(child) = self.child.as_ref()
+        {
+            visit(child.as_ref());
         }
     }
     fn visit_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
-        if self.visibility().participates_in_layout() {
-            visit(self.child.as_mut());
+        if self.visibility().participates_in_layout()
+            && let Some(child) = self.child.as_mut()
+        {
+            visit(child.as_mut());
         }
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
@@ -130,8 +183,10 @@ impl Widget for SurfaceLayer {
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.last = self.views.get();
-        if self.visibility().participates_in_layout() {
-            self.child.mark_clean();
+        if self.visibility().participates_in_layout()
+            && let Some(child) = self.child.as_mut()
+        {
+            child.mark_clean();
         }
     }
     fn as_any(&self) -> &dyn std::any::Any {
@@ -172,14 +227,14 @@ impl Widget for SurfaceLayer {
 
 impl eui::BoundedSemanticsWidget for SurfaceLayer {
     fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(1)
+        Some(usize::from(self.child.is_some()))
     }
     fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
-        (index == 0).then_some(self.child.as_ref())
+        (index == 0).then(|| self.child.as_deref()).flatten()
     }
     fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
         if index == 0 {
-            Some(self.child.as_mut())
+            self.child.as_deref_mut()
         } else {
             None
         }
@@ -189,14 +244,20 @@ impl eui::BoundedSemanticsWidget for SurfaceLayer {
 impl eui::WidgetSurface for SurfaceLayer {
     fn arrange_in_slot(&mut self, rect: Rect) {
         self.bounds = rect;
-        self.child.arrange_in_slot(rect);
+        if let Some(child) = self.child.as_mut() {
+            child.arrange_in_slot(rect);
+        }
         self.dirty = true;
     }
     fn visit_all_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
-        visit(self.child.as_ref());
+        if let Some(child) = self.child.as_ref() {
+            visit(child.as_ref());
+        }
     }
     fn visit_all_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
-        visit(self.child.as_mut());
+        if let Some(child) = self.child.as_mut() {
+            visit(child.as_mut());
+        }
     }
 }
 struct AuthorSurfaces {
@@ -629,14 +690,17 @@ impl SpatialAuthorView {
             });
             form.sync_controls(effect, writable && context.is_some());
         };
+        let Some(local_form) = self.local_form else {
+            return;
+        };
         if changed {
             ui.runtime_mut()
                 .scene_mut()
-                .with_widget_mut(self.local_form, update);
+                .with_widget_mut(local_form, update);
         } else {
             ui.runtime_mut()
                 .scene_mut()
-                .with_widget_mut_preserving_structure(self.local_form, update);
+                .with_widget_mut_preserving_structure(local_form, update);
         }
     }
     // A picker changes only the form. No author receipt will refresh its buttons.
@@ -649,9 +713,12 @@ impl SpatialAuthorView {
         if self.surface.get() != SceneAuthorSurface::Logic {
             return false;
         }
+        let Some(local_form) = self.local_form else {
+            return false;
+        };
         ui.runtime_mut()
             .scene_mut()
-            .with_widget_mut_preserving_structure(self.local_form, |widget| {
+            .with_widget_mut_preserving_structure(local_form, |widget| {
                 let form = widget
                     .as_any_mut()
                     .downcast_mut::<LocalReferenceForm>()
@@ -681,10 +748,11 @@ impl SpatialAuthorView {
         {
             return None;
         }
+        let local_form = self.local_form?;
         let (operation, component, target) = ui
             .runtime()
             .scene()
-            .with_widget(self.local_form, |w| {
+            .with_widget(local_form, |w| {
                 let form = w.as_any().downcast_ref::<LocalReferenceForm>()?;
                 (form.operation_add.id() == action.source)
                     .then(|| {
@@ -721,10 +789,11 @@ impl SpatialAuthorView {
             return None;
         }
         let context = self.local_context?;
+        let local_form = self.local_form?;
         let index = ui
             .runtime()
             .scene()
-            .with_widget(self.local_form, |w| {
+            .with_widget(local_form, |w| {
                 let f = w.as_any().downcast_ref::<LocalReferenceForm>()?;
                 (action.source == f.add.id())
                     .then(|| f.choice.selected())
@@ -742,9 +811,10 @@ impl SpatialAuthorView {
         &self,
         ui: &eui::DeclarativeUi,
     ) -> (WidgetId, WidgetId, WidgetId) {
+        let local_form = self.local_form.expect("logic surface initialized before test control lookup");
         ui.runtime()
             .scene()
-            .with_widget(self.local_form, |widget| {
+            .with_widget(local_form, |widget| {
                 let form = widget
                     .as_any()
                     .downcast_ref::<LocalReferenceForm>()
@@ -758,9 +828,10 @@ impl SpatialAuthorView {
             .unwrap()
     }
     pub(crate) fn local_controls(&self, ui: &eui::DeclarativeUi) -> (WidgetId, WidgetId) {
+        let local_form = self.local_form.expect("logic surface initialized before test control lookup");
         ui.runtime()
             .scene()
-            .with_widget(self.local_form, |widget| {
+            .with_widget(local_form, |widget| {
                 let form = widget
                     .as_any()
                     .downcast_ref::<LocalReferenceForm>()

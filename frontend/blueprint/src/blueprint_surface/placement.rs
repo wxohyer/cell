@@ -7,7 +7,7 @@ const GAP: f32 = 24.;
 
 pub(super) struct PendingReveal {
     submission: (cell_semantics::SemanticRequestId, u64, u64),
-    geometry: CanvasGeometry,
+    pub(super) geometry: CanvasGeometry,
     first: usize,
     accepted: bool,
 }
@@ -85,6 +85,12 @@ impl BlueprintViews {
         selected: Option<&[NodeId]>,
     ) -> Option<Vec2> {
         let selected = selected.map(|ids| ids.iter().copied().collect::<BTreeSet<_>>());
+        let advanced = source
+            .connections
+            .iter()
+            .filter(|edge| BlueprintPaint::PRINT_ADVANCED.contains(&edge.to_pin))
+            .map(|edge| edge.to_node)
+            .collect::<BTreeSet<_>>();
         let group = source
             .nodes
             .iter()
@@ -92,16 +98,14 @@ impl BlueprintViews {
             .map(|n| {
                 let mut size = BlueprintPaint::compact_size(n).unwrap_or(n.size);
                 if n.template == NodeTemplate::PrintString {
-                    let advanced = source.connections.iter().any(|edge| {
-                        edge.to_node == n.id
-                            && BlueprintPaint::PRINT_ADVANCED.contains(&edge.to_pin)
-                    });
-                    size.y = BlueprintPaint::print_height(!advanced, size.y);
+                    size.y = BlueprintPaint::print_height(!advanced.contains(&n.id), size.y);
                 }
                 Rect::from_min_max(n.position, n.position + size)
             })
             .reduce(union)?;
-        let geometry = self.canvas_geometry().filter(|g| g.context == context);
+        let geometry = self
+            .canvas_geometry()
+            .filter(|g| g.context == context && g.screen_to_document(g.bounds.min).is_some());
         let occupied = geometry
             .and_then(|g| {
                 scene
@@ -157,6 +161,8 @@ impl View {
                 || !context.same_graph(before)
                 || before.document_revision.checked_add(1) != Some(context.document_revision)
                 || self.bounds != pending.geometry.bounds
+                || self.bounds.width() <= 0.
+                || self.bounds.height() <= 0.
                 || self.interaction.gesture.is_some()
                 || self.interaction.drag.is_some()
             {
@@ -259,7 +265,12 @@ fn free_offset(group: Rect, mut occupied: Vec<Rect>, visible: Option<Rect>) -> V
         columns.extend([rect.min.x, rect.max.x]);
     }
     occupied.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
-    columns.sort_by(|a, b| (a - preferred.x).abs().total_cmp(&(b - preferred.x).abs()));
+    columns.sort_by(|a, b| {
+        (a - preferred.x)
+            .abs()
+            .total_cmp(&(b - preferred.x).abs())
+            .then(a.total_cmp(b))
+    });
     columns.dedup();
     let mut best = (f32::INFINITY, f32::INFINITY, Vec2::ZERO);
     for x in columns.into_iter().take(128) {

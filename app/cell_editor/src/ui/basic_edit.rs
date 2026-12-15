@@ -796,7 +796,10 @@ impl CellEditor {
                             self.basic_status("蓝图目标缺少完整图身份，请重新选择");
                             return;
                         };
-                        let nodes = keys.iter().filter_map(|key| key.parse().ok()).collect::<Vec<_>>();
+                        let nodes = keys
+                            .iter()
+                            .filter_map(|key| key.parse().ok())
+                            .collect::<Vec<_>>();
                         let Some(snapshot) = self.project_controller.blueprint_snapshot() else {
                             self.basic_status("蓝图尚未加载");
                             return;
@@ -1289,4 +1292,71 @@ mod format_tests {
             before
         );
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn placement_pastes_the_frozen_fragment_twice_in_distinct_slots() {
+    use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+    use crate::ui::blueprint_tests::{fixture, settle};
+    use blueprint_editor::NodeTemplate;
+
+    let (_temporary, mut app, _) = fixture();
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    app.apply_blueprint_action(BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::Create {
+            template: NodeTemplate::Float,
+            position: Vec2::new(340., 240.),
+        },
+    });
+    settle(&mut app, None);
+    let original = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .last()
+        .unwrap()
+        .clone();
+    let selected = app
+        .project_controller
+        .blueprint_select_node(Some(original.id));
+    settle(&mut app, Some(selected));
+    let canvas = app.blueprint_views.canvas_geometry().unwrap().widget;
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .request_focus(canvas);
+    let text = app
+        .encode_author_fragment(&app.author_target().unwrap())
+        .unwrap();
+    let mut positions = vec![original.position];
+    for _ in 0..2 {
+        let target = app.author_target().unwrap();
+        let before = app
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document_revision;
+        app.paste_author_target(&target, &text, None);
+        settle(&mut app, None);
+        let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+        assert_eq!(snapshot.document_revision, before + 1);
+        let copy = snapshot.document.nodes.last().unwrap();
+        assert_eq!(copy.template, original.template);
+        assert!(positions.iter().all(|p| {
+            let d = copy.position - *p;
+            d.x.abs() >= original.size.x || d.y.abs() >= original.size.y
+        }));
+        positions.push(copy.position);
+    }
+    app.handle_blueprint_command("blueprint-undo");
+    settle(&mut app, None);
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(
+        snapshot.document.nodes.last().unwrap().position,
+        positions[1]
+    );
 }

@@ -625,6 +625,11 @@ impl BlueprintViews {
         }
         // Busy 和暂时缺失的命令上下文使输入租约失效，不清除已提交编辑的展示。
         // 非活动文档 Host 显式传入 read_only；不同身份始终退役覆盖。
+        if read_only || s.viewport.pending_reveal.as_ref().is_some_and(|pending| {
+            context.is_some_and(|next| !next.same_graph(pending.geometry.context))
+        }) {
+            s.viewport.pending_reveal = None;
+        }
         if (read_only
             || s.pending.pending_move.as_ref().is_some_and(|pending| {
                 context.is_some_and(|current| !current.same_graph(pending.context))

@@ -19,12 +19,16 @@ struct Scene {
     preset: Preset,
     fabric: Fabric,
     contact: bool,
+    collider: bool,
     pressure: Option<f32>,
 }
 
 impl Scene {
     fn simulation(self) -> Simulation {
         let mut simulation = Simulation::with_self_contact(self.preset, self.fabric, self.contact);
+        if self.preset == Preset::Sewn {
+            simulation.set_collider_enabled(self.collider);
+        }
         if let Some(target) = self.pressure {
             let accepted = simulation.set_pressure_target(target);
             debug_assert!(accepted, "validated pressure target rejected by airbag");
@@ -54,6 +58,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
         preset: Preset::Drape,
         fabric: Fabric::Satin,
         contact: true,
+        collider: true,
         pressure: None,
     };
     let mut backend = Backend::Cpu;
@@ -62,6 +67,8 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
     let mut live_gpu = false;
     let mut no_fold_contact = false;
     let mut no_coupling = false;
+    let mut no_layer_contact = false;
+    let mut no_collider = false;
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--help" | "-h" => return Ok(None),
@@ -72,7 +79,12 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
                     Some("fold") => Preset::Fold,
                     Some("airbag") => Preset::Airbag,
                     Some("coupled") => Preset::Coupled,
-                    _ => return Err("preset must be drape, jelly, fold, airbag, or coupled".into()),
+                    Some("sewn") => Preset::Sewn,
+                    _ => {
+                        return Err(
+                            "preset must be drape, jelly, fold, airbag, coupled, or sewn".into(),
+                        );
+                    }
                 };
             }
             "--backend" => {
@@ -85,6 +97,8 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
             }
             "--no-self-contact" => no_fold_contact = true,
             "--no-coupling" => no_coupling = true,
+            "--no-layer-contact" => no_layer_contact = true,
+            "--no-collider" => no_collider = true,
             "--pressure-ratio" => {
                 scene.pressure = Some(
                     args.next()
@@ -134,7 +148,13 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
     if scene.pressure.is_some() && scene.preset != Preset::Airbag {
         return Err("--pressure-ratio is only available for the airbag preset".into());
     }
-    scene.contact = !no_fold_contact && !no_coupling;
+    if (no_layer_contact || no_collider) && scene.preset != Preset::Sewn {
+        return Err(
+            "--no-layer-contact and --no-collider are only available for the sewn preset".into(),
+        );
+    }
+    scene.contact = !no_fold_contact && !no_coupling && !no_layer_contact;
+    scene.collider = !no_collider;
     if live_gpu {
         if scene.preset != Preset::Drape || backend != Backend::Cpu {
             return Err("--live-gpu is a separate drape viewer mode; omit --backend".into());
@@ -214,6 +234,19 @@ fn run_cpu(mut sim: Simulation, steps: usize) -> Result<Simulation, String> {
     );
     if let Some((cloth_mid_y, jelly_mean_y)) = sim.coupled_heights() {
         println!("coupled_fixture cloth_mid_y_m={cloth_mid_y:.5} jelly_mean_y_m={jelly_mean_y:.5}");
+    }
+    if let (Some(pose), Some(seam)) = (sim.capsule_pose(), sim.sewn_seam_metrics()) {
+        println!(
+            "sewn_fixture collider={} layer_contact={} capsule_center_m=({:.4},{:.4},{:.4}) stitch_pairs={} max_stitch_error_m={:.6} mean_stitch_error_m={:.6}",
+            sim.collider_enabled(),
+            sim.self_contact_enabled(),
+            pose.center.x,
+            pose.center.y,
+            pose.center.z,
+            seam.pairs,
+            seam.max_length_error,
+            seam.mean_length_error
+        );
     }
     if !finite || sim.rollbacks() > 0 {
         return Err("reference run did not stay valid on every tick".into());
@@ -301,10 +334,10 @@ fn run() -> Result<(), String> {
     match options(std::env::args().skip(1))? {
         None => {
             println!(
-                "cloth_lab [--preset drape|jelly|fold|airbag|coupled] [--fabric satin|cotton] [--backend cpu|gpu|compare | --live-gpu] [--steps N] [--capture output.png] [--no-self-contact | --no-coupling] [--pressure-ratio 0.60..1.45] [--window-frames N]"
+                "cloth_lab [--preset drape|jelly|fold|airbag|coupled|sewn] [--fabric satin|cotton] [--backend cpu|gpu|compare | --live-gpu] [--steps N] [--capture output.png] [--no-self-contact | --no-coupling | --no-layer-contact] [--no-collider] [--pressure-ratio 0.60..1.45] [--window-frames N]"
             );
             println!(
-                "1–5 preset • H contact on/off • Up/Down airbag target • Space pause • N single step • R reset • M fabric • G drape backend • C camera"
+                "1–6 preset • H contact on/off • J sewn collider • Up/Down airbag target • Space pause • N single step • R reset • M fabric • G drape backend • C camera"
             );
             Ok(())
         }
@@ -468,6 +501,39 @@ mod tests {
         assert!(parse("--preset airbag --no-coupling").is_err());
         assert!(parse("--preset coupled --no-self-contact").is_err());
         assert!(parse("--preset coupled --live-gpu").is_err());
+    }
+
+    #[test]
+    fn sewn_has_independent_layer_and_capsule_controls() {
+        let options = parse("--preset sewn --steps 40 --no-collider").unwrap();
+        assert!(matches!(
+            options,
+            Some(Mode::Headless {
+                scene: Scene {
+                    preset: Preset::Sewn,
+                    contact: true,
+                    collider: false,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse("--preset sewn --no-layer-contact"),
+            Ok(Some(Mode::Window(
+                Scene {
+                    preset: Preset::Sewn,
+                    contact: false,
+                    collider: true,
+                    ..
+                },
+                _,
+                false
+            )))
+        ));
+        assert!(parse("--preset fold --no-collider").is_err());
+        assert!(parse("--preset sewn --no-self-contact").is_err());
+        assert!(parse("--preset sewn --backend gpu").is_err());
     }
 
     #[test]

@@ -4,7 +4,12 @@ use glam::Vec3;
 
 mod airbag;
 mod coupled;
+mod sewn;
 pub use coupled::{COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, COUPLED_SIDE};
+pub use sewn::{
+    CapsulePose, SEWN_CAPSULE_HALF_SEGMENT, SEWN_CAPSULE_RADIUS, SEWN_HALF_WIDTH, SEWN_RAIL_Y,
+    SEWN_SHEET_HEIGHT, SEWN_SIDE, SewnSeamMetrics,
+};
 pub const AIRBAG_MIN_TARGET: f32 = 0.60;
 pub const AIRBAG_MAX_TARGET: f32 = 1.45;
 
@@ -22,6 +27,7 @@ pub enum Preset {
     Fold,
     Airbag,
     Coupled,
+    Sewn,
 }
 
 impl Preset {
@@ -30,6 +36,7 @@ impl Preset {
             Self::Drape => Some(CLOTH_SIDE),
             Self::Fold => Some(FOLD_SIDE),
             Self::Coupled => Some(COUPLED_SIDE),
+            Self::Sewn => Some(SEWN_SIDE),
             Self::Jelly | Self::Airbag => None,
         }
     }
@@ -156,6 +163,8 @@ pub struct Simulation {
     rollbacks: u32,
     self_contact: Option<Contact>,
     airbag: Option<airbag::Airbag>,
+    time: f64,
+    collider_enabled: bool,
     peak_candidates: usize,
     contact_projections: u64,
 }
@@ -185,6 +194,8 @@ impl Simulation {
             rollbacks: 0,
             self_contact: None,
             airbag: None,
+            time: 0.0,
+            collider_enabled: preset == Preset::Sewn,
             peak_candidates: 0,
             contact_projections: 0,
         };
@@ -193,6 +204,7 @@ impl Simulation {
             Preset::Jelly => sim.jelly(),
             Preset::Airbag => sim.airbag(),
             Preset::Coupled => sim.coupled(enable_contact),
+            Preset::Sewn => sim.sewn(enable_contact),
             Preset::Fold => {
                 sim.sheet(FOLD_SIDE);
                 if enable_contact {
@@ -218,14 +230,32 @@ impl Simulation {
 
     pub fn reset(&mut self) {
         let pressure = self.pressure_target();
+        let collider_enabled = self.collider_enabled;
         *self = Self::with_self_contact(self.preset, self.fabric, self.self_contact.is_some());
+        self.collider_enabled = collider_enabled;
         if let Some(target) = pressure {
             self.set_pressure_target(target);
         }
     }
 
     pub fn self_contact_enabled(&self) -> bool {
-        self.preset == Preset::Fold && self.self_contact.is_some()
+        matches!(self.preset, Preset::Fold | Preset::Sewn) && self.self_contact.is_some()
+    }
+
+    pub fn capsule_pose(&self) -> Option<CapsulePose> {
+        (self.preset == Preset::Sewn).then(|| sewn::capsule_pose_at(self.time))
+    }
+
+    pub fn collider_enabled(&self) -> bool {
+        self.preset == Preset::Sewn && self.collider_enabled
+    }
+
+    pub fn set_collider_enabled(&mut self, enabled: bool) -> bool {
+        if self.preset != Preset::Sewn {
+            return false;
+        }
+        self.collider_enabled = enabled;
+        true
     }
 
     pub fn coupling_enabled(&self) -> bool {
@@ -342,8 +372,15 @@ impl Simulation {
         }
         let steps = (dt / MAX_SUBSTEP).ceil() as usize;
         let h = dt / steps as f32;
-        for _ in 0..steps {
-            if self.positions.len() != self.accepted.len() || !self.advance(h) {
+        let end = self.time + f64::from(dt);
+        for i in 0..steps {
+            let at = self.time + f64::from(h) * i as f64;
+            let next = if i + 1 == steps {
+                end
+            } else {
+                at + f64::from(h)
+            };
+            if self.positions.len() != self.accepted.len() || !self.advance(h, at, next) {
                 self.positions.clone_from(&self.accepted);
                 self.velocity.fill(Vec3::ZERO);
                 self.grab = None;
@@ -352,13 +389,17 @@ impl Simulation {
             }
         }
         self.accepted.copy_from_slice(&self.positions);
+        self.time = end;
     }
 
-    fn advance(&mut self, h: f32) -> bool {
+    fn advance(&mut self, h: f32, at: f64, next: f64) -> bool {
         let inv_h2 = 1.0 / (h * h);
         let cloth_count = self.preset.sheet_side().map_or(0, |side| side * side);
-        let shell = self.preset == Preset::Airbag;
-        let cloth_vertex = |i: usize| i < cloth_count || shell;
+        let all_cloth = matches!(self.preset, Preset::Airbag | Preset::Sewn);
+        let cloth_vertex = |i: usize| i < cloth_count || all_cloth;
+        let capsule = self
+            .collider_enabled()
+            .then(|| (sewn::capsule_pose_at(next), sewn::capsule_pose_at(at)));
         let sphere = self.preset == Preset::Drape;
         let fabric_friction = self.fabric.params().friction;
         let cloth_damping = 1.0 / (1.0 + h * 0.65);
@@ -428,6 +469,9 @@ impl Simulation {
                         contact(p, old, normal, radius - d.length(), fabric_friction);
                     }
                 }
+                if let Some((pose, prev)) = capsule {
+                    sewn::project_capsule(p, old, pose, prev);
+                }
                 let depth = FLOOR_Y + if cloth_vertex(i) { SHELL } else { 0.0 } - p.y;
                 if depth > 0.0 {
                     contact(p, old, Vec3::Y, depth, 0.32);
@@ -452,6 +496,9 @@ impl Simulation {
             for (i, (p, &old)) in self.positions.iter_mut().zip(&self.prev).enumerate() {
                 if self.inv_mass[i] == 0.0 {
                     continue;
+                }
+                if let Some((pose, prev)) = capsule {
+                    sewn::project_capsule(p, old, pose, prev);
                 }
                 let depth = FLOOR_Y + if cloth_vertex(i) { SHELL } else { 0.0 } - p.y;
                 if depth > 0.0 {
@@ -633,6 +680,31 @@ mod tests {
     use super::*;
 
     const DT: f32 = 1.0 / 60.0;
+
+    #[test]
+    fn sewn_rejected_tick_does_not_move_capsule_and_reset_preserves_controls() {
+        let mut sim = Simulation::with_self_contact(Preset::Sewn, Fabric::Satin, false);
+        assert!(sim.set_collider_enabled(false));
+        for _ in 0..55 {
+            sim.step(DT);
+        }
+        let pose = sim.capsule_pose().unwrap().center;
+        let time = sim.time;
+        assert!(time > 0.9);
+        let good = sim.positions.clone();
+        let movable = sim.inv_mass.iter().position(|&w| w > 0.0).unwrap();
+        sim.positions[movable].x = f32::NAN;
+        sim.step(DT);
+        assert_eq!(sim.rollbacks(), 1);
+        assert_eq!(sim.positions, good);
+        assert_eq!(sim.time, time);
+        assert_eq!(sim.capsule_pose().unwrap().center, pose);
+        sim.reset();
+        assert_eq!(sim.time, 0.0);
+        assert!(!sim.collider_enabled());
+        assert!(!sim.self_contact_enabled());
+        assert!(!Simulation::new(Preset::Jelly).set_collider_enabled(true));
+    }
 
     #[test]
     fn same_drape_mesh_responds_differently_to_each_fabric() {

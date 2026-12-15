@@ -4,8 +4,8 @@
 //! layout in compute directly from the solver's resident particles.
 use crate::gpu_solver::{GpuCloth, PARTICLE_STRIDE};
 use crate::sim::{
-    COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, FLOOR_Y, Fabric, Preset, SPHERE_CENTER, SPHERE_RADIUS,
-    Simulation,
+    COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, CapsulePose, FLOOR_Y, Fabric, Preset, SEWN_HALF_WIDTH,
+    SEWN_RAIL_Y, SEWN_SIDE, SPHERE_CENTER, SPHERE_RADIUS, Simulation,
 };
 use glam::{
     Mat4, Vec3,
@@ -65,6 +65,12 @@ impl Camera {
                 distance: 7.12,
                 target: Vec3::new(0.0, 1.13, 0.0),
             },
+            Preset::Sewn => Self {
+                azimuth: 0.91,
+                elevation: 0.14,
+                distance: 6.05,
+                target: Vec3::new(0.0, 1.42, -0.14),
+            },
             _ => Self::default(),
         }
     }
@@ -97,21 +103,36 @@ struct Frame {
     light_vp: [[f32; 4]; 4],
     eye: [f32; 4],
     light: [f32; 4],
+    capsule: [f32; 4],
+    capsule_shape: [f32; 4],
 }
 
 impl Frame {
-    fn new(camera: Camera, size: Size, srgb: bool) -> Self {
+    fn new(camera: Camera, size: Size, srgb: bool, capsule: Option<CapsulePose>) -> Self {
         let (eye, camera_vp) = camera.matrices(size);
         let light = Vec3::new(-0.64, 1.0, 0.38).normalize();
         let target = Vec3::Y * 0.8;
         let light_vp = directx::orthographic(-3.7, 3.7, -3.7, 3.7, 0.1, 15.0)
             * look_at_mat4(target + light * 7.5, target, Vec3::Y);
+        let (capsule, capsule_shape) = capsule.map_or(([0.0; 4], [0.0; 4]), |pose| {
+            (
+                pose.center.extend(pose.radius).to_array(),
+                [pose.half_segment, 0.0, 0.0, 0.0],
+            )
+        });
         Self {
             camera_vp: camera_vp.to_cols_array_2d(),
             light_vp: light_vp.to_cols_array_2d(),
             eye: eye.extend(if srgb { 0.0 } else { 1.0 }).to_array(),
             light: light.extend(7.4 / 14.9).to_array(),
+            capsule,
+            capsule_shape,
         }
+    }
+
+    fn capsule_shadow_key(&self) -> [f32; 5] {
+        let [x, y, z, r] = self.capsule;
+        [x, y, z, r, self.capsule_shape[0]]
     }
 }
 
@@ -204,7 +225,79 @@ fn stage(preset: Preset) -> (Vec<Vertex>, Vec<u32>) {
             }
         }
     }
+    if preset == Preset::Sewn {
+        // A common rail surrounds the two pinned top edges at z=+/-19 mm.
+        // The posts are non-colliding visualization of the fixed supports.
+        let first = vertices.len();
+        tube_along_z(
+            &mut vertices,
+            &mut indices,
+            0.0,
+            SEWN_RAIL_Y,
+            0.027,
+            SEWN_HALF_WIDTH + 0.12,
+        );
+        for v in &mut vertices[first..] {
+            let [x, y, z] = v.position;
+            let [nx, ny, nz] = v.normal;
+            v.position = [z, y, -x];
+            v.normal = [nz, ny, -nx];
+        }
+        let post = Vec3::new(0.033, (SEWN_RAIL_Y - FLOOR_Y) * 0.5, 0.033);
+        for x in [-(SEWN_HALF_WIDTH + 0.078), SEWN_HALF_WIDTH + 0.078] {
+            fixture_box(
+                &mut vertices,
+                &mut indices,
+                Vec3::new(x, FLOOR_Y + post.y, -0.035),
+                post,
+                1.0,
+            );
+            fixture_box(
+                &mut vertices,
+                &mut indices,
+                Vec3::new(x, FLOOR_Y + 0.028, -0.035),
+                Vec3::new(0.12, 0.028, 0.12),
+                1.0,
+            );
+        }
+        capsule_mesh(&mut vertices, &mut indices);
+    }
     (vertices, indices)
+}
+
+/// Capsule vertices encode the hemisphere normal and endpoint sign. Both
+/// render passes reconstruct world position from the solver pose in WGSL.
+fn capsule_mesh(v: &mut Vec<Vertex>, indices: &mut Vec<u32>) {
+    const SIDES: u32 = 36;
+    const HEMISPHERE: u32 = 10;
+    const ROWS: u32 = 2 * (HEMISPHERE + 1);
+    let first = v.len() as u32;
+    for row in 0..ROWS {
+        let upper = row <= HEMISPHERE;
+        let hemi = if upper { row } else { row - HEMISPHERE - 1 };
+        let theta = std::f32::consts::FRAC_PI_2
+            * (hemi as f32 / HEMISPHERE as f32 + if upper { 0.0 } else { 1.0 });
+        let (side, y) = theta.sin_cos();
+        for column in 0..SIDES {
+            let angle = std::f32::consts::TAU * column as f32 / SIDES as f32;
+            let (z, x) = angle.sin_cos();
+            v.push(Vertex {
+                position: [0.0, if upper { 1.0 } else { -1.0 }, 0.0],
+                normal: [side * x, y, side * z],
+                uv_material: [0.0, 0.0, 6.0],
+            });
+            if row + 1 < ROWS {
+                let a = first + row * SIDES + column;
+                let b = first + row * SIDES + (column + 1) % SIDES;
+                if row > 0 {
+                    indices.extend([a, b, a + SIDES]);
+                }
+                if row + 2 < ROWS {
+                    indices.extend([b, b + SIDES, a + SIDES]);
+                }
+            }
+        }
+    }
 }
 
 fn fixture_box(
@@ -305,17 +398,37 @@ const _: () = assert!(
         && std::mem::offset_of!(Vertex, uv_material) == 24
 );
 
-fn sheet_vertex(sim: &Simulation, node: usize) -> Option<usize> {
-    sim.preset().sheet_side().filter(|side| node < side * side)
+fn sheet_coordinates(sim: &Simulation, node: usize) -> Option<(usize, usize, bool)> {
+    if sim.preset() == Preset::Sewn {
+        let layer_size = SEWN_SIDE * SEWN_SIDE;
+        return (node < 2 * layer_size).then_some((
+            SEWN_SIDE,
+            node % layer_size,
+            node >= layer_size,
+        ));
+    }
+    sim.preset()
+        .sheet_side()
+        .filter(|side| node < side * side)
+        .map(|side| (side, node, false))
 }
 
 fn display_material(sim: &Simulation, node: usize) -> f32 {
     if sim.preset() == Preset::Airbag {
         4.0
-    } else if sheet_vertex(sim, node).is_some() {
-        match sim.fabric() {
-            Fabric::Satin => 2.0,
-            Fabric::Cotton => 2.25,
+    } else if let Some((_, _, rear)) = sheet_coordinates(sim, node) {
+        if sim.preset() == Preset::Sewn {
+            5.0 + if rear { 0.5 } else { 0.0 }
+                + if sim.fabric() == Fabric::Cotton {
+                    0.2
+                } else {
+                    0.0
+                }
+        } else {
+            match sim.fabric() {
+                Fabric::Satin => 2.0,
+                Fabric::Cotton => 2.25,
+            }
         }
     } else {
         3.0
@@ -325,7 +438,7 @@ fn display_material(sim: &Simulation, node: usize) -> f32 {
 fn rest_vertices(sim: &Simulation) -> Vec<Vertex> {
     (0..sim.positions.len())
         .map(|i| {
-            let [u, v] = if let Some(side) = sheet_vertex(sim, i) {
+            let [u, v] = if let Some((side, i, _)) = sheet_coordinates(sim, i) {
                 [
                     (i % side) as f32 / (side - 1) as f32,
                     (i / side) as f32 / (side - 1) as f32,
@@ -744,6 +857,7 @@ struct Studio {
     live: Option<LiveGpu>,
     live_capable: bool,
     shadow_contents: ShadowContents,
+    shadow_capsule: [f32; 5],
     frame: wgpu::Buffer,
     srgb: bool,
     light_depth: wgpu::TextureView,
@@ -823,6 +937,7 @@ impl Studio {
             live: None,
             live_capable,
             shadow_contents: ShadowContents::Empty,
+            shadow_capsule: [0.0; 5],
             frame,
             srgb: format.is_srgb(),
             light_depth,
@@ -846,14 +961,17 @@ impl Studio {
             .mesh
             .get_or_insert_with(|| Mesh::new(&self.device, sim));
         let changed = mesh.upload(&self.queue, sim);
-        let frame = Frame::new(camera, self.size, self.srgb);
+        let frame = Frame::new(camera, self.size, self.srgb, sim.capsule_pose());
         self.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        if changed || self.shadow_contents != ShadowContents::Cpu {
+        let capsule = frame.capsule_shadow_key();
+        if changed || self.shadow_contents != ShadowContents::Cpu || self.shadow_capsule != capsule
+        {
             self.shadow
                 .encode(&mut encoder, &mesh.draw, &self.light_depth, None);
             self.shadow_contents = ShadowContents::Cpu;
+            self.shadow_capsule = capsule;
         }
         self.material
             .encode(&mut encoder, &mesh.draw, &self.depth, Some(color));
@@ -892,7 +1010,7 @@ impl Studio {
         if changed {
             live.encode_mesh(&mut encoder);
         }
-        let frame = Frame::new(camera, self.size, self.srgb);
+        let frame = Frame::new(camera, self.size, self.srgb, None);
         self.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         if changed || self.shadow_contents != ShadowContents::Live {
@@ -1199,6 +1317,27 @@ mod tests {
             &[0, 2, 1, 0, 2, 1, 1, 2, 3, 0, 2, 1, 1, 2, 3, 1, 2, 3]
         );
         assert!(adjacency(3, &tris, 1).is_err());
+    }
+
+    #[test]
+    fn sewn_layers_have_independent_uv_and_stable_material() {
+        let sim = Simulation::new(Preset::Sewn);
+        let n = SEWN_SIDE * SEWN_SIDE;
+        let vertices = rest_vertices(&sim);
+        assert_eq!(vertices.len(), 2 * n);
+        assert_eq!(vertices[0].uv_material, [0., 0., 5.0]);
+        assert_eq!(vertices[n - 1].uv_material, [1., 1., 5.0]);
+        assert_eq!(vertices[n].uv_material, [0., 0., 5.5]);
+        assert_eq!(vertices[2 * n - 1].uv_material, [1., 1., 5.5]);
+        for [a, b, c] in &sim.triangles {
+            let id = |i: &u32| vertices[*i as usize].uv_material[2];
+            assert_eq!(id(a), id(b));
+            assert_eq!(id(b), id(c));
+        }
+        let (stage, _) = stage(Preset::Sewn);
+        assert!(stage.iter().filter(|v| v.uv_material[2] == 6.0).all(|v| {
+            (v.position[1].abs() == 1.0) && Vec3::from_array(v.normal).is_normalized()
+        }));
     }
 
     #[test]

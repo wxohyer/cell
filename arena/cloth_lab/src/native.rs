@@ -1,7 +1,7 @@
 use super::Scene;
 use cloth_lab::{
     clock::{Clock, STEP, STEP_SECONDS},
-    sim::{AIRBAG_MAX_TARGET, AIRBAG_MIN_TARGET, Fabric, Preset, Simulation},
+    sim::{AIRBAG_MAX_TARGET, AIRBAG_MIN_TARGET, CapsulePose, Fabric, Preset, Simulation},
     view::View,
 };
 use glam::{Vec2, Vec3};
@@ -137,6 +137,8 @@ impl Lab {
                 Preset::Airbag => "04 气囊 / ↑↓ 调目标",
                 Preset::Coupled if self.sim.coupling_enabled() => "05 果冻落布 / 双向接触开",
                 Preset::Coupled => "05 果冻落布 / 双向接触关",
+                Preset::Sewn if self.sim.collider_enabled() => "06 缝合布帘 / 胶囊接触开",
+                Preset::Sewn => "06 缝合布帘 / 胶囊接触关",
             };
             let mode = if self.paused { "暂停" } else { "运行" };
             let mut extra = self
@@ -147,6 +149,13 @@ impl Lab {
             if let Some(target) = self.sim.pressure_target() {
                 extra.push_str(&format!(" · 充气目标 {:.0}%", target * 100.0));
             }
+            if self.sim.preset() == Preset::Sewn {
+                extra.push_str(if self.sim.self_contact_enabled() {
+                    " · 层间接触开"
+                } else {
+                    " · 层间接触关"
+                });
+            }
             let backend = if self.gpu_active {
                 "GPU XPBD · 不支持抓取"
             } else if self.gpu_failed {
@@ -155,7 +164,7 @@ impl Lab {
                 "CPU XPBD"
             };
             window.set_title(&format!(
-                "Cell · Cloth Lab | {name} · {mode} · {backend} · t={:.2}s{extra} | 1–5 场景 · Space 暂停 · N 单步 · R 重置 · H 接触 · G 覆球后端",
+                "Cell · Cloth Lab | {name} · {mode} · {backend} · t={:.2}s{extra} | 1–6 场景 · Space 暂停 · N 单步 · R 重置 · H 接触 · J 胶囊 · G GPU",
                 self.ticks as f64 / 60.0
             ));
         }
@@ -209,6 +218,13 @@ impl Lab {
             KeyCode::Digit3 => self.switch_scene(Preset::Fold),
             KeyCode::Digit4 => self.switch_scene(Preset::Airbag),
             KeyCode::Digit5 => self.switch_scene(Preset::Coupled),
+            KeyCode::Digit6 => self.switch_scene(Preset::Sewn),
+            KeyCode::KeyJ if self.sim.preset() == Preset::Sewn => {
+                self.end_drag();
+                self.sim.set_collider_enabled(!self.sim.collider_enabled());
+                self.sim.reset();
+                self.sim_clock_reset();
+            }
             KeyCode::ArrowUp | KeyCode::ArrowDown if self.sim.preset() == Preset::Airbag => {
                 if let Some(target) = self.sim.pressure_target() {
                     let delta = if code == KeyCode::ArrowUp {
@@ -226,13 +242,20 @@ impl Lab {
                 self.sim.reset();
                 self.sim_clock_reset();
             }
-            KeyCode::KeyH if matches!(self.sim.preset(), Preset::Fold | Preset::Coupled) => {
+            KeyCode::KeyH
+                if matches!(
+                    self.sim.preset(),
+                    Preset::Fold | Preset::Coupled | Preset::Sewn
+                ) =>
+            {
+                let collider = self.sim.collider_enabled();
                 self.end_drag();
                 self.sim = Simulation::with_self_contact(
                     self.sim.preset(),
                     self.sim.fabric(),
                     !self.sim.self_contact_enabled() && !self.sim.coupling_enabled(),
                 );
+                self.sim.set_collider_enabled(collider);
                 self.sim_clock_reset();
             }
             KeyCode::Space => {
@@ -249,10 +272,11 @@ impl Lab {
             KeyCode::KeyM
                 if matches!(
                     self.sim.preset(),
-                    Preset::Drape | Preset::Fold | Preset::Coupled
+                    Preset::Drape | Preset::Fold | Preset::Coupled | Preset::Sewn
                 ) =>
             {
                 self.end_drag();
+                let collider = self.sim.collider_enabled();
                 self.sim = Simulation::with_self_contact(
                     self.sim.preset(),
                     match self.sim.fabric() {
@@ -261,6 +285,7 @@ impl Lab {
                     },
                     self.sim.self_contact_enabled() || self.sim.coupling_enabled(),
                 );
+                self.sim.set_collider_enabled(collider);
                 self.sim_clock_reset();
             }
             KeyCode::KeyC => {
@@ -310,6 +335,11 @@ fn closest_vertex(sim: &Simulation, origin: Vec3, dir: Vec3) -> Option<(usize, V
             }
         }
     }
+    if let Some(pose) = sim.capsule_pose()
+        && ray_capsule(origin, dir, pose).is_some_and(|t| t < best_t)
+    {
+        return None;
+    }
     if dir.y.abs() > 1e-5 {
         let t = (cloth_lab::sim::FLOOR_Y - origin.y) / dir.y;
         if t > 0.0 && t < best_t {
@@ -317,6 +347,39 @@ fn closest_vertex(sim: &Simulation, origin: Vec3, dir: Vec3) -> Option<(usize, V
         }
     }
     best
+}
+
+// The visible capsule occludes picking even while its physics is disabled.
+fn ray_capsule(origin: Vec3, dir: Vec3, pose: CapsulePose) -> Option<f32> {
+    let o = origin - pose.center;
+    let r2 = pose.radius * pose.radius;
+    let a = dir.x * dir.x + dir.z * dir.z;
+    let b = o.x * dir.x + o.z * dir.z;
+    let c = o.x * o.x + o.z * o.z - r2;
+    let disc = b * b - a * c;
+    let mut nearest = f32::INFINITY;
+    if a > 1e-10 && disc >= 0.0 {
+        let root = disc.sqrt();
+        for t in [(-b - root) / a, (-b + root) / a] {
+            if t > 1e-5 && (o.y + t * dir.y).abs() <= pose.half_segment {
+                nearest = nearest.min(t);
+            }
+        }
+    }
+    for y in [-pose.half_segment, pose.half_segment] {
+        let cap = o - Vec3::Y * y;
+        let b = cap.dot(dir);
+        let q = b * b - cap.length_squared() + r2;
+        if q >= 0.0 {
+            let root = q.sqrt();
+            for t in [-b - root, -b + root] {
+                if t > 1e-5 && (o.y + t * dir.y - y) * y >= 0.0 {
+                    nearest = nearest.min(t);
+                }
+            }
+        }
+    }
+    nearest.is_finite().then_some(nearest)
 }
 
 fn ray_triangle(origin: Vec3, dir: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
@@ -546,6 +609,18 @@ pub(super) fn run(scene: Scene, max_frames: Option<usize>, prefer_gpu: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ray_capsule_checks_visible_cylinder_and_cap() {
+        let p = CapsulePose {
+            center: Vec3::ZERO,
+            radius: 0.5,
+            half_segment: 1.0,
+        };
+        assert_eq!(ray_capsule(Vec3::Z * 2.0, Vec3::NEG_Z, p), Some(1.5));
+        assert_eq!(ray_capsule(Vec3::Y * 3.0, Vec3::NEG_Y, p), Some(1.5));
+        assert_eq!(ray_capsule(Vec3::new(0.6, 0.0, 3.0), Vec3::NEG_Z, p), None);
+    }
 
     #[test]
     fn ray_picks_either_face_but_rejects_misses_and_behind() {

@@ -1,10 +1,13 @@
 // The same positions feed the sun and camera passes, including both sides of
-// the thin cloth. IDs: floor 0, proxy 1, brass 1.25, satin 2, cotton 2.25, gel 3, nylon 4.
+// the thin cloth. IDs: floor 0, proxy 1, brass 1.25, cloth 2–2.25, gel 3,
+// nylon 4, sewn facing/lining 5–5.7, capsule 6.
 struct Frame {
     camera_vp: mat4x4<f32>,
     light_vp: mat4x4<f32>,
     eye: vec4<f32>,
     light: vec4<f32>,
+    capsule: vec4<f32>,
+    capsule_shape: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow: texture_depth_2d;
@@ -23,12 +26,21 @@ struct Surface {
     @location(2) uv_material: vec3<f32>,
 }
 
+fn deform_stage(v: Vertex) -> vec3<f32> {
+    if (v.uv_material.z > 5.9) {
+        return frame.capsule.xyz + frame.capsule.w * v.normal
+            + vec3(0.0, frame.capsule_shape.x * v.position.y, 0.0);
+    }
+    return v.position;
+}
+
 @vertex fn shadow_vertex(v: Vertex) -> @builtin(position) vec4<f32> {
-    return frame.light_vp * vec4(v.position, 1.0);
+    return frame.light_vp * vec4(deform_stage(v), 1.0);
 }
 
 @vertex fn surface_vertex(v: Vertex) -> Surface {
-    return Surface(frame.camera_vp * vec4(v.position, 1.0), v.position, v.normal, v.uv_material);
+    let p = deform_stage(v);
+    return Surface(frame.camera_vp * vec4(p, 1.0), p, v.normal, v.uv_material);
 }
 
 fn visibility(p: vec3<f32>, geometric_normal: vec3<f32>, floor_hit: bool) -> f32 {
@@ -93,6 +105,9 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
     let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
     let aa = max(fwidth(edge), 0.0003);
     let stitch_aa = min(0.1, max(fwidth(uv.x), 0.002));
+    let stitch_axis = select(uv.x, uv.y, min(uv.x, 1.0 - uv.x) < min(uv.y, 1.0 - uv.y));
+    let repeated_stitch = stitch_axis * 64.0;
+    let stitch_pixel = max(fwidth(repeated_stitch), 1e-4);
     let weave = uv * 160.0;
     let threads = sin(6.283185 * weave.x) * sin(6.283185 * weave.y);
     let filtering = 1.0 - smoothstep(0.12, 0.38, length(fwidth(weave)));
@@ -104,16 +119,32 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
     } else if (id < 1.5) {
         let base = select(vec3(0.185, 0.255, 0.31), vec3(0.51, 0.33, 0.12), id > 1.12);
         rgb = base * (ambient + 0.74 * key) + 0.22 * pow(nh, 36.0) * sun + 0.07 * rim;
-    } else if (id < 2.5) {
+    } else if (id < 2.5 || (id > 4.5 && id < 5.9)) {
+        let sewn = id > 4.5;
+        let lining = id > 5.4;
         // Filtered weave and two fine woven borders are carried in rest UV,
         // not screen coordinates. The soft rim is a preview sheen, not IBL.
         let hem = 1.0 - smoothstep(0.022 - aa, 0.022 + aa, edge);
         let seam_dist = min(abs(edge - 0.013), abs(edge - 0.031));
         let seam = (1.0 - smoothstep(0.0, 0.002 + aa, seam_dist)) * min(1.0, 0.003 / aa);
-        let cotton = id > 2.12;
-        let dyed = select(vec3(0.025, 0.286, 0.44), vec3(0.51, 0.431, 0.302), cotton);
-        let trim = select(vec3(0.80, 0.625, 0.36), vec3(0.13, 0.097, 0.06), cotton);
-        let base = mix(dyed * (1.0 - 0.56 * hem), trim, seam);
+        let cotton = select(id > 2.12, (id > 5.1 && id < 5.4) || (id > 5.6), sewn);
+        var dyed = select(vec3(0.025, 0.286, 0.44), vec3(0.51, 0.431, 0.302), cotton);
+        var trim = select(vec3(0.80, 0.625, 0.36), vec3(0.13, 0.097, 0.06), cotton);
+        var thread_mask = seam;
+        if (sewn) {
+            // Both sheets carry matching rest-space stitching, not a
+            // world-space stripe that would slide as the cloth moves.
+            let facing = select(vec3(0.035, 0.285, 0.425), vec3(0.075, 0.29, 0.43), cotton);
+            let backing = select(vec3(0.239, 0.116, 0.334), vec3(0.302, 0.181, 0.346), cotton);
+            dyed = select(facing, backing, lining);
+            trim = vec3(0.79, 0.67, 0.53);
+            let sewn_band = 1.0 - smoothstep(0.0012, aa + 0.0012, abs(edge - 0.015));
+            let needle_gap = abs(fract(repeated_stitch) - 0.5);
+            let dash = (1.0 - smoothstep(0.29, 0.29 + stitch_pixel, needle_gap)) *
+                (1.0 - 0.67 * smoothstep(0.2, 0.9, stitch_pixel));
+            thread_mask = sewn_band * dash;
+        }
+        let base = mix(dyed * (1.0 - 0.56 * hem), trim, thread_mask);
         let fabric = base * (1.0 + 0.095 * threads * filtering);
         let sheen = select(
             0.30 * rim * (0.38 + 0.62 * sun) + 0.155 * pow(nh, 21.0) * sun,
@@ -131,7 +162,7 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
         let light = 0.21 + 0.14 * n.y + 0.24 * max(0.0, 0.70 * nl + 0.30) + 0.64 * key;
         rgb = vec3(0.95, 0.162, 0.078) * light + vec3(1.0, 0.52, 0.25) * 0.34 * rim
             + 0.68 * pow(nh, 65.0) * smoothstep(0.0, 0.16, nl) * sun + 0.34 * softbox;
-    } else {
+    } else if (id < 4.5) {
         // Broad, low-frequency nylon sheen gives the pressurized loft
         // a readable falloff without world-space (sliding) thread detail.
         let seam = smoothstep(0.76 - stitch_aa, 0.94 + stitch_aa, uv.x);
@@ -142,6 +173,13 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
         let nylon = 0.29 + 0.16 * n.y + 0.76 * lit;
         let gloss = 0.12 * pow(nh, 12.0) * mix(0.56, 1.0, sun) * (1.0 - 0.62 * seam);
         rgb = base * nylon + vec3(0.65, 0.64, 1.0) * (gloss + 0.19 * rim);
+    } else {
+        // Warm satin-painted probe. It stays visible with collision disabled
+        // for the same kinematic path and front depth occlusion.
+        let metallic = vec3(0.58, 0.17, 0.064);
+        let spherical_fill = 0.22 + 0.10 * n.y + 0.96 * key;
+        let lobe = 0.28 * pow(nh, 20.0) * sun + 0.065 * rim;
+        rgb = metallic * spherical_fill + vec3(0.86, 0.66, 0.42) * lobe;
     }
     // Most surfaces are sRGB attachments; non-sRGB swapchains need encoding.
     if (frame.eye.w > 0.5) {

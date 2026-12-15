@@ -30,6 +30,11 @@ thread_local! {
         include_str!("../../ui/inspector_action_row.eui.xml"),
         crate::INSPECTOR_STYLES,
     ).expect("有效的蓝图引脚操作控件");
+    static FORMULA_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-formula", 1,
+        include_str!("../../ui/inspector_formula_row.eui.xml"),
+        crate::INSPECTOR_STYLES,
+    ).expect("valid Blueprint formula field");
     static TEXT_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-text", 1,
         include_str!("../../ui/inspector_text_row.eui.xml"),
@@ -109,6 +114,7 @@ pub(super) fn build(
         "number-v1" if components.is_some() => &GEOMETRY_ROW,
         "number-v1" => &NUMBER_ROW,
         "choice-v1" | "reference-v1" => &CHOICE_ROW,
+        "text-v1" if key.field == Field::MathExpression.key() => &FORMULA_ROW,
         _ => &TEXT_ROW,
     };
     let mut instance = template.with(|row| row.instantiate(&factories, theme))?;

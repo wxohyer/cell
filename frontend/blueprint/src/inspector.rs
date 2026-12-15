@@ -37,6 +37,7 @@ type Target = (
 );
 type Key = RowKey<Target>;
 type MountedGroup = InspectorPanel<Key, TemplateInstance>;
+const FORMULA_HINT: &str = "例如 y = ax^2 + bx + c";
 const PARAMETERS_GROUP: usize = 1;
 const ADVANCED_GROUP: usize = 2;
 const INPUT_GROUP: usize = 3;

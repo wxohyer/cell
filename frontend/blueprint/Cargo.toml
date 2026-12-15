@@ -16,7 +16,7 @@ cell_icons = { workspace = true, features = ["builtin"] }
 cell_project = { workspace = true }
 cell_semantics = { workspace = true }
 db = { path = "../../db" }
-eui = { path = "../../eui", default-features = false, features = ["color-picker"] }
+eui = { path = "../../eui", default-features = false, features = ["color-picker", "math-formula"] }
 eui_components = { workspace = true }
 math = { path = "../../math" }
 render = { path = "../../render" }

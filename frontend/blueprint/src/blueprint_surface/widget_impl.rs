@@ -180,6 +180,12 @@ impl Widget for View {
             ..eui::WidgetPolicy::DEFAULT
         }
     }
+    fn as_clipboard(&self) -> Option<&dyn eui::ClipboardWidget> {
+        Some(self)
+    }
+    fn as_clipboard_mut(&mut self) -> Option<&mut dyn eui::ClipboardWidget> {
+        Some(self)
+    }
     fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
         Some(self)
     }

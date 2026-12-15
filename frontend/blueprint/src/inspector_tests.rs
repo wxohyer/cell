@@ -1632,3 +1632,33 @@ fn focused_clean_value_tracks_an_accepted_change_but_an_old_control_cannot_submi
     );
     assert!(!inspector.has_unconfirmed_draft(ui.runtime().scene()));
 }
+
+#[test]
+fn math_expression_inspector_reports_disconnected_wires_before_submission() {
+    let (views, mut ui, mut rows, graph, id, context) = fixture_for(NodeTemplate::MathExpression);
+    let mut graph = (*graph).clone();
+    let source = graph.add_node(NodeTemplate::Float, Vec2::ZERO);
+    graph.connect(source, 0, id, 1).unwrap();
+    views.sync_author_snapshot(Arc::new(graph), context, Some(id), String::new());
+    rows.sync(&mut ui, &views).unwrap();
+    let input = control(&mut rows, "math.expression", "blueprint-row-text");
+    let hint = control(&mut rows, "math.expression", "blueprint-formula-hint");
+    for (source, expected) in [
+        ("y=a(x-h)^2+k", "确认将断开 1 条连线"),
+        ("y=ax^2+bx+c", FORMULA_HINT),
+    ] {
+        let action = UiAction::new(input, UiActionKind::ValueChanged)
+            .with_value(UiActionValue::Text(source.into()));
+        assert!(rows.handle_action(&action, &views, &mut ui));
+        ui.runtime()
+            .scene()
+            .with_widget(hint, |w| {
+                assert_eq!(
+                    w.as_any().downcast_ref::<eui::Label>().unwrap().text(),
+                    expected
+                );
+            })
+            .unwrap();
+        assert!(views.take_edit_actions().is_empty());
+    }
+}

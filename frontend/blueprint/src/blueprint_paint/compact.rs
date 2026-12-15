@@ -401,6 +401,7 @@ mod tests {
                         icon: None,
                     },
                     None,
+                    None,
                     |_, rect| decoration = Some(rect),
                 );
                 let visible =

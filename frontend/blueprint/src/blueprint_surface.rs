@@ -54,6 +54,7 @@ use field_feedback::PendingField;
 #[path = "blueprint_wire_feedback.rs"]
 pub(crate) mod wire_feedback;
 use wire_feedback::{PendingWire, WirePreview, presented_edges};
+mod formula;
 #[path = "blueprint_pointer_intents.rs"]
 mod pointer_intents;
 #[path = "blueprint_wire_hit_cache.rs"]
@@ -675,6 +676,7 @@ struct PinEffectsDrag {
 
 /// 画布视图的内联字段编辑控件与节点右键事件菜单状态。
 struct ViewInlineEditorState {
+    formula: Option<formula::FormulaDraft>,
     field_input: eui::TextInput,
     field_select: eui::Select,
     event_once_menu: eui::ContextMenu,
@@ -700,6 +702,7 @@ struct ViewHoverState {
 /// 画布视图的绘制与命中缓存集合（保持各 RefCell 独立可借用，避免 GPU 编码阶段与平移网格缓存借用冲突）。
 #[derive(Default)]
 struct ViewRenderCaches {
+    formulas: crate::blueprint_paint::FormulaCache,
     canvas_cache: RefCell<CanvasPaintCache>,
     pan_cache: RefCell<crate::blueprint_pan_cache::PanCache>,
     wire_hit_cache: RefCell<wire_hit_cache::WireHitCache>,
@@ -712,6 +715,7 @@ struct ViewRenderCaches {
 
 impl ViewRenderCaches {
     fn reset_on_rebind(&mut self) {
+        self.formulas = Default::default();
         *self.pan_cache.get_mut() = Default::default();
         *self.wire_hit_cache.get_mut() = Default::default();
         *self.node_spatial.get_mut() = Default::default();

@@ -28,6 +28,11 @@ impl View {
         }
         let (x, width) = if node.template == NodeTemplate::PrintString && pin.id == "duration" {
             (node.size.x - 84., 68.)
+        } else if node.template == NodeTemplate::MathExpression && state.can_create_connected() {
+            (
+                BlueprintPaint::formula_chip_x(&pin.label),
+                BlueprintPaint::FORMULA_CHIP_WIDTH,
+            )
         } else if BlueprintPaint::compact_size(node).is_some() && state.can_create_connected() {
             if BlueprintPaint::is_set(node) {
                 (82., 66.)
@@ -63,8 +68,10 @@ impl View {
         let node = &document.nodes[order];
         if self.inline_editor.field.is_some()
             || !crate::organization_view::node_visible(document, state.org.group_scope, id)
-            || (node.template != NodeTemplate::PrintString
-                && BlueprintPaint::compact_size(node).is_none())
+            || (!matches!(
+                node.template,
+                NodeTemplate::PrintString | NodeTemplate::MathExpression
+            ) && BlueprintPaint::compact_size(node).is_none())
         {
             return;
         }

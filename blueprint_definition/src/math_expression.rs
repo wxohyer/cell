@@ -1,10 +1,12 @@
 //! 数学表达式节点的有界词法分析、语法解析、静态类型推导与纯求值内核。
 //! 供蓝图定义校验、编辑器动态引脚签名、编译器与运行时共享。
 
+mod equation;
+
 use crate::{DefinitionError, PinDefinition, PinDirection, PinType, SignatureShape};
 
 /// 新建数学表达式节点的默认表达式文本。
-pub const DEFAULT_MATH_EXPRESSION: &str = "a + b";
+pub const DEFAULT_MATH_EXPRESSION: &str = "y = a + b";
 /// 单个数学表达式允许的最大 UTF-8 字节数。
 pub const MAX_MATH_EXPRESSION_BYTES: usize = 1024;
 /// 单个数学表达式允许的最大动态输入引脚数量。
@@ -17,7 +19,7 @@ pub const MAX_MATH_EXPRESSION_DEPTH: usize = 32;
 pub const MAX_MATH_IDENTIFIER_BYTES: usize = 64;
 /// 数学表达式节点的固定输出引脚 ID。
 pub const MATH_EXPRESSION_OUTPUT_PIN_ID: &str = "result";
-/// 数学表达式节点的固定输出引脚标签。
+/// 程序式表达式的默认输出标签，等式取左侧变量名。
 pub const MATH_EXPRESSION_OUTPUT_PIN_LABEL: &str = "结果";
 
 /// 数学表达式支持的数据类型（与蓝图 `PinType` 精确对应）。
@@ -268,6 +270,7 @@ enum ExprNode {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MathExpression {
     source: String,
+    equation: Option<equation::Equation>,
     inputs: Box<[MathExprInput]>,
     output_type: MathExprType,
     nodes: Box<[ExprNode]>,
@@ -286,14 +289,35 @@ impl MathExpression {
         if trimmed.is_empty() {
             return Err("数学表达式不能为空".into());
         }
-        let tokens = tokenize(trimmed)?;
+        let (tokens, equation) = if let Some((left, right)) = equation::split(trimmed) {
+            let (tokens, equation) = equation::lower(left, right)?;
+            (tokens, Some(equation))
+        } else {
+            (tokenize(trimmed)?, None)
+        };
         let mut parser = Parser {
             tokens: &tokens,
+            equation: equation.is_some(),
             pos: 0,
             nodes: Vec::new(),
             input_names: Vec::new(),
         };
-        let root = parser.parse_or(0)?;
+        if let Some(eq) = &equation {
+            if tokens
+                .iter()
+                .any(|t| matches!(t, Token::Ident(name) if name == &eq.label))
+            {
+                return Err(format!("等式右侧不能引用输出变量 {}", eq.label));
+            }
+            // 提前为 x 分配第一个求值槽，其他输入仍按首次出现顺序分配。
+            if tokens
+                .iter()
+                .any(|t| matches!(t, Token::Ident(name) if name == "x"))
+            {
+                parser.intern_input("x")?;
+            }
+        }
+        let root = parser.parse_expression(0)?;
         if parser.pos != parser.tokens.len() {
             return Err(format!(
                 "数学表达式存在多余符号：{}",
@@ -320,6 +344,7 @@ impl MathExpression {
             .into_boxed_slice();
         Ok(Self {
             source: source.to_owned(),
+            equation,
             inputs,
             output_type,
             nodes: parser.nodes.into_boxed_slice(),
@@ -329,6 +354,17 @@ impl MathExpression {
 
     pub fn source(&self) -> &str {
         &self.source
+    }
+
+    /// 数学等式的排版文本。保留原始 source 用于编辑和持久化。
+    pub fn equation_latex(&self) -> Option<&str> {
+        self.equation.as_ref().map(|eq| eq.latex.as_str())
+    }
+
+    pub fn output_label(&self) -> &str {
+        self.equation
+            .as_ref()
+            .map_or(MATH_EXPRESSION_OUTPUT_PIN_LABEL, |eq| eq.label.as_str())
     }
 
     pub fn inputs(&self) -> &[MathExprInput] {
@@ -357,7 +393,7 @@ impl MathExpression {
         }
         pins.push(PinDefinition {
             id: std::borrow::Cow::Borrowed(MATH_EXPRESSION_OUTPUT_PIN_ID),
-            label: std::borrow::Cow::Borrowed(MATH_EXPRESSION_OUTPUT_PIN_LABEL),
+            label: std::borrow::Cow::Owned(self.output_label().to_owned()),
             data_type: self.output_type.pin_type(),
             direction: PinDirection::Output,
             port: None,
@@ -481,6 +517,23 @@ pub fn math_expression_shape_upper(source: &str) -> Result<SignatureShape, Defin
     if source.len() > MAX_MATH_EXPRESSION_BYTES {
         return Err(DefinitionError::Budget);
     }
+    if let Some((left, right)) = equation::split(source) {
+        // 每个输入至少占右侧一个字母。规范化只去掉下标花括号，绝不增加名称字节数。
+        let inputs = right
+            .bytes()
+            .filter(u8::is_ascii_alphabetic)
+            .count()
+            .min(MAX_MATH_EXPRESSION_INPUTS) as u64;
+        let input_bytes = right.len().min(inputs as usize * MAX_MATH_IDENTIFIER_BYTES) as u64;
+        return Ok(SignatureShape {
+            pins: inputs + 1,
+            inputs,
+            outputs: 1,
+            id_bytes: input_bytes + MATH_EXPRESSION_OUTPUT_PIN_ID.len() as u64,
+            label_bytes: input_bytes + left.len().min(MAX_MATH_IDENTIFIER_BYTES) as u64,
+            generated_work: inputs + 1,
+        });
+    }
     let bytes = source.as_bytes();
     let mut index = 0usize;
     let mut inputs = 0u64;
@@ -504,12 +557,9 @@ pub fn math_expression_shape_upper(source: &str) -> Result<SignatureShape, Defin
             let is_call = look < bytes.len() && bytes[look] == b'(';
             let is_const = matches!(ident, "true" | "false" | "pi" | "PI");
             if !is_call && !is_const {
-                if inputs < MAX_MATH_EXPRESSION_INPUTS as u64 {
-                    inputs += 1;
-                    id_bytes = id_bytes
-                        .checked_add(ident.len().min(MAX_MATH_IDENTIFIER_BYTES) as u64)
-                        .ok_or(DefinitionError::Budget)?;
-                }
+                // 重复变量可能先用完数量上界，后续首次出现的长名称仍需计费。
+                inputs = (inputs + 1).min(MAX_MATH_EXPRESSION_INPUTS as u64);
+                id_bytes += ident.len().min(MAX_MATH_IDENTIFIER_BYTES) as u64;
             }
         } else {
             index += 1;
@@ -975,6 +1025,7 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
 
 struct Parser<'a> {
     tokens: &'a [Token],
+    equation: bool,
     pos: usize,
     nodes: Vec<ExprNode>,
     input_names: Vec<String>,
@@ -1022,6 +1073,19 @@ impl Parser<'_> {
         let slot = self.input_names.len();
         self.input_names.push(name.to_owned());
         Ok(slot)
+    }
+
+    fn parse_expression(&mut self, depth: usize) -> Result<usize, String> {
+        if self.equation {
+            self.parse_additive(depth)
+        } else {
+            self.parse_or(depth)
+        }
+    }
+
+    // 等式只在实际进入子表达式时增加深度，程序式维持原来的预算。
+    fn precedence_depth(&self, depth: usize) -> usize {
+        depth + usize::from(!self.equation)
     }
 
     fn parse_or(&mut self, depth: usize) -> Result<usize, String> {
@@ -1103,14 +1167,14 @@ impl Parser<'_> {
 
     fn parse_additive(&mut self, depth: usize) -> Result<usize, String> {
         Self::check_depth(depth)?;
-        let mut lhs = self.parse_multiplicative(depth + 1)?;
+        let mut lhs = self.parse_multiplicative(self.precedence_depth(depth))?;
         while let Some(op) = match self.peek() {
             Some(Token::Plus) => Some(BinaryOp::Add),
             Some(Token::Minus) => Some(BinaryOp::Sub),
             _ => None,
         } {
             self.pos += 1;
-            let rhs = self.parse_multiplicative(depth + 1)?;
+            let rhs = self.parse_multiplicative(self.precedence_depth(depth))?;
             lhs = self.push_node(ExprNode::Binary { op, lhs, rhs })?;
         }
         Ok(lhs)
@@ -1118,7 +1182,7 @@ impl Parser<'_> {
 
     fn parse_multiplicative(&mut self, depth: usize) -> Result<usize, String> {
         Self::check_depth(depth)?;
-        let mut lhs = self.parse_unary(depth + 1)?;
+        let mut lhs = self.parse_unary(self.precedence_depth(depth))?;
         while let Some(op) = match self.peek() {
             Some(Token::Star) => Some(BinaryOp::Mul),
             Some(Token::Slash) => Some(BinaryOp::Div),
@@ -1126,7 +1190,7 @@ impl Parser<'_> {
             _ => None,
         } {
             self.pos += 1;
-            let rhs = self.parse_unary(depth + 1)?;
+            let rhs = self.parse_unary(self.precedence_depth(depth))?;
             lhs = self.push_node(ExprNode::Binary { op, lhs, rhs })?;
         }
         Ok(lhs)
@@ -1159,13 +1223,13 @@ impl Parser<'_> {
                     operand,
                 })
             }
-            _ => self.parse_power(depth + 1),
+            _ => self.parse_power(self.precedence_depth(depth)),
         }
     }
 
     fn parse_power(&mut self, depth: usize) -> Result<usize, String> {
         Self::check_depth(depth)?;
-        let lhs = self.parse_primary(depth + 1)?;
+        let lhs = self.parse_primary(self.precedence_depth(depth))?;
         if matches!(self.peek(), Some(Token::StarStar)) {
             self.pos += 1;
             let rhs = self.parse_unary(depth + 1)?;
@@ -1203,7 +1267,7 @@ impl Parser<'_> {
             }
             Some(Token::LParen) => {
                 self.pos += 1;
-                let inner = self.parse_or(depth + 1)?;
+                let inner = self.parse_expression(depth + 1)?;
                 if !matches!(self.peek(), Some(Token::RParen)) {
                     return Err("缺少匹配的右括号 )".into());
                 }
@@ -1224,7 +1288,7 @@ impl Parser<'_> {
         let mut args = Vec::new();
         if !matches!(self.peek(), Some(Token::RParen)) {
             loop {
-                args.push(self.parse_or(depth + 1)?);
+                args.push(self.parse_expression(depth + 1)?);
                 if matches!(self.peek(), Some(Token::Comma)) {
                     self.pos += 1;
                 } else {
@@ -1533,8 +1597,13 @@ impl TypeChecker<'_> {
                         Ok(Some(MathExprType::Vector))
                     }
                     _ => {
-                        self.require(lhs, MathExprType::Number, "乘法")?;
-                        self.require(rhs, MathExprType::Number, "乘法")?;
+                        // 两侧已经推导过。重复遍历左子树会使连续乘积的工作量呈指数增长。
+                        if left.is_none() {
+                            self.constrain_node(lhs, MathExprType::Number)?;
+                        }
+                        if right.is_none() {
+                            self.constrain_node(rhs, MathExprType::Number)?;
+                        }
                         Ok(Some(MathExprType::Number))
                     }
                 }
@@ -1552,8 +1621,12 @@ impl TypeChecker<'_> {
                         Ok(Some(MathExprType::Vector))
                     }
                     _ => {
-                        self.require(lhs, MathExprType::Number, "除法")?;
-                        self.require(rhs, MathExprType::Number, "除法")?;
+                        if left.is_none() {
+                            self.constrain_node(lhs, MathExprType::Number)?;
+                        }
+                        if right.is_none() {
+                            self.constrain_node(rhs, MathExprType::Number)?;
+                        }
                         Ok(Some(MathExprType::Number))
                     }
                 }

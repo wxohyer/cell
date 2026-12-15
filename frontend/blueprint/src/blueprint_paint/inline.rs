@@ -19,8 +19,19 @@ impl BlueprintPaint {
         scale: f32,
         label: &str,
         connected: impl Fn(usize) -> bool,
+        formulas: Option<&super::FormulaCache>,
     ) {
         if let Some(pill) = Self::value_rect(node, position, origin, scale) {
+            if node.template == NodeTemplate::MathExpression {
+                formulas.unwrap_or(&super::FormulaCache::default()).draw(
+                    renderer,
+                    label,
+                    pill,
+                    colors.palette.text,
+                    scale,
+                );
+                return;
+            }
             if node.template != NodeTemplate::Branch {
                 renderer.draw_rounded_rect(
                     pill,
@@ -148,6 +159,14 @@ impl BlueprintPaint {
         origin: Vec2,
         scale: f32,
     ) -> Option<Rect> {
+        if node.template == NodeTemplate::MathExpression {
+            let rect = Self::formula_rect(node)?;
+            let offset = origin + position * scale;
+            return Some(Rect::from_min_max(
+                offset + rect.min * scale,
+                offset + rect.max * scale,
+            ));
+        }
         Self::inline_value_field(node)?;
         let min_x = 12.0;
         let max_x = node.size.x - 12.0;
@@ -332,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn math_expression_node_has_header_icon_and_non_overlapping_formula_pill() {
+    fn math_expression_has_centered_formula_and_clear_pin_columns() {
         let mut document = BlueprintEditor::new();
         let id = document.add_node(NodeTemplate::MathExpression, Vec2::new(100.0, 120.0));
         let node = document.node(id).unwrap();
@@ -345,18 +364,11 @@ mod tests {
             BlueprintPaint::inline_value_field(node).expect("数学表达式节点应支持内联公式字段");
         assert_eq!(field.field, Field::MathExpression);
 
-        let pill = BlueprintPaint::value_rect(node, node.position, Vec2::ZERO, 1.0)
-            .expect("数学表达式节点应绘制底部公式预览条");
-        let last_pin_y = (0..node.pin_count())
-            .filter_map(|index| {
-                BlueprintPaint::pin_screen_position(node, node.position, index, Vec2::ZERO, 1.0)
-            })
-            .map(|point| point.y)
-            .fold(0.0_f32, f32::max);
-        assert!(
-            pill.min.y >= last_pin_y + 10.0,
-            "公式预览条不得遮挡任何引脚"
-        );
-        assert!(pill.max.y <= node.position.y + node.size.y - 4.0);
+        let size = BlueprintPaint::projected_size(node);
+        let area = BlueprintPaint::value_rect(node, node.position, Vec2::ZERO, 1.).unwrap();
+        assert_eq!((area.min + area.max) * 0.5, node.position + size * 0.5);
+        assert!(area.min.y >= node.position.y + HEADER_HEIGHT);
+        assert!(area.min.x >= node.position.x + 60.);
+        assert!(area.max.x <= node.position.x + size.x - 60.);
     }
 }

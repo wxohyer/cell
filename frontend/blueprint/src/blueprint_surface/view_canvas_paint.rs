@@ -25,12 +25,17 @@ impl View {
             ids.insert(pending.node);
             ids.extend(pending.others.keys().copied());
         }
-        if let Some(pending) = state
-            .pending
-            .pending_field
-            .as_ref()
-            .filter(|p| matches!(p.lease.field, Field::Width | Field::Height))
+        if let Some(field) = self.inline_editor.field
+            && field.field == Field::MathExpression
         {
+            ids.insert(field.node);
+        }
+        if let Some(pending) = state.pending.pending_field.as_ref().filter(|p| {
+            matches!(
+                p.lease.field,
+                Field::Width | Field::Height | Field::MathExpression
+            )
+        }) {
             ids.insert(pending.lease.node);
         }
         if let Some(preview) = state
@@ -249,6 +254,7 @@ impl View {
                     title: state.variable_access_title(drawn),
                 },
                 skip_pins,
+                Some(&self.render_caches.formulas),
                 |renderer, rect| {
                     // Static parts of the drag cache never bake an animated rim.
                     if skip_nodes.is_none() {
@@ -277,13 +283,11 @@ impl View {
                     scale,
                     &preview.text,
                     |pin| connected.contains(&(node.id, pin)),
+                    Some(&self.render_caches.formulas),
                 );
-            } else if let Some(pending) = pending.filter(|p| {
-                matches!(
-                    p.lease.field,
-                    Field::Value | Field::PrintText | Field::MathExpression
-                )
-            }) {
+            } else if let Some(pending) =
+                pending.filter(|p| matches!(p.lease.field, Field::Value | Field::PrintText))
+            {
                 BlueprintPaint::draw_value_label(
                     self.colors(),
                     renderer,
@@ -293,6 +297,7 @@ impl View {
                     scale,
                     &pending.value,
                     |pin| connected.contains(&(node.id, pin)),
+                    Some(&self.render_caches.formulas),
                 );
             }
         }
@@ -426,6 +431,7 @@ impl View {
                     title: state.variable_access_title(drawn),
                 },
                 None,
+                Some(&self.render_caches.formulas),
                 |renderer, rect| {
                     self.vfx.paint_node_grab_decoration(renderer, drawn, rect, scale);
                 },
@@ -449,13 +455,10 @@ impl View {
                     scale,
                     &preview.text,
                     |pin| connected.contains(&(node.id, pin)),
+                    Some(&self.render_caches.formulas),
                 );
             } else if let Some(pending) = state.pending.pending_field.as_ref().filter(|p| {
-                p.lease.node == node.id
-                    && matches!(
-                        p.lease.field,
-                        Field::Value | Field::PrintText | Field::MathExpression
-                    )
+                p.lease.node == node.id && matches!(p.lease.field, Field::Value | Field::PrintText)
             }) {
                 BlueprintPaint::draw_value_label(
                     self.colors(),
@@ -466,6 +469,7 @@ impl View {
                     scale,
                     &pending.value,
                     |pin| connected.contains(&(node.id, pin)),
+                    Some(&self.render_caches.formulas),
                 );
             }
         }

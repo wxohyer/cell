@@ -110,7 +110,13 @@ impl View {
         if ctx.phase() == UiEventPhase::Bubble
             && matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out)
         {
-            if !self.commit_field() {
+            if self
+                .inline_editor
+                .field
+                .is_some_and(|lease| lease.field == Field::MathExpression)
+            {
+                self.cancel_field();
+            } else if !self.commit_field() {
                 ctx.request_focus_for(self.inline_editor.field_input.id());
             } else {
                 self.cancel_field();
@@ -131,6 +137,14 @@ impl View {
             return;
         }
         if editor_input::is_key_event(event) {
+            if self.inline_editor.field_input.has_pending_composition()
+                && self
+                    .inline_editor
+                    .field
+                    .is_some_and(|field| field.field == Field::MathExpression)
+            {
+                return;
+            }
             if key_action(&self.state.borrow(), event, BlueprintKeyAction::Confirm) {
                 self.commit_field();
                 ctx.request_layout();

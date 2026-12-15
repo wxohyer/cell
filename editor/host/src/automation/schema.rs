@@ -565,7 +565,8 @@ fn program_inventory() -> Value {
             NodeTemplate::MathExpression => Some(json!({
                 "property": "blueprint.math_expression",
                 "value_kind": "text",
-                "discovery": "传入合法数学表达式文本（支持算术、比较、逻辑、向量与常用数学函数）。输入变量自动按首次出现顺序生成动态输入引脚，并推导唯一输出引脚 result 类型。"
+                "examples": ["y=ax^2+bx+c", "y=a(x-h)^2+k", "y=a(x-x_1)(x-x_2)"],
+                "discovery": "单等号公式中左侧变量为输出标签（固定键 result），右侧按数学语法解析，支持隐式乘法、指数、数字下标、分数和根号。输入 x 优先，其余按首次出现排列。无赋值等号的程序表达式支持算术、比较、逻辑、向量与常用数学函数，使用 ** 乘方。修改后重新查询引脚，移除或变更类型的引脚会断开连线。"
             })),
             NodeTemplate::Convert => Some(json!({"property":"blueprint.conversion_type", "value_kind":"text", "choices_property":"blueprint.conversion_choices"})),
             NodeTemplate::Compare => Some(json!({"property":"blueprint.comparison", "value_kind":"text", "choices_property":"blueprint.comparison_choices"})),

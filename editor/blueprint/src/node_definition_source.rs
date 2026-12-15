@@ -49,7 +49,14 @@ pub(crate) fn definition_source(template: NodeTemplate) -> NodeDefinitionSource<
         NodeTemplate::Multiply => (NodeIntent::Transform, &["相乘", "乘法"]),
         NodeTemplate::MathExpression => (
             NodeIntent::Transform,
-            &["数学表达式", "公式", "表达式", "math expression"],
+            &[
+                "数学表达式",
+                "公式",
+                "表达式",
+                "math expression",
+                "LaTeX",
+                "二次函数",
+            ],
         ),
         NodeTemplate::PrintString => (
             NodeIntent::Communicate,

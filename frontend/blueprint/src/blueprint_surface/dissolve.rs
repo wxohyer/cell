@@ -51,7 +51,10 @@ impl State {
             }
             if let Some(g) = self.viewport.geometry.as_ref() {
                 let pos = g.origin + node.position * g.scale;
-                if !rects_overlap(Rect::from_min_max(pos, pos + node.size * g.scale), g.bounds) {
+                if !rects_overlap(
+                    Rect::from_min_max(pos, pos + BlueprintPaint::projected_size(node) * g.scale),
+                    g.bounds,
+                ) {
                     continue;
                 }
             }
@@ -243,7 +246,9 @@ impl Dissolves {
             } else {
                 (
                     p,
-                    BlueprintPaint::compact_size(&g.node).unwrap_or(g.node.size) * scale,
+                    BlueprintPaint::compact_size(&g.node)
+                        .unwrap_or_else(|| BlueprintPaint::projected_size(&g.node))
+                        * scale,
                 )
             };
             if size.x <= 1.0 || size.y <= 1.0 {

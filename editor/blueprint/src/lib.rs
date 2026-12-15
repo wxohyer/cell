@@ -35,6 +35,8 @@ pub use program_adapter::incremental::{
     project_working_graph,
 };
 pub mod author_signature;
+pub use author_signature::math_expression_disconnected_wires;
+pub use blueprint_definition::MathExpression;
 pub mod behavior;
 mod fragment;
 pub mod function_layout;

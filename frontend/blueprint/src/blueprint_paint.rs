@@ -8,6 +8,7 @@ use crate::blueprint_theme::BlueprintCanvasTheme;
 
 mod compact;
 mod debug;
+mod formula;
 mod grid;
 mod inline;
 mod interface;
@@ -20,6 +21,7 @@ mod style;
 mod wire;
 mod wire_feedback;
 
+pub(crate) use formula::{FormulaCache, FormulaDisplay};
 pub use grid::{BlueprintGpuFrame, BlueprintGrid, grid_style};
 pub(crate) use node::NodeHeader;
 pub(crate) use pin_hint::PinHint;

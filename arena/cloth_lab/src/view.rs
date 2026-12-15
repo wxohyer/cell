@@ -1,5 +1,8 @@
 //! Native first-slice viewer. CPU deformation and area-weighted normals are
 //! streamed into one persistent indexed mesh shared by the two GPU passes.
+//! The optional live GPU path shares those passes but fills the same geometry
+//! layout in compute directly from the solver's resident particles.
+use crate::gpu_solver::{GpuCloth, PARTICLE_STRIDE};
 use crate::sim::{FLOOR_Y, Fabric, Preset, SPHERE_CENTER, SPHERE_RADIUS, Simulation};
 use glam::{
     Mat4, Vec3,
@@ -11,6 +14,8 @@ use winit::{dpi::PhysicalSize, window::Window};
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 const SUN_RES: u32 = 1024;
+const LIVE_LANES: u32 = 64;
+const LIVE_FRAME_TICKS: u32 = 4;
 const BACKDROP: wgpu::Color = wgpu::Color {
     r: 0.027,
     g: 0.040,
@@ -162,67 +167,99 @@ fn update_normals(sim: &Simulation, accum: &mut [Vec3]) {
     }
 }
 
-struct Mesh {
-    preset: Preset,
+const _: () = assert!(
+    PARTICLE_STRIDE == 48
+        && size_of::<Vertex>() == 36
+        && std::mem::offset_of!(Vertex, position) == 0
+        && std::mem::offset_of!(Vertex, normal) == 12
+        && std::mem::offset_of!(Vertex, uv_material) == 24
+);
+
+fn display_material(sim: &Simulation) -> f32 {
+    match (sim.preset(), sim.fabric()) {
+        (Preset::Drape | Preset::Fold, Fabric::Satin) => 2.0,
+        (Preset::Drape | Preset::Fold, Fabric::Cotton) => 2.25,
+        (Preset::Jelly, _) => 3.0,
+    }
+}
+
+fn rest_vertices(sim: &Simulation) -> Vec<Vertex> {
+    let material = display_material(sim);
+    (0..sim.positions.len())
+        .map(|i| {
+            let [u, v] = match sim.preset().sheet_side() {
+                Some(side) => [
+                    (i % side) as f32 / (side - 1) as f32,
+                    (i / side) as f32 / (side - 1) as f32,
+                ],
+                None => [0.0, 0.0],
+            };
+            Vertex {
+                position: [0.0; 3],
+                normal: [0.0; 3],
+                uv_material: [u, v, material],
+            }
+        })
+        .collect()
+}
+
+struct DrawMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
-    offset: u64,
+    first: u32,
+}
+
+impl DrawMesh {
+    fn new(
+        device: &wgpu::Device,
+        sim: &Simulation,
+        dynamic: &[Vertex],
+        update: wgpu::BufferUsages,
+    ) -> Self {
+        let (mut vertices, mut indices) = stage(sim.preset());
+        let first = vertices.len() as u32;
+        vertices.extend_from_slice(dynamic);
+        indices.extend(sim.triangles.iter().flatten().map(|&i| first + i));
+        Self {
+            vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("cloth lab vertex stream"),
+                contents: bytemuck::cast_slice(&vertices),
+                usage: wgpu::BufferUsages::VERTEX | update,
+            }),
+            indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("cloth lab topology"),
+                contents: bytemuck::cast_slice(&indices),
+                usage: wgpu::BufferUsages::INDEX,
+            }),
+            count: indices.len() as u32,
+            first,
+        }
+    }
+}
+
+struct Mesh {
+    preset: Preset,
+    draw: DrawMesh,
     dynamic: Vec<Vertex>,
     normals: Vec<Vec3>,
     uploaded: bool,
 }
 impl Mesh {
-    // The two fixed-topology fixtures change connectivity only on preset switch.
+    // The fixed-topology fixtures change connectivity only on preset switch.
     fn new(device: &wgpu::Device, sim: &Simulation) -> Self {
-        let preset = sim.preset();
-        let (mut vertices, mut indices) = stage(preset);
-        let first = vertices.len() as u32;
-        let mut dynamic = Vec::with_capacity(sim.positions.len());
-        for i in 0..sim.positions.len() {
-            let uv_material = match preset.sheet_side() {
-                Some(side) => [
-                    (i % side) as f32 / (side - 1) as f32,
-                    (i / side) as f32 / (side - 1) as f32,
-                    2.0,
-                ],
-                None => [0.0, 0.0, 3.0],
-            };
-            dynamic.push(Vertex {
-                position: [0.; 3],
-                normal: [0.; 3],
-                uv_material,
-            });
-        }
-        vertices.extend_from_slice(&dynamic);
-        indices.extend(sim.triangles.iter().flatten().map(|&i| first + i));
-        let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("cloth lab vertex stream"),
-            contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        });
-        let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("cloth lab topology"),
-            contents: bytemuck::cast_slice(&indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
+        let dynamic = rest_vertices(sim);
+        let draw = DrawMesh::new(device, sim, &dynamic, wgpu::BufferUsages::COPY_DST);
         Self {
-            preset,
-            vertices: vb,
-            indices: ib,
-            count: indices.len() as u32,
-            offset: first as u64 * size_of::<Vertex>() as u64,
+            preset: sim.preset(),
+            draw,
             dynamic,
             normals: vec![Vec3::ZERO; sim.positions.len()],
             uploaded: false,
         }
     }
     fn upload(&mut self, queue: &wgpu::Queue, sim: &Simulation) -> bool {
-        let material = match (sim.preset(), sim.fabric()) {
-            (Preset::Drape | Preset::Fold, Fabric::Satin) => 2.0,
-            (Preset::Drape | Preset::Fold, Fabric::Cotton) => 2.25,
-            (Preset::Jelly, _) => 3.0,
-        };
+        let material = display_material(sim);
         // A camera-only redraw reuses the world-space lighting pass. A
         // fabric switch is still a change, even before the first solver tick.
         if self.uploaded
@@ -250,8 +287,8 @@ impl Mesh {
             vertex.normal = normal.to_array();
         }
         queue.write_buffer(
-            &self.vertices,
-            self.offset,
+            &self.draw.vertices,
+            u64::from(self.draw.first) * size_of::<Vertex>() as u64,
             bytemuck::cast_slice(&self.dynamic),
         );
         self.uploaded = true;
@@ -370,7 +407,7 @@ impl Pass {
     fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        mesh: &Mesh,
+        mesh: &DrawMesh,
         depth: &wgpu::TextureView,
         color: Option<&wgpu::TextureView>,
     ) {
@@ -410,10 +447,156 @@ impl Pass {
     }
 }
 
+// Pair each vertex with its incident oriented triangles, keeping the same
+// accumulation order as the CPU normals. Absolute offsets into the packed
+// CSR avoid another storage binding and a dynamic triangulation upload.
+fn adjacency(n: usize, triangles: &[[u32; 3]], first: u32) -> Result<Vec<u32>, String> {
+    if n == 0 || n > 65_536 || triangles.len() > 262_144 {
+        return Err("GPU live drape topology is outside the preview budget".into());
+    }
+    let header = n + 3;
+    let mut counts = vec![0usize; n];
+    for tri in triangles {
+        for &v in tri {
+            *counts
+                .get_mut(v as usize)
+                .ok_or("GPU live drape index out of range")? += 3;
+        }
+    }
+    let mut packed = Vec::with_capacity(header + 9 * triangles.len());
+    packed.extend([n as u32, first, header as u32]);
+    let mut next = header;
+    for count in counts {
+        next += count;
+        packed.push(next as u32);
+    }
+    debug_assert_eq!(packed.len(), header);
+    packed.resize(next, 0);
+    let mut cursor = packed[2..n + 2].to_vec();
+    for tri in triangles {
+        for &v in tri {
+            let pos = &mut cursor[v as usize];
+            packed[*pos as usize..*pos as usize + 3].copy_from_slice(tri);
+            *pos += 3;
+        }
+    }
+    Ok(packed)
+}
+
+struct LiveGpu {
+    solver: GpuCloth,
+    mesh: DrawMesh,
+    pipeline: wgpu::ComputePipeline,
+    bind_group: wgpu::BindGroup,
+    groups: u32,
+    fabric: Fabric,
+    mesh_submitted: bool,
+}
+
+impl LiveGpu {
+    fn new(studio: &Studio, sim: &Simulation) -> Result<Self, String> {
+        if !studio.live_capable {
+            return Err("GPU live drape requires a compute-capable wgpu adapter".into());
+        }
+        let device = &studio.device;
+        let solver = GpuCloth::new(device, &studio.queue, sim)?;
+        let count = solver.n_particles();
+        if count != sim.positions.len() {
+            return Err("GPU drape topology and particle lengths disagree".into());
+        }
+        let groups = (count as u32).div_ceil(LIVE_LANES);
+        let (stage_vertices, _) = stage(sim.preset());
+        let data = adjacency(count, &sim.triangles, stage_vertices.len() as u32)?;
+        let max_bytes = (count + stage_vertices.len()) * size_of::<Vertex>();
+        let limits = device.limits();
+        if max_bytes.max(size_of_val(data.as_slice())) as u64
+            > limits
+                .max_storage_buffer_binding_size
+                .min(limits.max_buffer_size)
+            || groups > limits.max_compute_workgroups_per_dimension
+        {
+            return Err("GPU live drape buffers exceed device limits".into());
+        }
+        let mesh = DrawMesh::new(
+            device,
+            sim,
+            &rest_vertices(sim),
+            wgpu::BufferUsages::STORAGE,
+        );
+        let links = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("cloth drape rest triangle adjacency"),
+            contents: bytemuck::cast_slice(&data),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/deform.wgsl"));
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cloth drape resident normals and vertex stream"),
+            layout: None,
+            module: &shader,
+            entry_point: Some("deform"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("cloth drape resident buffers"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: solver.particles_buffer().as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: links.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: mesh.vertices.as_entire_binding(),
+                },
+            ],
+        });
+        Ok(Self {
+            solver,
+            mesh,
+            pipeline,
+            bind_group,
+            groups,
+            fabric: sim.fabric(),
+            mesh_submitted: false,
+        })
+    }
+
+    fn encode_ticks(&self, encoder: &mut wgpu::CommandEncoder, ticks: u32) {
+        for _ in 0..ticks {
+            self.solver.encode_tick(encoder);
+        }
+    }
+
+    fn encode_mesh(&self, encoder: &mut wgpu::CommandEncoder) {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("cloth drape GPU normals"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.dispatch_workgroups(self.groups, 1, 1);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ShadowContents {
+    Empty,
+    Cpu,
+    Live,
+}
+
 struct Studio {
     shadow: Pass,
     material: Pass,
     mesh: Option<Mesh>,
+    live: Option<LiveGpu>,
+    live_capable: bool,
+    shadow_contents: ShadowContents,
     frame: wgpu::Buffer,
     srgb: bool,
     light_depth: wgpu::TextureView,
@@ -434,9 +617,31 @@ impl Studio {
             "cloth_lab: adapter={} backend={:?} type={:?}",
             info.name, info.backend, info.device_type
         );
-        let limits = wgpu::Limits::downlevel_webgl2_defaults()
-            .using_resolution(adapter.limits())
-            .using_alignment(adapter.limits());
+        let supported = adapter.limits();
+        let base_limits = wgpu::Limits::downlevel_webgl2_defaults()
+            .using_resolution(supported.clone())
+            .using_alignment(supported.clone());
+        let live_limits = wgpu::Limits {
+            max_storage_buffers_per_shader_stage: 3,
+            max_storage_buffer_binding_size: 1 << 20,
+            max_dynamic_uniform_buffers_per_pipeline_layout: 1,
+            max_compute_invocations_per_workgroup: LIVE_LANES,
+            max_compute_workgroup_size_x: LIVE_LANES,
+            max_compute_workgroup_size_y: 1,
+            max_compute_workgroup_size_z: 1,
+            max_compute_workgroups_per_dimension: 256,
+            ..base_limits.clone()
+        };
+        let live_capable = adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)
+            && live_limits.check_limits(&supported);
+        let limits = if live_capable {
+            live_limits
+        } else {
+            base_limits
+        };
         if size.width.max(size.height) > limits.max_texture_dimension_2d {
             return Err("requested viewport exceeds adapter limits".into());
         }
@@ -468,6 +673,9 @@ impl Studio {
             shadow,
             material,
             mesh: None,
+            live: None,
+            live_capable,
+            shadow_contents: ShadowContents::Empty,
             frame,
             srgb: format.is_srgb(),
             light_depth,
@@ -495,13 +703,67 @@ impl Studio {
         self.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        if changed {
+        if changed || self.shadow_contents != ShadowContents::Cpu {
             self.shadow
-                .encode(&mut encoder, mesh, &self.light_depth, None);
+                .encode(&mut encoder, &mesh.draw, &self.light_depth, None);
+            self.shadow_contents = ShadowContents::Cpu;
         }
         self.material
-            .encode(&mut encoder, mesh, &self.depth, Some(color));
+            .encode(&mut encoder, &mesh.draw, &self.depth, Some(color));
         encoder
+    }
+
+    fn clear_live(&mut self) {
+        self.live = None;
+        self.shadow_contents = ShadowContents::Empty;
+    }
+
+    fn begin_live(&mut self, sim: &Simulation) -> Result<(), String> {
+        self.clear_live();
+        self.live = Some(LiveGpu::new(self, sim)?);
+        Ok(())
+    }
+
+    fn live_for(&self, sim: &Simulation) -> Result<&LiveGpu, String> {
+        self.live
+            .as_ref()
+            .filter(|live| sim.preset() == Preset::Drape && sim.fabric() == live.fabric)
+            .ok_or_else(|| "GPU live drape must be initialized for the current fixture".to_owned())
+    }
+
+    fn encode_live(
+        &self,
+        sim: &Simulation,
+        ticks: u32,
+        camera: Camera,
+        color: &wgpu::TextureView,
+    ) -> Result<wgpu::CommandEncoder, String> {
+        let live = self.live_for(sim)?;
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        live.encode_ticks(&mut encoder, ticks);
+        let changed = ticks != 0 || !live.mesh_submitted;
+        if changed {
+            live.encode_mesh(&mut encoder);
+        }
+        let frame = Frame::new(camera, self.size, self.srgb);
+        self.queue
+            .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
+        if changed || self.shadow_contents != ShadowContents::Live {
+            self.shadow
+                .encode(&mut encoder, &live.mesh, &self.light_depth, None);
+        }
+        self.material
+            .encode(&mut encoder, &live.mesh, &self.depth, Some(color));
+        Ok(encoder)
+    }
+
+    fn submit_live(&mut self, encoder: wgpu::CommandEncoder) {
+        self.queue.submit([encoder.finish()]);
+        self.live
+            .as_mut()
+            .expect("encoded a live mesh")
+            .mesh_submitted = true;
+        self.shadow_contents = ShadowContents::Live;
     }
 }
 
@@ -606,44 +868,101 @@ impl View {
         self.camera = Camera::for_preset(preset);
     }
 
-    pub fn draw(&mut self, sim: &Simulation) -> Result<(), String> {
+    fn acquire(&mut self) -> Result<Option<(wgpu::SurfaceTexture, bool)>, String> {
         if self.suspended {
-            return Ok(());
+            return Ok(None);
         }
         use wgpu::CurrentSurfaceTexture::*;
         let (output, reconfigure) = match self.surface.get_current_texture() {
             Success(t) => (t, false),
             Suboptimal(t) => (t, true),
-            Timeout | Occluded => return Ok(()),
+            Timeout | Occluded => return Ok(None),
             Lost => {
                 self.surface = self
                     .instance
                     .create_surface(self.window.clone())
                     .map_err(|e| e.to_string())?;
                 self.resize(self.window.inner_size());
-                return Ok(());
+                return Ok(None);
             }
             Outdated => {
                 self.resize(self.window.inner_size());
-                return Ok(());
+                return Ok(None);
             }
             Validation => return Err("surface acquisition failed validation".into()),
+        };
+        Ok(Some((output, reconfigure)))
+    }
+
+    pub fn begin_live_gpu(&mut self, sim: &Simulation) -> Result<(), String> {
+        self.studio.begin_live(sim)
+    }
+
+    pub fn clear_live_gpu(&mut self) {
+        self.studio.clear_live();
+    }
+
+    /// Returns only ticks submitted to the queue, not ticks merely requested.
+    pub fn draw_live_gpu(&mut self, sim: &Simulation, ticks: u32) -> Result<u32, String> {
+        if ticks > LIVE_FRAME_TICKS {
+            return Err("too many live GPU ticks for a single frame".into());
+        }
+        let Some((output, reconfigure)) = self.acquire()? else {
+            return Ok(0);
+        };
+        let view = output.texture.create_view(&Default::default());
+        let encoder = self.studio.encode_live(sim, ticks, self.camera, &view)?;
+        self.studio.submit_live(encoder);
+        self.present(output, reconfigure);
+        Ok(ticks)
+    }
+
+    pub fn draw(&mut self, sim: &Simulation) -> Result<(), String> {
+        let Some((output, reconfigure)) = self.acquire()? else {
+            return Ok(());
         };
         let view = output.texture.create_view(&Default::default());
         let encoder = self.studio.encode(sim, self.camera, &view);
         self.studio.queue.submit([encoder.finish()]);
+        self.present(output, reconfigure);
+        Ok(())
+    }
+
+    fn present(&mut self, output: wgpu::SurfaceTexture, reconfigure: bool) {
         self.window.pre_present_notify();
         self.studio.queue.present(output);
         if reconfigure {
             self.resize(self.window.inner_size());
         }
-        Ok(())
     }
 }
 
 /// Native, offscreen capture using exactly the window's render passes. Returns
 /// tightly packed RGBA8 in sRGB; no row padding leaks into the image.
 pub async fn capture(sim: &Simulation, width: u32, height: u32) -> Result<Vec<u8>, String> {
+    capture_impl(sim, None, width, height).await
+}
+
+/// Offscreen verification of the resident pipeline. The sole readback is the
+/// final RGBA image; the evolving particle and render meshes never leave GPU.
+pub async fn capture_live_gpu(
+    sim: &Simulation,
+    ticks: u32,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
+    if ticks > 240 {
+        return Err("GPU live capture supports 0..=240 ticks".into());
+    }
+    capture_impl(sim, Some(ticks), width, height).await
+}
+
+async fn capture_impl(
+    sim: &Simulation,
+    live_ticks: Option<u32>,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
     if width == 0 || height == 0 || width > 8192 || height > 8192 {
         return Err("invalid capture dimensions".into());
     }
@@ -653,7 +972,21 @@ pub async fn capture(sim: &Simulation, width: u32, height: u32) -> Result<Vec<u8
     let mut studio = Studio::new(&adapter, size, format).await?;
     let image = attachment(&studio.device, size, format, wgpu::TextureUsages::COPY_SRC);
     let view = image.create_view(&Default::default());
-    let mut encoder = studio.encode(sim, Camera::for_preset(sim.preset()), &view);
+    let camera = Camera::for_preset(sim.preset());
+    let mut encoder = if let Some(count) = live_ticks {
+        studio.begin_live(sim)?;
+        let mut left = count;
+        // Exercise the same resident dynamics, deformation and draw sequence
+        // as the window. Only the last draw is copied back.
+        while left > LIVE_FRAME_TICKS {
+            let batch = studio.encode_live(sim, LIVE_FRAME_TICKS, camera, &view)?;
+            studio.submit_live(batch);
+            left -= LIVE_FRAME_TICKS;
+        }
+        studio.encode_live(sim, left, camera, &view)?
+    } else {
+        studio.encode(sim, camera, &view)
+    };
     let alignment = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let stride = (width * 4).div_ceil(alignment) * alignment;
     let size_bytes = u64::from(stride) * u64::from(height);
@@ -708,6 +1041,18 @@ pub async fn capture(sim: &Simulation, width: u32, height: u32) -> Result<Vec<u8
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adjacency_preserves_order_and_covers_vertices() {
+        let tris = [[0, 2, 1], [1, 2, 3]];
+        let packed = adjacency(5, &tris, 17).unwrap();
+        assert_eq!(&packed[..8], &[5, 17, 8, 11, 17, 23, 26, 26]);
+        assert_eq!(
+            &packed[8..],
+            &[0, 2, 1, 0, 2, 1, 1, 2, 3, 0, 2, 1, 1, 2, 3, 1, 2, 3]
+        );
+        assert!(adjacency(3, &tris, 1).is_err());
+    }
 
     #[test]
     fn center_ray_points_at_orbit_target() {

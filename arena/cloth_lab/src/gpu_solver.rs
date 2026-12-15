@@ -1,6 +1,7 @@
 //! Static-topology, GPU-resident XPBD experiment for the 33×33 drape.
 //!
-//! Only the final particle snapshot is read back. A launch per edge color
+//! The viewer consumes particle positions directly on the GPU; headless
+//! comparison reads back only the final snapshot. A launch per edge color
 //! provides global synchronization without atomic float accumulation or
 //! the workgroup limits of a single-group solver. The sequential M1 solver
 //! stays unchanged; `align_cpu_reference` can reproduce this sweep order.
@@ -25,6 +26,11 @@ struct Particle {
     prev: [f32; 4],
     velocity: [f32; 4],
 }
+
+// Shared with the GPU render-deformation kernel: position starts at byte 0
+// (pos_w.xyz); the w component is inverse mass.
+pub(crate) const PARTICLE_STRIDE: wgpu::BufferAddress = size_of::<Particle>() as _;
+const _: () = assert!(PARTICLE_STRIDE == 48 && std::mem::offset_of!(Particle, pos_w) == 0);
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -270,6 +276,14 @@ impl GpuCloth {
         })
     }
 
+    pub(crate) fn particles_buffer(&self) -> &wgpu::Buffer {
+        &self.points
+    }
+
+    pub(crate) fn n_particles(&self) -> usize {
+        (self.points.size() / PARTICLE_STRIDE) as usize
+    }
+
     /// Record one fixed tick in the caller's encoder. Submission order is
     /// authoritative; encoding alone never modifies a CPU-visible tick count.
     pub fn encode_tick(&self, encoder: &mut wgpu::CommandEncoder) {
@@ -441,6 +455,97 @@ mod tests {
             check_sample(fabric, 12, false, 0.0002, 0.001);
             check_sample(fabric, 32, true, 0.005, 0.03);
         }
+    }
+
+    // This is a numerical bisect, not a benchmark. The extra pass breaks
+    // and readbacks intentionally isolate the first XPBD sweep of one
+    // substep; final validation still exercises the unsplit encode_tick.
+    #[test]
+    #[ignore = "requires both headless Vulkan and OpenGL compute adapters"]
+    fn trace_vulkan_gl_first_sweep() {
+        for seed_tick in [0, 18] {
+            let mut seed = Simulation::new(Preset::Drape);
+            for _ in 0..seed_tick {
+                seed.step(STEP_SECONDS);
+            }
+            let vk = pollster::block_on(first_sweep(wgpu::Backends::VULKAN, &seed));
+            let gl = pollster::block_on(first_sweep(wgpu::Backends::GL, &seed));
+            let mut first = None;
+            for ((stage, v), (other_stage, g)) in vk.iter().zip(&gl) {
+                assert_eq!(stage, other_stage);
+                assert_eq!(v.len(), seed.positions.len());
+                assert_eq!(v.len(), g.len());
+                let peak = v
+                    .iter()
+                    .zip(g)
+                    .map(|(a, b)| a.distance(*b))
+                    .fold(0., f32::max);
+                let differing = v.iter().zip(g).filter(|(a, b)| a != b).count();
+                if differing > 0 {
+                    first.get_or_insert(stage);
+                }
+                eprintln!(
+                    "seed_tick={seed_tick} stage={stage} differing={differing} max_m={peak:.9e}"
+                );
+            }
+            assert_eq!(vk[0].1, seed.positions);
+            assert_eq!(gl[0].1, seed.positions);
+            // At tick 18 there must be actual contact work to compare.
+            if seed_tick == 18 {
+                assert_ne!(vk[3].1, vk[4].1);
+                assert_ne!(gl[3].1, gl[4].1);
+            }
+            eprintln!("seed_tick={seed_tick} first_divergence={first:?}");
+        }
+    }
+
+    async fn first_sweep(
+        backends: wgpu::Backends,
+        sim: &Simulation,
+    ) -> Vec<(&'static str, Vec<Vec3>)> {
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        descriptor.backends = backends;
+        let instance = wgpu::Instance::new(descriptor);
+        let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+        let info = adapter.get_info();
+        eprintln!(
+            "trace adapter={} backend={:?} type={:?}",
+            info.name, info.backend, info.device_type
+        );
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("cloth XPBD diagnostic"),
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_alignment(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let gpu = GpuCloth::new(&device, &queue, sim).unwrap();
+        let mut trace = vec![("initial", gpu.read_positions(&device, &queue).unwrap())];
+        let mut dispatch = |label, pipeline, ranges: &[(u32, u32)]| {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                pass.set_pipeline(pipeline);
+                for &(offset, width) in ranges {
+                    pass.set_bind_group(0, &gpu.bind_group, &[offset]);
+                    pass.dispatch_workgroups(width, 1, 1);
+                }
+            }
+            queue.submit([encoder.finish()]);
+            trace.push((label, gpu.read_positions(&device, &queue).unwrap()));
+        };
+        dispatch("predict", &gpu.predict, &[(0, gpu.predict_groups)]);
+        dispatch("first_color", &gpu.solve, &gpu.colors[..1]);
+        dispatch("all_edges", &gpu.solve, &gpu.colors[1..]);
+        let last_offset = gpu.colors.last().unwrap().0;
+        dispatch(
+            "contacts",
+            &gpu.contacts,
+            &[(last_offset, gpu.point_groups)],
+        );
+        trace
     }
 
     fn check_sample(fabric: Fabric, ticks: usize, touching: bool, rms_limit: f32, max_limit: f32) {

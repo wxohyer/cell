@@ -28,7 +28,12 @@ impl Scene {
 }
 
 enum Mode {
-    Window(Scene, Option<usize>),
+    Window(Scene, Option<usize>, bool),
+    LiveCapture {
+        scene: Scene,
+        steps: u32,
+        image: PathBuf,
+    },
     Headless {
         scene: Scene,
         backend: Backend,
@@ -47,6 +52,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
     let mut backend = Backend::Cpu;
     let mut image = None;
     let mut max_frames = None;
+    let mut live_gpu = false;
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--help" | "-h" => return Ok(None),
@@ -67,6 +73,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
                 };
             }
             "--no-self-contact" => scene.contact = false,
+            "--live-gpu" => live_gpu = true,
             "--fabric" => {
                 scene.fabric = match args.next().as_deref() {
                     Some("satin") => Fabric::Satin,
@@ -101,6 +108,28 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
     if !scene.contact && scene.preset != Preset::Fold {
         return Err("--no-self-contact is only available for the fold preset".into());
     }
+    if live_gpu {
+        if scene.preset != Preset::Drape || backend != Backend::Cpu {
+            return Err("--live-gpu is a separate drape viewer mode; omit --backend".into());
+        }
+        if let Some(image) = image {
+            let steps = headless.unwrap_or(60);
+            if max_frames.is_some() || steps > 240 {
+                return Err(
+                    "GPU live capture allows at most 240 ticks, without --window-frames".into(),
+                );
+            }
+            return Ok(Some(Mode::LiveCapture {
+                scene,
+                steps: steps as u32,
+                image,
+            }));
+        }
+        if headless.is_some() {
+            return Err("--live-gpu --steps requires --capture".into());
+        }
+        return Ok(Some(Mode::Window(scene, max_frames, true)));
+    }
     if backend != Backend::Cpu {
         if scene.preset != Preset::Drape || max_frames.is_some() {
             return Err("GPU and compare backends currently support only headless drape".into());
@@ -120,7 +149,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
         return Err("--window-frames cannot be combined with --steps or --capture".into());
     }
     Ok(Some(match (headless, image) {
-        (None, None) => Mode::Window(scene, max_frames),
+        (None, None) => Mode::Window(scene, max_frames, false),
         (steps, image) => Mode::Headless {
             scene,
             backend,
@@ -162,10 +191,18 @@ fn run_cpu(mut sim: Simulation, steps: usize) -> Result<Simulation, String> {
 
 #[cfg(feature = "viewer")]
 fn write_png(sim: &Simulation, path: &std::path::Path) -> Result<(), String> {
-    const WIDTH: u32 = 1120;
-    const HEIGHT: u32 = 720;
-    let rgba = pollster::block_on(cloth_lab::view::capture(sim, WIDTH, HEIGHT))?;
-    if rgba.len() != (WIDTH * HEIGHT * 4) as usize {
+    let rgba = pollster::block_on(cloth_lab::view::capture(sim, CAPTURE_WIDTH, CAPTURE_HEIGHT))?;
+    write_png_pixels(&rgba, path)
+}
+
+#[cfg(feature = "viewer")]
+const CAPTURE_WIDTH: u32 = 1120;
+#[cfg(feature = "viewer")]
+const CAPTURE_HEIGHT: u32 = 720;
+
+#[cfg(feature = "viewer")]
+fn write_png_pixels(rgba: &[u8], path: &std::path::Path) -> Result<(), String> {
+    if rgba.len() != (CAPTURE_WIDTH * CAPTURE_HEIGHT * 4) as usize {
         return Err("offscreen readback did not return the expected byte count".into());
     }
     let file = std::fs::OpenOptions::new()
@@ -173,12 +210,13 @@ fn write_png(sim: &Simulation, path: &std::path::Path) -> Result<(), String> {
         .create_new(true)
         .open(path)
         .map_err(|e| format!("create {}: {e}", path.display()))?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), WIDTH, HEIGHT);
+    let mut encoder =
+        png::Encoder::new(std::io::BufWriter::new(file), CAPTURE_WIDTH, CAPTURE_HEIGHT);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder
         .write_header()
-        .and_then(|mut writer| writer.write_image_data(&rgba))
+        .and_then(|mut writer| writer.write_image_data(rgba))
         .map_err(|e| e.to_string())?;
     println!("capture={}", path.display());
     Ok(())
@@ -231,20 +269,49 @@ fn run() -> Result<(), String> {
     match options(std::env::args().skip(1))? {
         None => {
             println!(
-                "cloth_lab [--preset drape|jelly|fold] [--fabric satin|cotton] [--backend cpu|gpu|compare] [--steps N] [--capture output.png] [--no-self-contact] [--window-frames N]"
+                "cloth_lab [--preset drape|jelly|fold] [--fabric satin|cotton] [--backend cpu|gpu|compare | --live-gpu] [--steps N] [--capture output.png] [--no-self-contact] [--window-frames N]"
             );
             println!(
-                "1/2/3 preset • H fold self-contact • Space pause • N single step • R reset • M fabric • C camera"
+                "1/2/3 preset • H fold self-contact • Space pause • N single step • R reset • M fabric • G drape backend • C camera"
             );
             Ok(())
         }
-        Some(Mode::Window(scene, max_frames)) => {
+        Some(Mode::Window(scene, max_frames, live_gpu)) => {
             #[cfg(feature = "viewer")]
-            return native::run(scene.preset, scene.fabric, scene.contact, max_frames);
+            return native::run(
+                scene.preset,
+                scene.fabric,
+                scene.contact,
+                max_frames,
+                live_gpu,
+            );
             #[cfg(not(feature = "viewer"))]
             {
-                let _ = (scene, max_frames);
+                let _ = (scene, max_frames, live_gpu);
                 Err("this build has no viewer; use --steps or enable the viewer feature".into())
+            }
+        }
+        Some(Mode::LiveCapture {
+            scene,
+            steps,
+            image,
+        }) => {
+            #[cfg(feature = "viewer")]
+            {
+                let sim = scene.simulation();
+                let pixels = pollster::block_on(cloth_lab::view::capture_live_gpu(
+                    &sim,
+                    steps,
+                    CAPTURE_WIDTH,
+                    CAPTURE_HEIGHT,
+                ))?;
+                println!("live_gpu ticks={steps} particle_readbacks=0 output=image_only");
+                write_png_pixels(&pixels, &image)
+            }
+            #[cfg(not(feature = "viewer"))]
+            {
+                let _ = (scene, steps, image);
+                Err("GPU live capture requires the viewer feature".into())
             }
         }
         Some(Mode::Headless {
@@ -328,6 +395,26 @@ mod tests {
         assert!(parse("--backend gpu --steps 241").is_err());
         assert!(parse("--no-self-contact").is_err());
         assert!(parse("--preset fold --no-self-contact").is_ok());
+    }
+
+    #[test]
+    fn live_gpu_has_an_explicit_window_and_offscreen_entry() {
+        assert!(matches!(
+            parse("--live-gpu"),
+            Ok(Some(Mode::Window(_, None, true)))
+        ));
+        assert!(matches!(
+            parse("--live-gpu --window-frames 40"),
+            Ok(Some(Mode::Window(_, Some(40), true)))
+        ));
+        assert!(matches!(
+            parse("--live-gpu --capture x.png --steps 32"),
+            Ok(Some(Mode::LiveCapture { steps: 32, .. }))
+        ));
+        assert!(parse("--live-gpu --steps 32").is_err());
+        assert!(parse("--live-gpu --backend gpu").is_err());
+        assert!(parse("--preset jelly --live-gpu").is_err());
+        assert!(parse("--live-gpu --capture x.png --steps 241").is_err());
     }
 
     #[test]

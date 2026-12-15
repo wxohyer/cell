@@ -42,10 +42,21 @@ struct Lab {
     frames: usize,
     max_frames: Option<usize>,
     failure: Option<String>,
+    prefer_gpu: bool,
+    gpu_active: bool,
+    gpu_failed: bool,
+    submitted_gpu_ticks: u64,
+    unsubmitted_gpu_ticks: u64,
 }
 
 impl Lab {
-    fn new(preset: Preset, fabric: Fabric, contact: bool, max_frames: Option<usize>) -> Self {
+    fn new(
+        preset: Preset,
+        fabric: Fabric,
+        contact: bool,
+        max_frames: Option<usize>,
+        prefer_gpu: bool,
+    ) -> Self {
         let now = Instant::now();
         Self {
             sim: Simulation::with_self_contact(preset, fabric, contact),
@@ -66,6 +77,11 @@ impl Lab {
             frames: 0,
             max_frames,
             failure: None,
+            prefer_gpu,
+            gpu_active: false,
+            gpu_failed: false,
+            submitted_gpu_ticks: 0,
+            unsubmitted_gpu_ticks: 0,
         }
     }
 
@@ -84,10 +100,31 @@ impl Lab {
         self.sim_clock_reset();
     }
 
+    /// A solver change starts the preset again. No stale CPU pose is offered
+    /// as a live GPU snapshot, and no snapshot/readback is needed to switch.
+    fn refresh_backend(&mut self) {
+        self.gpu_active = false;
+        self.gpu_failed = false;
+        if let Some(view) = &mut self.view {
+            view.clear_live_gpu();
+            if self.prefer_gpu && self.sim.preset() == Preset::Drape {
+                match view.begin_live_gpu(&self.sim) {
+                    Ok(()) => self.gpu_active = true,
+                    Err(error) => {
+                        self.gpu_failed = true;
+                        eprintln!("cloth_lab: live GPU could not start; using CPU: {error}");
+                    }
+                }
+            }
+        }
+    }
+
     fn sim_clock_reset(&mut self) {
         self.clock = Clock::default();
         self.last_frame = Instant::now();
         self.ticks = 0;
+        self.single_step = false;
+        self.refresh_backend();
         self.needs_redraw = true;
     }
 
@@ -109,14 +146,24 @@ impl Lab {
                 .volume_ratio()
                 .map(|ratio| format!(" · 体积 {:.1}%", ratio * 100.0))
                 .unwrap_or_default();
+            let backend = if self.gpu_active {
+                "GPU XPBD · 不支持抓取"
+            } else if self.gpu_failed {
+                "CPU XPBD · GPU 不可用"
+            } else {
+                "CPU XPBD"
+            };
             window.set_title(&format!(
-                "Cell · Cloth Lab | {name} · {mode} · CPU XPBD · t={:.2}s{extra} | 1/2/3 场景 · Space 暂停 · N 单步 · R 重置 · H 自碰撞",
+                "Cell · Cloth Lab | {name} · {mode} · {backend} · t={:.2}s{extra} | 1/2/3 场景 · Space 暂停 · N 单步 · R 重置 · H 自碰撞 · G 覆球后端",
                 self.ticks as f64 / 60.0
             ));
         }
     }
 
     fn begin_grab(&mut self) {
+        if self.gpu_active {
+            return;
+        }
         let (Some(cursor), Some(view)) = (self.cursor, &self.view) else {
             return;
         };
@@ -159,6 +206,12 @@ impl Lab {
             KeyCode::Digit1 => self.switch_scene(Preset::Drape),
             KeyCode::Digit2 => self.switch_scene(Preset::Jelly),
             KeyCode::Digit3 => self.switch_scene(Preset::Fold),
+            KeyCode::KeyG if self.sim.preset() == Preset::Drape => {
+                self.end_drag();
+                self.prefer_gpu = !self.prefer_gpu;
+                self.sim.reset();
+                self.sim_clock_reset();
+            }
             KeyCode::KeyH if self.sim.preset() == Preset::Fold => {
                 self.end_drag();
                 self.sim = Simulation::with_self_contact(
@@ -282,6 +335,11 @@ impl ApplicationHandler for Lab {
                 self.window = Some(window);
                 self.view = Some(view);
                 self.occluded = false;
+                // No CPU snapshot of live GPU state survives device recreation.
+                if self.prefer_gpu && self.sim.preset() == Preset::Drape {
+                    self.sim.reset();
+                    self.sim_clock_reset();
+                }
                 let now = Instant::now();
                 self.last_frame = now;
                 self.next_frame = now;
@@ -299,6 +357,7 @@ impl ApplicationHandler for Lab {
         self.end_drag();
         self.view = None;
         self.window = None;
+        self.gpu_active = false;
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
@@ -368,28 +427,67 @@ impl ApplicationHandler for Lab {
                 } else {
                     self.clock.update(elapsed)
                 };
-                for _ in 0..steps {
-                    self.sim.step(STEP_SECONDS);
-                    self.ticks += 1;
-                }
-                if let Some(view) = self.view.as_mut() {
-                    if let Err(error) = view.draw(&self.sim) {
-                        self.failure = Some(error);
-                        event_loop.exit();
-                        return;
+                if self.gpu_active {
+                    if let Some(view) = self.view.as_mut() {
+                        match view.draw_live_gpu(&self.sim, steps) {
+                            Ok(submitted) if submitted <= steps => {
+                                self.ticks += u64::from(submitted);
+                                self.submitted_gpu_ticks += u64::from(submitted);
+                                self.unsubmitted_gpu_ticks += u64::from(steps - submitted);
+                                if self.paused && steps != 0 && submitted == 0 {
+                                    self.single_step = true;
+                                }
+                                self.frames += 1;
+                            }
+                            Ok(_) => {
+                                self.failure =
+                                    Some("GPU submitted more ticks than requested".into());
+                                event_loop.exit();
+                                return;
+                            }
+                            Err(error) => {
+                                view.clear_live_gpu();
+                                self.gpu_active = false;
+                                self.gpu_failed = true;
+                                self.end_drag();
+                                self.sim.reset();
+                                self.clock = Clock::default();
+                                self.ticks = 0;
+                                self.needs_redraw = true;
+                                self.update_title(now);
+                                eprintln!(
+                                    "cloth_lab: live GPU stopped; restarting the preset on CPU: {error}"
+                                );
+                            }
+                        }
                     }
-                    self.frames += 1;
+                } else {
+                    for _ in 0..steps {
+                        self.sim.step(STEP_SECONDS);
+                        self.ticks += 1;
+                    }
+                    if let Some(view) = self.view.as_mut() {
+                        if let Err(error) = view.draw(&self.sim) {
+                            self.failure = Some(error);
+                            event_loop.exit();
+                            return;
+                        }
+                        self.frames += 1;
+                    }
                 }
                 if now.saturating_duration_since(self.last_title) > Duration::from_millis(400) {
                     self.update_title(now);
                 }
                 if self.max_frames.is_some_and(|n| self.frames >= n) {
                     println!(
-                        "window frames={} ticks={} dropped_ticks={} rollbacks={}",
+                        "window frames={} ticks={} dropped_ticks={} rollbacks={} gpu_ticks={} unavailable_gpu_ticks={} gpu_fallback={}",
                         self.frames,
                         self.ticks,
                         self.clock.dropped_ticks(),
-                        self.sim.rollbacks()
+                        self.sim.rollbacks(),
+                        self.submitted_gpu_ticks,
+                        self.unsubmitted_gpu_ticks,
+                        self.gpu_failed,
                     );
                     event_loop.exit();
                 }
@@ -421,9 +519,10 @@ pub fn run(
     fabric: Fabric,
     contact: bool,
     max_frames: Option<usize>,
+    prefer_gpu: bool,
 ) -> Result<(), String> {
     let loop_ = EventLoop::new().map_err(|error| error.to_string())?;
-    let mut lab = Lab::new(preset, fabric, contact, max_frames);
+    let mut lab = Lab::new(preset, fabric, contact, max_frames, prefer_gpu);
     loop_.run_app(&mut lab).map_err(|error| error.to_string())?;
     lab.failure.map_or(Ok(()), Err)
 }

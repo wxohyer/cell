@@ -90,3 +90,29 @@ cargo run --manifest-path arena/cloth_lab/Cargo.toml --locked \
 - 软件 Vulkan（lavapipe）与同着色顺序 CPU 在 1、32、60、180 tick 的两种材质 RMS 与最大误差均低于输出分辨率（0.00000001 m）。软件 GL（llvmpipe）同序仍随时间漂移：60 tick 的缎面/棉布 RMS 约 9.61 / 12.06 mm，180 tick 约 23.70 / 40.31 mm。两个后端接触后终态最小顶点到球面间距约 9 mm。默认顺序 CPU 即使在软件 Vulkan 上也会形成不同的褶皱；这些结果不构成跨平台逐点保证，所以 GPU 不替换默认 CPU。
 - 这版 12 个颜色、164 次 dispatch/tick。跨色的同步和启动成本要在真实 GPU 上测；软件后端测试不作加速比。下一步用分段时间和同质量回归判断要不要合批。
 - 折布的回归检测内区顶点和下层三角的垂直间隙，不是全表面无交叉证明。开启自碰撞后，第 90 tick 的 52 个内区采样点最小间隙为 17.785 mm（关闭为 0）；第 240 tick 仍在覆盖区的 41 个采样点最小间隙为 17.665 mm。Release 下 240 tick 无回滚或溢出，开启的 CPU tick p95 约 2.86 ms。
+
+## 第三阶段：GPU 驻留视口（实验）
+
+```bash
+# 原生窗口默认 CPU；显式开启 GPU 覆球：
+cargo run --manifest-path arena/cloth_lab/Cargo.toml --locked -- --live-gpu
+# 用同一管线离屏验证；只回读最后一张图，不回读粒子：
+cargo run --manifest-path arena/cloth_lab/Cargo.toml --locked \
+  -- --live-gpu --steps 90 --capture drape-live.png
+```
+
+覆球场景按 `G` 可切换 CPU / GPU，切换或换材质会从初始姿势重演，不做跨后端状态迁移。GPU 覆球可以暂停/单步、旋转和缩放，不支持通过左键抓取；果冻和折布仍用 CPU。不支持计算着色器的适配器回退到 CPU，并在标题和日志提示。窗口获得可提交表面后才编码物理步，最大每帧 4 步；拿不到表面不推进 GPU 模拟时间。
+
+GPU 路径的 XPBD、法线重建、变形顶点流、阴影和背面材质走同一设备。拓扑和初始状态只在创建/重置时上传，窗口中粒子不回读、CPU 不重算变形法线也不逐帧重传变形顶点。镜头更新仅上传视图常量；暂停后的镜头旋转复用变形网格和阴影。离屏专用入口只读回最后一帧 RGBA，不能拿离屏总耗时当作硬件帧率。
+
+OpenGL 和 Vulkan 的阶段诊断必须单独运行，读回会刻意插在各阶段间，不纳入计时：
+
+```bash
+# Linux 需要可用的软件或硬件 GL 与 Vulkan 两者
+cargo test --manifest-path arena/cloth_lab/Cargo.toml --locked \
+  --lib trace_vulkan_gl_first_sweep -- --ignored --nocapture
+```
+
+相同输入在首次预测一致，随后在距离约束阶段先观察到约 0.06–0.17 μm 的差异，早于接触投影；这缩小了排查范围，尚不能单凭该实验证明哪个浮点优化造成长期漂移。默认 CPU 仍保留。没有承诺 GPU 自碰撞、四面体或硬件实时性能。
+
+折布另有独立三角面审计，不借用求解器的碰撞候选表。它按输出 tick 检查非邻接三角形，用合成穿插校验检测器。启用自碰撞时，0～240 共 241 帧没有观察到横穿、近共面面积重叠或边界触碰，最近距离约 15.0 mm；关闭时 226 帧出现近共面面积重叠。目标间距仍是 18 mm，瞬态允许压缩；此检测不覆盖 tick 之间，不能当作连续碰撞保证。

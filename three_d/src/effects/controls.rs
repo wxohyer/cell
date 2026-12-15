@@ -881,9 +881,11 @@ impl EmissionHistory {
         e: &Emitter,
         cycle_start: i64,
         local: f64,
-        life_window: f64,
+        max_lifetime: u32,
+        time_scale: f64,
         mut emit: impl FnMut(u32, f64),
     ) -> AssetResult<()> {
+        let life_window = f64::from(max_lifetime) / time_scale;
         let mut a = i64::from(e.window[0]);
         let end = i64::from(e.window[1]);
         let mut state = self.at(e, cycle_start + a);
@@ -895,24 +897,27 @@ impl EmissionHistory {
             let next = knots.next();
             let b = next.map_or(end, |k| (k.tick - cycle_start).min(end));
             if state.enabled && state.rate > 0 {
-                let after = phase + (b - a) as u64 * state.rate;
+                let rate = if time_scale == 1.0 {
+                    state.rate
+                } else {
+                    (state.rate as f64 * time_scale)
+                        .round()
+                        .clamp(ONE as f64, (4096 * ONE) as f64) as u64
+                };
+                let after = phase + (b - a) as u64 * rate;
                 let upto = |t: f64| {
-                    (((phase as f64 + (t - a as f64) * state.rate as f64) / PERIOD as f64).floor()
-                        + 1.)
+                    (((phase as f64 + (t - a as f64) * rate as f64) / PERIOD as f64).floor() + 1.)
                         .max(0.) as u64
                 };
-                let lo = phase
-                    .div_ceil(PERIOD)
-                    .max(upto(local - life_window));
+                let lo = phase.div_ceil(PERIOD).max(upto(local - life_window));
                 let hi = after.div_ceil(PERIOD).min(upto(local));
                 candidates += hi.saturating_sub(lo);
                 if candidates > MAX_PARTICLES as u64 {
                     return Err(AssetError::Budget);
                 }
                 for index in lo..hi {
-                    let age = ((local - a as f64) * state.rate as f64
-                        - (index * PERIOD - phase) as f64)
-                        / state.rate as f64;
+                    let age = ((local - a as f64) * rate as f64 - (index * PERIOD - phase) as f64)
+                        / rate as f64;
                     emit(index as u32, age);
                 }
                 phase = after;
@@ -966,6 +971,10 @@ mod tests {
                 .particles
         };
         assert_eq!(draw(36., &c).len(), 12);
+        let system = &a.systems[0].id;
+        c.set_particle_system_time_scale(&a, system, 2.).unwrap();
+        assert_eq!(draw(36., &c).len(), 12);
+        c.clear_particle_system_overrides(&a, system).unwrap();
         c.clear_emitter_overrides(&a, id, sample(40.)).unwrap();
         assert!(!c.is_emitter_overridden(id));
         assert_eq!(draw(40., &c).len(), 6);

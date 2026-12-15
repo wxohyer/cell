@@ -228,7 +228,7 @@ fn blueprint_undo_is_global_even_without_an_active_author_tab() {
 #[test]
 fn explicit_save_rebases_blueprint_lease_without_replacing_its_graph() {
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
-    let (_temporary, mut controller) = session_controller_fixture("ProductionSaveLease");
+    let (_temporary, mut controller) = controller_fixture("ProductionSaveLease");
     let asset: AssetId =
         create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
             .parse()
@@ -243,7 +243,12 @@ fn explicit_save_rebases_blueprint_lease_without_replacing_its_graph() {
             position: math::Vec2::ZERO,
         },
     });
-    drain_scene_tasks(&mut controller, created);
+    let outcomes = drain_scene_tasks(&mut controller, created);
+    assert!(
+        outcomes.iter().all(|o| o.error_code.is_none()),
+        "{outcomes:?}"
+    );
+    let history = controller.document_history_for_test();
     let before = controller.blueprint_snapshot().unwrap().clone();
     assert!(before.dirty);
     let saved = controller.save_project();
@@ -255,7 +260,13 @@ fn explicit_save_rebases_blueprint_lease_without_replacing_its_graph() {
     let after = controller.blueprint_snapshot().unwrap();
     assert!(Arc::ptr_eq(&before.document, &after.document));
     assert_eq!(before.document_revision, after.document_revision);
-    assert_eq!(before.edit_cursor, after.edit_cursor);
+    // Publishing advances the document project's sequence, not the graph revision.
+    let previous = before.edit_cursor.unwrap();
+    let current = after.edit_cursor.unwrap();
+    assert_eq!(current.session, previous.session);
+    assert_eq!(previous.seq, before.project_revision.value());
+    assert_eq!(current.seq, after.project_revision.value());
+    assert_eq!(controller.document_history_for_test(), history);
     assert!(!after.dirty);
     assert!(after.project_revision.value() > before.project_revision.value());
 }

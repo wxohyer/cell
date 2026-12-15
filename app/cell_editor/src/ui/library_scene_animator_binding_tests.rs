@@ -389,18 +389,11 @@ fn cold_scene_reader_reinstalls_same_revision_metadata_after_model_and_prefab_na
     assert_eq!(before.document.bytes, bytes);
     let context = app.project_controller.blueprint_edit_context().unwrap();
     let session = app.project_controller.automation_session().unwrap();
-    let cursor = session.edit_cursor().unwrap();
-    let history = session.history_state().unwrap();
-    let image = session
-        .session_author_image(
-            before.project,
-            asset,
-            before.project_revision,
-            cursor,
-            32 * 1024 * 1024,
-        )
-        .unwrap();
-    assert_eq!(image.document, before.document);
+    let documents = session.document_session().unwrap();
+    let baseline = documents.current_open_document(asset).unwrap().baseline;
+    assert_eq!(baseline.document_revision(), before.document.revision);
+    assert_eq!(baseline.project_revision(), before.project_revision);
+    let history = documents.document_history(baseline).unwrap();
     for (other, kind) in [
         (model, EditorKind::Model),
         (prefab, EditorKind::Prefab),
@@ -420,7 +413,10 @@ fn cold_scene_reader_reinstalls_same_revision_metadata_after_model_and_prefab_na
         );
         assert_selector(&mut app, read, a, &["Animator A", "Animator B"]);
         assert_eq!(ui_test::author(&app, asset), before);
-        assert_eq!(session.edit_cursor().unwrap(), cursor);
-        assert_eq!(session.history_state().unwrap(), history);
+        let current = documents.current_open_document(asset).unwrap().baseline;
+        assert_eq!(current.document_revision(), baseline.document_revision());
+        assert_eq!(current.project_revision(), baseline.project_revision());
+        assert_eq!(current.session(), baseline.session());
+        assert_eq!(documents.document_history(current).unwrap(), history);
     }
 }

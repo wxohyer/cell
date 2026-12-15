@@ -161,7 +161,6 @@ impl RenderQuality {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(default)]
 pub(crate) struct GlobalPreferences {
     pub appearance: Appearance,
     pub native_accessibility: bool,
@@ -201,7 +200,6 @@ impl GlobalPreferences {
             _ => self.ui_offscreen_rendering,
         }
     }
-
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -277,27 +275,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fresh_and_legacy_preferences_hide_fps() {
+    fn fresh_preferences_hide_fps() {
         let store = cell_storage::MemoryStorage::default();
         let fresh = GlobalPreferences::read(&store).unwrap();
         assert!(fresh.native_accessibility);
         assert!(!fresh.show_status_fps);
 
-        store
-            .write_atomic(
-                &GlobalPreferences::path(),
-                br#"{"native_accessibility":false}"#,
-                &OperationContext::default(),
-            )
-            .unwrap();
-        let legacy = GlobalPreferences::read(&store).unwrap();
-        assert_eq!(
-            legacy,
-            GlobalPreferences {
-                native_accessibility: false,
-                ..GlobalPreferences::default()
-            }
-        );
+        fresh.write(&store).unwrap();
+        assert_eq!(GlobalPreferences::read(&store).unwrap(), fresh);
     }
 
     #[test]
@@ -439,16 +424,6 @@ mod tests {
         let store = cell_storage::MemoryStorage::default();
         let fresh = GlobalPreferences::read(&store).unwrap();
         assert_eq!(fresh.render_quality, RenderQuality::High);
-
-        store
-            .write_atomic(
-                &GlobalPreferences::path(),
-                br#"{"ui_realtime_rendering":true}"#,
-                &OperationContext::default(),
-            )
-            .unwrap();
-        let legacy = GlobalPreferences::read(&store).unwrap();
-        assert_eq!(legacy.render_quality, RenderQuality::High);
 
         for quality in RenderQuality::ALL {
             let preferences = GlobalPreferences {

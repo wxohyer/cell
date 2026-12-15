@@ -965,14 +965,12 @@ fn font_fault_keeps_confirmed_session_edit_and_consumes_late_save_without_conten
 #[cfg(all(feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 #[test]
 fn font_fault_retires_unconfirmed_scene_parameter_with_real_focus_unchanged() {
-    use super::super::font_failure_tests::session_read;
     use eui_winit::EuiApplication;
     let mut f = Fixture::new("FontFaultUnconfirmedParameter");
     let component = create(&mut f.app, SceneCreateKind::Cube);
     f.app
         .project_controller
         .hold_background_publication_for_test(true);
-    let session = f.app.project_controller.automation_session().unwrap();
     let before = f
         .app
         .project_controller
@@ -980,12 +978,13 @@ fn font_fault_retires_unconfirmed_scene_parameter_with_real_focus_unchanged() {
         .unwrap()
         .scene
         .clone();
-    let cursor = session_read(&mut f.app, "Scene edit cursor", || session.edit_cursor());
-    let history = session_read(&mut f.app, "Scene history", || session.history_state());
-    let head = session_read(&mut f.app, "Scene published Head", || {
-        session.current_explorer_snapshot()
-    })
-    .generation;
+    let cursor = f.app.project_controller.document_state_for_test().author;
+    let history = f.app.project_controller.document_history_for_test();
+    let head = f
+        .app
+        .project_controller
+        .document_state_for_test()
+        .saved_through;
     let length = f
         .app
         .scene_ui
@@ -1087,11 +1086,11 @@ fn font_fault_retires_unconfirmed_scene_parameter_with_real_focus_unchanged() {
         crate::application_run_control::AuthorStartGate::DraftActive
     );
     assert_eq!(
-        session_read(&mut f.app, "Scene edit cursor", || session.edit_cursor()),
+        f.app.project_controller.document_state_for_test().author,
         cursor
     );
     assert_eq!(
-        session_read(&mut f.app, "Scene history", || session.history_state()),
+        f.app.project_controller.document_history_for_test(),
         history
     );
     let focused = f.app.declarative.runtime().scene().is_window_focused();
@@ -1138,17 +1137,18 @@ fn font_fault_retires_unconfirmed_scene_parameter_with_real_focus_unchanged() {
     }
     assert!(!f.app.project_controller.has_pending_author_operation());
     assert_eq!(
-        session_read(&mut f.app, "Scene edit cursor", || session.edit_cursor()),
+        f.app.project_controller.document_state_for_test().author,
         cursor
     );
     assert_eq!(
-        session_read(&mut f.app, "Scene history", || session.history_state()),
+        f.app.project_controller.document_history_for_test(),
         history
     );
     assert_eq!(
-        session_read(&mut f.app, "Scene published Head", || session
-            .current_explorer_snapshot())
-        .generation,
+        f.app
+            .project_controller
+            .document_state_for_test()
+            .saved_through,
         head
     );
     assert_eq!(

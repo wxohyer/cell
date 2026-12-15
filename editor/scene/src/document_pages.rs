@@ -43,6 +43,7 @@ const OPERATIONS: &[&str] = &[
     "scene.effect_instantiate",
     "scene.effect_add",
     "scene.effect_set",
+    "scene.material_binding_set",
     "scene.entity_delete",
     "scene.entities_delete",
     "scene.entity_clone",
@@ -450,7 +451,7 @@ pub(crate) fn prepare(
         &Default::default(),
     )?;
     let references = crate::discovery::referenced_assets(&scene);
-    // Placement only adds typed asset references. ProjectSession checks each target
+    // Placement and binding edits add typed asset references. ProjectSession checks each target
     // against the selected directory and binds its view permission to the transaction.
     if !matches!(
         request.operation.as_str(),
@@ -458,6 +459,7 @@ pub(crate) fn prepare(
             | "scene.effect_instantiate"
             | "scene.effect_add"
             | "scene.effect_set"
+            | "scene.material_binding_set"
             | "scene.ui_surface_add"
             | "scene.ui_surface_set"
     ) && references

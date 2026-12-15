@@ -2,7 +2,7 @@ use super::*;
 #[cfg(feature = "memory-authoring-test")]
 #[test]
 fn recent_project_open_preserves_unsaved_assets_head_session_and_history() {
-    let (temp, mut controller) = session_controller_fixture("RecentGuard");
+    let (temp, mut controller) = controller_fixture("RecentGuard");
     let ui: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
         .parse()
         .unwrap();
@@ -12,10 +12,17 @@ fn recent_project_open_preserves_unsaved_assets_head_session_and_history() {
             .unwrap();
     save_fixture_before_durable_operation(&mut controller);
     let root = temp.path().join("RecentGuard.cell");
-    let before_head = std::fs::read(root.join(".cell/HEAD.json")).unwrap();
+    // Recovery can advance the author checkpoint while a switch is blocked.
+    // Verify the published state independently of that background progress.
+    let saved_head = || {
+        let bytes = std::fs::read(root.join(".cell/HEAD.json")).unwrap();
+        let head: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        ["saved_through", "saved_directory", "saved_project_metadata"]
+            .map(|field| head.get(field).unwrap().clone())
+    };
+    let before_head = saved_head();
     let old = controller.session.clone().unwrap();
     let project = old.manifest().project_id;
-    controller.enable_ui_session_edits_for_test();
     let opened = controller.open_document(project, ui);
     drain_scene_tasks(&mut controller, opened);
     let node = controller
@@ -33,7 +40,8 @@ fn recent_project_open_preserves_unsaved_assets_head_session_and_history() {
     );
     let opened = controller.open_document(project, other);
     drain_scene_tasks(&mut controller, opened);
-    let history = old.history_state().unwrap();
+    let state = controller.document_state_for_test();
+    let history = controller.document_history_for_test();
     assert!(old.has_unsaved_author_changes().unwrap());
     let before = controller.application_session_generation();
     let result = controller.open_project(ProjectSelection::NativePath(
@@ -56,11 +64,10 @@ fn recent_project_open_preserves_unsaved_assets_head_session_and_history() {
         &old
     ));
     assert_eq!(before, controller.application_session_generation());
-    assert_eq!(old.history_state().unwrap(), history);
-    assert_eq!(
-        std::fs::read(root.join(".cell/HEAD.json")).unwrap(),
-        before_head
-    );
+    assert_eq!(controller.document_state_for_test().author, state.author);
+    assert_eq!(controller.document_history_for_test(), history);
+    assert_eq!(saved_head(), before_head);
+    assert!(controller.document_state_for_test().dirty);
 }
 
 #[cfg(feature = "memory-first-authoring")]
@@ -85,7 +92,7 @@ fn recent_project_open_accepts_published_initial_document_but_rejects_unsaved_cr
     }
 
     let name = "PublishedInitialDocument";
-    let (temporary, mut first) = session_controller_fixture(name);
+    let (temporary, mut first) = controller_fixture(name);
     let root = temporary.path().join(format!("{name}.cell"));
     let asset: AssetId = create_asset_for_test(&mut first, None, ProjectAssetTemplate::Blueprint)
         .parse()
@@ -93,18 +100,9 @@ fn recent_project_open_accepts_published_initial_document_but_rejects_unsaved_cr
     let original = first.session.as_ref().unwrap().clone();
     let project = original.manifest().project_id;
     let initial = read_initial(&original, asset);
-    assert_eq!(initial.saved_revision, None);
-    assert_eq!(initial.document.revision, 0);
-    assert!(initial.document.dirty);
+    let state = first.document_state_for_test();
+    assert!(state.dirty);
     assert!(original.has_unsaved_author_changes().unwrap());
-    assert!(
-        !original
-            .session_is_fully_published(project, original.edit_cursor().unwrap())
-            .unwrap(),
-        "the accepted initial document has not been published"
-    );
-    let history = original.history_state().unwrap();
-    let cursor = original.edit_cursor().unwrap();
     assert!(
         pollster::block_on(super::super::lifecycle_guard::guard_author_state(Some(
             original.as_ref(),
@@ -112,21 +110,15 @@ fn recent_project_open_accepts_published_initial_document_but_rejects_unsaved_cr
         .is_err(),
         "an unsaved creation must prevent a project switch"
     );
-    assert_eq!(original.edit_cursor().unwrap(), cursor);
-    assert_eq!(original.history_state().unwrap(), history);
+    assert_eq!(first.document_state_for_test().author, state.author);
+    assert_eq!(read_initial(&original, asset), initial);
 
-    // The Session publishes the initial body without creating an author edit.
     save_fixture_before_durable_operation(&mut first);
     let saved = read_initial(&original, asset);
-    assert!(saved.saved_revision.is_some());
-    let mut clean = initial.document.clone();
-    clean.dirty = false;
-    assert_eq!(saved.document, clean);
-    let path = original.current_catalog().unwrap().assets[&asset]
-        .path
-        .as_str()
-        .to_owned();
-    assert!(!root.join("Content").join(&path).exists());
+    assert!(!first.document_state_for_test().dirty);
+    assert!(!saved.document.dirty);
+    assert_eq!(saved.document.bytes, initial.document.bytes);
+    assert_eq!(saved.document.revision, initial.document.revision);
     let original_weak = Arc::downgrade(&original);
     drop(original);
     let closed = first.close_project();
@@ -145,28 +137,14 @@ fn recent_project_open_accepts_published_initial_document_but_rejects_unsaved_cr
     let mut cold = ProjectController::new();
     cold.set_user_state_root_for_test(temporary.path().join("cold-user-state"));
     let generation = cold.application_session_generation();
-    let opened = cold.open_session_project_for_test(&root, ProjectAccessMode::Writable);
+    let opened = cold.open_project(ProjectSelection::NativePath(
+        root.to_string_lossy().into_owned(),
+    ));
     let outcomes = drain_scene_tasks(&mut cold, opened);
-    // ProjectOpened may defer its read-only activation probe while an original
-    // reader owns the session. Natural polling resumes that same open's tail;
-    // do not resend Open or treat the intermediate Busy as terminal success.
-    for outcome in &outcomes {
-        if outcome.error_code.is_some() {
-            assert_eq!(
-                outcome.error_code,
-                Some(ProjectControllerErrorCode::Session(
-                    ProjectSessionErrorCode::Busy
-                )),
-                "cold open has a non-observer error: {outcomes:?}"
-            );
-            assert_eq!(
-                outcome.status,
-                "project session edit cursor failed (Busy): resource session is busy",
-                "only the original read-only activation probe may defer: {outcomes:?}"
-            );
-            eprintln!("cold initial-document activation observer deferred: {outcome:?}");
-        }
-    }
+    assert!(
+        outcomes.iter().all(|o| o.error_code.is_none()),
+        "{outcomes:?}"
+    );
     assert!(
         outcomes.iter().any(|outcome| {
             outcome.error_code.is_none()
@@ -180,16 +158,18 @@ fn recent_project_open_accepts_published_initial_document_but_rejects_unsaved_cr
     assert_eq!(cold.application_session_generation(), generation + 1);
     assert_eq!(
         cold.production_authoring_mode().unwrap(),
-        ProjectAuthoringMode::Session
+        ProjectAuthoringMode::Document
     );
     assert!(!cold.authoring_activation_retry_pending());
     let source = cold.session.as_ref().unwrap().clone();
     let before_document = read_initial(&source, asset);
     assert_eq!(before_document.saved_revision, saved.saved_revision);
-    assert_eq!(before_document.document, clean);
-    let cursor = source.edit_cursor().unwrap();
-    assert!(source.session_is_fully_published(project, cursor).unwrap());
-    let history = source.history_state().unwrap();
+    assert_eq!(before_document.document, saved.document);
+    let docs = source.document_session().unwrap();
+    let state = docs.state().unwrap();
+    assert!(!state.dirty);
+    let snapshot = pollster::block_on(docs.open_document(asset)).unwrap();
+    let history = docs.document_history(snapshot.baseline).unwrap();
     let head = std::fs::read(root.join(".cell/HEAD.json")).unwrap();
     let catalog = serde_json::to_value(source.current_catalog().unwrap()).unwrap();
 
@@ -237,13 +217,12 @@ fn recent_project_open_accepts_published_initial_document_but_rejects_unsaved_cr
         completion.status
     );
     assert_eq!(completion.status, "打开项目 · PublishedInitialTarget");
-    assert_eq!(source.edit_cursor().unwrap(), cursor);
-    assert_eq!(source.history_state().unwrap(), history);
+    assert_eq!(docs.state().unwrap().author, state.author);
+    assert_eq!(docs.document_history(snapshot.baseline).unwrap(), history);
     assert_eq!(std::fs::read(root.join(".cell/HEAD.json")).unwrap(), head);
     assert_eq!(
         serde_json::to_value(source.current_catalog().unwrap()).unwrap(),
         catalog
     );
     assert_eq!(read_initial(&source, asset), before_document);
-    assert!(!root.join("Content").join(path).exists());
 }

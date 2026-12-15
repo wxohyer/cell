@@ -218,7 +218,7 @@ impl BlueprintViews {
                     view.close_variable_access_menu();
                     view.cancel_organization_point();
                     view.cancel_organization_region(false);
-                    view.state.borrow_mut().org.organization_layout = None;
+                    view.state.borrow_mut().cancel_layout_preview();
                     view.state.borrow_mut().cancel_organization_properties();
                     if view.state.borrow().inspector.inspector_number_preview.is_some() {
                         let mut st = view.state.borrow_mut();

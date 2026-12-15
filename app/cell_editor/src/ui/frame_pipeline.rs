@@ -448,6 +448,13 @@ impl CellEditor {
         }
         if input.cancel_requested() && !self.declarative.runtime().scene().overlay_keyboard_owned()
         {
+            if self.author_surface_is_blueprint()
+                && self.editor_area_visible()
+                && !self.text_editor_focused()
+            {
+                self.blueprint_views
+                    .cancel_presented_layout(self.declarative.runtime_mut().scene_mut());
+            }
             self.inspector_host
                 .ui
                 .cancel_focused_draft(&mut self.declarative, &self.author_views);

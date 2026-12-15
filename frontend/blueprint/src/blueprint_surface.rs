@@ -144,6 +144,7 @@ struct OrganizationSurfaceState {
     organization_properties_lease: Option<OrganizationPropertiesLease>,
     organization_layout: Option<OrganizationLayoutDraft>,
     organization_layout_generation: u64,
+    organization_layout_cancelled: bool,
     organization_region_active: bool,
     organization_point_draft: bool,
     group_scope: Option<blueprint_editor::PresentationId>,
@@ -594,6 +595,13 @@ struct ViewCameraState {
     graph_navigation:
         std::collections::BTreeMap<crate::blueprint_actions::BlueprintGraphViewKey, (Vec2, f32)>,
     fitted: std::cell::Cell<Option<(Vec2, f32, Vec2)>>,
+    layout_return: Option<LayoutCamera>,
+}
+
+struct LayoutCamera {
+    pan: Vec2,
+    zoom: f32,
+    fitted: Option<(Vec2, f32, Vec2)>,
 }
 
 impl ViewCameraState {

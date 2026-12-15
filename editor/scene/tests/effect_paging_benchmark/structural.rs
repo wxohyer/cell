@@ -306,6 +306,36 @@ fn exercise_structure<R: Clone, L: Clone>(
                     | "effect.document" | "behavior.node_order"
                 ))
             }) {
+                if let SemanticChange::NodeAdded { node } = expected_change {
+                    let mut expected_node = node.clone();
+                    expected_node.relations.retain(|relation| {
+                        if relation.kind.as_str() == "blueprint.connected_to" {
+                            assert!(actual.changes.contains(&SemanticChange::RelationAdded {
+                                relation: relation.clone(),
+                            }));
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    let actual_node = actual
+                        .changes
+                        .iter()
+                        .find_map(|change| match change {
+                            SemanticChange::NodeAdded { node }
+                                if node.reference == expected_node.reference =>
+                            {
+                                Some(node)
+                            }
+                            _ => None,
+                        })
+                        .expect("missing node or pin row");
+                    assert_eq!(
+                        actual_node, &expected_node,
+                        "{kind:?} step {step} {action} reverse={backward}"
+                    );
+                    continue;
+                }
                 assert!(
                     actual.changes.contains(expected_change),
                     "{kind:?} step {step} {action} reverse={backward}: missing {expected_change:?}"

@@ -397,10 +397,10 @@ fn create_in_tree_keeps_invalid_name_in_draft_and_enter_submits_once() {
     assert!(dispatch(&mut panel, &mut ui, &mut input).is_empty());
     assert_eq!(panel.control_id("member-name"), Some(name));
     assert!(
-        projection::read::<eui::Label, _>(
+        projection::read::<Typography, _>(
             ui.runtime().scene(),
             panel.control_id("member-status").unwrap(),
-            |w| w.text().contains("名称")
+            |w| w.text_content().contains("名称")
         )
         .unwrap()
     );
@@ -491,8 +491,8 @@ fn inline_type_picker_keeps_the_old_value_or_rejects_a_lossy_change() {
             assert_eq!(PANEL_TYPES[selected].1, PinType::Integer);
             let status = panel.control_id("member-status").unwrap();
             assert!(
-                projection::read::<eui::Label, _>(ui.runtime().scene(), status, |w| w
-                    .text()
+                projection::read::<Typography, _>(ui.runtime().scene(), status, |w| w
+                    .text_content()
                     .contains("安全转换"))
                 .unwrap()
             );

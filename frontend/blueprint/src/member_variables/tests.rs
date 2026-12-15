@@ -143,6 +143,161 @@ fn pointer_click(
 }
 
 #[test]
+fn duplicate_name_in_a_narrow_panel_keeps_the_draft_and_focus_above_the_buttons() {
+    let (mut panel, mut ui, author) = fixture();
+    let viewport = Vec2::new(260., 240.);
+    ui.runtime_mut().update(viewport);
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    click(&mut panel, &mut ui, "member-add");
+    edit_text(&mut panel, &mut ui, "member-name", "Speed");
+    edit_text(&mut panel, &mut ui, "member-initial", "42");
+    ui.runtime_mut().update(viewport);
+    let field = panel.control_id("member-name").unwrap();
+    let events = pointer_click(&mut panel, &mut ui, viewport, "member-apply");
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, MemberVariablesEvent::Submit(_)))
+    );
+    ui.runtime_mut().update(viewport);
+    let scene = ui.runtime().scene();
+    assert!(panel.pending.is_none() && panel.has_draft(scene));
+    assert_eq!(scene.focused_widget(), Some(field));
+    assert_eq!(
+        projection::read::<eui::TextInput, _>(scene, field, |w| w.text().to_owned()).as_deref(),
+        Some("Speed")
+    );
+    let status = panel.control_id("member-status").unwrap();
+    let message =
+        projection::read::<Typography, _>(scene, status, |w| w.text_content().to_owned()).unwrap();
+    assert_eq!(message, "实例变量 Speed 已存在，请换个名称");
+    let rect = scene.with_widget(status, |w| w.bounds()).unwrap();
+    assert!(rect.height() > 0. && rect.min.x >= 0. && rect.max.x <= viewport.x);
+    for key in ["member-cancel", "member-apply"] {
+        let button = scene
+            .with_widget(panel.control_id(key).unwrap(), |w| w.bounds())
+            .unwrap();
+        assert!(
+            rect.max.y <= button.min.y && button.max.y <= viewport.y,
+            "{rect:?} {button:?}"
+        );
+    }
+    edit_text(&mut panel, &mut ui, "member-name", "speed");
+    ui.runtime_mut().update(viewport);
+    let events = pointer_click(&mut panel, &mut ui, viewport, "member-apply");
+    let mut submissions = events.iter().filter_map(|event| match event {
+        MemberVariablesEvent::Submit(s) => Some(s),
+        _ => None,
+    });
+    let submission = submissions.next().expect("corrected name should submit");
+    assert!(submissions.next().is_none());
+    assert_eq!(
+        submission.request.arguments.get("behavior.value"),
+        Some(&blueprint_editor::behavior::author_value_semantic(
+            &AuthorValue::Integer(42)
+        ))
+    );
+    assert_eq!(author.definition.variables.len(), 1);
+}
+
+#[test]
+fn rename_checks_even_filtered_declarations_but_never_reports_a_stale_draft_as_duplicate() {
+    let (mut panel, mut ui, mut author) = fixture();
+    let mut second = author.definition.variables[0].clone();
+    second.id = SystemIdGenerator.generate();
+    second.name = "Limit".into();
+    Arc::make_mut(&mut author.definition).variables.push(second);
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    click(&mut panel, &mut ui, "member-toggle-search");
+    edit_text(&mut panel, &mut ui, "member-search", "Speed");
+    assert_eq!(panel.visible.len(), 1);
+    panel.selected = Some(MemberKey::Instance(author.definition.variables[0].id));
+    click(&mut panel, &mut ui, "member-edit");
+    edit_text(&mut panel, &mut ui, "member-name", "Limit");
+    click(&mut panel, &mut ui, "member-apply");
+    assert_eq!(
+        panel.dialog.as_ref().unwrap().error.as_deref(),
+        Some("实例变量 Limit 已存在，请换个名称")
+    );
+    advance(&mut author);
+    panel.set_author(&mut ui, Some(author)).unwrap();
+    click(&mut panel, &mut ui, "member-apply");
+    assert_eq!(
+        panel.dialog.as_ref().unwrap().error.as_deref(),
+        Some("作者版本已变化，请取消草稿后重新编辑")
+    );
+    assert!(panel.pending.is_none());
+}
+
+#[test]
+fn duplicate_check_is_scoped_to_the_current_graph_and_ignores_the_edited_identity() {
+    let (mut panel, mut ui, mut author) = fixture();
+    let graph = author.context.graph.unwrap();
+    let mut ids = SystemIdGenerator;
+    let local = ids.generate();
+    let definition = Arc::make_mut(&mut author.definition);
+    definition.graphs[0].locals.push(LocalVariableDeclaration {
+        id: local,
+        name: "Amount".into(),
+        data_type: PinType::Integer,
+        default: AuthorValue::Integer(1),
+    });
+    definition.graphs.push(GraphDefinition {
+        id: ids.generate(),
+        name: "Other".into(),
+        locals: vec![LocalVariableDeclaration {
+            id: ids.generate(),
+            name: "Speed".into(),
+            data_type: PinType::Integer,
+            default: AuthorValue::Integer(3),
+        }],
+        data: GraphData::default(),
+    });
+    for operation in [LOCAL_CREATE, LOCAL_SET] {
+        author.availability.operations.insert(
+            operation.into(),
+            crate::blueprint_availability::BlueprintOperationState {
+                enabled: true,
+                reason: None,
+            },
+        );
+    }
+    panel.set_author(&mut ui, Some(author.clone())).unwrap();
+    click(&mut panel, &mut ui, "member-add-local");
+    edit_text(&mut panel, &mut ui, "member-name", "Amount");
+    let enter = UiAction::new(
+        panel.control_id("member-name").unwrap(),
+        UiActionKind::Submitted,
+    );
+    assert!(matches!(
+        panel.action(&mut ui, &enter),
+        MemberVariablesEvent::Handled
+    ));
+    assert_eq!(
+        panel.dialog.as_ref().unwrap().error.as_deref(),
+        Some("局部变量 Amount 已存在，请换个名称")
+    );
+    edit_text(&mut panel, &mut ui, "member-name", "Speed");
+    let MemberVariablesEvent::Submit(submission) = panel.action(&mut ui, &enter) else {
+        panic!("same name in a different graph or instance should be allowed");
+    };
+    assert_eq!(submission.request.operation.as_str(), LOCAL_CREATE);
+    panel.finish_submission(&mut ui, &submission, Err("作者版本已变化".into()));
+    assert_eq!(
+        panel.dialog.as_ref().unwrap().error.as_deref(),
+        Some("作者版本已变化")
+    );
+    click(&mut panel, &mut ui, "member-cancel");
+    panel.selected = Some(MemberKey::Local(graph, local));
+    click(&mut panel, &mut ui, "member-edit");
+    edit_text(&mut panel, &mut ui, "member-initial", "2");
+    assert!(matches!(
+        click(&mut panel, &mut ui, "member-apply"),
+        MemberVariablesEvent::Submit(_)
+    ));
+}
+
+#[test]
 fn first_confirmation_is_one_request_and_matching_acceptance_selects_author_row() {
     let (mut panel, mut ui, mut author) = fixture();
     click(&mut panel, &mut ui, "member-add");

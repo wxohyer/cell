@@ -183,8 +183,6 @@ struct Dialog {
 
 struct Pending {
     submission: MemberVariablesSubmission,
-    // Keep only the matching identity, never the author document across a read gap.
-    before: Option<MemberKey>,
     accepted: bool,
 }
 
@@ -978,16 +976,29 @@ impl MemberVariablesPanel {
             self.sync(ui);
             return Ok(MemberVariablesEvent::Handled);
         }
+        // Use the exact spelling and scope of the frozen request, including
+        // declarations hidden by a search. The command still validates every edit.
+        let author = self.author.as_ref().expect("a ready dialog has an author");
+        if let Some((key, name)) = matching_variable_row(author, &request)
+            && Some(key) != operation.variable()
+        {
+            if let Some(field) = self.control_id("member-name") {
+                projection::focus_text(ui.runtime_mut().scene_mut(), field);
+            }
+            let scope = if operation.is_local() {
+                "局部"
+            } else {
+                "实例"
+            };
+            return Err(format!("{scope}变量 {name} 已存在，请换个名称"));
+        }
         let submission = MemberVariablesSubmission {
             token: TreeGridRowId::new_v4(),
             context: baseline,
             request,
         };
-        let author = self.author.as_ref().expect("a ready dialog has an author");
-        let before = matching_create_row(author, &submission.request);
         self.pending = Some(Pending {
             submission: submission.clone(),
-            before,
             accepted: false,
         });
         self.sync(ui);
@@ -1006,8 +1017,9 @@ impl MemberVariablesPanel {
         {
             return false;
         }
-        if let Some(key) = matching_create_row(author, &pending.submission.request)
-            && Some(key) != pending.before
+        let request = &pending.submission.request;
+        if matches!(request.operation.as_str(), VARIABLE_CREATE | LOCAL_CREATE)
+            && let Some((key, _)) = matching_variable_row(author, request)
         {
             self.selected = Some(key);
             self.selection_before_gap = None;
@@ -1351,25 +1363,21 @@ fn append_components(
     }
 }
 
-fn matching_create_row(
+fn matching_variable_row<'a>(
     author: &MemberVariablesAuthor,
-    request: &AuthorMemberRequest,
-) -> Option<MemberKey> {
-    let (_, SemanticValue::Text(name)) = request
-        .arguments
-        .iter()
-        .find(|(key, _)| key.as_str() == "behavior.name")?
-    else {
+    request: &'a AuthorMemberRequest,
+) -> Option<(MemberKey, &'a str)> {
+    let SemanticValue::Text(name) = request.arguments.get("behavior.name")? else {
         return None;
     };
-    match request.operation.as_str() {
-        VARIABLE_CREATE => author
+    let key = match request.operation.as_str() {
+        VARIABLE_CREATE | VARIABLE_SET => author
             .definition
             .variables
             .iter()
             .find(|item| &item.name == name)
             .map(|v| MemberKey::Instance(v.id)),
-        LOCAL_CREATE => {
+        LOCAL_CREATE | LOCAL_SET => {
             let graph = author.context.graph?;
             locals(&author.definition, author.context)
                 .iter()
@@ -1377,7 +1385,8 @@ fn matching_create_row(
                 .map(|v| MemberKey::Local(graph, v.id))
         }
         _ => None,
-    }
+    }?;
+    Some((key, name))
 }
 
 fn same_document(a: DeclarationContext, b: DeclarationContext) -> bool {

@@ -763,11 +763,21 @@ impl BlueprintAuthorForm {
                 projection::button(scene, id, enabled);
             }
         }
-        projection::label(
-            scene,
-            self.template.id("member-status").unwrap(),
-            self.complex_error.as_deref().unwrap_or(status),
-        );
+        let status_id = self.template.id("member-status").unwrap();
+        let status = self.complex_error.as_deref().unwrap_or(status);
+        if matches!(
+            self.layout,
+            FormLayout::MemberVariable | FormLayout::MemberDefault
+        ) {
+            projection::update::<eui::Typography>(
+                scene,
+                status_id,
+                |widget| widget.text_content() != status,
+                |widget| widget.set_text(status),
+            );
+        } else {
+            projection::label(scene, status_id, status);
+        }
         if let Some(complex) = &self.complex {
             complex.sync(
                 ui,

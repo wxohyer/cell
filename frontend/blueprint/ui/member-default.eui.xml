@@ -27,11 +27,11 @@
           </VBox>
         </Visibility>
       </HBox>
+      <Typography id="member-status" variant="paragraph" font-size="12" color="token(color.muted)" margin-top="0" margin-bottom="0" slot-cross-align="stretch"/>
       <OverlayPanel id="member-complex-editor" slot-cross-align="stretch"/>
     </VBox>
   </ScrollView>
-  <HBox padding="0" spacing="4" slot-cross-align="stretch">
-    <Label id="member-status" font-size="11" color="token(color.muted)" slot-grow="1" slot-min-width="0px" slot-cross-align="center"/>
+  <HBox padding="0" spacing="4" slot-cross-align="end">
     <Button id="member-cancel" text="取消" size="small"/>
     <Button id="member-apply" text="确认" kind="primary" size="small"/>
   </HBox>

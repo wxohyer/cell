@@ -21,7 +21,7 @@ fn open(app: &mut CellEditor, asset: db::AssetId) {
     );
 }
 fn prefab(app: &mut CellEditor) -> db::AssetId {
-    // This local bootstrap deliberately uses the durable author API.
+    // Publish the initial owners independently of the later graph edits.
     let saved = app.project_controller.save_project();
     settle(app, Some(saved));
     assert!(!app.project_controller.has_pending_publication());
@@ -37,11 +37,13 @@ fn prefab(app: &mut CellEditor) -> db::AssetId {
         "创建真实 Prefab 作者资源".into(),
     ))
     .unwrap();
-    assert_eq!(result.status, ProjectCommandStatus::Applied);
+    assert_eq!(result.status, ProjectCommandStatus::AcceptedInSession);
     let result = app
         .project_controller
         .consume_automation_result(project, generation, result);
     settle(app, Some(result));
+    let saved = app.project_controller.save_project();
+    settle(app, Some(saved));
     session
         .current_catalog()
         .unwrap()
@@ -377,29 +379,16 @@ fn scene_and_prefab_graph_commands_keep_real_owner_and_pending_write_across_face
         saved_bytes.insert(asset, author(&app, asset).document.bytes);
     }
     drop(app);
-    let session = pollster::block_on(cell_project::DesktopProjectSession::open(
-        temp.path().join("blueprint.cell"),
+    let mut reopened = super::blueprint_tests::app(&temp);
+    let result = reopened.project_controller.open_project_path_with_access(
+        &temp.path().join("blueprint.cell"),
+        "只读打开场景与预制体",
         cell_project::ProjectAccessMode::ReadOnly,
-    ))
-    .unwrap();
-    session
-        .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new()))
-        .unwrap();
-    session
-        .register_domain_adapter(Arc::new(scene_editor::PrefabProjectAdapter::new()))
-        .unwrap();
-    use cell_project::ProjectSessionQueryPort;
+    );
+    settle(&mut reopened, Some(result));
     for asset in [scene, prefab] {
-        let document = pollster::block_on(session.read_author_document(
-            ProjectAuthorDocumentRequest {
-                project: session.manifest().project_id,
-                asset,
-                expected_project_revision: session.revision(),
-                max_bytes: 32 * 1024 * 1024,
-            },
-            OperationContext::default(),
-        ))
-        .unwrap();
+        open(&mut reopened, asset);
+        let document = author(&reopened, asset);
         assert!(!document.document.dirty);
         assert_eq!(
             document.document.bytes, saved_bytes[&asset],

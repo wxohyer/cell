@@ -68,6 +68,12 @@ impl ProjectController {
                     ) {
                         return Err(GltfImportError::NotApplied(Box::new(applied)));
                     }
+                    // As for CreateAsset, expose the new selection to the explorer
+                    // before the first scene refresh. The full directory paginates
+                    // independently and a failed projection cannot undo the import.
+                    let _ = session
+                        .read_asset_metadata(project, prepared.prefab, applied.revision)
+                        .await;
                     Ok(ImportedScenePrefab {
                         prefab: prepared.prefab,
                         applied,

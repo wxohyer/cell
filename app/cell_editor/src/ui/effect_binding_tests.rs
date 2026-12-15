@@ -189,15 +189,6 @@ fn assert_one_accepted_edit(before: &AuthorState, after: &AuthorState) {
     );
 }
 
-fn assert_fully_published(app: &CellEditor) {
-    let state = app.project_controller.document_state_for_test();
-    assert_eq!(state.saved_through, state.author);
-    assert!(
-        !state.dirty && !state.save_in_flight && !state.publication_uncertain,
-        "{state:?}"
-    );
-}
-
 fn bindings(app: &CellEditor, entity: SceneEntityId) -> Vec<EffectComponent> {
     app.project_controller
         .scene_snapshot()

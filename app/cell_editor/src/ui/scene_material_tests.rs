@@ -38,22 +38,7 @@ fn fixture(name: &str) -> Fixture {
     let saved = fixture.app.project_controller.save_project();
     settle(&mut fixture.app, Some(saved));
     assert!(!fixture.app.project_controller.has_pending_publication());
-    #[cfg(feature = "memory-first-authoring")]
-    {
-        let (source, _) = fixture
-            .app
-            .project_controller
-            .project_settings_source()
-            .unwrap();
-        assert!(
-            source
-                .session_is_fully_published(
-                    source.manifest().project_id,
-                    source.edit_cursor().unwrap()
-                )
-                .unwrap()
-        );
-    }
+    assert_fully_published(&fixture.app);
     let selected = fixture
         .app
         .project_controller

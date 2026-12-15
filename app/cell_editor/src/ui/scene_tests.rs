@@ -229,6 +229,15 @@ fn gaussian_resource_drop_is_one_scene_transaction_and_loads_projection() {
     assert_eq!(snapshot.projection.gaussians.len(), 1);
 }
 
+fn assert_fully_published(app: &CellEditor) {
+    let state = app.project_controller.document_state_for_test();
+    assert_eq!(state.saved_through, state.author);
+    assert!(
+        !state.dirty && !state.save_in_flight && !state.publication_uncertain,
+        "{state:?}"
+    );
+}
+
 fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
     if let Some(outcome) = initial {
         assert!(outcome.error_code.is_none(), "{outcome:?}");
@@ -329,7 +338,11 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
                 .project_controller
                 .background_poll_observation_for_test();
         }
-        let background_pending = fully_published && background.blocks_author_boundary();
+        // After close there is no active source to probe for publication. A
+        // native read can still own the old writer lease until its reply drains.
+        let background_pending = (fully_published && background.blocks_author_boundary())
+            || (!app.project_controller.has_open_project()
+                && app.project_controller.background_read_in_flight_for_test());
         if !pending(app) && !session_busy && !background_pending && !recovery_pending {
             // A demand upgrade can install a complete cached plan without emitting
             // another outcome. Synchronize the document before handing off input.
@@ -600,6 +613,12 @@ fn actual_secondary_click_opens_scene_menu_and_camera_row_creates_once() {
         .app
         .update(&input.next_frame_with_delta(None, 0.), SIZE);
     fixture.app.process_frame(hover, SIZE);
+    // Submenus open on a subsequent animation tick after the hover delay.
+    let elapsed = eui::ContextMenuStyle::default().hover_delay;
+    let tick = fixture
+        .app
+        .update(&input.next_frame_with_delta(None, elapsed), SIZE);
+    fixture.app.process_frame(tick, SIZE);
     assert_eq!(
         revision(&fixture.app),
         before,
@@ -798,17 +817,7 @@ fn scene_light_inspector_submits_one_typed_parameter_command() {
             .scene_ui
             .component_control_id(component, name)
             .unwrap();
-        let bounds = fixture
-            .app
-            .declarative
-            .runtime()
-            .scene()
-            .with_widget(id, |widget| widget.bounds())
-            .unwrap();
-        assert!(
-            bounds.height() >= 28.,
-            "{name} must remain usable at the Inspector width"
-        );
+        inspector_number_bounds(&fixture.app, id, name);
     }
     let power = fixture
         .app
@@ -1369,6 +1378,15 @@ fn viewport_transform_keys_preview_commit_once_and_escape_discards() {
     settle(app, None);
     assert!(app.editor_documents.scene_draft().is_none());
     assert_eq!(translation(app, fixture.first), [1., 0., 0.]);
+    // Outside a transform the same decimal key still cycles the viewport pivot.
+    keys(app, &[ch(".")]);
+    app.with_workbench_mut(|w| {
+        assert!(
+            w.chrome()
+                .status_left
+                .contains("变换枢轴已切换为：活动对象")
+        );
+    });
     assert_eq!(revision(app), author);
     assert_eq!(app.project_controller.document_history_for_test(), history);
 }
@@ -1562,6 +1580,7 @@ fn scene_basic_duplicate_keyboard_uses_real_input_config_and_one_transaction() {
 #[test]
 fn scene_basic_duplicate_bound_targets_are_disabled_with_reason_without_history() {
     let mut f = Fixture::new("SceneDuplicateBindingGate");
+    let owner = f.app.project_controller.active_scene_asset().unwrap();
     let before_logic = f
         .app
         .project_controller
@@ -1579,7 +1598,9 @@ fn scene_basic_duplicate_bound_targets_are_disabled_with_reason_without_history(
         .set_spatial_author_surface(crate::spatial_author_document::SceneAuthorSurface::Logic)
         .unwrap();
     settle(&mut f.app, None);
-    assert!(f.app.project_controller.blueprint_snapshot().is_none());
+    let graph = f.app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(graph.asset, owner);
+    assert!(graph.document.nodes.is_empty());
     assert_eq!(
         f.app.project_controller.scene_snapshot().unwrap().scene,
         before_logic
@@ -2274,6 +2295,28 @@ fn linked_scale_and_transform_reset_use_one_transaction_and_undo() {
     assert_eq!(transform(&fixture.app, fixture.first), expected);
 }
 
+fn inspector_number_bounds(app: &CellEditor, id: WidgetId, name: &str) -> math::Rect {
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(id, |widget| {
+            let number = widget.as_any().downcast_ref::<eui::InputNumber>().unwrap();
+            let style = number.style();
+            let bounds = widget.bounds();
+            // Shared InspectorRow uses compact 24px inputs. Require the full
+            // styled height and editable space beside the spinner and prefix.
+            assert!(number.is_enabled() && !number.is_read_only(), "{name}");
+            assert!(
+                bounds.height() >= style.size.y.max(24.)
+                    && bounds.width()
+                        >= style.spinner_width + 2. * style.padding.x + 2. * style.font_size,
+                "{name}: {bounds:?}"
+            );
+            bounds
+        })
+        .unwrap()
+}
+
 #[test]
 fn all_nine_transform_inputs_have_usable_arranged_geometry() {
     let mut fixture = Fixture::new("SceneTransformLayout");
@@ -2283,18 +2326,9 @@ fn all_nine_transform_inputs_have_usable_arranged_geometry() {
             .into_iter()
             .map(|axis| {
                 let name = format!("{group}-{axis}");
-                let id = fixture.app.declarative.output().id(&name).unwrap();
-                let bounds = fixture
-                    .app
-                    .declarative
-                    .runtime()
-                    .scene()
-                    .with_widget(id, |w| w.bounds())
-                    .unwrap();
-                assert!(
-                    bounds.width() >= 58. && bounds.height() >= 26.,
-                    "{name}: {bounds:?}"
-                );
+                let id = fixture.app.scene_ui.transform_control_id(&name).unwrap();
+                let bounds = inspector_number_bounds(&fixture.app, id, &name);
+                assert!(bounds.width() >= 58., "{name}: {bounds:?}");
                 assert!(
                     bounds.max.x <= SIZE.x && bounds.max.y < SIZE.y - 30.,
                     "{name}: {bounds:?}"

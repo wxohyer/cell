@@ -7,6 +7,20 @@ use cell_3d::{
 use scene_editor::SceneEditRequest;
 use scene_editor_frontend::scene_create_menu::{SceneCreateKind, SceneCreateMenu};
 
+fn starts_viewport_transform(event: &input::UiInputEvent) -> bool {
+    let modifiers = event.modifiers;
+    !modifiers.control
+        && !modifiers.command
+        && !modifiers.alt
+        && !modifiers.shift
+        && matches!(&event.kind,
+            input::UiInputEventKind::Key {
+                key: input::UiInputKey::Character(key),
+                pressed: true,
+                repeat: false,
+            } if matches!(key.as_str(), "g" | "r" | "s" | "G" | "R" | "S"))
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Lease {
     project: db::ProjectId,
@@ -153,17 +167,7 @@ impl CellEditor {
             return;
         }
         // 从层级选中后，光标回到视口即可启动变换，属性输入框仍保留键盘焦点。
-        let starts_transform = input.events().iter().any(|event| {
-            let modifiers = event.modifiers;
-            !modifiers.control && !modifiers.command && !modifiers.alt && !modifiers.shift
-                && matches!(&event.kind,
-                    input::UiInputEventKind::Key {
-                        key: input::UiInputKey::Character(key),
-                        pressed: true,
-                        repeat: false,
-                    } if matches!(key.as_str(), "g" | "r" | "s"))
-        });
-        if starts_transform {
+        if input.events().iter().any(starts_viewport_transform) {
             self.declarative.runtime_mut().scene_mut().request_focus(ids.viewport);
         }
     }
@@ -209,6 +213,16 @@ impl CellEditor {
 
         let mut handled_any = false;
         for event in input.events() {
+            // EUI installs the object modal only after this shortcut pass. Leave
+            // the ordered transform batch (including decimal points) to the
+            // viewport, just as we do for an already active object modal.
+            if !handled_any
+                && starts_viewport_transform(event)
+                && self.editor_documents.scene_curve_control_mode().is_none()
+                && self.project_controller.scene_selected_entity().is_some()
+            {
+                break;
+            }
             match &event.kind {
                 UiInputEventKind::Command {
                     command: UiInputCommand::Cut,

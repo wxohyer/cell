@@ -38,7 +38,11 @@ impl RuntimeEffectPresentation {
     }
 
     pub(crate) fn needs_redraw(&self) -> bool {
-        self.camera_dirty
+        self.camera_dirty || self.preview.frozen_frame_pending()
+    }
+
+    pub(crate) fn presented(&mut self) {
+        self.preview.frozen_frame_presented();
     }
 
     /// Keep 3D camera orbit/pan/zoom interactive even while simulation is frozen at a breakpoint.
@@ -144,7 +148,7 @@ impl RuntimeEffectPresentation {
         let demand = self.demand();
         if self.ready
             && !changed
-            && !self.camera_dirty
+            && !self.needs_redraw()
             && self.bounds_and_scale == Some(geometry)
             && !demand.cpu_preparation_pending
             && !demand.budget_deferred

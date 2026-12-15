@@ -600,6 +600,9 @@ impl EuiApplication for CellEditor {
                 .gpu_frame_presented(self.declarative.runtime().scene().is_window_focused());
         }
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+            if let Some(effect) = &mut live.effect_presentation {
+                effect.presented();
+            }
             let current = live.scene_presentation.world_ui_presentation();
             live.host.world_input().publish(current);
         }

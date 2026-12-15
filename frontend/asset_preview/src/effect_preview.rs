@@ -74,6 +74,7 @@ pub struct EffectPreview {
     selected: ParticleSelection,
     playback: SimulationPlayback,
     pub(super) fire: FireEffectPreview,
+    frozen: bool,
     #[cfg(test)]
     sample_evaluations: u64,
 }
@@ -84,6 +85,7 @@ struct PreviewGpu {
     view: StaticSceneView,
     effects: EffectRenderer,
     fluid: render::fluid_scene::SceneFluidRenderer,
+    runtime_fire: render::fire_scene::SceneFireRenderer,
 }
 impl Default for EffectPreview {
     fn default() -> Self {
@@ -112,6 +114,7 @@ impl Default for EffectPreview {
             selected: ParticleSelection::Global,
             playback: Default::default(),
             fire: FireEffectPreview::default(),
+            frozen: false,
             #[cfg(test)]
             sample_evaluations: 0,
         }
@@ -121,12 +124,27 @@ impl EffectPreview {
     /// Install render data from the runtime's frozen, supplied Effect. This
     /// path never advances time or reads the author's currently open document.
     pub fn set_frozen_builtin_effect(&mut self, asset: &EffectAsset) -> Result<(), String> {
-        if asset.has_fire() || asset.has_fluid() || !Self::uses_builtin_resources(asset) {
+        if asset.has_fluid() || !Self::uses_builtin_resources(asset) {
             return Err(
-                "当前独立蓝图试跑只支持内置粒子资源；资产引用、烟火与浅水请使用作者预览".into(),
+                "当前独立蓝图试跑只支持内置粒子资源；资产引用与浅水请使用作者预览".into(),
             );
         }
-        self.install_builtin_program(asset)
+        self.install_builtin_program(asset)?;
+        // Frozen samples already contain the host's controlled FireDraws.
+        // The author solver must never run alongside the runtime renderer.
+        self.fire = FireEffectPreview::default();
+        self.frozen = true;
+        Ok(())
+    }
+
+    pub fn frozen_frame_presented(&mut self) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.runtime_fire.presented();
+        }
+    }
+
+    pub fn frozen_frame_pending(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|gpu| gpu.runtime_fire.pending())
     }
 
     /// Present an already evaluated runtime sample without resampling defaults.
@@ -140,6 +158,7 @@ impl EffectPreview {
     }
 
     pub fn clear_resources(&mut self) {
+        self.frozen = false;
         self.builtin_author = None;
         self.source = None;
         self.sampled = None;
@@ -628,6 +647,7 @@ impl EffectPreview {
                 view,
                 effects,
                 fluid: Default::default(),
+                runtime_fire: Default::default(),
             });
         }
         let (palette, clear) = self.prepare_viewport();
@@ -636,7 +656,7 @@ impl EffectPreview {
         let raw = size * frame.scale_factor;
         self.fire.prepare(frame.context)?;
         gpu.view.set_raster_quality(self.fire.quality());
-        let down = if self.fire.is_active() {
+        let down = if self.fire.is_active() || (self.frozen && !self.frame.fire.is_empty()) {
             (MAX_SIZE[0] / raw.x.max(1.))
                 .min(MAX_SIZE[1] / raw.y.max(1.))
                 .min(1.)
@@ -727,8 +747,27 @@ impl EffectPreview {
             self.deferred = true;
             return Ok(());
         };
+        let runtime_fire = if self.frozen {
+            gpu.runtime_fire.configure_history(
+                frame.context,
+                gpu.scene.consumer(),
+                render::fire_scene::FireViewOptions::interactive(),
+                None,
+                self.frame.fire.first().map_or(0, |draw| draw.request_generation),
+            );
+            gpu.runtime_fire.prepare(
+                frame.context,
+                &inputs,
+                frame.encoder,
+                camera,
+                &mut gpu.view,
+                self.fire.quality(),
+            )?
+        } else {
+            false
+        };
         let mut overlay_error = None;
-        let result = if prepared.has_volumes() || self.fire.is_active() {
+        let result = if prepared.has_volumes() || self.fire.is_active() || runtime_fire {
             gpu.scene.encode_with_linear_depth_overlay(
                 &mut gpu.view,
                 frame.encoder,
@@ -736,6 +775,12 @@ impl EffectPreview {
                 environment.as_ref(),
                 |encoder, hdr, depth| {
                     // 依系统顺序叠加烟火，随后再画粒子、表面与选中轮廓。
+                    if runtime_fire
+                        && let Err(error) = gpu.runtime_fire.encode(encoder, camera, hdr, depth)
+                    {
+                        overlay_error = Some(error);
+                        return;
+                    }
                     if self.fire.is_active()
                         && let Err(error) = self.fire.encode(encoder, camera, hdr, depth)
                     {
@@ -763,6 +808,10 @@ impl EffectPreview {
         .and_then(|()| overlay_error.map_or(Ok(()), Err));
         gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        if self.frozen {
+            gpu.runtime_fire.pin_history(frame.pins)?;
+            gpu.runtime_fire.mark_encoded(result.is_ok());
+        }
         gpu.fluid.mark_encoded(result.is_ok());
         self.playback.encoded = result.is_ok() && (self.fire.is_active() || fluid);
         if !self.playback.encoded {

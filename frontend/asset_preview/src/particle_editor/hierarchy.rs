@@ -350,7 +350,7 @@ struct EffectHierarchyDragHost {
     id: WidgetId,
     bounds: math::Rect,
     scroll: ScrollView,
-    drop_bounds: Option<math::Rect>,
+    drop_geometry: Option<(math::Rect, WidgetId, u64)>,
     drag: Option<EffectDragState>,
     pending_drops: std::rc::Rc<std::cell::RefCell<VecDeque<(String, Vec2)>>>,
     dirty: bool,
@@ -365,19 +365,20 @@ impl EffectHierarchyDragHost {
             id: WidgetId::new_v4(),
             bounds: math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             scroll,
-            drop_bounds: None,
+            drop_geometry: None,
             drag: None,
             pending_drops,
             dirty: true,
         }
     }
 
-    fn set_drop_bounds(&mut self, bounds: Option<math::Rect>) {
-        if self.drop_bounds != bounds {
-            self.drop_bounds = bounds;
-            if bounds.is_none() {
-                self.drag = None;
-            }
+    fn set_drop_geometry(&mut self, geometry: Option<(math::Rect, WidgetId, u64)>) {
+        if self.drop_geometry != geometry {
+            // A new author revision or camera can reuse the same screen bounds.
+            // Never resolve a previous gesture against that new canvas.
+            self.drop_geometry = geometry;
+            self.drag = None;
+            self.pending_drops.borrow_mut().clear();
             self.dirty = true;
         }
     }
@@ -445,7 +446,7 @@ impl Widget for EffectHierarchyDragHost {
     }
 
     fn handle_event(&mut self, ctx: &mut eui::EventContext<'_>, event: &eui::UiEvent) {
-        let Some(drop_bounds) = self.drop_bounds else {
+        let Some((drop_bounds, _, _)) = self.drop_geometry else {
             return;
         };
         // TreeView owns the initial press. After crossing the drag threshold the
@@ -917,10 +918,14 @@ impl ParticleHierarchyPanel {
         }
     }
 
-    pub fn set_blueprint_drop_bounds(&self, scene: &mut UiScene, bounds: Option<math::Rect>) {
+    pub fn set_blueprint_drop_geometry(
+        &self,
+        scene: &mut UiScene,
+        geometry: Option<(math::Rect, WidgetId, u64)>,
+    ) {
         scene.with_widget_mut_preserving_structure(self.drag_host, |w| {
             if let Some(host) = w.as_any_mut().downcast_mut::<EffectHierarchyDragHost>() {
-                host.set_drop_bounds(bounds);
+                host.set_drop_geometry(geometry);
             }
         });
     }
@@ -1604,10 +1609,10 @@ mod layout_tests {
             EffectHierarchyDragHost::new(ScrollView::with_content(Box::new(tree)), pending);
         let drops = host.pending_drops.clone();
         let host_id = host.id();
-        host.set_drop_bounds(Some(math::Rect::from_min_max(
-            Vec2::new(320., 0.),
-            Vec2::new(680., 300.),
-        )));
+        let bounds = math::Rect::from_min_max(Vec2::new(320., 0.), Vec2::new(680., 300.));
+        let canvas = WidgetId::new_v4();
+        let mut lease = 1;
+        host.set_drop_geometry(Some((bounds, canvas, lease)));
         let size = Vec2::new(260., 200.);
         let mut scene = UiScene::new(host);
         scene.update(size, UiInput::default());
@@ -1622,7 +1627,7 @@ mod layout_tests {
                 })
                 .unwrap();
             let start = (label.min + label.max) * 0.5;
-            let mut pointer = |position, down, released: bool| {
+            let pointer = |scene: &mut UiScene, position, down, released: bool| {
                 scene
                     .update(
                         size,
@@ -1641,13 +1646,26 @@ mod layout_tests {
                     .filter(|a| a.source == host_id && a.kind == UiActionKind::Custom)
                     .count()
             };
-            for end in [Vec2::new(280., 100.), Vec2::new(480., 100.)] {
-                assert_eq!(pointer(start, true, false), 0);
-                assert_eq!(pointer(start + Vec2::new(8., 0.), false, false), 0);
-                assert_eq!(pointer(end, false, false), 0);
+            for (x, change_lease) in [(280., false), (480., true), (480., false)] {
+                let end = Vec2::new(x, 100.);
+                assert_eq!(pointer(&mut scene, start, true, false), 0);
+                assert_eq!(
+                    pointer(&mut scene, start + Vec2::new(8., 0.), false, false),
+                    0
+                );
+                assert_eq!(pointer(&mut scene, end, false, false), 0);
                 assert!(drops.borrow().is_empty());
-                let expected = end.x > 320.;
-                assert_eq!(pointer(end, false, true), usize::from(expected));
+                if change_lease {
+                    lease += 1;
+                    scene.with_widget_mut_preserving_structure(host_id, |w| {
+                        w.as_any_mut()
+                            .downcast_mut::<EffectHierarchyDragHost>()
+                            .unwrap()
+                            .set_drop_geometry(Some((bounds, canvas, lease)));
+                    });
+                }
+                let expected = x > 320. && !change_lease;
+                assert_eq!(pointer(&mut scene, end, false, true), usize::from(expected));
                 assert_eq!(
                     drops.borrow_mut().pop_front(),
                     expected.then(|| (key.to_owned(), end))

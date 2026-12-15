@@ -612,7 +612,10 @@ impl CellEditor {
         let hierarchy = &mut self.particle_workbench.hierarchy;
         hierarchy.sync(scene, asset_ref, selected, visibility, writable);
         hierarchy.sync_fire_controls(scene, fire_state);
-        hierarchy.set_blueprint_drop_bounds(scene, blueprint_drop_geometry.map(|g| g.bounds));
+        hierarchy.set_blueprint_drop_geometry(
+            scene,
+            blueprint_drop_geometry.map(|g| (g.bounds, g.widget, g.lease)),
+        );
         if let Some((ctx, kinds)) = binding_object_kinds {
             self.blueprint_views
                 .set_binding_object_kinds(Some(ctx), kinds);

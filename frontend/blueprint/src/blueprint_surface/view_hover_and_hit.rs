@@ -100,6 +100,7 @@ impl View {
             return p;
         }
         if let Some(Gesture::Node {
+            duplicate: false,
             context,
             node: id,
             start,
@@ -1008,7 +1009,7 @@ impl View {
             .map(|edge| (edge.to_node, edge.to_pin))
     }
 
-    fn hit_wire_edge(
+    pub(super) fn hit_wire_edge(
         &self,
         document: &Arc<BlueprintEditor>,
         point: Vec2,
@@ -1367,6 +1368,7 @@ impl View {
             .copied()
             .unwrap_or((Vec2::ZERO, 1.));
         self.camera.graph_view_key = Some(key);
+        self.camera.navigation = Default::default();
         self.camera.fitted.set(None);
         self.camera.cancel_animations();
         self.camera.focus_pulse = None;

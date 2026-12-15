@@ -230,6 +230,7 @@ pub(super) enum Gesture {
         dragged: bool,
     },
     Node {
+        duplicate: bool,
         context: BlueprintEditContext,
         node: NodeId,
         start: Vec2,
@@ -242,6 +243,7 @@ pub(super) enum Gesture {
         value_click: Option<NodeValueClick>,
     },
     Wire {
+        transfer: Option<super::wire_gestures::Transfer>,
         context: BlueprintEditContext,
         node: NodeId,
         pin: usize,

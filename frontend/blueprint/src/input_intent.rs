@@ -7,6 +7,22 @@ pub fn context_request_position(pointer: &PointerIntent) -> Option<math::Vec2> {
         .then_some(pointer.position)
 }
 
+/// 在按下时冻结节点操作，后续修饰键变化不改变已经开始的拖动。
+pub(crate) fn duplicate_drag_requested(pointer: &PointerIntent) -> bool {
+    pointer.phase == PointerPhase::Begin
+        && pointer.button == eui::PointerButton::Primary
+        && pointer.modifiers.alt
+        && selection_intent(pointer) == SelectionIntent::Replace
+}
+
+pub(crate) fn force_marquee_requested(pointer: &PointerIntent) -> bool {
+    pointer.phase == PointerPhase::Begin
+        && pointer.button == eui::PointerButton::Primary
+        && pointer.modifiers.shift
+        && (pointer.modifiers.control || pointer.modifiers.command)
+        && !pointer.modifiers.alt
+}
+
 pub fn disconnect_requested(
     configured: bool,
     mask: Option<eui::UiModifiers>,

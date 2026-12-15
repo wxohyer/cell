@@ -888,7 +888,7 @@ impl CellEditor {
                     .downcast_ref::<eui_components::Workbench>()
                     .unwrap();
                 if workbench.has_exclusive_body() {
-                    return workbench.exclusive_auxiliary_region() == Some(region);
+                    return workbench.exclusive_region_visible(region);
                 }
                 if workbench.editor_maximized() {
                     return false;

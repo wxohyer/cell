@@ -59,6 +59,7 @@ pub struct Workbench {
     editor_maximized: bool,
     /// Transient runtime attachment; never part of the persisted Dock layout.
     exclusive_auxiliary_region: Option<WorkbenchRegion>,
+    exclusive_primary_sidebar: bool,
     geometry: WorkbenchGeometry,
     arranged_font: Option<MeasurementStamp>,
     splitters: Vec<WorkbenchSplitter>,
@@ -174,6 +175,7 @@ impl Workbench {
             exclusive_body: None,
             editor_maximized: false,
             exclusive_auxiliary_region: None,
+            exclusive_primary_sidebar: false,
             geometry: WorkbenchGeometry::default(),
             arranged_font: None,
             splitters: Vec::new(),
@@ -221,6 +223,7 @@ impl Workbench {
         }
         if body.is_none() {
             self.exclusive_auxiliary_region = None;
+            self.exclusive_primary_sidebar = false;
         }
         self.dirty = true;
         self.layout_dirty = true;
@@ -255,15 +258,35 @@ impl Workbench {
         self.exclusive_auxiliary_region
     }
 
-    fn visible_exclusive_auxiliary(&self) -> Option<WorkbenchRegion> {
-        self.exclusive_auxiliary_region
-            .filter(|region| match region {
-                WorkbenchRegion::PrimarySideBar => self.layout_state.primary_side_bar_visible,
-                WorkbenchRegion::SecondarySideBar => self.layout_state.secondary_side_bar_visible,
-                WorkbenchRegion::Panel => self.layout_state.panel_visible,
+    /// Keep the primary navigation tree mounted alongside a switchable tool.
+    /// This is transient and is reset when the exclusive body is removed.
+    pub fn set_exclusive_primary_sidebar(&mut self, show: bool) {
+        if self.exclusive_primary_sidebar != show {
+            self.exclusive_primary_sidebar = show;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    pub fn exclusive_region_visible(&self, region: WorkbenchRegion) -> bool {
+        self.visible_exclusive_regions().any(|visible| visible == region)
+    }
+
+    fn visible_exclusive_regions(&self) -> impl Iterator<Item = WorkbenchRegion> + use<> {
+        let primary = WorkbenchRegion::PrimarySideBar;
+        let pinned = self.exclusive_primary_sidebar.then_some(primary);
+        let tool = self.exclusive_auxiliary_region.filter(|region| Some(*region) != pinned);
+        let state = &self.layout_state;
+        [pinned, tool].map(|region| {
+            region.filter(|region| match region {
+                WorkbenchRegion::PrimarySideBar => state.primary_side_bar_visible,
+                WorkbenchRegion::SecondarySideBar => state.secondary_side_bar_visible,
+                WorkbenchRegion::Panel => state.panel_visible,
                 _ => false,
             })
+        }).into_iter().flatten()
     }
+
     fn exclusive_auxiliary_widget(&self, region: WorkbenchRegion) -> &dyn Widget {
         match region {
             WorkbenchRegion::PrimarySideBar => self.primary_side_bar.as_ref(),
@@ -282,10 +305,15 @@ impl Workbench {
     }
 
     fn arrange_exclusive_content(&mut self, content: Rect) -> Rect {
-        let Some(region) = self.visible_exclusive_auxiliary() else {
-            self.geometry.editor = content;
-            return content;
-        };
+        let mut remaining = content;
+        for region in self.visible_exclusive_regions() {
+            remaining = self.arrange_exclusive_region(remaining, region);
+        }
+        self.geometry.editor = remaining;
+        remaining
+    }
+
+    fn arrange_exclusive_region(&mut self, content: Rect, region: WorkbenchRegion) -> Rect {
         let (position, requested) = match region {
             WorkbenchRegion::Panel => (
                 self.layout_state.panel_position,
@@ -353,7 +381,6 @@ impl Workbench {
                 rect_xywh(content.max.x - size, content.min.y, size, content.height()),
             ),
         };
-        self.geometry.editor = runtime;
         match region {
             WorkbenchRegion::PrimarySideBar => self.geometry.primary_side_bar = auxiliary,
             WorkbenchRegion::SecondarySideBar => self.geometry.secondary_side_bar = auxiliary,
@@ -773,7 +800,7 @@ impl Workbench {
         if let Some(body) = &self.exclusive_body {
             visitor(&self.title_bar);
             visitor(body.as_ref());
-            if let Some(region) = self.visible_exclusive_auxiliary() {
+            for region in self.visible_exclusive_regions() {
                 let bounds = self.region_bounds(region);
                 if bounds.width() > 0. && bounds.height() > 0. {
                     visitor(self.exclusive_auxiliary_widget(region));
@@ -818,14 +845,13 @@ impl Workbench {
 
     fn children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         if self.exclusive_body.is_some() {
-            let auxiliary = self.visible_exclusive_auxiliary().filter(|region| {
-                let bounds = self.region_bounds(*region);
-                bounds.width() > 0. && bounds.height() > 0.
-            });
             visitor(&mut self.title_bar);
             visitor(self.exclusive_body.as_mut().unwrap().as_mut());
-            if let Some(region) = auxiliary {
-                visitor(self.exclusive_auxiliary_widget_mut(region));
+            for region in self.visible_exclusive_regions() {
+                let bounds = self.region_bounds(region);
+                if bounds.width() > 0. && bounds.height() > 0. {
+                    visitor(self.exclusive_auxiliary_widget_mut(region));
+                }
             }
             return;
         }

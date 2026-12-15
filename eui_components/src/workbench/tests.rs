@@ -4238,3 +4238,24 @@ fn captured_workbench_burst_preserves_collapse_wheel_and_cancel_boundaries() {
         })
         .unwrap();
 }
+
+#[test]
+fn exclusive_navigation_and_inspector_share_space_and_retire_together() {
+    let mut workbench = workbench();
+    let primary = WorkbenchRegion::PrimarySideBar;
+    let secondary = WorkbenchRegion::SecondarySideBar;
+    workbench.set_region_visible(primary, true);
+    workbench.set_region_visible(secondary, true);
+    workbench.set_exclusive_body(Some(Box::new(Label::new("running"))));
+    workbench.set_exclusive_primary_sidebar(true);
+    workbench.set_exclusive_auxiliary_region(Some(secondary));
+    workbench.layout(Vec2::ZERO, Vec2::new(1280., 720.));
+    let body = workbench.exclusive_body.as_ref().unwrap().bounds();
+    assert!(workbench.region_bounds(primary).max.x < body.min.x);
+    assert!(body.max.x < workbench.region_bounds(secondary).min.x);
+    assert_eq!(workbench.visible_exclusive_regions().count(), 2);
+    workbench.set_exclusive_auxiliary_region(Some(primary));
+    assert_eq!(workbench.visible_exclusive_regions().count(), 1);
+    workbench.set_exclusive_body(None);
+    assert_eq!(workbench.visible_exclusive_regions().count(), 0);
+}

@@ -36,13 +36,12 @@ impl Workbench {
         if self.exclusive_body.is_some() {
             slots[0] = Some(Title);
             slots[1] = Some(Exclusive);
-            slots[2] = self
-                .visible_exclusive_auxiliary()
-                .filter(|region| {
-                    let bounds = self.region_bounds(*region);
-                    bounds.width() > 0. && bounds.height() > 0.
-                })
-                .map(Auxiliary);
+            for (slot, region) in slots[2..].iter_mut().zip(self.visible_exclusive_regions()) {
+                let bounds = self.region_bounds(region);
+                if bounds.width() > 0. && bounds.height() > 0. {
+                    *slot = Some(Auxiliary(region));
+                }
+            }
         } else if self.editor_maximized {
             slots[0] = Some(Title);
             slots[1] = Some(Editor);
@@ -223,7 +222,7 @@ impl Widget for Workbench {
         renderer.draw_rect(self.bounds, Some(self.style.background), None);
         if let Some(body) = &self.exclusive_body {
             renderer.render_widget(body.as_ref());
-            if let Some(region) = self.visible_exclusive_auxiliary() {
+            for region in self.visible_exclusive_regions() {
                 let bounds = self.region_bounds(region);
                 if bounds.width() > 0. && bounds.height() > 0. {
                     let color = if region == WorkbenchRegion::Panel {

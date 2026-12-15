@@ -174,8 +174,8 @@ pub use program_document::{BlueprintProgramDocument, decode_program, encode_prog
 mod document_pages;
 mod program_adapter;
 pub use document_pages::{
-    InlineGraphEdit, decode_definition_graph_pages, encode_definition_graph_pages, update_definition_graph_pages,
-    update_definition_node_page,
+    InlineGraphEdit, decode_definition_graph_pages, encode_definition_graph_pages,
+    update_definition_graph_pages, update_definition_node_page,
 };
 
 pub mod type_authoring;

@@ -767,15 +767,28 @@ impl BlueprintWorkingDefinition {
         graph: &BlueprintWorkingGraph,
         keys: &BTreeSet<Key>,
     ) -> Result<i64, ProjectCommandError> {
-        let presentations = self.state.indexes().presentation_count(graph.graph)
+        let presentations = self
+            .state
+            .indexes()
+            .presentation_count(graph.graph)
             .ok_or_else(|| invalid("missing graph presentation count"))?;
         let closing = [
-            graph.node_count(), presentations, graph.connection_count(),
-            graph.comments().len(), graph.groups_iter().len(),
-            graph.group_pins().len(), graph.routes_iter().len(),
-        ].into_iter().filter(|count| *count != 0).count() as i64;
+            graph.node_count(),
+            presentations,
+            graph.connection_count(),
+            graph.comments().len(),
+            graph.groups_iter().len(),
+            graph.group_pins().len(),
+            graph.routes_iter().len(),
+        ]
+        .into_iter()
+        .filter(|count| *count != 0)
+        .count() as i64;
         keys.iter().try_fold(closing, |sum, &key| {
-            Ok(sum + project_row::<Lines>(&self.state, key)?.unwrap_or_default().0)
+            Ok(sum
+                + project_row::<Lines>(&self.state, key)?
+                    .unwrap_or_default()
+                    .0)
         })
     }
 }

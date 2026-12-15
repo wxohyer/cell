@@ -518,7 +518,13 @@ pub(crate) fn prepare_prefab(
     let candidate = if splices.is_empty() {
         source.clone()
     } else {
-        open_spatial(&adapter.environment, asset, prefab.scene, true, encoded_upper)?
+        open_spatial(
+            &adapter.environment,
+            asset,
+            prefab.scene,
+            true,
+            encoded_upper,
+        )?
     };
     Ok(ProjectDocumentPageChanges {
         candidate,

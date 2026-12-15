@@ -465,3 +465,131 @@ fn paging_shared_node_page_preserves_graph_ownership_and_missing_presentation() 
         assert_eq!(source.encoded_size_upper_bound(), expected.len());
     }
 }
+
+#[test]
+fn paging_batch_delete_spans_groups_then_collapses_to_one_attachment() {
+    let mut ids = SequenceIdGenerator::new(994_000);
+    let asset = ids.generate();
+    let adapter = EffectAdapter::new();
+    adapter.prepare_environment(&mut FixtureBudget).unwrap();
+    let kind = effect_asset_kind();
+    let (initial, first) = build_effect_with_embedded_blueprint(&mut ids, asset, 97);
+    let (_, scope, _) = blueprint_editor::parse_node_target(&first).unwrap();
+    let mut pages = adapter
+        .encode_document_pages(asset, &kind, &initial)
+        .unwrap();
+    let frozen = adapter.open_document_pages(asset, &kind, &pages).unwrap();
+    let mut current = frozen.clone();
+    let mut expected = AssetDocument::decode(&initial).unwrap();
+    for (revision, indices) in [(0, vec![96, 1, 0, 1]), (1, (0..62).collect())] {
+        let AssetData::Effect(effect) = &mut expected.data else {
+            unreachable!()
+        };
+        let data = &mut effect
+            .attachment
+            .as_mut()
+            .unwrap()
+            .inline_definition_mut()
+            .unwrap()
+            .graphs[0]
+            .data;
+        let original_order: Vec<_> = data.nodes.iter().map(|row| row.id).collect();
+        let removed = indices
+            .iter()
+            .map(|&i| data.nodes[i].id)
+            .collect::<Vec<_>>();
+        let selection = removed
+            .iter()
+            .map(|&node| {
+                SemanticValue::Reference(Box::new(node_semantic_ref(asset.into_raw(), scope, node)))
+            })
+            .collect();
+        let request = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: blueprint_editor::graph_semantic_ref(asset.into_raw(), scope),
+            operation: n("blueprint.nodes_delete"),
+            expected_revision: Some(revision),
+            dry_run: false,
+            arguments: BTreeMap::from([(n("blueprint.nodes"), SemanticValue::List(selection))]),
+        };
+        let change = adapter
+            .prepare_document_page_changes(
+                asset,
+                revision,
+                &current,
+                &pages,
+                &request,
+                &prepare_context(&mut ids, asset),
+            )
+            .unwrap();
+        data.nodes.retain(|node| !removed.contains(&node.id));
+        data.presentation
+            .nodes
+            .retain(|id, _| !removed.contains(id));
+        let reference = expected.encode().unwrap();
+        let old_pages = pages.clone();
+        apply_splices_to_pages(&mut pages, change.splices);
+        if revision == 0 {
+            // The middle two ranges were not touched by either removal run.
+            for page in old_pages
+                .groups
+                .iter()
+                .filter(|p| p.role == 5)
+                .skip(1)
+                .take(2)
+            {
+                assert!(
+                    pages
+                        .groups
+                        .iter()
+                        .any(|p| Arc::ptr_eq(&p.chunks, &page.chunks))
+                );
+            }
+            // A deletion changes the anchors of the removed nodes AND the
+            // surviving neighbours of each run. Repeated selection is idempotent.
+            for (diff, reverse) in [
+                (&change.result.diff, false),
+                (&change.result.reverse_diff, true),
+            ] {
+                let mut anchors = Vec::new();
+                for change in &diff.changes {
+                    if let SemanticChange::PropertyChanged {
+                        target,
+                        property,
+                        before,
+                        after,
+                    } = change
+                        && property.as_str() == "behavior.node_order_anchor"
+                    {
+                        let (owner, graph, node) =
+                            blueprint_editor::parse_node_target(target).unwrap();
+                        assert_eq!((owner, graph), (asset.into_raw(), scope));
+                        let (old, new) = if reverse {
+                            (after, before)
+                        } else {
+                            (before, after)
+                        };
+                        assert!(old.is_some());
+                        assert_eq!(new.is_none(), removed.contains(&node));
+                        anchors.push(node);
+                    }
+                }
+                anchors.sort();
+                assert_eq!(anchors, [0, 1, 2, 95, 96].map(|i| original_order[i]));
+            }
+        } else {
+            assert_eq!(pages.groups.len(), 2);
+        }
+        current = change.candidate;
+        assert_eq!(current.encoded_size_upper_bound(), reference.len());
+        assert!(current.encode() == reference);
+        assert!(
+            adapter
+                .open_document_pages(asset, &kind, &pages)
+                .unwrap()
+                .encode()
+                == reference
+        );
+    }
+    assert!(frozen.encode() == initial);
+}

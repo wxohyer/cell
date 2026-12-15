@@ -1096,6 +1096,70 @@ mod tests {
         assert!(views.take_edit_actions().is_empty());
     }
     #[test]
+    fn print_queries_create_once_on_blank_canvas_or_only_connect_the_execution_input() {
+        for text in ["打印", "打印字符串", "输出文本", "Print String"] {
+            for from_wire in [false, true] {
+                let (views, mut scene) = fixture_with(NodeTemplate::BeginPlay);
+                let graph = views.state.borrow().author.document.clone().unwrap();
+                let source = &graph.nodes[0];
+                let end = Vec2::new(740., 520.);
+                let template = NodeTemplate::PrintString;
+                let expected = if from_wire {
+                    let geometry = views.canvas_geometry().unwrap();
+                    let start = scene
+                        .root()
+                        .as_any()
+                        .downcast_ref::<View>()
+                        .unwrap()
+                        .pin_position(source, 0, geometry.origin, geometry.scale);
+                    for (position, kind) in [
+                        (start, eui::PointerEventKind::Down),
+                        (end, eui::PointerEventKind::Move),
+                        (end, eui::PointerEventKind::Up),
+                    ] {
+                        pointer(&mut scene, position, kind, eui::PointerButton::Primary);
+                    }
+                    Candidate::Pin(template, "exec")
+                } else {
+                    open(&mut scene, end);
+                    Candidate::Template(template)
+                };
+                query(&mut scene, text);
+                let popup = &scene
+                    .root()
+                    .as_any()
+                    .downcast_ref::<View>()
+                    .unwrap()
+                    .node_search;
+                assert_eq!(popup.candidates, [expected], "{text}");
+                assert!(views.take_edit_actions().is_empty());
+                key(&mut scene, eui::UiKey::Enter);
+                let actions = views.take_edit_actions();
+                assert_eq!(actions.len(), 1);
+                match &actions[0].kind {
+                    BlueprintEditKind::CreateConnected {
+                        template: t,
+                        node,
+                        pin,
+                        binding,
+                        ..
+                    } if from_wire => {
+                        assert_eq!(
+                            (*t, *node, Some(*pin)),
+                            (template, source.id, source.pin_id(0))
+                        );
+                        assert_eq!(binding, &ConnectedBinding::Pin("exec".into()));
+                    }
+                    BlueprintEditKind::Create { template: t, .. } if !from_wire => {
+                        assert_eq!(*t, template)
+                    }
+                    other => panic!("unexpected edit for {text}: {other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn connected_search_uses_full_rows_before_and_after_filtering() {
         let (views, _scene) = fixture_with(NodeTemplate::BeginPlay);
         let graph = views.state.borrow().author.document.clone().unwrap();

@@ -5,13 +5,13 @@ use super::*;
 /// Shared parser for author preparation and the original-cause check on
 /// a self-contained paired move. The transition separately verifies the
 /// current row image, allowed geometry, graph membership and group closure.
-pub(super) type RequestedMoves = (
+pub(crate) type RequestedMoves = (
     cell_id::CellId,
     GraphTarget,
     Vec<SemanticRef>,
     Vec<[f64; 2]>,
 );
-pub(super) fn requested_move_rows(
+pub(crate) fn requested_move_rows(
     asset: AssetId,
     request: &SemanticActionRequest,
 ) -> Result<RequestedMoves, ProjectCommandError> {

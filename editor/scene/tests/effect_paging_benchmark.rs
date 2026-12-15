@@ -195,6 +195,15 @@ fn benchmark_effect_embedded_blueprint_paging_and_disk_growth() {
     let avg_move_splice_bytes = total_splice_bytes / edits;
     let avg_move_splice_groups = total_splice_groups as f64 / edits as f64;
 
+    let expected_moved = working.encode();
+    assert_eq!(working.encoded_size_upper_bound(), expected_moved.len());
+    assert!(
+        adapter
+            .open_document_pages(asset, &kind, &pages)
+            .unwrap()
+            .encode()
+            == expected_moved
+    );
     let mut body_splice_bytes = 0usize;
     let body_edits = 10;
     let t_body = Instant::now();
@@ -303,6 +312,39 @@ fn benchmark_effect_embedded_blueprint_paging_and_disk_growth() {
             session.flush_document_recovery().await.unwrap();
             let e2e_avg_edit_ms = t_e2e.elapsed().as_secs_f64() * 1000.0 / edits as f64;
             let disk_after_edits = dir_or_file_size(&path);
+            let authored = || {
+                session
+                    .current_open_document(asset)
+                    .unwrap()
+                    .working
+                    .encode()
+            };
+            assert!(authored() == expected_moved);
+            let observe = async |result| {
+                session.flush_document_recovery().await.unwrap();
+                session
+                    .acknowledge_observed_command_result(result)
+                    .await
+                    .unwrap();
+            };
+            let undone = session
+                .execute_document_command(baseline, ProjectCommand::Undo)
+                .await
+                .unwrap();
+            let expected_saved = authored();
+            assert!(expected_saved != expected_moved);
+            observe(undone.result).await;
+            let saved = session
+                .save_document_project(undone.baseline, ids.generate())
+                .await
+                .unwrap();
+            observe(saved.result).await;
+            let redone = session
+                .execute_document_command(saved.baseline, ProjectCommand::Redo)
+                .await
+                .unwrap();
+            assert!(authored() == expected_moved);
+            observe(redone.result).await;
             drop(session);
 
             let t_reopen = Instant::now();
@@ -313,9 +355,26 @@ fn benchmark_effect_embedded_blueprint_paging_and_disk_growth() {
                 )
                 .await
                 .unwrap();
-            let _reopened_doc = reopened.open_document(asset).await.unwrap();
+            let reopened_doc = reopened.open_document(asset).await.unwrap();
             let e2e_reopen_ms = t_reopen.elapsed().as_secs_f64() * 1000.0;
 
+            assert!(reopened_doc.working.encode() == expected_moved);
+            assert!(
+                reopened
+                    .open_saved_document(asset)
+                    .await
+                    .unwrap()
+                    .working
+                    .encode()
+                    == expected_saved
+            );
+            assert_eq!(
+                reopened
+                    .document_history(reopened_doc.baseline)
+                    .unwrap()
+                    .undo_len,
+                0
+            );
             (
                 disk_initial,
                 disk_after_edits,
@@ -591,3 +650,6 @@ fn benchmark_scene_and_prefab_embedded_blueprint_paging_standard() {
     assert!(scene_host_splice < 4 * 1024);
     assert!(prefab_host_splice < 4 * 1024);
 }
+
+#[path = "effect_paging_benchmark/regressions.rs"]
+mod regressions;

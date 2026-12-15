@@ -5,5 +5,6 @@ pub mod clock;
 pub mod gpu_solver;
 pub mod self_contact;
 pub mod sim;
+pub mod stress;
 #[cfg(feature = "viewer")]
 pub mod view;

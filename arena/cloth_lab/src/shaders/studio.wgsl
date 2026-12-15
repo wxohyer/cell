@@ -27,7 +27,7 @@ struct Surface {
 }
 
 fn deform_stage(v: Vertex) -> vec3<f32> {
-    if (v.uv_material.z > 5.9) {
+    if (v.uv_material.z > 5.9 && v.uv_material.z < 6.1) {
         return frame.capsule.xyz + frame.capsule.w * v.normal
             + vec3(0.0, frame.capsule_shape.x * v.position.y, 0.0);
     }
@@ -83,7 +83,8 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
 @fragment fn shade(s: Surface) -> @location(0) vec4<f32> {
     let uv = s.uv_material.xy;
     let id = s.uv_material.z;
-    let v = safe_unit(frame.eye.xyz - s.world);
+    let stress_side = frame.capsule_shape.y;
+    let v = select(safe_unit(frame.eye.xyz - s.world), vec3(0.0, 0.0, 1.0), stress_side > 0.0);
     let l = frame.light.xyz;
     let h = safe_unit(v + l);
     let n0 = safe_unit(s.normal);
@@ -94,7 +95,10 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
     let rim = pow(max(1.0 - nv, 0.0), 3.0);
     let reflected = reflect(-v, n);
     let geometric_normal = safe_unit(cross(dpdx(s.world), dpdy(s.world)));
-    let sun = visibility(s.world, geometric_normal, id < 0.5);
+    var sun = 1.0;
+    if (stress_side == 0.0) {
+        sun = visibility(s.world, geometric_normal, id < 0.5);
+    }
     let ambient = 0.26 + 0.20 * n.y;
     let key = sun * max(nl, 0.0);
     // Evaluate derivatives in uniform flow. Both the measurement grid and
@@ -173,13 +177,23 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
         let nylon = 0.29 + 0.16 * n.y + 0.76 * lit;
         let gloss = 0.12 * pow(nh, 12.0) * mix(0.56, 1.0, sun) * (1.0 - 0.62 * seam);
         rgb = base * nylon + vec3(0.65, 0.64, 1.0) * (gloss + 0.19 * rim);
-    } else {
+    } else if (id < 7.8) {
         // Warm satin-painted probe. It stays visible with collision disabled
         // for the same kinematic path and front depth occlusion.
         let metallic = vec3(0.58, 0.17, 0.064);
         let spherical_fill = 0.22 + 0.10 * n.y + 0.96 * key;
         let lobe = 0.28 * pow(nh, 20.0) * sun + 0.065 * rim;
         rgb = metallic * spherical_fill + vec3(0.86, 0.66, 0.42) * lobe;
+    } else {
+        // Two spatially separated report panels; their tints are not
+        // physics diagnostics and do not affect the identical scene lighting.
+        let grid_cell = uv * stress_side;
+        let boundary = abs(fract(grid_cell + 0.5) - 0.5);
+        let wire = 1.0 - smoothstep(0.001, 0.009, min(boundary.x, boundary.y));
+        let outer = 1.0 - smoothstep(0.0, 0.006, edge);
+        let panel = select(vec3(0.027,0.044,0.065), vec3(0.035,0.032,0.067), id > 8.1);
+        let accent = select(vec3(0.14,0.30,0.43), vec3(0.29,0.23,0.47), id > 8.1);
+        rgb = panel + 0.015 * wire + accent * outer;
     }
     // Most surfaces are sRGB attachments; non-sRGB swapchains need encoding.
     if (frame.eye.w > 0.5) {

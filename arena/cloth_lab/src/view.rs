@@ -2,11 +2,14 @@
 //! streamed into one persistent indexed mesh shared by the two GPU passes.
 //! The optional live GPU path shares those passes but fills the same geometry
 //! layout in compute directly from the solver's resident particles.
+mod stress_grid;
+use self::stress_grid::StressGrid;
 use crate::gpu_solver::{GpuCloth, PARTICLE_STRIDE};
 use crate::sim::{
     COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, CapsulePose, FLOOR_Y, Fabric, Preset, SEWN_HALF_WIDTH,
     SEWN_RAIL_Y, SEWN_SIDE, SPHERE_CENTER, SPHERE_RADIUS, Simulation,
 };
+use crate::stress::StressComparison;
 use glam::{
     Mat4, Vec3,
     camera::rh::{proj::directx, view::look_at_mat4},
@@ -854,6 +857,7 @@ struct Studio {
     shadow: Pass,
     material: Pass,
     mesh: Option<Mesh>,
+    stress: Option<StressGrid>,
     live: Option<LiveGpu>,
     live_capable: bool,
     shadow_contents: ShadowContents,
@@ -934,6 +938,7 @@ impl Studio {
             shadow,
             material,
             mesh: None,
+            stress: None,
             live: None,
             live_capable,
             shadow_contents: ShadowContents::Empty,
@@ -975,6 +980,31 @@ impl Studio {
         }
         self.material
             .encode(&mut encoder, &mesh.draw, &self.depth, Some(color));
+        encoder
+    }
+
+    fn encode_stress(
+        &mut self,
+        stress: &StressComparison,
+        color: &wgpu::TextureView,
+    ) -> wgpu::CommandEncoder {
+        if self
+            .stress
+            .as_ref()
+            .is_some_and(|mesh| !mesh.matches(stress))
+        {
+            self.stress = None;
+        }
+        let grid = self
+            .stress
+            .get_or_insert_with(|| StressGrid::new(&self.device, stress));
+        grid.upload(&self.queue, stress);
+        let frame = Frame::for_stress(self.size, self.srgb, stress.config().instances);
+        self.queue
+            .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        self.material
+            .encode(&mut encoder, &grid.mesh, &self.depth, Some(color));
         encoder
     }
 
@@ -1193,6 +1223,18 @@ impl View {
         Ok(())
     }
 
+    /// A fixed-layout report view; no live GPU solver or per-cell submissions.
+    pub fn draw_stress(&mut self, stress: &StressComparison) -> Result<bool, String> {
+        let Some((output, reconfigure)) = self.acquire()? else {
+            return Ok(false);
+        };
+        let color = output.texture.create_view(&Default::default());
+        let encoder = self.studio.encode_stress(stress, &color);
+        self.studio.queue.submit([encoder.finish()]);
+        self.present(output, reconfigure);
+        Ok(true)
+    }
+
     fn present(&mut self, output: wgpu::SurfaceTexture, reconfigure: bool) {
         self.window.pre_present_notify();
         self.studio.queue.present(output);
@@ -1200,6 +1242,19 @@ impl View {
             self.resize(self.window.inner_size());
         }
     }
+}
+
+/// Capture both actual batches at their current common tick. The image is
+/// deterministic by design: variable timings live in the window title/CLI.
+pub async fn capture_stress(
+    stress: &StressComparison,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
+    let (mut studio, image) = capture_target(width, height).await?;
+    let color = image.create_view(&Default::default());
+    let encoder = studio.encode_stress(stress, &color);
+    finish_capture(&studio, &image, encoder, width, height)
 }
 
 /// Native, offscreen capture using exactly the window's render passes. Returns
@@ -1228,17 +1283,10 @@ async fn capture_impl(
     width: u32,
     height: u32,
 ) -> Result<Vec<u8>, String> {
-    if width == 0 || height == 0 || width > 8192 || height > 8192 {
-        return Err("invalid capture dimensions".into());
-    }
-    let adapter = adapter(&instance(), None).await?;
-    let size = Size::new(width, height);
-    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let mut studio = Studio::new(&adapter, size, format).await?;
-    let image = attachment(&studio.device, size, format, wgpu::TextureUsages::COPY_SRC);
+    let (mut studio, image) = capture_target(width, height).await?;
     let view = image.create_view(&Default::default());
     let camera = Camera::for_preset(sim.preset());
-    let mut encoder = if let Some(count) = live_ticks {
+    let encoder = if let Some(count) = live_ticks {
         studio.begin_live(sim)?;
         let mut left = count;
         // Exercise the same resident dynamics, deformation and draw sequence
@@ -1252,6 +1300,28 @@ async fn capture_impl(
     } else {
         studio.encode(sim, camera, &view)
     };
+    finish_capture(&studio, &image, encoder, width, height)
+}
+
+async fn capture_target(width: u32, height: u32) -> Result<(Studio, wgpu::Texture), String> {
+    if width == 0 || height == 0 || width > 8192 || height > 8192 {
+        return Err("invalid capture dimensions".into());
+    }
+    let adapter = adapter(&instance(), None).await?;
+    let size = Size::new(width, height);
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let studio = Studio::new(&adapter, size, format).await?;
+    let image = attachment(&studio.device, size, format, wgpu::TextureUsages::COPY_SRC);
+    Ok((studio, image))
+}
+
+fn finish_capture(
+    studio: &Studio,
+    image: &wgpu::Texture,
+    mut encoder: wgpu::CommandEncoder,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
     let alignment = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let stride = (width * 4).div_ceil(alignment) * alignment;
     let size_bytes = u64::from(stride) * u64::from(height);

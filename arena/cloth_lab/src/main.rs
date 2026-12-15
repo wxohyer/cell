@@ -1,11 +1,14 @@
 use cloth_lab::{
     clock::STEP_SECONDS,
     sim::{AIRBAG_MAX_TARGET, AIRBAG_MIN_TARGET, Fabric, Preset, Simulation},
+    stress::{StressComparison, StressConfig},
 };
 use std::{path::PathBuf, time::Instant};
 
 #[cfg(feature = "viewer")]
 mod native;
+#[cfg(feature = "viewer")]
+mod stress_window;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Backend {
@@ -39,6 +42,12 @@ impl Scene {
 
 enum Mode {
     Window(Scene, Option<usize>, bool),
+    Stress {
+        config: StressConfig,
+        steps: Option<usize>,
+        image: Option<PathBuf>,
+        max_frames: Option<usize>,
+    },
     LiveCapture {
         scene: Scene,
         steps: u32,
@@ -69,8 +78,39 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
     let mut no_coupling = false;
     let mut no_layer_contact = false;
     let mut no_collider = false;
+    let mut stress = false;
+    let mut stress_config = StressConfig::default();
+    let mut stress_config_used = false;
+    let mut scene_selected = false;
     while let Some(flag) = args.next() {
+        scene_selected |= matches!(
+            flag.as_str(),
+            "--preset"
+                | "--fabric"
+                | "--backend"
+                | "--live-gpu"
+                | "--no-self-contact"
+                | "--no-coupling"
+                | "--no-layer-contact"
+                | "--no-collider"
+                | "--pressure-ratio"
+        );
         match flag.as_str() {
+            "--stress" => stress = true,
+            "--instances" => {
+                stress_config.instances = args
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .ok_or("--instances requires 1, 4 or 16")?;
+                stress_config_used = true;
+            }
+            "--workers" => {
+                stress_config.workers = args
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .ok_or("--workers requires 1, 2, 4 or 8")?;
+                stress_config_used = true;
+            }
             "--help" | "-h" => return Ok(None),
             "--preset" => {
                 scene.preset = match args.next().as_deref() {
@@ -138,6 +178,29 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
             }
             _ => return Err(format!("unknown argument: {flag}")),
         }
+    }
+    if stress {
+        if scene_selected {
+            return Err("--stress is a matched Sewn CPU fixture; omit preset/material/collision/backend options".into());
+        }
+        if max_frames.is_some() && (headless.is_some() || image.is_some()) {
+            return Err(
+                "stress --window-frames cannot be combined with --steps or --capture".into(),
+            );
+        }
+        if headless.is_some_and(|ticks| ticks > 1200) {
+            return Err("stress --steps must be between 0 and 1200".into());
+        }
+        let steps = headless.or_else(|| image.is_some().then_some(112));
+        return Ok(Some(Mode::Stress {
+            config: stress_config.validate()?,
+            steps,
+            image,
+            max_frames,
+        }));
+    }
+    if stress_config_used {
+        return Err("--instances and --workers require --stress".into());
     }
     if no_fold_contact && scene.preset != Preset::Fold {
         return Err("--no-self-contact is only available for the fold preset".into());
@@ -339,7 +402,48 @@ fn run() -> Result<(), String> {
             println!(
                 "1–6 preset • H contact on/off • J sewn collider • Up/Down airbag target • Space pause • N single step • R reset • M fabric • G drape backend • C camera"
             );
+            println!(
+                "cloth_lab --stress [--instances 1|4|16] [--workers 1|2|4|8] [--steps 0..1200] [--capture output.png] [--window-frames N]"
+            );
             Ok(())
+        }
+        Some(Mode::Stress {
+            config,
+            steps,
+            image,
+            max_frames,
+        }) => {
+            if let Some(steps) = steps {
+                #[cfg(not(feature = "viewer"))]
+                if image.is_some() {
+                    return Err("stress capture requires the viewer feature".into());
+                }
+                let mut model = StressComparison::new(config)?;
+                for _ in 0..steps {
+                    model.step()?;
+                }
+                model.print_summary();
+                #[cfg(feature = "viewer")]
+                if let Some(path) = image {
+                    let pixels = pollster::block_on(cloth_lab::view::capture_stress(
+                        &model,
+                        CAPTURE_WIDTH,
+                        CAPTURE_HEIGHT,
+                    ))?;
+                    write_png_pixels(&pixels, &path)?;
+                }
+                Ok(())
+            } else {
+                #[cfg(feature = "viewer")]
+                {
+                    stress_window::run(config, max_frames)
+                }
+                #[cfg(not(feature = "viewer"))]
+                {
+                    let _ = max_frames;
+                    Err("stress window requires the viewer feature; add --steps for a headless comparison".into())
+                }
+            }
         }
         Some(Mode::Window(scene, max_frames, live_gpu)) => {
             #[cfg(feature = "viewer")]
@@ -420,6 +524,40 @@ mod tests {
     use super::*;
     fn parse(args: &str) -> Result<Option<Mode>, String> {
         options(args.split_whitespace().map(str::to_owned))
+    }
+
+    #[test]
+    fn stress_options_are_scoped_and_bounded() {
+        assert!(matches!(
+            parse("--stress --instances 16 --workers 8 --capture demo.png"),
+            Ok(Some(Mode::Stress {
+                config: StressConfig {
+                    instances: 16,
+                    workers: 8
+                },
+                steps: Some(112),
+                ..
+            }))
+        ));
+        assert!(matches!(
+            parse("--stress --window-frames 2"),
+            Ok(Some(Mode::Stress {
+                steps: None,
+                max_frames: Some(2),
+                ..
+            }))
+        ));
+        for invalid in [
+            "--instances 4",
+            "--stress --live-gpu",
+            "--stress --preset sewn",
+            "--stress --instances 3",
+            "--stress --workers 3",
+            "--stress --steps 1201",
+            "--stress --steps 8 --window-frames 2",
+        ] {
+            assert!(parse(invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]

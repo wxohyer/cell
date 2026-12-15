@@ -227,3 +227,22 @@ Linux x86_64 云机 AMD EPYC 9V74；同一 Release 二进制，同一逻辑核�
 | 16 | 8 / 8 | 11.91 ms | 15.06 ms |
 
 同规模所有变体逐步轨迹校验值和接触统计一致。四实例请求八线程仍是四线程，两行数字的差异不是新增并行性。单实例请求八线程实测退为串行，并保留 M6 同配置的校验值。当前是静态分块，重轻不均时会等最慢组，不能用上述结果推断混合工作负载或 Mac 实机显示帧率。
+
+## M8 · 串行与工作线程池同屏对照
+
+`--stress` 用同一套双层缝布、胶囊轨迹和 60 Hz **逻辑**步长，左侧串行，右侧指定工作线程池。每侧 1、4 或 16 个独立实例；对应位置用同样初态和交替的缎面/棉布预设。网格中的每块布都来自它自己的实际模拟状态。画面使用统一光照，省去跨格阴影，不模拟格子之间的碰撞。
+
+```bash
+cargo run --release --locked --manifest-path arena/cloth_lab/Cargo.toml -- \
+  --stress --instances 4 --workers 4
+cargo run --release --locked --manifest-path arena/cloth_lab/Cargo.toml -- \
+  --stress --instances 16 --workers 8 --steps 112 --capture stress-16.png
+
+# 只验证两组 CPU 轨迹/速度，不创建 GPU 设备
+cargo run --release --locked --no-default-features --manifest-path arena/cloth_lab/Cargo.toml -- \
+  --stress --instances 4 --workers 4 --steps 112
+```
+
+窗口中 Space 暂停，N 暂停时走一步，R 从原位重播，I 切每边实例数，W 切右侧请求线程数，Esc 关闭。改变组数或线程数会从同一初态重播并清空样本；实际线程数不超过实例数。每次刷新最多推进一对 tick，计算跟不上时不会追帧。两侧每个 tick 按位核对位置并核对接触计数、胶囊位姿与回滚；不一致或溢出即报错停止，不展示部分更新。
+
+窗口标题与终端按左/右给出最近最多 120 个样本的 CPU 批次 tick p95，**包含线程交接与汇合，不包含一致性核对、上传、绘制或图像回读**。两侧交替先后运行，避免固定的顺序优势，但同一窗口内这些数字仍是演示，不是独立基准、显示帧率或 GPU 加速比。在需要可比的性能数据时使用 `cloth_stress` 与上一节的矩阵脚本。普通场景与 `--live-gpu` 不受此模式影响，Sewn 求解仍为 CPU。

@@ -270,7 +270,8 @@ fn exercise_structure<R: Clone, L: Clone>(
                                 | "behavior.graph_record"
                                 | "scene.attachment"
                                 | "prefab.attachment"
-                                | "effect.document" | "behavior.node_order"
+                                | "effect.document"
+                                | "behavior.node_order"
                         ),
                         "{kind:?} step {step} {action} reverse={backward}: full record {property}"
                     );

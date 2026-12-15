@@ -1,0 +1,720 @@
+//! Native first-slice viewer. CPU deformation and area-weighted normals are
+//! streamed into one persistent indexed mesh shared by the two GPU passes.
+use crate::sim::{CLOTH_SIDE, FLOOR_Y, Fabric, Preset, SPHERE_CENTER, SPHERE_RADIUS, Simulation};
+use glam::{
+    Mat4, Vec3,
+    camera::rh::{proj::directx, view::look_at_mat4},
+};
+use std::sync::Arc;
+use wgpu::util::DeviceExt;
+use winit::{dpi::PhysicalSize, window::Window};
+
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
+const SUN_RES: u32 = 1024;
+const BACKDROP: wgpu::Color = wgpu::Color {
+    r: 0.027,
+    g: 0.040,
+    b: 0.063,
+    a: 1.0,
+};
+type Size = PhysicalSize<u32>;
+
+#[derive(Clone, Copy)]
+struct Camera {
+    azimuth: f32,
+    elevation: f32,
+    distance: f32,
+}
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            azimuth: 0.54,
+            elevation: 0.34,
+            distance: 5.4,
+        }
+    }
+}
+impl Camera {
+    fn matrices(self, size: Size) -> (Vec3, Mat4) {
+        let aspect = size.width as f32 / size.height as f32;
+        let center = Vec3::new(0.0, 1.0, 0.0);
+        let (sin, cos) = self.elevation.sin_cos();
+        let radial = Vec3::new(self.azimuth.sin() * cos, sin, self.azimuth.cos() * cos);
+        let eye = center + radial * self.distance / aspect.clamp(0.3, 1.0);
+        let vp = directx::perspective(38.0_f32.to_radians(), aspect, 0.03, 100.0)
+            * look_at_mat4(eye, center, Vec3::Y);
+        (eye, vp)
+    }
+    fn ray(self, size: Size, x: f32, y: f32) -> (Vec3, Vec3) {
+        let (eye, vp) = self.matrices(size);
+        let ndc = Vec3::new(
+            2.0 * x / size.width as f32 - 1.0,
+            1.0 - 2.0 * y / size.height as f32,
+            0.95,
+        );
+        let hit = vp.inverse().project_point3(ndc);
+        (eye, (hit - eye).normalize_or_zero())
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Frame {
+    camera_vp: [[f32; 4]; 4],
+    light_vp: [[f32; 4]; 4],
+    eye: [f32; 4],
+    light: [f32; 4],
+}
+
+impl Frame {
+    fn new(camera: Camera, size: Size, srgb: bool) -> Self {
+        let (eye, camera_vp) = camera.matrices(size);
+        let light = Vec3::new(-0.64, 1.0, 0.38).normalize();
+        let target = Vec3::Y * 0.8;
+        let light_vp = directx::orthographic(-3.7, 3.7, -3.7, 3.7, 0.1, 15.0)
+            * look_at_mat4(target + light * 7.5, target, Vec3::Y);
+        Self {
+            camera_vp: camera_vp.to_cols_array_2d(),
+            light_vp: light_vp.to_cols_array_2d(),
+            eye: eye.extend(if srgb { 0.0 } else { 1.0 }).to_array(),
+            light: light.extend(7.4 / 14.9).to_array(),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Vertex {
+    position: [f32; 3],
+    normal: [f32; 3],
+    uv_material: [f32; 3],
+}
+
+fn stage(preset: Preset) -> (Vec<Vertex>, Vec<u32>) {
+    let mut vertices = Vec::new();
+    let mut indices = vec![0, 2, 1, 0, 3, 2];
+    for (x, z) in [(-40., -40.), (40., -40.), (40., 40.), (-40., 40.)] {
+        vertices.push(Vertex {
+            position: [x, FLOOR_Y, z],
+            normal: Vec3::Y.to_array(),
+            uv_material: [0.0; 3],
+        });
+    }
+    if preset == Preset::Drape {
+        let first = vertices.len() as u32;
+        const LAT: u32 = 36;
+        const LON: u32 = 64;
+        for row in 0..=LAT {
+            let theta = std::f32::consts::PI * row as f32 / LAT as f32;
+            for col in 0..LON {
+                let phi = std::f32::consts::TAU * col as f32 / LON as f32;
+                let dir = Vec3::new(
+                    theta.sin() * phi.cos(),
+                    theta.cos(),
+                    theta.sin() * phi.sin(),
+                );
+                vertices.push(Vertex {
+                    position: (SPHERE_CENTER + dir * SPHERE_RADIUS).to_array(),
+                    normal: dir.to_array(),
+                    uv_material: [0.0, 0.0, 1.0],
+                });
+                if row < LAT {
+                    let a = first + row * LON + col;
+                    let b = first + row * LON + (col + 1) % LON;
+                    if row != 0 {
+                        indices.extend([a, b, a + LON]);
+                    }
+                    if row + 1 < LAT {
+                        indices.extend([b, b + LON, a + LON]);
+                    }
+                }
+            }
+        }
+    }
+    (vertices, indices)
+}
+
+fn update_normals(sim: &Simulation, accum: &mut [Vec3]) {
+    accum.fill(Vec3::ZERO);
+    for &[a, b, c] in &sim.triangles {
+        let p = sim.positions[a as usize];
+        let face = (sim.positions[b as usize] - p).cross(sim.positions[c as usize] - p);
+        for i in [a, b, c] {
+            accum[i as usize] += face;
+        }
+    }
+    for n in accum {
+        *n = n.normalize_or_zero();
+    }
+}
+
+struct Mesh {
+    preset: Preset,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+    offset: u64,
+    dynamic: Vec<Vertex>,
+    normals: Vec<Vec3>,
+    uploaded: bool,
+}
+impl Mesh {
+    // The two fixed-topology fixtures change connectivity only on preset switch.
+    fn new(device: &wgpu::Device, sim: &Simulation) -> Self {
+        let preset = sim.preset();
+        let (mut vertices, mut indices) = stage(preset);
+        let first = vertices.len() as u32;
+        let mut dynamic = Vec::with_capacity(sim.positions.len());
+        for i in 0..sim.positions.len() {
+            let uv_material = match preset {
+                Preset::Drape => [
+                    (i % CLOTH_SIDE) as f32 / (CLOTH_SIDE - 1) as f32,
+                    (i / CLOTH_SIDE) as f32 / (CLOTH_SIDE - 1) as f32,
+                    2.0,
+                ],
+                Preset::Jelly => [0.0, 0.0, 3.0],
+            };
+            dynamic.push(Vertex {
+                position: [0.; 3],
+                normal: [0.; 3],
+                uv_material,
+            });
+        }
+        vertices.extend_from_slice(&dynamic);
+        indices.extend(sim.triangles.iter().flatten().map(|&i| first + i));
+        let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("cloth lab vertex stream"),
+            contents: bytemuck::cast_slice(&vertices),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        });
+        let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("cloth lab topology"),
+            contents: bytemuck::cast_slice(&indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        Self {
+            preset,
+            vertices: vb,
+            indices: ib,
+            count: indices.len() as u32,
+            offset: first as u64 * size_of::<Vertex>() as u64,
+            dynamic,
+            normals: vec![Vec3::ZERO; sim.positions.len()],
+            uploaded: false,
+        }
+    }
+    fn upload(&mut self, queue: &wgpu::Queue, sim: &Simulation) -> bool {
+        let material = match (sim.preset(), sim.fabric()) {
+            (Preset::Drape, Fabric::Satin) => 2.0,
+            (Preset::Drape, Fabric::Cotton) => 2.25,
+            (Preset::Jelly, _) => 3.0,
+        };
+        // A camera-only redraw reuses the world-space lighting pass. A
+        // fabric switch is still a change, even before the first solver tick.
+        if self.uploaded
+            && self
+                .dynamic
+                .first()
+                .is_some_and(|v| v.uv_material[2] == material)
+            && self
+                .dynamic
+                .iter()
+                .zip(&sim.positions)
+                .all(|(v, p)| v.position == p.to_array())
+        {
+            return false;
+        }
+        update_normals(sim, &mut self.normals);
+        for ((vertex, normal), pos) in self
+            .dynamic
+            .iter_mut()
+            .zip(&self.normals)
+            .zip(&sim.positions)
+        {
+            vertex.uv_material[2] = material;
+            vertex.position = pos.to_array();
+            vertex.normal = normal.to_array();
+        }
+        queue.write_buffer(
+            &self.vertices,
+            self.offset,
+            bytemuck::cast_slice(&self.dynamic),
+        );
+        self.uploaded = true;
+        true
+    }
+}
+
+fn attachment(
+    device: &wgpu::Device,
+    size: Size,
+    format: wgpu::TextureFormat,
+    extra: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("cloth lab attachment"),
+        size: wgpu::Extent3d {
+            width: size.width,
+            height: size.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | extra,
+        view_formats: &[],
+    })
+}
+
+fn depth_target(device: &wgpu::Device, size: Size) -> wgpu::TextureView {
+    attachment(device, size, DEPTH, wgpu::TextureUsages::empty()).create_view(&Default::default())
+}
+
+struct Pass {
+    pipeline: wgpu::RenderPipeline,
+    group: wgpu::BindGroup,
+}
+
+impl Pass {
+    fn new(
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        frame: &wgpu::Buffer,
+        color: Option<(wgpu::TextureFormat, &wgpu::TextureView)>,
+    ) -> Self {
+        let targets = [color.map(|(format, _)| wgpu::ColorTargetState {
+            format,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(if color.is_some() {"cloth lab shading"} else {"cloth lab shadow"}),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some(if color.is_some() { "surface_vertex" } else { "shadow_vertex" }),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
+                })],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: color.map(|_| wgpu::FragmentState {
+                module: shader, entry_point: Some("shade"), compilation_options: Default::default(),
+                targets: &targets,
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let uniform = wgpu::BindGroupEntry {
+            binding: 0,
+            resource: frame.as_entire_binding(),
+        };
+        let group = if let Some((_, shadow)) = color {
+            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                compare: Some(wgpu::CompareFunction::LessEqual),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            });
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("cloth lab lighting"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    uniform,
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(shadow),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
+                ],
+            })
+        } else {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("cloth lab sun"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[uniform],
+            })
+        };
+        Self { pipeline, group }
+    }
+
+    fn encode(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        mesh: &Mesh,
+        depth: &wgpu::TextureView,
+        color: Option<&wgpu::TextureView>,
+    ) {
+        let target = [color.map(|view| wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(BACKDROP),
+                store: wgpu::StoreOp::Store,
+            },
+        })];
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("cloth lab pass"),
+            color_attachments: if color.is_some() { &target } else { &[] },
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: if color.is_some() {
+                        wgpu::StoreOp::Discard
+                    } else {
+                        wgpu::StoreOp::Store
+                    },
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.group, &[]);
+        pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+        pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+        // Floor receives shadows, but cannot cast one into the scene.
+        let start = if color.is_some() { 0 } else { 6 };
+        pass.draw_indexed(start..mesh.count, 0, 0..1);
+    }
+}
+
+struct Studio {
+    shadow: Pass,
+    material: Pass,
+    mesh: Option<Mesh>,
+    frame: wgpu::Buffer,
+    srgb: bool,
+    light_depth: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    size: Size,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+}
+
+impl Studio {
+    async fn new(
+        adapter: &wgpu::Adapter,
+        size: Size,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, String> {
+        let info = adapter.get_info();
+        eprintln!(
+            "cloth_lab: adapter={} backend={:?} type={:?}",
+            info.name, info.backend, info.device_type
+        );
+        let limits = wgpu::Limits::downlevel_webgl2_defaults()
+            .using_resolution(adapter.limits())
+            .using_alignment(adapter.limits());
+        if size.width.max(size.height) > limits.max_texture_dimension_2d {
+            return Err("requested viewport exceeds adapter limits".into());
+        }
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: limits,
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/studio.wgsl"));
+        let frame = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cloth lab frame"),
+            size: size_of::<Frame>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let light_depth = attachment(
+            &device,
+            Size::new(SUN_RES, SUN_RES),
+            DEPTH,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        )
+        .create_view(&Default::default());
+        let depth = depth_target(&device, size);
+        let shadow = Pass::new(&device, &shader, &frame, None);
+        let material = Pass::new(&device, &shader, &frame, Some((format, &light_depth)));
+        Ok(Self {
+            shadow,
+            material,
+            mesh: None,
+            frame,
+            srgb: format.is_srgb(),
+            light_depth,
+            depth,
+            size,
+            device,
+            queue,
+        })
+    }
+
+    fn encode(
+        &mut self,
+        sim: &Simulation,
+        camera: Camera,
+        color: &wgpu::TextureView,
+    ) -> wgpu::CommandEncoder {
+        if self.mesh.as_ref().is_some_and(|m| m.preset != sim.preset()) {
+            self.mesh = None;
+        }
+        let mesh = self
+            .mesh
+            .get_or_insert_with(|| Mesh::new(&self.device, sim));
+        let changed = mesh.upload(&self.queue, sim);
+        let frame = Frame::new(camera, self.size, self.srgb);
+        self.queue
+            .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        if changed {
+            self.shadow
+                .encode(&mut encoder, mesh, &self.light_depth, None);
+        }
+        self.material
+            .encode(&mut encoder, mesh, &self.depth, Some(color));
+        encoder
+    }
+}
+
+fn instance() -> wgpu::Instance {
+    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
+}
+
+async fn adapter(
+    instance: &wgpu::Instance,
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Result<wgpu::Adapter, String> {
+    let mut request = wgpu::RequestAdapterOptions {
+        compatible_surface: surface,
+        ..Default::default()
+    };
+    match instance.request_adapter(&request).await {
+        Ok(a) => Ok(a),
+        Err(first) => {
+            request.force_fallback_adapter = true;
+            instance
+                .request_adapter(&request)
+                .await
+                .map_err(|e| format!("{first}; fallback: {e}"))
+        }
+    }
+}
+
+/// Minimal winit host. Dropped and occluded surface frames do not change the solver.
+pub struct View {
+    instance: wgpu::Instance,
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    studio: Studio,
+    camera: Camera,
+    suspended: bool,
+}
+
+impl View {
+    pub async fn new(window: Arc<Window>) -> Result<Self, String> {
+        let instance = instance();
+        let surface = instance
+            .create_surface(window.clone())
+            .map_err(|e| e.to_string())?;
+        let adapter = adapter(&instance, Some(&surface)).await?;
+        let initial = window.inner_size();
+        let size = Size::new(initial.width.max(1), initial.height.max(1));
+        let mut config = surface
+            .get_default_config(&adapter, size.width, size.height)
+            .ok_or("adapter cannot present on this surface")?;
+        if let Some(srgb) = surface
+            .get_capabilities(&adapter)
+            .formats
+            .into_iter()
+            .find(|f| f.is_srgb())
+        {
+            config.format = srgb;
+        }
+        let studio = Studio::new(&adapter, size, config.format).await?;
+        surface.configure(&studio.device, &config);
+        Ok(Self {
+            instance,
+            window,
+            surface,
+            config,
+            studio,
+            camera: Camera::default(),
+            suspended: size != initial,
+        })
+    }
+
+    pub fn resize(&mut self, size: Size) {
+        self.suspended = size.width == 0 || size.height == 0;
+        if self.suspended {
+            return;
+        }
+        let max = self.studio.device.limits().max_texture_dimension_2d;
+        let size = Size::new(size.width.min(max), size.height.min(max));
+        self.config.width = size.width;
+        self.config.height = size.height;
+        self.surface.configure(&self.studio.device, &self.config);
+        if size != self.studio.size {
+            self.studio.depth = depth_target(&self.studio.device, size);
+            self.studio.size = size;
+        }
+    }
+
+    pub fn screen_ray(&self, x: f32, y: f32) -> (Vec3, Vec3) {
+        self.camera.ray(self.studio.size, x, y)
+    }
+
+    pub fn orbit(&mut self, dx: f32, dy: f32) {
+        self.camera.azimuth -= dx * 0.007;
+        self.camera.elevation = (self.camera.elevation + dy * 0.007).clamp(0.045, 1.52);
+    }
+
+    pub fn zoom(&mut self, lines: f32) {
+        self.camera.distance = (self.camera.distance * (-lines * 0.1).exp()).clamp(2.0, 14.0);
+    }
+
+    pub fn reset_camera(&mut self) {
+        self.camera = Camera::default();
+    }
+
+    pub fn draw(&mut self, sim: &Simulation) -> Result<(), String> {
+        if self.suspended {
+            return Ok(());
+        }
+        use wgpu::CurrentSurfaceTexture::*;
+        let (output, reconfigure) = match self.surface.get_current_texture() {
+            Success(t) => (t, false),
+            Suboptimal(t) => (t, true),
+            Timeout | Occluded => return Ok(()),
+            Lost => {
+                self.surface = self
+                    .instance
+                    .create_surface(self.window.clone())
+                    .map_err(|e| e.to_string())?;
+                self.resize(self.window.inner_size());
+                return Ok(());
+            }
+            Outdated => {
+                self.resize(self.window.inner_size());
+                return Ok(());
+            }
+            Validation => return Err("surface acquisition failed validation".into()),
+        };
+        let view = output.texture.create_view(&Default::default());
+        let encoder = self.studio.encode(sim, self.camera, &view);
+        self.studio.queue.submit([encoder.finish()]);
+        self.window.pre_present_notify();
+        self.studio.queue.present(output);
+        if reconfigure {
+            self.resize(self.window.inner_size());
+        }
+        Ok(())
+    }
+}
+
+/// Native, offscreen capture using exactly the window's render passes. Returns
+/// tightly packed RGBA8 in sRGB; no row padding leaks into the image.
+pub async fn capture(sim: &Simulation, width: u32, height: u32) -> Result<Vec<u8>, String> {
+    if width == 0 || height == 0 || width > 8192 || height > 8192 {
+        return Err("invalid capture dimensions".into());
+    }
+    let adapter = adapter(&instance(), None).await?;
+    let size = Size::new(width, height);
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let mut studio = Studio::new(&adapter, size, format).await?;
+    let image = attachment(&studio.device, size, format, wgpu::TextureUsages::COPY_SRC);
+    let view = image.create_view(&Default::default());
+    let mut encoder = studio.encode(sim, Camera::default(), &view);
+    let alignment = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let stride = (width * 4).div_ceil(alignment) * alignment;
+    let size_bytes = u64::from(stride) * u64::from(height);
+    if size_bytes > studio.device.limits().max_buffer_size {
+        return Err("capture readback exceeds device buffer limit".into());
+    }
+    let staging = studio.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("cloth lab capture"),
+        size: size_bytes,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        image.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &staging,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: None,
+            },
+        },
+        image.size(),
+    );
+    let submitted = studio.queue.submit([encoder.finish()]);
+    let slice = staging.slice(..);
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    slice.map_async(wgpu::MapMode::Read, move |outcome| {
+        let _ = tx.send(outcome);
+    });
+    let timeout = std::time::Duration::from_secs(30);
+    studio
+        .device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submitted),
+            timeout: Some(timeout),
+        })
+        .map_err(|e| e.to_string())?;
+    rx.recv_timeout(timeout)
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let padded = slice.get_mapped_range().map_err(|e| e.to_string())?;
+    let mut result = Vec::with_capacity((width * height * 4) as usize);
+    for row in padded.chunks_exact(stride as usize) {
+        result.extend_from_slice(&row[..(width * 4) as usize]);
+    }
+    drop(padded);
+    staging.unmap();
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn center_ray_points_at_orbit_target() {
+        for (w, h) in [(1120, 720), (480, 960)] {
+            let (eye, ray) = Camera::default().ray(Size::new(w, h), w as f32 * 0.5, h as f32 * 0.5);
+            assert!((eye - Vec3::Y).cross(ray).length() < 0.001);
+            assert!(ray.is_normalized() && ray.dot(Vec3::Y - eye) > 0.0);
+        }
+    }
+
+    #[test]
+    fn normals_remain_finite_on_hidden_or_collapsed_nodes() {
+        for preset in [Preset::Drape, Preset::Jelly] {
+            let mut sim = Simulation::new(preset);
+            let mut normals = vec![Vec3::ZERO; sim.positions.len()];
+            update_normals(&sim, &mut normals);
+            assert!(normals.iter().all(|n| n.is_finite()));
+            assert!(normals.iter().any(|n| n.is_normalized()));
+            sim.positions.fill(Vec3::ZERO);
+            update_normals(&sim, &mut normals);
+            assert!(normals.iter().all(|&n| n == Vec3::ZERO));
+        }
+    }
+}

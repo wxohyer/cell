@@ -15,6 +15,9 @@ pub enum ObjectKind {
     EffectInstance,
     EffectAnchor,
     EffectEmitter,
+    EffectParticleSystem,
+    EffectFireSimulation,
+    EffectFireEmitter,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Serialize, Deserialize)]

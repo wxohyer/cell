@@ -11,7 +11,10 @@ impl BlueprintPaint {
     pub(super) const SET_DATA_Y: f32 = 46.0;
 
     pub(crate) fn variable_data_offset(template: NodeTemplate) -> Vec2 {
-        if matches!(template, NodeTemplate::GetVariable | NodeTemplate::GetLocal) {
+        if matches!(
+            template,
+            NodeTemplate::GetVariable | NodeTemplate::GetLocal | NodeTemplate::GetBinding
+        ) {
             Vec2::new(template.default_size_array()[0], Self::GET_HEIGHT * 0.5)
         } else {
             Vec2::new(0., Self::SET_DATA_Y)
@@ -21,7 +24,7 @@ impl BlueprintPaint {
     pub(crate) fn is_get(node: &BlueprintNode) -> bool {
         matches!(
             node.template,
-            NodeTemplate::GetVariable | NodeTemplate::GetLocal
+            NodeTemplate::GetVariable | NodeTemplate::GetLocal | NodeTemplate::GetBinding
         )
     }
 
@@ -42,7 +45,10 @@ impl BlueprintPaint {
     // A compact Get is right-aligned inside the authored node. Center the
     // visible capsule on a blank-canvas drop without moving its pin on rename.
     pub(crate) fn variable_drop_origin(template: NodeTemplate, label: &str, point: Vec2) -> Vec2 {
-        if !matches!(template, NodeTemplate::GetVariable | NodeTemplate::GetLocal) {
+        if !matches!(
+            template,
+            NodeTemplate::GetVariable | NodeTemplate::GetLocal | NodeTemplate::GetBinding
+        ) {
             return point;
         }
         let pin = Self::variable_data_offset(template);
@@ -102,8 +108,18 @@ impl BlueprintPaint {
                 color: colors.shadow(88),
             }),
         );
+        if node.template == NodeTemplate::GetBinding {
+            let dot_r = 3.5 * scale;
+            let dot_center = Vec2::new(rect.min.x + 11. * scale, (rect.min.y + rect.max.y) * 0.5);
+            renderer.draw_circle(
+                dot_center,
+                dot_r,
+                Some(colors.pin(blueprint_editor::PinType::Object)),
+                None,
+            );
+        }
         let name = Self::get_name(node, title);
-        let available = (rect.width() / scale - 30.).max(1.);
+        let available = (rect.width() / scale - if node.template == NodeTemplate::GetBinding { 38. } else { 30. }).max(1.);
         let measure = |r: &mut Renderer<'_>, text: &str| {
             r.layout_text(text, 13., Vec2::ZERO, None).bounds.width()
         };
@@ -304,7 +320,11 @@ mod tests {
 
     #[test]
     fn variable_get_capsules_share_the_output_anchor_across_renames_and_zoom() {
-        for template in [NodeTemplate::GetVariable, NodeTemplate::GetLocal] {
+        for template in [
+            NodeTemplate::GetVariable,
+            NodeTemplate::GetLocal,
+            NodeTemplate::GetBinding,
+        ] {
             let mut document = BlueprintEditor::new();
             let id = document.add_node(template, Vec2::new(30., 10.));
             // A bound Get receives its data output from the declaration signature.

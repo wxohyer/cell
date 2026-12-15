@@ -435,9 +435,45 @@ impl CellEditor {
                     .fluid_diagnostics(i)
                     .or_else(|| effect.fire_diagnostics(i))
             });
+        let blueprint_drop_geometry = (!visual)
+            .then(|| self.blueprint_views.canvas_geometry())
+            .flatten()
+            .filter(|g| {
+                g.context.asset == asset && g.bounds.width() > 0. && g.bounds.height() > 0.
+            });
+        let binding_object_kinds = blueprint_drop_geometry.and_then(|g| {
+            let attachment = asset_ref?.attachment.as_ref()?;
+            let mut kinds = std::collections::BTreeMap::new();
+            for (binding_id, target) in &attachment.slot.targets {
+                let kind = match target {
+                    cell_3d::effects::EffectBehaviorTarget::Anchor { .. } => {
+                        blueprint::ObjectKind::EffectAnchor
+                    }
+                    cell_3d::effects::EffectBehaviorTarget::Emitter { .. } => {
+                        blueprint::ObjectKind::EffectEmitter
+                    }
+                    cell_3d::effects::EffectBehaviorTarget::ParticleSystem { .. } => {
+                        blueprint::ObjectKind::EffectParticleSystem
+                    }
+                    cell_3d::effects::EffectBehaviorTarget::FireSimulation { .. } => {
+                        blueprint::ObjectKind::EffectFireSimulation
+                    }
+                    cell_3d::effects::EffectBehaviorTarget::FireEmitter { .. } => {
+                        blueprint::ObjectKind::EffectFireEmitter
+                    }
+                };
+                kinds.insert(*binding_id, kind);
+            }
+            Some((g.context, kinds))
+        });
         let hierarchy = &mut self.particle_workbench.hierarchy;
         hierarchy.sync(scene, asset_ref, selected, visibility, writable);
         hierarchy.sync_fire_controls(scene, fire_state);
+        hierarchy.set_blueprint_drop_bounds(scene, blueprint_drop_geometry.map(|g| g.bounds));
+        if let Some((ctx, kinds)) = binding_object_kinds {
+            self.blueprint_views
+                .set_binding_object_kinds(Some(ctx), kinds);
+        }
         if !visual {
             return;
         }
@@ -760,6 +796,124 @@ impl CellEditor {
                 }))
     }
 
+    fn apply_effect_blueprint_reference(
+        &mut self,
+        asset: db::AssetId,
+        key: &str,
+        point: Vec2,
+    ) {
+        let result = (|| -> Result<crate::project_controller::ProjectControllerOutcome, String> {
+            let geometry = self
+                .blueprint_views
+                .canvas_geometry()
+                .filter(|g| g.context.asset == asset && g.bounds.width() > 0. && g.bounds.height() > 0.)
+                .ok_or("请先打开当前特效的内嵌蓝图画布")?;
+            let position = geometry
+                .screen_to_document(point)
+                .ok_or("请将特效对象拖放到右侧蓝图画布内")?;
+            let effect = self
+                .particle_workbench
+                .inspector
+                .draft()
+                .or_else(|| {
+                    self.editor_documents
+                        .active_effect()
+                        .and_then(|e| e.particle_preview_asset())
+                })
+                .ok_or("当前特效文档尚未就绪")?;
+            let selection = asset_preview::particle_editor::ParticleSelection::from_key(key, effect)
+                .ok_or("拖入的特效对象已不存在")?;
+            let (semantic_target, label) = match selection {
+                asset_preview::particle_editor::ParticleSelection::Emitter(i) => {
+                    let emitter = effect.emitter(i).ok_or("粒子发射器已不存在")?;
+                    (
+                        scene_editor::effect_emitter_ref(asset, &emitter.id),
+                        format!("发射器 · {}", emitter.id.as_str()),
+                    )
+                }
+                asset_preview::particle_editor::ParticleSelection::Anchor(i) => {
+                    let anchor = effect.anchors.get(i).ok_or("特效锚点已不存在")?;
+                    (
+                        scene_editor::effect_anchor_ref(asset, &anchor.id),
+                        format!("锚点 · {}", anchor.id.as_str()),
+                    )
+                }
+                asset_preview::particle_editor::ParticleSelection::System(i) => {
+                    let system = effect.systems.get(i).ok_or("特效系统已不存在")?;
+                    if system.particles().is_some() {
+                        (
+                            scene_editor::effect_particle_system_ref(asset, &system.id),
+                            format!("粒子系统 · {}", system.name),
+                        )
+                    } else if system.fire().is_some() {
+                        (
+                            scene_editor::effect_fire_simulation_ref(asset, &system.id),
+                            format!("烟火模拟 · {}", system.name),
+                        )
+                    } else {
+                        return Err("该系统暂不支持作为蓝图控制目标".into());
+                    }
+                }
+                asset_preview::particle_editor::ParticleSelection::FireObject(i, j) => {
+                    let system = effect.systems.get(i).ok_or("烟火模拟系统已不存在")?;
+                    let fire = system.fire().ok_or("目标系统不是烟火模拟")?;
+                    let obj = fire.objects.get(j).ok_or("烟火对象已不存在")?;
+                    if !matches!(obj.kind, cell_3d::effects::FireObjectKind::Emitter(_)) {
+                        return Err("仅烟火发射器支持直接拖入蓝图控制".into());
+                    }
+                    (
+                        scene_editor::effect_fire_emitter_ref(asset, &system.id, &obj.id),
+                        format!("烟火发射器 · {}", obj.name),
+                    )
+                }
+                _ => return Err("该节点暂不支持作为蓝图控制目标".into()),
+            };
+            let context = geometry.context;
+            let request = cell_semantics::SemanticActionRequest {
+                request_id: cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator),
+                target: blueprint_editor::graph_semantic_ref(
+                    context.asset.into_raw(),
+                    context.graph,
+                ),
+                operation: "behavior.local_reference_create".parse().unwrap(),
+                arguments: std::collections::BTreeMap::from([
+                    (
+                        "behavior.name".parse().unwrap(),
+                        cell_semantics::SemanticValue::Text(label),
+                    ),
+                    (
+                        "behavior.target".parse().unwrap(),
+                        cell_semantics::SemanticValue::Reference(Box::new(semantic_target)),
+                    ),
+                    (
+                        "blueprint.position_x".parse().unwrap(),
+                        cell_semantics::SemanticValue::Number(f64::from(position.x)),
+                    ),
+                    (
+                        "blueprint.position_y".parse().unwrap(),
+                        cell_semantics::SemanticValue::Number(f64::from(position.y)),
+                    ),
+                ]),
+                expected_revision: Some(context.document_revision),
+                dry_run: false,
+            };
+            Ok(self.project_controller.apply_behavior_author_request(
+                context,
+                request,
+                "添加特效对象引用",
+            ))
+        })();
+        match result {
+            Ok(outcome) => self.apply_project_outcome(outcome),
+            Err(message) => self.show_project_message(
+                "editor-operation",
+                message,
+                eui::MessageKind::Warning,
+                false,
+            ),
+        }
+    }
+
     fn dispatch_particle_author_decision(
         &mut self,
         asset: db::AssetId,
@@ -891,6 +1045,10 @@ impl CellEditor {
                 }
                 ParticleHierarchyAction::SetQuery(query) => {
                     self.particle_workbench.hierarchy.set_query(query);
+                }
+                ParticleHierarchyAction::BlueprintReference { key, point } => {
+                    self.apply_effect_blueprint_reference(asset, &key, point);
+                    return true;
                 }
                 ParticleHierarchyAction::AddSystem(_)
                 | ParticleHierarchyAction::AddFireObject(_)

@@ -701,6 +701,20 @@ impl BlueprintViews {
     pub fn has_pending_widget_getter_requests(&self) -> bool {
         !self.state.borrow().widget_refs.widget_getter_requests.is_empty()
     }
+    pub fn set_binding_object_kinds(
+        &self,
+        context: Option<BlueprintEditContext>,
+        kinds: std::collections::BTreeMap<blueprint_editor::BindingId, blueprint::ObjectKind>,
+    ) {
+        let mut state = self.state.borrow_mut();
+        if state.widget_refs.binding_object_kinds_context != context
+            || state.widget_refs.binding_object_kinds != kinds
+        {
+            state.widget_refs.binding_object_kinds_context = context;
+            state.widget_refs.binding_object_kinds = kinds;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
     pub fn set_widget_reference_capabilities(
         &self,
         context: Option<BlueprintEditContext>,

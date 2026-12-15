@@ -317,7 +317,7 @@ impl ParticleVisibilityFilter {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ParticleHierarchyAction {
     AddSystem(SystemTemplate),
     ToggleIgnition(usize),
@@ -333,7 +333,217 @@ pub enum ParticleHierarchyAction {
     AddPath,
     AddAnchor,
     SetQuery(String),
+    BlueprintReference { key: String, point: Vec2 },
     Handled,
+}
+
+#[derive(Clone, Debug)]
+struct EffectDragState {
+    key: String,
+    start: Vec2,
+    current: Vec2,
+    active: bool,
+}
+
+/// 包装特效层级树，支持将可控节点（粒子系统/发射器/烟火模拟/烟火发射器/锚点）直接拖入右侧内嵌蓝图画布。
+struct EffectHierarchyDragHost {
+    id: WidgetId,
+    bounds: math::Rect,
+    scroll: ScrollView,
+    drop_bounds: Option<math::Rect>,
+    drag: Option<EffectDragState>,
+    pending_drops: std::rc::Rc<std::cell::RefCell<Vec<(String, Vec2)>>>,
+    dirty: bool,
+}
+
+impl EffectHierarchyDragHost {
+    fn new(
+        scroll: ScrollView,
+        pending_drops: std::rc::Rc<std::cell::RefCell<Vec<(String, Vec2)>>>,
+    ) -> Self {
+        Self {
+            id: WidgetId::new_v4(),
+            bounds: math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            scroll,
+            drop_bounds: None,
+            drag: None,
+            pending_drops,
+            dirty: true,
+        }
+    }
+
+    fn set_drop_bounds(&mut self, bounds: Option<math::Rect>) {
+        if self.drop_bounds != bounds {
+            self.drop_bounds = bounds;
+            if bounds.is_none() {
+                self.drag = None;
+            }
+            self.dirty = true;
+        }
+    }
+
+    fn is_draggable_key(key: &str) -> bool {
+        key.starts_with("system:")
+            || key.starts_with("emitter:")
+            || key.starts_with("object:")
+            || key.starts_with("anchor:")
+    }
+
+    fn tree(&self) -> Option<&TreeView> {
+        self.scroll.content()?.as_any().downcast_ref::<TreeView>()
+    }
+
+    fn tree_mut(&mut self) -> Option<&mut TreeView> {
+        self.scroll
+            .content_mut()?
+            .as_any_mut()
+            .downcast_mut::<TreeView>()
+    }
+}
+
+fn rect_contains(rect: math::Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x
+        && point.x <= rect.max.x
+        && point.y >= rect.min.y
+        && point.y <= rect.max.y
+}
+
+impl Widget for EffectHierarchyDragHost {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn bounds(&self) -> math::Rect {
+        self.bounds
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.scroll.preferred_size()
+    }
+
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if self.dirty {
+            eui::WidgetInvalidation::Paint
+        } else {
+            self.scroll.invalidation()
+        }
+    }
+
+    fn layout(&mut self, origin: Vec2, available: Vec2) {
+        self.scroll.layout(origin, available);
+        self.bounds = math::Rect::from_min_max(origin, origin + available);
+    }
+
+    fn render(&self, renderer: &mut eui::Renderer<'_>) {
+        self.scroll.render(renderer);
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.scroll.mark_clean();
+    }
+
+    fn handle_event(&mut self, ctx: &mut eui::EventContext<'_>, event: &eui::UiEvent) {
+        let Some(drop_bounds) = self.drop_bounds else {
+            return;
+        };
+        if ctx.phase() != eui::UiEventPhase::Capture {
+            return;
+        }
+        let eui::UiEventKind::Pointer(pointer) = &event.kind else {
+            return;
+        };
+        let point = pointer.position;
+        match pointer.kind {
+            eui::PointerEventKind::Down if pointer.button == eui::PointerButton::Primary => {
+                let viewport = self.scroll.viewport_rect();
+                if rect_contains(viewport, point) {
+                    let local = point + self.scroll.scroll_offset();
+                    let hit = self.tree().and_then(|tree| {
+                        if tree.is_row_accessory_at(local) {
+                            return None;
+                        }
+                        tree.key_at(local)
+                            .filter(|k| Self::is_draggable_key(k))
+                            .map(str::to_owned)
+                    });
+                    if let Some(key) = hit {
+                        self.drag = Some(EffectDragState {
+                            key,
+                            start: point,
+                            current: point,
+                            active: false,
+                        });
+                    }
+                }
+            }
+            eui::PointerEventKind::Move => {
+                if let Some(mut drag) = self.drag.clone() {
+                    drag.current = point;
+                    if !drag.active && (point - drag.start).length_squared() > 16. {
+                        drag.active = true;
+                        if let Some(tree) = self.tree_mut() {
+                            tree.cancel_pointer_interaction();
+                        }
+                        ctx.capture_pointer();
+                        ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
+                    }
+                    let active = drag.active;
+                    self.drag = Some(drag);
+                    if active {
+                        self.dirty = true;
+                        ctx.request_paint();
+                        ctx.stop_propagation();
+                    }
+                }
+            }
+            eui::PointerEventKind::Up if pointer.button == eui::PointerButton::Primary => {
+                if let Some(drag) = self.drag.take() {
+                    if drag.active {
+                        if rect_contains(drop_bounds, point) {
+                            self.pending_drops.borrow_mut().push((drag.key, point));
+                            ctx.emit_action(UiActionKind::Custom);
+                        }
+                        if let Some(tree) = self.tree_mut() {
+                            tree.cancel_pointer_interaction();
+                        }
+                        ctx.set_cursor_icon(eui::CursorIcon::Default);
+                        ctx.release_pointer();
+                        self.dirty = true;
+                        ctx.request_paint();
+                        ctx.stop_propagation();
+                    }
+                }
+            }
+            eui::PointerEventKind::Cancel => {
+                if let Some(drag) = self.drag.take()
+                    && drag.active
+                {
+                    ctx.set_cursor_icon(eui::CursorIcon::Default);
+                    ctx.release_pointer();
+                    self.dirty = true;
+                    ctx.request_paint();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.scroll);
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.scroll);
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -373,6 +583,8 @@ struct TreeSystem {
 /// 特效编辑器左侧结构树面板。
 pub struct ParticleHierarchyPanel {
     tree: WidgetId,
+    drag_host: WidgetId,
+    pending_drops: std::rc::Rc<std::cell::RefCell<Vec<(String, Vec2)>>>,
     search: WidgetId,
     solo: WidgetId,
     show_all: WidgetId,
@@ -605,12 +817,17 @@ impl ParticleHierarchyPanel {
             },
         )
         .expect("particle hierarchy footer");
-        dock.set_center(scroll);
+        let pending_drops = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let drag_host = EffectHierarchyDragHost::new(scroll, pending_drops.clone());
+        let drag_host_id = drag_host.id();
+        dock.set_center(drag_host);
 
         (
             Box::new(dock),
             Self {
                 tree: tree_id,
+                drag_host: drag_host_id,
+                pending_drops,
                 search: search_id,
                 solo: solo_id,
                 show_all: show_all_id,
@@ -692,6 +909,14 @@ impl ParticleHierarchyPanel {
                 });
             }
         }
+    }
+
+    pub fn set_blueprint_drop_bounds(&self, scene: &mut UiScene, bounds: Option<math::Rect>) {
+        scene.with_widget_mut_preserving_structure(self.drag_host, |w| {
+            if let Some(host) = w.as_any_mut().downcast_mut::<EffectHierarchyDragHost>() {
+                host.set_drop_bounds(bounds);
+            }
+        });
     }
 
     pub fn set_query(&mut self, query: String) {
@@ -967,6 +1192,13 @@ impl ParticleHierarchyPanel {
             if action.source == self.add_anchor {
                 return Some(ParticleHierarchyAction::AddAnchor);
             }
+        }
+        if action.source == self.drag_host && action.kind == UiActionKind::Custom {
+            let mut drops = self.pending_drops.borrow_mut();
+            if let Some((key, point)) = drops.pop() {
+                return Some(ParticleHierarchyAction::BlueprintReference { key, point });
+            }
+            return Some(ParticleHierarchyAction::Handled);
         }
         if action.source != self.tree {
             return None;

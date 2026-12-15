@@ -103,6 +103,27 @@ fn operation_view(
             Some(ObjectKind::EffectEmitter),
         )
     };
+    let effect_particle_system = || {
+        param(
+            "target",
+            Existing(&ValueType::Handle),
+            Some(ObjectKind::EffectParticleSystem),
+        )
+    };
+    let effect_fire_simulation = || {
+        param(
+            "target",
+            Existing(&ValueType::Handle),
+            Some(ObjectKind::EffectFireSimulation),
+        )
+    };
+    let effect_fire_emitter = || {
+        param(
+            "target",
+            Existing(&ValueType::Handle),
+            Some(ObjectKind::EffectFireEmitter),
+        )
+    };
     let resource = || param("resource", Existing(&ValueType::Resource), None);
     // This array lives on the stack throughout the visitor call.
     let plot_ports = [
@@ -403,6 +424,114 @@ fn operation_view(
             &[
                 effect_emitter(),
                 param("tint", Existing(&ValueType::Color), None),
+            ],
+            &[],
+        ),
+        EffectSetEmitterSpeed | EffectSetEmitterLifetime | EffectSetEmitterSizeValue => (
+            &[
+                effect_emitter(),
+                param("value", Existing(&ValueType::Float), None),
+            ],
+            &[],
+        ),
+        EffectSetEmitterVelocity => (
+            &[
+                effect_emitter(),
+                param("velocity", Existing(&ValueType::Vector), None),
+            ],
+            &[],
+        ),
+        EffectEmitterBurst => (
+            &[
+                effect_emitter(),
+                param("count", Existing(&ValueType::Int), None),
+            ],
+            &[],
+        ),
+        EffectEmitterClearOverrides => (&[effect_emitter()], &[]),
+        EffectSetParticleSystemEnabled => (
+            &[
+                effect_particle_system(),
+                param("value", Existing(&ValueType::Bool), None),
+            ],
+            &[],
+        ),
+        EffectSetParticleSystemTimeScale => (
+            &[
+                effect_particle_system(),
+                param("value", Existing(&ValueType::Float), None),
+            ],
+            &[],
+        ),
+        EffectSetParticleSystemWind => (
+            &[
+                effect_particle_system(),
+                param("wind", Existing(&ValueType::Vector), None),
+            ],
+            &[],
+        ),
+        EffectParticleSystemClearOverrides => (&[effect_particle_system()], &[]),
+        EffectSetAnchorPosition => (
+            &[
+                effect_anchor(),
+                param("position", Existing(&ValueType::Vector), None),
+            ],
+            &[],
+        ),
+        EffectAnchorClearOverrides => (&[effect_anchor()], &[]),
+        EffectSetFireSimulationEnabled => (
+            &[
+                effect_fire_simulation(),
+                param("value", Existing(&ValueType::Bool), None),
+            ],
+            &[],
+        ),
+        EffectSetFireSimulationWind => (
+            &[
+                effect_fire_simulation(),
+                param("wind", Existing(&ValueType::Vector), None),
+            ],
+            &[],
+        ),
+        EffectSetFireSimulationBuoyancy
+        | EffectSetFireSimulationVorticity
+        | EffectSetFireSimulationDissipation
+        | EffectSetFireSimulationIntensity => (
+            &[
+                effect_fire_simulation(),
+                param("value", Existing(&ValueType::Float), None),
+            ],
+            &[],
+        ),
+        EffectFireSimulationReset => (&[effect_fire_simulation()], &[]),
+        EffectSetFireEmitterEnabled => (
+            &[
+                effect_fire_emitter(),
+                param("value", Existing(&ValueType::Bool), None),
+            ],
+            &[],
+        ),
+        EffectSetFireEmitterTemperature
+        | EffectSetFireEmitterFuelRate
+        | EffectSetFireEmitterSmokeRate => (
+            &[
+                effect_fire_emitter(),
+                param("value", Existing(&ValueType::Float), None),
+            ],
+            &[],
+        ),
+        EffectSetFireEmitterVelocity => (
+            &[
+                effect_fire_emitter(),
+                param("velocity", Existing(&ValueType::Vector), None),
+            ],
+            &[],
+        ),
+        EffectFireEmitterIgnite | EffectFireEmitterExtinguish => (&[effect_fire_emitter()], &[]),
+        EffectFireEmitterBurstFuel => (
+            &[
+                effect_fire_emitter(),
+                param("amount", Existing(&ValueType::Float), None),
             ],
             &[],
         ),

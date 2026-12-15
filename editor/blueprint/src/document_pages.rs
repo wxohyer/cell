@@ -176,6 +176,17 @@ fn describe_node_creation(action: &mut SemanticActionDescriptor) {
             ),
             schema: SemanticValueSchema::of_kind(SemanticValueKind::Reference),
         });
+        action.parameters.push(SemanticParameter {
+            name: crate::author_commands::NODE_CREATE_HOST_OPERATION_ARGUMENT
+                .parse()
+                .expect("static parameter"),
+            label: "宿主操作".into(),
+            description: Some(
+                "Bind HostQuery, HostCommand, or HostTask to a typed built-in host operation identifier."
+                    .into(),
+            ),
+            schema: SemanticValueSchema::of_kind(SemanticValueKind::Text),
+        });
     }
 }
 

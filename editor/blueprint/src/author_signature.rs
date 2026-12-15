@@ -18,9 +18,37 @@ pub(crate) fn creation_binding(
     template: NodeTemplate,
     request: &cell_semantics::SemanticActionRequest,
 ) -> Result<Option<NodeProperty>, ProjectCommandError> {
-    use crate::author_commands::{NODE_CREATE_INTERFACE_ARGUMENT, NODE_CREATE_VARIABLE_ARGUMENT};
+    use crate::author_commands::{
+        NODE_CREATE_HOST_OPERATION_ARGUMENT, NODE_CREATE_INTERFACE_ARGUMENT,
+        NODE_CREATE_VARIABLE_ARGUMENT,
+    };
     let GraphTarget::Definition { definition, graph } = target;
     let variable = request.arguments.get(NODE_CREATE_VARIABLE_ARGUMENT);
+    if let Some(host_op) = request.arguments.get(NODE_CREATE_HOST_OPERATION_ARGUMENT) {
+        let SemanticValue::Text(identifier) = host_op else {
+            return Err(failure("typed host operation identifier required"));
+        };
+        if variable.is_some()
+            || request.arguments.contains_key(NODE_CREATE_INTERFACE_ARGUMENT)
+        {
+            return Err(failure("host operation binding cannot be combined with variable/interface binding"));
+        }
+        let op: blueprint::HostOperation = identifier
+            .parse()
+            .map_err(|_| failure("unknown typed host operation"))?;
+        let expected_template = match op.kind() {
+            blueprint::HostOperationKind::Query => NodeTemplate::HostQuery,
+            blueprint::HostOperationKind::Command => NodeTemplate::HostCommand,
+            blueprint::HostOperationKind::Task => NodeTemplate::HostTask,
+        };
+        if template != expected_template {
+            return Err(failure("host operation kind does not match node template"));
+        }
+        return Ok(Some(NodeProperty::HostCall(HostCallProperty {
+            operation: Some(op),
+            version: 1,
+        })));
+    }
     if let Some(interface) = request.arguments.get(NODE_CREATE_INTERFACE_ARGUMENT) {
         let SemanticValue::Reference(reference) = interface else {
             return Err(failure("complete interface reference required"));

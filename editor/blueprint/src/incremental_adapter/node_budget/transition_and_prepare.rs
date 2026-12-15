@@ -884,6 +884,7 @@ fn complete_upper(
     // request; its owning JSON layout is charged separately from wire text.
     let candidate_rows = sum(&[current_rows, generated, mul(request, 8)?, mul(wire, 32)?])?;
     let paired = sum(&[mul(candidate_rows, 2)?, mul(output, 8)?])?;
+    eprintln!("quote {node_row} {pin_row} {output} {generated} {current_rows} {paired} {request} {wire}");
     // Full authoring decodes/clones the domain DTO, not the entire Working
     // owner with shared catalog, schema, signature/index and path caches.
     // Keep the cold DTO plus current node/aux/wire/presentation payload bounds;

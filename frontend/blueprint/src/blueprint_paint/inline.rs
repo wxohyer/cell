@@ -9,6 +9,7 @@ use super::{BlueprintPaint, HEADER_HEIGHT, draw_zoomed_text};
 
 impl BlueprintPaint {
     /// 节点内属性展示与命中共享此几何，避免画布接纳绘制值范围之外的编辑。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_value_label(
         colors: CanvasColors,
         renderer: &mut Renderer,
@@ -17,6 +18,7 @@ impl BlueprintPaint {
         origin: Vec2,
         scale: f32,
         label: &str,
+        connected: impl Fn(usize) -> bool,
     ) {
         if let Some(pill) = Self::value_rect(node, position, origin, scale) {
             if node.template != NodeTemplate::Branch {
@@ -37,6 +39,7 @@ impl BlueprintPaint {
                     scale,
                     checked,
                     node.template == NodeTemplate::Branch,
+                    Self::branch_driven(node, connected),
                 );
                 return;
             }
@@ -66,6 +69,15 @@ impl BlueprintPaint {
         )
     }
 
+    fn branch_driven(node: &BlueprintNode, connected: impl Fn(usize) -> bool) -> bool {
+        node.template == NodeTemplate::Branch
+            && (0..node.pin_count()).any(|index| {
+                node.pin(index).is_some_and(|pin| {
+                    pin.direction == PinDirection::Input && pin.data_type == PinType::Boolean
+                }) && connected(index)
+            })
+    }
+
     fn draw_boolean_switch(
         colors: CanvasColors,
         renderer: &mut Renderer,
@@ -73,6 +85,7 @@ impl BlueprintPaint {
         scale: f32,
         checked: bool,
         branch: bool,
+        driven: bool,
     ) {
         let track = Self::boolean_switch_rect(row, scale);
         let unit = track.height() / 16.;
@@ -100,6 +113,9 @@ impl BlueprintPaint {
         let width = track.min.x - row.min.x - 16. * scale;
         if width >= 36. * scale {
             let text = match (branch && width >= 108. * scale, checked) {
+                (true, true) if driven => "连线驱动 · 备用开",
+                (true, false) if driven => "连线驱动 · 备用关",
+                (false, _) if driven => "已接线",
                 (true, true) => "条件默认值  true",
                 (true, false) => "条件默认值  false",
                 (false, true) => "true",
@@ -304,6 +320,15 @@ mod tests {
                     .all(|index| BlueprintPaint::removable_flow_output_pin(node, index).is_none())
             );
         }
+    }
+
+    #[test]
+    fn branch_driver_ignores_execution_connections() {
+        let mut document = BlueprintEditor::new();
+        let id = document.add_node(NodeTemplate::Branch, Vec2::ZERO);
+        let branch = document.node(id).unwrap();
+        assert!(!BlueprintPaint::branch_driven(branch, |pin| pin == 0));
+        assert!(BlueprintPaint::branch_driven(branch, |pin| pin == 1));
     }
 
     #[test]

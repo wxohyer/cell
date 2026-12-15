@@ -264,6 +264,7 @@ impl View {
                     origin,
                     scale,
                     &preview.text,
+                    |pin| connected.contains(&(node.id, pin)),
                 );
             } else if let Some(pending) = pending.filter(|p| {
                 matches!(
@@ -279,6 +280,7 @@ impl View {
                     origin,
                     scale,
                     &pending.value,
+                    |pin| connected.contains(&(node.id, pin)),
                 );
             }
         }
@@ -434,6 +436,7 @@ impl View {
                     origin,
                     scale,
                     &preview.text,
+                    |pin| connected.contains(&(node.id, pin)),
                 );
             } else if let Some(pending) = state.pending.pending_field.as_ref().filter(|p| {
                 p.lease.node == node.id
@@ -450,6 +453,7 @@ impl View {
                     origin,
                     scale,
                     &pending.value,
+                    |pin| connected.contains(&(node.id, pin)),
                 );
             }
         }

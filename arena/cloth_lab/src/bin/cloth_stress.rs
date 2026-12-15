@@ -6,18 +6,20 @@ use std::{
 };
 
 use cloth_lab::{
+    batch::Batch,
     clock::STEP_SECONDS,
     sim::{Fabric, Preset, Simulation},
 };
 
-const HEADER: &str = "preset,fabric,instances,warmup,steps,p50_ms,p95_ms,p99_ms,peak_candidates,total_projections,rollbacks,overflows,checksum,contact_enabled";
+const HEADER: &str = "preset,fabric,instances,warmup,steps,p50_ms,p95_ms,p99_ms,peak_candidates,total_projections,rollbacks,overflows,checksum,contact_enabled,workers_requested,workers_used";
 const HELP: &str = "\
-cloth_stress [--instances 1|4|16] [--warmup 0..1800] [--steps 1..3600]
+cloth_stress [--instances 1|4|16] [--workers 1|2|4|8] [--warmup 0..1800] [--steps 1..3600]
              [--preset sewn|fold|coupled] [--fabric satin|cotton] [--no-contact]
 
-Defaults: sewn, satin, 1 instance, 70 warmup and 120 timed ticks.
-Each sample is elapsed wall time around sequential CPU simulation of every
-instance for one 1/60 s tick. There is no rendering, GPU work, or FPS estimate.
+Defaults: sewn, satin, 1 instance, 1 worker, 70 warmup and 120 timed ticks.
+Each sample is elapsed wall time around CPU simulation of every instance for
+one 1/60 s tick, including worker coordination. Workers are limited by the
+instance count. There is no rendering, GPU work, or frame-rate estimate.
 CSV total_projections excludes warmup; peak_candidates, rollbacks and overflows
 cover the entire run. The digest hashes exact state bits after each measured
 tick, in fixed tick/instance/vertex order, outside the timing interval.
@@ -27,6 +29,7 @@ tick, in fixed tick/instance/vertex order, outside the timing interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Config {
     instances: usize,
+    workers: usize,
     warmup: u32,
     steps: u32,
     preset: Preset,
@@ -38,6 +41,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             instances: 1,
+            workers: 1,
             warmup: 70,
             steps: 120,
             preset: Preset::Sewn,
@@ -60,6 +64,15 @@ impl Config {
                         "4" => 4,
                         "16" => 16,
                         _ => return Err("--instances must be 1, 4, or 16".into()),
+                    };
+                }
+                "--workers" => {
+                    c.workers = match value()?.as_str() {
+                        "1" => 1,
+                        "2" => 2,
+                        "4" => 4,
+                        "8" => 8,
+                        _ => return Err("--workers must be 1, 2, 4, or 8".into()),
                     };
                 }
                 "--warmup" => c.warmup = count(&value()?, &arg, 0, 1800)?,
@@ -190,7 +203,7 @@ struct Totals {
 }
 
 impl Totals {
-    fn read(sims: &[Simulation]) -> Self {
+    fn read<'a>(sims: impl IntoIterator<Item = &'a Simulation>) -> Self {
         let mut sum = Self::default();
         for sim in sims {
             let (candidates, projections, overflows) = sim.self_contact_metrics();
@@ -211,29 +224,25 @@ struct Bench {
     measured_projections: u64,
     digest: u64,
     finite: bool,
-}
-
-fn tick(sims: &mut [Simulation]) {
-    for sim in sims {
-        sim.step(STEP_SECONDS);
-    }
+    workers_used: usize,
 }
 
 fn percentile(samples: &[Duration], pct: usize) -> Duration {
     samples[(samples.len() * pct).div_ceil(100) - 1]
 }
 
-fn bench(config: Config) -> Bench {
-    let mut sims = (0..config.instances)
+fn bench(config: Config) -> Result<Bench, String> {
+    let sims = (0..config.instances)
         .map(|_| {
             Simulation::with_self_contact(config.preset, config.fabric, config.contact_enabled)
         })
         .collect::<Vec<_>>();
+    let mut batch = Batch::new(sims, config.workers)?;
 
     for _ in 0..config.warmup {
-        tick(&mut sims);
+        batch.step(STEP_SECONDS)?;
     }
-    let before = Totals::read(&sims);
+    let before = Totals::read(batch.sims());
     let mut samples = Vec::with_capacity(config.steps as usize);
     let mut digest = Digest(Digest::OFFSET);
     digest.bytes(b"cloth_stress/m6/v1\0");
@@ -246,18 +255,18 @@ fn bench(config: Config) -> Bench {
     let mut finite = true;
     for i in 0..config.steps {
         let start = Instant::now();
-        tick(&mut sims);
+        batch.step(STEP_SECONDS)?;
         let elapsed = start.elapsed();
         samples.push(elapsed);
 
         digest.number(u64::from(i));
-        for sim in &sims {
+        for sim in batch.sims() {
             finite &= digest.state(sim);
         }
     }
     samples.sort_unstable();
-    let totals = Totals::read(&sims);
-    Bench {
+    let totals = Totals::read(batch.sims());
+    Ok(Bench {
         p50: percentile(&samples, 50),
         p95: percentile(&samples, 95),
         p99: percentile(&samples, 99),
@@ -265,7 +274,8 @@ fn bench(config: Config) -> Bench {
         totals,
         digest: digest.0,
         finite,
-    }
+        workers_used: batch.workers(),
+    })
 }
 
 fn main() -> ExitCode {
@@ -280,11 +290,17 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let b = bench(config);
+    let b = match bench(config) {
+        Ok(b) => b,
+        Err(error) => {
+            eprintln!("cloth_stress: {error}");
+            return ExitCode::from(1);
+        }
+    };
     let ms = |t: Duration| t.as_secs_f64() * 1_000.0;
     println!("{HEADER}");
     println!(
-        "{},{},{},{},{},{:.6},{:.6},{:.6},{},{},{},{},{:016x},{}",
+        "{},{},{},{},{},{:.6},{:.6},{:.6},{},{},{},{},{:016x},{},{},{}",
         config.preset_name(),
         config.fabric_name(),
         config.instances,
@@ -299,6 +315,8 @@ fn main() -> ExitCode {
         b.totals.overflows,
         b.digest,
         config.contact_enabled,
+        config.workers,
+        b.workers_used,
     );
     if !b.finite || b.totals.rollbacks != 0 || b.totals.overflows != 0 {
         eprintln!("invalid benchmark trajectory: finite={}", b.finite);
@@ -324,6 +342,10 @@ mod tests {
                 .unwrap()
                 .unwrap();
         assert_eq!(custom.instances, 16);
+        assert_eq!(custom.workers, 1);
+        assert_eq!(parse("--workers 8").unwrap().unwrap().workers, 8);
+        assert!(parse("--workers 0").is_err());
+        assert!(parse("--workers 7").is_err());
         assert_eq!(custom.warmup, 0);
         assert_eq!(custom.steps, 1);
         assert_eq!(custom.preset, Preset::Fold);
@@ -356,8 +378,8 @@ mod tests {
     #[test]
     fn digest_is_timing_independent_but_changes_if_snapshot_changes() {
         let c = parse("--warmup 1 --steps 2 --no-contact").unwrap().unwrap();
-        let a = bench(c);
-        let b = bench(c);
+        let a = bench(c).unwrap();
+        let b = bench(c).unwrap();
         assert!(a.finite && b.finite);
         assert_eq!(a.digest, b.digest);
         assert_eq!(a.totals, b.totals);

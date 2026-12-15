@@ -35,9 +35,14 @@ def sample(executable, args, instances):
                                stdout=subprocess.PIPE, timeout=180)
     reader = csv.DictReader(io.StringIO(completed.stdout))
     rows = list(reader)
-    if len(rows) != 1 or set(reader.fieldnames or ()) != REQUIRED:
+    fields = set(reader.fieldnames or ())
+    worker_fields = {"workers_requested", "workers_used"}
+    if len(rows) != 1 or fields not in (REQUIRED, REQUIRED | worker_fields):
         raise ValueError(f"unexpected benchmark CSV from {executable.name}")
     row = rows[0]
+    if fields != REQUIRED:
+        if any(int(row.pop(key)) != 1 for key in worker_fields):
+            raise ValueError("compare_stress compares serial solver versions; use profile_workers for parallelism")
     actual = tuple(int(row[key]) for key in ("instances", "warmup", "steps"))
     if actual != (instances, args.warmup, args.steps):
         raise ValueError(f"benchmark changed the requested run: {actual!r}")

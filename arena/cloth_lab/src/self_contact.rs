@@ -169,6 +169,113 @@ impl Grid {
 }
 
 #[derive(Clone, Copy)]
+struct Bucket {
+    heads: [u32; 2],
+    // Count both bodies and hash aliases, exactly as the original bucket
+    // traversal did. This logical cost is independent of scanned entries.
+    entries: u32,
+}
+
+impl Bucket {
+    const EMPTY: Self = Self {
+        heads: [EMPTY; 2],
+        entries: 0,
+    };
+}
+
+struct CrossGrid {
+    inv_cell: f32,
+    buckets: Vec<Bucket>,
+    entries: Vec<Entry>,
+    objects: Vec<(Bounds, IVec3)>,
+    probes: usize,
+}
+
+impl CrossGrid {
+    fn hash(&self, c: IVec3) -> usize {
+        let h = (c.x as u32).wrapping_mul(73_856_093)
+            ^ (c.y as u32).wrapping_mul(19_349_663)
+            ^ (c.z as u32).wrapping_mul(83_492_791);
+        h as usize & (self.buckets.len() - 1)
+    }
+
+    fn clear(&mut self) {
+        self.buckets.fill(Bucket::EMPTY);
+        self.entries.clear();
+        self.objects.clear();
+    }
+
+    fn add(&mut self, b: Bounds, body: usize) -> Result<(), ContactError> {
+        let (lo, hi) = b.cells(self.inv_cell)?;
+        let id = self.objects.len() as u32;
+        self.objects.push((b, lo));
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    if self.entries.len() >= MAX_GRID_ENTRIES {
+                        return Err(ContactError::BudgetExceeded);
+                    }
+                    let cell = IVec3::new(x, y, z);
+                    let bucket_id = self.hash(cell);
+                    let bucket = &mut self.buckets[bucket_id];
+                    let next =
+                        std::mem::replace(&mut bucket.heads[body], self.entries.len() as u32);
+                    bucket.entries += 1;
+                    self.entries.push(Entry { next, id, cell });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn query(
+        &mut self,
+        b: Bounds,
+        body: usize,
+        mut visit: impl FnMut(usize) -> Result<(), ContactError>,
+    ) -> Result<(), ContactError> {
+        let (lo, hi) = b.cells(self.inv_cell)?;
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    let cell = IVec3::new(x, y, z);
+                    let bucket = self.buckets[self.hash(cell)];
+                    self.probes += bucket.entries as usize;
+                    if self.probes > MAX_BUCKET_PROBES {
+                        return Err(ContactError::BudgetExceeded);
+                    }
+                    // Reverse insertion order within the selected body is
+                    // exactly the original order with same-body hits removed.
+                    let mut head = bucket.heads[body];
+                    while head != EMPTY {
+                        let entry = &self.entries[head as usize];
+                        head = entry.next;
+                        if entry.cell != cell {
+                            continue;
+                        }
+                        let id = entry.id as usize;
+                        let (bounds, other_lo) = self.objects[id];
+                        // Both boxes can cover many cells: visit a pair exactly
+                        // once, in the first cell of their common range.
+                        if cell == lo.max(other_lo) && bounds.overlaps(b) {
+                            visit(id)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+// Fold keeps the original compact grid and per-entry traversal. A second
+// body is reserved only for cross-surface datasets; it never bloats Fold.
+enum GridMode {
+    Single(Grid),
+    Cross { grid: CrossGrid, split: usize },
+}
+
+#[derive(Clone, Copy)]
 enum Pair {
     VertexFace(usize, usize),
     EdgeEdge(usize, usize),
@@ -179,9 +286,8 @@ pub struct Contact {
     edges: Vec<[usize; 2]>,
     neighbours: Vec<Vec<usize>>,
     vertices: Vec<usize>,
-    cross_split: Option<usize>,
     gap: f32,
-    grid: Grid,
+    grid: GridMode,
     pairs: Vec<Pair>,
     overflows: u32,
 }
@@ -224,15 +330,14 @@ impl Contact {
             edges,
             neighbours,
             vertices: (0..rest.len()).collect(),
-            cross_split: None,
             gap: if valid { thickness } else { 0.0 },
-            grid: Grid {
+            grid: GridMode::Single(Grid {
                 inv_cell: cell.recip(),
                 heads: vec![EMPTY; buckets],
                 entries: Vec::new(),
                 objects: Vec::new(),
                 probes: 0,
-            },
+            }),
             pairs: Vec::new(),
             overflows: 0,
         }
@@ -267,7 +372,19 @@ impl Contact {
             }
         }
         contact.vertices.retain(|&i| on_surface[i]);
-        contact.cross_split = Some(split);
+        let GridMode::Single(original) = &contact.grid else {
+            unreachable!("new builds the single-body solver first");
+        };
+        contact.grid = GridMode::Cross {
+            grid: CrossGrid {
+                inv_cell: original.inv_cell,
+                buckets: vec![Bucket::EMPTY; original.heads.len()],
+                entries: Vec::new(),
+                objects: Vec::new(),
+                probes: 0,
+            },
+            split,
+        };
         contact
     }
 
@@ -276,12 +393,6 @@ impl Contact {
     }
 
     fn gather(&mut self, x: &[Vec3], prev: &[Vec3]) -> Result<(), ContactError> {
-        let grid = &mut self.grid;
-        let neighbours = &self.neighbours;
-        let local = |i: usize, j: usize| match self.cross_split {
-            Some(split) => (i < split) == (j < split),
-            None => i == j || neighbours[i].contains(&j),
-        };
         let pairs = &mut self.pairs;
         pairs.clear();
         let mut push = |pair| {
@@ -291,33 +402,62 @@ impl Contact {
             pairs.push(pair);
             Ok(())
         };
-        grid.probes = 0;
-        grid.clear();
-        for &i in &self.vertices {
-            grid.add(Bounds::swept([i], x, prev))?;
-        }
-        for (f, &face) in self.faces.iter().enumerate() {
-            grid.query(Bounds::swept(face, x, prev).expand(self.gap), |vertex| {
-                let i = self.vertices[vertex];
-                if !face.iter().any(|&j| local(i, j)) {
-                    push(Pair::VertexFace(i, f))?;
+        let gap = self.gap;
+        match &mut self.grid {
+            GridMode::Single(grid) => {
+                let neighbours = &self.neighbours;
+                let local = |i: usize, j: usize| i == j || neighbours[i].contains(&j);
+                grid.probes = 0;
+                grid.clear();
+                for &i in &self.vertices {
+                    grid.add(Bounds::swept([i], x, prev))?;
                 }
-                Ok(())
-            })?;
-        }
-        grid.clear();
-        let edges = &self.edges;
-        for (i, &edge) in edges.iter().enumerate() {
-            let b = Bounds::swept(edge, x, prev);
-            // Query before insertion so the same edge pair cannot be
-            // generated in the opposite order on the next pass.
-            grid.query(b.expand(self.gap), |j| {
-                if !edge.iter().any(|&a| edges[j].iter().any(|&b| local(a, b))) {
-                    push(Pair::EdgeEdge(j, i))?;
+                for (f, &face) in self.faces.iter().enumerate() {
+                    grid.query(Bounds::swept(face, x, prev).expand(gap), |vertex| {
+                        let i = self.vertices[vertex];
+                        if !face.iter().any(|&j| local(i, j)) {
+                            push(Pair::VertexFace(i, f))?;
+                        }
+                        Ok(())
+                    })?;
                 }
-                Ok(())
-            })?;
-            grid.add(b)?;
+                grid.clear();
+                let edges = &self.edges;
+                for (i, &edge) in edges.iter().enumerate() {
+                    let b = Bounds::swept(edge, x, prev);
+                    grid.query(b.expand(gap), |j| {
+                        if !edge.iter().any(|&a| edges[j].iter().any(|&b| local(a, b))) {
+                            push(Pair::EdgeEdge(j, i))?;
+                        }
+                        Ok(())
+                    })?;
+                    // Query before inserting to generate each pair once.
+                    grid.add(b)?;
+                }
+            }
+            GridMode::Cross { grid, split } => {
+                let body = |i: usize| usize::from(i >= *split);
+                grid.probes = 0;
+                grid.clear();
+                for &i in &self.vertices {
+                    grid.add(Bounds::swept([i], x, prev), body(i))?;
+                }
+                for (f, &face) in self.faces.iter().enumerate() {
+                    grid.query(
+                        Bounds::swept(face, x, prev).expand(gap),
+                        1 ^ body(face[0]),
+                        |vertex| push(Pair::VertexFace(self.vertices[vertex], f)),
+                    )?;
+                }
+                grid.clear();
+                for (i, &edge) in self.edges.iter().enumerate() {
+                    let b = Bounds::swept(edge, x, prev);
+                    grid.query(b.expand(gap), 1 ^ body(edge[0]), |j| {
+                        push(Pair::EdgeEdge(j, i))
+                    })?;
+                    grid.add(b, body(edge[0]))?;
+                }
+            }
         }
         Ok(())
     }
@@ -638,6 +778,61 @@ mod tests {
             Err(ContactError::InvalidInput)
         );
         assert_eq!(x, prev);
+    }
+
+    #[test]
+    fn body_filters_keep_lifo_pair_order_and_charge_original_bucket_probes() {
+        let mut grid = CrossGrid {
+            inv_cell: 1.0,
+            buckets: vec![Bucket::EMPTY; 64],
+            entries: Vec::new(),
+            objects: Vec::new(),
+            probes: 0,
+        };
+        let bounds = |a: f32, b: f32| Bounds {
+            lo: a * Vec3::X,
+            hi: b * Vec3::X,
+        };
+        assert_eq!(grid.hash(IVec3::ZERO), grid.hash(IVec3::new(64, 0, 0)));
+        let sweep = bounds(-1.0, 1.1);
+        // id 2 hashes into cell x=0's bucket but is outside the query.
+        // id 3 is never visited before ids 0/1 (earlier overlap cell).
+        for (body, object) in [
+            (0, sweep),
+            (1, sweep),
+            (1, bounds(64.0, 64.0)),
+            (1, bounds(0.4, 1.0)),
+            (1, bounds(-0.9, 1.0)),
+        ] {
+            grid.add(object, body).unwrap();
+        }
+        let mut hits = vec![];
+        grid.query(sweep, 1, |i| {
+            hits.push(i);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(hits, [4, 1, 3]); // same-cell LIFO; no duplicate, no alias
+        assert_eq!(grid.probes, 12); // original bucket populations 3 + 5 + 4
+        hits.clear();
+        grid.query(sweep, 0, |i| {
+            hits.push(i);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(hits, [0]);
+        assert_eq!(grid.probes, 24); // the omitted body still costs probes
+
+        grid.clear();
+        grid.add(bounds(0.0, 0.0), 0).unwrap();
+        grid.probes = MAX_BUCKET_PROBES - 1;
+        let never = |_| panic!("opposite body chain is empty");
+        grid.query(bounds(0.0, 0.0), 1, never).unwrap();
+        assert_eq!(grid.probes, MAX_BUCKET_PROBES);
+        assert_eq!(
+            grid.query(bounds(0.0, 0.0), 1, never),
+            Err(ContactError::BudgetExceeded)
+        );
     }
 
     #[test]

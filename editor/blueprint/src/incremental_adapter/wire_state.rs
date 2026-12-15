@@ -21,8 +21,11 @@ impl From<&ConnectionData> for EdgeKey {
     }
 }
 type PinKey = (NodeId, BlueprintPinId);
+const ORDER_STEP: u64 = 1 << 32;
 #[derive(Clone)]
 pub(super) struct EdgeLink {
+    // Nondecreasing acceleration hint only. Author order is the linked chain.
+    order_hint: u64,
     pub edge: ConnectionData,
     pub previous: Option<EdgeKey>,
     pub next: Option<EdgeKey>,
@@ -92,6 +95,7 @@ impl GraphWireState {
                 .inserted(
                     key,
                     EdgeLink {
+                        order_hint: (index as u64 + 1).saturating_mul(ORDER_STEP),
                         edge: edge.clone(),
                         previous,
                         next,
@@ -581,6 +585,59 @@ impl GraphWireState {
                 .zip(other.routes.iter())
                 .all(|((a, x), (b, y))| a == b && route_exact(x, y))
     }
+    /// Every internal wire has one pin on either side of the selection.
+    /// Visit the cheaper side so selecting a hub and one leaf need not scan
+    /// all consumers. The caller filters endpoints or passes them to layout.
+    pub(super) fn selection_edges<'a>(
+        &'a self,
+        pins: impl Iterator<Item = PinKey> + Clone + 'a,
+    ) -> impl Iterator<Item = &'a EdgeLink> + 'a {
+        let degree = |index: &PersistentAuthorMap<PinKey, PinAdjacency>| {
+            pins.clone()
+                .filter_map(|pin| index.get(&pin))
+                .map(|adj| adj.edges.len())
+                .sum::<usize>()
+        };
+        let index = if degree(&self.outgoing) <= degree(&self.incoming) {
+            &self.outgoing
+        } else {
+            &self.incoming
+        };
+        pins.filter_map(move |pin| index.get(&pin))
+            .flat_map(|adj| adj.edges.iter())
+            .map(move |(key, _)| self.edges.get(key).expect("indexed selection edge"))
+    }
+
+    pub(super) fn internal_connections(
+        &self,
+        nodes: &[NodeData],
+        selected: &BTreeSet<NodeId>,
+    ) -> Vec<ConnectionData> {
+        let pins = nodes
+            .iter()
+            .flat_map(|n| n.pins.iter().map(move |pin| (n.id, *pin)));
+        let internal =
+            |e: &ConnectionData| selected.contains(&e.from_node) && selected.contains(&e.to_node);
+        let mut links: Vec<_> = self
+            .selection_edges(pins)
+            .filter(|l| internal(&l.edge))
+            .collect();
+        links.sort_unstable_by_key(|link| link.order_hint);
+        // Repeated restoration into one gap can exhaust its integer space.
+        // Never let a hint or page key decide a tie in persisted author order.
+        if links
+            .windows(2)
+            .any(|pair| pair[0].order_hint == pair[1].order_hint)
+        {
+            return self
+                .connections()
+                .filter(|edge| internal(edge))
+                .cloned()
+                .collect();
+        }
+        links.into_iter().map(|link| link.edge.clone()).collect()
+    }
+
     pub(super) fn has_pin(&self, node: NodeId, pin: BlueprintPinId) -> bool {
         self.outgoing
             .get(&(node, pin))
@@ -809,6 +866,11 @@ impl GraphWireState {
         }) {
             return Err(invalid("surviving wire anchors are not adjacent"));
         }
+        let left = previous.map_or(0, |key| self.edges.get(&key).unwrap().order_hint);
+        let order_hint = match next {
+            Some(key) => left.midpoint(self.edges.get(&key).unwrap().order_hint),
+            None => left.saturating_add(ORDER_STEP),
+        };
         if let Some(previous) = previous {
             let mut link = self.edges.get(&previous).unwrap().clone();
             link.next = Some(key);
@@ -827,6 +889,7 @@ impl GraphWireState {
             &mut self.edges,
             key,
             EdgeLink {
+                order_hint,
                 edge: edge.clone(),
                 previous,
                 next,

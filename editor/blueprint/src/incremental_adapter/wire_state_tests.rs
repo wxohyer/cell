@@ -472,3 +472,44 @@ fn dense_600_node_small_float_delta_must_not_require_wire_reconstruction_peak() 
         "a proved small sparse scalar edit must fit the unchanged original Hot profile"
     );
 }
+
+#[test]
+fn local_fragment_edges_preserve_author_order_after_middle_restoration() {
+    let (_, doc, _) = fixture();
+    let data = doc
+        .attachment
+        .inline_definition()
+        .unwrap()
+        .graph(doc.main_graph)
+        .unwrap();
+    let mut wires = GraphWireState::cold(data).unwrap();
+    let mut nodes = data.nodes.clone();
+    nodes.reverse();
+    let selected = nodes.iter().map(|n| n.id).collect();
+    assert_eq!(
+        wires.internal_connections(&nodes, &selected),
+        data.connections
+    );
+    let key = EdgeKey::from(&data.connections[1]);
+    let link = wires.edges.get(&key).unwrap().clone();
+    wires.remove_edge(key).unwrap();
+    let remaining: Vec<_> = data
+        .connections
+        .iter()
+        .filter(|e| EdgeKey::from(*e) != key)
+        .cloned()
+        .collect();
+    assert_eq!(wires.internal_connections(&nodes, &selected), remaining);
+    wires
+        .insert_between(&link.edge, link.previous, link.next)
+        .unwrap();
+    nodes.pop();
+    let selected: BTreeSet<_> = nodes.iter().map(|n| n.id).collect();
+    let expected: Vec<_> = data
+        .connections
+        .iter()
+        .filter(|e| selected.contains(&e.from_node) && selected.contains(&e.to_node))
+        .cloned()
+        .collect();
+    assert_eq!(wires.internal_connections(&nodes, &selected), expected);
+}

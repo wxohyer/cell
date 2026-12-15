@@ -76,10 +76,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let effective = self.session_edit_command(&request.command, request.expected)?;
         self.validate_request(effective.as_ref())?;
         self.authorize(&request.command.principal, "project.view")?;
-        refs::require(
-            request.expected == self.edit_cursor(),
-            "maintenance original cursor changed",
-        )?;
+        if request.expected != self.edit_cursor() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "maintenance original cursor changed",
+            ));
+        }
         let runtime = self
             .reference
             .as_ref()

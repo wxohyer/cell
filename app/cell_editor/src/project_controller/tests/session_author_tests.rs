@@ -93,18 +93,19 @@ fn actual_blueprint_adapter_accepts_in_memory_then_saves_and_reopens() {
     retire_controller_for_reopen(controller, session);
 
     let mut reopened = ProjectController::new();
+    reopened.set_isolated_user_state_provider_for_test(temporary.path().join("user-state"));
     let root = temporary.path().join("MemoryBlueprintHost.cell");
     let opened = reopened.open_session_project_for_test(&root, ProjectAccessMode::Writable);
+    let results = drain_scene_tasks(&mut reopened, opened);
     assert!(
-        drain_scene_tasks(&mut reopened, opened)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        results.iter().all(|outcome| outcome.error_code.is_none()),
+        "reopen project: {results:?}"
     );
     let opened = reopened.open_document(project, asset);
+    let results = drain_scene_tasks(&mut reopened, opened);
     assert!(
-        drain_scene_tasks(&mut reopened, opened)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        results.iter().all(|outcome| outcome.error_code.is_none()),
+        "reopen Blueprint: {results:?}"
     );
     assert_eq!(
         reopened

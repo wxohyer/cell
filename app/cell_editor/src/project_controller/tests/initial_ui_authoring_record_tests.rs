@@ -129,9 +129,7 @@ fn port(name: &str) -> SemanticValue {
 fn authoring_record_receipt_reloads_ui_and_blueprint_from_the_current_owner() {
     let base = std::env::var_os("CELL_UI_COMMAND_QA_ROOT")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            "/Volumes/App/codex/cell-parabola-initial-20261106/controller-record-tests".into()
-        });
+        .unwrap_or_else(std::env::temp_dir);
     std::fs::create_dir_all(&base).unwrap();
     let temp = tempfile::Builder::new()
         .prefix("generic-")
@@ -140,7 +138,7 @@ fn authoring_record_receipt_reloads_ui_and_blueprint_from_the_current_owner() {
     let mut controller = ProjectController::new();
     controller.set_product_user_state_provider_for_test(temp.path().join("user-state"));
     controller.set_author_interaction_active(true);
-    let created = controller.create_project(ProjectSelection::NativePath(
+    let created = controller.create_session_project_for_test(ProjectSelection::NativePath(
         temp.path()
             .join("Owner.cell")
             .to_string_lossy()

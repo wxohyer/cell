@@ -2,7 +2,7 @@ use super::*;
 #[cfg(feature = "memory-authoring-test")]
 #[test]
 fn recent_project_open_preserves_unsaved_assets_head_session_and_history() {
-    let (temp, mut controller) = controller_fixture("RecentGuard");
+    let (temp, mut controller) = session_controller_fixture("RecentGuard");
     let ui: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
         .parse()
         .unwrap();
@@ -45,7 +45,10 @@ fn recent_project_open_preserves_unsaved_assets_head_session_and_history() {
     ));
     let outcomes = drain_scene_tasks(&mut controller, result);
     assert!(
-        outcomes.iter().any(|o| o.status.contains("未保存作者状态")),
+        outcomes.iter().any(|o| matches!(
+            o.project_open,
+            Some(super::super::ProjectOpenFeedback::NeedsSave(_))
+        )),
         "{outcomes:?}"
     );
     assert!(ProjectSessionHandle::ptr_eq(
@@ -82,7 +85,7 @@ fn recent_project_open_accepts_published_initial_document_but_rejects_unsaved_cr
     }
 
     let name = "PublishedInitialDocument";
-    let (temporary, mut first) = controller_fixture(name);
+    let (temporary, mut first) = session_controller_fixture(name);
     let root = temporary.path().join(format!("{name}.cell"));
     let asset: AssetId = create_asset_for_test(&mut first, None, ProjectAssetTemplate::Blueprint)
         .parse()
@@ -92,13 +95,13 @@ fn recent_project_open_accepts_published_initial_document_but_rejects_unsaved_cr
     let initial = read_initial(&original, asset);
     assert_eq!(initial.saved_revision, None);
     assert_eq!(initial.document.revision, 0);
-    assert!(!initial.document.dirty);
-    assert!(!original.has_unsaved_author_changes().unwrap());
+    assert!(initial.document.dirty);
+    assert!(original.has_unsaved_author_changes().unwrap());
     assert!(
         !original
             .session_is_fully_published(project, original.edit_cursor().unwrap())
             .unwrap(),
-        "the accepted catalog creation is unsaved despite its clean initial body"
+        "the accepted initial document has not been published"
     );
     let history = original.history_state().unwrap();
     let cursor = original.edit_cursor().unwrap();
@@ -107,17 +110,18 @@ fn recent_project_open_accepts_published_initial_document_but_rejects_unsaved_cr
             original.as_ref(),
         )))
         .is_err(),
-        "a clean initial body cannot make accepted unsaved creation safe to switch"
+        "an unsaved creation must prevent a project switch"
     );
     assert_eq!(original.edit_cursor().unwrap(), cursor);
     assert_eq!(original.history_state().unwrap(), history);
 
-    // Save the actual catalog creation. SaveAll deliberately does not invent a
-    // body revision for an unchanged domain initial document.
+    // The Session publishes the initial body without creating an author edit.
     save_fixture_before_durable_operation(&mut first);
     let saved = read_initial(&original, asset);
-    assert_eq!(saved.saved_revision, None);
-    assert_eq!(saved.document, initial.document);
+    assert!(saved.saved_revision.is_some());
+    let mut clean = initial.document.clone();
+    clean.dirty = false;
+    assert_eq!(saved.document, clean);
     let path = original.current_catalog().unwrap().assets[&asset]
         .path
         .as_str()
@@ -141,9 +145,7 @@ fn recent_project_open_accepts_published_initial_document_but_rejects_unsaved_cr
     let mut cold = ProjectController::new();
     cold.set_user_state_root_for_test(temporary.path().join("cold-user-state"));
     let generation = cold.application_session_generation();
-    let opened = cold.open_project(ProjectSelection::NativePath(
-        root.to_string_lossy().into_owned(),
-    ));
+    let opened = cold.open_session_project_for_test(&root, ProjectAccessMode::Writable);
     let outcomes = drain_scene_tasks(&mut cold, opened);
     // ProjectOpened may defer its read-only activation probe while an original
     // reader owns the session. Natural polling resumes that same open's tail;
@@ -183,8 +185,8 @@ fn recent_project_open_accepts_published_initial_document_but_rejects_unsaved_cr
     assert!(!cold.authoring_activation_retry_pending());
     let source = cold.session.as_ref().unwrap().clone();
     let before_document = read_initial(&source, asset);
-    assert_eq!(before_document.saved_revision, None);
-    assert_eq!(before_document.document, initial.document);
+    assert_eq!(before_document.saved_revision, saved.saved_revision);
+    assert_eq!(before_document.document, clean);
     let cursor = source.edit_cursor().unwrap();
     assert!(source.session_is_fully_published(project, cursor).unwrap());
     let history = source.history_state().unwrap();
@@ -214,13 +216,13 @@ fn recent_project_open_accepts_published_initial_document_but_rejects_unsaved_cr
     let outcomes = drain_scene_tasks(&mut cold, opened);
     assert!(
         outcomes.iter().all(|outcome| outcome.error_code.is_none()),
-        "published metadata placeholder must pass formal lifecycle: {outcomes:?}"
+        "published initial document must pass formal lifecycle: {outcomes:?}"
     );
     assert_eq!(cold.current_project_id(), Some(target));
     assert_eq!(cold.application_session_generation(), target_generation + 1);
     assert_eq!(
         cold.production_authoring_mode().unwrap(),
-        ProjectAuthoringMode::Session
+        ProjectAuthoringMode::Document
     );
     assert!(!cold.authoring_activation_retry_pending());
     let completion = cold

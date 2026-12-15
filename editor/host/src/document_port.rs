@@ -1050,6 +1050,9 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
     ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
         Box::pin(async move {
             if let Some(ticket) = plan.document_project_result_ticket() {
+                // Before dispatch a stale plan is a definite conflict. Once apply
+                // starts, use its original ticket even if the revision has moved.
+                self.exact_project(ticket.project, ticket.expected_revision)?;
                 let result = self.session.apply_prepared_project_command(plan).await;
                 let result = crate::session_api::resolve_document_result(
                     self.session.as_ref(),

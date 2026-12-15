@@ -18,6 +18,17 @@ impl BlueprintAuthorForm {
         self.submitted = None;
     }
 
+    /// 仅消费原命令确认的同值结果。新的本地草稿仍由用户决定是否提交。
+    pub fn finish_unchanged_submission(&mut self, before: DeclarationContext) {
+        if self
+            .submitted
+            .as_ref()
+            .is_some_and(|submitted| submitted.context == before)
+        {
+            self.finish_submission();
+        }
+    }
+
     /// 仅在匹配的核心交付后调用；用该共享映像核验声明成员，不能从重绘或保存推断修改已被接受。
     pub fn accept_submission(
         &mut self,
@@ -131,15 +142,20 @@ impl BlueprintAuthorForm {
         if !matched {
             return false;
         }
+        self.finish_submission();
+        true
+    }
+    fn finish_submission(&mut self) {
+        let Some(submitted) = self.submitted.take() else {
+            return;
+        };
         // 即使前次提交成功，后续新建的本地草稿仍须保留。
         let unchanged = self.category == submitted.category && self.draft == submitted.draft;
-        self.submitted = None;
         if unchanged {
             self.dirty = false;
             self.complex = None;
             self.complex_error = None;
         }
-        true
     }
     pub fn new_functions_shared(
         context: DeclarationContext,

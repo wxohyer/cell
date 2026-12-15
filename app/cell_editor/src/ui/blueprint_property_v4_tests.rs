@@ -93,8 +93,8 @@ fn setup(app: &mut CellEditor) -> (NodeId, NodeId) {
         .unwrap()
         .document;
     assert_eq!((graph.nodes.len(), graph.connections.len()), (2, 1));
-    app.handle_blueprint_command("blueprint-save");
-    settle(app, None);
+    let saved = app.project_controller.save_project();
+    settle(app, Some(saved));
     assert!(!app.project_controller.blueprint_snapshot().unwrap().dirty);
     (begin, print)
 }
@@ -121,7 +121,7 @@ fn author(app: &CellEditor) -> (Vec<u8>, u64, bool) {
     )
 }
 
-fn text_control(app: &mut CellEditor) -> WidgetId {
+pub(super) fn text_control(app: &mut CellEditor) -> WidgetId {
     inspector_controls(app, "文本", ["blueprint-row-text"])[0]
 }
 
@@ -369,7 +369,7 @@ fn reference_property_v4_print_color_uses_picker_and_shared_rgba_command() {
     assert_eq!(color(&cold), rgba);
 }
 
-fn buffer(app: &CellEditor, input: WidgetId) -> (String, usize) {
+pub(super) fn buffer(app: &CellEditor, input: WidgetId) -> (String, usize) {
     app.declarative
         .runtime()
         .scene()
@@ -380,7 +380,7 @@ fn buffer(app: &CellEditor, input: WidgetId) -> (String, usize) {
         .unwrap()
 }
 
-fn draft(app: &mut CellEditor, input: WidgetId, value: &str) {
+pub(super) fn draft(app: &mut CellEditor, input: WidgetId, value: &str) {
     app.declarative
         .runtime_mut()
         .scene_mut()
@@ -406,7 +406,7 @@ fn draft(app: &mut CellEditor, input: WidgetId, value: &str) {
     app.process_frame(frame, SIZE);
 }
 
-fn confirm(app: &mut CellEditor, input: WidgetId, value: &str) {
+pub(super) fn confirm(app: &mut CellEditor, input: WidgetId, value: &str) {
     let mut frame = eui::UiFrame::default();
     frame.actions.push(
         eui::UiAction::new(input, eui::UiActionKind::Submitted)
@@ -416,7 +416,7 @@ fn confirm(app: &mut CellEditor, input: WidgetId, value: &str) {
     settle(app, None);
 }
 
-fn assert_canvas_label(app: &mut CellEditor, print: NodeId, expected: &str) {
+pub(super) fn assert_canvas_label(app: &mut CellEditor, print: NodeId, expected: &str) {
     let frame = app.update(&Default::default(), SIZE);
     let output = app.process_frame(frame, SIZE);
     assert!(

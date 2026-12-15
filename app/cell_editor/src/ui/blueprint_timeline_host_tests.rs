@@ -21,7 +21,7 @@ fn has_timeline_page(app: &CellEditor) -> bool {
 
 #[test]
 fn timeline_dock_survives_transient_invalid_dynamic_pin_edits_undo_and_save() {
-    let (_temporary, mut app, _) = fixture();
+    let (_temporary, mut app, _) = published_fixture();
     let timeline = create_node(&mut app, NodeTemplate::Timeline);
     let context = app.project_controller.blueprint_edit_context().unwrap();
 

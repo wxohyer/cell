@@ -145,8 +145,7 @@ impl ProjectController {
                 )
             });
         }
-        let mut result =
-            self.apply_blueprint_edit_inner(queued.action, Some(queued.request_id));
+        let mut result = self.apply_blueprint_edit_inner(queued.action, Some(queued.request_id));
         if result.error_code.is_some() {
             result.blueprint_failure = Some(super::BlueprintFailurePresentation {
                 context,
@@ -881,8 +880,17 @@ impl ProjectController {
                 "蓝图编辑上下文已改变，忽略旧操作",
             );
         }
-        // 先核对原图租约，再进入统一 SaveAll，首次保存新 owner 不走文档局部发布。
+        // 先核对原图租约。文档工程沿用工具栏的保存计划校验，不能连带发布其它资源。
         if matches!(action.kind, BlueprintEditKind::Save) {
+            #[cfg(feature = "memory-authoring-test")]
+            if let Err(error) = self.ensure_bound_authoring() {
+                return scene_port_outcome(error);
+            }
+            if let Some(session) = self.session.as_ref()
+                && session.document_session().is_some()
+            {
+                return self.dispatch_document_save(session.clone(), Some(action.context.asset));
+            }
             return self.save_project();
         }
         let asset = snapshot.asset;
@@ -1037,6 +1045,10 @@ impl ProjectController {
             document_revision: snapshot.document_revision,
         };
         let submission_binding = self.session_binding_generation;
+        let confirmed_semantic = matches!(
+            &command,
+            ProjectCommand::ApplySemanticAction { request, .. } if !request.dry_run
+        );
         let submission_request = match &command {
             ProjectCommand::ApplySemanticAction { request, .. } => Some(request.request_id),
             _ => None,
@@ -1200,6 +1212,21 @@ impl ProjectController {
                                 BlueprintSubmissionResult::Accepted {
                                     before: submission_before,
                                     cursor: None,
+                                }
+                            }
+                            Ok(result)
+                                if confirmed_semantic
+                                    && apply_started
+                                    && session.document_session().is_some()
+                                    && result.status == ProjectCommandStatus::Validated
+                                    && result.diagnostics.is_empty()
+                                    && result.revision == revision
+                                    && result.diff.from_revision == revision
+                                    && result.diff.to_revision == revision
+                                    && result.diff.changes.is_empty() =>
+                            {
+                                BlueprintSubmissionResult::Unchanged {
+                                    before: submission_before,
                                 }
                             }
                             // Before apply no mutation has been submitted, even on Busy.

@@ -434,6 +434,10 @@ pub enum BlueprintSubmissionResult {
         before: crate::blueprint_actions::BlueprintEditContext,
         cursor: Option<cell_project::ProjectEditCursor>,
     },
+    /// A confirmed document command validated the existing value without an author edit.
+    Unchanged {
+        before: crate::blueprint_actions::BlueprintEditContext,
+    },
     Rejected,
 }
 
@@ -759,7 +763,6 @@ impl ProjectTaskEvent {
         }
     }
 }
-
 
 impl Default for ProjectController {
     fn default() -> Self {

@@ -93,6 +93,23 @@ impl ProjectController {
             )));
             self.blueprint_author.fail_next_submission_delivery = false;
         }
+        // Document commands acknowledge the write before a separate owner read.
+        #[cfg(all(test, feature = "memory-authoring-test"))]
+        if self.blueprint_author.fail_next_submission_delivery
+            && let BlueprintTaskEvent::Loaded {
+                session: Some(source),
+                result,
+                ..
+            } = &mut event
+            && source.document_session().is_some()
+            && result.is_ok()
+        {
+            *result = Err(blueprint_failure(
+                ProjectSessionErrorCode::Busy,
+                "deterministic first presentation read failure",
+            ));
+            self.blueprint_author.fail_next_submission_delivery = false;
+        }
         let submission = match &mut event {
             BlueprintTaskEvent::Edited { submission, .. } => submission.take(),
             #[cfg(feature = "memory-authoring-test")]
@@ -971,12 +988,9 @@ impl ProjectController {
                             self.model.generation = applied.revision.value();
                             self.model.can_undo = applied.history.can_undo;
                             self.model.can_redo = applied.history.can_redo;
-                            if self
-                                .active_document()
-                                .is_some_and(|(asset, kind)| {
-                                    asset == key.1 && kind != EditorKind::Blueprint
-                                })
-                            {
+                            if self.active_document().is_some_and(|(asset, kind)| {
+                                asset == key.1 && kind != EditorKind::Blueprint
+                            }) {
                                 self.invalidate_scene_snapshot();
                                 self.invalidate_effect_author_projection();
                                 self.ui_author.refresh_requested = true;

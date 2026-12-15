@@ -1,11 +1,12 @@
 //! Current-format GUI confirmation projects author text without starting/remounting a run.
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+use crate::ui::blueprint_property_v4_tests::{
+    assert_canvas_label, buffer, confirm, draft, text_control,
+};
 use crate::ui::blueprint_tests::{fixture, settle};
 use crate::ui::*;
 use blueprint_editor::{NodeId, NodeProperty, NodeTemplate};
 use cell_semantics::SemanticValue;
-
-const SIZE: Vec2 = Vec2::new(1440., 1000.);
 
 fn edit(app: &mut CellEditor, kind: BlueprintEditKind) {
     let context = app.project_controller.blueprint_edit_context().unwrap();
@@ -71,8 +72,8 @@ fn setup(app: &mut CellEditor) -> (NodeId, NodeId) {
         .unwrap()
         .document;
     assert_eq!((graph.nodes.len(), graph.connections.len()), (2, 1));
-    app.handle_blueprint_command("blueprint-save");
-    settle(app, None);
+    let saved = app.project_controller.save_project();
+    settle(app, Some(saved));
     assert!(!app.project_controller.blueprint_snapshot().unwrap().dirty);
     (begin, print)
 }
@@ -89,142 +90,6 @@ fn author(app: &CellEditor) -> (Vec<u8>, u64, bool) {
         snapshot.document_revision,
         snapshot.dirty,
     )
-}
-
-fn text_control(app: &mut CellEditor) -> WidgetId {
-    let scene = app.declarative.runtime().scene();
-    app.inspector_host
-        .blueprint
-        .outputs_mut()
-        .into_iter()
-        .find_map(|output| {
-            let label = output.id("blueprint-row-label")?;
-            scene
-                .with_widget(label, |widget| {
-                    widget
-                        .as_any()
-                        .downcast_ref::<eui::Label>()
-                        .is_some_and(|label| label.text() == "文本")
-                })
-                .unwrap_or(false)
-                .then(|| output.id("blueprint-row-text").unwrap())
-        })
-        .expect("Print String Inspector text control")
-}
-
-fn buffer(app: &CellEditor, input: WidgetId) -> (String, usize) {
-    app.declarative
-        .runtime()
-        .scene()
-        .with_widget(input, |widget| {
-            let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
-            (input.text().to_owned(), input.cursor())
-        })
-        .unwrap()
-}
-
-fn draft(app: &mut CellEditor, input: WidgetId, value: &str) {
-    app.declarative
-        .runtime_mut()
-        .scene_mut()
-        .request_focus(input);
-    let frame = app.update(&Default::default(), SIZE);
-    app.process_frame(frame, SIZE);
-    app.declarative
-        .runtime_mut()
-        .scene_mut()
-        .with_widget_mut_preserving_structure(input, |widget| {
-            let input = widget
-                .as_any_mut()
-                .downcast_mut::<eui::TextInput>()
-                .unwrap();
-            input.set_text(value);
-            input.set_cursor(2);
-        });
-    let mut frame = eui::UiFrame::default();
-    frame.actions.push(
-        eui::UiAction::new(input, eui::UiActionKind::ValueChanged)
-            .with_value(eui::UiActionValue::Text(value.into())),
-    );
-    app.process_frame(frame, SIZE);
-}
-
-fn confirm(app: &mut CellEditor, input: WidgetId, value: &str) {
-    let mut frame = eui::UiFrame::default();
-    frame.actions.push(
-        eui::UiAction::new(input, eui::UiActionKind::Submitted)
-            .with_value(eui::UiActionValue::Text(value.into())),
-    );
-    app.process_frame(frame, SIZE);
-    settle(app, None);
-}
-
-fn assert_canvas_label(app: &mut CellEditor, print: NodeId, expected: &str) {
-    let frame = app.update(&Default::default(), SIZE);
-    let output = app.process_frame(frame, SIZE);
-    assert!(
-        app.application_run_ui.shared.borrow().is_none(),
-        "no Run/Stop refresh workaround"
-    );
-    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
-    let node = snapshot.document.node(print).unwrap();
-    assert_eq!(node.property.display_value(), expected);
-    let geometry = app.blueprint_views.canvas_geometry().unwrap();
-    let field = blueprint_editor_frontend::blueprint_paint::BlueprintPaint::value_rect(
-        node,
-        node.position,
-        geometry.origin,
-        geometry.scale,
-    )
-    .unwrap();
-    let inside = |glyph: &&cell_graphics::GlyphQuad| {
-        let center = (glyph.min + glyph.max) * 0.5;
-        center.x >= field.min.x
-            && center.x <= field.max.x
-            && center.y >= field.min.y
-            && center.y <= field.max.y
-    };
-    let actual: Vec<_> = output.mesh.glyphs.iter().filter(inside).copied().collect();
-    let font = app.declarative.runtime().scene().font_atlas();
-    let images = app.declarative.runtime().scene().image_atlas();
-    let mut font = font.borrow_mut();
-    let images = images.borrow();
-    let mut paint = eui::Renderer::new(&mut font, Some(&images));
-    paint.push_clip(geometry.bounds);
-    blueprint_editor_frontend::blueprint_paint::BlueprintPaint::draw_node(
-        &mut paint,
-        &snapshot.document,
-        geometry.bounds,
-        node,
-        true,
-        node.position,
-        (geometry.origin, geometry.scale),
-    );
-    let reference = paint.into_mesh();
-    let expected: Vec<_> = reference.glyphs.iter().filter(inside).copied().collect();
-    assert!(
-        !expected.is_empty(),
-        "the on-node text must be in the visible canvas"
-    );
-    assert_eq!(
-        actual.len(),
-        expected.len(),
-        "Canvas must paint the confirmed field, not an older mesh"
-    );
-    for (actual, expected) in actual.iter().zip(&expected) {
-        for (a, b) in [
-            (actual.min, expected.min),
-            (actual.max, expected.max),
-            (actual.uv_min, expected.uv_min),
-            (actual.uv_max, expected.uv_max),
-        ] {
-            assert!(
-                (a - b).length() < 0.02,
-                "Canvas glyph differs: {actual:?} != {expected:?}"
-            );
-        }
-        assert_eq!(actual.color, expected.color);
-    }
 }
 
 #[test]
@@ -277,6 +142,11 @@ fn p6_confirmed_other_property_preserves_focused_draft_and_original_lease() {
     let input = text_control(&mut app);
     draft(&mut app, input, "P6-FOCUSED-DRAFT");
     let draft_before = buffer(&app, input);
+    assert_eq!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(input)
+    );
+    assert_eq!(draft_before.0, "P6-FOCUSED-DRAFT");
     edit(
         &mut app,
         BlueprintEditKind::SetProperty {

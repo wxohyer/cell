@@ -357,10 +357,10 @@ fn declaration_acceptance_case(page: &str) {
     use blueprint_editor::{FunctionPurity, InterfaceVisibility, PinType};
     use cell_project::ProjectAuthorDocumentRequest;
 
-    let (_temporary, mut app, asset) = session_fixture();
+    let (_temporary, mut app, asset) = fixture();
     assert_eq!(
         app.project_controller.production_authoring_mode().unwrap(),
-        ProjectAuthoringMode::Session
+        ProjectAuthoringMode::Document
     );
     let other = create_asset(&mut app, ProjectAssetTemplate::Ui);
     // Explicit setup publication makes the later document-only save distinct
@@ -374,16 +374,19 @@ fn declaration_acceptance_case(page: &str) {
     open_from_menu(&mut app, page);
     let source = app.project_controller.automation_session().unwrap();
     let read_other = |source: &cell_project::ProjectSessionHandle| {
-        pollster::block_on(source.read_author_document(
-            ProjectAuthorDocumentRequest {
-                project: source.manifest().project_id,
-                asset: other,
-                expected_project_revision: cell_project::ProjectRevision::new(
-                    source.current_explorer_snapshot().unwrap().generation,
-                ),
-                max_bytes: 32 * 1024 * 1024,
-            },
-            cell_storage::OperationContext::default(),
+        let context = cell_storage::OperationContext::default();
+        let request = ProjectAuthorDocumentRequest {
+            project: source.manifest().project_id,
+            asset: other,
+            expected_project_revision: cell_project::ProjectRevision::new(
+                author_cursor(source).seq,
+            ),
+            max_bytes: 32 * 1024 * 1024,
+        };
+        pollster::block_on(cell_project::retry_immutable_session_read(
+            &context,
+            "read other dirty document",
+            || source.read_author_document(request.clone(), context.clone()),
         ))
         .unwrap()
     };
@@ -391,7 +394,11 @@ fn declaration_acceptance_case(page: &str) {
     assert!(other_before.document.dirty);
     let before = author_state(&app);
     assert!(!before.dirty);
-    let cursor = source.edit_cursor().unwrap();
+    let cursor = author_cursor(&source);
+    let saved = app
+        .project_controller
+        .document_state_for_test()
+        .saved_through;
     let expected_name = if page == FUNCTIONS {
         "DoubleValue"
     } else {
@@ -440,7 +447,7 @@ fn declaration_acceptance_case(page: &str) {
         before,
         "Draft must not modify accepted author state"
     );
-    assert_eq!(source.edit_cursor().unwrap(), cursor);
+    assert_eq!(author_cursor(&source), cursor);
     declaration_action(
         &mut app,
         page,
@@ -450,11 +457,18 @@ fn declaration_acceptance_case(page: &str) {
     );
     let accepted = author_state(&app);
     assert!(accepted.dirty);
-    assert_eq!(accepted.project_revision, before.project_revision);
+    assert_eq!(
+        accepted.project_revision.value(),
+        before.project_revision.value() + 1
+    );
     assert_eq!(accepted.document_revision, before.document_revision + 1);
-    assert_eq!(source.edit_cursor().unwrap().session, cursor.session);
-    assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 1);
-    assert_eq!(accepted.history.2, before.history.2 + 1);
+    assert_eq!(author_cursor(&source).session, cursor.session);
+    assert_eq!(author_cursor(&source).seq, cursor.seq + 1);
+    assert_eq!(
+        accepted.document_history.unwrap().undo_len,
+        before.document_history.unwrap().undo_len + 1
+    );
+    assert_eq!(accepted.history, before.history);
     let definition = accepted.definition.as_ref().unwrap();
     if page == FUNCTIONS {
         let function = definition
@@ -501,14 +515,14 @@ fn declaration_acceptance_case(page: &str) {
         })
         .unwrap();
     eprintln!(
-        "accepted sidebar: page={page} member={expected_name} pub={} doc={} -> {} seq={} -> {} undo={} -> {} options={options:?}",
+        "accepted sidebar: page={page} member={expected_name} author={} doc={} -> {} seq={} -> {} undo={} -> {} options={options:?}",
         accepted.project_revision.value(),
         before.document_revision,
         accepted.document_revision,
         cursor.seq,
-        source.edit_cursor().unwrap().seq,
-        before.history.2,
-        accepted.history.2
+        author_cursor(&source).seq,
+        before.document_history.unwrap().undo_len,
+        accepted.document_history.unwrap().undo_len
     );
     let form = if page == FUNCTIONS {
         app.blueprint_functions.as_ref().unwrap()
@@ -646,11 +660,18 @@ fn declaration_acceptance_case(page: &str) {
     assert!(app.blueprint_member_submission.is_none());
     app.handle_blueprint_command("blueprint-undo");
     settle(&mut app, None);
-    assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 2);
-    assert_eq!(source.history_state().unwrap().undo_len, before.history.2);
-    assert_eq!(source.history_state().unwrap().redo_len, 1);
+    assert_eq!(author_cursor(&source).seq, cursor.seq + 2);
     let undone = author_state(&app);
-    assert_eq!(undone.project_revision, before.project_revision);
+    assert_eq!(
+        undone.document_history.unwrap().undo_len,
+        before.document_history.unwrap().undo_len
+    );
+    assert_eq!(undone.document_history.unwrap().redo_len, 1);
+    assert_eq!(
+        undone.project_revision.value(),
+        before.project_revision.value() + 2
+    );
+    assert_eq!(undone.definition, before.definition);
     if page == FUNCTIONS {
         assert!(
             !undone
@@ -674,22 +695,29 @@ fn declaration_acceptance_case(page: &str) {
     }
     app.handle_blueprint_command("blueprint-redo");
     settle(&mut app, None);
-    assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 3);
+    assert_eq!(author_cursor(&source).seq, cursor.seq + 3);
+    let redone = author_state(&app);
+    assert_eq!(redone.document_history, accepted.document_history);
+    assert_eq!(redone.document_history.unwrap().redo_len, 0);
+    assert_eq!(redone.definition, accepted.definition);
     assert_eq!(
-        source.history_state().unwrap().undo_len,
-        before.history.2 + 1
+        redone.project_revision.value(),
+        before.project_revision.value() + 3
     );
-    assert_eq!(source.history_state().unwrap().redo_len, 0);
-    assert_eq!(author_state(&app).definition, accepted.definition);
-    eprintln!(
-        "sidebar history executed: page={page} undo_seq={} redo_seq={} pub={} unchanged",
-        cursor.seq + 2,
-        cursor.seq + 3,
-        before.project_revision.value()
+    assert_eq!(
+        app.project_controller
+            .document_state_for_test()
+            .saved_through,
+        saved
     );
-    app.handle_blueprint_command("blueprint-save");
-    settle(&mut app, None);
-    assert!(!author_state(&app).dirty);
+    assert_toolbar_save_requires_project(&mut app);
+    assert_eq!(author_state(&app), redone);
+    assert_eq!(
+        app.project_controller
+            .document_state_for_test()
+            .saved_through,
+        saved
+    );
     let other_after = read_other(&source);
     assert!(
         other_after.document.dirty,
@@ -701,7 +729,90 @@ fn declaration_acceptance_case(page: &str) {
         other_before.document.revision
     );
     assert_eq!(other_after.saved_revision, other_before.saved_revision);
-    assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 3);
+    assert_eq!(author_cursor(&source).seq, cursor.seq + 3);
+}
+
+#[cfg(feature = "memory-first-authoring")]
+fn assert_toolbar_save_requires_project(app: &mut CellEditor) {
+    use crate::project_controller::ProjectControllerErrorCode;
+    app.handle_blueprint_command("blueprint-save");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(outcome) = app.project_controller.poll_async() {
+            let rejected = outcome.error_code.is_some();
+            if rejected {
+                assert_eq!(
+                    outcome.error_code,
+                    Some(ProjectControllerErrorCode::Session(
+                        cell_project::ProjectSessionErrorCode::InvalidRequest
+                    )),
+                    "{outcome:?}"
+                );
+                assert!(outcome.status.contains("保存项目"), "{outcome:?}");
+            }
+            app.apply_project_outcome(outcome);
+            if rejected {
+                break;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "toolbar save must reject a non-isolated plan"
+        );
+        std::thread::yield_now();
+    }
+    settle(app, None);
+}
+
+#[cfg(feature = "memory-first-authoring")]
+#[test]
+fn sidebar_memory_toolbar_save_requires_an_existing_owner_and_preserves_its_history() {
+    let (_temporary, mut app, _) = fixture();
+    open_from_menu(&mut app, VARIABLES);
+    let initial = author_state(&app);
+    assert!(initial.dirty);
+    assert_toolbar_save_requires_project(&mut app);
+    assert_eq!(author_state(&app), initial);
+    let initialized = app.project_controller.save_project();
+    settle(&mut app, Some(initialized));
+    assert!(!author_state(&app).dirty);
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-name",
+        UiActionKind::ValueChanged,
+        UiActionValue::Text("OnlyChange".into()),
+    );
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-apply",
+        UiActionKind::Activated,
+        UiActionValue::None,
+    );
+    await_accepted_declaration(&mut app);
+    let accepted = author_state(&app);
+    assert!(accepted.dirty);
+    assert!(
+        accepted
+            .definition
+            .as_ref()
+            .unwrap()
+            .variables
+            .iter()
+            .any(|item| item.name == "OnlyChange")
+    );
+    app.handle_blueprint_command("blueprint-save");
+    settle(&mut app, None);
+    let published = author_state(&app);
+    assert!(!published.dirty);
+    assert_eq!(published.definition, accepted.definition);
+    assert_eq!(published.document_revision, accepted.document_revision);
+    assert_eq!(published.document_history, accepted.document_history);
+    let state = app.project_controller.document_state_for_test();
+    assert_eq!(state.saved_through, accepted.project_revision.value() + 1);
+    assert_eq!(state.author, state.saved_through);
+    assert!(!state.dirty);
 }
 
 #[cfg(feature = "memory-first-authoring")]
@@ -811,7 +922,7 @@ fn sidebar_memory_pending_submission_survives_unknown_and_unrelated_notification
 #[cfg(feature = "memory-first-authoring")]
 #[test]
 fn sidebar_memory_reconfirm_existing_value_does_not_leave_a_pending_lock() {
-    let (_temporary, mut app, _) = session_fixture();
+    let (_temporary, mut app, _) = fixture();
     open_from_menu(&mut app, VARIABLES);
     declaration_action(
         &mut app,
@@ -856,19 +967,64 @@ fn sidebar_memory_reconfirm_existing_value_does_not_leave_a_pending_lock() {
     );
     let source = app.project_controller.automation_session().unwrap();
     let before = author_state(&app);
-    let cursor = source.edit_cursor().unwrap();
-    declaration_action(
-        &mut app,
-        VARIABLES,
-        "member-apply",
-        UiActionKind::Activated,
-        UiActionValue::None,
+    let cursor = author_cursor(&source);
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    // Edit back to the original value. The form still owns a real Draft,
+    // and only the matching command's no-change result may retire it.
+    for name in ["TemporaryCounter", "ReconfirmCounter"] {
+        declaration_action(
+            &mut app,
+            VARIABLES,
+            "member-name",
+            UiActionKind::ValueChanged,
+            UiActionValue::Text(name.into()),
+        );
+    }
+    assert!(
+        app.blueprint_variables
+            .as_ref()
+            .unwrap()
+            .has_draft(app.declarative.runtime().scene())
     );
+    let release = app.project_controller.pause_writer_for_test();
+    let confirm = declaration_source(&mut app, VARIABLES, "member-apply");
+    let mut frame = UiFrame::default();
+    frame
+        .actions
+        .push(UiAction::new(confirm, UiActionKind::Activated));
+    app.process_frame(frame, SIZE);
+    let request = app.blueprint_member_pending_request_for_test().unwrap();
+    release.send(()).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(outcome) = app.project_controller.poll_async() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            let complete = outcome.blueprint_submission.is_some();
+            if let Some(receipt) = &outcome.blueprint_submission {
+                assert_eq!(receipt.request, request);
+                assert_eq!(
+                    receipt.result,
+                    crate::project_controller::BlueprintSubmissionResult::Unchanged {
+                        before: context
+                    }
+                );
+            }
+            app.apply_project_outcome(outcome);
+            if complete {
+                break;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing matching no-change receipt"
+        );
+        std::thread::yield_now();
+    }
     await_accepted_declaration(&mut app);
     eprintln!(
         "reconfirm: cursor={:?} -> {:?}, pending={}",
         cursor,
-        source.edit_cursor().unwrap(),
+        author_cursor(&source),
         app.blueprint_member_submission.is_some()
     );
     assert!(app.blueprint_member_submission.is_none());
@@ -878,12 +1034,8 @@ fn sidebar_memory_reconfirm_existing_value_does_not_leave_a_pending_lock() {
             .unwrap()
             .has_draft(app.declarative.runtime().scene())
     );
-    let after = author_state(&app);
-    assert_eq!(after.definition, before.definition);
-    assert_eq!(after.project_revision, before.project_revision);
-    assert_eq!(after.document_revision, before.document_revision + 1);
-    assert_eq!(after.history.2, before.history.2 + 1);
-    assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 1);
+    assert_eq!(author_state(&app), before);
+    assert_eq!(author_cursor(&source), cursor);
 }
 
 #[cfg(feature = "memory-first-authoring")]
@@ -989,7 +1141,7 @@ fn sidebar_memory_function_is_selectable_before_save_and_partial_save_keeps_othe
 fn sidebar_memory_accepted_receipt_waits_for_projection_without_replaying_command() {
     use std::sync::atomic::Ordering;
     for page in [FUNCTIONS, VARIABLES] {
-        let (_temporary, mut app, _) = session_fixture();
+        let (_temporary, mut app, _) = fixture();
         open_from_menu(&mut app, page);
         let name = if page == FUNCTIONS {
             "DelayedReceiptFunction"
@@ -1005,7 +1157,7 @@ fn sidebar_memory_accepted_receipt_waits_for_projection_without_replaying_comman
         );
         let source = app.project_controller.automation_session().unwrap();
         let before = author_state(&app);
-        let cursor = source.edit_cursor().unwrap();
+        let cursor = author_cursor(&source);
         let release_writer = app.project_controller.pause_writer_for_test();
         let confirm = declaration_source(&mut app, page, "member-apply");
         let mut frame = UiFrame::default();
@@ -1030,12 +1182,15 @@ fn sidebar_memory_accepted_receipt_waits_for_projection_without_replaying_comman
                     match &receipt.result {
                         crate::project_controller::BlueprintSubmissionResult::Accepted {
                             before: origin,
-                            cursor: Some(to),
+                            cursor: None,
                         } => {
                             assert_eq!(*origin, submitted_context);
+                            // The document receipt identifies the request. The original
+                            // session and the installed snapshot must agree on its cursor.
+                            let to = author_cursor(&source);
                             assert_eq!(to.session, cursor.session);
                             assert_eq!(to.seq, cursor.seq + 1);
-                            accepted_cursor = Some(*to);
+                            assert!(accepted_cursor.replace(to).is_none());
                         }
                         other => panic!(
                             "original declaration did not accept with its authoritative cursor: {other:?}"
@@ -1061,9 +1216,16 @@ fn sidebar_memory_accepted_receipt_waits_for_projection_without_replaying_comman
         }
         let accepted = author_state(&app);
         assert_eq!(accepted.document_revision, before.document_revision + 1);
-        assert_eq!(accepted.project_revision, before.project_revision);
-        assert_eq!(accepted.history.2, before.history.2 + 1);
-        assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 1);
+        assert_eq!(
+            accepted.project_revision.value(),
+            before.project_revision.value() + 1
+        );
+        assert_eq!(
+            accepted.document_history.unwrap().undo_len,
+            before.document_history.unwrap().undo_len + 1
+        );
+        assert_eq!(accepted.history, before.history);
+        assert_eq!(author_cursor(&source).seq, cursor.seq + 1);
         assert!(app.blueprint_member_submission.is_some());
         app.consume_blueprint_member_outcome(&ProjectControllerOutcome {
             status: "unrelated projection notification".into(),
@@ -1094,7 +1256,7 @@ fn sidebar_memory_accepted_receipt_waits_for_projection_without_replaying_comman
         };
         assert!(!form.has_draft(app.declarative.runtime().scene()));
         assert_eq!(author_state(&app), accepted);
-        assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 1);
+        assert_eq!(author_cursor(&source).seq, cursor.seq + 1);
         let dropdown = declaration_source(&mut app, page, "member-existing");
         assert!(app.declarative.runtime().scene().with_widget(dropdown, |widget| {
             let options = widget.as_any().downcast_ref::<eui::Select>().unwrap().options();
@@ -1195,7 +1357,7 @@ fn sidebar_memory_rejected_receipt_waits_for_projection_and_preserves_draft() {
 #[test]
 fn sidebar_memory_accepted_command_survives_failed_first_delivery_without_replay() {
     for page in [FUNCTIONS, VARIABLES] {
-        let (_temporary, mut app, _) = session_fixture();
+        let (_temporary, mut app, _) = fixture();
         open_from_menu(&mut app, page);
         declaration_action(
             &mut app,
@@ -1206,7 +1368,7 @@ fn sidebar_memory_accepted_command_survives_failed_first_delivery_without_replay
         );
         let source = app.project_controller.automation_session().unwrap();
         let before = author_state(&app);
-        let cursor = source.edit_cursor().unwrap();
+        let cursor = author_cursor(&source);
         app.project_controller
             .fail_next_blueprint_submission_delivery_for_test();
         let release = app.project_controller.pause_writer_for_test();
@@ -1216,23 +1378,47 @@ fn sidebar_memory_accepted_command_survives_failed_first_delivery_without_replay
             .actions
             .push(UiAction::new(confirm, UiActionKind::Activated));
         app.process_frame(frame, SIZE);
+        let request = app.blueprint_member_pending_request_for_test().unwrap();
         release.send(()).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let mut saw_accepted_without_projection = false;
-        while !saw_accepted_without_projection {
+        let mut accepted = false;
+        loop {
             if let Some(outcome) = app.project_controller.poll_async_without_publication() {
-                saw_accepted_without_projection = outcome
-                    .blueprint_submission
-                    .as_deref()
-                    .is_some_and(|receipt| {
+                if let Some(receipt) = &outcome.blueprint_submission {
+                    assert_eq!(receipt.request, request);
+                    assert!(matches!(
+                        receipt.result,
+                        crate::project_controller::BlueprintSubmissionResult::Accepted { .. }
+                    ));
+                    assert!(!accepted);
+                    accepted = true;
+                }
+                let failed_delivery = outcome.error_code.is_some();
+                if failed_delivery {
+                    assert!(accepted);
+                    assert!(
                         matches!(
-                            receipt.result,
-                            crate::project_controller::BlueprintSubmissionResult::Accepted { .. }
-                        )
-                    })
-                    && !outcome.model_changed;
-                assert!(outcome.error_code.is_none(), "{outcome:?}");
+                            outcome.error_code,
+                            Some(
+                                crate::project_controller::ProjectControllerErrorCode::Session(
+                                    cell_project::ProjectSessionErrorCode::Busy
+                                )
+                            )
+                        ),
+                        "{outcome:?}"
+                    );
+                    assert!(
+                        outcome
+                            .status
+                            .contains("deterministic first presentation read failure"),
+                        "{outcome:?}"
+                    );
+                    assert!(!outcome.model_changed && !outcome.discard_submitted_edit);
+                }
                 app.apply_project_outcome(outcome);
+                if failed_delivery {
+                    break;
+                }
             }
             assert!(
                 std::time::Instant::now() < deadline,
@@ -1240,14 +1426,25 @@ fn sidebar_memory_accepted_command_survives_failed_first_delivery_without_replay
             );
             std::thread::yield_now();
         }
-        assert!(app.blueprint_member_submission.is_some());
+        assert_eq!(
+            app.blueprint_member_pending_request_for_test(),
+            Some(request)
+        );
+        assert_eq!(author_cursor(&source).seq, cursor.seq + 1);
         await_accepted_declaration(&mut app);
         settle(&mut app, None);
         let after = author_state(&app);
         assert_eq!(after.document_revision, before.document_revision + 1);
-        assert_eq!(after.project_revision, before.project_revision);
-        assert_eq!(after.history.2, before.history.2 + 1);
-        assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 1);
+        assert_eq!(
+            after.project_revision.value(),
+            before.project_revision.value() + 1
+        );
+        assert_eq!(
+            after.document_history.unwrap().undo_len,
+            before.document_history.unwrap().undo_len + 1
+        );
+        assert_eq!(after.history, before.history);
+        assert_eq!(author_cursor(&source).seq, cursor.seq + 1);
         assert!(app.blueprint_member_submission.is_none());
         let dropdown = declaration_source(&mut app, page, "member-existing");
         assert!(

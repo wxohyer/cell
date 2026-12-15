@@ -112,8 +112,8 @@ fn escape_cancels_library_input_without_author_changes_or_delayed_blur_submissio
     editor.select_blueprint_nodes_from_ui(vec![node], Some(node));
     settle(&mut editor, None);
     assert!(editor.tool_view_visible("properties"));
-    editor.handle_blueprint_command("blueprint-save");
-    settle(&mut editor, None);
+    let saved = editor.project_controller.save_project();
+    settle(&mut editor, Some(saved));
     let input = field_input(&mut editor, "t");
     let other = field_input(&mut editor, "a");
     let before = editor

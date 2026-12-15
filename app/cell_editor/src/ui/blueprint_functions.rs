@@ -20,6 +20,7 @@ pub(super) enum MemberPage {
 #[derive(Clone, Copy, PartialEq)]
 enum MemberTerminal {
     Accepted,
+    Unchanged,
     Rejected,
 }
 pub(super) struct MemberSubmission {
@@ -186,8 +187,15 @@ impl CellEditor {
                         .receipt
                         .or_else(|| self.project_controller.blueprint_applied_receipt());
                 }
+                crate::project_controller::BlueprintSubmissionResult::Unchanged { before }
+                    if pending.terminal.is_none()
+                        && receipt.binding_generation == pending.generation
+                        && pending.before.graph_context() == Some(before) =>
+                {
+                    pending.terminal = Some(MemberTerminal::Unchanged);
+                }
                 crate::project_controller::BlueprintSubmissionResult::Rejected
-                    if pending.terminal != Some(MemberTerminal::Accepted) =>
+                    if pending.terminal.is_none() =>
                 {
                     pending.terminal = Some(MemberTerminal::Rejected);
                     pending.rejection = Some(outcome.status.clone());
@@ -240,6 +248,7 @@ impl CellEditor {
         ) {
             let result = match terminal {
                 MemberTerminal::Rejected => Err(pending.rejection.clone().unwrap_or_default()),
+                MemberTerminal::Unchanged => Ok(()),
                 MemberTerminal::Accepted => {
                     let Some((before, _)) = pending.accepted else {
                         return;
@@ -264,8 +273,12 @@ impl CellEditor {
             }
             return;
         }
-        if terminal == MemberTerminal::Rejected {
+        if matches!(
+            terminal,
+            MemberTerminal::Rejected | MemberTerminal::Unchanged
+        ) {
             let page = pending.page;
+            let before = pending.before;
             self.blueprint_member_submission = None;
             let form = match page {
                 MemberPage::Functions => self.blueprint_functions.as_mut(),
@@ -273,7 +286,11 @@ impl CellEditor {
                 MemberPage::FunctionTree | MemberPage::VariableTree => unreachable!(),
             };
             if let Some(form) = form {
-                form.reject_submission();
+                if terminal == MemberTerminal::Unchanged {
+                    form.finish_unchanged_submission(before);
+                } else {
+                    form.reject_submission();
+                }
             }
             return;
         }

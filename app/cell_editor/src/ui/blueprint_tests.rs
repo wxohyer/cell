@@ -95,6 +95,22 @@ pub(super) fn fixture() -> (tempfile::TempDir, CellEditor, db::AssetId) {
     fixture_with_create(ProjectController::create_project)
 }
 
+// Publish the creation separately so the toolbar exercises an isolated
+// document save and cannot accidentally pass by saving the whole project.
+fn published_fixture() -> (tempfile::TempDir, CellEditor, db::AssetId) {
+    let (temporary, mut editor, asset) = fixture();
+    let saved = editor.project_controller.save_project();
+    settle(&mut editor, Some(saved));
+    assert!(
+        !editor
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .dirty
+    );
+    (temporary, editor, asset)
+}
+
 // Project-wide Accepted cursors, scoped saves and idle publication belong to
 // Session. Ordinary workbench fixtures use the document project entrypoint.
 #[cfg(feature = "memory-authoring-test")]
@@ -756,7 +772,7 @@ fn accepted_move_keeps_pose_when_real_host_selects_another_node() {
 
 #[test]
 fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() {
-    let (temporary, mut editor, asset) = fixture();
+    let (temporary, mut editor, asset) = published_fixture();
     let baseline = nodes(&editor);
     assert!(!baseline.is_empty());
     let value = drag_create(&mut editor, NodeTemplate::Boolean);
@@ -864,7 +880,7 @@ fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() 
 
 #[test]
 fn declared_inspector_title_uses_the_host_command_and_survives_save_reopen() {
-    let (temporary, mut editor, asset) = fixture();
+    let (temporary, mut editor, asset) = published_fixture();
     let node = create_node(&mut editor, NodeTemplate::Boolean);
     editor.select_blueprint_nodes_from_ui(vec![node], Some(node));
     settle(&mut editor, None);
@@ -1959,7 +1975,7 @@ fn branch_key(collector: &mut UiInputCollector, pressed: bool) {
 #[test]
 fn branch_hotkey_creates_once_at_pointer_in_separate_or_combined_frames() {
     for split in [false, true] {
-        let (temporary, mut editor, asset) = fixture();
+        let (temporary, mut editor, asset) = published_fixture();
         let before = nodes(&editor);
         let before_revision = editor
             .project_controller

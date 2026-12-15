@@ -609,10 +609,9 @@ fn selection_bounds(document: &BlueprintEditor, nodes: &[NodeId]) -> Option<([f3
         let node = document.node(*id)?;
         min.x = min.x.min(node.position.x);
         min.y = min.y.min(node.position.y);
-        max.x = max
-            .x
-            .max(node.position.x + BlueprintPaint::projected_size(node).x);
-        max.y = max.y.max(node.position.y + node.size.y);
+        let size = BlueprintPaint::projected_size(node);
+        max.x = max.x.max(node.position.x + size.x);
+        max.y = max.y.max(node.position.y + size.y);
     }
     min -= Vec2::new(24., 44.);
     max += Vec2::splat(24.);

@@ -178,7 +178,7 @@ impl BlueprintPaint {
         scale: f32,
     ) -> Option<Rect> {
         if node.template == NodeTemplate::MathExpression {
-            let rect = Self::formula_rect(node)?;
+            let rect = Self::formula_rect(node);
             let offset = origin + position * scale;
             return Some(Rect::from_min_max(
                 offset + rect.min * scale,
@@ -393,7 +393,8 @@ mod tests {
         let size = BlueprintPaint::projected_size(node);
         let area = BlueprintPaint::value_rect(node, node.position, Vec2::ZERO, 1.).unwrap();
         assert_eq!((area.min + area.max) * 0.5, node.position + size * 0.5);
-        assert!(area.min.y >= node.position.y + HEADER_HEIGHT);
+        assert!(!BlueprintPaint::has_standard_header(node));
+        assert!(area.min.y >= node.position.y + 6.);
         assert!(area.min.x >= node.position.x + 60.);
         assert!(area.max.x <= node.position.x + size.x - 60.);
     }

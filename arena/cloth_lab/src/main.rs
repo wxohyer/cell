@@ -1,6 +1,6 @@
 use cloth_lab::{
     clock::STEP_SECONDS,
-    sim::{Fabric, Preset, Simulation},
+    sim::{AIRBAG_MAX_TARGET, AIRBAG_MIN_TARGET, Fabric, Preset, Simulation},
 };
 use std::{path::PathBuf, time::Instant};
 
@@ -19,11 +19,17 @@ struct Scene {
     preset: Preset,
     fabric: Fabric,
     contact: bool,
+    pressure: Option<f32>,
 }
 
 impl Scene {
     fn simulation(self) -> Simulation {
-        Simulation::with_self_contact(self.preset, self.fabric, self.contact)
+        let mut simulation = Simulation::with_self_contact(self.preset, self.fabric, self.contact);
+        if let Some(target) = self.pressure {
+            let accepted = simulation.set_pressure_target(target);
+            debug_assert!(accepted, "validated pressure target rejected by airbag");
+        }
+        simulation
     }
 }
 
@@ -48,11 +54,14 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
         preset: Preset::Drape,
         fabric: Fabric::Satin,
         contact: true,
+        pressure: None,
     };
     let mut backend = Backend::Cpu;
     let mut image = None;
     let mut max_frames = None;
     let mut live_gpu = false;
+    let mut no_fold_contact = false;
+    let mut no_coupling = false;
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--help" | "-h" => return Ok(None),
@@ -61,7 +70,9 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
                     Some("drape") => Preset::Drape,
                     Some("jelly") => Preset::Jelly,
                     Some("fold") => Preset::Fold,
-                    _ => return Err("preset must be drape, jelly, or fold".into()),
+                    Some("airbag") => Preset::Airbag,
+                    Some("coupled") => Preset::Coupled,
+                    _ => return Err("preset must be drape, jelly, fold, airbag, or coupled".into()),
                 };
             }
             "--backend" => {
@@ -72,7 +83,16 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
                     _ => return Err("backend must be cpu, gpu, or compare".into()),
                 };
             }
-            "--no-self-contact" => scene.contact = false,
+            "--no-self-contact" => no_fold_contact = true,
+            "--no-coupling" => no_coupling = true,
+            "--pressure-ratio" => {
+                scene.pressure = Some(
+                    args.next()
+                        .and_then(|v| v.parse().ok())
+                        .filter(|p| (AIRBAG_MIN_TARGET..=AIRBAG_MAX_TARGET).contains(p))
+                        .ok_or("pressure-ratio must be finite and between 0.60 and 1.45")?,
+                );
+            }
             "--live-gpu" => live_gpu = true,
             "--fabric" => {
                 scene.fabric = match args.next().as_deref() {
@@ -105,9 +125,16 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
             _ => return Err(format!("unknown argument: {flag}")),
         }
     }
-    if !scene.contact && scene.preset != Preset::Fold {
+    if no_fold_contact && scene.preset != Preset::Fold {
         return Err("--no-self-contact is only available for the fold preset".into());
     }
+    if no_coupling && scene.preset != Preset::Coupled {
+        return Err("--no-coupling is only available for the coupled preset".into());
+    }
+    if scene.pressure.is_some() && scene.preset != Preset::Airbag {
+        return Err("--pressure-ratio is only available for the airbag preset".into());
+    }
+    scene.contact = !no_fold_contact && !no_coupling;
     if live_gpu {
         if scene.preset != Preset::Drape || backend != Backend::Cpu {
             return Err("--live-gpu is a separate drape viewer mode; omit --backend".into());
@@ -174,7 +201,7 @@ fn run_cpu(mut sim: Simulation, steps: usize) -> Result<Simulation, String> {
     let finite = sim.positions.iter().all(|p| p.is_finite());
     let (candidates, contacts, overflows) = sim.self_contact_metrics();
     println!(
-        "backend=CPU preset={:?} fabric={:?} ticks={steps} vertices={} triangles={} finite={finite} cpu_p95_ms={p95:.4} rollbacks={} volume_ratio={:?} self_contact={} peak_candidates={candidates} contact_projections={contacts} overflows={overflows}",
+        "backend=CPU preset={:?} fabric={:?} ticks={steps} vertices={} triangles={} finite={finite} cpu_p95_ms={p95:.4} rollbacks={} volume_ratio={:?} self_contact={} coupling={} pressure_target={:?} peak_candidates={candidates} contact_projections={contacts} overflows={overflows}",
         sim.preset(),
         sim.fabric(),
         sim.positions.len(),
@@ -182,7 +209,12 @@ fn run_cpu(mut sim: Simulation, steps: usize) -> Result<Simulation, String> {
         sim.rollbacks(),
         sim.volume_ratio(),
         sim.self_contact_enabled(),
+        sim.coupling_enabled(),
+        sim.pressure_target(),
     );
+    if let Some((cloth_mid_y, jelly_mean_y)) = sim.coupled_heights() {
+        println!("coupled_fixture cloth_mid_y_m={cloth_mid_y:.5} jelly_mean_y_m={jelly_mean_y:.5}");
+    }
     if !finite || sim.rollbacks() > 0 {
         return Err("reference run did not stay valid on every tick".into());
     }
@@ -269,22 +301,16 @@ fn run() -> Result<(), String> {
     match options(std::env::args().skip(1))? {
         None => {
             println!(
-                "cloth_lab [--preset drape|jelly|fold] [--fabric satin|cotton] [--backend cpu|gpu|compare | --live-gpu] [--steps N] [--capture output.png] [--no-self-contact] [--window-frames N]"
+                "cloth_lab [--preset drape|jelly|fold|airbag|coupled] [--fabric satin|cotton] [--backend cpu|gpu|compare | --live-gpu] [--steps N] [--capture output.png] [--no-self-contact | --no-coupling] [--pressure-ratio 0.60..1.45] [--window-frames N]"
             );
             println!(
-                "1/2/3 preset • H fold self-contact • Space pause • N single step • R reset • M fabric • G drape backend • C camera"
+                "1–5 preset • H contact on/off • Up/Down airbag target • Space pause • N single step • R reset • M fabric • G drape backend • C camera"
             );
             Ok(())
         }
         Some(Mode::Window(scene, max_frames, live_gpu)) => {
             #[cfg(feature = "viewer")]
-            return native::run(
-                scene.preset,
-                scene.fabric,
-                scene.contact,
-                max_frames,
-                live_gpu,
-            );
+            return native::run(scene, max_frames, live_gpu);
             #[cfg(not(feature = "viewer"))]
             {
                 let _ = (scene, max_frames, live_gpu);
@@ -415,6 +441,33 @@ mod tests {
         assert!(parse("--live-gpu --backend gpu").is_err());
         assert!(parse("--preset jelly --live-gpu").is_err());
         assert!(parse("--live-gpu --capture x.png --steps 241").is_err());
+    }
+
+    #[test]
+    fn airbag_and_coupling_controls_are_bounded_and_scoped() {
+        assert!(
+            matches!(parse("--preset airbag --pressure-ratio 1.30 --steps 30"),
+            Ok(Some(Mode::Headless { scene: Scene { preset: Preset::Airbag, pressure: Some(p), .. }, .. }))
+            if p == 1.30)
+        );
+        assert!(matches!(
+            parse("--preset coupled --no-coupling"),
+            Ok(Some(Mode::Window(
+                Scene {
+                    preset: Preset::Coupled,
+                    contact: false,
+                    ..
+                },
+                _,
+                false
+            )))
+        ));
+        assert!(parse("--preset airbag --pressure-ratio NaN").is_err());
+        assert!(parse("--preset airbag --pressure-ratio 8").is_err());
+        assert!(parse("--preset coupled --pressure-ratio 0.8").is_err());
+        assert!(parse("--preset airbag --no-coupling").is_err());
+        assert!(parse("--preset coupled --no-self-contact").is_err());
+        assert!(parse("--preset coupled --live-gpu").is_err());
     }
 
     #[test]

@@ -2,6 +2,12 @@
 use crate::self_contact::{Contact, ContactStats};
 use glam::Vec3;
 
+mod airbag;
+mod coupled;
+pub use coupled::{COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, COUPLED_SIDE};
+pub const AIRBAG_MIN_TARGET: f32 = 0.60;
+pub const AIRBAG_MAX_TARGET: f32 = 1.45;
+
 pub const FLOOR_Y: f32 = 0.0;
 pub const SPHERE_CENTER: Vec3 = Vec3::new(0.0, 0.94, 0.0);
 pub const SPHERE_RADIUS: f32 = 0.77;
@@ -14,6 +20,8 @@ pub enum Preset {
     Drape,
     Jelly,
     Fold,
+    Airbag,
+    Coupled,
 }
 
 impl Preset {
@@ -21,7 +29,8 @@ impl Preset {
         match self {
             Self::Drape => Some(CLOTH_SIDE),
             Self::Fold => Some(FOLD_SIDE),
-            Self::Jelly => None,
+            Self::Coupled => Some(COUPLED_SIDE),
+            Self::Jelly | Self::Airbag => None,
         }
     }
 }
@@ -146,6 +155,7 @@ pub struct Simulation {
     grab: Option<(usize, Vec3)>,
     rollbacks: u32,
     self_contact: Option<Contact>,
+    airbag: Option<airbag::Airbag>,
     peak_candidates: usize,
     contact_projections: u64,
 }
@@ -174,12 +184,15 @@ impl Simulation {
             grab: None,
             rollbacks: 0,
             self_contact: None,
+            airbag: None,
             peak_candidates: 0,
             contact_projections: 0,
         };
         match preset {
             Preset::Drape => sim.sheet(CLOTH_SIDE),
             Preset::Jelly => sim.jelly(),
+            Preset::Airbag => sim.airbag(),
+            Preset::Coupled => sim.coupled(enable_contact),
             Preset::Fold => {
                 sim.sheet(FOLD_SIDE);
                 if enable_contact {
@@ -204,11 +217,56 @@ impl Simulation {
     }
 
     pub fn reset(&mut self) {
-        *self = Self::with_self_contact(self.preset, self.fabric, self.self_contact_enabled());
+        let pressure = self.pressure_target();
+        *self = Self::with_self_contact(self.preset, self.fabric, self.self_contact.is_some());
+        if let Some(target) = pressure {
+            self.set_pressure_target(target);
+        }
     }
 
     pub fn self_contact_enabled(&self) -> bool {
-        self.self_contact.is_some()
+        self.preset == Preset::Fold && self.self_contact.is_some()
+    }
+
+    pub fn coupling_enabled(&self) -> bool {
+        self.preset == Preset::Coupled && self.self_contact.is_some()
+    }
+
+    /// Height of the centre cloth point and arithmetic mean of jelly node heights.
+    pub fn coupled_heights(&self) -> Option<(f32, f32)> {
+        if self.preset != Preset::Coupled {
+            return None;
+        }
+        let cloth_nodes = COUPLED_SIDE * COUPLED_SIDE;
+        let middle = COUPLED_SIDE / 2;
+        let cloth_y = self.positions.get(middle * COUPLED_SIDE + middle)?.y;
+        let jelly = self.positions.get(cloth_nodes..)?;
+        (!jelly.is_empty()).then(|| {
+            (
+                cloth_y,
+                jelly.iter().map(|p| p.y).sum::<f32>() / jelly.len() as f32,
+            )
+        })
+    }
+
+    pub fn pressure_target(&self) -> Option<f32> {
+        self.airbag.as_ref().map(airbag::Airbag::target_ratio)
+    }
+
+    /// Dimensionless target volume / rest volume, not a pressure in pascals.
+    pub fn set_pressure_target(&mut self, target: f32) -> bool {
+        if let Some(shell) = &mut self.airbag
+            && (AIRBAG_MIN_TARGET..=AIRBAG_MAX_TARGET).contains(&target)
+        {
+            shell.set_target_ratio(target);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_pinned(&self, vertex: usize) -> bool {
+        self.inv_mass.get(vertex) == Some(&0.0)
     }
 
     pub fn self_contact_metrics(&self) -> (usize, u64, u32) {
@@ -250,7 +308,9 @@ impl Simulation {
     }
 
     pub fn set_grab(&mut self, grab: Option<(usize, Vec3)>) {
-        self.grab = grab.filter(|&(i, target)| i < self.positions.len() && target.is_finite());
+        self.grab = grab.filter(|&(i, target)| {
+            i < self.positions.len() && !self.is_pinned(i) && target.is_finite()
+        });
     }
 
     pub fn rollbacks(&self) -> u32 {
@@ -258,6 +318,9 @@ impl Simulation {
     }
 
     pub fn volume_ratio(&self) -> Option<f32> {
+        if let Some(shell) = &self.airbag {
+            return Some(shell.volume_ratio(&self.positions));
+        }
         if self.tets.is_empty() {
             return None;
         }
@@ -293,14 +356,30 @@ impl Simulation {
 
     fn advance(&mut self, h: f32) -> bool {
         let inv_h2 = 1.0 / (h * h);
-        let cloth = self.preset.sheet_side().is_some();
+        let cloth_count = self.preset.sheet_side().map_or(0, |side| side * side);
+        let shell = self.preset == Preset::Airbag;
+        let cloth_vertex = |i: usize| i < cloth_count || shell;
         let sphere = self.preset == Preset::Drape;
         let fabric_friction = self.fabric.params().friction;
-        let damping = 1.0 / (1.0 + h * if cloth { 0.65 } else { 0.95 });
+        let cloth_damping = 1.0 / (1.0 + h * 0.65);
+        let solid_damping = 1.0 / (1.0 + h * 0.95);
         self.prev.copy_from_slice(&self.positions);
-        for (p, v) in self.positions.iter_mut().zip(&mut self.velocity) {
+        for (i, (p, v)) in self
+            .positions
+            .iter_mut()
+            .zip(&mut self.velocity)
+            .enumerate()
+        {
+            if self.inv_mass[i] == 0.0 {
+                *v = Vec3::ZERO;
+                continue;
+            }
             v.y -= 9.81 * h;
-            *v *= damping;
+            *v *= if cloth_vertex(i) {
+                cloth_damping
+            } else {
+                solid_damping
+            };
             *p += h * *v;
         }
         for edge in &mut self.edges {
@@ -309,6 +388,9 @@ impl Simulation {
         for tet in &mut self.tets {
             tet.lambda = 0.0;
         }
+        if let Some(shell) = &mut self.airbag {
+            shell.begin_substep();
+        }
         // Limit kinematic motion per substep, not per solver iteration.
         let grab = self.grab.map(|(i, target)| {
             (
@@ -316,7 +398,11 @@ impl Simulation {
                 self.prev[i] + (target - self.prev[i]).clamp_length_max(3.0 * h),
             )
         });
-        let iterations = if cloth { 3 } else { 4 };
+        let iterations = if matches!(self.preset, Preset::Drape | Preset::Fold) {
+            3
+        } else {
+            4
+        };
         for _ in 0..iterations {
             for edge in &mut self.edges {
                 edge.solve(&mut self.positions, &self.inv_mass, inv_h2);
@@ -324,10 +410,16 @@ impl Simulation {
             for tet in &mut self.tets {
                 tet.solve(&mut self.positions, &self.inv_mass, inv_h2);
             }
+            if let Some(shell) = &mut self.airbag {
+                shell.solve(&mut self.positions, &self.inv_mass, inv_h2);
+            }
             if let Some((i, pos)) = grab {
                 self.positions[i] = pos;
             }
-            for (p, &old) in self.positions.iter_mut().zip(&self.prev) {
+            for (i, (p, &old)) in self.positions.iter_mut().zip(&self.prev).enumerate() {
+                if self.inv_mass[i] == 0.0 {
+                    continue;
+                }
                 if sphere {
                     let d = *p - SPHERE_CENTER;
                     let radius = SPHERE_RADIUS + SHELL;
@@ -336,7 +428,7 @@ impl Simulation {
                         contact(p, old, normal, radius - d.length(), fabric_friction);
                     }
                 }
-                let depth = FLOOR_Y + if cloth { SHELL } else { 0.0 } - p.y;
+                let depth = FLOOR_Y + if cloth_vertex(i) { SHELL } else { 0.0 } - p.y;
                 if depth > 0.0 {
                     contact(p, old, Vec3::Y, depth, 0.32);
                 }
@@ -357,8 +449,11 @@ impl Simulation {
                 .contact_projections
                 .saturating_add((vertex_face + edge_edge) as u64);
             // Restore the unilateral floor after an inter-layer correction.
-            for (p, &old) in self.positions.iter_mut().zip(&self.prev) {
-                let depth = FLOOR_Y + SHELL - p.y;
+            for (i, (p, &old)) in self.positions.iter_mut().zip(&self.prev).enumerate() {
+                if self.inv_mass[i] == 0.0 {
+                    continue;
+                }
+                let depth = FLOOR_Y + if cloth_vertex(i) { SHELL } else { 0.0 } - p.y;
                 if depth > 0.0 {
                     contact(p, old, Vec3::Y, depth, 0.32);
                 }
@@ -380,6 +475,10 @@ impl Simulation {
         self.tets
             .iter()
             .all(|t| volume(t.ids.map(|i| self.positions[i])) > t.rest * 1e-4)
+            && self
+                .airbag
+                .as_ref()
+                .is_none_or(|shell| shell.is_valid(&self.positions))
     }
 
     fn add_edge(&mut self, i: usize, j: usize, rest: f32, stiffness: f32) {

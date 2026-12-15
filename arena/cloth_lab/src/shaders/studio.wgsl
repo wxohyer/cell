@@ -1,5 +1,5 @@
 // The same positions feed the sun and camera passes, including both sides of
-// the thin cloth. Material IDs: floor 0, collision proxy 1, satin 2, cotton 2.25, gel 3.
+// the thin cloth. IDs: floor 0, proxy 1, brass 1.25, satin 2, cotton 2.25, gel 3, nylon 4.
 struct Frame {
     camera_vp: mat4x4<f32>,
     light_vp: mat4x4<f32>,
@@ -92,6 +92,7 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
     let grid = 1.0 - smoothstep(0.0, 1.0, min(grid_dist.x, grid_dist.y));
     let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
     let aa = max(fwidth(edge), 0.0003);
+    let stitch_aa = min(0.1, max(fwidth(uv.x), 0.002));
     let weave = uv * 160.0;
     let threads = sin(6.283185 * weave.x) * sin(6.283185 * weave.y);
     let filtering = 1.0 - smoothstep(0.12, 0.38, length(fwidth(weave)));
@@ -101,7 +102,7 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
         let ground = vec3(0.15, 0.189, 0.235) + 0.022 * grid;
         rgb = mix(vec3(0.027, 0.040, 0.063), ground * (0.36 + 0.64 * sun), near);
     } else if (id < 1.5) {
-        let base = vec3(0.185, 0.255, 0.31);
+        let base = select(vec3(0.185, 0.255, 0.31), vec3(0.51, 0.33, 0.12), id > 1.12);
         rgb = base * (ambient + 0.74 * key) + 0.22 * pow(nh, 36.0) * sun + 0.07 * rim;
     } else if (id < 2.5) {
         // Filtered weave and two fine woven borders are carried in rest UV,
@@ -121,7 +122,7 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
         );
         rgb = fabric * (ambient + 0.93 * key + 0.13 * max(-nl, 0.0))
             + vec3(0.64, 0.845, 0.98) * sheen;
-    } else {
+    } else if (id < 3.5) {
         // Opaque gel preview: broad wrapped lighting and a glossy softbox
         // reflection keep silhouette and compression legible during contact.
         let softbox = smoothstep(0.84, 0.98, dot(reflected, normalize(vec3(0.62, 0.76, -0.18))));
@@ -130,6 +131,17 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
         let light = 0.21 + 0.14 * n.y + 0.24 * max(0.0, 0.70 * nl + 0.30) + 0.64 * key;
         rgb = vec3(0.95, 0.162, 0.078) * light + vec3(1.0, 0.52, 0.25) * 0.34 * rim
             + 0.68 * pow(nh, 65.0) * smoothstep(0.0, 0.16, nl) * sun + 0.34 * softbox;
+    } else {
+        // Broad, low-frequency nylon sheen gives the pressurized loft
+        // a readable falloff without world-space (sliding) thread detail.
+        let seam = smoothstep(0.76 - stitch_aa, 0.94 + stitch_aa, uv.x);
+        let base = mix(vec3(0.231, 0.143, 0.466), vec3(0.076, 0.048, 0.187), seam);
+        // A diffuse fabric tends to soften tiny self-shadow details; the
+        // actual silhouette still casts the full floor shadow.
+        let lit = max(nl, 0.0) * mix(0.58, 1.0, sun);
+        let nylon = 0.29 + 0.16 * n.y + 0.76 * lit;
+        let gloss = 0.12 * pow(nh, 12.0) * mix(0.56, 1.0, sun) * (1.0 - 0.62 * seam);
+        rgb = base * nylon + vec3(0.65, 0.64, 1.0) * (gloss + 0.19 * rim);
     }
     // Most surfaces are sRGB attachments; non-sRGB swapchains need encoding.
     if (frame.eye.w > 0.5) {

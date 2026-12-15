@@ -116,3 +116,27 @@ cargo test --manifest-path arena/cloth_lab/Cargo.toml --locked \
 相同输入在首次预测一致，随后在距离约束阶段先观察到约 0.06–0.17 μm 的差异，早于接触投影；这缩小了排查范围，尚不能单凭该实验证明哪个浮点优化造成长期漂移。默认 CPU 仍保留。没有承诺 GPU 自碰撞、四面体或硬件实时性能。
 
 折布另有独立三角面审计，不借用求解器的碰撞候选表。它按输出 tick 检查非邻接三角形，用合成穿插校验检测器。启用自碰撞时，0～240 共 241 帧没有观察到横穿、近共面面积重叠或边界触碰，最近距离约 15.0 mm；关闭时 226 帧出现近共面面积重叠。目标间距仍是 18 mm，瞬态允许压缩；此检测不覆盖 tick 之间，不能当作连续碰撞保证。
+
+## 第四阶段：气囊与果冻落布
+
+窗口按 `4` 进入气囊，`↑/↓` 调整充气目标、标题显示实际体积；按 `5` 进入果冻落布，`H` 按同一初态重放双向接触开/关。导轨是两条固定布边的显示标记，不是另外参与碰撞的刚体。两场景均用 CPU。
+
+```bash
+# 气囊：目标是初始体积的比例，不是 Pa。可用 0.60–1.45。
+cargo run --manifest-path arena/cloth_lab/Cargo.toml --locked \
+  -- --preset airbag --pressure-ratio 0.65 --steps 120 --capture airbag-low.png
+cargo run --manifest-path arena/cloth_lab/Cargo.toml --locked \
+  -- --preset airbag --pressure-ratio 1.38 --steps 120 --capture airbag-high.png
+
+# 双向耦合：同一初始形状、相机、时间和布边固定条件；只改变接触开关。
+cargo run --manifest-path arena/cloth_lab/Cargo.toml --locked \
+  -- --preset coupled --steps 40 --capture coupled-on.png
+cargo run --manifest-path arena/cloth_lab/Cargo.toml --locked \
+  -- --preset coupled --no-coupling --steps 40 --capture coupled-off.png
+```
+
+- 气囊是两片共享缝边的闭壳，面积分配质量，XPBD 约束控制总体积，单次校正有限幅；不含四面体、气体流动或自碰撞屏障。120 tick 时目标 0.65 和 1.38 分别到约 0.650 和 1.378。体积检查并不证明没有局部交叠。
+- 双向接触只对不同物体的顶点–面和边–边候选生效，位置修正按双方逆质量分配。仍用原四面体休止几何和弹性；为了悬布小样，果冻密度设为单体小样的 1/12，不是材质标定。固定布边不随重力移动，也不可拖动。演示的接触厚度为 25 mm，未覆盖严格 CCD 或所有场景下的无穿透。
+- 示例回归使用同起点的开/关对照，观察布中心和果冻平均高度的变化；不是只看一边的碰撞或评估最终截图。两个新增样例没有改动 GPU 覆球的求解与派发。
+
+Linux 云机 Release 单次 CLI 采样：第 40 tick，开启/关闭耦合时，缎面布中心高度约 0.883/1.328 m，果冻节点平均高度约 1.462/0.532 m，最低点约 0.899/0 m。两种织物的 180 tick 开启回归均无四面体翻转、回滚或候选溢出；总体积最坏相对偏差低于 1%。另一次缎面 240 tick 命令行，CPU 物理 tick p95 约 4.81/1.53 ms（开/关），不含窗口与渲染，不是实机帧率。

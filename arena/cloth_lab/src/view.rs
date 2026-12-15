@@ -3,7 +3,10 @@
 //! The optional live GPU path shares those passes but fills the same geometry
 //! layout in compute directly from the solver's resident particles.
 use crate::gpu_solver::{GpuCloth, PARTICLE_STRIDE};
-use crate::sim::{FLOOR_Y, Fabric, Preset, SPHERE_CENTER, SPHERE_RADIUS, Simulation};
+use crate::sim::{
+    COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, FLOOR_Y, Fabric, Preset, SPHERE_CENTER, SPHERE_RADIUS,
+    Simulation,
+};
 use glam::{
     Mat4, Vec3,
     camera::rh::{proj::directx, view::look_at_mat4},
@@ -43,15 +46,26 @@ impl Default for Camera {
 }
 impl Camera {
     fn for_preset(preset: Preset) -> Self {
-        if preset == Preset::Fold {
-            Self {
+        match preset {
+            Preset::Fold => Self {
                 azimuth: -0.92,
                 elevation: 0.27,
                 distance: 4.4,
                 target: Vec3::new(-0.70, 0.27, 0.0),
-            }
-        } else {
-            Self::default()
+            },
+            Preset::Airbag => Self {
+                azimuth: 0.55,
+                elevation: 0.40,
+                distance: 4.35,
+                target: Vec3::new(0.0, 0.62, 0.0),
+            },
+            Preset::Coupled => Self {
+                azimuth: 0.34,
+                elevation: 0.28,
+                distance: 7.12,
+                target: Vec3::new(0.0, 1.13, 0.0),
+            },
+            _ => Self::default(),
         }
     }
     fn matrices(self, size: Size) -> (Vec3, Mat4) {
@@ -150,7 +164,123 @@ fn stage(preset: Preset) -> (Vec<Vertex>, Vec<u32>) {
             }
         }
     }
+    if preset == Preset::Coupled {
+        // Visualization of the kinematic pin lines, not additional colliders.
+        // The top of each rail touches its fixed cloth edge from below.
+        let rail_center_y = COUPLED_RAIL_Y - 0.033;
+        for x in [-COUPLED_HALF_EXTENT, COUPLED_HALF_EXTENT] {
+            tube_along_z(
+                &mut vertices,
+                &mut indices,
+                x,
+                rail_center_y,
+                0.032,
+                COUPLED_HALF_EXTENT + 0.068,
+            );
+            let post_height = rail_center_y - FLOOR_Y;
+            for z in [-COUPLED_HALF_EXTENT, COUPLED_HALF_EXTENT] {
+                fixture_box(
+                    &mut vertices,
+                    &mut indices,
+                    Vec3::new(x, FLOOR_Y + 0.5 * post_height, z),
+                    Vec3::new(0.042, 0.5 * post_height, 0.042),
+                    1.0,
+                );
+                fixture_box(
+                    &mut vertices,
+                    &mut indices,
+                    Vec3::new(x, FLOOR_Y + 0.032, z),
+                    Vec3::new(0.12, 0.032, 0.12),
+                    1.0,
+                );
+                // A little bronze collar gives the pin line visible endpoints.
+                fixture_box(
+                    &mut vertices,
+                    &mut indices,
+                    Vec3::new(x, rail_center_y - 0.052, z),
+                    Vec3::new(0.052, 0.018, 0.052),
+                    1.25,
+                );
+            }
+        }
+    }
     (vertices, indices)
+}
+
+fn fixture_box(
+    v: &mut Vec<Vertex>,
+    indices: &mut Vec<u32>,
+    center: Vec3,
+    half: Vec3,
+    material: f32,
+) {
+    for (normal, right, up) in [
+        (Vec3::X, Vec3::Y, Vec3::Z),
+        (Vec3::Y, Vec3::Z, Vec3::X),
+        (Vec3::Z, Vec3::X, Vec3::Y),
+    ] {
+        for sign in [-1.0, 1.0] {
+            let n = normal * sign;
+            let first = v.len() as u32;
+            for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let p = center + half * (n + a * sign * right + b * up);
+                v.push(Vertex {
+                    position: p.to_array(),
+                    normal: n.to_array(),
+                    uv_material: [0.0, 0.0, material],
+                });
+            }
+            indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        }
+    }
+}
+
+fn tube_along_z(
+    v: &mut Vec<Vertex>,
+    indices: &mut Vec<u32>,
+    x: f32,
+    y: f32,
+    radius: f32,
+    end: f32,
+) {
+    const SIDES: u32 = 16;
+    let first = v.len() as u32;
+    for face in 0..SIDES {
+        let (ny, nx) = (std::f32::consts::TAU * face as f32 / SIDES as f32).sin_cos();
+        for z in [-end, end] {
+            v.push(Vertex {
+                position: [x + radius * nx, y + radius * ny, z],
+                normal: [nx, ny, 0.0],
+                uv_material: [0.0, 0.0, 1.0],
+            });
+        }
+        let a = first + 2 * face;
+        let b = first + 2 * ((face + 1) % SIDES);
+        indices.extend([a, b, b + 1, a, b + 1, a + 1]);
+    }
+    for sign in [-1.0, 1.0] {
+        let base = v.len() as u32;
+        v.push(Vertex {
+            position: [x, y, sign * end],
+            normal: [0., 0., sign],
+            uv_material: [0.0, 0.0, 1.25],
+        });
+        for side in 0..SIDES {
+            let (ny, nx) = (std::f32::consts::TAU * side as f32 / SIDES as f32).sin_cos();
+            v.push(Vertex {
+                position: [x + radius * nx, y + radius * ny, sign * end],
+                normal: [0., 0., sign],
+                uv_material: [0.0, 0.0, 1.25],
+            });
+            let a = base + 1 + side;
+            let b = base + 1 + (side + 1) % SIDES;
+            if sign > 0.0 {
+                indices.extend([base, a, b]);
+            } else {
+                indices.extend([base, b, a]);
+            }
+        }
+    }
 }
 
 fn update_normals(sim: &Simulation, accum: &mut [Vec3]) {
@@ -175,29 +305,42 @@ const _: () = assert!(
         && std::mem::offset_of!(Vertex, uv_material) == 24
 );
 
-fn display_material(sim: &Simulation) -> f32 {
-    match (sim.preset(), sim.fabric()) {
-        (Preset::Drape | Preset::Fold, Fabric::Satin) => 2.0,
-        (Preset::Drape | Preset::Fold, Fabric::Cotton) => 2.25,
-        (Preset::Jelly, _) => 3.0,
+fn sheet_vertex(sim: &Simulation, node: usize) -> Option<usize> {
+    sim.preset().sheet_side().filter(|side| node < side * side)
+}
+
+fn display_material(sim: &Simulation, node: usize) -> f32 {
+    if sim.preset() == Preset::Airbag {
+        4.0
+    } else if sheet_vertex(sim, node).is_some() {
+        match sim.fabric() {
+            Fabric::Satin => 2.0,
+            Fabric::Cotton => 2.25,
+        }
+    } else {
+        3.0
     }
 }
 
 fn rest_vertices(sim: &Simulation) -> Vec<Vertex> {
-    let material = display_material(sim);
     (0..sim.positions.len())
         .map(|i| {
-            let [u, v] = match sim.preset().sheet_side() {
-                Some(side) => [
+            let [u, v] = if let Some(side) = sheet_vertex(sim, i) {
+                [
                     (i % side) as f32 / (side - 1) as f32,
                     (i / side) as f32 / (side - 1) as f32,
-                ],
-                None => [0.0, 0.0],
+                ]
+            } else {
+                // Airbag uses a rest-topology seam mask instead of world UV.
+                [
+                    u8::from(sim.preset() == Preset::Airbag && sim.airbag_seam(i)) as f32,
+                    0.0,
+                ]
             };
             Vertex {
                 position: [0.0; 3],
                 normal: [0.0; 3],
-                uv_material: [u, v, material],
+                uv_material: [u, v, display_material(sim, i)],
             }
         })
         .collect()
@@ -259,14 +402,14 @@ impl Mesh {
         }
     }
     fn upload(&mut self, queue: &wgpu::Queue, sim: &Simulation) -> bool {
-        let material = display_material(sim);
+        let first_material = display_material(sim, 0);
         // A camera-only redraw reuses the world-space lighting pass. A
         // fabric switch is still a change, even before the first solver tick.
         if self.uploaded
             && self
                 .dynamic
                 .first()
-                .is_some_and(|v| v.uv_material[2] == material)
+                .is_some_and(|v| v.uv_material[2] == first_material)
             && self
                 .dynamic
                 .iter()
@@ -276,13 +419,14 @@ impl Mesh {
             return false;
         }
         update_normals(sim, &mut self.normals);
-        for ((vertex, normal), pos) in self
+        for (i, ((vertex, normal), pos)) in self
             .dynamic
             .iter_mut()
             .zip(&self.normals)
             .zip(&sim.positions)
+            .enumerate()
         {
-            vertex.uv_material[2] = material;
+            vertex.uv_material[2] = display_material(sim, i);
             vertex.position = pos.to_array();
             vertex.normal = normal.to_array();
         }
@@ -495,6 +639,9 @@ struct LiveGpu {
 
 impl LiveGpu {
     fn new(studio: &Studio, sim: &Simulation) -> Result<Self, String> {
+        if sim.preset() != Preset::Drape {
+            return Err("GPU live preview only supports the drape fixture".into());
+        }
         if !studio.live_capable {
             return Err("GPU live drape requires a compute-capable wgpu adapter".into());
         }
@@ -1052,6 +1199,38 @@ mod tests {
             &[0, 2, 1, 0, 2, 1, 1, 2, 3, 0, 2, 1, 1, 2, 3, 1, 2, 3]
         );
         assert!(adjacency(3, &tris, 1).is_err());
+    }
+
+    #[test]
+    fn airbag_uses_rest_seam_not_world_coordinates() {
+        let mut sim = Simulation::new(Preset::Airbag);
+        let reference = rest_vertices(&sim);
+        assert!(reference.iter().any(|v| v.uv_material[0] == 1.0));
+        assert!(reference.iter().any(|v| v.uv_material[0] == 0.0));
+        for p in &mut sim.positions {
+            *p += Vec3::new(1.0, 0.3, -2.0);
+        }
+        assert!(
+            rest_vertices(&sim)
+                .iter()
+                .zip(reference.iter())
+                .all(|(a, b)| a.uv_material == b.uv_material && a.uv_material[2] == 4.0)
+        );
+    }
+
+    #[test]
+    fn coupled_uses_disjoint_cloth_and_gel_materials() {
+        let sim = Simulation::with_fabric(Preset::Coupled, Fabric::Cotton);
+        let side = sim.preset().sheet_side().expect("coupled sheet side");
+        let n = side * side;
+        let vertices = rest_vertices(&sim);
+        assert_eq!(vertices[n - 1].uv_material, [1.0, 1.0, 2.25]);
+        assert_eq!(vertices[n].uv_material, [0.0, 0.0, 3.0]);
+        for &tri in &sim.triangles {
+            let [a, b, c] = tri.map(|i| vertices[i as usize].uv_material[2]);
+            assert_eq!(a, b, "triangle spans incompatible material regions");
+            assert_eq!(a, c, "triangle spans incompatible material regions");
+        }
     }
 
     #[test]

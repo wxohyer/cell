@@ -1,6 +1,7 @@
+use super::Scene;
 use cloth_lab::{
     clock::{Clock, STEP, STEP_SECONDS},
-    sim::{Fabric, Preset, Simulation},
+    sim::{AIRBAG_MAX_TARGET, AIRBAG_MIN_TARGET, Fabric, Preset, Simulation},
     view::View,
 };
 use glam::{Vec2, Vec3};
@@ -50,16 +51,10 @@ struct Lab {
 }
 
 impl Lab {
-    fn new(
-        preset: Preset,
-        fabric: Fabric,
-        contact: bool,
-        max_frames: Option<usize>,
-        prefer_gpu: bool,
-    ) -> Self {
+    fn new(scene: Scene, max_frames: Option<usize>, prefer_gpu: bool) -> Self {
         let now = Instant::now();
         Self {
-            sim: Simulation::with_self_contact(preset, fabric, contact),
+            sim: scene.simulation(),
             window: None,
             view: None,
             clock: Clock::default(),
@@ -139,13 +134,19 @@ impl Lab {
                 Preset::Jelly => "02 果冻落地",
                 Preset::Fold if self.sim.self_contact_enabled() => "03 折布 / 自碰撞开",
                 Preset::Fold => "03 折布 / 自碰撞关",
+                Preset::Airbag => "04 气囊 / ↑↓ 调目标",
+                Preset::Coupled if self.sim.coupling_enabled() => "05 果冻落布 / 双向接触开",
+                Preset::Coupled => "05 果冻落布 / 双向接触关",
             };
             let mode = if self.paused { "暂停" } else { "运行" };
-            let extra = self
+            let mut extra = self
                 .sim
                 .volume_ratio()
                 .map(|ratio| format!(" · 体积 {:.1}%", ratio * 100.0))
                 .unwrap_or_default();
+            if let Some(target) = self.sim.pressure_target() {
+                extra.push_str(&format!(" · 充气目标 {:.0}%", target * 100.0));
+            }
             let backend = if self.gpu_active {
                 "GPU XPBD · 不支持抓取"
             } else if self.gpu_failed {
@@ -154,7 +155,7 @@ impl Lab {
                 "CPU XPBD"
             };
             window.set_title(&format!(
-                "Cell · Cloth Lab | {name} · {mode} · {backend} · t={:.2}s{extra} | 1/2/3 场景 · Space 暂停 · N 单步 · R 重置 · H 自碰撞 · G 覆球后端",
+                "Cell · Cloth Lab | {name} · {mode} · {backend} · t={:.2}s{extra} | 1–5 场景 · Space 暂停 · N 单步 · R 重置 · H 接触 · G 覆球后端",
                 self.ticks as f64 / 60.0
             ));
         }
@@ -206,18 +207,31 @@ impl Lab {
             KeyCode::Digit1 => self.switch_scene(Preset::Drape),
             KeyCode::Digit2 => self.switch_scene(Preset::Jelly),
             KeyCode::Digit3 => self.switch_scene(Preset::Fold),
+            KeyCode::Digit4 => self.switch_scene(Preset::Airbag),
+            KeyCode::Digit5 => self.switch_scene(Preset::Coupled),
+            KeyCode::ArrowUp | KeyCode::ArrowDown if self.sim.preset() == Preset::Airbag => {
+                if let Some(target) = self.sim.pressure_target() {
+                    let delta = if code == KeyCode::ArrowUp {
+                        0.05
+                    } else {
+                        -0.05
+                    };
+                    let new = (target + delta).clamp(AIRBAG_MIN_TARGET, AIRBAG_MAX_TARGET);
+                    self.sim.set_pressure_target(new);
+                }
+            }
             KeyCode::KeyG if self.sim.preset() == Preset::Drape => {
                 self.end_drag();
                 self.prefer_gpu = !self.prefer_gpu;
                 self.sim.reset();
                 self.sim_clock_reset();
             }
-            KeyCode::KeyH if self.sim.preset() == Preset::Fold => {
+            KeyCode::KeyH if matches!(self.sim.preset(), Preset::Fold | Preset::Coupled) => {
                 self.end_drag();
                 self.sim = Simulation::with_self_contact(
-                    Preset::Fold,
+                    self.sim.preset(),
                     self.sim.fabric(),
-                    !self.sim.self_contact_enabled(),
+                    !self.sim.self_contact_enabled() && !self.sim.coupling_enabled(),
                 );
                 self.sim_clock_reset();
             }
@@ -232,7 +246,12 @@ impl Lab {
                 self.sim.reset();
                 self.sim_clock_reset();
             }
-            KeyCode::KeyM if self.sim.preset() != Preset::Jelly => {
+            KeyCode::KeyM
+                if matches!(
+                    self.sim.preset(),
+                    Preset::Drape | Preset::Fold | Preset::Coupled
+                ) =>
+            {
                 self.end_drag();
                 self.sim = Simulation::with_self_contact(
                     self.sim.preset(),
@@ -240,7 +259,7 @@ impl Lab {
                         Fabric::Satin => Fabric::Cotton,
                         Fabric::Cotton => Fabric::Satin,
                     },
-                    self.sim.self_contact_enabled(),
+                    self.sim.self_contact_enabled() || self.sim.coupling_enabled(),
                 );
                 self.sim_clock_reset();
             }
@@ -267,13 +286,16 @@ fn closest_vertex(sim: &Simulation, origin: Vec3, dir: Vec3) -> Option<(usize, V
             && t < best_t
         {
             let hit = origin + dir * t;
-            let vertex = ids.into_iter().min_by(|&i, &j| {
-                sim.positions[i]
-                    .distance_squared(hit)
-                    .total_cmp(&sim.positions[j].distance_squared(hit))
-            })?;
+            let vertex = ids
+                .into_iter()
+                .filter(|&v| !sim.is_pinned(v))
+                .min_by(|&i, &j| {
+                    sim.positions[i]
+                        .distance_squared(hit)
+                        .total_cmp(&sim.positions[j].distance_squared(hit))
+                });
             best_t = t;
-            best = Some((vertex, hit));
+            best = vertex.map(|index| (index, hit));
         }
     }
     // Do not select geometry behind the visible floor or the backdrop sphere.
@@ -514,15 +536,9 @@ impl ApplicationHandler for Lab {
     }
 }
 
-pub fn run(
-    preset: Preset,
-    fabric: Fabric,
-    contact: bool,
-    max_frames: Option<usize>,
-    prefer_gpu: bool,
-) -> Result<(), String> {
+pub(super) fn run(scene: Scene, max_frames: Option<usize>, prefer_gpu: bool) -> Result<(), String> {
     let loop_ = EventLoop::new().map_err(|error| error.to_string())?;
-    let mut lab = Lab::new(preset, fabric, contact, max_frames, prefer_gpu);
+    let mut lab = Lab::new(scene, max_frames, prefer_gpu);
     loop_.run_app(&mut lab).map_err(|error| error.to_string())?;
     lab.failure.map_or(Ok(()), Err)
 }

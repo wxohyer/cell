@@ -1,4 +1,4 @@
-//! Two-sided CPU shell self-contact for small, fixed-topology cloth fixtures.
+//! Two-sided CPU shell contact for small, fixed-topology deformable fixtures.
 //!
 //! A spatial hash covers swept AABBs, not only end positions. Movement across
 //! an interior feature gets a signed-side test with interpolated witnesses;
@@ -178,6 +178,8 @@ pub struct Contact {
     faces: Vec<[usize; 3]>,
     edges: Vec<[usize; 2]>,
     neighbours: Vec<Vec<usize>>,
+    vertices: Vec<usize>,
+    cross_split: Option<usize>,
     gap: f32,
     grid: Grid,
     pairs: Vec<Pair>,
@@ -221,6 +223,8 @@ impl Contact {
             faces,
             edges,
             neighbours,
+            vertices: (0..rest.len()).collect(),
+            cross_split: None,
             gap: if valid { thickness } else { 0.0 },
             grid: Grid {
                 inv_cell: cell.recip(),
@@ -234,6 +238,39 @@ impl Contact {
         }
     }
 
+    /// Collect only pairs between two distinct surfaces of a combined mesh.
+    /// Each face must have all three vertices in the same body. Particles
+    /// absent from the surface triangles (e.g. tetrahedral interior) do not
+    /// generate vertex-face candidates. A bad partition fails before solving.
+    pub(crate) fn between_bodies(
+        triangles: &[[u32; 3]],
+        rest: &[Vec3],
+        split: usize,
+        thickness: f32,
+    ) -> Self {
+        let mut contact = Self::new(triangles, rest, thickness);
+        if split == 0
+            || split >= rest.len()
+            || contact
+                .faces
+                .iter()
+                .any(|&[a, b, c]| (a < split) != (b < split) || (a < split) != (c < split))
+            || !contact.faces.iter().any(|face| face[0] < split)
+            || !contact.faces.iter().any(|face| face[0] >= split)
+        {
+            contact.gap = 0.0;
+        }
+        let mut on_surface = vec![false; rest.len()];
+        for face in &contact.faces {
+            for &i in face {
+                on_surface[i] = true;
+            }
+        }
+        contact.vertices.retain(|&i| on_surface[i]);
+        contact.cross_split = Some(split);
+        contact
+    }
+
     pub fn overflows(&self) -> u32 {
         self.overflows
     }
@@ -241,7 +278,10 @@ impl Contact {
     fn gather(&mut self, x: &[Vec3], prev: &[Vec3]) -> Result<(), ContactError> {
         let grid = &mut self.grid;
         let neighbours = &self.neighbours;
-        let local = |i: usize, j: usize| i == j || neighbours[i].contains(&j);
+        let local = |i: usize, j: usize| match self.cross_split {
+            Some(split) => (i < split) == (j < split),
+            None => i == j || neighbours[i].contains(&j),
+        };
         let pairs = &mut self.pairs;
         pairs.clear();
         let mut push = |pair| {
@@ -253,11 +293,12 @@ impl Contact {
         };
         grid.probes = 0;
         grid.clear();
-        for i in 0..x.len() {
+        for &i in &self.vertices {
             grid.add(Bounds::swept([i], x, prev))?;
         }
         for (f, &face) in self.faces.iter().enumerate() {
-            grid.query(Bounds::swept(face, x, prev).expand(self.gap), |i| {
+            grid.query(Bounds::swept(face, x, prev).expand(self.gap), |vertex| {
+                let i = self.vertices[vertex];
                 if !face.iter().any(|&j| local(i, j)) {
                     push(Pair::VertexFace(i, f))?;
                 }
@@ -548,6 +589,55 @@ mod tests {
         );
         assert_eq!(x, prev);
         assert_eq!(contact.overflows(), 1);
+    }
+
+    #[test]
+    fn cross_body_resolves_surface_and_leaves_interior_particles_out() {
+        let prev = [
+            Vec3::ZERO,
+            Vec3::X,
+            Vec3::Z,
+            Vec3::new(0.2, GAP * 0.25, 0.2),
+            Vec3::new(0.8, GAP * 0.25, 0.2),
+            Vec3::new(0.2, GAP * 0.25, 0.8),
+            Vec3::new(0.3, GAP * 0.1, 0.3),
+        ];
+        let mut x = prev;
+        let mut contact = Contact::between_bodies(&[[0, 1, 2], [3, 4, 5]], &prev, 3, GAP);
+        let stats = contact.solve(&mut x, &prev, &[1.0; 7]).unwrap();
+        assert!(stats.vertex_face > 0);
+        assert_ne!(x[..3], prev[..3]);
+        assert_ne!(x[3..6], prev[3..6]);
+        assert_eq!(x[6], prev[6]);
+    }
+
+    #[test]
+    fn cross_body_ignores_same_body_proximity_and_rejects_mixed_faces() {
+        let prev = [
+            Vec3::ZERO,
+            Vec3::X,
+            Vec3::Z,
+            Vec3::new(0.2, GAP * 0.25, 0.2),
+            Vec3::new(0.8, GAP * 0.25, 0.2),
+            Vec3::new(0.2, GAP * 0.25, 0.8),
+            Vec3::Y,
+            Vec3::Y + Vec3::X,
+            Vec3::Y + Vec3::Z,
+        ];
+        let mut x = prev;
+        let tris = [[0, 1, 2], [3, 4, 5], [6, 7, 8]];
+        let mut contact = Contact::between_bodies(&tris, &prev, 6, GAP);
+        assert_eq!(
+            contact.solve(&mut x, &prev, &[1.0; 9]).unwrap().candidates,
+            0
+        );
+        assert_eq!(x, prev);
+        let mut bad = Contact::between_bodies(&[[0, 1, 6], [6, 7, 8]], &prev, 6, GAP);
+        assert_eq!(
+            bad.solve(&mut x, &prev, &[1.0; 9]),
+            Err(ContactError::InvalidInput)
+        );
+        assert_eq!(x, prev);
     }
 
     #[test]

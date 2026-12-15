@@ -154,6 +154,22 @@ impl CellEditor {
 
     pub(super) fn process_blueprint_breakpoint_shortcut(&mut self, input: &InputFrame) {
         self.poll_debugger_pause_navigation();
+        if input.just_triggered("blueprint.debug.step_over") {
+            use blueprint_editor_frontend::debugger::DebuggerIntent;
+            let scene = self.declarative.runtime().scene();
+            if !self.text_editor_focused()
+                && !input.active("shortcut.command")
+                && !input.active("shortcut.alt")
+                && !input.active("shortcut.shift")
+                && !scene.overlay_keyboard_owned()
+                && scene.overlay_manager().focus_scopes().next().is_none()
+                && self.titlebar_debugger_control_enabled(DebuggerIntent::Over)
+                && let Err(error) = self.execute_titlebar_debugger_intent(DebuggerIntent::Over)
+            {
+                self.show_project_message("debug-step", &error, eui::MessageKind::Warning, false);
+            }
+            return;
+        }
         if !input.just_triggered("blueprint.breakpoint.toggle")
             || self.text_editor_focused()
             || input.active("shortcut.command")

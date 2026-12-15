@@ -564,14 +564,13 @@ impl RuntimeEffectHost {
         session: &mut RunSession,
         delta_seconds: f64,
     ) -> Result<bool, String> {
+        // A breakpoint can pause the VM between two host pumps. The session
+        // owns this transition, including when the most recent gate was Running.
+        self.synchronize_gate(session.state());
         if self.gate != RunState::Paused || delta_seconds <= 0.0 || !delta_seconds.is_finite() {
             return Ok(false);
         }
-        let saved = self.gate;
-        self.gate = RunState::Running;
-        let result = self.advance(session, delta_seconds);
-        self.gate = saved;
-        result
+        Ok(self.advance_clocks(delta_seconds))
     }
 
     pub fn advance(
@@ -582,10 +581,16 @@ impl RuntimeEffectHost {
         if self.gate != RunState::Running || delta_seconds <= 0.0 {
             return Ok(false);
         }
-        let mut changed = false;
         if !delta_seconds.is_finite() {
             return Err("特效运行时间必须为有限数".into());
         }
+        let changed = self.advance_clocks(delta_seconds);
+        self.pump_completions(session)?;
+        Ok(changed)
+    }
+
+    fn advance_clocks(&mut self, delta_seconds: f64) -> bool {
+        let mut changed = false;
         for record in self.owners.values_mut() {
             if !record.mounted
                 || !record.playback.playing
@@ -615,8 +620,7 @@ impl RuntimeEffectHost {
                 }
             }
         }
-        self.pump_completions(session)?;
-        Ok(changed)
+        changed
     }
 
     pub(crate) fn pump_completions(&mut self, session: &mut RunSession) -> Result<(), String> {

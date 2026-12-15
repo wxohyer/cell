@@ -38,6 +38,7 @@
                         (name: "blueprint.run", bindings: [(type: "keyboard", key: "Space")]),
                         (name: "blueprint.reset_view", bindings: [(type: "keyboard", key: "Digit0")]),
                         (name: "blueprint.breakpoint.toggle", consume: true, bindings: [(type: "keyboard", key: "F9")]),
+                        (name: "blueprint.debug.step_over", consume: true, bindings: [(type: "keyboard", key: "F10")]),
                         (name: "shortcut.command", bindings: [
                             (type: "keyboard", key: "SuperLeft"),
                             (type: "keyboard", key: "SuperRight"),

@@ -816,6 +816,9 @@ impl Widget for ApplicationRunSurface {
             if matches!(&event.kind,UiEventKind::Pointer(p) if p.kind==PointerEventKind::Down) {
                 Self::blur_ui(live);
                 ctx.request_focus();
+                if effect_camera_consumed {
+                    ctx.capture_pointer();
+                }
             }
             self.dirty = true;
             ctx.request_paint();
@@ -994,6 +997,7 @@ impl Widget for ApplicationRunSurface {
     }
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
+            accepts_middle_pointer: self.shared.borrow().as_ref().is_some_and(|live| live.effect_presentation.is_some()),
             focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
             layout_participation: {
 

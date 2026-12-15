@@ -366,6 +366,7 @@ fn titlebar_graph_trial_steps_a_real_pause_and_reset_starts_a_fresh_run() {
     let shared = app.application_run_ui.shared.borrow();
     let live = shared.as_ref().unwrap();
     assert_ne!(live.run.observe().run, initial.scope.run);
+    let restarted = live.run.session().debug_selection().unwrap();
     let frozen = live.host.frozen_input().trial_graph.unwrap();
     let blueprint_editor::GraphTarget::Definition { definition, graph } = context.graph;
     assert_eq!(
@@ -373,6 +374,16 @@ fn titlebar_graph_trial_steps_a_real_pause_and_reset_starts_a_fresh_run() {
         (context.asset, definition, graph)
     );
     drop(shared);
+    let mut input = input::InputManager::new();
+    input
+        .apply_config(CellEditorCommandRegistry::new().input_config())
+        .unwrap();
+    input.handle_input_event(input::InputEvent::keyboard(
+        winit::keyboard::KeyCode::F10,
+        winit::event::ElementState::Pressed,
+    ));
+    app.process_blueprint_breakpoint_shortcut(&input.next_frame());
+    assert!(debug_selection(&app).unwrap().pause_generation > restarted.pause_generation);
     assert!(!activate(&mut app, out));
     assert_eq!(
         app.project_controller.blueprint_edit_context(),

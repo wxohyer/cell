@@ -1812,6 +1812,33 @@ fn standalone_effect_trial_keeps_one_instance_across_canvas_and_run_view() {
     activate_trial_view(&mut editor, "application-run");
     advance_trial(&mut editor, 0.10);
     assert!(!sample(&editor).particles.is_empty());
+    assert!(!editor.step_effect_frame().unwrap());
+    editor.pause_application_run().unwrap();
+    let elapsed = |editor: &CellEditor| {
+        let shared = editor.application_run_ui.shared.borrow();
+        let live = shared.as_ref().unwrap();
+        live.host
+            .effect_host
+            .playback_state(live.run.root_owner())
+            .unwrap()
+            .elapsed_seconds
+    };
+    // Simulate a breakpoint that arrived between two host pumps.
+    editor
+        .application_run_ui
+        .shared
+        .borrow_mut()
+        .as_mut()
+        .unwrap()
+        .host
+        .effect_host
+        .synchronize_gate(cell_runtime::RunState::Running);
+    let before = elapsed(&editor);
+    for frame in 1..=6 {
+        assert!(editor.step_effect_frame().unwrap());
+        advance_trial(&mut editor, 0.1);
+        assert!((elapsed(&editor) - before - f64::from(frame) / 60.).abs() < 1e-9);
+    }
     switch(&mut editor, PrimaryAction::GraphTrialShowCanvas);
     assert_eq!(trial_id(&editor), run_id);
     assert!(editor.application_run_ui.graph_trial_canvas_visible());

@@ -256,6 +256,17 @@ impl View {
                     }
                 },
             );
+            if skip_nodes.is_none()
+                && self.hover.hovered_node == Some(node.id)
+                && !selected.contains(&node.id)
+            {
+                self.draw_hover_outline(
+                    renderer,
+                    drawn,
+                    self.node_rect(node, origin, scale),
+                    scale,
+                );
+            }
             if let Some(preview) = preview.filter(|p| p.field == Field::Value) {
                 BlueprintPaint::draw_value_label(
                     self.colors(),

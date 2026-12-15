@@ -1766,6 +1766,39 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_foreach_outlines_follow_node_order_even_after_cache_warmup() {
+        let mut graph = BlueprintEditor::new();
+        let back = graph.add_node(blueprint_editor::NodeTemplate::ForEach, Vec2::new(40., 130.));
+        let front = graph.add_node(blueprint_editor::NodeTemplate::ForEach, Vec2::new(140., 60.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), None, String::new());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut view = View::new(Kind::Canvas, views.state.clone());
+        view.layout(Vec2::ZERO, Vec2::new(800., 600.));
+        let mut font = eui::FontAtlas::default();
+        let mut paint = |view: &View| {
+            let mut renderer = Renderer::new(&mut font, None);
+            view.render(&mut renderer);
+            view.render_caches.cache_presented.get()
+        };
+        assert!(paint(&view));
+        let builds = view.render_caches.pan_cache.borrow().rebuilds;
+        views.set_selections(&[back], Some(back));
+        assert!(!paint(&view), "后方选框必须先于前景节点绘制");
+        views.set_selections(&[back, front], Some(front));
+        assert!(!paint(&view));
+        views.set_selections(&[front], Some(front));
+        assert!(paint(&view), "仅前景被选中时仍可使用底图");
+        view.hover.hovered_node = Some(back);
+        assert!(!paint(&view), "后方悬停框同样需要遮挡");
+        view.hover.hovered_node = None;
+        assert!(paint(&view));
+        assert_eq!(view.render_caches.pan_cache.borrow().rebuilds, builds);
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
     fn selection_and_wire_drag_keep_pan_cache_without_rebuilds() {
         let mut graph = BlueprintEditor::new();
         let a = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 60.));

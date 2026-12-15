@@ -341,6 +341,7 @@ impl View {
             && self.interaction.queued_drags.is_empty()
             && !s.pin_effects.manual
             && s.pin_effects.preview.is_none()
+            && !self.outline_is_occluded(d, selection, origin, scale)
             && self.prepare_pan_cache(r, frame)
         {
             self.paint_pan_cache(r, d, selection, origin, scale);

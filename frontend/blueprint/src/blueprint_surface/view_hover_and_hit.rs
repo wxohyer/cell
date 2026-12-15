@@ -470,6 +470,63 @@ impl View {
         changed
     }
 
+    // 缓存只包含静态卡片。若前景卡片遮挡描边，必须按节点层序合成整帧。
+    pub(super) fn outline_is_occluded(
+        &self,
+        document: &BlueprintEditor,
+        selection: &[NodeId],
+        origin: Vec2,
+        scale: f32,
+    ) -> bool {
+        let mut ids = selection.iter().copied().chain(self.hover.hovered_node);
+        if ids.clone().next().is_none() {
+            return false;
+        }
+        if !self.ensure_node_spatial_cache(document, scale) {
+            return true;
+        }
+        let spatial = self.render_caches.node_spatial.borrow();
+        let margin = Vec2::splat(scale.max(1.));
+        ids.any(|id| {
+            let Some(index) = document.nodes.iter().position(|n| n.id == id) else {
+                return false;
+            };
+            let rect = self.node_rect(&document.nodes[index], Vec2::ZERO, scale);
+            let bounds = Rect::from_min_max(rect.min - margin, rect.max + margin);
+            if !rects_overlap(
+                Rect::from_min_max(bounds.min + origin, bounds.max + origin),
+                self.bounds,
+            ) {
+                return false;
+            }
+            spatial.query_rect(bounds).into_iter().any(|other| {
+                self.node_above(document, other, index)
+                    && rects_overlap(
+                        bounds,
+                        self.node_rect(&document.nodes[other], Vec2::ZERO, scale),
+                    )
+            })
+        })
+    }
+
+    pub(super) fn draw_hover_outline(
+        &self,
+        renderer: &mut Renderer,
+        node: &BlueprintNode,
+        rect: Rect,
+        scale: f32,
+    ) {
+        renderer.draw_rounded_rect(
+            rect,
+            BlueprintPaint::node_corner_radius(node, rect, scale),
+            None,
+            Some(stroke(
+                self.colors().palette.accent.with_alpha(220),
+                (1.55 * scale).max(1.),
+            )),
+        );
+    }
+
     pub(super) fn draw_interaction_feedback(
         &self,
         renderer: &mut Renderer,
@@ -505,20 +562,16 @@ impl View {
                 );
             }
         }
-        if let Some(node) = self.hover.hovered_node.and_then(|node| document.node(node))
+        if self.render_caches.cache_presented.get()
+            && let Some(node) = self.hover.hovered_node.and_then(|node| document.node(node))
             && !selection.contains(&node.id)
         {
-            let rect = self.node_rect(node, origin, scale);
             let painted = self.previewed_node(node, state);
-            let drawn = painted.as_ref().unwrap_or(node);
-            renderer.draw_rounded_rect(
-                rect,
-                BlueprintPaint::node_corner_radius(drawn, rect, scale),
-                None,
-                Some(stroke(
-                    self.colors().palette.accent.with_alpha(220),
-                    (1.55 * scale).max(1.),
-                )),
+            self.draw_hover_outline(
+                renderer,
+                painted.as_ref().unwrap_or(node),
+                self.node_rect(node, origin, scale),
+                scale,
             );
         }
         self.draw_input_chips(renderer, document, state, origin, scale);

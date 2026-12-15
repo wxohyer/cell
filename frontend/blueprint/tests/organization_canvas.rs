@@ -22,8 +22,8 @@ mod formal_context {
     use super::*;
     use blueprint_editor::{NodeProperty, author_commands::BlueprintAuthorPlan};
     use cell_project::{
-        DesktopProjectStoreProvider, ProjectCommand, ProjectEntryRef, ProjectRevision,
-        ProjectSessionEditStatus, ProjectStoreProvider,
+        DesktopProjectStoreProvider, ProjectCommand, ProjectEntryRef, ProjectSessionEditStatus,
+        ProjectStoreProvider,
     };
     use cell_semantics::SemanticActionRequest;
 
@@ -53,8 +53,7 @@ mod formal_context {
             source
                 .register_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter::new()))
                 .unwrap();
-            let revision =
-                ProjectRevision::new(source.current_explorer_snapshot().unwrap().generation);
+            let revision = source.current_project_revision().unwrap();
             let created = pollster::block_on(source.accept_session_edit(
                 cell_id::SystemIdGenerator.generate(),
                 ProjectCommand::CreateAsset {
@@ -173,14 +172,7 @@ mod formal_context {
             .unwrap()
             .unwrap();
             let history = self.source.history_state().unwrap();
-            eprintln!(
-                "formal GUI command: operation={} asset={} graph={:?} doc={} pub={}",
-                plan.operation,
-                self.asset,
-                action.context.graph,
-                action.context.document_revision,
-                action.context.project_revision.value()
-            );
+            let cursor = self.source.edit_cursor().unwrap();
             let prepared = pollster::block_on(self.source.prepare_session_edit(
                 cell_id::SystemIdGenerator.generate(),
                 ProjectCommand::ApplySemanticAction {
@@ -196,9 +188,10 @@ mod formal_context {
                 },
                 "GUI organization intent".into(),
                 action.context.project_revision,
-                self.source.edit_cursor().unwrap(),
+                cursor,
             ))
             .unwrap();
+            assert_eq!(self.source.edit_cursor().unwrap(), cursor);
             assert_eq!(self.source.history_state().unwrap(), history);
             let result =
                 pollster::block_on(self.source.apply_prepared_session_edit(prepared)).unwrap();
@@ -207,6 +200,8 @@ mod formal_context {
                 ProjectSessionEditStatus::AcceptedInSession,
                 "{result:?}"
             );
+            assert_eq!(result.from, cursor);
+            assert_eq!(result.to.seq, cursor.seq + 1);
             assert_eq!(result.history.undo_len, history.undo_len + 1);
         }
         fn kind(&self, kind: BlueprintEditKind) {
@@ -237,8 +232,7 @@ mod formal_context {
         }
         fn history(&self, redo: bool) {
             let before = self.source.history_state().unwrap();
-            let revision =
-                ProjectRevision::new(self.source.current_explorer_snapshot().unwrap().generation);
+            let revision = self.source.current_project_revision().unwrap();
             let result = pollster::block_on(self.source.accept_session_edit(
                 cell_id::SystemIdGenerator.generate(),
                 if redo {
@@ -329,24 +323,20 @@ mod formal_context {
         views.invalidate_changed_views(&mut scene);
         scene.update(SIZE, Default::default());
         scene.render(SIZE);
+        // Open the node menu on the title, clear of Print String's inline text field.
+        let title = graph.node(a).unwrap();
+        let menu_point = graph_point(&views, title.position + Vec2::new(title.size.x * 0.5, 10.));
         let history = project.source.history_state().unwrap();
-        assert!(click_menu(
-            &views,
-            &mut scene,
-            node_center(&views, &graph, a),
-            "预览整理整个图"
-        ));
+        assert!(click_menu(&views, &mut scene, menu_point, "预览整理整个图"));
         click(&views, &mut scene, "取消布局");
         assert!(views.take_edit_actions().is_empty());
         assert_eq!(project.source.history_state().unwrap(), history);
-        assert!(click_menu(
-            &views,
-            &mut scene,
-            node_center(&views, &graph, a),
-            "预览整理整个图"
-        ));
+        assert!(click_menu(&views, &mut scene, menu_point, "预览整理整个图"));
         click(&views, &mut scene, "确认布局");
-        let action = views.take_edit_actions().pop().unwrap();
+        let [action]: [_; 1] = views
+            .take_edit_actions()
+            .try_into()
+            .expect("one layout command");
         project.apply(action);
         let after_layout = project.read().1.to_graph_data().unwrap();
         assert_eq!(
@@ -376,10 +366,10 @@ mod formal_context {
             grouped_card_center(&views),
             "抽取函数"
         ));
-        let action = views
+        let [action]: [_; 1] = views
             .take_edit_actions()
-            .pop()
-            .expect("selected group must emit extraction");
+            .try_into()
+            .expect("one extraction command");
         assert_eq!(action.context, context);
         assert!(
             matches!(&action.kind, BlueprintEditKind::ExtractFunction { nodes, .. } if nodes == &vec![a,b])
@@ -529,8 +519,12 @@ fn menu_item(widget: &dyn Widget, label: &str) -> Option<(Rect, bool)> {
 fn click_menu(views: &BlueprintViews, scene: &mut eui::UiScene, target: Vec2, label: &str) -> bool {
     click_point(views, scene, target, PointerButton::Secondary);
     scene.render(SIZE);
-    let (bounds, enabled) =
-        menu_item(scene.root(), label).unwrap_or_else(|| panic!("reachable menu item {label}"));
+    let (bounds, enabled) = menu_item(scene.root(), label).unwrap_or_else(|| {
+        panic!(
+            "reachable menu item {label} at {target:?}, geometry {:?}",
+            views.canvas_geometry()
+        )
+    });
     click_point(
         views,
         scene,

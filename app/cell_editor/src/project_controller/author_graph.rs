@@ -3,7 +3,11 @@
 use blueprint_editor::{BlueprintDefinition, BlueprintEditor, DefinitionLimits, GraphTarget};
 use cell_project::{ProjectSessionErrorCode, ProjectSessionPortError};
 use std::sync::Arc;
+pub(crate) type EffectTargets =
+    std::collections::BTreeMap<blueprint_editor::BindingId, cell_3d::effects::EffectBehaviorTarget>;
+
 pub(super) struct AuthorGraphProjection {
+    pub effect_targets: Arc<EffectTargets>,
     pub graph: GraphTarget,
     pub editor: BlueprintEditor,
     pub definition: Option<Arc<BlueprintDefinition>>,
@@ -168,6 +172,9 @@ pub(super) fn decode_owner_graph(
             projection.library_bindings = Some(
                 scene_editor::effect_library_binding_context(&document).map_err(invalid)?,
             );
+            if let Some(attachment) = document.attachment {
+                projection.effect_targets = Arc::new(attachment.slot.targets);
+            }
             Ok(projection)
         }
         _ => Err(error(
@@ -215,6 +222,7 @@ fn project_definition(
         editor,
         definition: Some(Arc::new(definition.clone())),
         attachment_slot: None,
+        effect_targets: Arc::default(),
         library_bindings: None,
     })
 }

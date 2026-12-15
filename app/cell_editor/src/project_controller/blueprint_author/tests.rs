@@ -127,6 +127,7 @@ fn literal_alias_requires_one_exact_canonical_property_with_matching_mirror() {
         attachment_slot: None,
         author_definition: None,
         library_bindings: None,
+        effect_targets: Arc::default(),
         spatial_local_choices: Vec::new(),
         dirty: false,
         #[cfg(feature = "memory-authoring-test")]
@@ -203,6 +204,7 @@ fn enabled_alias_requires_full_node_or_pin_identity_and_one_exact_author_record(
         attachment_slot: None,
         author_definition: None,
         library_bindings: None,
+        effect_targets: Arc::default(),
         spatial_local_choices: Vec::new(),
         dirty: false,
         #[cfg(feature = "memory-authoring-test")]
@@ -337,6 +339,7 @@ fn completion_after_document_close_does_not_install_old_snapshot() {
             attachment_slot: None,
             author_definition: None,
             library_bindings: None,
+            effect_targets: Arc::default(),
             spatial_local_choices: Vec::new(),
             dirty: false,
             #[cfg(feature = "memory-authoring-test")]

@@ -842,6 +842,7 @@ pub(super) fn project_moved_blueprint(
             return None;
         }
         return Some(Arc::new(BlueprintAuthorSnapshot {
+            effect_targets: baseline.effect_targets.clone(),
             spatial_local_choices: baseline.spatial_local_choices.clone(),
             attachment_slot: baseline.attachment_slot,
             author_definition: baseline.author_definition.clone(),
@@ -880,6 +881,7 @@ pub(super) fn project_moved_blueprint(
         asset: baseline.asset,
         project_revision: result.revision,
         document_revision: *after_author,
+        effect_targets: baseline.effect_targets.clone(),
         spatial_local_choices: baseline.spatial_local_choices.clone(),
         attachment_slot: baseline.attachment_slot,
         author_definition: baseline.author_definition.clone(),
@@ -968,6 +970,7 @@ pub(super) fn project_property_blueprint(
         asset: baseline.asset,
         project_revision: result.revision,
         document_revision: *after_author,
+        effect_targets: baseline.effect_targets.clone(),
         spatial_local_choices: baseline.spatial_local_choices.clone(),
         attachment_slot: baseline.attachment_slot,
         author_definition: project_definition_metadata(baseline, &document)?,

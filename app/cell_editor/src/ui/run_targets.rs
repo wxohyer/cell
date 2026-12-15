@@ -20,6 +20,18 @@ impl CellEditor {
         {
             return Ok(None);
         }
+        let effect_targets = if input.entry == crate::run_compile::RunEntryKind::Effect {
+            let root = &input.frozen.assets[&input.frozen.root];
+            let cell_3d::asset::AssetData::Effect(effect) =
+                cell_3d::asset::AssetDocument::decode(&root.bytes)
+                    .map_err(|error| error.to_string())?.data
+            else {
+                return Err("冻结来源不是特效".into());
+            };
+            effect.attachment.map(|attachment| std::sync::Arc::new(attachment.slot.targets))
+        } else {
+            None
+        };
         let selection = input.trial_graph.ok_or("缺少冻结试跑图身份")?;
         let source = input
             .programs
@@ -61,6 +73,7 @@ impl CellEditor {
         Ok(Some((
             canvas,
             GraphTrialCanvas {
+                effect_targets,
                 views: document.views,
                 source,
                 graph: graph.id,

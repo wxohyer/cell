@@ -248,6 +248,7 @@ impl CellEditor {
         }
         // Publish messages produced by this tick before an instantaneous UI event goes idle.
         self.update_application_run(input.delta_seconds());
+        self.sync_particle_trial_selection();
         self.sync_application_output();
         self.scene_ui.begin_input(scene_input);
         if let Some(status) = self.pending_preview_status.take() {

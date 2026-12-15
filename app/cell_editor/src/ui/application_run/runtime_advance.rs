@@ -682,6 +682,11 @@ impl CellEditor {
         });
         self.application_run_ui.bound_session_generation = Some(generation);
         self.application_run_ui.view = surface_id;
+        if input.entry == crate::run_compile::RunEntryKind::Effect
+            && self.application_run_ui.graph_trial_canvas.is_some()
+        {
+            self.open_particle_trial_panels();
+        }
         self.application_run_ui.status = if self.ui_behavior_test_asset().is_some() {
             "界面测试中"
         } else {

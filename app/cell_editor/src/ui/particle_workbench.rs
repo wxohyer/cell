@@ -1,4 +1,4 @@
-//! Effect 工作台共用层级、属性、时间轴和曲线。蓝图表面只保留层级浏览。
+//! Effect 工作台共用层级、属性、时间轴和曲线。蓝图表面保留层级和只读对象属性。
 
 use super::CellEditor;
 use crate::editor_registry::EditorKind;
@@ -24,6 +24,9 @@ use eui_components::{
     ViewportTransformAxis, ViewportTransformKind, Workbench, WorkbenchRegion,
 };
 use math::Vec2;
+use std::{collections::BTreeMap, sync::Arc};
+
+type EffectTargets = BTreeMap<blueprint_editor::BindingId, cell_3d::effects::EffectBehaviorTarget>;
 use scene_editor_frontend::scene_transform::ModalTransform;
 
 pub(super) const PARTICLE_HIERARCHY_PAGE: &str = "particle-hierarchy";
@@ -246,8 +249,8 @@ impl CellEditor {
         self.sync_command_states();
     }
 
-    fn set_particle_workbench_context(&mut self, active: bool) {
-        if active == self.particle_workbench.attached {
+    fn set_particle_inspector_context(&mut self, active: bool) {
+        if active == self.particle_workbench.detached_inspector.is_none() {
             return;
         }
         if active {
@@ -276,6 +279,41 @@ impl CellEditor {
                 dock.prev_secondary_key = None;
             }
         });
+
+        if !active && !dock.prev_secondary_visible {
+            self.with_workbench_mut(|w| w.set_region_visible(WorkbenchRegion::SecondarySideBar, false));
+        }
+    }
+
+    fn show_particle_inspector(&mut self) {
+        self.set_particle_inspector_context(true);
+        self.show_blueprint_sidebar_view(PARTICLE_INSPECTOR_PAGE);
+        if self.particle_trial().is_some() {
+            self.with_workbench_mut(|w| {
+                w.set_exclusive_auxiliary_region(Some(WorkbenchRegion::SecondarySideBar));
+            });
+        }
+    }
+
+    pub(super) fn open_particle_trial_panels(&mut self) {
+        if self.particle_trial().is_none() {
+            return;
+        }
+        self.remember_graph_trial_auxiliary(WorkbenchRegion::PrimarySideBar, self.ids.primary_side_bar);
+        self.remember_graph_trial_auxiliary(WorkbenchRegion::SecondarySideBar, self.ids.secondary_side_bar);
+        self.with_workbench_mut(|w| w.set_exclusive_primary_sidebar(true));
+        self.show_particle_hierarchy();
+        self.show_particle_inspector();
+        self.sync_particle_workbench();
+    }
+
+    fn set_particle_workbench_context(&mut self, active: bool) {
+        if active == self.particle_workbench.attached {
+            return;
+        }
+        self.set_particle_inspector_context(active);
+        let dock = &mut self.particle_workbench;
+        let scene = self.declarative.runtime_mut().scene_mut();
 
         // 3. 底部面板：特效时间轴 + 粒子曲线 两个独立页签
         scene.with_widget_mut(self.ids.panel, |widget| {
@@ -310,22 +348,40 @@ impl CellEditor {
         });
 
         dock.attached = active;
-        let prev_secondary_visible = dock.prev_secondary_visible;
 
         if active {
+            self.show_particle_inspector();
             self.select_particle_hierarchy();
             self.set_project_panel_collapsed(false);
             self.with_workbench_mut(|w| {
                 w.set_region_visible(WorkbenchRegion::SecondarySideBar, true);
                 w.set_region_visible(WorkbenchRegion::Panel, true);
             });
-        } else {
-            if !prev_secondary_visible {
-                self.with_workbench_mut(|w| {
-                    w.set_region_visible(WorkbenchRegion::SecondarySideBar, false);
-                });
-            }
         }
+    }
+
+    fn particle_trial(&self) -> Option<&crate::application_run_control::GraphTrialCanvas> {
+        let asset = self.particle_scope_asset()?;
+        self.application_run_ui.graph_trial_canvas.as_ref().filter(|trial| {
+            trial.effect_targets.is_some()
+                && trial.source.resource.resource == asset.into_raw()
+                && Some(db::ProjectId::from_raw(trial.source.resource.project))
+                    == self.project_controller.current_project_id()
+        })
+    }
+
+    fn particle_binding_targets(&self) -> Option<Arc<EffectTargets>> {
+        if let Some(trial) = self.particle_trial() {
+            return trial.effect_targets.clone();
+        }
+        let asset = self.particle_scope_asset()?;
+        let snapshot = self.project_controller.blueprint_snapshot()?;
+        (snapshot.asset == asset && Some(snapshot.project) == self.project_controller.current_project_id())
+            .then(|| snapshot.effect_targets.clone())
+    }
+
+    fn particle_canvas(&self) -> blueprint_editor_frontend::blueprint_surface::BlueprintViews {
+        self.particle_trial().map_or(&self.blueprint_views, |trial| &trial.views).clone()
     }
 
     fn park_particle_panel(&mut self) {
@@ -345,6 +401,7 @@ impl CellEditor {
             self.cancel_particle_spatial_draft();
             self.particle_workbench.pointer = None;
             self.set_particle_workbench_context(false);
+            self.set_particle_inspector_context(false);
             self.set_particle_hierarchy_context(false);
             if self.particle_workbench.active_asset.take().is_some() {
                 self.park_particle_panel();
@@ -359,8 +416,10 @@ impl CellEditor {
             self.park_particle_panel();
             self.particle_workbench.visibility = ParticleVisibilityFilter::default();
             self.particle_workbench.active_asset = Some(asset);
+            self.particle_workbench.last_synced_blueprint_binding = None;
         }
-        let visual = !self.author_surface_is_blueprint();
+        let trial = self.particle_trial().is_some();
+        let visual = !trial && !self.author_surface_is_blueprint();
         self.set_particle_hierarchy_context(true);
         self.set_particle_workbench_context(visual);
         if !visual {
@@ -389,6 +448,62 @@ impl CellEditor {
         if self.particle_workbench.spatial_draft.is_some() && !self.particle_spatial_session_valid()
         {
             self.cancel_particle_spatial_draft();
+        }
+
+        let targets = self.particle_binding_targets();
+        let canvas_binding = (!visual).then(|| self.particle_canvas().selected_binding_id()).flatten();
+        let asset_ref = self.particle_workbench.inspector.draft().or_else(|| {
+            self.editor_documents.active_effect().and_then(|effect| effect.particle_preview_asset())
+        });
+        let mut pending_synced_sel = None;
+        if canvas_binding != self.particle_workbench.last_synced_blueprint_binding {
+            self.particle_workbench.last_synced_blueprint_binding = canvas_binding;
+            if let (Some(binding_id), Some(effect_asset)) = (canvas_binding, asset_ref)
+                && let Some(target) = targets.as_deref().and_then(|targets| targets.get(&binding_id))
+            {
+                let synced_sel = match target {
+                    cell_3d::effects::EffectBehaviorTarget::Anchor { id } => effect_asset
+                        .anchors
+                        .iter()
+                        .position(|a| &a.id == id)
+                        .map(asset_preview::particle_editor::ParticleSelection::Anchor),
+                    cell_3d::effects::EffectBehaviorTarget::Emitter { id } => effect_asset
+                        .emitters()
+                        .position(|e| &e.id == id)
+                        .map(asset_preview::particle_editor::ParticleSelection::Emitter),
+                    cell_3d::effects::EffectBehaviorTarget::ParticleSystem { id }
+                    | cell_3d::effects::EffectBehaviorTarget::FireSimulation { id } => effect_asset
+                        .systems
+                        .iter()
+                        .position(|sys| &sys.id == id)
+                        .map(asset_preview::particle_editor::ParticleSelection::System),
+                    cell_3d::effects::EffectBehaviorTarget::FireEmitter { system, object } => {
+                        effect_asset
+                            .systems
+                            .iter()
+                            .position(|sys| &sys.id == system)
+                            .and_then(|si| {
+                                effect_asset.systems[si]
+                                    .fire()?
+                                    .objects
+                                    .iter()
+                                    .position(|o| &o.id == object)
+                                    .map(|oi| {
+                                        asset_preview::particle_editor::ParticleSelection::FireObject(
+                                            si, oi,
+                                        )
+                                    })
+                            })
+                    }
+                };
+                if let Some(sel) = synced_sel {
+                    pending_synced_sel = Some(sel);
+                }
+            }
+        }
+        if let Some(sel) = pending_synced_sel {
+            self.show_particle_inspector();
+            self.particle_workbench.inspector.set_selected(&mut self.declarative, sel);
         }
 
         let visibility = self.particle_workbench.visibility.clone();
@@ -437,16 +552,15 @@ impl CellEditor {
                     .fluid_diagnostics(i)
                     .or_else(|| effect.fire_diagnostics(i))
             });
-        let blueprint_drop_geometry = (!visual)
+        let blueprint_drop_geometry = (!visual && !trial)
             .then(|| self.blueprint_views.canvas_geometry())
             .flatten()
             .filter(|g| {
                 g.context.asset == asset && g.bounds.width() > 0. && g.bounds.height() > 0.
             });
         let binding_object_kinds = blueprint_drop_geometry.and_then(|g| {
-            let attachment = asset_ref?.attachment.as_ref()?;
             let mut kinds = std::collections::BTreeMap::new();
-            for (binding_id, target) in &attachment.slot.targets {
+            for (binding_id, target) in targets.as_deref().into_iter().flatten() {
                 let kind = match target {
                     cell_3d::effects::EffectBehaviorTarget::Anchor { .. } => {
                         blueprint::ObjectKind::EffectAnchor
@@ -476,6 +590,40 @@ impl CellEditor {
             self.blueprint_views
                 .set_binding_object_kinds(Some(ctx), kinds);
         }
+        if visual {
+            scene.with_widget_mut_preserving_structure(timeline_id, |w| {
+                if let Some(tl) = w.as_any_mut().downcast_mut::<ParticleTimelineWidget>() {
+                    tl.set_diagnostics(diagnostic);
+                    tl.sync_state(asset_ref, selected, visibility, phase);
+                }
+            });
+            self.particle_workbench.curve_panel.sync(
+                scene,
+                asset_ref,
+                selected,
+                size_key_idx,
+                color_key_idx,
+                writable,
+            );
+        }
+        self.sync_particle_override_note();
+    }
+
+    pub(super) fn sync_particle_trial_selection(&mut self) {
+        let Some(trial) = self.particle_trial() else { return };
+        if trial.views.selected_binding_id() != self.particle_workbench.last_synced_blueprint_binding {
+            self.sync_particle_workbench();
+        } else {
+            self.sync_particle_override_note();
+        }
+    }
+
+    fn sync_particle_override_note(&mut self) {
+        let Some(asset) = self.particle_scope_asset() else { return };
+        let selected = self.particle_workbench.inspector.selected();
+        let asset_ref = self.particle_workbench.inspector.draft().or_else(|| {
+            self.editor_documents.active_effect().and_then(|effect| effect.particle_preview_asset())
+        });
         let override_note = asset_ref.and_then(|effect_asset| {
             let shared = self.application_run_ui.shared.borrow();
             let live = shared.as_ref()?;
@@ -483,7 +631,7 @@ impl CellEditor {
             if live.host.effect_host.owner_asset(root).ok()?.asset != asset {
                 return None;
             }
-            let (_, controls) = live.host.effect_host.sample_controls(root).ok()?;
+            let controls = live.host.effect_host.control_overrides(root)?;
             let overridden = match selected {
                 asset_preview::particle_editor::ParticleSelection::Emitter(i) => {
                     effect_asset
@@ -511,80 +659,10 @@ impl CellEditor {
             };
             overridden.then(|| "⚡ 蓝图控制中 · 运行期覆写优先于当前静态属性".to_owned())
         });
-        let canvas_binding = self.blueprint_views.selected_binding_id();
-        let mut pending_synced_sel = None;
-        if canvas_binding != self.particle_workbench.last_synced_blueprint_binding {
-            self.particle_workbench.last_synced_blueprint_binding = canvas_binding;
-            if let (Some(binding_id), Some(effect_asset)) = (canvas_binding, asset_ref)
-                && let Some(target) = effect_asset
-                    .attachment
-                    .as_ref()
-                    .and_then(|att| att.slot.targets.get(&binding_id))
-            {
-                let synced_sel = match target {
-                    cell_3d::effects::EffectBehaviorTarget::Anchor { id } => effect_asset
-                        .anchors
-                        .iter()
-                        .position(|a| &a.id == id)
-                        .map(asset_preview::particle_editor::ParticleSelection::Anchor),
-                    cell_3d::effects::EffectBehaviorTarget::Emitter { id } => effect_asset
-                        .emitters()
-                        .position(|e| &e.id == id)
-                        .map(asset_preview::particle_editor::ParticleSelection::Emitter),
-                    cell_3d::effects::EffectBehaviorTarget::ParticleSystem { id }
-                    | cell_3d::effects::EffectBehaviorTarget::FireSimulation { id } => effect_asset
-                        .systems
-                        .iter()
-                        .position(|sys| &sys.id == id)
-                        .map(asset_preview::particle_editor::ParticleSelection::System),
-                    cell_3d::effects::EffectBehaviorTarget::FireEmitter { system, object } => {
-                        effect_asset
-                            .systems
-                            .iter()
-                            .position(|sys| &sys.id == system)
-                            .and_then(|si| {
-                                effect_asset.systems[si]
-                                    .fire()?
-                                    .objects
-                                    .iter()
-                                    .position(|o| &o.id == object)
-                                    .map(|oi| {
-                                        asset_preview::particle_editor::ParticleSelection::FireObject(
-                                            si, oi,
-                                        )
-                                    })
-                            })
-                    }
-                };
-                if let Some(sel) = synced_sel && &sel != selected {
-                    pending_synced_sel = Some(sel);
-                }
-            }
-        }
-        if visual {
-            scene.with_widget_mut_preserving_structure(timeline_id, |w| {
-                if let Some(tl) = w.as_any_mut().downcast_mut::<ParticleTimelineWidget>() {
-                    tl.set_diagnostics(diagnostic);
-                    tl.sync_state(asset_ref, selected, visibility, phase);
-                }
-            });
-            self.particle_workbench.curve_panel.sync(
-                scene,
-                asset_ref,
-                selected,
-                size_key_idx,
-                color_key_idx,
-                writable,
-            );
-        }
-        self.particle_workbench
-            .inspector
-            .set_blueprint_override_note(scene, override_note);
-        if let Some(sel) = pending_synced_sel {
-            self.particle_workbench
-                .inspector
-                .set_selected(&mut self.declarative, sel);
-        }
+        self.particle_workbench.inspector.set_blueprint_override_note(
+            self.declarative.runtime_mut().scene_mut(),
+            override_note,
+        );
     }
 
     /// 粒子播放期间仅同步底部时间轴播放头，避免每帧重建完整属性与层级。
@@ -940,11 +1018,7 @@ impl CellEditor {
             }
             _ => None,
         }?;
-        effect_asset
-            .attachment
-            .as_ref()?
-            .slot
-            .targets
+        self.particle_binding_targets()?
             .iter()
             .find_map(|(bid, t)| (t == &target).then_some(*bid))
     }
@@ -960,19 +1034,21 @@ impl CellEditor {
             );
             return;
         };
-        if !self.author_surface_is_blueprint() {
+        if self.particle_trial().is_some() {
+            if let Err(error) = self.set_graph_trial_canvas_visible(true) {
+                self.show_project_message("effect-jump", &error, eui::MessageKind::Warning, false);
+                return;
+            }
+        } else if !self.author_surface_is_blueprint() {
             let _ = self.set_spatial_author_surface(
                 crate::spatial_author_document::SceneAuthorSurface::Logic,
             );
         }
         self.particle_workbench.last_synced_blueprint_binding = Some(binding_id);
+        let views = self.particle_canvas();
         let scene = self.declarative.runtime_mut().scene_mut();
-        if let Some(node_id) = self
-            .blueprint_views
-            .select_nodes_for_binding(scene, binding_id)
-        {
-            self.blueprint_views
-                .focus_node_if_outside_viewport(scene, node_id);
+        if let Some(node_id) = views.select_nodes_for_binding(scene, binding_id) {
+            views.focus_node_if_outside_viewport(scene, node_id);
         }
     }
 
@@ -1191,71 +1267,20 @@ impl CellEditor {
                     self.particle_workbench
                         .inspector
                         .set_selected(&mut self.declarative, sel.clone());
-                    let matching_binding = self
-                        .particle_workbench
-                        .inspector
-                        .draft()
-                        .or_else(|| {
-                            self.editor_documents
-                                .active_effect()
-                                .and_then(|effect| effect.particle_preview_asset())
-                        })
-                        .and_then(|effect_asset| {
-                            let target = match &sel {
-                                asset_preview::particle_editor::ParticleSelection::Anchor(i) => {
-                                    effect_asset.anchors.get(*i).map(|a| {
-                                        cell_3d::effects::EffectBehaviorTarget::Anchor {
-                                            id: a.id.clone(),
-                                        }
-                                    })
-                                }
-                                asset_preview::particle_editor::ParticleSelection::Emitter(i) => {
-                                    effect_asset.emitter(*i).map(|e| {
-                                        cell_3d::effects::EffectBehaviorTarget::Emitter {
-                                            id: e.id.clone(),
-                                        }
-                                    })
-                                }
-                                asset_preview::particle_editor::ParticleSelection::System(i) => {
-                                    effect_asset.systems.get(*i).and_then(|sys| {
-                                        if sys.particles().is_some() {
-                                            Some(cell_3d::effects::EffectBehaviorTarget::ParticleSystem {
-                                                id: sys.id.clone(),
-                                            })
-                                        } else if sys.fire().is_some() {
-                                            Some(cell_3d::effects::EffectBehaviorTarget::FireSimulation {
-                                                id: sys.id.clone(),
-                                            })
-                                        } else {
-                                            None
-                                        }
-                                    })
-                                }
-                                asset_preview::particle_editor::ParticleSelection::FireObject(
-                                    i,
-                                    j,
-                                ) => effect_asset.systems.get(*i).and_then(|sys| {
-                                    let obj = sys.fire()?.objects.get(*j)?;
-                                    Some(cell_3d::effects::EffectBehaviorTarget::FireEmitter {
-                                        system: sys.id.clone(),
-                                        object: obj.id.clone(),
-                                    })
-                                }),
-                                _ => None,
-                            }?;
-                            effect_asset.attachment.as_ref()?.slot.targets.iter().find_map(
-                                |(bid, t)| (t == &target).then_some(*bid),
-                            )
-                        });
-                    if let Some(binding_id) = matching_binding {
-                        self.particle_workbench.last_synced_blueprint_binding = Some(binding_id);
+                    self.show_particle_inspector();
+                    if !visual {
+                        let binding = self.binding_for_particle_selection(&sel);
+                        let views = self.particle_canvas();
                         let scene = self.declarative.runtime_mut().scene_mut();
-                        self.blueprint_views
-                            .select_nodes_for_binding(scene, binding_id);
-                    } else {
-                        self.particle_workbench.last_synced_blueprint_binding = None;
-                        let scene = self.declarative.runtime_mut().scene_mut();
-                        self.blueprint_views.clear_selection(scene);
+                        self.particle_workbench.last_synced_blueprint_binding = binding;
+                        let node = binding.and_then(|id| views.select_nodes_for_binding(scene, id));
+                        if node.is_none() {
+                            views.clear_selection(scene);
+                        }
+                        if self.particle_trial().is_none() {
+                            let outcome = self.project_controller.blueprint_select_node(node);
+                            self.apply_project_outcome(outcome);
+                        }
                     }
                 }
                 ParticleHierarchyAction::ToggleVisibility(key) => {
@@ -1297,7 +1322,9 @@ impl CellEditor {
                     self.particle_workbench.hierarchy.set_query(query);
                 }
                 ParticleHierarchyAction::BlueprintReference { key, point } => {
-                    self.apply_effect_blueprint_reference(asset, &key, point);
+                    if self.particle_trial().is_none() {
+                        self.apply_effect_blueprint_reference(asset, &key, point);
+                    }
                     return true;
                 }
                 ParticleHierarchyAction::AddSystem(_)

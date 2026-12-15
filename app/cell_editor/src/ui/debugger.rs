@@ -1009,11 +1009,18 @@ impl CellEditor {
             self.debugger_ui.proof = Some(proof);
             self.debugger_ui.lease = Some(lease.clone());
             self.debugger_ui.advancing = false;
-            self.show_runtime_debugger_panel();
+            // An effect's runtime viewport is also a debugging surface. Keep it
+            // visible so that stepping immediately shows the new sample.
+            let watching_effect = !self.application_run_ui.graph_trial_canvas_visible()
+                && self.application_run_ui.graph_trial_canvas.as_ref()
+                    .is_some_and(|trial| trial.effect_targets.is_some());
+            if !watching_effect {
+                self.show_runtime_debugger_panel();
+            }
             if let Err(error) = self.refresh_runtime_debugger(true) {
                 self.report_breakpoint_error(error);
             }
-            if let Err(error) = self.focus_debugger_pause(&lease) {
+            if !watching_effect && let Err(error) = self.focus_debugger_pause(&lease) {
                 self.report_breakpoint_error(error);
             }
             return true;

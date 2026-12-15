@@ -63,6 +63,7 @@ pub(super) async fn read_blueprint_snapshot(
         attachment_slot: projection.attachment_slot,
         author_definition: projection.definition,
         library_bindings: projection.library_bindings,
+        effect_targets: projection.effect_targets,
         spatial_local_choices: super::author_graph::spatial_local_choices(
             &author.document.domain,
             &author.document.bytes,
@@ -135,6 +136,7 @@ pub(super) async fn read_blueprint_session_snapshot(
                 attachment_slot: projection.attachment_slot,
                 author_definition: projection.definition,
                 library_bindings: projection.library_bindings,
+                effect_targets: projection.effect_targets,
                 spatial_local_choices: super::author_graph::spatial_local_choices(
                     &image.document.domain,
                     &image.document.bytes,

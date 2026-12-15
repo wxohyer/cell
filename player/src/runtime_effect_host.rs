@@ -146,6 +146,11 @@ impl RuntimeEffectHost {
         self.owners.get(&owner).map(|record| &record.playback)
     }
 
+    /// Inspect override flags without cloning the live controls on every UI frame.
+    pub fn control_overrides(&self, owner: OwnerHandle) -> Option<&EffectControls> {
+        self.owners.get(&owner).map(|record| &record.controls)
+    }
+
     /// Read-only: repeated previews never tick the VM, replay events, or change author state.
     pub fn sample_controls(
         &self,

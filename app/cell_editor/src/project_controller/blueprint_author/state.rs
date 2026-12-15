@@ -64,6 +64,7 @@ pub struct BlueprintAuthorSnapshot {
     pub author_definition: Option<Arc<blueprint_editor::BlueprintDefinition>>,
     pub(crate) library_bindings: Option<blueprint_editor::inspector_schema::LibraryBindingContext>,
     pub(crate) attachment_slot: Option<blueprint_editor::BehaviorSlotId>,
+    pub(crate) effect_targets: Arc<super::author_graph::EffectTargets>,
     pub(crate) spatial_local_choices: Vec<super::author_graph::SpatialLocalChoice>,
     pub dirty: bool,
     #[cfg(feature = "memory-authoring-test")]

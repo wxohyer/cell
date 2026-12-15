@@ -134,6 +134,10 @@ impl super::CellEditor {
             && outcome.error_code.is_none()
             && self.project_controller.blueprint_selected_node().is_some();
         self.apply_project_outcome(outcome);
+        if self.particle_scope_asset().is_some() && self.blueprint_views.selected_binding_id().is_some() {
+            self.sync_particle_workbench();
+            return;
+        }
         if !reveal || !self.author_surface_is_blueprint() || self.tool_view_visible("properties") {
             return;
         }

@@ -123,6 +123,7 @@ impl BlueprintPaint {
             transform,
             header,
             None,
+            None,
             |_, _| {},
         );
     }
@@ -180,8 +181,18 @@ impl BlueprintPaint {
         skip_pins: Option<&std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>>,
     ) {
         Self::draw_node_with_pin_state_layers(
-            colors, renderer, connected, viewport, node, selected, position, transform, header,
-            skip_pins, |_, _| {},
+            colors,
+            renderer,
+            connected,
+            viewport,
+            node,
+            selected,
+            position,
+            transform,
+            header,
+            skip_pins,
+            None,
+            |_, _| {},
         );
     }
 
@@ -198,6 +209,7 @@ impl BlueprintPaint {
         transform: (Vec2, f32),
         header: NodeHeader<'_>,
         skip_pins: Option<&std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>>,
+        formulas: Option<&super::FormulaCache>,
         before_pins: impl FnOnce(&mut Renderer<'_>, Rect),
     ) {
         Self::draw_node_with_connectivity(
@@ -211,6 +223,7 @@ impl BlueprintPaint {
             transform,
             header,
             skip_pins,
+            formulas,
             before_pins,
         );
     }
@@ -227,6 +240,7 @@ impl BlueprintPaint {
         transform: (Vec2, f32),
         heading: NodeHeader<'_>,
         skip_pins: Option<&std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>>,
+        formulas: Option<&super::FormulaCache>,
         before_pins: impl FnOnce(&mut Renderer<'_>, Rect),
     ) {
         let Some(view) = VisibleNode::new(viewport, node, position, transform) else {
@@ -249,9 +263,15 @@ impl BlueprintPaint {
                 Self::draw_get(colors, renderer, node, rect, heading.title, selected, scale)
             }
             Card::Method => Self::draw_method_card(colors, renderer, node, rect, selected, scale),
-            Card::Standard => {
-                Self::draw_standard_card(colors, renderer, &view, selected, heading, &is_connected)
-            }
+            Card::Standard => Self::draw_standard_card(
+                colors,
+                renderer,
+                &view,
+                selected,
+                heading,
+                &is_connected,
+                formulas,
+            ),
         }
         before_pins(renderer, rect);
         view.draw_pins(colors, renderer, is_connected, skip_pins);
@@ -310,6 +330,7 @@ impl BlueprintPaint {
         selected: bool,
         heading: NodeHeader<'_>,
         is_connected: &impl Fn(usize) -> bool,
+        formulas: Option<&super::FormulaCache>,
     ) {
         let VisibleNode {
             node,
@@ -397,6 +418,12 @@ impl BlueprintPaint {
         {
             Self::draw_print_toggle(colors, renderer, rect, scale, node);
         }
+        let label = match &node.property {
+            blueprint_editor::NodeProperty::Text(source) => {
+                std::borrow::Cow::Borrowed(source.as_str())
+            }
+            _ => std::borrow::Cow::Owned(node.property.display_value()),
+        };
         Self::draw_value_label(
             colors,
             renderer,
@@ -404,8 +431,9 @@ impl BlueprintPaint {
             position,
             origin,
             scale,
-            &node.property.display_value(),
+            &label,
             is_connected,
+            formulas,
         );
 
         Self::draw_flow_add_pin_button(colors, renderer, node, position, origin, scale);

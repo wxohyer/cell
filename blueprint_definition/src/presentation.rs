@@ -20,7 +20,13 @@ impl NodePresentation {
                 .iter()
                 .filter(|p| p.direction == crate::PinDirection::Input)
                 .count();
-            size[1] = size[1].max(70. + inputs.max(node.dynamic_pins.len() - inputs) as f32 * 26.);
+            let rows = inputs.max(node.dynamic_pins.len() - inputs) as f32;
+            // Formula nodes reserve a separate area for typesetting and inline editing.
+            let height = match node.template {
+                crate::NodeTemplate::MathExpression => 132. + rows * 24.,
+                _ => 70. + rows * 26.,
+            };
+            size[1] = size[1].max(height);
         }
         if node.template == crate::NodeTemplate::FormatText {
             size[1] += node.format_text_arguments.saturating_sub(1) as f32 * 28.;

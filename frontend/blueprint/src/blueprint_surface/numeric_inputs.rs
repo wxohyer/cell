@@ -28,6 +28,14 @@ impl View {
         }
         let (x, width) = if node.template == NodeTemplate::PrintString && pin.id == "duration" {
             (node.size.x - 84., 68.)
+        } else if node.template == NodeTemplate::MathExpression && state.can_create_connected() {
+            // 给输入变量和右侧结果分别留出文字列，旧卡片过窄时不挡住标签。
+            let label = eui::widgets::widget::estimate_text_size(&pin.label, 12.).x;
+            let x = (label + 22.).max(52.);
+            if x + 44. > node.size.x * 0.55 {
+                return None;
+            }
+            (x, 44.)
         } else if BlueprintPaint::compact_size(node).is_some() && state.can_create_connected() {
             if BlueprintPaint::is_set(node) {
                 (82., 66.)
@@ -63,8 +71,10 @@ impl View {
         let node = &document.nodes[order];
         if self.inline_editor.field.is_some()
             || !crate::organization_view::node_visible(document, state.org.group_scope, id)
-            || (node.template != NodeTemplate::PrintString
-                && BlueprintPaint::compact_size(node).is_none())
+            || (!matches!(
+                node.template,
+                NodeTemplate::PrintString | NodeTemplate::MathExpression
+            ) && BlueprintPaint::compact_size(node).is_none())
         {
             return;
         }

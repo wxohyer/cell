@@ -19,6 +19,7 @@ impl BlueprintPaint {
         scale: f32,
         label: &str,
         connected: impl Fn(usize) -> bool,
+        formulas: Option<&super::FormulaCache>,
     ) {
         if let Some(pill) = Self::value_rect(node, position, origin, scale) {
             if node.template != NodeTemplate::Branch {
@@ -28,6 +29,16 @@ impl BlueprintPaint {
                     Some(colors.palette.field),
                     Some(StrokeStyle::new(colors.palette.border, scale)),
                 );
+            }
+            if node.template == NodeTemplate::MathExpression {
+                formulas.unwrap_or(&super::FormulaCache::default()).draw(
+                    renderer,
+                    label,
+                    pill,
+                    colors.palette.text,
+                    scale,
+                );
+                return;
             }
             if let NodeProperty::Boolean(current) = &node.property {
                 // 提交等待回执期间，开关和文字必须同时反映同一份预览。
@@ -148,6 +159,14 @@ impl BlueprintPaint {
         origin: Vec2,
         scale: f32,
     ) -> Option<Rect> {
+        if node.template == NodeTemplate::MathExpression {
+            let rect = Self::formula_rect(node)?;
+            let offset = origin + position * scale;
+            return Some(Rect::from_min_max(
+                offset + rect.min * scale,
+                offset + rect.max * scale,
+            ));
+        }
         Self::inline_value_field(node)?;
         let min_x = 12.0;
         let max_x = node.size.x - 12.0;

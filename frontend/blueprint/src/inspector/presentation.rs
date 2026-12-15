@@ -399,6 +399,9 @@ impl BlueprintNodeInspector {
                 let id = row.id("blueprint-row-text").unwrap();
                 let focused = ui.runtime().scene().focused_widget() == Some(id);
                 let own_draft = self.draft_leases.contains_key(&key);
+                if !own_draft && let Some(hint) = row.id("blueprint-formula-hint") {
+                    updates.label(ui, hint, FORMULA_HINT, &key.field);
+                }
                 let accepts_value = |w: &eui::TextInput| {
                     !own_draft
                         && !w.has_pending_composition()

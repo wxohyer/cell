@@ -90,6 +90,43 @@ pub(crate) fn creation_binding(
     }))
 }
 
+/// Preview the wires retired by a draft, matching the identity and type rules in
+/// `configured_target`. Pin positions and displayed output names can both change.
+pub fn math_expression_disconnected_wires(
+    document: &BlueprintEditor,
+    node: NodeId,
+    expression: &MathExpression,
+) -> usize {
+    let Some(current) = document
+        .node(node)
+        .filter(|n| n.template == NodeTemplate::MathExpression)
+    else {
+        return 0;
+    };
+    let expected = expression.pin_definitions();
+    let removed = (0..current.pin_count())
+        .map(|index| {
+            current.pin(index).is_some_and(|pin| {
+                !expected.iter().any(|new| {
+                    (pin.direction, &pin.id, pin.port, pin.data_type)
+                        == (new.direction, &new.id, new.port, new.data_type)
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    if !removed.contains(&true) {
+        return 0;
+    }
+    document
+        .connections
+        .iter()
+        .filter(|edge| {
+            (edge.from_node == node && removed.get(edge.from_pin) == Some(&true))
+                || (edge.to_node == node && removed.get(edge.to_pin) == Some(&true))
+        })
+        .count()
+}
+
 /// 独立图编辑会话与含声明的 Project 共用数学表达式签名、引脚保留与连线清理规则。
 pub(crate) fn edit_graph_math_expression(
     editor: &mut BlueprintEditor,
@@ -293,7 +330,11 @@ pub(crate) fn configured_target(
     } else {
         26.
     };
-    let minimum_height = next.template.default_size_array()[1].max(70. + rows as f32 * row_gap);
+    let minimum_height = if next.template == NodeTemplate::MathExpression {
+        NodePresentation::for_node(&next, [0., 0.]).size[1]
+    } else {
+        next.template.default_size_array()[1].max(70. + rows as f32 * row_gap)
+    };
     next.validate().map_err(|e| failure(e.to_string()))?;
     let mut appearance = presentation
         .cloned()
@@ -912,6 +953,27 @@ fn format_argument(value: SignatureArgument<'_>) -> Result<usize, ProjectCommand
 mod signature_projection_tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn formula_preview_counts_only_wires_on_retired_pins() {
+        let mut graph = BlueprintEditor::new();
+        let input = graph.add_node(NodeTemplate::Float, math::Vec2::ZERO);
+        let formula = graph.add_node(NodeTemplate::MathExpression, math::Vec2::ZERO);
+        let output = graph.add_node(NodeTemplate::Add, math::Vec2::ZERO);
+        graph.connect(input, 0, formula, 0).unwrap();
+        graph.connect(input, 0, formula, 1).unwrap();
+        graph.connect(formula, 2, output, 0).unwrap();
+        let preview = |source| {
+            let expr = MathExpression::parse(source).unwrap();
+            math_expression_disconnected_wires(&graph, formula, &expr)
+        };
+        assert_eq!(preview("z=bx+a"), 0);
+        assert_eq!(preview("y=a(x-h)^2+k"), 1);
+        assert_eq!(preview("a > b"), 1);
+        assert_eq!(preview("x && y"), 3);
+        assert_eq!(graph.connections.len(), 3);
+    }
+
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
     fn signature_projection_borrows_large_overrides_and_inlines_collection_scalars() {

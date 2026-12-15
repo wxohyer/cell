@@ -390,6 +390,8 @@ impl View {
                 input,
                 anchor: value_rect,
                 activate: input.is_some()
+                    || node.template == blueprint_editor::NodeTemplate::MathExpression
+                        && contains(value_rect, point)
                     || matches!(node.property, blueprint_editor::NodeProperty::Boolean(_))
                     || self.state.borrow().selection.selected == Some(id)
                         && previous_value_click.is_some_and(|(last, at, previous)| {
@@ -414,8 +416,11 @@ impl View {
         {
             return Some((node.id, self.node_rect(node, origin, scale), None));
         }
-        if (node.template == blueprint_editor::NodeTemplate::PrintString
-            || BlueprintPaint::compact_size(node).is_some())
+        if (matches!(
+            node.template,
+            blueprint_editor::NodeTemplate::PrintString
+                | blueprint_editor::NodeTemplate::MathExpression
+        ) || BlueprintPaint::compact_size(node).is_some())
             && let Some(hit) = (0..node.pin_count()).find_map(|index| {
                 self.input_chip(document, node, index, origin, scale)
                     .filter(|rect| contains(*rect, point))
@@ -435,7 +440,12 @@ impl View {
         };
         let drawn = painted.as_ref().unwrap_or(node);
         BlueprintPaint::value_rect(drawn, self.node_position(node), origin, scale)
-            .filter(|rect| contains(*rect, point))
+            .filter(|rect| {
+                contains(*rect, point)
+                    || drawn.template == blueprint_editor::NodeTemplate::MathExpression
+                        && point.y <= rect.min.y
+                        && self.hit_pin(document, point, origin, scale).is_none()
+            })
             .map(|rect| (node.id, rect, None))
     }
 

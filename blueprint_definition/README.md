@@ -44,7 +44,7 @@ Scene/Prefab Library 可声明 targeted `audio.ended`；抽象绑定必须要求
 
 `BehaviorIdentityMap` 统一重写当前定义的图、节点、Pin、声明、类型、局部变量和内部引用。
 正常新建使用新身份；确定性映射用于一次完整复制及其镜像。外部资源和精确版本由 owning Adapter 映射。
-`NodeTemplate::BASIC_ALL` 保存当前 29 个基础模板；`ALL` 同时包含声明依赖与运行模板。
+`NodeTemplate::BASIC_ALL` 保存当前 30 个基础模板；`ALL` 同时包含声明依赖与运行模板。
 
 流程控制模板提供 Switch on Int、Switch on String、DoN、DoOnce、FlipFlop、ForLoop、
 ForLoopWithBreak、Gate、MultiGate、Sequence 和 WhileLoop。两个 Switch 可开关 Default；
@@ -63,6 +63,30 @@ Definition 校验引用身份、签名、覆盖值和总预算，实际摘要、
 整定义复制重映射作者 ImportId/NodeId/PinId，保留外部函数 PortId/FieldId 和精确合同。
 
 验证：`cargo test --locked -p blueprint_definition`。Native 与 wasm32 共用数据与纯验证规则。
+
+## 数学表达式
+
+[数学表达式内核](src/math_expression.rs)的入口是 `MathExpression::parse`。新建节点默认为 `y = a + b`。
+顶层单个等号启用[数学等式记法](src/math_expression/equation.rs)。左侧变量是输出标签，输出角色固定为
+`result`。右侧的 `x` 优先，其余变量按首次出现顺序生成 Number 输入，同名复用同一槽。
+两侧变量均为区分大小写的单个英文字母，可带十进制数字下标。`x_1` 和 `x_{1}` 都生成 `x_1`。
+右侧引用左侧变量会报错。
+
+| 写法 | 输入顺序 |
+| --- | --- |
+| `y=ax^2+bx+c` | `x, a, b, c` |
+| `y=a(x-h)^2+k` | `x, a, h, k` |
+| `y=a(x-x_1)(x-x_2)` | `x, a, x_1, x_2` |
+
+等式支持十进制数、加减乘除、相邻因子相乘、`^` 幂、括号与带花括号的指数。
+`pi`、`sin`、`cos`、`tan`、`ln`、`exp`、`sqrt` 按完整单词识别，三角函数使用弧度。
+可写 `sin(x)`、`sqrt(x)`、`\sin x`、`\cos\left(x\right)`、`\pi`、`\frac{a}{b}`、
+`\sqrt{x}`、`\cdot` 与 `\times`。多字母接括号须为已知函数，乘积可写 `ab*(x+1)`。
+`1/2x`、`\sin 2x`、`x^2^3` 需要显式分组。排版使用 `equation_latex()`，编辑和保存保留原文。
+
+没有顶层单等号时沿用程序式语法，保留多字母名称、布尔、向量、`==` 等比较、
+`**` 幂与布尔异或 `^`。两种写法复用同一类型检查、签名生成、逐步求值和资源限制。
+源码上限 1024 字节、输入 32 个、标识符 64 字节、运算节点 256 个、递归深度 32。
 
 ## 公开同步调用声明
 

@@ -103,6 +103,8 @@ struct Knot {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct EmissionHistory {
     changes: VecDeque<Knot>,
+    // Past births survive Clear, but no longer own the inspector.
+    overridden: bool,
     // Conservative admission: never spend a still-alive emitter's capacity twice.
     peak: u32,
 }
@@ -277,6 +279,12 @@ impl EffectControls {
             .emitters()
             .find(|e| &e.id == id)
             .ok_or(AssetError::Invalid("unknown effect emitter"))?;
+        if self.emitters.contains_key(id) {
+            self.set_emission(asset, id, time, true, f64::from(emitter.rate_per_second))?;
+            if let Some(history) = self.emitters.get_mut(id) {
+                Arc::make_mut(history).overridden = false;
+            }
+        }
         self.sizes.remove(id);
         self.size_overrides.remove(id);
         self.tints.remove(id);
@@ -284,9 +292,6 @@ impl EffectControls {
         self.velocities.remove(id);
         self.lifetimes.remove(id);
         self.dynamic_bursts.remove(id);
-        if self.emitters.contains_key(id) {
-            self.set_emission(asset, id, time, true, f64::from(emitter.rate_per_second))?;
-        }
         Ok(())
     }
 
@@ -376,7 +381,7 @@ impl EffectControls {
 
     pub fn emitter_override_flags(&self, id: &LocalId) -> EmitterOverrideFlags {
         EmitterOverrideFlags {
-            enabled_or_rate: self.emitters.contains_key(id),
+            enabled_or_rate: self.emitters.get(id).is_some_and(|h| h.overridden),
             size_multiplier: self.sizes.contains_key(id),
             size_value: self.size_overrides.contains_key(id),
             tint: self.tints.contains_key(id),
@@ -771,6 +776,11 @@ impl EffectControls {
             "effect controls require monotonic time",
         )?;
         if previous.enabled == enabled && previous.rate == rate {
+            if !history.is_some_and(|h| h.overridden) {
+                let h = Arc::make_mut(self.emitters.entry(id.clone()).or_default());
+                h.peak = h.peak.max(emitter.rate_per_second);
+                h.overridden = true;
+            }
             return Ok(());
         }
         let peak = rate.div_ceil(ONE) as u32;
@@ -810,6 +820,7 @@ impl EffectControls {
         while h.changes.get(1).is_some_and(|k| k.tick <= keep) {
             h.changes.pop_front();
         }
+        h.overridden = true;
         h.changes.push_back(next);
         Ok(())
     }
@@ -870,6 +881,7 @@ impl EmissionHistory {
         e: &Emitter,
         cycle_start: i64,
         local: f64,
+        life_window: f64,
         mut emit: impl FnMut(u32, f64),
     ) -> AssetResult<()> {
         let mut a = i64::from(e.window[0]);
@@ -891,7 +903,7 @@ impl EmissionHistory {
                 };
                 let lo = phase
                     .div_ceil(PERIOD)
-                    .max(upto(local - f64::from(e.lifetime_ticks[1])));
+                    .max(upto(local - life_window));
                 let hi = after.div_ceil(PERIOD).min(upto(local));
                 candidates += hi.saturating_sub(lo);
                 if candidates > MAX_PARTICLES as u64 {
@@ -937,6 +949,29 @@ mod tests {
         e.lifetime_ticks = [30, 30];
         e.bursts = vec![Burst { tick: 25, count: 2 }];
         asset
+    }
+
+    #[test]
+    fn controlled_births_use_live_lifetime_and_clear_releases_ownership() {
+        let mut a = periodic();
+        a.emitter_mut(0).unwrap().bursts.clear();
+        let p = a.compile().unwrap();
+        let id = &a.emitter(0).unwrap().id;
+        let mut c = EffectControls::default();
+        c.set_emission(&a, id, sample(0.), true, 24.).unwrap();
+        c.set_emitter_lifetime(&a, id, 0.5).unwrap();
+        let draw = |t, c: &EffectControls| {
+            p.evaluate_controlled(sample(t), &EffectInstance::default(), c)
+                .unwrap()
+                .particles
+        };
+        assert_eq!(draw(36., &c).len(), 12);
+        c.clear_emitter_overrides(&a, id, sample(40.)).unwrap();
+        assert!(!c.is_emitter_overridden(id));
+        assert_eq!(draw(40., &c).len(), 6);
+        assert_eq!(draw(90., &c).len(), 3);
+        c.set_emission(&a, id, sample(90.), true, 12.).unwrap();
+        assert!(c.is_emitter_overridden(id));
     }
 
     #[test]

@@ -403,8 +403,9 @@ impl EffectProgram {
                 let local_t = phase + (cycle - birth_cycle) as f64 * d;
                 let rate = e.rate_per_second;
                 let cycle_start = birth_cycle * i64::from(self.asset.duration_ticks);
-                if let Some(history) = history {
-                    history.births(e, cycle_start, local_t, |index, age| {
+                if let Some(history) = history.filter(|_| effective_time_scale > 0.0) {
+                    let life_window = f64::from(effective_lifetime[1]) / effective_time_scale;
+                    history.births(e, cycle_start, local_t, life_window, |index, age| {
                         self.particle(e, &track, birth_cycle, 0, index, age, instance, &mut frame);
                     })?;
                 } else if rate > 0 && effective_time_scale > 0.0 {

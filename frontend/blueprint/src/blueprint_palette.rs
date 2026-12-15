@@ -1,5 +1,5 @@
 //! 蓝图模板节点库；搜索和展开使用标准 EUI 控件。
-use eui::{Button, WidgetExt, WidgetSurface};
+use eui::{Button, WidgetSurface};
 #[cfg(test)]
 #[path = "blueprint_palette_refresh_tests.rs"]
 mod blueprint_palette_refresh_tests;

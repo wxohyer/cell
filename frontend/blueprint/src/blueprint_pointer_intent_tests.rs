@@ -489,3 +489,80 @@ fn queued_wire_hits_follow_both_displaced_endpoints() {
     assert_eq!(v.hit_wire(&graph, middle, origin, scale), Some((b, 0)));
     assert!(views.take_edit_actions().is_empty());
 }
+
+#[test]
+fn directional_marquee_and_forced_start_inside_a_node() {
+    use winit::keyboard::ModifiersState;
+    for (from_inside, reverse) in [(false, false), (false, true), (true, true)] {
+        let (views, mut runtime, graph, a, _, _) = fixture();
+        let g = views.canvas_geometry().unwrap();
+        let rect = view(&runtime).node_rect(graph.node(a).unwrap(), g.origin, g.scale);
+        let mut first = rect.min - Vec2::splat(12.);
+        let mut last = Vec2::new((rect.min.x + rect.max.x) * 0.5, rect.max.y + 12.);
+        if from_inside {
+            last = (rect.min + rect.max) * 0.5;
+        }
+        if reverse {
+            std::mem::swap(&mut first, &mut last);
+        }
+        let mut input = UiInputCollector::default();
+        if from_inside {
+            input.modifiers_changed(ModifiersState::SHIFT | ModifiersState::SUPER);
+        }
+        input.pointer_moved(first);
+        input.primary_pressed();
+        frame(&mut runtime, &mut input);
+        assert!(view(&runtime).interaction.marquee.is_some());
+        input.pointer_moved(last);
+        input.primary_released();
+        frame(&mut runtime, &mut input);
+        assert_eq!(
+            views.state.borrow().selection.selected_nodes.contains(&a),
+            reverse
+        );
+        assert!(views.take_edit_actions().is_empty());
+    }
+}
+
+#[test]
+fn captured_drag_tracks_the_pointer_while_the_camera_scrolls_and_stops_on_escape() {
+    for kind in 0..3 {
+        let (views, mut runtime, graph, a, _, _) = fixture();
+        let g = views.canvas_geometry().unwrap();
+        let v = view(&runtime);
+        let down = match kind {
+            0 => point(&runtime, &graph, a),
+            1 => v.pin_position(graph.node(a).unwrap(), 0, g.origin, g.scale),
+            _ => g.bounds.min + Vec2::splat(12.),
+        };
+        let edge = Vec2::new(g.bounds.max.x - 4., 300.);
+        let mut input = UiInputCollector::default();
+        input.pointer_moved(down);
+        input.primary_pressed();
+        frame(&mut runtime, &mut input);
+        input.pointer_moved(edge);
+        frame(&mut runtime, &mut input);
+        for _ in 0..4 {
+            views.tick_pan_inertia(runtime.scene_mut(), 1. / 60.);
+            frame(&mut runtime, &mut input);
+        }
+        let v = view(&runtime);
+        assert!(v.camera.pan.x < -10., "kind {kind}");
+        match kind {
+            0 => assert!(point(&runtime, &graph, a).distance(edge) < 0.1),
+            1 => assert!(
+                matches!(v.interaction.gesture,Some(Gesture::Wire{pointer,..}) if pointer==edge)
+            ),
+            _ => assert!(v.interaction.marquee.as_ref().unwrap().rect().min.x < down.x),
+        }
+        assert!(views.take_edit_actions().is_empty());
+        input.key_input(input::UiInputKey::Escape, true, false);
+        input.key_input(input::UiInputKey::Escape, false, false);
+        input.primary_released();
+        frame(&mut runtime, &mut input);
+        let pan = view(&runtime).camera.pan;
+        views.tick_pan_inertia(runtime.scene_mut(), 1. / 30.);
+        assert_eq!(view(&runtime).camera.pan, pan);
+        assert!(views.take_edit_actions().is_empty());
+    }
+}

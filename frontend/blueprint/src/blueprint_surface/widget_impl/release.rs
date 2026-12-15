@@ -103,6 +103,7 @@ impl View {
                 None
             }
             Gesture::Node {
+                duplicate,
                 node,
                 start,
                 others,
@@ -118,6 +119,20 @@ impl View {
                     self.inline_editor.last_value_click = None;
                     (position != start && position.x.is_finite() && position.y.is_finite()).then(
                         || {
+                            if duplicate {
+                                return BlueprintEditKind::DuplicateMany {
+                                    nodes: std::iter::once(node)
+                                        .chain(others.into_keys())
+                                        .collect(),
+                                    offset: delta / scale,
+                                };
+                            }
+                            if others.is_empty()
+                                && let Some(insert) =
+                                    self.insert_on_wire(document, node, position, point)
+                            {
+                                return insert;
+                            }
                             node_move_kind(
                                 node,
                                 position,
@@ -140,8 +155,15 @@ impl View {
                 pin,
                 origin,
                 scale,
+                transfer,
                 ..
-            } => self.release_wire(ctx, document, context, (node, pin), point, (origin, scale)),
+            } => {
+                if let Some(source) = transfer {
+                    self.finish_wire_transfer(document, (node, pin), source, point, (origin, scale))
+                } else {
+                    self.release_wire(ctx, document, context, (node, pin), point, (origin, scale))
+                }
+            }
             Gesture::SpawnNode {
                 template,
                 start,
@@ -238,6 +260,8 @@ impl View {
             s.timeline_edit_requests
                 .push(TimelineEditRequest { context, node });
             s.epoch = s.epoch.wrapping_add(1);
+        } else if Self::has_variable_declaration(target) {
+            self.state.borrow_mut().variable_declaration = Some((context, node));
         } else if let Some(spec) = BlueprintPaint::inline_value_field(target) {
             let lease = FieldLease {
                 context,

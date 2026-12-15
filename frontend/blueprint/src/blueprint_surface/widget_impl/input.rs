@@ -174,6 +174,13 @@ impl View {
         event: &UiEvent,
         document: &BlueprintEditor,
     ) -> bool {
+        if let Some(direction) = navigation::shortcut(event) {
+            if self.restore_view(document, direction) {
+                ctx.request_layout();
+            }
+            ctx.stop_propagation();
+            return true;
+        }
         if let Some(shortcut) = editor_input::zoom_shortcut(event) {
             let center = (self.bounds.min + self.bounds.max) * 0.5;
             match shortcut {

@@ -79,6 +79,15 @@ pub(super) struct Marquee {
     intent: SelectionIntent,
 }
 impl Marquee {
+    pub(super) fn crossing(&self) -> bool {
+        self.current.x < self.down.x
+    }
+
+    pub(super) fn pan_to(&mut self, origin: Vec2) {
+        self.down += origin - self.origin;
+        self.origin = origin;
+    }
+
     pub fn rect(&self) -> Rect {
         Rect::from_min_max(
             Vec2::new(
@@ -105,11 +114,18 @@ impl Marquee {
             let r = self.rect();
             for node in &document.nodes {
                 let n = view.node_rect(node, self.origin, self.scale);
-                if n.min.x <= r.max.x
-                    && n.max.x >= r.min.x
-                    && n.min.y <= r.max.y
-                    && n.max.y >= r.min.y
-                {
+                let hit = if self.crossing() {
+                    n.min.x <= r.max.x
+                        && n.max.x >= r.min.x
+                        && n.min.y <= r.max.y
+                        && n.max.y >= r.min.y
+                } else {
+                    n.min.x >= r.min.x
+                        && n.max.x <= r.max.x
+                        && n.min.y >= r.min.y
+                        && n.max.y <= r.max.y
+                };
+                if hit {
                     // Ctrl/Cmd toggles a single click and subtracts from a marquee.
                     match self.intent {
                         SelectionIntent::Toggle => {
@@ -258,6 +274,7 @@ impl View {
     pub(super) fn reconcile_pointer_intents(&mut self) {
         if self.interaction.deferred_drag.is_none()
             && let Some(Gesture::Node {
+                duplicate: false,
                 context,
                 node,
                 start,
@@ -498,6 +515,7 @@ impl View {
             self.interaction.gesture = Some(Gesture::Node {
                 context,
                 node,
+                duplicate: false,
                 start: waiting.expected.position,
                 position,
                 others: waiting

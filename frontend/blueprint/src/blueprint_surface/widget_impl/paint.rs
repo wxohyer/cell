@@ -15,6 +15,7 @@ struct CanvasFrame<'a> {
 impl View {
     pub(super) fn paint_surface(&self, r: &mut Renderer) {
         self.publish_geometry();
+        self.interaction.previous_edge_origin.set(None);
         self.publish_organization_controls();
         self.publish_organization_properties_controls();
         self.render_caches.cache_presented.set(false);
@@ -61,6 +62,7 @@ impl View {
                             );
                         },
                     );
+                    self.paint_wire_insertion(r, document);
                     self.paint_return_to_nodes_pill(r, document);
                     if let Some(rect) = self.start_hint_rect(document) {
                         let palette = self.colors().palette;
@@ -163,6 +165,8 @@ impl View {
         self.paint_debug_overlay(r, frame);
         self.paint_widget_labels(r, frame);
         self.paint_wire_feedback(r, frame, selection, effects);
+        self.paint_alignment_guides(r, d, origin, scale);
+        self.paint_duplicate_preview(r, d, origin, scale);
         s.pin_effects.dissolve.draw(
             r,
             self.bounds,
@@ -172,10 +176,15 @@ impl View {
             self.colors(),
         );
         if let Some(marquee) = &self.interaction.marquee {
+            let tint = if marquee.crossing() {
+                self.colors().palette.success
+            } else {
+                self.colors().palette.accent
+            };
             r.draw_rect(
                 marquee.rect(),
-                Some(self.colors().palette.accent.with_alpha(36)),
-                Some(stroke(self.colors().palette.accent, 1.)),
+                Some(tint.with_alpha(36)),
+                Some(stroke(tint, 1.)),
             );
         }
         self.paint_focus_pulse(r, d, origin, scale);

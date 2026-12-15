@@ -11,12 +11,23 @@ impl View {
         document: &Arc<BlueprintEditor>,
     ) {
         let point = pointer.position;
+        self.interaction.edge_pointer = None;
+        self.interaction.previous_edge_origin.set(None);
+        if matches!(self.kind, Kind::Canvas) && editor_input::force_marquee_requested(pointer) {
+            self.camera.cancel_animations();
+            let (origin, scale) = self.transform(document);
+            self.begin_marquee(ctx, point, SelectionIntent::Replace, origin, scale);
+            return;
+        }
         if self.organization_pointer_begin(ctx, pointer, document) {
             return;
         }
         self.interaction.released_fusion = None;
         self.camera.cancel_animations();
-        if matches!(self.kind, Kind::Canvas) && self.begin_disconnect(ctx, pointer, document) {
+        if matches!(self.kind, Kind::Canvas)
+            && (self.begin_wire_transfer(ctx, pointer, document)
+                || self.begin_disconnect(ctx, pointer, document))
+        {
             return;
         }
         if matches!(self.kind, Kind::Canvas) && pointer.button != eui::PointerButton::Primary {
@@ -60,6 +71,7 @@ impl View {
                     document,
                     point,
                     editor_input::selection_intent(pointer),
+                    editor_input::duplicate_drag_requested(pointer),
                 )
             }
             Kind::Hierarchy => {
@@ -186,6 +198,7 @@ impl View {
         document: &Arc<BlueprintEditor>,
         point: Vec2,
         selection_intent: SelectionIntent,
+        duplicate: bool,
     ) {
         let (origin, scale) = self.transform(document);
         let target = self
@@ -285,6 +298,7 @@ impl View {
                 hit_pin,
                 value_click: value.map(|(_, click)| click),
             },
+            duplicate,
         );
         self.apply_pointer_selection(ctx, selected);
     }
@@ -410,6 +424,11 @@ impl View {
         {
             return Some(hit);
         }
+        if Self::has_variable_declaration(node)
+            && self.hit_pin(document, point, origin, scale).is_none()
+        {
+            return Some((node.id, self.node_rect(node, origin, scale), None));
+        }
         let painted = {
             let state = self.state.borrow();
             self.previewed_node(node, &state)
@@ -431,6 +450,7 @@ impl View {
             hit_pin,
             value_click,
         }: CanvasHit,
+        duplicate: bool,
     ) {
         let context = {
             let s = self.state.borrow();
@@ -454,6 +474,7 @@ impl View {
                     .is_none()
             }) {
                 self.interaction.gesture = Some(Gesture::Wire {
+                    transfer: None,
                     context,
                     node,
                     pin,
@@ -464,10 +485,15 @@ impl View {
             } else if let Some(node) = selected.and_then(|id| document.node(id)).filter(|_| {
                 self.state
                     .borrow()
-                    .operation_reason("blueprint.nodes_move")
+                    .operation_reason(if duplicate {
+                        "blueprint.nodes_duplicate"
+                    } else {
+                        "blueprint.nodes_move"
+                    })
                     .is_none()
             }) {
                 self.interaction.gesture = Some(Gesture::Node {
+                    duplicate,
                     context,
                     node: node.id,
                     start: node.position,
@@ -485,7 +511,8 @@ impl View {
                 });
             }
         }
-        if self.interaction.gesture.is_none()
+        if !duplicate
+            && self.interaction.gesture.is_none()
             && hit_pin.is_none()
             && let Some(node) = selected.and_then(|id| document.node(id))
         {
@@ -531,7 +558,7 @@ impl View {
         }
     }
 
-    fn remember_gesture_selection(&mut self) {
+    pub(in crate::blueprint_surface) fn remember_gesture_selection(&mut self) {
         let s = self.state.borrow();
         self.interaction.gesture_selection =
             Some((s.selection.selected, s.selection.selected_nodes.clone()));

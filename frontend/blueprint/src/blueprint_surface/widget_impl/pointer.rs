@@ -21,6 +21,16 @@ impl View {
                 ctx.stop_propagation();
                 return;
             }
+            if pointer.phase == PointerPhase::Update
+                && (self.interaction.marquee.is_some()
+                    || matches!(
+                        self.interaction.gesture,
+                        Some(Gesture::Node { .. } | Gesture::Wire { .. })
+                    ))
+            {
+                self.interaction.edge_pointer = Some(pointer.position);
+                self.state.borrow_mut().viewport.pan_inertia_active = true;
+            }
             if self.route_context_request(ctx, pointer, document)
                 || self.handle_organization_region(ctx, pointer, document)
                 || self.handle_organization_point(ctx, pointer, document)
@@ -200,7 +210,14 @@ impl View {
                         *position = *start + (point - *down) / *scale;
                     }
                 }
-                Gesture::Wire { pointer: end, .. } => {
+                Gesture::Wire {
+                    pointer: end,
+                    transfer,
+                    ..
+                } => {
+                    if let Some(transfer) = transfer {
+                        transfer.update(point);
+                    }
                     if self
                         .org
                         .last_organization_click

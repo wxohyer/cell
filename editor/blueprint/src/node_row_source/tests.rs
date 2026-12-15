@@ -1,7 +1,7 @@
 //! 蓝图节点行数据源、引用计量与预编译模式的单元测试。
 
 use super::*;
-use crate::{BlueprintNodeRegistry, NodeTemplate};
+use crate::{BlueprintNodeRegistry, GraphData, GraphDefinition, NodeTemplate};
 use actions::{ActionSchemaFlavor, SchemaMapLayout};
 
 #[inline(never)]
@@ -25,15 +25,16 @@ fn prepared_current_schema_accepts_independent_source_calls_for_real_row_measure
         definition: definition_id,
         graph: graph_id,
     } = graph();
-    let definition: BlueprintDefinition = serde_json::from_value(serde_json::json!({
-        "id": definition_id,
-        "graphs": [{
-            "id": graph_id,
-            "name": "schema source measurement",
-            "data": { "nodes": [node], "connections": [] }
-        }]
-    }))
-    .unwrap();
+    let mut definition = BlueprintDefinition::new(definition_id);
+    definition.graphs.push(GraphDefinition {
+        id: graph_id,
+        name: "schema source measurement".into(),
+        locals: Vec::new(),
+        data: GraphData {
+            nodes: vec![node],
+            ..GraphData::default()
+        },
+    });
     definition.validate(Default::default()).unwrap();
     let node = &definition.graph(graph_id).unwrap().nodes[0];
     for _ in 0..8 {
@@ -150,9 +151,7 @@ fn raw_operations() -> [actions::OperationSource<'static>; 7] {
         action: actions::raw_action_source(operation).expect("actual raw node action"),
     })
 }
-fn raw_schema<'a>(
-    segments: &'a [&'a [actions::OperationSource<'a>]],
-) -> ActionSchemaSource<'a> {
+fn raw_schema<'a>(segments: &'a [&'a [actions::OperationSource<'a>]]) -> ActionSchemaSource<'a> {
     ActionSchemaSource {
         flavor: ActionSchemaFlavor::Custom,
         identity: actions::SchemaSourceIdentity {
@@ -273,6 +272,8 @@ fn all_real_node_rows_count_exact_json_and_dominate_owning_allocations() {
     let raw_operations = raw_operations();
     let raw_segments: &[&[actions::OperationSource<'_>]] = &[&raw_operations];
     let actions = raw_schema(raw_segments);
+    let GraphTarget::Definition { definition, .. } = graph();
+    let author_definition = BlueprintDefinition::new(definition);
     for template in NodeTemplate::ALL {
         let mut node = NodeData::new(NodeId::from_raw(id(43)), template);
         node.title = format!("actual \"{}\"\n标题", template.title());
@@ -314,9 +315,6 @@ fn all_real_node_rows_count_exact_json_and_dominate_owning_allocations() {
             row, oracle,
             "raw current getter mismatch template={template:?}"
         );
-        let author_definition: BlueprintDefinition = serde_json::from_value(serde_json::json!({
-            "id": match graph() { GraphTarget::Definition { definition, .. } => definition }, "graphs": []
-        })).unwrap();
         let author_actions = actions::current_source(ActionSchemaFlavor::Behavior);
         let mut author_source = make_source(
             &node,
@@ -600,8 +598,7 @@ fn cached_signature_bridge_keeps_unselected_nodes_allocation_free_and_rejects_mi
             source_temporary: 128,
         });
         let measured =
-            measure_node_row_prepared(&source, &prepared, &layout, |_| Ok::<_, ()>(()))
-                .unwrap();
+            measure_node_row_prepared(&source, &prepared, &layout, |_| Ok::<_, ()>(())).unwrap();
         assert_eq!(measured.metrics().eligibility_work_units, 0);
         assert_eq!(measured.metrics().eligibility_temporary_bytes, 0);
     }

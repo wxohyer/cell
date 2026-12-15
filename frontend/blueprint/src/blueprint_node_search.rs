@@ -254,9 +254,39 @@ pub(super) struct NodeSearch {
     dirty: bool,
     theme: eui::Theme,
 }
+impl CanvasGeometry {
+    /// 节点库的空结果入口。仅在仍有效的原画布上打开搜索，不产生创建意图。
+    pub(crate) fn search_from_palette(self, scene: &mut eui::UiScene, query: &str) {
+        let input = scene.with_widget_mut(self.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>()?;
+            view.cancel_stale();
+            if view.capture_gesture_geometry(self.context) != Some(self)
+                || !view.state.borrow().can_open_node_search()
+                || view.state.borrow().org.organization_layout.is_some()
+                || view.interaction.gesture.is_some()
+                || view.node_search.visible()
+            {
+                return None;
+            }
+            view.close_event_once_menu();
+            view.org.organization_menu.set_visible(false);
+            view.cancel_field();
+            view.node_search
+                .open(self, (self.bounds.min + self.bounds.max) * 0.5);
+            view.node_search.search.set_text(query);
+            view.node_search.sync_query();
+            Some(view.node_search.input_id())
+        });
+        if let Some(input) = input.flatten() {
+            scene.request_focus(input);
+        }
+    }
+}
+
 impl NodeSearch {
     pub fn new(state: Rc<RefCell<State>>) -> Self {
         let mut search = TextInput::new();
+        search.set_allow_clear(true);
         search.set_placeholder("搜索添加节点…");
         Self {
             wire: None,
@@ -496,8 +526,22 @@ impl NodeSearch {
         self.dirty = true;
         self.arrange();
     }
+    fn scope(&self) -> String {
+        let scope = if let Some(wire) = self.wire {
+            format!("{} · 仅可连接的节点", wire.ty.label())
+        } else if self.admission.connected {
+            "节点及当前图变量".into()
+        } else {
+            "节点类型".into()
+        };
+        if self.buttons.is_empty() {
+            format!("{scope} · 无匹配结果")
+        } else {
+            scope
+        }
+    }
     fn rows(&self) -> usize {
-        ((self.bounds.height() - 76.) / 30.).floor().max(1.) as usize
+        ((self.bounds.height() - 96.) / 30.).floor().max(1.) as usize
     }
     fn arrange(&mut self) {
         // Widget::layout treats the supplied size as a cap. Give the input
@@ -517,7 +561,7 @@ impl NodeSearch {
                 ButtonKind::Text
             });
             if index >= self.start && index < self.start + count {
-                b.arrange_in_slot(slot(48. + (index - self.start) as f32 * 30., 28.));
+                b.arrange_in_slot(slot(68. + (index - self.start) as f32 * 30., 28.));
             }
         }
     }
@@ -896,6 +940,13 @@ impl eui::OverlayWidget for NodeSearch {
             Some(StrokeStyle::new(self.theme.palette.border, 1.)),
         );
         r.render_widget(&self.search);
+        r.draw_text(
+            self.bounds.min + Vec2::new(12., 47.),
+            &self.scope(),
+            self.theme.palette.muted,
+            11.,
+            Some((self.bounds.width() - 24.).max(0.)),
+        );
         let palette = crate::blueprint_theme::BlueprintTypePalette::from_theme(&self.theme);
         for (candidate, button) in self
             .candidates
@@ -917,7 +968,7 @@ impl eui::OverlayWidget for NodeSearch {
             }
         }
         let text = if self.buttons.is_empty() {
-            "没有匹配的节点"
+            "Esc 取消"
         } else if self.wire.is_some() {
             "↑↓ 选择　Enter 创建并接线　Esc 取消"
         } else {
@@ -946,7 +997,7 @@ impl eui::BoundedSemanticsWidget for NodeSearch {
     fn semantics(&self) -> eui::WidgetSemantics {
         eui::WidgetSemantics {
             role: eui::SemanticsRole::Dialog,
-            label: Some("添加节点".into()),
+            label: Some(format!("添加节点 · {}", self.scope())),
             ..Default::default()
         }
     }
@@ -1095,6 +1146,97 @@ mod tests {
         key(&mut scene, eui::UiKey::Enter);
         assert!(views.take_edit_actions().is_empty());
     }
+    #[test]
+    fn print_queries_create_once_on_blank_canvas_or_only_connect_the_execution_input() {
+        for text in ["打印", "打印字符串", "输出文本", "Print String"] {
+            for from_wire in [false, true] {
+                let (views, mut scene) = fixture_with(NodeTemplate::BeginPlay);
+                let graph = views.state.borrow().author.document.clone().unwrap();
+                let source = &graph.nodes[0];
+                let end = Vec2::new(740., 520.);
+                let template = NodeTemplate::PrintString;
+                let expected = if from_wire {
+                    let geometry = views.canvas_geometry().unwrap();
+                    let start = scene
+                        .root()
+                        .as_any()
+                        .downcast_ref::<View>()
+                        .unwrap()
+                        .pin_position(source, 0, geometry.origin, geometry.scale);
+                    for (position, kind) in [
+                        (start, eui::PointerEventKind::Down),
+                        (end, eui::PointerEventKind::Move),
+                        (end, eui::PointerEventKind::Up),
+                    ] {
+                        pointer(&mut scene, position, kind, eui::PointerButton::Primary);
+                    }
+                    Candidate::Pin(template, "exec")
+                } else {
+                    open(&mut scene, end);
+                    Candidate::Template(template)
+                };
+                query(&mut scene, text);
+                let popup = &scene
+                    .root()
+                    .as_any()
+                    .downcast_ref::<View>()
+                    .unwrap()
+                    .node_search;
+                assert_eq!(popup.candidates, [expected], "{text}");
+                assert!(views.take_edit_actions().is_empty());
+                key(&mut scene, eui::UiKey::Enter);
+                let actions = views.take_edit_actions();
+                assert_eq!(actions.len(), 1);
+                match &actions[0].kind {
+                    BlueprintEditKind::CreateConnected {
+                        template: t,
+                        node,
+                        pin,
+                        binding,
+                        ..
+                    } if from_wire => {
+                        assert_eq!(
+                            (*t, *node, Some(*pin)),
+                            (template, source.id, source.pin_id(0))
+                        );
+                        assert_eq!(binding, &ConnectedBinding::Pin("exec".into()));
+                    }
+                    BlueprintEditKind::Create { template: t, .. } if !from_wire => {
+                        assert_eq!(*t, template)
+                    }
+                    other => panic!("unexpected edit for {text}: {other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn palette_jump_keeps_text_focus_and_scope_and_rejects_stale_geometry() {
+        let (views, mut scene) = fixture();
+        let geometry = views.canvas_geometry().unwrap();
+        let mut stale = geometry;
+        stale.lease = stale.lease.wrapping_add(1);
+        stale.search_from_palette(&mut scene, "Count");
+        assert!(!views.node_search_open());
+        geometry.search_from_palette(&mut scene, "Count");
+        scene.update(SIZE, Default::default());
+        let popup = &scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .node_search;
+        assert_eq!(scene.focused_widget(), Some(popup.input_id()));
+        assert_eq!(popup.search.text(), "Count");
+        assert!(popup.search.allow_clear());
+        assert_eq!(popup.scope(), "节点及当前图变量 · 无匹配结果");
+        key(&mut scene, eui::UiKey::Enter);
+        assert!(views.node_search_open());
+        key(&mut scene, eui::UiKey::Escape);
+        assert!(!views.node_search_open());
+        assert!(views.take_edit_actions().is_empty());
+    }
+
     #[test]
     fn connected_search_uses_full_rows_before_and_after_filtering() {
         let (views, _scene) = fixture_with(NodeTemplate::BeginPlay);

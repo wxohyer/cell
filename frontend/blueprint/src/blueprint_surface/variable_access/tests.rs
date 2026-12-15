@@ -305,7 +305,33 @@ fn bound_titles_follow_declaration_names_and_keep_custom_titles() {
     let titles = variable_access_titles(&definition, None);
     assert_eq!(variable_access_title(&get, &titles), Some("Get Health"));
     assert_eq!(variable_access_title(&set, &titles), Some("Set Health"));
+    let graph = ids.generate();
+    let local = ids.generate();
+    definition.graphs.push(blueprint_editor::GraphDefinition {
+        id: graph,
+        name: "main".into(),
+        data: BlueprintEditor::new().to_graph_data().unwrap(),
+        locals: vec![blueprint_editor::LocalVariableDeclaration {
+            id: local,
+            name: "Health".into(),
+            data_type: PinType::Integer,
+            default: AuthorValue::Integer(2),
+        }],
+    });
+    let mut read = BlueprintNode::new(ids.generate(), NodeTemplate::GetLocal, Vec2::ZERO);
+    read.property = NodeProperty::Local(Some(local));
+    let scoped = variable_access_titles(&definition, Some(graph));
+    assert_eq!(
+        variable_access_title(&get, &scoped),
+        Some("Get 实例·Health")
+    );
+    assert_eq!(
+        variable_access_title(&read, &scoped),
+        Some("Get 局部·Health")
+    );
     definition.variables[0].name = "MaxHealth".into();
+    let scoped = variable_access_titles(&definition, Some(graph));
+    assert_eq!(variable_access_title(&read, &scoped), Some("Get Health"));
     let renamed = variable_access_titles(&definition, None);
     assert_eq!(variable_access_title(&get, &renamed), Some("Get MaxHealth"));
     assert_eq!(get.title, get.template.title());

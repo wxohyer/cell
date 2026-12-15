@@ -29,7 +29,21 @@ pub(crate) fn variable_access_titles(
     definition: &BlueprintDefinition,
     graph: Option<GraphId>,
 ) -> VariableAccessTitles {
-    let title = |name: &str| (format!("Get {name}"), format!("Set {name}"));
+    let locals = graph
+        .and_then(|id| definition.graphs.iter().find(|g| g.id == id))
+        .map_or(&[][..], |g| g.locals.as_slice());
+    // 只标识当前图可见的同名声明。画布和层级复用同一标题，不改变声明身份。
+    let local_names: BTreeSet<_> = locals.iter().map(|v| v.name.as_str()).collect();
+    let ambiguous: BTreeSet<_> = definition
+        .variables
+        .iter()
+        .map(|v| v.name.as_str())
+        .filter(|name| local_names.contains(name))
+        .collect();
+    let title = |name: &str, scope: &str| {
+        let prefix = if ambiguous.contains(name) { scope } else { "" };
+        (format!("Get {prefix}{name}"), format!("Set {prefix}{name}"))
+    };
     VariableAccessTitles {
         calls: definition
             .interfaces
@@ -39,13 +53,11 @@ pub(crate) fn variable_access_titles(
         instances: definition
             .variables
             .iter()
-            .map(|v| (v.id, title(&v.name)))
+            .map(|v| (v.id, title(&v.name, "实例·")))
             .collect(),
-        locals: graph
-            .and_then(|id| definition.graphs.iter().find(|g| g.id == id))
-            .into_iter()
-            .flat_map(|g| &g.locals)
-            .map(|v| (v.id, title(&v.name)))
+        locals: locals
+            .iter()
+            .map(|v| (v.id, title(&v.name, "局部·")))
             .collect(),
     }
 }

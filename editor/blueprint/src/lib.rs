@@ -69,6 +69,7 @@ pub use author_commands::{
 pub use fragment::{
     can_copy_fragment_node, can_duplicate_node, copy_blueprint_fragment,
     copy_blueprint_fragment_for_definition, copy_blueprint_fragment_with_context,
+    preview_blueprint_fragment,
 };
 pub use model::{
     BlueprintConnection, BlueprintEditor, BlueprintNode, BlueprintNodeId, BlueprintPinId,

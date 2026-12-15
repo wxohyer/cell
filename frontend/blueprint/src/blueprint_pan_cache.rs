@@ -11,10 +11,24 @@ use std::{
     sync::Arc,
 };
 
+/// 最后手动展开的卡片排在普通节点之后。保留文档下标供引脚、空间索引和连线使用。
+pub(crate) fn stacked_nodes(
+    nodes: &[blueprint_editor::BlueprintNode],
+    front: Option<NodeId>,
+) -> impl DoubleEndedIterator<Item = (usize, &blueprint_editor::BlueprintNode)> {
+    let raised = front.and_then(|id| nodes.iter().enumerate().find(|(_, n)| n.id == id));
+    nodes
+        .iter()
+        .enumerate()
+        .filter(move |(_, n)| Some(n.id) != front)
+        .chain(raised)
+}
+
 /// 视图局部节点/连线 Mesh 缓存，以弱来源和几何证明复用，不保活作者图。
 pub(crate) struct PanCache {
     colors: crate::blueprint_theme::CanvasColors,
     expanded_print: BTreeSet<NodeId>,
+    pub(crate) front_print: Option<NodeId>,
     expanded_print_revision: u64,
     node_meshes: BTreeMap<NodeId, NodeSlice>,
     wire_mesh: Arc<UiMesh>,
@@ -50,6 +64,7 @@ impl Default for PanCache {
         Self {
             colors: Default::default(),
             expanded_print: BTreeSet::new(),
+            front_print: None,
             expanded_print_revision: 0,
             node_meshes: BTreeMap::new(),
             wire_mesh: Arc::default(),
@@ -104,6 +119,9 @@ impl PanCache {
     pub(crate) fn toggle_print(&mut self, id: NodeId) {
         if !self.expanded_print.remove(&id) {
             self.expanded_print.insert(id);
+            self.front_print = Some(id);
+        } else if self.front_print == Some(id) {
+            self.front_print = None;
         }
         self.expanded_print_revision = self.expanded_print_revision.wrapping_add(1);
         self.document = None;
@@ -157,7 +175,7 @@ impl PanCache {
             return false;
         }
         overlay(r);
-        for node in &document.nodes {
+        for (_, node) in stacked_nodes(&document.nodes, self.front_print) {
             if let Some(piece) = self.node_meshes.get(&node.id)
                 && r.draw_mesh_translated_clipped(&piece.mesh, viewport, origin)
                     .is_err()
@@ -361,7 +379,7 @@ impl PanCache {
                 replay_error |= r
                     .draw_mesh_translated_clipped(&self.wire_mesh, all, Vec2::ZERO)
                     .is_err();
-                for node in &document.nodes {
+                for (_, node) in stacked_nodes(&document.nodes, self.front_print) {
                     if let Some(piece) = self.node_meshes.get(&node.id) {
                         replay_error |= r
                             .draw_mesh_translated_clipped(&piece.mesh, all, Vec2::ZERO)

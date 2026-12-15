@@ -32,6 +32,17 @@ impl View {
         }
         match self.kind {
             Kind::Canvas => {
+                if let Some(hint) = self.start_hint_rect(document)
+                    && contains(hint, point)
+                {
+                    if point.x >= hint.max.x - 46. {
+                        self.camera.dismissed_start_hint = true;
+                        ctx.request_paint();
+                    }
+                    ctx.request_focus();
+                    ctx.stop_propagation();
+                    return;
+                }
                 if self.return_pill_visible(document)
                     && contains(camera_motion::return_to_nodes_pill_rect(self.bounds), point)
                 {
@@ -177,11 +188,9 @@ impl View {
         selection_intent: SelectionIntent,
     ) {
         let (origin, scale) = self.transform(document);
-        let target = document
-            .nodes
-            .iter()
-            .rev()
-            .find(|node| contains(self.node_rect(node, origin, scale), point));
+        let target = self
+            .hit_node_at(document, point, origin, scale)
+            .and_then(|id| document.node(id));
         // 条件文字只读。整行拦截节点的选择和拖动，只有开关能发起点击。
         if let Some(node) = target
             && node.template == blueprint_editor::NodeTemplate::Branch
@@ -288,11 +297,9 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) -> bool {
-        let scope = self.state.borrow().org.group_scope;
-        let hit = document.nodes.iter().rev().find(|node| {
-            crate::organization_view::node_visible(document, scope, node.id)
-                && contains(self.node_rect(node, origin, scale), point)
-        });
+        let hit = self
+            .hit_node_at(document, point, origin, scale)
+            .and_then(|id| document.node(id));
         if let Some(node) = hit
             && node.template == blueprint_editor::NodeTemplate::PrintString
             && contains(

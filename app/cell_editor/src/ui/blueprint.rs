@@ -133,6 +133,8 @@ impl CellEditor {
         {
             self.blueprint_views
                 .bind_field_submission(&action, request, binding, view);
+            self.blueprint_views
+                .bind_creation_submission(&action, request, binding, view);
         }
         self.blueprint_views.move_submission_result(
             &action,

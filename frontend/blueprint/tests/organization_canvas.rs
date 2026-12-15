@@ -812,6 +812,10 @@ fn active_group_empty_selection_layout_has_draft_cancel_and_scoped_confirmation(
     views.invalidate_changed_views(&mut scene);
     scene.update(SIZE, Default::default());
     scene.render(SIZE);
+    assert!(views.navigate_canvas(&mut scene, SIZE * 0.5, Vec2::new(26., 16.), 1.1, false));
+    scene.update(SIZE, Default::default());
+    scene.render(SIZE);
+    let camera = views.canvas_geometry().unwrap();
     let before = source.to_graph_data().unwrap();
     assert!(click_menu(
         &views,
@@ -821,7 +825,16 @@ fn active_group_empty_selection_layout_has_draft_cancel_and_scoped_confirmation(
     ));
     assert!(views.has_unconfirmed_draft(&scene));
     assert!(views.take_edit_actions().is_empty());
-    click(&views, &mut scene, "取消布局");
+    scene.update(SIZE, Default::default());
+    scene.render(SIZE);
+    scene.request_focus(camera.widget);
+    assert!(views.cancel_presented_layout(&mut scene));
+    assert!(!views.cancel_presented_layout(&mut scene));
+    scene.update(SIZE, Default::default());
+    scene.render(SIZE);
+    let restored = views.canvas_geometry().unwrap();
+    assert_eq!(camera.origin, restored.origin);
+    assert_eq!(camera.scale, restored.scale);
     assert!(!views.has_unconfirmed_draft(&scene));
     assert!(views.take_edit_actions().is_empty());
     assert!(click_menu(

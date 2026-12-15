@@ -109,6 +109,7 @@ impl State {
             return;
         }
         self.org.organization_layout_generation = self.org.organization_layout_generation.wrapping_add(1);
+        self.org.organization_layout_cancelled = true;
         self.epoch = self.epoch.wrapping_add(1);
     }
     pub(crate) fn confirm_layout_preview(&mut self) -> bool {
@@ -120,6 +121,7 @@ impl State {
             return false;
         }
         self.org.organization_layout_generation = self.org.organization_layout_generation.wrapping_add(1);
+        self.org.organization_layout_cancelled = false;
         true
     }
     pub(crate) fn refresh_layout_basis(

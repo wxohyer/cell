@@ -632,3 +632,24 @@ fn reference_ui_v3_late_foreign_graph_failure_does_not_appear_on_current_graph()
         "discarded foreign failure must not be stored for later display"
     );
 }
+
+#[test]
+fn placement_popup_at_canvas_corner_reveals_only_after_accept_and_undoes_once() {
+    let (_temporary, mut app, _) = fixture();
+    let baseline = graph(&app);
+    let before = app.blueprint_views.canvas_geometry().unwrap();
+    let node = popup_add(
+        &mut app,
+        "Timeline",
+        before.bounds.size() - Vec2::splat(48.),
+    );
+    let after = app.blueprint_views.canvas_geometry().unwrap();
+    assert_eq!(after.scale, before.scale);
+    let max = after.origin + (node.position + node.size) * after.scale;
+    assert!(
+        (after.bounds.max - max - Vec2::splat(16.)).length() < 0.01,
+        "corner creation should just fit the node: {before:?} -> {after:?}, max={max:?}"
+    );
+    history(&mut app, "blueprint-undo");
+    assert_eq!(graph(&app), baseline);
+}

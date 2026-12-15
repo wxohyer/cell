@@ -405,6 +405,7 @@ impl BlueprintPaint {
             origin,
             scale,
             &node.property.display_value(),
+            is_connected,
         );
 
         Self::draw_flow_add_pin_button(colors, renderer, node, position, origin, scale);

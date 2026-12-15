@@ -370,6 +370,37 @@ impl State {
 }
 
 impl BlueprintViews {
+    /// 菜单关闭后焦点可能留在布局按钮或暂时为空，取消意图仍归已展示的布局预览。
+    pub fn cancel_presented_layout(&self, scene: &mut eui::UiScene) -> bool {
+        if scene.overlay_keyboard_owned() || self.node_search_open() {
+            return false;
+        }
+        let mut state = self.state.borrow_mut();
+        let Some(lease) = &state.org.organization_controls else {
+            return false;
+        };
+        let Some(geometry) = lease.geometry else {
+            return false;
+        };
+        if state.org.organization_layout.is_none()
+            || state.org.organization_properties.is_some()
+            || state.author.context != Some(geometry.context)
+            || state.viewport.geometry != Some(geometry)
+            || lease.layout_generation != state.org.organization_layout_generation
+            || state.org.group_scope != lease.scope
+            || scene.focused_widget().is_some_and(|id| {
+                id != geometry.widget && !lease.ids.values().any(|control| *control == id)
+            })
+        {
+            return false;
+        }
+        state.cancel_layout_preview();
+        drop(state);
+        scene.request_focus(geometry.widget);
+        self.invalidate_changed_views(scene);
+        true
+    }
+
     pub fn submit_function_extraction(
         &self,
         context: BlueprintEditContext,
@@ -996,6 +1027,9 @@ impl View {
             .author.context
             .map(BlueprintEditContext::view_key)
             .or(state.author.graph_owner);
+        if scope_changed || self.org.organization_controls.view_key != view_key {
+            self.camera.layout_return = None;
+        }
         if self.org.organization_controls.view_key != view_key
             || (scope_changed && state.read_only && state.author.context.is_none())
         {
@@ -1006,7 +1040,24 @@ impl View {
         self.org.organization_controls.view_key = view_key;
         if self.org.presented_layout_generation != state.org.organization_layout_generation {
             self.org.presented_layout_generation = state.org.organization_layout_generation;
-            self.camera.fitted.set(None);
+            let camera = &mut self.camera;
+            camera.cancel_animations();
+            if state.org.organization_layout.is_some() {
+                camera.layout_return.get_or_insert(LayoutCamera {
+                    pan: camera.pan,
+                    zoom: camera.zoom,
+                    fitted: camera.fitted.get(),
+                });
+                camera.pan = Vec2::ZERO;
+                camera.zoom = 1.;
+                camera.fitted.set(None);
+            } else if let Some(previous) = camera.layout_return.take()
+                && state.org.organization_layout_cancelled
+            {
+                camera.pan = previous.pan;
+                camera.zoom = previous.zoom;
+                camera.fitted.set(previous.fitted);
+            }
         }
         let was_visible = self.org.organization_controls.visible;
         self.org.organization_controls.sync(&state);

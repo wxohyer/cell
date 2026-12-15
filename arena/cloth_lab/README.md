@@ -13,10 +13,11 @@ cargo run --manifest-path arena/cloth_lab/Cargo.toml --locked -- --preset jelly
 
 | 操作 | 按键 |
 | --- | --- |
-| 选择覆球 / 果冻 | 1 / 2 |
+| 选择覆球 / 果冻 / 折布 | 1 / 2 / 3 |
+| 在折布中开启 / 关闭自碰撞并从同姿势重放 | H |
 | 暂停 / 暂停时前进一步 | Space / N |
 | 重置物理 / 重置镜头 | R / C |
-| 切换缎面 / 棉布物理预设并从同姿势重放 | M（覆球场景）|
+| 切换缎面 / 棉布物理预设并从同姿势重放 | M（覆球与折布）|
 | 旋转镜头 / 缩放 | 右键拖动 / 滚轮 |
 | 抓取可见表面的顶点 | 左键拖动；暂停时用 N 推进 |
 | 退出 | Esc |
@@ -44,13 +45,13 @@ cargo run --manifest-path arena/cloth_lab/Cargo.toml --locked \
 
 ## 当前实现与限制
 
-- **覆球**：三角布片，按 UV 方向的经纬拉伸、对角剪切、两跳距离近似弯曲，解析球与地面接触和摩擦。两档材料是演示参数，并非实际布料标定；切换时共享同一网格与初始形态。没有实现边边/点面自碰撞、CCD 或缝合。
+- **覆球**：三角布片，按 UV 方向的经纬拉伸、对角剪切、两跳距离近似弯曲，解析球与地面接触和摩擦。两档材料是演示参数，并非实际布料标定；切换时共享同一网格与初始形态。覆球沿用 M1 的解析碰撞，未启用自碰撞。
 - **果冻**：实际四面体内部离散，用边约束与局部有符号体积约束。不是壳压力，也不是完整超弹性 FEM。当前只和地面接触，两个样例不发生双向耦合。
-- **调度**：60 Hz 固定 tick，四个物理子步；窗口落后时每帧最多追 4 tick，暴露丢弃 tick 而不无限补帧。CPU 是参考求解器；GPU 负责画面，不承担物理解算。
+- **调度**：60 Hz 固定 tick，四个物理子步；窗口落后时每帧最多追 4 tick，暴露丢弃 tick 而不无限补帧。窗口仍用 CPU。另有只支持覆球的无窗口 WGSL 求解对照，不接管窗口或果冻。
 - **显示**：实时三维视口、可旋转光照对照；项目不依赖新贴图或第三方模型。当前入口为原生桌面及离屏 PNG，未承诺浏览器或真实性能指标。
 - **独立边界**：进一步的 GPU 求解、自碰撞和渲染接入都在本目录开发；若公共 API 不能满足，先记录缺口，不直接改公共引擎。
 
-接下来先对齐 CPU/GPU 约束结果与性能采样，再做自碰撞、分离的模拟/渲染网格、气囊和双向果冻落布。
+接下来验证硬件 GPU 的分段计时，再接 GPU 实时视口、分离模拟/渲染网格、气囊和双向果冻落布。
 
 ### 离屏回归
 
@@ -63,3 +64,29 @@ cargo test --manifest-path arena/cloth_lab/Cargo.toml --locked \
 
 Linux 无窗口软件对照可加 `EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=gl`。
 采用的是同一材质与阴影管线，不代表原生窗口交互、Mac GPU 帧时间或 Web 已验收。
+
+
+## 第二阶段：覆球 GPU 对照与 CPU 折布
+
+```bash
+cargo run --manifest-path arena/cloth_lab/Cargo.toml --locked \
+  -- --preset drape --fabric satin --backend compare --steps 60
+cargo run --manifest-path arena/cloth_lab/Cargo.toml --locked \
+  -- --preset drape --backend gpu --steps 60 --capture drape-gpu.png
+
+# 固定设置的对照截图（含同一个初始折布、光照和镜头）
+cargo run --manifest-path arena/cloth_lab/Cargo.toml --locked \
+  -- --preset fold --steps 60 --capture fold-on.png
+cargo run --manifest-path arena/cloth_lab/Cargo.toml --locked \
+  -- --preset fold --steps 60 --no-self-contact --capture fold-off.png
+```
+
+- **GPU XPBD**：上传一次初态与约束，分批编码，最后只回读一次。静态边按顶点互斥着色，依序求解各色；不在同色并发写一个顶点。只支持无交互的覆球场景，含球/地面碰撞，不含自碰撞或四面体。默认 CPU 串行顺序不变；`compare` 同时报告同着色顺序 CPU 与默认 CPU 的 RMS/最大位置误差。有限迭代下，默认顺序和并行着色顺序不是同一数值轨迹，不能互相代换。软件 Vulkan 回读用来验证正确性；初始化、计算和回读的总墙钟时间不是 GPU 分段时间或实时 FPS。
+- **折布自碰撞**：在 17×17 逻辑网格中实测 18 mm 的双层分离目标；扫掠包围盒网格生成候选，测试非相邻的顶点/三角形和边/边，结合旧位置做轻量侧向恢复。检测不是精确连续碰撞检测。候选有显式容量；超过时整步回滚并计数，不静默截断。两层贴地时的投影顺序仍允许局部压缩，不能保证全表面严格 ≥18 mm。未加入自接触摩擦、布料间多对象耦合或缝合。
+- GPU 原型目前只在命令行运行一次，最长 240 tick；Windows/macOS 实机、Web 和原生窗口交互还未验证。CPU 折布实时开销单独记录，不拿软件适配器时间推断硬件加速比。
+
+### 第二阶段验证记录（Linux 云机，软件适配器）
+
+- 软件 Vulkan（lavapipe）与同着色顺序 CPU 在 1、32、60、180 tick 的两种材质 RMS 与最大误差均低于输出分辨率（0.00000001 m）。软件 GL（llvmpipe）同序仍随时间漂移：60 tick 的缎面/棉布 RMS 约 9.61 / 12.06 mm，180 tick 约 23.70 / 40.31 mm。两个后端接触后终态最小顶点到球面间距约 9 mm。默认顺序 CPU 即使在软件 Vulkan 上也会形成不同的褶皱；这些结果不构成跨平台逐点保证，所以 GPU 不替换默认 CPU。
+- 这版 12 个颜色、164 次 dispatch/tick。跨色的同步和启动成本要在真实 GPU 上测；软件后端测试不作加速比。下一步用分段时间和同质量回归判断要不要合批。
+- 折布的回归检测内区顶点和下层三角的垂直间隙，不是全表面无交叉证明。开启自碰撞后，第 90 tick 的 52 个内区采样点最小间隙为 17.785 mm（关闭为 0）；第 240 tick 仍在覆盖区的 41 个采样点最小间隙为 17.665 mm。Release 下 240 tick 无回滚或溢出，开启的 CPU tick p95 约 2.86 ms。

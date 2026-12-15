@@ -1,0 +1,570 @@
+//! Two-sided CPU shell self-contact for small, fixed-topology cloth fixtures.
+//!
+//! A spatial hash covers swept AABBs, not only end positions. Movement across
+//! an interior feature gets a signed-side test with interpolated witnesses;
+//! this is NOT conservative continuous collision detection for rotating or
+//! degenerate geometry. Limit speed with substeps. One-ring neighbours are
+//! excluded by connectivity, not by proximity in the (possibly folded) rest
+//! pose. Thickness here is the *full* minimum separation of two mid-surfaces.
+//!
+//! All capacities below are per solve. Exceeding any returns an error without
+//! moving a vertex, so callers can roll back the whole substep rather than
+//! accidentally solving only part of a dense fold.
+use glam::{IVec3, Vec3};
+
+const MAX_CELL_VISITS: usize = 256;
+const MAX_GRID_ENTRIES: usize = 262_144;
+const MAX_BUCKET_PROBES: usize = 2_000_000;
+const MAX_PAIRS: usize = 131_072;
+const EMPTY: u32 = u32::MAX;
+
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+pub struct ContactStats {
+    /// Unique nonlocal swept-AABB pairs passed to the narrow phase.
+    pub candidates: usize,
+    /// Count of vertex-face pairs that required a projection.
+    pub vertex_face: usize,
+    /// Count of edge-edge pairs that required a projection.
+    pub edge_edge: usize,
+    /// Largest displacement applied to one vertex by one projection in metres.
+    pub max_correction: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContactError {
+    InvalidInput,
+    BudgetExceeded,
+}
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    lo: Vec3,
+    hi: Vec3,
+}
+
+impl Bounds {
+    fn swept<const N: usize>(ids: [usize; N], x: &[Vec3], prev: &[Vec3]) -> Self {
+        let mut lo = x[ids[0]];
+        let mut hi = lo;
+        for i in ids {
+            lo = lo.min(prev[i]).min(x[i]);
+            hi = hi.max(prev[i]).max(x[i]);
+        }
+        Self { lo, hi }
+    }
+
+    fn expand(self, delta: f32) -> Self {
+        Self {
+            lo: self.lo - Vec3::splat(delta),
+            hi: self.hi + Vec3::splat(delta),
+        }
+    }
+
+    fn overlaps(self, rhs: Self) -> bool {
+        self.lo.cmple(rhs.hi).all() && rhs.lo.cmple(self.hi).all()
+    }
+
+    fn cells(self, inv_cell: f32) -> Result<(IVec3, IVec3), ContactError> {
+        let lo = (self.lo * inv_cell).floor();
+        let hi = (self.hi * inv_cell).floor();
+        // Leave headroom for inclusive integer ranges and bound adversarial
+        // displacement before multiplying span components.
+        if lo.abs().max(hi.abs()).max_element() > 10_000_000.0 {
+            return Err(ContactError::BudgetExceeded);
+        }
+        let (lo, hi) = (lo.as_ivec3(), hi.as_ivec3());
+        let span = hi - lo + IVec3::ONE;
+        if span.max_element() > MAX_CELL_VISITS as i32
+            || span.x * span.y * span.z > MAX_CELL_VISITS as i32
+        {
+            return Err(ContactError::BudgetExceeded);
+        }
+        Ok((lo, hi))
+    }
+}
+
+struct Entry {
+    next: u32,
+    id: u32,
+    cell: IVec3,
+}
+
+struct Grid {
+    inv_cell: f32,
+    heads: Vec<u32>,
+    entries: Vec<Entry>,
+    objects: Vec<(Bounds, IVec3)>,
+    probes: usize,
+}
+
+impl Grid {
+    fn hash(&self, c: IVec3) -> usize {
+        let h = (c.x as u32).wrapping_mul(73_856_093)
+            ^ (c.y as u32).wrapping_mul(19_349_663)
+            ^ (c.z as u32).wrapping_mul(83_492_791);
+        h as usize & (self.heads.len() - 1)
+    }
+
+    fn clear(&mut self) {
+        self.heads.fill(EMPTY);
+        self.entries.clear();
+        self.objects.clear();
+    }
+
+    fn add(&mut self, b: Bounds) -> Result<(), ContactError> {
+        let (lo, hi) = b.cells(self.inv_cell)?;
+        let id = self.objects.len() as u32;
+        self.objects.push((b, lo));
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    if self.entries.len() >= MAX_GRID_ENTRIES {
+                        return Err(ContactError::BudgetExceeded);
+                    }
+                    let cell = IVec3::new(x, y, z);
+                    let bucket = self.hash(cell);
+                    let next =
+                        std::mem::replace(&mut self.heads[bucket], self.entries.len() as u32);
+                    self.entries.push(Entry { next, id, cell });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn query(
+        &mut self,
+        b: Bounds,
+        mut visit: impl FnMut(usize) -> Result<(), ContactError>,
+    ) -> Result<(), ContactError> {
+        let (lo, hi) = b.cells(self.inv_cell)?;
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    let cell = IVec3::new(x, y, z);
+                    let mut head = self.heads[self.hash(cell)];
+                    while head != EMPTY {
+                        self.probes += 1;
+                        if self.probes > MAX_BUCKET_PROBES {
+                            return Err(ContactError::BudgetExceeded);
+                        }
+                        let entry = &self.entries[head as usize];
+                        head = entry.next;
+                        if entry.cell != cell {
+                            continue;
+                        }
+                        let id = entry.id as usize;
+                        let (bounds, other_lo) = self.objects[id];
+                        // Both boxes can cover many cells: visit a pair exactly
+                        // once, in the first cell of their common range.
+                        if cell == lo.max(other_lo) && bounds.overlaps(b) {
+                            visit(id)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Pair {
+    VertexFace(usize, usize),
+    EdgeEdge(usize, usize),
+}
+
+pub struct Contact {
+    faces: Vec<[usize; 3]>,
+    edges: Vec<[usize; 2]>,
+    neighbours: Vec<Vec<usize>>,
+    gap: f32,
+    grid: Grid,
+    pairs: Vec<Pair>,
+    overflows: u32,
+}
+
+impl Contact {
+    /// Accepts an indexed triangle sheet in metres. Invalid mesh indices or
+    /// a nonpositive gap are reported by solve, without indexing bad data.
+    pub fn new(triangles: &[[u32; 3]], rest: &[Vec3], thickness: f32) -> Self {
+        let mut neighbours = vec![Vec::new(); rest.len()];
+        let mut edges = Vec::with_capacity(triangles.len() * 3);
+        let mut faces = Vec::with_capacity(triangles.len());
+        let mut valid = rest.iter().all(|p| p.is_finite());
+        for t in triangles {
+            let [a, b, c] = t.map(|v| v as usize);
+            if a.max(b).max(c) >= rest.len() || a == b || b == c || c == a {
+                valid = false;
+                break;
+            }
+            faces.push([a, b, c]);
+            for (i, j) in [(a, b), (b, c), (c, a)] {
+                edges.push([i.min(j), i.max(j)]);
+            }
+        }
+        edges.sort_unstable();
+        edges.dedup();
+        let mut lengths = Vec::with_capacity(edges.len());
+        for &[a, b] in &edges {
+            neighbours[a].push(b);
+            neighbours[b].push(a);
+            lengths.push(rest[a].distance(rest[b]));
+        }
+        lengths.sort_unstable_by(f32::total_cmp);
+        let size = lengths.get(lengths.len() / 2).copied().unwrap_or(0.0);
+        let cell = (1.25 * size).max(2.0 * thickness).max(1e-5);
+        let buckets = (4 * edges.len().min(MAX_GRID_ENTRIES))
+            .max(64)
+            .next_power_of_two();
+        Self {
+            faces,
+            edges,
+            neighbours,
+            gap: if valid { thickness } else { 0.0 },
+            grid: Grid {
+                inv_cell: cell.recip(),
+                heads: vec![EMPTY; buckets],
+                entries: Vec::new(),
+                objects: Vec::new(),
+                probes: 0,
+            },
+            pairs: Vec::new(),
+            overflows: 0,
+        }
+    }
+
+    pub fn overflows(&self) -> u32 {
+        self.overflows
+    }
+
+    fn gather(&mut self, x: &[Vec3], prev: &[Vec3]) -> Result<(), ContactError> {
+        let grid = &mut self.grid;
+        let neighbours = &self.neighbours;
+        let local = |i: usize, j: usize| i == j || neighbours[i].contains(&j);
+        let pairs = &mut self.pairs;
+        pairs.clear();
+        let mut push = |pair| {
+            if pairs.len() >= MAX_PAIRS {
+                return Err(ContactError::BudgetExceeded);
+            }
+            pairs.push(pair);
+            Ok(())
+        };
+        grid.probes = 0;
+        grid.clear();
+        for i in 0..x.len() {
+            grid.add(Bounds::swept([i], x, prev))?;
+        }
+        for (f, &face) in self.faces.iter().enumerate() {
+            grid.query(Bounds::swept(face, x, prev).expand(self.gap), |i| {
+                if !face.iter().any(|&j| local(i, j)) {
+                    push(Pair::VertexFace(i, f))?;
+                }
+                Ok(())
+            })?;
+        }
+        grid.clear();
+        let edges = &self.edges;
+        for (i, &edge) in edges.iter().enumerate() {
+            let b = Bounds::swept(edge, x, prev);
+            // Query before insertion so the same edge pair cannot be
+            // generated in the opposite order on the next pass.
+            grid.query(b.expand(self.gap), |j| {
+                if !edge.iter().any(|&a| edges[j].iter().any(|&b| local(a, b))) {
+                    push(Pair::EdgeEdge(j, i))?;
+                }
+                Ok(())
+            })?;
+            grid.add(b)?;
+        }
+        Ok(())
+    }
+
+    /// Project one deterministic Gauss-Seidel pass. A zero inverse mass
+    /// keeps the corresponding particle pinned.
+    pub fn solve(
+        &mut self,
+        x: &mut [Vec3],
+        prev: &[Vec3],
+        inv_mass: &[f32],
+    ) -> Result<ContactStats, ContactError> {
+        if x.len() != self.neighbours.len()
+            || x.len() != prev.len()
+            || x.len() != inv_mass.len()
+            || !self.gap.is_finite()
+            || self.gap <= 0.0
+            || !x.iter().chain(prev).all(|p| p.is_finite())
+            || !inv_mass.iter().all(|&m| m.is_finite() && m >= 0.0)
+        {
+            return Err(ContactError::InvalidInput);
+        }
+        if let Err(error) = self.gather(x, prev) {
+            self.overflows = self.overflows.saturating_add(1);
+            return Err(error);
+        }
+        let mut stats = ContactStats {
+            candidates: self.pairs.len(),
+            ..ContactStats::default()
+        };
+        for &pair in &self.pairs {
+            let (ids, weights, fallback) = match pair {
+                Pair::VertexFace(i, f) => {
+                    let [a, b, c] = self.faces[f];
+                    let Some(bary) = barycentric(x[i], x[a], x[b], x[c]) else {
+                        continue;
+                    };
+                    let normal = (x[b] - x[a]).cross(x[c] - x[a]).normalize_or_zero();
+                    ([i, a, b, c], [1.0, -bary.x, -bary.y, -bary.z], normal)
+                }
+                Pair::EdgeEdge(i, j) => {
+                    let [a, b] = self.edges[i];
+                    let [c, d] = self.edges[j];
+                    let Some((s, t)) = segment_parameters(x[a], x[b], x[c], x[d]) else {
+                        continue;
+                    };
+                    let normal = (x[b] - x[a]).cross(x[d] - x[c]).normalize_or_zero();
+                    ([a, b, c, d], [1.0 - s, s, t - 1.0, -t], normal)
+                }
+            };
+            let delta = weighted(ids, weights, x);
+            let old = weighted(ids, weights, prev);
+            let mut dir = delta.try_normalize().unwrap_or(fallback);
+            let mut gap_now = delta.length();
+            // Keep the original side only when the swept witness goes
+            // through zero. A grazing slide around a free edge must be able
+            // to change sides without being glued back onto the old face.
+            if old.dot(delta) < 0.0 {
+                let v = old - delta;
+                let time = (old.dot(v) / v.length_squared()).clamp(0.0, 1.0);
+                if (old - v * time).length_squared() <= (0.25 * self.gap).powi(2) {
+                    dir = -dir;
+                    gap_now = -gap_now;
+                }
+            } else if gap_now <= 1e-7 {
+                dir = old.try_normalize().unwrap_or(fallback);
+            }
+            if gap_now >= self.gap || dir == Vec3::ZERO {
+                continue;
+            }
+            let mut denominator = 0.0;
+            for k in 0..4 {
+                denominator += inv_mass[ids[k]] * weights[k] * weights[k];
+            }
+            if denominator <= f32::MIN_POSITIVE {
+                continue;
+            }
+            let correction = dir * ((self.gap - gap_now) / denominator);
+            for k in 0..4 {
+                let displacement = correction * (inv_mass[ids[k]] * weights[k]);
+                x[ids[k]] += displacement;
+                stats.max_correction = stats.max_correction.max(displacement.length());
+            }
+            match pair {
+                Pair::VertexFace(..) => stats.vertex_face += 1,
+                Pair::EdgeEdge(..) => stats.edge_edge += 1,
+            }
+        }
+        Ok(stats)
+    }
+}
+
+fn weighted(ids: [usize; 4], weights: [f32; 4], x: &[Vec3]) -> Vec3 {
+    let mut sum = Vec3::ZERO;
+    for k in 0..4 {
+        sum += weights[k] * x[ids[k]];
+    }
+    sum
+}
+
+/// Closest point on a nondegenerate triangle; includes boundary features.
+fn barycentric(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<Vec3> {
+    let ab = b - a;
+    let ac = c - a;
+    if ab.cross(ac).length_squared() <= 1e-18 {
+        return None;
+    }
+    let ap = p - a;
+    let d1 = ab.dot(ap);
+    let d2 = ac.dot(ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return Some(Vec3::X);
+    }
+    let bp = p - b;
+    let d3 = ab.dot(bp);
+    let d4 = ac.dot(bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return Some(Vec3::Y);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        return Some(Vec3::new(1.0 - v, v, 0.0));
+    }
+    let cp = p - c;
+    let d5 = ab.dot(cp);
+    let d6 = ac.dot(cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return Some(Vec3::Z);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        return Some(Vec3::new(1.0 - w, 0.0, w));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return Some(Vec3::new(0.0, 1.0 - w, w));
+    }
+    let inv = (va + vb + vc).recip();
+    Some(Vec3::new(va, vb, vc) * inv)
+}
+
+/// Closest interior witnesses of two nonparallel segments. Endpoint-region
+/// contacts are represented by vertex-face pairs, avoiding double penalties.
+fn segment_parameters(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> Option<(f32, f32)> {
+    let u = b - a;
+    let v = d - c;
+    let w = a - c;
+    let uu = u.dot(u);
+    let uv = u.dot(v);
+    let vv = v.dot(v);
+    let det = uu * vv - uv * uv;
+    if det <= 1e-7 * uu * vv || det <= 1e-20 {
+        return None;
+    }
+    let s = (uv * v.dot(w) - vv * u.dot(w)) / det;
+    let t = (uu * v.dot(w) - uv * u.dot(w)) / det;
+    (s > 0.0 && s < 1.0 && t > 0.0 && t < 1.0).then_some((s, t))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GAP: f32 = 0.018;
+
+    fn fixture() -> [Vec3; 4] {
+        [Vec3::ZERO, Vec3::X, Vec3::Z, Vec3::new(0.25, 0.002, 0.25)]
+    }
+
+    #[test]
+    fn swept_point_preserves_the_previous_side_even_beyond_the_margin() {
+        for side in [-1.0, 1.0] {
+            let mut prev = fixture();
+            prev[3].y = 0.04 * side;
+            let mut x = prev;
+            x[3].y = -0.05 * side;
+            let mut contact = Contact::new(&[[0, 1, 2]], &prev, GAP);
+            let stats = contact.solve(&mut x, &prev, &[0.0, 0.0, 0.0, 1.0]).unwrap();
+            assert_eq!(stats.vertex_face, 1);
+            assert_eq!(stats.candidates, 1);
+            assert_eq!(stats.edge_edge, 0);
+            assert!((x[3].y - side * GAP).abs() < 1e-6);
+            assert_eq!(&x[..3], &prev[..3]);
+        }
+    }
+
+    #[test]
+    fn opposite_layers_share_correction_without_moving_the_mass_center() {
+        let mut x = fixture();
+        let prev = x;
+        let mut contact = Contact::new(&[[0, 1, 2]], &x, GAP);
+        let stats = contact.solve(&mut x, &prev, &[1.0; 4]).unwrap();
+        let witness = x[0] * 0.5 + (x[1] + x[2]) * 0.25;
+        assert!((x[3].distance(witness) - GAP).abs() < 1e-6);
+        assert!(x[0].y < 0.0 && x[3].y > prev[3].y);
+        let displacement: Vec3 = (0..4).map(|i| x[i] - prev[i]).sum();
+        assert!(displacement.length() < 1e-6);
+        assert!(stats.max_correction > 0.0);
+    }
+
+    #[test]
+    fn topology_excludes_one_ring_but_not_other_close_parts() {
+        let mut x = fixture();
+        let prev = x;
+        let mut contact = Contact::new(&[[0, 1, 2], [1, 2, 3]], &x, GAP);
+        let stats = contact.solve(&mut x, &prev, &[1.0; 4]).unwrap();
+        assert_eq!(stats.candidates, 0);
+        assert_eq!(x, prev);
+    }
+
+    #[test]
+    fn interior_edges_repel_when_no_endpoint_lies_near_a_face() {
+        // The thin triangles form a + in projection. All endpoints are far
+        // from the opposite primitive, so vertex-face alone is insufficient.
+        let prev = [
+            -Vec3::X,
+            Vec3::X,
+            Vec3::new(1.0, 0.0, 0.1),
+            Vec3::new(0.0, 0.006, -1.0),
+            Vec3::new(0.0, 0.006, 1.0),
+            Vec3::new(0.1, 0.006, 1.0),
+        ];
+        let mut x = prev;
+        let mut contact = Contact::new(&[[0, 1, 2], [3, 4, 5]], &x, GAP);
+        let stats = contact.solve(&mut x, &prev, &[1.0; 6]).unwrap();
+        assert_eq!(stats.vertex_face, 0);
+        assert!(stats.edge_edge >= 1);
+        assert!((x[3].y + x[4].y - x[0].y - x[1].y) * 0.5 >= GAP - 1e-6);
+    }
+
+    #[test]
+    fn broadphase_fails_atomically_and_can_recover() {
+        let prev = fixture();
+        let mut x = prev;
+        x[3].x = 2000.0;
+        let mut contact = Contact::new(&[[0, 1, 2]], &x, GAP);
+        let before = x;
+        assert_eq!(
+            contact.solve(&mut x, &prev, &[1.0; 4]),
+            Err(ContactError::BudgetExceeded)
+        );
+        assert_eq!(x, before);
+        assert_eq!(contact.overflows(), 1);
+        x = prev;
+        assert_eq!(
+            contact.solve(&mut x, &prev, &[1.0; 4]).unwrap().vertex_face,
+            1
+        );
+        assert_eq!(contact.overflows(), 1);
+    }
+
+    #[test]
+    fn dense_coincident_faces_never_silently_truncate_the_buffer() {
+        let mut x = Vec::new();
+        let mut faces = Vec::new();
+        for i in 0..240 {
+            x.extend([Vec3::ZERO, Vec3::X, Vec3::Z]);
+            faces.push([i * 3, i * 3 + 1, i * 3 + 2]);
+        }
+        let prev = x.clone();
+        let weights = vec![1.0; x.len()];
+        let mut contact = Contact::new(&faces, &x, GAP);
+        assert_eq!(
+            contact.solve(&mut x, &prev, &weights),
+            Err(ContactError::BudgetExceeded)
+        );
+        assert_eq!(x, prev);
+        assert_eq!(contact.overflows(), 1);
+    }
+
+    #[test]
+    fn invalid_mesh_or_nonfinite_input_is_not_a_budget_overflow() {
+        let mut x = fixture();
+        let prev = x;
+        let mut contact = Contact::new(&[[0, 1, 99]], &x, GAP);
+        assert_eq!(
+            contact.solve(&mut x, &prev, &[1.0; 4]),
+            Err(ContactError::InvalidInput)
+        );
+        let mut contact = Contact::new(&[[0, 1, 2]], &x, GAP);
+        x[3].y = f32::NAN;
+        assert_eq!(
+            contact.solve(&mut x, &prev, &[1.0; 4]),
+            Err(ContactError::InvalidInput)
+        );
+        assert_eq!(contact.overflows(), 0);
+    }
+}

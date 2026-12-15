@@ -1,6 +1,6 @@
 //! Native first-slice viewer. CPU deformation and area-weighted normals are
 //! streamed into one persistent indexed mesh shared by the two GPU passes.
-use crate::sim::{CLOTH_SIDE, FLOOR_Y, Fabric, Preset, SPHERE_CENTER, SPHERE_RADIUS, Simulation};
+use crate::sim::{FLOOR_Y, Fabric, Preset, SPHERE_CENTER, SPHERE_RADIUS, Simulation};
 use glam::{
     Mat4, Vec3,
     camera::rh::{proj::directx, view::look_at_mat4},
@@ -24,6 +24,7 @@ struct Camera {
     azimuth: f32,
     elevation: f32,
     distance: f32,
+    target: Vec3,
 }
 impl Default for Camera {
     fn default() -> Self {
@@ -31,13 +32,26 @@ impl Default for Camera {
             azimuth: 0.54,
             elevation: 0.34,
             distance: 5.4,
+            target: Vec3::Y,
         }
     }
 }
 impl Camera {
+    fn for_preset(preset: Preset) -> Self {
+        if preset == Preset::Fold {
+            Self {
+                azimuth: -0.92,
+                elevation: 0.27,
+                distance: 4.4,
+                target: Vec3::new(-0.70, 0.27, 0.0),
+            }
+        } else {
+            Self::default()
+        }
+    }
     fn matrices(self, size: Size) -> (Vec3, Mat4) {
         let aspect = size.width as f32 / size.height as f32;
-        let center = Vec3::new(0.0, 1.0, 0.0);
+        let center = self.target;
         let (sin, cos) = self.elevation.sin_cos();
         let radial = Vec3::new(self.azimuth.sin() * cos, sin, self.azimuth.cos() * cos);
         let eye = center + radial * self.distance / aspect.clamp(0.3, 1.0);
@@ -166,13 +180,13 @@ impl Mesh {
         let first = vertices.len() as u32;
         let mut dynamic = Vec::with_capacity(sim.positions.len());
         for i in 0..sim.positions.len() {
-            let uv_material = match preset {
-                Preset::Drape => [
-                    (i % CLOTH_SIDE) as f32 / (CLOTH_SIDE - 1) as f32,
-                    (i / CLOTH_SIDE) as f32 / (CLOTH_SIDE - 1) as f32,
+            let uv_material = match preset.sheet_side() {
+                Some(side) => [
+                    (i % side) as f32 / (side - 1) as f32,
+                    (i / side) as f32 / (side - 1) as f32,
                     2.0,
                 ],
-                Preset::Jelly => [0.0, 0.0, 3.0],
+                None => [0.0, 0.0, 3.0],
             };
             dynamic.push(Vertex {
                 position: [0.; 3],
@@ -205,8 +219,8 @@ impl Mesh {
     }
     fn upload(&mut self, queue: &wgpu::Queue, sim: &Simulation) -> bool {
         let material = match (sim.preset(), sim.fabric()) {
-            (Preset::Drape, Fabric::Satin) => 2.0,
-            (Preset::Drape, Fabric::Cotton) => 2.25,
+            (Preset::Drape | Preset::Fold, Fabric::Satin) => 2.0,
+            (Preset::Drape | Preset::Fold, Fabric::Cotton) => 2.25,
             (Preset::Jelly, _) => 3.0,
         };
         // A camera-only redraw reuses the world-space lighting pass. A
@@ -588,8 +602,8 @@ impl View {
         self.camera.distance = (self.camera.distance * (-lines * 0.1).exp()).clamp(2.0, 14.0);
     }
 
-    pub fn reset_camera(&mut self) {
-        self.camera = Camera::default();
+    pub fn reset_camera(&mut self, preset: Preset) {
+        self.camera = Camera::for_preset(preset);
     }
 
     pub fn draw(&mut self, sim: &Simulation) -> Result<(), String> {
@@ -639,7 +653,7 @@ pub async fn capture(sim: &Simulation, width: u32, height: u32) -> Result<Vec<u8
     let mut studio = Studio::new(&adapter, size, format).await?;
     let image = attachment(&studio.device, size, format, wgpu::TextureUsages::COPY_SRC);
     let view = image.create_view(&Default::default());
-    let mut encoder = studio.encode(sim, Camera::default(), &view);
+    let mut encoder = studio.encode(sim, Camera::for_preset(sim.preset()), &view);
     let alignment = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let stride = (width * 4).div_ceil(alignment) * alignment;
     let size_bytes = u64::from(stride) * u64::from(height);

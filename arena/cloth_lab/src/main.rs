@@ -7,47 +7,80 @@ use std::{path::PathBuf, time::Instant};
 #[cfg(feature = "viewer")]
 mod native;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Backend {
+    Cpu,
+    Gpu,
+    Compare,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Scene {
+    preset: Preset,
+    fabric: Fabric,
+    contact: bool,
+}
+
+impl Scene {
+    fn simulation(self) -> Simulation {
+        Simulation::with_self_contact(self.preset, self.fabric, self.contact)
+    }
+}
+
 enum Mode {
-    Window(Preset, Fabric, Option<usize>),
+    Window(Scene, Option<usize>),
     Headless {
-        preset: Preset,
-        fabric: Fabric,
+        scene: Scene,
+        backend: Backend,
         steps: usize,
         image: Option<PathBuf>,
     },
 }
 
-fn options(args: impl Iterator<Item = String>) -> Result<Option<Mode>, String> {
+fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, String> {
     let mut headless = None;
-    let mut preset = Preset::Drape;
-    let mut fabric = Fabric::Satin;
+    let mut scene = Scene {
+        preset: Preset::Drape,
+        fabric: Fabric::Satin,
+        contact: true,
+    };
+    let mut backend = Backend::Cpu;
     let mut image = None;
     let mut max_frames = None;
-    let mut args = args.peekable();
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--help" | "-h" => return Ok(None),
             "--preset" => {
-                preset = match args.next().as_deref() {
+                scene.preset = match args.next().as_deref() {
                     Some("drape") => Preset::Drape,
                     Some("jelly") => Preset::Jelly,
-                    _ => return Err("preset must be drape or jelly".into()),
+                    Some("fold") => Preset::Fold,
+                    _ => return Err("preset must be drape, jelly, or fold".into()),
                 };
             }
+            "--backend" => {
+                backend = match args.next().as_deref() {
+                    Some("cpu") => Backend::Cpu,
+                    Some("gpu") => Backend::Gpu,
+                    Some("compare") => Backend::Compare,
+                    _ => return Err("backend must be cpu, gpu, or compare".into()),
+                };
+            }
+            "--no-self-contact" => scene.contact = false,
             "--fabric" => {
-                fabric = match args.next().as_deref() {
+                scene.fabric = match args.next().as_deref() {
                     Some("satin") => Fabric::Satin,
                     Some("cotton") => Fabric::Cotton,
                     _ => return Err("fabric must be satin or cotton".into()),
                 };
             }
             "--steps" => {
-                let steps: usize = args
-                    .next()
-                    .and_then(|v| v.parse().ok())
-                    .filter(|n| *n <= 36_000)
-                    .ok_or("steps must be between 0 and 36000")?;
-                headless = Some(steps);
+                headless = Some(
+                    args.next()
+                        .and_then(|v| v.parse().ok())
+                        .filter(|n| *n <= 36_000)
+                        .ok_or("steps must be between 0 and 36000")?,
+                );
             }
             "--window-frames" => {
                 max_frames = Some(
@@ -65,95 +98,181 @@ fn options(args: impl Iterator<Item = String>) -> Result<Option<Mode>, String> {
             _ => return Err(format!("unknown argument: {flag}")),
         }
     }
+    if !scene.contact && scene.preset != Preset::Fold {
+        return Err("--no-self-contact is only available for the fold preset".into());
+    }
+    if backend != Backend::Cpu {
+        if scene.preset != Preset::Drape || max_frames.is_some() {
+            return Err("GPU and compare backends currently support only headless drape".into());
+        }
+        let steps = headless.unwrap_or(60);
+        if steps > 240 {
+            return Err("GPU validation is limited to 240 ticks per invocation".into());
+        }
+        return Ok(Some(Mode::Headless {
+            scene,
+            backend,
+            steps,
+            image,
+        }));
+    }
     if max_frames.is_some() && (headless.is_some() || image.is_some()) {
         return Err("--window-frames cannot be combined with --steps or --capture".into());
     }
-    match (headless, image) {
-        (None, None) => Ok(Some(Mode::Window(preset, fabric, max_frames))),
-        (steps, image) => Ok(Some(Mode::Headless {
-            preset,
-            fabric,
+    Ok(Some(match (headless, image) {
+        (None, None) => Mode::Window(scene, max_frames),
+        (steps, image) => Mode::Headless {
+            scene,
+            backend,
             steps: steps.unwrap_or(240),
             image,
-        })),
+        },
+    }))
+}
+
+fn run_cpu(mut sim: Simulation, steps: usize) -> Result<Simulation, String> {
+    let mut times = Vec::with_capacity(steps);
+    for _ in 0..steps {
+        let start = Instant::now();
+        sim.step(STEP_SECONDS);
+        times.push(start.elapsed().as_secs_f64() * 1e3);
     }
+    times.sort_unstable_by(f64::total_cmp);
+    let p95 = times
+        .get((times.len() * 95).div_ceil(100).saturating_sub(1))
+        .copied()
+        .unwrap_or(0.0);
+    let finite = sim.positions.iter().all(|p| p.is_finite());
+    let (candidates, contacts, overflows) = sim.self_contact_metrics();
+    println!(
+        "backend=CPU preset={:?} fabric={:?} ticks={steps} vertices={} triangles={} finite={finite} cpu_p95_ms={p95:.4} rollbacks={} volume_ratio={:?} self_contact={} peak_candidates={candidates} contact_projections={contacts} overflows={overflows}",
+        sim.preset(),
+        sim.fabric(),
+        sim.positions.len(),
+        sim.triangles.len(),
+        sim.rollbacks(),
+        sim.volume_ratio(),
+        sim.self_contact_enabled(),
+    );
+    if !finite || sim.rollbacks() > 0 {
+        return Err("reference run did not stay valid on every tick".into());
+    }
+    Ok(sim)
+}
+
+#[cfg(feature = "viewer")]
+fn write_png(sim: &Simulation, path: &std::path::Path) -> Result<(), String> {
+    const WIDTH: u32 = 1120;
+    const HEIGHT: u32 = 720;
+    let rgba = pollster::block_on(cloth_lab::view::capture(sim, WIDTH, HEIGHT))?;
+    if rgba.len() != (WIDTH * HEIGHT * 4) as usize {
+        return Err("offscreen readback did not return the expected byte count".into());
+    }
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| format!("create {}: {e}", path.display()))?;
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), WIDTH, HEIGHT);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .and_then(|mut writer| writer.write_image_data(&rgba))
+        .map_err(|e| e.to_string())?;
+    println!("capture={}", path.display());
+    Ok(())
+}
+
+#[cfg(feature = "viewer")]
+fn run_gpu(scene: Scene, steps: usize, compare: bool) -> Result<Simulation, String> {
+    use cloth_lab::{
+        gpu_solver,
+        sim::{SPHERE_CENTER, SPHERE_RADIUS},
+    };
+    let mut out = scene.simulation();
+    let start = Instant::now();
+    let pos = pollster::block_on(gpu_solver::run(&out, steps))?;
+    let wall = start.elapsed().as_secs_f64() * 1000.0;
+    if pos.len() != out.positions.len() || !pos.iter().all(|p| p.is_finite()) {
+        return Err("GPU returned invalid cloth positions".into());
+    }
+    let gap = pos
+        .iter()
+        .map(|x| x.distance(SPHERE_CENTER) - SPHERE_RADIUS)
+        .fold(f32::INFINITY, f32::min);
+    println!(
+        "backend=GPU preset=Drape fabric={:?} ticks={steps} vertices={} min_sphere_gap_m={gap:.6} setup_compute_readback_wall_ms={wall:.2}",
+        scene.fabric,
+        pos.len()
+    );
+    if compare {
+        let mut aligned = scene.simulation();
+        gpu_solver::align_cpu_reference(&mut aligned)?;
+        for _ in 0..steps {
+            aligned.step(STEP_SECONDS);
+        }
+        let ordinary = run_cpu(scene.simulation(), steps)?;
+        for (kind, cpu) in [("colored_order", aligned), ("default_order", ordinary)] {
+            if cpu.rollbacks() > 0 {
+                return Err("CPU comparison rolled back".into());
+            }
+            let d = pos.iter().zip(&cpu.positions).map(|(a, b)| a.distance(*b));
+            let max = d.clone().fold(0.0_f32, f32::max);
+            let rms = (d.map(|x| f64::from(x).powi(2)).sum::<f64>() / pos.len() as f64).sqrt();
+            println!("comparison={kind} rms_m={rms:.8} max_m={max:.8}");
+        }
+    }
+    out.positions = pos;
+    Ok(out)
 }
 
 fn run() -> Result<(), String> {
     match options(std::env::args().skip(1))? {
         None => {
             println!(
-                "cloth_lab [--preset drape|jelly] [--fabric satin|cotton] [--steps 0..36000] [--capture output.png] [--window-frames N]"
+                "cloth_lab [--preset drape|jelly|fold] [--fabric satin|cotton] [--backend cpu|gpu|compare] [--steps N] [--capture output.png] [--no-self-contact] [--window-frames N]"
             );
             println!(
-                "1/2 preset • Space pause • N single step • R reset • M fabric • C camera • drag to inspect"
+                "1/2/3 preset • H fold self-contact • Space pause • N single step • R reset • M fabric • C camera"
             );
             Ok(())
         }
-        Some(Mode::Window(preset, fabric, max_frames)) => {
+        Some(Mode::Window(scene, max_frames)) => {
             #[cfg(feature = "viewer")]
-            return native::run(preset, fabric, max_frames);
+            return native::run(scene.preset, scene.fabric, scene.contact, max_frames);
             #[cfg(not(feature = "viewer"))]
             {
-                let _ = (preset, fabric, max_frames);
+                let _ = (scene, max_frames);
                 Err("this build has no viewer; use --steps or enable the viewer feature".into())
             }
         }
         Some(Mode::Headless {
-            preset,
-            fabric,
+            scene,
+            backend,
             steps,
             image,
         }) => {
             #[cfg(not(feature = "viewer"))]
-            if image.is_some() {
-                return Err("capture requires the viewer feature".into());
+            if image.is_some() || backend != Backend::Cpu {
+                return Err("capture and GPU backends require the viewer feature".into());
             }
-            let mut sim = Simulation::with_fabric(preset, fabric);
-            let mut times = Vec::with_capacity(steps);
-            for _ in 0..steps {
-                let start = Instant::now();
-                sim.step(STEP_SECONDS);
-                times.push(start.elapsed().as_secs_f64() * 1e3);
-            }
-            times.sort_unstable_by(f64::total_cmp);
-            let p95 = times
-                .get((times.len() * 95).div_ceil(100).saturating_sub(1))
-                .copied()
-                .unwrap_or(0.0);
-            let finite = sim.positions.iter().all(|p| p.is_finite());
-            println!(
-                "preset={preset:?} fabric={fabric:?} ticks={steps} vertices={} triangles={} finite={finite} cpu_p95_ms={p95:.4} rollbacks={} volume_ratio={:?}",
-                sim.positions.len(),
-                sim.triangles.len(),
-                sim.rollbacks(),
-                sim.volume_ratio(),
-            );
-            if !finite || sim.rollbacks() > 0 {
-                return Err("reference run did not stay valid on every tick".into());
-            }
-            #[cfg(feature = "viewer")]
-            if let Some(path) = image {
-                // Create exclusively: repeated runs cannot overwrite a user's file accidentally.
-                const WIDTH: u32 = 1120;
-                const HEIGHT: u32 = 720;
-                let rgba = pollster::block_on(cloth_lab::view::capture(&sim, WIDTH, HEIGHT))?;
-                if rgba.len() != (WIDTH * HEIGHT * 4) as usize {
-                    return Err("offscreen readback did not return the expected byte count".into());
+            if backend == Backend::Cpu {
+                let sim = run_cpu(scene.simulation(), steps)?;
+                #[cfg(feature = "viewer")]
+                if let Some(path) = image {
+                    write_png(&sim, &path)?;
                 }
-                let file = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&path)
-                    .map_err(|e| format!("create {}: {e}", path.display()))?;
-                let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), WIDTH, HEIGHT);
-                encoder.set_color(png::ColorType::Rgba);
-                encoder.set_depth(png::BitDepth::Eight);
-                encoder
-                    .write_header()
-                    .and_then(|mut writer| writer.write_image_data(&rgba))
-                    .map_err(|e| e.to_string())?;
-                println!("capture={}", path.display());
+                #[cfg(not(feature = "viewer"))]
+                drop(sim);
+            } else {
+                #[cfg(feature = "viewer")]
+                {
+                    let sim = run_gpu(scene, steps, backend == Backend::Compare)?;
+                    if let Some(path) = image {
+                        write_png(&sim, &path)?;
+                    }
+                }
             }
             Ok(())
         }
@@ -176,18 +295,41 @@ mod tests {
     fn parse(args: &str) -> Result<Option<Mode>, String> {
         options(args.split_whitespace().map(str::to_owned))
     }
+
     #[test]
     fn exact_steps_with_preset() {
         assert!(matches!(
             parse("--steps 1200 --preset jelly"),
             Ok(Some(Mode::Headless {
-                preset: Preset::Jelly,
-                fabric: Fabric::Satin,
+                scene: Scene {
+                    preset: Preset::Jelly,
+                    fabric: Fabric::Satin,
+                    ..
+                },
+                backend: Backend::Cpu,
                 steps: 1200,
                 image: None
             }))
         ));
     }
+
+    #[test]
+    fn gpu_is_explicitly_headless_and_fold_toggle_is_scoped() {
+        assert!(matches!(
+            parse("--backend compare"),
+            Ok(Some(Mode::Headless {
+                backend: Backend::Compare,
+                steps: 60,
+                ..
+            }))
+        ));
+        assert!(parse("--preset fold --backend gpu").is_err());
+        assert!(parse("--backend gpu --window-frames 3").is_err());
+        assert!(parse("--backend gpu --steps 241").is_err());
+        assert!(parse("--no-self-contact").is_err());
+        assert!(parse("--preset fold --no-self-contact").is_ok());
+    }
+
     #[test]
     fn rejects_unbounded_or_invalid_input() {
         assert!(parse("--steps 60000000").is_err());

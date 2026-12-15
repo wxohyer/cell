@@ -45,10 +45,10 @@ struct Lab {
 }
 
 impl Lab {
-    fn new(preset: Preset, fabric: Fabric, max_frames: Option<usize>) -> Self {
+    fn new(preset: Preset, fabric: Fabric, contact: bool, max_frames: Option<usize>) -> Self {
         let now = Instant::now();
         Self {
-            sim: Simulation::with_fabric(preset, fabric),
+            sim: Simulation::with_self_contact(preset, fabric, contact),
             window: None,
             view: None,
             clock: Clock::default(),
@@ -78,6 +78,9 @@ impl Lab {
     fn switch_scene(&mut self, preset: Preset) {
         self.end_drag();
         self.sim = Simulation::with_fabric(preset, self.sim.fabric());
+        if let Some(view) = &mut self.view {
+            view.reset_camera(preset);
+        }
         self.sim_clock_reset();
     }
 
@@ -97,6 +100,8 @@ impl Lab {
                     Fabric::Cotton => "01 布料覆球 / 棉布参数",
                 },
                 Preset::Jelly => "02 果冻落地",
+                Preset::Fold if self.sim.self_contact_enabled() => "03 折布 / 自碰撞开",
+                Preset::Fold => "03 折布 / 自碰撞关",
             };
             let mode = if self.paused { "暂停" } else { "运行" };
             let extra = self
@@ -105,7 +110,7 @@ impl Lab {
                 .map(|ratio| format!(" · 体积 {:.1}%", ratio * 100.0))
                 .unwrap_or_default();
             window.set_title(&format!(
-                "Cell · Cloth Lab | {name} · {mode} · CPU XPBD · t={:.2}s{extra} | 1/2 场景 · Space 暂停 · N 单步 · R 重置 · M 织物",
+                "Cell · Cloth Lab | {name} · {mode} · CPU XPBD · t={:.2}s{extra} | 1/2/3 场景 · Space 暂停 · N 单步 · R 重置 · H 自碰撞",
                 self.ticks as f64 / 60.0
             ));
         }
@@ -153,6 +158,16 @@ impl Lab {
         match code {
             KeyCode::Digit1 => self.switch_scene(Preset::Drape),
             KeyCode::Digit2 => self.switch_scene(Preset::Jelly),
+            KeyCode::Digit3 => self.switch_scene(Preset::Fold),
+            KeyCode::KeyH if self.sim.preset() == Preset::Fold => {
+                self.end_drag();
+                self.sim = Simulation::with_self_contact(
+                    Preset::Fold,
+                    self.sim.fabric(),
+                    !self.sim.self_contact_enabled(),
+                );
+                self.sim_clock_reset();
+            }
             KeyCode::Space => {
                 self.paused = !self.paused;
                 self.clock.clear_fraction();
@@ -164,20 +179,21 @@ impl Lab {
                 self.sim.reset();
                 self.sim_clock_reset();
             }
-            KeyCode::KeyM if self.sim.preset() == Preset::Drape => {
+            KeyCode::KeyM if self.sim.preset() != Preset::Jelly => {
                 self.end_drag();
-                self.sim = Simulation::with_fabric(
-                    Preset::Drape,
+                self.sim = Simulation::with_self_contact(
+                    self.sim.preset(),
                     match self.sim.fabric() {
                         Fabric::Satin => Fabric::Cotton,
                         Fabric::Cotton => Fabric::Satin,
                     },
+                    self.sim.self_contact_enabled(),
                 );
                 self.sim_clock_reset();
             }
             KeyCode::KeyC => {
                 if let Some(view) = self.view.as_mut() {
-                    view.reset_camera();
+                    view.reset_camera(self.sim.preset());
                 }
             }
             KeyCode::Escape => event_loop.exit(),
@@ -261,7 +277,8 @@ impl ApplicationHandler for Lab {
                 pollster::block_on(View::new(window.clone())).map(|view| (window, view))
             });
         match setup {
-            Ok((window, view)) => {
+            Ok((window, mut view)) => {
+                view.reset_camera(self.sim.preset());
                 self.window = Some(window);
                 self.view = Some(view);
                 self.occluded = false;
@@ -399,9 +416,14 @@ impl ApplicationHandler for Lab {
     }
 }
 
-pub fn run(preset: Preset, fabric: Fabric, max_frames: Option<usize>) -> Result<(), String> {
+pub fn run(
+    preset: Preset,
+    fabric: Fabric,
+    contact: bool,
+    max_frames: Option<usize>,
+) -> Result<(), String> {
     let loop_ = EventLoop::new().map_err(|error| error.to_string())?;
-    let mut lab = Lab::new(preset, fabric, max_frames);
+    let mut lab = Lab::new(preset, fabric, contact, max_frames);
     loop_.run_app(&mut lab).map_err(|error| error.to_string())?;
     lab.failure.map_or(Ok(()), Err)
 }

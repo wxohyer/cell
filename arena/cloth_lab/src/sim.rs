@@ -1,15 +1,29 @@
 //! Fixed-step CPU reference, y-up in metres, SI mass and time.
+use crate::self_contact::{Contact, ContactStats};
 use glam::Vec3;
 
 pub const FLOOR_Y: f32 = 0.0;
 pub const SPHERE_CENTER: Vec3 = Vec3::new(0.0, 0.94, 0.0);
 pub const SPHERE_RADIUS: f32 = 0.77;
 pub const CLOTH_SIDE: usize = 33;
+pub const FOLD_SIDE: usize = 17;
+pub const FOLD_THICKNESS: f32 = 0.018;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
     Drape,
     Jelly,
+    Fold,
+}
+
+impl Preset {
+    pub(crate) fn sheet_side(self) -> Option<usize> {
+        match self {
+            Self::Drape => Some(CLOTH_SIDE),
+            Self::Fold => Some(FOLD_SIDE),
+            Self::Jelly => None,
+        }
+    }
 }
 
 /// Illustrative material presets with distinct stiffness and friction.
@@ -53,11 +67,12 @@ impl Fabric {
 }
 
 // The shell has a 9 mm collision margin (also covers triangle chord error on
-// the 33x33 test grid). Neither contact model claims CCD or self-collision.
-const SHELL: f32 = 0.009;
+// the 33x33 test grid). The sphere projection does not claim CCD.
+pub(crate) const SHELL: f32 = 0.009;
 const MAX_SUBSTEP: f32 = 1.0 / 240.0;
 
 /// One scalar XPBD constraint. Lambda is accumulated only inside a substep.
+#[derive(Clone)]
 struct Edge {
     i: usize,
     j: usize,
@@ -130,6 +145,9 @@ pub struct Simulation {
     tets: Vec<Tet>,
     grab: Option<(usize, Vec3)>,
     rollbacks: u32,
+    self_contact: Option<Contact>,
+    peak_candidates: usize,
+    contact_projections: u64,
 }
 
 impl Simulation {
@@ -138,6 +156,10 @@ impl Simulation {
     }
 
     pub fn with_fabric(preset: Preset, fabric: Fabric) -> Self {
+        Self::with_self_contact(preset, fabric, true)
+    }
+
+    pub fn with_self_contact(preset: Preset, fabric: Fabric, enable_contact: bool) -> Self {
         let mut sim = Self {
             preset,
             fabric,
@@ -151,10 +173,21 @@ impl Simulation {
             tets: Vec::new(),
             grab: None,
             rollbacks: 0,
+            self_contact: None,
+            peak_candidates: 0,
+            contact_projections: 0,
         };
         match preset {
-            Preset::Drape => sim.drape(),
+            Preset::Drape => sim.sheet(CLOTH_SIDE),
             Preset::Jelly => sim.jelly(),
+            Preset::Fold => {
+                sim.sheet(FOLD_SIDE);
+                if enable_contact {
+                    sim.self_contact =
+                        Some(Contact::new(&sim.triangles, &sim.positions, FOLD_THICKNESS));
+                }
+                sim.fold_sheet();
+            }
         }
         sim.velocity.resize(sim.positions.len(), Vec3::ZERO);
         sim.prev.clone_from(&sim.positions);
@@ -171,7 +204,49 @@ impl Simulation {
     }
 
     pub fn reset(&mut self) {
-        *self = Self::with_fabric(self.preset, self.fabric);
+        *self = Self::with_self_contact(self.preset, self.fabric, self.self_contact_enabled());
+    }
+
+    pub fn self_contact_enabled(&self) -> bool {
+        self.self_contact.is_some()
+    }
+
+    pub fn self_contact_metrics(&self) -> (usize, u64, u32) {
+        (
+            self.peak_candidates,
+            self.contact_projections,
+            self.self_contact.as_ref().map_or(0, Contact::overflows),
+        )
+    }
+
+    #[cfg(feature = "viewer")]
+    pub(crate) fn gpu_edges(&self) -> impl Iterator<Item = (usize, usize, f32, f32)> + '_ {
+        self.edges.iter().map(|e| (e.i, e.j, e.rest, e.compliance))
+    }
+
+    #[cfg(feature = "viewer")]
+    pub(crate) fn gpu_inverse_masses(&self) -> &[f32] {
+        &self.inv_mass
+    }
+
+    #[cfg(feature = "viewer")]
+    pub(crate) fn gpu_velocities(&self) -> &[Vec3] {
+        &self.velocity
+    }
+
+    #[cfg(feature = "viewer")]
+    pub(crate) fn gpu_has_grab(&self) -> bool {
+        self.grab.is_some()
+    }
+
+    #[cfg(feature = "viewer")]
+    pub(crate) fn gpu_friction(&self) -> f32 {
+        self.fabric.params().friction
+    }
+
+    #[cfg(feature = "viewer")]
+    pub(crate) fn gpu_reorder_edges(&mut self, order: &[usize]) {
+        self.edges = order.iter().map(|&i| self.edges[i].clone()).collect();
     }
 
     pub fn set_grab(&mut self, grab: Option<(usize, Vec3)>) {
@@ -218,7 +293,8 @@ impl Simulation {
 
     fn advance(&mut self, h: f32) -> bool {
         let inv_h2 = 1.0 / (h * h);
-        let cloth = self.preset == Preset::Drape;
+        let cloth = self.preset.sheet_side().is_some();
+        let sphere = self.preset == Preset::Drape;
         let fabric_friction = self.fabric.params().friction;
         let damping = 1.0 / (1.0 + h * if cloth { 0.65 } else { 0.95 });
         self.prev.copy_from_slice(&self.positions);
@@ -252,7 +328,7 @@ impl Simulation {
                 self.positions[i] = pos;
             }
             for (p, &old) in self.positions.iter_mut().zip(&self.prev) {
-                if cloth {
+                if sphere {
                     let d = *p - SPHERE_CENTER;
                     let radius = SPHERE_RADIUS + SHELL;
                     if d.length_squared() < radius * radius {
@@ -261,6 +337,28 @@ impl Simulation {
                     }
                 }
                 let depth = FLOOR_Y + if cloth { SHELL } else { 0.0 } - p.y;
+                if depth > 0.0 {
+                    contact(p, old, Vec3::Y, depth, 0.32);
+                }
+            }
+        }
+        if let Some(contact_solver) = &mut self.self_contact {
+            let Ok(ContactStats {
+                candidates,
+                vertex_face,
+                edge_edge,
+                ..
+            }) = contact_solver.solve(&mut self.positions, &self.prev, &self.inv_mass)
+            else {
+                return false;
+            };
+            self.peak_candidates = self.peak_candidates.max(candidates);
+            self.contact_projections = self
+                .contact_projections
+                .saturating_add((vertex_face + edge_edge) as u64);
+            // Restore the unilateral floor after an inter-layer correction.
+            for (p, &old) in self.positions.iter_mut().zip(&self.prev) {
+                let depth = FLOOR_Y + SHELL - p.y;
                 if depth > 0.0 {
                     contact(p, old, Vec3::Y, depth, 0.32);
                 }
@@ -294,19 +392,18 @@ impl Simulation {
         });
     }
 
-    fn drape(&mut self) {
-        const N: usize = CLOTH_SIDE;
-        let dx = 3.1 / (N - 1) as f32;
+    fn sheet(&mut self, n: usize) {
+        let dx = 3.1 / (n - 1) as f32;
         let params = self.fabric.params();
-        for z in 0..N {
-            for x in 0..N {
-                let i = x + z * N;
+        for z in 0..n {
+            for x in 0..n {
+                let i = x + z * n;
                 let px = x as f32 * dx - 1.55;
                 let pz = z as f32 * dx - 1.55;
                 // Deterministic seed for folds; no random or frame-time forces.
                 let y = 2.12 + 0.012 * (4.7 * px + 2.1 * pz).sin() + 0.008 * (5.3 * pz).cos();
                 self.positions.push(Vec3::new(px, y, pz));
-                let weight = |k| if k == 0 || k == N - 1 { 0.5 } else { 1.0 };
+                let weight = |k| if k == 0 || k == n - 1 { 0.5 } else { 1.0 };
                 self.inv_mass
                     .push(1.0 / (params.density * dx * dx * weight(x) * weight(z)));
 
@@ -316,25 +413,45 @@ impl Simulation {
                     self.add_edge(i - 1, i, dx, params.warp);
                 }
                 if z > 0 {
-                    self.add_edge(i - N, i, dx, params.weft);
+                    self.add_edge(i - n, i, dx, params.weft);
                 }
                 if x >= 2 {
                     self.add_edge(i - 2, i, 2.0 * dx, params.bend_proxy);
                 }
                 if z >= 2 {
-                    self.add_edge(i - 2 * N, i, 2.0 * dx, params.bend_proxy);
+                    self.add_edge(i - 2 * n, i, 2.0 * dx, params.bend_proxy);
                 }
                 if x > 0 && z > 0 {
                     let diag = dx * std::f32::consts::SQRT_2;
-                    self.add_edge(i - N - 1, i, diag, params.shear);
-                    self.add_edge(i - N, i - 1, diag, params.shear);
-                    let [a, b, c, d] = [i - N - 1, i - N, i - 1, i].map(|id| id as u32);
+                    self.add_edge(i - n - 1, i, diag, params.shear);
+                    self.add_edge(i - n, i - 1, diag, params.shear);
+                    let [a, b, c, d] = [i - n - 1, i - n, i - 1, i].map(|id| id as u32);
                     if (x + z) % 2 == 0 {
                         self.triangles.extend([[a, c, d], [a, d, b]]);
                     } else {
                         self.triangles.extend([[a, c, b], [b, c, d]]);
                     }
                 }
+            }
+        }
+    }
+
+    fn fold_sheet(&mut self) {
+        use std::f32::consts::PI;
+        let a = 3.1 / (FOLD_SIDE - 1) as f32;
+        let r = (2.0 * a) / PI;
+        for p in &mut self.positions {
+            let px = p.x;
+            let y0 = 0.035 + 0.002 * (5.3 * p.z).cos();
+            if px < -a {
+                p.y = y0;
+            } else if px > a {
+                p.x = -px;
+                p.y = y0 + 2.0 * r;
+            } else {
+                let angle = PI * ((px + a) / (2.0 * a));
+                p.x = -a + r * angle.sin();
+                p.y = y0 + r * (1.0 - angle.cos());
             }
         }
     }

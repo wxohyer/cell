@@ -128,6 +128,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
                     Some("coupled") => Preset::Coupled,
                     Some("sewn") => Preset::Sewn,
                     Some("crumple") => Preset::Crumple,
+                    Some("floor-drop") => Preset::FloorDrop,
                     _ => {
                         return Err(
                             "preset must be drape, jelly, fold, airbag, coupled, or sewn".into(),
@@ -327,6 +328,12 @@ fn run_cpu(mut sim: Simulation, steps: usize) -> Result<Simulation, String> {
             seam.mean_length_error
         );
     }
+    if let Some(touching) = sim.floor_drop_touching() {
+        println!(
+            "floor_drop touching_nodes={touching}/{}",
+            sim.positions.len()
+        );
+    }
     if !finite || sim.rollbacks() > 0 {
         return Err("reference run did not stay valid on every tick".into());
     }
@@ -413,7 +420,7 @@ fn run() -> Result<(), String> {
     match options(std::env::args().skip(1))? {
         None => {
             println!(
-                "cloth_lab [--preset drape|jelly|fold|airbag|coupled|sewn|crumple] [--fabric satin|cotton] [--backend cpu|gpu|compare | --live-gpu] [--steps N] [--capture output.png] [--no-self-contact | --no-coupling | --no-layer-contact] [--no-collider] [--pressure-ratio 0.60..1.45 | --jelly-press] [--window-frames N]"
+                "cloth_lab [--preset drape|jelly|fold|airbag|coupled|sewn|crumple|floor-drop] [--fabric satin|cotton] [--backend cpu|gpu|compare | --live-gpu] [--steps N] [--capture output.png] [--no-self-contact | --no-coupling | --no-layer-contact] [--no-collider] [--pressure-ratio 0.60..1.45 | --jelly-press] [--window-frames N]"
             );
             println!(
                 "1–6 preset • H contact on/off • J sewn collider • Up/Down airbag target • Space pause • N single step • R reset • M fabric • G drape backend • C camera"
@@ -608,6 +615,24 @@ mod tests {
         assert!(parse("--backend gpu --steps 241").is_err());
         assert!(parse("--no-self-contact").is_err());
         assert!(parse("--preset fold --no-self-contact").is_ok());
+    }
+
+    #[test]
+    fn floor_drop_preset_is_available_offscreen_and_has_self_contact() {
+        let Ok(Some(Mode::Headless {
+            scene,
+            backend: Backend::Cpu,
+            steps: 58,
+            image: Some(_),
+        })) = parse("--preset floor-drop --steps 58 --capture floor-drop.png")
+        else {
+            panic!("invalid floor drop capture options")
+        };
+        assert_eq!(scene.preset, Preset::FloorDrop);
+        let sim = scene.simulation();
+        assert!(sim.self_contact_enabled());
+        assert_eq!(sim.floor_drop_touching(), Some(0));
+        assert!(parse("--preset floor-drop --backend gpu").is_err());
     }
 
     #[test]

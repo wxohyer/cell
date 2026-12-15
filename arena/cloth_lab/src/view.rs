@@ -87,6 +87,12 @@ impl Camera {
                 distance: 6.13,
                 target: Vec3::new(0.0, 0.34, 0.0),
             },
+            Preset::FloorDrop => Self {
+                azimuth: -0.48,
+                elevation: 0.32,
+                distance: 6.90,
+                target: Vec3::new(0.0, 1.31, 0.0),
+            },
             _ => Self::default(),
         }
     }
@@ -485,7 +491,13 @@ fn sheet_coordinates(sim: &Simulation, node: usize) -> Option<(usize, usize, boo
 }
 
 fn display_material(sim: &Simulation, node: usize) -> f32 {
-    if sim.preset() == Preset::Airbag {
+    if sim.preset() == Preset::FloorDrop {
+        if sim.fabric() == Fabric::Cotton {
+            11.2
+        } else {
+            11.0
+        }
+    } else if sim.preset() == Preset::Airbag {
         4.0
     } else if let Some((_, _, rear)) = sheet_coordinates(sim, node) {
         if sim.preset() == Preset::Sewn {
@@ -1198,8 +1210,10 @@ impl Studio {
         export: bool,
     ) -> wgpu::CommandEncoder {
         self.prepare_quality(
-            matches!(sim.preset(), Preset::Sewn | Preset::Crumple)
-                && (export || !self.software_raster),
+            matches!(
+                sim.preset(),
+                Preset::Sewn | Preset::Crumple | Preset::FloorDrop
+            ) && (export || !self.software_raster),
         );
         if self
             .mesh
@@ -1215,6 +1229,8 @@ impl Studio {
         let mut frame = Frame::new(camera, self.size, self.srgb, sim.capsule_pose());
         if sim.preset() == Preset::Crumple {
             frame.capsule_shape[2] = 2.0;
+        } else if sim.preset() == Preset::FloorDrop {
+            frame.capsule_shape[2] = 3.0;
         }
         if let Some(y) = sim.jelly_platen_y() {
             // A platen and capsule are mutually exclusive. Reuse the

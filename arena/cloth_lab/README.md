@@ -280,3 +280,17 @@ cargo run --release --manifest-path arena/cloth_lab/Cargo.toml -- --preset crump
 cargo run --release --manifest-path arena/cloth_lab/Cargo.toml -- \
   --preset crumple --steps 310 --capture crumple.png
 ```
+
+## 08 · 布角先着地
+
+窗口按 `8`。一块 2.55 m × 2.55 m 的布从略微倾斜、带少量初始弧度的位置静止释放，没有球、夹具或顶点动画。重力和局部法向空气阻力使布下落，最低的角先碰到有摩擦的平地，随后褶皱展开、余振衰减。局部阻力是静止空气近似，不求解流场；地面接触与布层自接触仍是实验室的 CPU 参考解。
+
+- `R` 从同样的初始姿态重演；空格暂停，`N` 在暂停时单步；`M` 可比较缎面和棉布。
+- 标题的贴地数是处于接触带上方 3 mm 范围内的节点数，不是精确接触面积。
+- 以初次落地的帧与最终静止的帧作对照，不把落地前后换成关键帧或预制模型。
+
+```bash
+cargo run --release --manifest-path arena/cloth_lab/Cargo.toml -- --preset floor-drop
+cargo run --release --manifest-path arena/cloth_lab/Cargo.toml -- \
+  --preset floor-drop --steps 51 --capture floor-drop.png
+```

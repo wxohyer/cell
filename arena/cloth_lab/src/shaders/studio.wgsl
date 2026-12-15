@@ -300,12 +300,14 @@ fn output_color(linear: vec3<f32>) -> vec4<f32> {
     let rim = pow(max(1.0 - nv, 0.0), 3.0);
     let reflected = reflect(-v, n);
     let geometric_normal = safe_unit(cross(d.dx,d.dy));
-    let crumple = frame.capsule_shape.z > 1.5;
-    let showroom = frame.capsule_shape.z > 0.5 && !crumple;
+    let drop = frame.capsule_shape.z > 2.5;
+    let crumple = frame.capsule_shape.z > 1.5 && !drop;
+    let showroom = frame.capsule_shape.z > 0.5 && !crumple && !drop;
     let deck = showroom && id > 9.45;
     // Lift the planar receiver a few millimeters for comparison only. The
     // unchanged deck geometry still casts onto the floor.
-    let shadow_p = s.world + vec3(0.0,select(0.0,0.008,deck),0.0);
+    let drop_receiver_bias = select(0.0,0.012,drop && id > 10.95);
+    let shadow_p = s.world + vec3(0.0,select(0.0,0.008,deck),0.0) + l*drop_receiver_bias;
     let sun = visibility(shadow_p,geometric_normal,id < 0.5 || deck);
     let ambient = 0.26 + 0.20 * n.y;
     let key = sun * max(nl, 0.0);
@@ -336,6 +338,22 @@ fn output_color(linear: vec3<f32>) -> vec4<f32> {
         let card = studio_card(reflected,l,vec2(0.35,0.48));
         return output_color(base*(0.32+0.68*sun)+vec3(0.67,0.79,0.94)*(0.14*card+0.06*rim));
     }
+    if (drop && id > 10.95) {
+        let cotton = id > 11.1;
+        let hem = 1.0 - smoothstep(0.016-aa,0.016+aa,edge);
+        let seam = (1.0-smoothstep(0.0009,0.0014+aa,abs(edge-0.018)))
+            * min(1.0,0.003/max(aa,0.0003));
+        let front = dot(n0,v) >= 0.0;
+        let base = select(vec3(0.35,0.11,0.034),vec3(0.61,0.25,0.055),front);
+        let dye = select(base,base*vec3(0.72,0.81,0.90),cotton);
+        let softly_lit = 0.27 + 0.65*key + 0.16*max(-nl,0.0) + 0.06*max(n.y,0.0);
+        let wrap = select(0.13,0.058,cotton) * rim * (0.39+0.61*sun)
+            + select(0.105,0.020,cotton) * pow(nh,19.0)*sun;
+        let weft = 1.0+select(0.034,0.090,cotton)*threads*filtering;
+        let colored = dye * (1.0-0.43*hem)*weft*softly_lit
+            + wrap*vec3(0.96,0.64,0.35) + seam*vec3(0.58,0.42,0.21)*0.32;
+        return output_color(colored);
+    }
     if (crumple && id > 9.99) {
         let steel = vec3(0.155,0.185,0.222) * (0.32+0.68*sun) + 0.07 * rim;
         if (id < 10.25) {
@@ -350,13 +368,18 @@ fn output_color(linear: vec3<f32>) -> vec4<f32> {
         let near = exp(-0.052 * dot(s.world.xz, s.world.xz));
         let ground = vec3(0.15, 0.189, 0.235) + 0.022 * grid;
         rgb = mix(vec3(0.027, 0.040, 0.063), ground * (0.36 + 0.64 * sun), near);
-        if (showroom || crumple) {
+        if (showroom || crumple || drop) {
             let pool = exp(-0.16 * dot(s.world.xz * vec2(0.78,1.0),s.world.xz * vec2(0.78,1.0)));
             let horizon = smoothstep(0.02,0.31,abs(v.y));
             let studio_floor = vec3(0.016,0.022,0.033) + horizon*vec3(0.010,0.013,0.020)
                 + pool*vec3(0.102,0.116,0.137)*(0.23+0.77*sun);
             let range = dot(s.world.xz,s.world.xz);
             rgb = mix(vec3(0.027,0.040,0.063),studio_floor,exp(-0.0065*range));
+            if (drop) {
+                // A diffuse floor pool and almost invisible joint lines give
+                // contact a spatial cue without putting props under the sheet.
+                rgb += (vec3(0.030,0.036,0.041)*grid+vec3(0.039,0.039,0.042))*pool*(0.24+0.76*sun);
+            }
             if (crumple) {
                 let radial = sqrt(range);
                 let ring = 1.0-smoothstep(0.005,0.016,abs(radial-1.89));

@@ -22,7 +22,12 @@ use winit::{
 fn supports_fabric(preset: Preset) -> bool {
     matches!(
         preset,
-        Preset::Drape | Preset::Fold | Preset::Coupled | Preset::Sewn | Preset::Crumple
+        Preset::Drape
+            | Preset::Fold
+            | Preset::Coupled
+            | Preset::Sewn
+            | Preset::Crumple
+            | Preset::FloorDrop
     )
 }
 
@@ -150,6 +155,7 @@ impl Lab {
                 Preset::Sewn if self.sim.collider_enabled() => "06 缝合布帘 / 胶囊接触开",
                 Preset::Sewn => "06 缝合布帘 / 胶囊接触关",
                 Preset::Crumple => "07 揉布 / 四向挤压",
+                Preset::FloorDrop => "08 落布 / 自由落地",
             };
             let mode = if self.paused { "暂停" } else { "运行" };
             let mut extra = self
@@ -173,6 +179,9 @@ impl Lab {
             }
             if let Some(phase) = self.sim.crumple_phase() {
                 extra.push_str(&format!(" · {phase}"));
+            }
+            if let Some(touching) = self.sim.floor_drop_touching() {
+                extra.push_str(&format!(" · 贴地 {touching}/{}", self.sim.positions.len()));
             }
             if self.sim.preset() == Preset::Sewn {
                 extra.push_str(if self.sim.self_contact_enabled() {
@@ -210,7 +219,7 @@ impl Lab {
                 _ => "",
             };
             window.set_title(&format!(
-                "Cell · Cloth Lab | {name} | {pointer} · Space 暂停 · N 暂停时单步{fabric}{scene_keys} | {mode} · {backend} · t={:.2}s{extra} · 1–7 场景 · R 重置",
+                "Cell · Cloth Lab | {name} | {pointer} · Space 暂停 · N 暂停时单步{fabric}{scene_keys} | {mode} · {backend} · t={:.2}s{extra} · 1–8 场景 · R 重置",
                 self.ticks as f64 / 60.0
             ));
         }
@@ -266,6 +275,7 @@ impl Lab {
             KeyCode::Digit5 => self.switch_scene(Preset::Coupled),
             KeyCode::Digit6 => self.switch_scene(Preset::Sewn),
             KeyCode::Digit7 => self.switch_scene(Preset::Crumple),
+            KeyCode::Digit8 => self.switch_scene(Preset::FloorDrop),
             KeyCode::KeyV if self.sim.preset() == Preset::Jelly => {
                 self.end_drag();
                 self.sim

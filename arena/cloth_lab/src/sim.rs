@@ -5,10 +5,12 @@ use glam::Vec3;
 mod airbag;
 mod coupled;
 mod crumple;
+mod floor_drop;
 mod jelly_press;
 mod sewn;
 pub use coupled::{COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, COUPLED_SIDE};
 pub use crumple::{CRUMPLE_SIDE, CrumpleJaw};
+pub use floor_drop::FLOOR_DROP_SIDE;
 pub use jelly_press::{JELLY_PLATEN_HALF_EXTENT, JELLY_PLATEN_THICKNESS};
 pub use sewn::{
     CapsulePose, SEWN_CAPSULE_HALF_SEGMENT, SEWN_CAPSULE_RADIUS, SEWN_HALF_WIDTH, SEWN_RAIL_Y,
@@ -33,6 +35,7 @@ pub enum Preset {
     Coupled,
     Sewn,
     Crumple,
+    FloorDrop,
 }
 
 impl Preset {
@@ -43,6 +46,7 @@ impl Preset {
             Self::Coupled => Some(COUPLED_SIDE),
             Self::Sewn => Some(SEWN_SIDE),
             Self::Crumple => Some(CRUMPLE_SIDE),
+            Self::FloorDrop => Some(FLOOR_DROP_SIDE),
             Self::Jelly | Self::Airbag => None,
         }
     }
@@ -214,6 +218,7 @@ impl Simulation {
             Preset::Coupled => sim.coupled(enable_contact),
             Preset::Sewn => sim.sewn(enable_contact),
             Preset::Crumple => sim.crumple(enable_contact),
+            Preset::FloorDrop => sim.floor_drop(enable_contact),
             Preset::Fold => {
                 sim.sheet(FOLD_SIDE);
                 if enable_contact {
@@ -250,8 +255,10 @@ impl Simulation {
     }
 
     pub fn self_contact_enabled(&self) -> bool {
-        matches!(self.preset, Preset::Fold | Preset::Sewn | Preset::Crumple)
-            && self.self_contact.is_some()
+        matches!(
+            self.preset,
+            Preset::Fold | Preset::Sewn | Preset::Crumple | Preset::FloorDrop
+        ) && self.self_contact.is_some()
     }
 
     pub fn capsule_pose(&self) -> Option<CapsulePose> {
@@ -419,6 +426,11 @@ impl Simulation {
             .jelly_press_enabled
             .then(|| jelly_press::platen_y(next));
         let fabric_friction = self.fabric.params().friction;
+        let floor_friction = if self.preset == Preset::FloorDrop {
+            floor_drop::FLOOR_DROP_FRICTION
+        } else {
+            0.32
+        };
         let cloth_damping = 1.0 / (1.0 + h * 0.65);
         let solid_damping = 1.0 / (1.0 + h * 0.95);
         self.prev.copy_from_slice(&self.positions);
@@ -433,6 +445,9 @@ impl Simulation {
                 continue;
             }
             v.y -= 9.81 * h;
+            if self.preset == Preset::FloorDrop {
+                floor_drop::air_drag(&self.prev, i, v, h, self.fabric);
+            }
             *v *= if cloth_vertex(i) {
                 cloth_damping
             } else {
@@ -497,7 +512,7 @@ impl Simulation {
                 }
                 let depth = FLOOR_Y + if cloth_vertex(i) { SHELL } else { 0.0 } - p.y;
                 if depth > 0.0 {
-                    contact(p, old, Vec3::Y, depth, 0.32);
+                    contact(p, old, Vec3::Y, depth, floor_friction);
                 }
             }
         }
@@ -528,7 +543,7 @@ impl Simulation {
                 }
                 let depth = FLOOR_Y + if cloth_vertex(i) { SHELL } else { 0.0 } - p.y;
                 if depth > 0.0 {
-                    contact(p, old, Vec3::Y, depth, 0.32);
+                    contact(p, old, Vec3::Y, depth, floor_friction);
                 }
             }
         }

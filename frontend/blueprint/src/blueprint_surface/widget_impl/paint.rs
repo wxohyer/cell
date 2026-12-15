@@ -247,6 +247,8 @@ impl View {
         moving.extend(self.vfx.grabbed_nodes().iter().copied().filter(|id| d.node(*id).is_some()));
         if cacheable
             && self.interaction.marquee.is_none()
+            // 拖动缓存按作者顺序切片，临时置顶时走统一层序。
+            && self.render_caches.pan_cache.borrow().front_print.is_none()
             && !moving.is_empty()
             && moving.iter().all(|id| d.node(*id).is_some())
         {

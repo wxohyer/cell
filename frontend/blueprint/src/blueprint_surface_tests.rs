@@ -894,6 +894,37 @@ mod tests {
             .publish_geometry();
         (views, scene, graph, first, second)
     }
+    #[test]
+    fn expanded_print_owns_overlap_until_folded_again() {
+        use blueprint_editor::NodeTemplate;
+        let mut graph = BlueprintEditor::new();
+        let print = graph.add_node(NodeTemplate::PrintString, Vec2::new(80., 30.));
+        let later = graph.add_node(NodeTemplate::Branch, Vec2::new(110., 170.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), None, String::new());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut view = View::new(Kind::Canvas, views.state.clone());
+        view.layout(Vec2::ZERO, Vec2::new(800., 600.));
+        let (origin, scale) = view.transform(&graph);
+        let point = origin + Vec2::new(160., 183.) * scale;
+        assert_eq!(view.hit_node_at(&graph, point, origin, scale), Some(later));
+        view.render_caches.pan_cache.get_mut().toggle_print(print);
+        assert_eq!(view.hit_node_at(&graph, point, origin, scale), Some(print));
+        let behind = graph.node(later).unwrap();
+        assert!(view.pin_is_covered_by_later_node(
+            &graph,
+            1,
+            behind,
+            behind.position,
+            0,
+            (origin, scale)
+        ));
+        view.render_caches.pan_cache.get_mut().toggle_print(print);
+        assert_eq!(view.hit_node_at(&graph, point, origin, scale), Some(later));
+        assert!(views.take_edit_actions().is_empty());
+    }
+
     fn pointer_event(scene: &mut eui::UiScene, position: Vec2, kind: PointerEventKind, alt: bool) {
         scene.update_with_event(
             Vec2::new(800., 600.),

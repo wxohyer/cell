@@ -201,7 +201,8 @@ impl View {
             .flat_map(|e| [(e.from_node, e.from_pin), (e.to_node, e.to_pin)])
             .collect();
         let hidden = self.state.borrow().pin_effects.dissolve.preview();
-        for node in &document.nodes[range] {
+        let front = self.render_caches.pan_cache.borrow().front_print;
+        for (_, node) in crate::blueprint_pan_cache::stacked_nodes(&document.nodes[range], front) {
             if hidden == Some(node.id)
                 || skip_nodes.is_some_and(|skip| skip.contains(&node.id))
             {

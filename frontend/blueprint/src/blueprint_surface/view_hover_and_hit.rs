@@ -316,6 +316,21 @@ impl View {
             || matches!(self.interaction.gesture, Some(Gesture::Node { .. }))
     }
 
+    fn stacked_nodes<'a>(
+        &self,
+        document: &'a BlueprintEditor,
+    ) -> impl DoubleEndedIterator<Item = (usize, &'a BlueprintNode)> + use<'a> {
+        crate::blueprint_pan_cache::stacked_nodes(
+            &document.nodes, self.render_caches.pan_cache.borrow().front_print
+        )
+    }
+
+    fn node_above(&self, document: &BlueprintEditor, candidate: usize, index: usize) -> bool {
+        let raised = self.render_caches.pan_cache.borrow().front_print;
+        let order = |i: usize| (Some(document.nodes[i].id) == raised, i);
+        order(candidate) > order(index)
+    }
+
     pub(super) fn ensure_node_spatial_cache(
         &self,
         document: &BlueprintEditor,
@@ -361,7 +376,7 @@ impl View {
             .prepare(&author_doc, key, || {
             let mut visible_indices = Vec::with_capacity(document.nodes.len());
             let mut rects = Vec::with_capacity(document.nodes.len());
-            for (index, node) in document.nodes.iter().enumerate() {
+            for (index, node) in self.stacked_nodes(document) {
                 if !crate::organization_view::node_visible(document, scope, node.id) {
                     continue;
                 }
@@ -389,12 +404,11 @@ impl View {
                 .and_then(|idx| document.nodes.get(idx))
                 .map(|node| node.id);
         }
-        document
-            .nodes
-            .iter()
-            .rev()
-            .find(|node| contains(self.node_rect(node, origin, scale), point))
-            .map(|node| node.id)
+        let scope = self.state.borrow().org.group_scope;
+        self.stacked_nodes(document).rev()
+            .find(|(_, node)| crate::organization_view::node_visible(document, scope, node.id)
+                && contains(self.node_rect(node, origin, scale), point))
+            .map(|(_, node)| node.id)
     }
 
     pub(super) fn update_hover(
@@ -598,7 +612,7 @@ impl View {
         );
         let preview = self.wire_preview(document);
         let mut fallback_connected: Option<BTreeSet<(NodeId, usize)>> = None;
-        for (index, node) in document.nodes.iter().enumerate() {
+        for (index, node) in self.stacked_nodes(document) {
             if !affected.contains(&node.id)
                 || !crate::organization_view::node_visible(document, scope, node.id)
             {
@@ -697,7 +711,7 @@ impl View {
         );
         let mut visible_indices: Vec<usize> = Vec::new();
         let mut visible_rects: Vec<Rect> = Vec::new();
-        for (index, node) in document.nodes.iter().enumerate() {
+        for (index, node) in self.stacked_nodes(document) {
             if !crate::organization_view::node_visible(document, scope, node.id) {
                 continue;
             }
@@ -729,7 +743,7 @@ impl View {
                     let covered = spatial_index
                         .query_rect(pin_bounds)
                         .into_iter()
-                        .any(|hit| visible_indices[hit] > index);
+                        .any(|hit| self.node_above(document, visible_indices[hit], index));
                     if covered {
                         continue;
                     }
@@ -778,14 +792,14 @@ impl View {
                 .query_rect(local_bounds)
                 .into_iter()
                 .any(|hit| {
-                    hit > index
+                    self.node_above(document, hit, index)
                         && document.nodes.get(hit).is_some_and(|front| {
                             rects_overlap(pin_bounds, self.node_rect(front, origin, scale))
                         })
                 });
         }
         let scope = self.state.borrow().org.group_scope;
-        document.nodes[index + 1..].iter().any(|front| {
+        self.stacked_nodes(document).rev().take_while(|(i, _)| *i != index).any(|(_, front)| {
             crate::organization_view::node_visible(document, scope, front.id)
                 && rects_overlap(pin_bounds, self.node_rect(front, origin, scale))
         })
@@ -945,7 +959,7 @@ impl View {
                     .map(|(pin, _)| (node.id, pin))
             });
         }
-        document.nodes.iter().enumerate().rev().find_map(|(order, node)| {
+        self.stacked_nodes(document).rev().find_map(|(order, node)| {
             let node_visible = crate::organization_view::node_visible(document, scope, node.id);
             if node_visible {
                 let rect = self.node_rect(node, origin, scale);
@@ -1073,7 +1087,7 @@ impl View {
                 .rev()
                 .collect()
         } else {
-            (0..document.nodes.len()).rev().collect()
+            self.stacked_nodes(document).rev().map(|(i, _)| i).collect()
         };
         let mut results = Vec::new();
         for order in candidate_orders {

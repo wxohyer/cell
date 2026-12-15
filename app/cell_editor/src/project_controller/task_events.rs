@@ -667,12 +667,21 @@ impl ProjectController {
                             .is_some_and(|source| source.document_session().is_some())
                             && (effects.preserve_ui_snapshot
                                 || self.try_apply_document_ui_result(&result));
-                        if preserve_document_ui {
+                        let installed_graph = self.try_apply_document_blueprint_result(&result);
+                        // An isolated edit on a standalone graph has a verified
+                        // revision edge. Keep inactive Scene payloads until tab
+                        // activation rechecks their complete dependency closure.
+                        let keep_inactive_scenes = installed_graph
+                            && matches!(self.active_document(), Some((_, EditorKind::Blueprint)))
+                            && result.diff.isolated_author_edit().is_some();
+                        if keep_inactive_scenes {
+                            self.invalidate_ui_snapshot();
+                        } else if preserve_document_ui {
                             self.invalidate_scene_snapshot_only();
                         } else {
                             self.invalidate_scene_snapshot();
                         }
-                        if self.try_apply_document_blueprint_result(&result) {
+                        if installed_graph {
                             self.record_verified_author_edit(&result);
                             explorer_updated = self.update_blueprint_explorer_after_edit(&result);
                         } else {
@@ -689,8 +698,10 @@ impl ProjectController {
                         {
                             // Old view leases and Draft baselines cannot be rebound
                             // without the original from/to edge. Reacquire memory views.
-                            self.scene.cached_snapshots.clear();
-                            self.scene.cached_load_plans.clear();
+                            if !keep_inactive_scenes {
+                                self.scene.cached_snapshots.clear();
+                                self.scene.cached_load_plans.clear();
+                            }
                             self.scene.session_author_cursors.clear();
                             self.scene.session_cursor = cursor;
                         }

@@ -12,10 +12,8 @@ fn drain(controller: &mut ProjectController, outcome: ProjectControllerOutcome) 
 fn fixture() -> (tempfile::TempDir, ProjectController, AssetId, AssetId) {
     let temporary = tempfile::tempdir().unwrap();
     let mut controller = ProjectController::new();
-    // Scope tests need isolated storage, not the recent-project reader that
-    // competes with the real Session activation probe during project creation.
     controller.set_isolated_user_state_provider_for_test(temporary.path().join("state"));
-    let result = controller.create_session_project_for_test(ProjectSelection::NativePath(
+    let result = controller.create_project(ProjectSelection::NativePath(
         temporary
             .path()
             .join("SpatialScope.cell")
@@ -27,9 +25,11 @@ fn fixture() -> (tempfile::TempDir, ProjectController, AssetId, AssetId) {
         let result = controller.create_asset(None, ProjectAssetTemplate::Scene);
         drain(&mut controller, result);
     }
+    let result = controller.save_project();
+    drain(&mut controller, result);
     assert_eq!(
         controller.production_authoring_mode().unwrap(),
-        ProjectAuthoringMode::Session
+        ProjectAuthoringMode::Document
     );
     let assets: Vec<_> = controller
         .document_catalog()
@@ -39,6 +39,10 @@ fn fixture() -> (tempfile::TempDir, ProjectController, AssetId, AssetId) {
         .map(|(asset, _, _)| asset)
         .collect();
     assert_eq!(assets.len(), 2);
+    // Two resident tabs can switch before the first tab's completion is delivered.
+    // Opening a cold second document would require recovery of the outstanding write.
+    let result = controller.open_document(controller.current_project_id().unwrap(), assets[1]);
+    drain(&mut controller, result);
     let result = controller.open_document(controller.current_project_id().unwrap(), assets[0]);
     drain(&mut controller, result);
     controller.request_owned_blueprint_graph();
@@ -67,30 +71,40 @@ fn owner(controller: &ProjectController, asset: AssetId) -> cell_project::Projec
 }
 
 #[test]
-fn graphless_ready_is_one_unpublished_transaction_and_repeat_only_selects() {
+fn ready_is_one_unpublished_transaction_and_repeat_only_selects() {
     let (_temporary, mut controller, asset, _) = fixture();
-    assert!(controller.blueprint_snapshot().is_none());
+    assert!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .author_definition
+            .as_ref()
+            .unwrap()
+            .handlers
+            .iter()
+            .all(|handler| handler.host_event != "scene.ready")
+    );
     let before = owner(&controller, asset);
     let session = controller.session.as_ref().unwrap().clone();
-    let cursor = session.edit_cursor().unwrap();
-    let history = session.history_state().unwrap();
-    let published = session.current_explorer_snapshot().unwrap().generation;
+    let cursor = session.author_cursor().unwrap().unwrap();
+    let history = controller.active_document_history().unwrap();
+    let published = controller.document_state_for_test().saved_through;
     let result = controller.ensure_spatial_ready_handler();
     drain(&mut controller, result);
     let snapshot = controller
         .blueprint_snapshot()
         .expect("first real owned graph projection");
     assert_eq!(snapshot.asset, asset);
-    assert_eq!(snapshot.project_revision.value(), published);
+    assert_eq!(snapshot.project_revision.value(), cursor.seq + 1);
     assert_eq!(snapshot.document_revision, before.document.revision + 1);
     assert!(snapshot.dirty);
-    let next_cursor = session.edit_cursor().unwrap();
+    let next_cursor = session.author_cursor().unwrap().unwrap();
     assert_eq!(next_cursor.session, cursor.session);
     assert_eq!(next_cursor.seq, cursor.seq + 1);
-    let next_history = session.history_state().unwrap();
+    let next_history = controller.active_document_history().unwrap();
     assert_eq!(next_history.undo_len, history.undo_len + 1);
     assert_eq!(
-        session.current_explorer_snapshot().unwrap().generation,
+        controller.document_state_for_test().saved_through,
         published
     );
     let graph = snapshot.graph;
@@ -98,10 +112,10 @@ fn graphless_ready_is_one_unpublished_transaction_and_repeat_only_selects() {
     assert!(result.error_code.is_none());
     assert!(!controller.has_pending_operation());
     assert_eq!(controller.blueprint_graph_target(), Some(graph));
-    assert_eq!(session.edit_cursor().unwrap(), next_cursor);
-    assert_eq!(session.history_state().unwrap(), next_history);
+    assert_eq!(session.author_cursor().unwrap().unwrap(), next_cursor);
+    assert_eq!(controller.active_document_history().unwrap(), next_history);
     assert_eq!(
-        session.current_explorer_snapshot().unwrap().generation,
+        controller.document_state_for_test().saved_through,
         published
     );
 }
@@ -110,24 +124,23 @@ fn graphless_ready_is_one_unpublished_transaction_and_repeat_only_selects() {
 fn view_retirement_before_prepare_does_not_accept_or_replan() {
     let (_temporary, mut controller, asset, other) = fixture();
     let source = controller
-        .freeze_spatial_ready_source(asset, EditorKind::Scene)
+        .document_spatial_source(asset, "scene.ready")
         .unwrap();
-    let session = source.session.clone();
-    let cursor = session.edit_cursor().unwrap();
-    let history = session.history_state().unwrap();
-    let result = controller.open_document(source.project, other);
+    let session = controller.session.clone().unwrap();
+    let cursor = session.author_cursor().unwrap().unwrap();
+    let history = controller.active_document_history().unwrap();
+    let result = controller.open_document(controller.current_project_id().unwrap(), other);
     drain(&mut controller, result);
     let generation = controller
         .blueprint_author
         .generation
         .load(Ordering::Acquire);
-    let completion = pollster::block_on(prepare_spatial_ready_completion(source));
+    let completion = pollster::block_on(source.apply());
     assert_eq!(
-        completion.result.as_ref().unwrap_err().code(),
+        completion.as_ref().unwrap_err().code(),
         ProjectSessionErrorCode::Cancelled
     );
-    assert!(completion.delivery.is_none());
-    let outcome = controller.apply_spatial_ready_completion(completion);
+    let outcome = controller.apply_document_spatial_ready(source, completion);
     assert!(outcome.error_code.is_none());
     assert_eq!(
         controller.active_document(),
@@ -140,8 +153,13 @@ fn view_retirement_before_prepare_does_not_accept_or_replan() {
             .load(Ordering::Acquire),
         generation
     );
-    assert_eq!(session.edit_cursor().unwrap(), cursor);
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(session.author_cursor().unwrap().unwrap(), cursor);
+    let docs = session.document_session().unwrap();
+    assert_eq!(
+        docs.document_history(docs.current_open_document(asset).unwrap().baseline)
+            .unwrap(),
+        history
+    );
 }
 
 #[test]
@@ -149,17 +167,17 @@ fn late_real_accepted_ready_preserves_original_owner_without_selecting_new_asset
     let (_temporary, mut controller, asset, other) = fixture();
     let before = owner(&controller, asset);
     let source = controller
-        .freeze_spatial_ready_source(asset, EditorKind::Scene)
+        .document_spatial_source(asset, "scene.ready")
         .unwrap();
-    let session = source.session.clone();
-    let completion = pollster::block_on(prepare_spatial_ready_completion(source));
-    let accepted = completion.result.as_ref().unwrap();
+    let session = controller.session.clone().unwrap();
+    let completion = pollster::block_on(source.apply());
+    let accepted = completion.as_ref().unwrap();
     assert_eq!(
         accepted.status,
-        cell_project::ProjectSessionEditStatus::AcceptedInSession
+        cell_project::ProjectCommandStatus::AcceptedInSession
     );
-    let accepted_cursor = accepted.to;
-    assert!(completion.delivery.as_ref().unwrap().is_ok());
+    let accepted_cursor = session.author_cursor().unwrap().unwrap();
+    assert_eq!(accepted.revision.value(), accepted_cursor.seq);
     let result = controller.open_document(controller.current_project_id().unwrap(), other);
     drain(&mut controller, result);
     let targets = controller.blueprint_author.graph_targets.clone();
@@ -168,7 +186,7 @@ fn late_real_accepted_ready_preserves_original_owner_without_selecting_new_asset
         .blueprint_author
         .generation
         .load(Ordering::Acquire);
-    let outcome = controller.apply_spatial_ready_completion(completion);
+    let outcome = controller.apply_document_spatial_ready(source, completion);
     assert!(outcome.error_code.is_none());
     assert_eq!(
         controller.active_document(),
@@ -183,7 +201,11 @@ fn late_real_accepted_ready_preserves_original_owner_without_selecting_new_asset
             .load(Ordering::Acquire),
         generation
     );
-    assert_eq!(session.edit_cursor().unwrap(), accepted_cursor);
+    drain(&mut controller, outcome);
+    let state = controller.document_state_for_test();
+    assert_eq!(state.recovery_synced, accepted_cursor.seq);
+    assert_eq!(state.saved_through, before.project_revision.value());
+    assert_eq!(session.author_cursor().unwrap().unwrap(), accepted_cursor);
     let actual = owner(&controller, asset);
     assert_eq!(actual.document.revision, before.document.revision + 1);
     assert!(actual.document.dirty);
@@ -208,21 +230,23 @@ fn same_pointer_retired_binding_cannot_install_a_real_accepted_ready_projection(
     let (_temporary, mut controller, asset, _) = fixture();
     let before = owner(&controller, asset);
     let source = controller
-        .freeze_spatial_ready_source(asset, EditorKind::Scene)
+        .document_spatial_source(asset, "scene.ready")
         .unwrap();
-    let session = source.session.clone();
-    let completion = pollster::block_on(prepare_spatial_ready_completion(source));
-    let accepted = completion.result.as_ref().unwrap();
+    let session = controller.session.clone().unwrap();
+    let completion = pollster::block_on(source.apply());
+    let accepted = completion.as_ref().unwrap();
     assert_eq!(
         accepted.status,
-        cell_project::ProjectSessionEditStatus::AcceptedInSession
+        cell_project::ProjectCommandStatus::AcceptedInSession
     );
-    let accepted_cursor = accepted.to;
+    let accepted_cursor = session.author_cursor().unwrap().unwrap();
+    assert_eq!(accepted.revision.value(), accepted_cursor.seq);
     let targets = controller.blueprint_author.graph_targets.clone();
     let selected = controller.blueprint_author.selected;
+    let original = controller.blueprint_author.snapshot.clone().unwrap();
     // Retire only the controller lease; the real Core result/body are not fabricated.
     controller.session_binding_generation += 1;
-    let outcome = controller.apply_spatial_ready_completion(completion);
+    let outcome = controller.apply_document_spatial_ready(source, completion);
     assert!(outcome.error_code.is_none());
     assert!(ProjectSessionHandle::ptr_eq(
         controller.session.as_ref().unwrap(),
@@ -230,8 +254,15 @@ fn same_pointer_retired_binding_cannot_install_a_real_accepted_ready_projection(
     ));
     assert_eq!(controller.blueprint_author.graph_targets, targets);
     assert_eq!(controller.blueprint_author.selected, selected);
-    assert!(controller.blueprint_snapshot().is_none());
-    assert_eq!(session.edit_cursor().unwrap(), accepted_cursor);
+    assert!(Arc::ptr_eq(
+        &original,
+        controller.blueprint_author.snapshot.as_ref().unwrap()
+    ));
+    drain(&mut controller, outcome);
+    let state = controller.document_state_for_test();
+    assert_eq!(state.recovery_synced, accepted_cursor.seq);
+    assert_eq!(state.saved_through, before.project_revision.value());
+    assert_eq!(session.author_cursor().unwrap().unwrap(), accepted_cursor);
     assert_eq!(
         owner(&controller, asset).document.revision,
         before.document.revision + 1

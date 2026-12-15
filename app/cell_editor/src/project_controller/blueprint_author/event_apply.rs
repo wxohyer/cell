@@ -419,6 +419,9 @@ impl ProjectController {
             BlueprintTaskEvent::SpatialReady(completion) => {
                 return self.apply_spatial_ready_completion(completion);
             }
+            BlueprintTaskEvent::DocumentSpatialReady { source, result } => {
+                return self.apply_document_spatial_ready(source, result);
+            }
             BlueprintTaskEvent::Loaded {
                 key,
                 session,

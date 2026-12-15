@@ -2,7 +2,168 @@
 
 use super::*;
 
+pub(super) fn ready_command(asset: AssetId, event: &str, revision: u64) -> ProjectCommand {
+    ProjectCommand::ApplySemanticAction {
+        asset,
+        request: SemanticActionRequest {
+            request_id: cell_id::SystemIdGenerator.generate(),
+            target: blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
+            operation: blueprint_name("behavior.event_handler_ensure"),
+            arguments: BTreeMap::from([(
+                blueprint_name("behavior.host_event"),
+                SemanticValue::Text(event.into()),
+            )]),
+            expected_revision: Some(revision),
+            dry_run: false,
+        },
+    }
+}
+
+/// Keep the original document and view alive through prepare, apply and receipt
+/// consumption. Only the view may retire after the command has been accepted.
+pub(in crate::project_controller) struct DocumentSpatialSource {
+    session: ProjectSessionHandle,
+    baseline: cell_project::ProjectDocumentBaseline,
+    binding: u64,
+    guard: Arc<AtomicU64>,
+    generation: u64,
+    graph: Option<GraphTarget>,
+    event: &'static str,
+}
+
+impl DocumentSpatialSource {
+    pub(super) async fn apply(
+        &self,
+    ) -> Result<cell_project::ProjectCommandResult, ProjectSessionPortError> {
+        let check = || {
+            if self.guard.load(Ordering::Acquire) != self.generation {
+                return Err(blueprint_failure(
+                    ProjectSessionErrorCode::Cancelled,
+                    "空间蓝图视图已切换",
+                ));
+            }
+            Ok(())
+        };
+        check()?;
+        let asset = self.baseline.asset();
+        let command = ready_command(asset, self.event, self.baseline.document_revision());
+        let documents = self.session.document_session().expect("document project");
+        let plan = documents
+            .prepare_document_command(
+                self.baseline,
+                cell_id::SystemIdGenerator.generate(),
+                command,
+            )
+            .await?;
+        check()?;
+        Ok(documents
+            .apply_prepared_document_command(plan)
+            .await?
+            .result)
+    }
+
+    fn ready_graph(&self, revision: ProjectRevision) -> Option<GraphTarget> {
+        let root = self
+            .session
+            .document_session()?
+            .current_open_document(self.baseline.asset())
+            .ok()?;
+        if root.baseline.project_revision() != revision {
+            return None;
+        }
+        let scene = root
+            .working
+            .component(root.working.schema())?
+            .downcast_ref::<cell_3d::document::SceneDocument>()?;
+        let definition = scene.attachment.as_ref()?.inline_definition()?;
+        let handler = definition
+            .handlers
+            .iter()
+            .find(|handler| handler.host_event == self.event && handler.target.is_none())?;
+        Some(GraphTarget::Definition {
+            definition: definition.id,
+            graph: handler.graph,
+        })
+    }
+}
+
 impl ProjectController {
+    pub(super) fn document_spatial_source(
+        &self,
+        asset: AssetId,
+        event: &'static str,
+    ) -> Result<DocumentSpatialSource, ProjectSessionPortError> {
+        let session = self.session.as_ref().expect("open document project");
+        let baseline = session
+            .document_session()
+            .expect("document project")
+            .current_open_document(asset)?
+            .baseline;
+        if Some(baseline.project_revision()) != self.document_revision
+            || Some(baseline.project()) != self.current_project_id()
+        {
+            return Err(blueprint_failure(
+                ProjectSessionErrorCode::RevisionConflict,
+                "空间蓝图作者基线已变化",
+            ));
+        }
+        Ok(DocumentSpatialSource {
+            session: session.clone(),
+            baseline,
+            binding: self.session_binding_generation,
+            guard: self.blueprint_author.generation.clone(),
+            generation: self.blueprint_author.generation.load(Ordering::Acquire),
+            graph: self.blueprint_graph_target(),
+            event,
+        })
+    }
+
+    pub(super) fn apply_document_spatial_ready(
+        &mut self,
+        source: DocumentSpatialSource,
+        result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
+    ) -> ProjectControllerOutcome {
+        let current = self.session_binding_generation == source.binding
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &source.session))
+            && Arc::ptr_eq(&self.blueprint_author.generation, &source.guard)
+            && source.guard.load(Ordering::Acquire) == source.generation
+            && self.blueprint_key()
+                == Some((
+                    source.baseline.project(),
+                    source.baseline.asset(),
+                    source.baseline.project_revision().value(),
+                    source.graph,
+                ));
+        if !current {
+            if let Ok(receipt) = result {
+                self.confirm_consumed_document_result(source.session, receipt);
+            }
+            return outcome("原空间蓝图操作已结束");
+        }
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => return scene_port_outcome(error),
+        };
+        let selected = matches!(
+            result.status,
+            ProjectCommandStatus::AcceptedInSession | ProjectCommandStatus::Validated
+        )
+        .then(|| source.ready_graph(result.revision))
+        .flatten();
+        let outcome = self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+            result,
+            label: "创建所属资源就绪逻辑".into(),
+            effects: CommandCompletionEffects::default(),
+        });
+        if let Some(graph) = selected {
+            self.select_blueprint_graph_target(graph);
+        }
+        outcome
+    }
+
     #[cfg(feature = "memory-authoring-test")]
     pub(super) fn freeze_spatial_ready_source(
         &self,
@@ -59,7 +220,6 @@ impl ProjectController {
             published,
             cursor: session.edit_cursor()?,
             command_id: cell_id::SystemIdGenerator.generate(),
-            document_revision: None,
             initialize_empty: false,
         };
         source.validate_before_apply()?;
@@ -360,6 +520,29 @@ impl ProjectController {
         };
         let project = session.manifest().project_id;
         self.request_owned_blueprint_graph();
+        if session.document_session().is_some()
+            && matches!(kind, EditorKind::Scene | EditorKind::Prefab)
+        {
+            let source = match self.document_spatial_source(asset, host_event) {
+                Ok(source) => source,
+                Err(error) => return scene_port_outcome(error),
+            };
+            let prior = self.document_recovery.prior_publication(&session);
+            return self.dispatch_task(
+                move || async move {
+                    let result = async {
+                        prior.wait(&OperationContext::default()).await?;
+                        source.apply().await
+                    }
+                    .await;
+                    ProjectTaskEvent::Blueprint(BlueprintTaskEvent::DocumentSpatialReady {
+                        source,
+                        result,
+                    })
+                },
+                "正在创建所属资源就绪逻辑…".into(),
+            );
+        }
         #[cfg(feature = "memory-authoring-test")]
         if self.blueprint_author.session_edits {
             let source = match self.freeze_spatial_ready_source(asset, kind) {
@@ -393,29 +576,7 @@ impl ProjectController {
                         .await?;
                     session
                         .execute_command_at_revision(
-                            cell_project::ProjectCommand::ApplySemanticAction {
-                                asset,
-                                request: SemanticActionRequest {
-                                    request_id: cell_id::SystemIdGenerator.generate(),
-                                    target: blueprint_editor::behavior::behavior_owner_ref(
-                                        asset.into_raw(),
-                                    ),
-                                    operation: blueprint_name("behavior.event_handler_ensure"),
-                                    arguments: BTreeMap::from([(
-                                        blueprint_name("behavior.host_event"),
-                                        SemanticValue::Text(
-                                            match kind {
-                                                EditorKind::Prefab => "prefab.ready",
-                                                EditorKind::Effect => "effect.ready",
-                                                _ => "scene.ready",
-                                            }
-                                            .into(),
-                                        ),
-                                    )]),
-                                    expected_revision: Some(author.document.revision),
-                                    dry_run: false,
-                                },
-                            },
+                            ready_command(asset, host_event, author.document.revision),
                             "创建所属资源就绪逻辑".into(),
                             revision,
                         )

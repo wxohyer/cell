@@ -1845,7 +1845,10 @@ fn task_spawn_failure_reaches_ui_and_releases_busy_gate() {
 // Independent canonical Diff oracle. Production commands still use the Project's
 // own budget and adapters; the fixture bounds its separate codec environment.
 pub(crate) fn prepared_blueprint_adapter() -> blueprint_editor::BlueprintProjectAdapter {
-    use cell_project::ProjectDomainAdapter;
+    prepared_test_adapter(blueprint_editor::BlueprintProjectAdapter::new())
+}
+
+pub(crate) fn prepared_test_adapter<T: cell_project::ProjectDomainAdapter>(adapter: T) -> T {
     #[derive(Default)]
     struct PreparationBudget([u64; 3]);
     impl cell_project::ProjectDomainPreparationBudget for PreparationBudget {
@@ -1870,7 +1873,6 @@ pub(crate) fn prepared_blueprint_adapter() -> blueprint_editor::BlueprintProject
         }
     }
 
-    let adapter = blueprint_editor::BlueprintProjectAdapter::new();
     adapter
         .prepare_environment(&mut PreparationBudget::default())
         .unwrap();
@@ -2550,7 +2552,7 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
     use cell_3d::display::ResourceDemand;
     use cell_semantics::SemanticValue;
     let (_dir, mut controller, scene_asset, _) =
-        with_scene_assets(session_controller_fixture("BlueprintSceneScopedDiff"));
+        with_scene_assets(controller_fixture("BlueprintSceneScopedDiff"));
     let blueprint: AssetId =
         create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
             .parse()
@@ -2583,15 +2585,10 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
             .is_some_and(scene_editor::SceneLoadPlan::is_complete)
     );
     let scene_generation = controller.scene.generation.load(Ordering::Acquire);
-    #[cfg(feature = "memory-authoring-test")]
-    let authority = session_fixture_authority(&controller);
-
     let opened = controller.open_document(project, blueprint);
     drain_scene_tasks(&mut controller, opened);
-    #[cfg(feature = "memory-authoring-test")]
-    let author_source = fixture_author_image_source(&controller, blueprint);
-    #[cfg(feature = "memory-authoring-test")]
-    observe_fixture_author_image(&controller, &author_source, "before Blueprint edit");
+    let before_state = controller.document_state_for_test();
+    let before_history = controller.active_document_history().unwrap();
     let before_title = controller
         .blueprint_snapshot()
         .unwrap()
@@ -2600,7 +2597,6 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
         .unwrap()
         .title
         .clone();
-    #[cfg(feature = "memory-authoring-test")]
     let blueprint_revision = controller.blueprint_snapshot().unwrap().document_revision;
     let edited = controller.apply_blueprint_edit(BlueprintEditAction {
         context: controller.blueprint_edit_context().unwrap(),
@@ -2615,15 +2611,28 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
         edited.iter().all(|result| result.error_code.is_none()),
         "{edited:?}"
     );
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        observe_fixture_author_image(&controller, &author_source, "after Blueprint edit");
-        assert_session_fixture_step(&controller, &authority, 1, false);
-        assert_eq!(
-            controller.blueprint_snapshot().unwrap().document_revision,
-            blueprint_revision + 1
-        );
-    }
+    assert_eq!(
+        controller.document_state_for_test().author,
+        before_state.author + 1
+    );
+    assert_eq!(
+        controller.active_document_history().unwrap().undo_len,
+        before_history.undo_len + 1
+    );
+    assert_eq!(
+        controller.blueprint_snapshot().unwrap().document_revision,
+        blueprint_revision + 1
+    );
+    assert_eq!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .title,
+        "Unrelated graph title"
+    );
     let undo = controller.execute(
         ProjectCommand::Undo,
         "Undo unrelated Blueprint edit",
@@ -2643,18 +2652,14 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
             .unwrap()
             .generation,
     );
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        observe_fixture_author_image(&controller, &author_source, "after Blueprint Undo");
-        assert_session_fixture_step(&controller, &authority, 2, true);
-        assert_eq!(current_revision, before.project_revision);
-        // Undo restores the historical state version; the cursor advances separately.
-        assert_eq!(
-            controller.blueprint_snapshot().unwrap().document_revision,
-            blueprint_revision
-        );
-    }
-    #[cfg(not(feature = "memory-authoring-test"))]
+    let after_state = controller.document_state_for_test();
+    assert_eq!(after_state.author, before_state.author + 2);
+    assert_eq!(after_state.saved_through, before_state.saved_through);
+    assert_eq!(
+        controller.active_document_history().unwrap().undo_len,
+        before_history.undo_len
+    );
+    assert_eq!(controller.active_document_history().unwrap().redo_len, 1);
     assert_eq!(
         controller
             .verified_changed_assets(project, before.project_revision, current_revision)
@@ -2673,6 +2678,16 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
         before_title,
         "Undo must restore the Blueprint title from before the edit"
     );
+    // The inactive snapshot and completed plan must survive both receipts.
+    assert_eq!(
+        controller.scene.generation.load(Ordering::Acquire),
+        scene_generation
+    );
+    assert!(Arc::ptr_eq(
+        &controller.scene.cached_snapshots[&scene_asset],
+        &before
+    ));
+    assert!(controller.scene.cached_load_plans[&scene_asset].is_complete());
     open_scene_for_test(&mut controller, scene_asset);
     let after = controller.scene.snapshot.as_ref().unwrap();
     assert_eq!(
@@ -2685,9 +2700,17 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
             .unwrap()
             .generation
     );
-    assert_eq!(
-        controller.scene.generation.load(Ordering::Acquire),
-        scene_generation
+    // A v3 author projection is private to its project revision. Requalify
+    // the view on return, without reading unchanged immutable payloads.
+    let qualified_generation = controller.scene.generation.load(Ordering::Acquire);
+    let cursor = controller
+        .session
+        .as_ref()
+        .unwrap()
+        .author_cursor()
+        .unwrap();
+    assert!(
+        matches!(after.author_provenance(), Some(scene_editor::SceneSourceProvenance::Author { author_cursor, .. }) if *author_cursor == cursor)
     );
     assert!(controller.scene.load_plan.is_none());
     assert_eq!(
@@ -2701,9 +2724,16 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
         after.project_revision
     );
     assert_eq!(after.author_revision, before.author_revision);
-    assert_eq!(after.stats, before.stats);
+    assert_eq!(after.stats.resource_bytes_read, 0, "{:?}", after.stats);
+    assert_eq!(
+        after.stats.reused_resource_bytes,
+        before.stats.unique_resource_bytes
+    );
+    assert_eq!(after.resources.models.len(), before.resources.models.len());
     for (asset, model) in &before.resources.models {
-        assert!(Arc::ptr_eq(model, &after.resources.models[asset]));
+        let qualified = &after.resources.models[asset];
+        assert_eq!(qualified.version.asset, model.version.asset);
+        assert_eq!(qualified.document, model.document);
     }
     for (id, bytes) in &before.blocks {
         assert!(Arc::ptr_eq(bytes, &after.blocks[id]));
@@ -2712,7 +2742,7 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
     drain_scene_tasks(&mut controller, ProjectControllerOutcome::default());
     assert_eq!(
         controller.scene.generation.load(Ordering::Acquire),
-        scene_generation
+        qualified_generation
     );
     assert_eq!(
         controller.scene.snapshot.as_ref().unwrap().demand,
@@ -2720,7 +2750,11 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
     );
     let moved = controller.scene_set_translation([2., 3., 4.]);
     assert!(moved.error_code.is_none(), "{moved:?}");
-    drain_scene_tasks(&mut controller, moved);
+    let outcomes = drain_scene_tasks(&mut controller, moved);
+    assert!(
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "{outcomes:?}"
+    );
     assert_eq!(
         controller
             .scene_snapshot()

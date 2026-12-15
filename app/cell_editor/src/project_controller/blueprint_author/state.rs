@@ -121,9 +121,11 @@ pub(in crate::project_controller) struct BlueprintControllerState {
     #[cfg(feature = "memory-authoring-test")]
     pub(super) root_lease: Option<cell_project::ProjectAuthorRootLease>,
     #[cfg(feature = "memory-authoring-test")]
-    pub(super) geometry_receipt: Option<blueprint_editor_frontend::geometry_receipt::BlueprintGeometryReceipt>,
+    pub(super) geometry_receipt:
+        Option<blueprint_editor_frontend::geometry_receipt::BlueprintGeometryReceipt>,
     #[cfg(feature = "memory-authoring-test")]
-    pub(super) content_receipt: Option<blueprint_editor_frontend::content_receipt::BlueprintContentReceipt>,
+    pub(super) content_receipt:
+        Option<blueprint_editor_frontend::content_receipt::BlueprintContentReceipt>,
     #[cfg(feature = "memory-authoring-test")]
     pub(super) declaration_semantics_current: bool,
     #[cfg(feature = "memory-authoring-test")]
@@ -132,7 +134,8 @@ pub(in crate::project_controller) struct BlueprintControllerState {
     #[cfg(feature = "memory-authoring-test")]
     pub(super) full_declaration_read: bool,
     #[cfg(feature = "memory-authoring-test")]
-    pub(super) slice_declaration_semantics: Option<(std::sync::Weak<BlueprintAuthorSnapshot>, bool)>,
+    pub(super) slice_declaration_semantics:
+        Option<(std::sync::Weak<BlueprintAuthorSnapshot>, bool)>,
     #[cfg(feature = "memory-authoring-test")]
     pub(super) receipt_delivery: Option<BlueprintPendingReceipt>,
     #[cfg(feature = "memory-authoring-test")]
@@ -298,6 +301,10 @@ pub(in crate::project_controller) enum BlueprintTaskEvent {
     },
     #[cfg(feature = "memory-authoring-test")]
     SpatialReady(SpatialReadyCompletion),
+    DocumentSpatialReady {
+        source: spatial_ready::DocumentSpatialSource,
+        result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
+    },
     Loaded {
         key: (ProjectId, AssetId, u64, Option<GraphTarget>),
         session: Option<ProjectSessionHandle>,
@@ -360,7 +367,6 @@ pub(in crate::project_controller) struct SpatialReadySource {
     pub(super) published: ProjectRevision,
     pub(super) cursor: cell_project::ProjectEditCursor,
     pub(super) command_id: cell_project::ProjectCommandId,
-    pub(super) document_revision: Option<u64>,
     pub(super) initialize_empty: bool,
 }
 
@@ -409,7 +415,7 @@ impl SpatialReadySource {
 
 #[cfg(feature = "memory-authoring-test")]
 pub(super) async fn prepare_spatial_ready_completion(
-    mut source: SpatialReadySource,
+    source: SpatialReadySource,
 ) -> SpatialReadyCompletion {
     #[cfg(target_arch = "wasm32")]
     yield_blueprint_feedback_frame().await;
@@ -444,7 +450,6 @@ pub(super) async fn prepare_spatial_ready_completion(
                 "Spatial owner read does not match the frozen source",
             ));
         }
-        source.document_revision = Some(owner.document.revision);
         let command = if source.initialize_empty {
             if !super::author_graph::decode_owner_graph(
                 &owner.document.domain,
@@ -460,20 +465,7 @@ pub(super) async fn prepare_spatial_ready_completion(
             }
             initialize_owner_graph_command(source.asset, owner.document.revision)
         } else {
-            ProjectCommand::ApplySemanticAction {
-                asset: source.asset,
-                request: SemanticActionRequest {
-                    request_id: cell_id::SystemIdGenerator.generate(),
-                    target: blueprint_editor::behavior::behavior_owner_ref(source.asset.into_raw()),
-                    operation: blueprint_name("behavior.event_handler_ensure"),
-                    arguments: BTreeMap::from([(
-                        blueprint_name("behavior.host_event"),
-                        SemanticValue::Text(source.host_event().into()),
-                    )]),
-                    expected_revision: source.document_revision,
-                    dry_run: false,
-                },
-            }
+            spatial_ready::ready_command(source.asset, source.host_event(), owner.document.revision)
         };
         let prepared = source
             .session

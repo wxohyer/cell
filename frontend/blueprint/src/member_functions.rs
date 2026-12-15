@@ -24,9 +24,12 @@ use crate::{
     form_projection as projection,
 };
 
+mod dragging;
+pub use dragging::FunctionDrop;
 #[cfg(test)]
 mod tests;
 
+const ADD_INPUT: &str = "function-add-input";
 const INTERFACE_SET: &str = "behavior.interface_set";
 const PUBLIC_FUNCTION_LIMIT: &str = "公开函数仅可修改名称和纯度";
 const PUBLIC_TASK_LIMIT: &str = "公开任务仅可修改名称";
@@ -112,6 +115,7 @@ struct Pending {
 /// The host mounts the root, delivers author state before routing actions and
 /// handles navigation and Project Commands. The panel owns only view state.
 pub struct MemberFunctionsPanel {
+    drag: dragging::DragSource,
     template: TemplateInstance,
     author: Option<MemberFunctionsAuthor>,
     rows: BTreeMap<TreeGridRowId, ExportId>,
@@ -145,6 +149,7 @@ impl MemberFunctionsPanel {
         (
             root,
             Self {
+                drag: dragging::DragSource::default(),
                 template,
                 author: None,
                 rows: BTreeMap::new(),
@@ -409,8 +414,24 @@ impl MemberFunctionsPanel {
                 action.kind,
                 UiActionKind::SelectionChanged | UiActionKind::Activated
             )
-            && let UiActionValue::Item { id, .. } = action.value
+            && let UiActionValue::Item { id, ref key, .. } = action.value
         {
+            if action.kind == UiActionKind::Activated && key.as_deref() == Some(ADD_INPUT) {
+                let Some(author) = &self.author else {
+                    return Ok(Handled);
+                };
+                let Some(owner) = self.rows.get(&id) else {
+                    return Ok(Handled);
+                };
+                let row = function_row(author.context, *owner);
+                if id != TreeGridRowId::new_v5(&row, "输入".as_bytes()) {
+                    return Ok(Handled);
+                }
+                self.selected = Some(id);
+                self.open_dialog(ui, INTERFACE_SET, Some(false))?;
+                self.sync(ui);
+                return Ok(Handled);
+            }
             self.selected = self.rows.contains_key(&id).then_some(id);
             self.sync(ui);
             if action.kind == UiActionKind::Activated && self.selected.is_some() {
@@ -825,6 +846,7 @@ impl MemberFunctionsPanel {
 
     fn refresh_rows(&mut self, ui: &mut DeclarativeUi) -> Result<(), String> {
         let mut rows = Vec::new();
+        let mut draggable = BTreeMap::new();
         let mut ids = BTreeMap::new();
         let mut ports = BTreeMap::new();
         let mut first = None;
@@ -847,18 +869,20 @@ impl MemberFunctionsPanel {
                     })
                     .unwrap_or_else(|| port.data_type.label())
             };
-            for function in author
+            for (index, function) in author
                 .definition
                 .interfaces
                 .iter()
-                .filter(|item| is_callable(item.kind))
+                .enumerate()
+                .filter(|(_, item)| is_callable(item.kind))
             {
                 total += 1;
                 task_count += usize::from(function.kind == InterfaceKind::Task);
-                let kind = match (function.kind, function.purity) {
-                    (InterfaceKind::Task, _) => "异步任务",
-                    (_, FunctionPurity::Pure) => "纯函数",
-                    _ => "非纯函数",
+                use cell_icons::builtin::editor::{FUNCTION_ASYNC, FUNCTION_IMPURE, FUNCTION_PURE};
+                let (kind, icon) = match (function.kind, function.purity) {
+                    (InterfaceKind::Task, _) => ("异步任务", FUNCTION_ASYNC),
+                    (_, FunctionPurity::Pure) => ("纯函数", FUNCTION_PURE),
+                    _ => ("非纯函数", FUNCTION_IMPURE),
                 };
                 if !self.query.is_empty()
                     && !function.name.to_lowercase().contains(&self.query)
@@ -872,15 +896,20 @@ impl MemberFunctionsPanel {
                 }
                 visible_count += 1;
                 let id = function_row(author.context, function.id);
+                draggable.insert(id, index);
                 first.get_or_insert(id);
                 if self.selected.and_then(|row| self.rows.get(&row)) == Some(&function.id) {
                     selected_owner = Some(id);
                 }
                 ids.insert(id, function.id);
                 rows.push(
-                    TreeGridRow::new(id, [function.name.as_str(), kind]).with_expanded(
-                        first == Some(id) || !self.query.is_empty() || self.selected == Some(id),
-                    ),
+                    TreeGridRow::new(id, [function.name.as_str(), kind])
+                        .with_icon(icon)
+                        .with_expanded(
+                            first == Some(id)
+                                || !self.query.is_empty()
+                                || self.selected == Some(id),
+                        ),
                 );
                 for (output, side, parameters) in [
                     (false, "输入", &function.inputs),
@@ -888,11 +917,17 @@ impl MemberFunctionsPanel {
                 ] {
                     let group = TreeGridRowId::new_v5(&id, side.as_bytes());
                     ids.insert(group, function.id);
-                    rows.push(
+                    let mut row =
                         TreeGridRow::new(group, [format!("{side}  {}", parameters.len())])
                             .with_parent(id)
-                            .with_expanded(true),
-                    );
+                            .with_expanded(true);
+                    if !output
+                        && function.visibility != InterfaceVisibility::Public
+                        && parameters.len() < 256
+                    {
+                        row = row.with_hover_action(ADD_INPUT, cell_icons::builtin::actions::ADD);
+                    }
+                    rows.push(row);
                     for (index, port) in parameters.iter().enumerate() {
                         let port_id = TreeGridRowId::new_v5(&group, port.id.to_string().as_bytes());
                         ids.insert(port_id, function.id);
@@ -934,6 +969,7 @@ impl MemberFunctionsPanel {
                 Ok::<_, String>(grid.selected())
             })
             .ok_or("请先挂载蓝图函数面板")??;
+        self.reset_drag_rows(ui, draggable);
         self.rows = ids;
         self.ports = ports;
         self.visible_count = visible_count;
@@ -977,7 +1013,8 @@ impl MemberFunctionsPanel {
         self.operation_reason(dialog.content.operation())
     }
 
-    fn sync(&self, ui: &mut DeclarativeUi) {
+    fn sync(&mut self, ui: &mut DeclarativeUi) {
+        self.sync_drag_source(ui);
         let create = self.operation_reason(FUNCTION_CREATE);
         let create_task = self.operation_reason(TASK_CREATE);
         let delete = self.operation_reason(INTERFACE_DELETE);

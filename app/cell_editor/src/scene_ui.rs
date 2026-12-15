@@ -103,7 +103,7 @@ impl SceneUi {
             },
         )?;
         Some(match decision {
-            MaterialDecision::Rejected => status("材质面板已改变或暂不可编辑，请重新选择"),
+            MaterialDecision::Rejected => warning("材质面板已改变或暂不可编辑，请重新选择"),
             MaterialDecision::SelectedSlot => status("已选择材质槽"),
             MaterialDecision::Unchanged => status("材质绑定未改变"),
             MaterialDecision::SetBinding(target, value) => {
@@ -179,7 +179,7 @@ impl SceneUi {
             || controller.scene_error().is_some()
             || controller.active_scene_asset() != Some(draft.version.1)
         {
-            return Some(status("场景或选择已改变，请重新输入变换"));
+            return Some(warning("场景或选择已改变，请重新输入变换"));
         }
         let selected_entities = controller.scene_selected_entities();
         let batch = if selected_entities.len() >= 2 {
@@ -224,5 +224,12 @@ pub(crate) fn status(message: impl Into<String>) -> ProjectControllerOutcome {
     ProjectControllerOutcome {
         status: message.into(),
         ..Default::default()
+    }
+}
+
+pub(crate) fn warning(message: impl Into<String>) -> ProjectControllerOutcome {
+    ProjectControllerOutcome {
+        editor_warning: true,
+        ..status(message)
     }
 }

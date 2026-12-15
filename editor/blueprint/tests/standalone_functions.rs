@@ -1316,3 +1316,221 @@ fn standalone_tasks_bind_callers_and_parameters_through_document_commands() {
         check_cold_reopen(&location, asset);
     });
 }
+
+#[test]
+fn standalone_bound_calls_create_in_one_command() {
+    use blueprint_editor::{
+        BlueprintEditor,
+        author_commands::{BlueprintAuthorPlan, BlueprintEditKind},
+    };
+
+    pollster::block_on(async {
+        let asset: AssetId = SystemIdGenerator.generate();
+        let owner = asset.into_raw();
+        let location = std::env::temp_dir().join(format!("standalone-bound-calls-{asset}"));
+        std::fs::create_dir_all(&location).unwrap();
+        let source = behavior::deterministic_initial_behavior(owner);
+        let main = source.definition.graphs[0].id;
+        let definition = source.definition.id;
+        let graph = GraphTarget::Definition {
+            definition,
+            graph: main,
+        };
+        let document = BlueprintProgramDocument::new(
+            BehaviorAttachment::from_inline(SystemIdGenerator.generate(), source),
+            main,
+        );
+        let provider = provider(&location);
+        let session = ProjectLifecycleCommands::trusted_local(&provider)
+            .create_document_project(
+                ProjectCreateRequest {
+                    name: "Calls".into(),
+                    locator: Some(locator(&location)),
+                },
+                ProjectDocumentInitialState {
+                    main: Some(asset),
+                    assets: vec![AssetImport {
+                        id: asset,
+                        kind: AssetKind::Blueprint,
+                        path: AssetPath::new("Calls.bp").unwrap(),
+                        display_name: "Calls".into(),
+                        tags: Default::default(),
+                        message: "Bound calls".into(),
+                        bytes: encode_program(&document).unwrap(),
+                    }],
+                },
+            )
+            .await
+            .unwrap();
+        session.open_document(asset).await.unwrap();
+        let current = || session.current_open_document(asset).unwrap();
+        for (name, pure, task, history) in [
+            ("Compute", true, false, 1),
+            ("Apply", false, false, 3),
+            ("Load", false, true, 5),
+        ] {
+            let before = current();
+            let mut signature = vec![
+                ("behavior.name", text(name)),
+                ("behavior.visibility", text("private")),
+                ("behavior.inputs", port("operand", "integer")),
+                ("behavior.outputs", port("result", "integer")),
+            ];
+            if !task {
+                signature.push(("behavior.pure", SemanticValue::Bool(pure)));
+            }
+            let declare = edit(
+                &before,
+                asset,
+                if task {
+                    "behavior.task_create"
+                } else {
+                    "behavior.function_create"
+                },
+                behavior::definition_ref(owner, definition),
+                signature,
+            );
+            accept(&session, &before, declare, history, 0).await;
+            let declared = current();
+            let snapshot = decode_program(&declared.working.encode()).unwrap();
+            let source = snapshot.attachment.inline_definition().unwrap();
+            let item = source
+                .interfaces
+                .iter()
+                .find(|row| row.name == name)
+                .unwrap();
+            let interface = behavior::member_ref(owner, definition, "interfaces", item.id);
+            let (template, kind, wrong_kind) = if task {
+                (
+                    NodeTemplate::CallTask,
+                    "blueprint.program.call_task",
+                    "blueprint.program.call_function",
+                )
+            } else {
+                (
+                    NodeTemplate::CallFunction,
+                    "blueprint.program.call_function",
+                    "blueprint.program.call_task",
+                )
+            };
+            let bind = |kind, target| {
+                edit(
+                    &declared,
+                    asset,
+                    "blueprint.node_create",
+                    graph_semantic_ref(owner, graph),
+                    [
+                        ("blueprint.node_kind", text(kind)),
+                        (
+                            "blueprint.interface",
+                            SemanticValue::Reference(Box::new(target)),
+                        ),
+                        ("blueprint.position_x", SemanticValue::Number(80.)),
+                        ("blueprint.position_y", SemanticValue::Number(120.)),
+                    ],
+                )
+            };
+            for invalid in [
+                bind(wrong_kind, interface.clone()),
+                bind(
+                    kind,
+                    behavior::member_ref(
+                        owner,
+                        SystemIdGenerator.generate(),
+                        "interfaces",
+                        item.id,
+                    ),
+                ),
+                bind(
+                    kind,
+                    behavior::member_ref(
+                        owner,
+                        definition,
+                        "interfaces",
+                        SystemIdGenerator.generate::<blueprint_editor::ExportId>(),
+                    ),
+                ),
+            ] {
+                assert!(
+                    session
+                        .execute_document_command(declared.baseline, invalid)
+                        .await
+                        .is_err()
+                );
+            }
+            assert_unchanged(&session, &declared, (history, 0));
+            let plan = BlueprintAuthorPlan::from_kind_for_graph(
+                asset,
+                graph,
+                &BlueprintEditor::from_graph_data(source.graph(main).unwrap()).unwrap(),
+                BlueprintEditKind::CreateInterfaceCall {
+                    template,
+                    interface: interface.clone(),
+                    position: math::Vec2::new(80., 120.),
+                },
+            )
+            .unwrap()
+            .unwrap();
+            let command = bind(kind, interface);
+            let ProjectCommand::ApplySemanticAction { request, .. } = &command else {
+                unreachable!()
+            };
+            assert_eq!(plan.operation, request.operation.as_str());
+            assert_eq!(plan.target, request.target);
+            assert_eq!(plan.arguments, request.arguments);
+            let receipt = accept(&session, &declared, command.clone(), history + 1, 0).await;
+            let bound = current();
+            assert!(
+                session
+                    .execute_document_command(declared.baseline, command)
+                    .await
+                    .is_err()
+            );
+            assert_unchanged(&session, &bound, (history + 1, 0));
+            let result = decode_program(&bound.working.encode()).unwrap();
+            let data = result
+                .attachment
+                .inline_definition()
+                .unwrap()
+                .graph(main)
+                .unwrap();
+            let node = data.nodes.last().unwrap();
+            assert_eq!(node.template, template);
+            assert_eq!(node.property, NodeProperty::Export(Some(item.id)));
+            assert_eq!(data.presentation.nodes[&node.id].position, [80., 120.]);
+            assert_eq!(node.pins.len(), if pure { 2 } else { 4 });
+            assert_eq!(
+                node.dynamic_pins[usize::from(!pure)].port,
+                Some(item.inputs[0].id)
+            );
+            assert_eq!(
+                node.dynamic_pins.last().unwrap().port,
+                Some(item.outputs[0].id)
+            );
+            if !pure {
+                assert_eq!(
+                    node.dynamic_pins[2].id.as_ref(),
+                    if task { "completed" } else { "then" }
+                );
+            }
+            for pin in &node.pins {
+                let reference = pin_semantic_ref(owner, graph, node.id, *pin);
+                assert!(semantic_changes(&receipt, asset).iter().any(|change| matches!(change, SemanticChange::NodeAdded { node } if node.reference == reference)));
+            }
+            accept(&session, &bound, ProjectCommand::Undo, history, 1).await;
+            assert_eq!(current().working.encode(), declared.working.encode());
+            accept(&session, &current(), ProjectCommand::Redo, history + 1, 0).await;
+            assert_eq!(current().working.encode(), bound.working.encode());
+        }
+        session
+            .save_document_project(current().baseline, SystemIdGenerator.generate())
+            .await
+            .unwrap();
+        std::fs::write(location.join("saved.bp"), current().working.encode()).unwrap();
+        accept(&session, &current(), ProjectCommand::Undo, 5, 1).await;
+        std::fs::write(location.join("recovery.bp"), current().working.encode()).unwrap();
+        drop(session);
+        drop(provider);
+        check_cold_reopen(&location, asset);
+    });
+}

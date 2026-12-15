@@ -45,6 +45,7 @@ Cancel 只取消未提交值；Unknown 保留 submitted、禁止重试，等待�
 
 `PreviewProjectPort` 的作者读取/重试/预览方法是窄 Host 边界，旧 Host 默认 Unsupported。
 显式重读与每帧 memoized 兴趣分开，避免逐帧 I/O；完整 baseline、候选与租约决定显示资格。
+手动重读被拒绝时，工作台通过 Message 提示原因。预览区继续显示当前来源、加载状态和渲染诊断。
 配方参数可保存与当前渲染器能消费分别判断；feature-off 仍可编辑光追质量，并明确说明光栅只保留设置。
 
 - [光栅预览](render-recipe-preview.md)：固定相机、Model/HDR 与输出显示。

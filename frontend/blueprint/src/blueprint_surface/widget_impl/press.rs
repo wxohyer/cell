@@ -182,6 +182,33 @@ impl View {
             .iter()
             .rev()
             .find(|node| contains(self.node_rect(node, origin, scale), point));
+        // 条件文字只读。整行拦截节点的选择和拖动，只有开关能发起点击。
+        if let Some(node) = target
+            && node.template == blueprint_editor::NodeTemplate::Branch
+            && let Some((_, row, _)) = self.hit_node_value(document, node, point, origin, scale)
+        {
+            self.inline_editor.last_value_click = None;
+            let track = BlueprintPaint::boolean_switch_rect(row, scale);
+            let context = self.state.borrow().author.context;
+            if contains(track, point)
+                && self.interaction.queued_drags.is_empty()
+                && let Some(geometry) = context.and_then(|c| self.capture_gesture_geometry(c))
+            {
+                self.interaction.gesture = Some(Gesture::BooleanSwitch {
+                    context: geometry.context,
+                    node: node.id,
+                    track,
+                    start: point,
+                    dragged: false,
+                });
+                self.interaction.gesture_geometry = Some(geometry);
+                self.remember_gesture_selection();
+                ctx.capture_pointer();
+                ctx.request_focus();
+            }
+            ctx.stop_propagation();
+            return;
+        }
         if target.is_none()
             && self.hit_pin(document, point, origin, scale).is_none()
             && self.hit_wire(document, point, origin, scale).is_none()

@@ -85,6 +85,7 @@ Native 设置 `CELL_INSPECTOR_TRACE=1` 可查看字段读取、控件更新、�
 - **层级**：`hierarchy::roots` 按作者子边顺序投影稳定节点；按已知子边数预留空间，
   仍保留缺失边过滤和深度限制。Native/Web 分配对照见
   [层级分配记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/hierarchy-allocation-optimizations-2026-10-25.md)。
+  尝试移动根控件、向已变化的逻辑视图添加控件引用等操作被拒绝时，工作台通过 Message 提示原因。
 - **外观**：显示默认、CSS、字面值、token 或混合来源；重置删除控件覆盖，恢复 CSS/主题。
   `none` 是显式无色，不能与重置互换。完整字体浏览和复杂 CJK 多字重回退尚不在当前能力内。
 - **确认与取消**：Enter/失焦同帧去重；拒绝保留候选及原租约，明确重新确认才建立新请求。

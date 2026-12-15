@@ -75,7 +75,7 @@ impl CellEditor {
         if let Some(message) = self.scene_ui.take_transform_rejection() {
             self.scene_ui
                 .cancel_transform_widgets(&mut self.declarative);
-            self.apply_project_outcome(crate::scene_ui::status(message));
+            self.apply_editor_warning(message);
         }
         true
     }
@@ -234,7 +234,7 @@ impl CellEditor {
                     );
                     self.apply_project_outcome(outcome);
                 }
-                Err(error) => self.apply_project_outcome(crate::scene_ui::status(error)),
+                Err(error) => self.apply_editor_warning(error),
                 _ => {}
             }
             return true;
@@ -249,7 +249,7 @@ impl CellEditor {
                 return true;
             }
             if self.application_run_ui.running() {
-                self.apply_project_outcome(crate::scene_ui::status("请先停止运行，再试听作者声源"));
+                self.apply_editor_warning("请先停止运行，再试听作者声源");
                 return true;
             }
             let result = (|| -> Result<(), String> {
@@ -289,11 +289,9 @@ impl CellEditor {
                     },
                 )
             })();
-            self.apply_project_outcome(crate::scene_ui::status(
-                result
-                    .err()
-                    .unwrap_or_else(|| "声音试听中；停止按钮可结束试听".into()),
-            ));
+            self.apply_project_outcome(result.map_or_else(crate::scene_ui::warning, |()| {
+                crate::scene_ui::status("声音试听中；停止按钮可结束试听")
+            }));
             return true;
         }
         match action.intent {
@@ -323,9 +321,7 @@ impl CellEditor {
                     self.scene_ui.cancel_parameter_interaction();
                     self.editor_documents.set_scene_parameter_preview(None);
                     self.scene_parameter_blocked = true;
-                    self.apply_project_outcome(crate::scene_ui::status(
-                        "参数编辑的目标或版本已变化，本次确认已取消",
-                    ));
+                    self.apply_editor_warning("参数编辑的目标或版本已变化，本次确认已取消");
                     return true;
                 }
                 self.scene_ui.mark_parameter_commit();
@@ -368,7 +364,7 @@ impl CellEditor {
                     .editor_documents
                     .view_from_scene_camera(action.component)
             {
-                self.apply_project_outcome(crate::scene_ui::status("当前相机视图不可用"));
+                self.apply_editor_warning("当前相机视图不可用");
             }
             return true;
         }
@@ -444,7 +440,7 @@ impl CellEditor {
             self.scene_ui.cancel_parameter_interaction();
             self.editor_documents.set_scene_parameter_preview(None);
             self.scene_parameter_blocked = self.scene_ui.parameter_editing();
-            self.apply_project_outcome(crate::scene_ui::status("场景参数目标已变化，请重新输入"));
+            self.apply_editor_warning("场景参数目标已变化，请重新输入");
             return true;
         }
         if action.intent == ParameterIntent::SetMainCamera {
@@ -533,9 +529,7 @@ impl CellEditor {
             Some(_) if self.scene_ui.parameter_editing() => {
                 self.scene_parameter_blocked = true;
                 self.editor_documents.set_scene_parameter_preview(None);
-                self.apply_project_outcome(crate::scene_ui::status(
-                    "参数拖动的场景版本已变化，已取消本次手势",
-                ));
+                self.apply_editor_warning("参数拖动的场景版本已变化，已取消本次手势");
                 return true;
             }
             _ => Draft::from_action(&action),
@@ -578,7 +572,7 @@ impl CellEditor {
                             input.set_error(&error);
                         }
                     });
-                self.apply_project_outcome(crate::scene_ui::status(error));
+                self.apply_editor_warning(error);
                 self.scene_parameter_draft = Some(draft);
             }
         }
@@ -648,7 +642,7 @@ impl CellEditor {
         if !self.scene_parameter_target_valid(&action) {
             self.scene_ui.cancel_parameter_interaction();
             self.editor_documents.set_scene_parameter_preview(None);
-            self.apply_project_outcome(crate::scene_ui::status("场景参数版本已变化，修改未提交"));
+            self.apply_editor_warning("场景参数版本已变化，修改未提交");
             return true;
         }
         let Some((request, label)) = request_for(draft.component, draft.candidate) else {

@@ -109,6 +109,12 @@ impl BlueprintViews {
                         view.camera.pan_bounce_velocity = Vec2::ZERO;
                     }
                 }
+                if !view.camera.pan_bouncing
+                    && !view.camera.pan_inertia.is_active()
+                    && view.interaction.drag.is_none()
+                {
+                    view.camera.pan_anchor = None;
+                }
                 if let Some((node_id, elapsed)) = view.camera.focus_pulse {
                     let next = elapsed + delta_seconds.min(0.05);
                     if next >= camera_motion::FOCUS_PULSE_DURATION {
@@ -335,13 +341,14 @@ impl BlueprintViews {
                 view.camera.drag_velocity_sample = None;
                 view.camera.hovered_return_pill = false;
                 view.zoom_by(point, zoom_factor, &document);
+                let pan = pan * camera_motion::SCROLL_PAN_GAIN;
                 let applied = view.apply_rubber_band_pan(pan, &document);
                 if view.pan_overscroll(&document).length_squared() > 0.01 {
                     view.camera.pan_inertia.cancel();
                     view.camera.pan_bouncing = true;
                 } else if pan != Vec2::ZERO && applied != Vec2::ZERO {
                     view.camera.pan_bouncing = false;
-                    view.camera.pan_inertia.push(applied, 1. / 60.);
+                    camera_motion::push_pan_inertia(&mut view.camera.pan_inertia, applied);
                 }
                 view.dirty = true;
                 if suppress_wheel {
@@ -597,8 +604,11 @@ impl BlueprintViews {
         edits
             .into_iter()
             .filter(|edit| {
-                if matches!(edit.kind, BlueprintEditKind::CreateVariableAccess { .. })
-                    && !state.variable_access_allowed(edit.context)
+                if matches!(
+                    edit.kind,
+                    BlueprintEditKind::CreateVariableAccess { .. }
+                        | BlueprintEditKind::CreateInterfaceCall { .. }
+                ) && !state.variable_access_allowed(edit.context)
                 {
                     return false;
                 }

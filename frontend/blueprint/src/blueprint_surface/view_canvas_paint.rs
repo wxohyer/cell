@@ -629,15 +629,32 @@ impl View {
         let content_doc = self.content_bounds_document(d)?;
         let (origin, scale) = self.transform(d);
         let base_rel = origin - self.bounds.min - self.camera.pan;
-        camera_motion::canvas_pan_bounds(self.bounds, content_doc, base_rel, scale)
+        let (lo, hi) = camera_motion::canvas_pan_bounds(self.bounds, content_doc, base_rel, scale)?;
+        // 缩放锚点或选区聚焦可能已越过普通平移范围，首次拖动不能跳回。
+        let Some(anchor) = self.camera.pan_anchor else {
+            return Some((lo, hi));
+        };
+        Some((
+            Vec2::new(lo.x.min(anchor.x), lo.y.min(anchor.y)),
+            Vec2::new(hi.x.max(anchor.x), hi.y.max(anchor.y)),
+        ))
     }
 
     pub(super) fn pan_overscroll(&self, d: &BlueprintEditor) -> Vec2 {
+        if self.camera.pan_anchor.is_none() {
+            return Vec2::ZERO;
+        }
         camera_motion::pan_overscroll(self.camera.pan, self.canvas_pan_bounds(d))
     }
 
     pub(super) fn apply_rubber_band_pan(&mut self, delta: Vec2, d: &BlueprintEditor) -> Vec2 {
+        if delta == Vec2::ZERO {
+            return Vec2::ZERO;
+        }
         let before = self.camera.pan;
+        if !self.camera.pan_bouncing && self.camera.drag_velocity_sample.is_none() {
+            self.camera.pan_anchor = Some(before);
+        }
         let pan_bounds = self.canvas_pan_bounds(d);
         self.camera.pan = camera_motion::apply_rubber_band_pan_delta(before, delta, pan_bounds);
         self.camera.pan - before
@@ -676,13 +693,36 @@ impl View {
         {
             return false;
         }
-        self.state.borrow_mut().viewport.requested_zoom = None;
-        self.camera.pan_inertia.cancel();
-        self.camera.drag_velocity_sample = None;
+        let Some(content) = self.content_bounds_document(d) else {
+            return false;
+        };
+        self.frame_document_rect(d, content, None)
+    }
+
+    fn frame_document_rect(
+        &mut self,
+        d: &BlueprintEditor,
+        rect: Rect,
+        pulse: Option<NodeId>,
+    ) -> bool {
+        let (origin, scale) = self.transform(d);
+        let size = self.bounds.size();
+        let inset = 40.0_f32.min(size.x.min(size.y) * 0.1);
+        let target_scale = ((size.x - 2. * inset) / rect.width().max(1.))
+            .min((size.y - 2. * inset) / rect.height().max(1.))
+            .clamp(0.05, 1.5);
+        // zoom 相对首次绘制的适配基线，平移目标必须按最终比例换算。
+        let ratio = target_scale / scale;
+        let base = origin - self.bounds.min - self.camera.pan;
+        let center = (rect.min + rect.max) * 0.5;
+        self.camera.cancel_animations();
         self.camera.hovered_return_pill = false;
-        self.camera.pan_target = Some(Vec2::ZERO);
-        self.camera.zoom_target = Some(1.0);
-        self.state.borrow_mut().viewport.pan_inertia_active = true;
+        self.camera.pan_target = Some(size * 0.5 - base * ratio - center * target_scale);
+        self.camera.zoom_target = Some(self.camera.zoom * ratio);
+        self.camera.focus_pulse = pulse.map(|id| (id, 0.0));
+        let mut state = self.state.borrow_mut();
+        state.viewport.requested_zoom = None;
+        state.viewport.pan_inertia_active = true;
         self.dirty = true;
         true
     }
@@ -695,7 +735,6 @@ impl View {
             return false;
         }
         let group_scope = self.state.borrow().org.group_scope;
-        let (origin, scale) = self.transform(d);
         let mut min = Vec2::new(f32::INFINITY, f32::INFINITY);
         let mut max = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
         let mut matched = 0usize;
@@ -707,7 +746,7 @@ impl View {
             if !crate::organization_view::node_visible(d, group_scope, id) {
                 continue;
             }
-            let rect = self.node_rect(node, origin, scale);
+            let rect = self.node_rect(node, Vec2::ZERO, 1.);
             min.x = min.x.min(rect.min.x);
             min.y = min.y.min(rect.min.y);
             max.x = max.x.max(rect.max.x);
@@ -718,22 +757,8 @@ impl View {
         if matched == 0 || !min.x.is_finite() {
             return false;
         }
-        let visible_center = (self.bounds.min + self.bounds.max) * 0.5;
-        let target_center = (min + max) * 0.5;
-        let raw_target = self.camera.pan + (visible_center - target_center);
-        let clamped_target = camera_motion::clamp_pan(raw_target, self.canvas_pan_bounds(d));
-        self.camera.pan_inertia.cancel();
-        self.camera.zoom_target = None;
-        self.camera.zoom_velocity = 0.0;
-        self.camera.drag_velocity_sample = None;
-        self.camera.hovered_return_pill = false;
-        self.camera.pan_target = Some(clamped_target);
-        if matched == 1 {
-            self.camera.focus_pulse = single_node.map(|id| (id, 0.0));
-        }
-        self.state.borrow_mut().viewport.pan_inertia_active = true;
-        self.dirty = true;
-        true
+        let pulse = single_node.filter(|_| matched == 1);
+        self.frame_document_rect(d, Rect::from_min_max(min, max), pulse)
     }
 
     pub(super) fn smooth_focus_node_if_outside(&mut self, d: &BlueprintEditor, node: NodeId) -> bool {
@@ -769,13 +794,9 @@ impl View {
         let visible_center = (self.bounds.min + self.bounds.max) * 0.5;
         let node_center = (rect.min + rect.max) * 0.5;
         let raw_target = self.camera.pan + (visible_center - node_center);
-        let clamped_target = camera_motion::clamp_pan(raw_target, self.canvas_pan_bounds(d));
-        self.camera.pan_inertia.cancel();
-        self.camera.zoom_target = None;
-        self.camera.zoom_velocity = 0.0;
-        self.camera.drag_velocity_sample = None;
+        self.camera.cancel_animations();
         self.camera.hovered_return_pill = false;
-        self.camera.pan_target = Some(clamped_target);
+        self.camera.pan_target = Some(raw_target);
         self.camera.focus_pulse = Some((node, 0.0));
         self.state.borrow_mut().viewport.pan_inertia_active = true;
         self.dirty = true;

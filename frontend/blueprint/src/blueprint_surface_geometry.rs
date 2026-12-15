@@ -222,6 +222,13 @@ pub(super) struct NodeValueClick {
 
 #[derive(Clone, Debug)]
 pub(super) enum Gesture {
+    BooleanSwitch {
+        context: BlueprintEditContext,
+        node: NodeId,
+        track: Rect,
+        start: Vec2,
+        dragged: bool,
+    },
     Node {
         context: BlueprintEditContext,
         node: NodeId,
@@ -265,6 +272,7 @@ impl Gesture {
     pub(super) fn context(&self) -> BlueprintEditContext {
         match self {
             Self::Node { context, .. }
+            | Self::BooleanSwitch { context, .. }
             | Self::Wire { context, .. }
             | Self::Disconnect { context, .. }
             | Self::DisconnectWire { context, .. }

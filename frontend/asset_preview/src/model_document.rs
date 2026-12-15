@@ -425,17 +425,17 @@ impl ModelDocument {
         _controller: &mut impl PreviewProjectPort,
         _asset: AssetId,
         action: &UiAction,
-    ) -> bool {
+    ) -> Result<bool, String> {
         if !self.active {
-            return false;
+            return Ok(false);
         }
         if action.source == self.mode_switch && action.kind == UiActionKind::SelectionChanged {
             let UiActionValue::Text(key) = &action.value else {
-                return false;
+                return Ok(false);
             };
             return self
                 .set_viewport_mode_by_key(ui, _controller, _asset, key)
-                .is_ok();
+                .map(|()| true);
         }
         let drag = ImageViewportAction::from_ui(action, self.viewport);
         let navigation = ViewportNavigationAction::from_ui(action, self.viewport);
@@ -469,25 +469,15 @@ impl ModelDocument {
                     drag.unwrap().intent(),
                 ),
             };
+            let _camera_changed = result.map_err(|error| error.to_string())?;
+            // 光追使用仍获授权的已准备场景更新相机，光栅导航无需读取同步。
             #[cfg(feature = "pathtrace")]
-            let camera_changed = result.as_ref().is_ok_and(|changed| *changed);
-            if let Err(error) = result {
-                self.set_message(ui, error.to_string());
+            if _camera_changed && self.trace.view.enabled {
+                self.sync_model_trace(ui, _controller, _asset);
             }
-            #[cfg(feature = "pathtrace")]
-            {
-                if !camera_changed {
-                    return true;
-                }
-                // 普通光栅导航直接编码轨道相机，文档分派器有意跳过读取同步。
-                // 光追使用仍获授权的已准备场景更新相机。
-                if self.trace.view.enabled {
-                    self.sync_model_trace(ui, _controller, _asset);
-                }
-            }
-            return true;
+            return Ok(true);
         }
-        false
+        Ok(false)
     }
 
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {

@@ -460,21 +460,23 @@ impl RenderRecipeDocument {
         port: &mut impl PreviewProjectPort,
         asset: AssetId,
         a: &UiAction,
-    ) -> bool {
+    ) -> Result<bool, String> {
         if !self.active || a.kind != UiActionKind::Activated {
-            return false;
+            return Ok(false);
         }
         #[cfg(feature = "pathtrace")]
         if self.trace_action(ui, port, asset, a.source) {
-            return true;
+            return Ok(true);
         }
         if a.source != self.retry {
-            return false;
+            return Ok(false);
         }
         self.identity = None;
-        let _ = port.retry_render_recipe_author(asset);
+        let retry = port.retry_render_recipe_author(asset);
         self.sync(ui, port, asset, true);
-        true
+        retry
+            .map(|_| true)
+            .map_err(|error| format!("重新读取配方失败：{}", error.provider_message()))
     }
     #[cfg(feature = "pathtrace")]
     pub fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
@@ -876,6 +878,12 @@ mod tests {
         view.sync(&mut ui, &mut p, asset, true);
         assert!(view.author_identity().is_none());
         assert!(view.status_text().contains("不可用"));
+        let status = view.status_text().to_owned();
+        let retry = UiAction::new(view.retry, UiActionKind::Activated);
+        let error = view.action(&mut ui, &mut p, asset, &retry).unwrap_err();
+        assert!(error.contains("recipe author read is unavailable"));
+        assert_eq!(view.status_text(), status);
+        assert!(view.author_identity().is_none());
     }
     #[test]
     fn document_candidate_feedback_binds_identity_and_retires_on_read_error_or_hide() {
@@ -995,12 +1003,8 @@ mod tests {
         assert!(view.author_identity().is_none());
         assert!(!view.set_candidate(&mut ui, &candidate));
         let before_requests = port.requests;
-        assert!(view.action(
-            &mut ui,
-            &mut port,
-            asset,
-            &UiAction::new(view.retry, UiActionKind::Activated)
-        ));
+        let retry = UiAction::new(view.retry, UiActionKind::Activated);
+        assert_eq!(view.action(&mut ui, &mut port, asset, &retry), Ok(true));
         assert_eq!(port.retries, 1);
         assert_eq!(port.requests, before_requests + 1);
         assert!(view.author_identity().is_some());
@@ -1019,12 +1023,7 @@ mod tests {
         view.sync(&mut ui, &mut port, asset, false);
         assert!(view.author_identity().is_none());
         assert!(!view.set_candidate(&mut ui, &candidate));
-        assert!(!view.action(
-            &mut ui,
-            &mut port,
-            asset,
-            &UiAction::new(view.retry, UiActionKind::Activated)
-        ));
+        assert_eq!(view.action(&mut ui, &mut port, asset, &retry), Ok(false));
     }
     #[test]
     fn registration_and_facade_have_distinct_recipe_chrome() {

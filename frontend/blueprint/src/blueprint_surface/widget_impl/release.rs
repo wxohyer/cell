@@ -22,7 +22,7 @@ impl View {
                 && Instant::now().duration_since(at).as_millis() <= 60
                 && applied.length_squared() >= 16.0
             {
-                self.camera.pan_inertia.push(applied, 1. / 60.);
+                camera_motion::push_pan_inertia(&mut self.camera.pan_inertia, applied);
                 if self.camera.pan_inertia.is_active() {
                     self.state.borrow_mut().viewport.pan_inertia_active = true;
                     self.dirty = true;
@@ -90,6 +90,18 @@ impl View {
     ) -> Option<BlueprintEditKind> {
         let context = gesture.context();
         match gesture {
+            Gesture::BooleanSwitch {
+                node,
+                track,
+                start,
+                dragged,
+                ..
+            } => {
+                if !dragged && (point - start).length_squared() < 16. && contains(track, point) {
+                    self.toggle_boolean(document.node(node)?, context);
+                }
+                None
+            }
             Gesture::Node {
                 node,
                 start,
@@ -232,18 +244,30 @@ impl View {
                 node,
                 field: spec.field,
             };
-            if let blueprint_editor::NodeProperty::Boolean(checked) = &target.property {
-                // Branch 只修改未接线时的条件默认值，已有的输入连线保持不变。
-                self.inline_editor.last_value_click = None;
-                let value = (!*checked).to_string();
-                if let Ok(kind) = parse_field(target, spec.field, &value) {
-                    let mut state = self.state.borrow_mut();
-                    if !state.deny_operation(operation_for_edit(&kind)) {
-                        state.queue_field(lease, value, kind);
-                    }
-                }
+            if matches!(target.property, blueprint_editor::NodeProperty::Boolean(_)) {
+                self.toggle_boolean(target, context);
             } else {
                 self.begin_field_at(lease, spec.value, click.anchor, ctx);
+            }
+        }
+    }
+
+    fn toggle_boolean(&mut self, target: &BlueprintNode, context: BlueprintEditContext) {
+        let blueprint_editor::NodeProperty::Boolean(checked) = &target.property else {
+            return;
+        };
+        // Branch 只修改条件默认值，已有的输入连线保持不变。
+        self.inline_editor.last_value_click = None;
+        let value = (!*checked).to_string();
+        let lease = FieldLease {
+            context,
+            node: target.id,
+            field: Field::Value,
+        };
+        if let Ok(kind) = parse_field(target, lease.field, &value) {
+            let mut state = self.state.borrow_mut();
+            if !state.deny_operation(operation_for_edit(&kind)) {
+                state.queue_field(lease, value, kind);
             }
         }
     }

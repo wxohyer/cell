@@ -1,3 +1,4 @@
+use super::super::application_run_tests::project_notice;
 use super::super::blueprint_tests::{create_asset, fixture, open, settle};
 use super::*;
 use crate::project_controller::ProjectAssetTemplate;
@@ -191,6 +192,9 @@ fn control_reference_rejects_foreign_owner_and_stale_geometry_without_author_mut
         None,
         UiControlReferenceOperation::Reference,
     );
+    let (id, kind, text) = project_notice(&app, "editor-operation").unwrap();
+    assert_eq!(kind, eui::MessageKind::Warning);
+    assert_eq!(text, "控件来源已过期，请从当前界面重新添加");
     let mut stale = target;
     stale.lease += 1;
     app.apply_ui_control_reference(
@@ -199,6 +203,14 @@ fn control_reference_rejects_foreign_owner_and_stale_geometry_without_author_mut
         stale,
         None,
         UiControlReferenceOperation::GetText,
+    );
+    assert_eq!(
+        project_notice(&app, "editor-operation"),
+        Some((
+            id,
+            eui::MessageKind::Warning,
+            "控件和蓝图不属于同一界面，或落点视图已变化".into()
+        ))
     );
     assert!(!app.project_controller.has_pending_operation());
     assert_eq!(document(&app), before);

@@ -1385,6 +1385,12 @@ fn apply_scoped_reducer(
             crate::organization::apply_organization(editor, &operation).map_err(invalid_request)?;
         }
         "blueprint.node_create" => {
+            // This graph-only reducer cannot resolve declaration identities or their signatures.
+            if crate::author_commands::has_creation_binding(request) {
+                return Err(invalid_request(
+                    "bound node creation requires the owning definition",
+                ));
+            }
             let function_graph = editor
                 .nodes
                 .iter()

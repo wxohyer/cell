@@ -347,7 +347,7 @@ impl CellEditor {
         })();
         match result {
             Ok(outcome) => self.apply_project_outcome(outcome),
-            Err(error) => self.apply_project_outcome(crate::scene_ui::status(error)),
+            Err(error) => self.apply_editor_warning(error),
         }
     }
 
@@ -437,7 +437,7 @@ impl CellEditor {
             })();
             match result {
                 Ok(outcome) => self.apply_project_outcome(outcome),
-                Err(error) => self.apply_project_outcome(crate::scene_ui::status(error)),
+                Err(error) => self.apply_editor_warning(error),
             }
         }
         changed

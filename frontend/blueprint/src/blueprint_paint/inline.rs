@@ -19,12 +19,14 @@ impl BlueprintPaint {
         label: &str,
     ) {
         if let Some(pill) = Self::value_rect(node, position, origin, scale) {
-            renderer.draw_rounded_rect(
-                pill,
-                4.0 * scale,
-                Some(colors.palette.field),
-                Some(StrokeStyle::new(colors.palette.border, scale)),
-            );
+            if node.template != NodeTemplate::Branch {
+                renderer.draw_rounded_rect(
+                    pill,
+                    4.0 * scale,
+                    Some(colors.palette.field),
+                    Some(StrokeStyle::new(colors.palette.border, scale)),
+                );
+            }
             if let NodeProperty::Boolean(current) = &node.property {
                 // 提交等待回执期间，开关和文字必须同时反映同一份预览。
                 let checked = label.parse().unwrap_or(*current);
@@ -54,6 +56,16 @@ impl BlueprintPaint {
         }
     }
 
+    pub(crate) fn boolean_switch_rect(row: Rect, scale: f32) -> Rect {
+        let unit = scale.min(row.width() / 42.);
+        let center_y = (row.min.y + row.max.y) * 0.5;
+        let right = row.max.x - 6. * unit;
+        Rect::from_min_max(
+            Vec2::new(right - 30. * unit, center_y - 8. * unit),
+            Vec2::new(right, center_y + 8. * unit),
+        )
+    }
+
     fn draw_boolean_switch(
         colors: CanvasColors,
         renderer: &mut Renderer,
@@ -62,13 +74,9 @@ impl BlueprintPaint {
         checked: bool,
         branch: bool,
     ) {
-        let unit = scale.min(row.width() / 42.);
-        let center_y = (row.min.y + row.max.y) * 0.5;
-        let right = row.max.x - 6. * unit;
-        let track = Rect::from_min_max(
-            Vec2::new(right - 30. * unit, center_y - 8. * unit),
-            Vec2::new(right, center_y + 8. * unit),
-        );
+        let track = Self::boolean_switch_rect(row, scale);
+        let unit = track.height() / 16.;
+        let center_y = (track.min.y + track.max.y) * 0.5;
         let palette = colors.palette;
         let fill = if checked {
             palette.accent

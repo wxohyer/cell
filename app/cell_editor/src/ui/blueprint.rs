@@ -4,6 +4,16 @@ use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
 use cell_project::ProjectSessionErrorCode;
 
 impl CellEditor {
+    pub(super) fn show_blueprint_warning(
+        &mut self,
+        context: Option<crate::blueprint_actions::BlueprintEditContext>,
+        message: &str,
+    ) {
+        self.blueprint_views
+            .set_operation_feedback(context, Some(message.to_owned()));
+        self.show_project_message("blueprint-input", message, eui::MessageKind::Warning, false);
+    }
+
     pub(super) fn process_blueprint_navigation(&mut self, input: &InputFrame) {
         self.process_blueprint_breakpoint_shortcut(input);
         self.blueprint_views.begin_navigation_frame();

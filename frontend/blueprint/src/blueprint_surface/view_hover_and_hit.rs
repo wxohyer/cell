@@ -411,8 +411,8 @@ impl View {
             .is_none()
             .then(|| self.hit_wire_edge(document, point, origin, scale))
             .flatten();
-        let node = self.hit_node_at(document, point, origin, scale);
-        let (value, flow_add) = if let Some(id) = node
+        let (node, value, flow_add) = if let Some(id) =
+            self.hit_node_at(document, point, origin, scale)
             && let Some(target) = document.node(id)
         {
             let painted = {
@@ -421,15 +421,21 @@ impl View {
             };
             let drawn = painted.as_ref().unwrap_or(target);
             let pos = self.node_position(target);
-            let value = BlueprintPaint::value_rect(drawn, pos, origin, scale)
-                .filter(|rect| contains(*rect, point))
-                .map(|_| id);
+            let row = BlueprintPaint::value_rect(drawn, pos, origin, scale)
+                .filter(|rect| contains(*rect, point));
+            let (node, value) = match row {
+                Some(row) if drawn.template == blueprint_editor::NodeTemplate::Branch => {
+                    let track = BlueprintPaint::boolean_switch_rect(row, scale);
+                    (None, contains(track, point).then_some(id))
+                }
+                _ => (Some(id), row.map(|_| id)),
+            };
             let flow_add = BlueprintPaint::flow_add_pin_rect(drawn, pos, origin, scale)
                 .filter(|rect| contains(*rect, point))
                 .map(|_| id);
-            (value, flow_add)
+            (node, value, flow_add)
         } else {
-            (None, None)
+            (None, None, None)
         };
         let changed = (
             self.hover.hovered_node,
@@ -504,12 +510,18 @@ impl View {
         if let Some(node) = self.hover.hovered_value.and_then(|node| document.node(node)) {
             let painted = self.previewed_node(node, state);
             let drawn = painted.as_ref().unwrap_or(node);
-            if let Some(rect) =
+            if let Some(row) =
                 BlueprintPaint::value_rect(drawn, self.node_position(node), origin, scale)
             {
+                let (rect, radius) = if drawn.template == blueprint_editor::NodeTemplate::Branch {
+                    let track = BlueprintPaint::boolean_switch_rect(row, scale);
+                    (track, track.height() * 0.5)
+                } else {
+                    (row, (4. * scale).max(3.))
+                };
                 renderer.draw_rounded_rect(
                     rect,
-                    (4. * scale).max(3.),
+                    radius,
                     Some(self.colors().palette.accent.with_alpha(24)),
                     Some(stroke(
                         self.colors().palette.accent.with_alpha(230),
@@ -1293,10 +1305,12 @@ impl View {
         if !factor.is_finite() || factor <= 0. {
             return;
         }
-        self.camera.cancel_animations();
         if (factor - 1.).abs() <= f32::EPSILON {
             return;
         }
+        // 回弹中的渲染原点扣除了越界量，缩放也要沿用同一个屏幕锚点。
+        self.camera.pan -= self.pan_overscroll(d);
+        self.camera.cancel_animations();
         let (old_origin, old_scale) = self.transform(d);
         let next_scale = (old_scale * factor).clamp(MIN_CANVAS_ZOOM, MAX_CANVAS_ZOOM);
         // `zoom` 相对缓存自动适配基线；限制实际比例，使较小适配基线下的 100% 仍是 1:1。

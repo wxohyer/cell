@@ -426,6 +426,20 @@ fn revision(app: &CellEditor) -> u64 {
 }
 
 #[test]
+fn scene_playback_rejection_uses_message_but_tool_hint_does_not() {
+    use super::application_run_tests::project_notice;
+    let mut app = CellEditor::new();
+    app.handle_scene_command("scene-tool-move");
+    assert!(project_notice(&app, "editor-operation").is_none());
+
+    let expected = app.editor_documents.play_scene_animation().unwrap_err();
+    app.handle_scene_command("scene-play");
+    let (_, kind, text) = project_notice(&app, "editor-operation").unwrap();
+    assert_eq!(kind, eui::MessageKind::Warning);
+    assert_eq!(text, expected);
+}
+
+#[test]
 fn scene_context_menu_creates_one_typed_light_and_rejects_replayed_action() {
     let mut fixture = Fixture::new("SceneContextCreate");
     let ids = fixture.app.editor_documents.active_scene_ids().unwrap();

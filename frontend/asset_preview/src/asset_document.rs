@@ -161,12 +161,12 @@ impl AssetDocument {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[derive(Default)]
     /// 通用图像文档测试 Host，提供可控像素与读取错误。
-    struct Port {
+    pub(crate) struct Port {
         image: Option<crate::image_decode::ImagePreview>,
         error: Option<String>,
     }

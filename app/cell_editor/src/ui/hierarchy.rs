@@ -579,7 +579,7 @@ impl CellEditor {
                             .editor_documents
                             .frame_scene_entities(&mut self.declarative, &[entity])
                         {
-                            self.apply_project_outcome(crate::scene_ui::status(error));
+                            self.apply_editor_warning(error);
                         }
                     } else if kind == HierarchyKind::Ui
                         && let Ok(node) = key.parse::<ui_editor::UiNodeId>()
@@ -637,7 +637,7 @@ impl CellEditor {
         let doc = self.project_controller.ui_snapshot()?.document.as_ref()?;
         match ui_editor_frontend::hierarchy_intent::plan_drop(doc, source, target, placement)? {
             ui_editor_frontend::hierarchy_intent::UiDropDecision::RootCannotMove => {
-                Some(crate::scene_ui::status("根控件不能移动"))
+                Some(crate::scene_ui::warning("根控件不能移动"))
             }
             ui_editor_frontend::hierarchy_intent::UiDropDecision::Move(plan) if plan.reorder => {
                 Some(

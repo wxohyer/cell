@@ -8,7 +8,23 @@ use crate::{
     widgets::visual::multiply_alpha,
 };
 
-use super::{RowState, TreeGrid, TreeGridPaintStats, interaction::Press, intersect};
+use super::{
+    IconRef, RowState, TreeGrid, TreeGridPaintStats,
+    interaction::{Press, RowPart},
+    intersect,
+};
+
+#[derive(Default)]
+pub(super) struct RowIconLayout<'a> {
+    pub(super) leading: Option<(&'a IconRef, Rect)>,
+    pub(super) action: Option<(&'a IconRef, Rect)>,
+}
+
+pub(super) fn action_icon_rect(button: Rect) -> Rect {
+    let size = Vec2::splat(button.width().min(16.));
+    let origin = (button.min + button.max - size) * 0.5;
+    Rect::from_min_max(origin, origin + size)
+}
 
 impl OverlayWidget for TreeGrid {
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
@@ -128,6 +144,31 @@ impl TreeGridStyle {
 }
 
 impl TreeGrid {
+    /// 只为当前可见的图标申请资源，绘制时复用相同的像素尺寸和裁剪边界。
+    pub(super) fn row_icons<'a>(&self, row: &'a RowState, rect: Rect) -> RowIconLayout<'a> {
+        let Some(icons) = &row.data.icons else {
+            return RowIconLayout::default();
+        };
+        let action = icons.action.as_ref().and_then(|(_, icon)| {
+            if self.enabled && self.hover.is_some_and(|hit| hit.id == row.data.id) {
+                Some((icon, self.action_bounds(row, rect)?))
+            } else {
+                None
+            }
+        });
+        let leading = icons.leading.as_ref().and_then(|icon| {
+            let left = self.disclosure_bounds(row, rect)?.max.x + 3.;
+            let right = action.map_or(self.column_rects(rect).next()?.1.max.x, |(_, button)| {
+                button.min.x
+            });
+            let size = rect.height().min(16.);
+            let origin = Vec2::new(left, (rect.min.y + rect.max.y - size) * 0.5);
+            (left + size <= right)
+                .then(|| (icon, Rect::from_min_max(origin, origin + Vec2::splat(size))))
+        });
+        RowIconLayout { leading, action }
+    }
+
     pub(super) fn paint(&self, renderer: &mut Renderer) {
         self.paint_stats.set(TreeGridPaintStats::default());
         let Some(clip) = renderer.clip_rect().map_or_else(
@@ -273,16 +314,47 @@ impl TreeGrid {
         } else {
             self.style.muted
         };
+        let icons = self.row_icons(row, rect);
+        if let Some((icon, bounds)) = icons.leading {
+            renderer.draw_icon(icon, bounds, color);
+        }
+        if let Some((icon, bounds)) = icons.action {
+            let over_button = self.hover.is_some_and(|hit| hit.part == RowPart::Action);
+            if over_button {
+                let pressed =
+                    matches!(self.press, Some(Press::Row { hit, .. }) if Some(hit) == self.hover);
+                let alpha = if pressed { 0.28 } else { 0.14 };
+                renderer.draw_rounded_rect(
+                    bounds,
+                    CornerRadii::same(4.),
+                    Some(multiply_alpha(self.style.focus, alpha)),
+                    None,
+                );
+            }
+            let tint = if over_button {
+                self.style.focus
+            } else {
+                self.style.text
+            };
+            renderer.draw_icon(icon, action_icon_rect(bounds), tint);
+        }
         let mut laid_out_cells = 0;
-        for (index, cell_rect) in self.column_rects(rect).take(row.data.cells.len()) {
+        for (index, mut cell_rect) in self.column_rects(rect).take(row.data.cells.len()) {
             if intersect(cell_rect, clip).is_none() {
                 continue;
+            }
+            if index == 0
+                && let Some((_, button)) = icons.action
+            {
+                cell_rect.max.x = button.min.x;
             }
             let mut content = cell_rect;
             let padding = if index == 0
                 && let Some(disclosure) = disclosure
             {
-                content.min.x = disclosure.max.x;
+                content.min.x = icons
+                    .leading
+                    .map_or(disclosure.max.x, |(_, icon)| icon.max.x);
                 3.
             } else {
                 self.style.cell_padding

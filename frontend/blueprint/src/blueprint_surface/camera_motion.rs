@@ -2,17 +2,27 @@
 
 pub(super) use editor_ui_shared::canvas_overscroll::{
     BOUNCE_STOP_EPSILON, BOUNCE_STOP_VELOCITY, CanvasStretchTransform, FOCUS_SPRING_OMEGA,
-    MIN_VISIBLE_MARGIN as MIN_CONTENT_VISIBLE_MARGIN, apply_rubber_band_pan_delta, clamp_pan,
-    pan_overscroll, step_critically_damped_axis, step_critically_damped_axis_with_thresholds,
-    step_pan_bounce_back, step_pan_inertia_with_overscroll,
+    apply_rubber_band_pan_delta, pan_overscroll, step_critically_damped_axis,
+    step_critically_damped_axis_with_thresholds, step_pan_bounce_back,
+    step_pan_inertia_with_overscroll,
 };
 use math::{Rect, Vec2};
 
 pub(super) const ZOOM_STOP_EPSILON: f32 = 0.001;
+/// 仅调整滚动平移，直接拖动画布仍跟随指针。
+pub(super) const SCROLL_PAN_GAIN: f32 = 0.65;
+
+/// 降低松手惯性，限制合并输入帧产生的峰值，保留斜向运动方向。
+pub(super) fn push_pan_inertia(inertia: &mut math::PanInertia, applied: Vec2) {
+    let impulse = applied * 0.2;
+    let limited = impulse * (8.0 / impulse.length().max(8.0));
+    inertia.push(limited, 1. / 60.);
+}
+
 const NODE_VISIBLE_MIN_PX: f32 = 16.0;
 pub(super) const FOCUS_PULSE_DURATION: f32 = 0.65;
 
-/// 计算蓝图平移的安全边界 `[min_pan, max_pan]`，保证蓝图所有节点包围框在视口内至少保留可见余量。
+/// 计算蓝图平移的安全边界 `[min_pan, max_pan]`，小图留在视口内，大图可在两端之间浏览。
 ///
 /// `base_rel` 为 `pan == Vec2::ZERO` 时画布原点相对 `bounds.min` 的偏移（即 `fitted_origin * zoom`）。
 pub(super) fn canvas_pan_bounds(
@@ -41,23 +51,14 @@ pub(super) fn canvas_pan_bounds(
     {
         return None;
     }
-    let art = content_doc.size() * scale;
-    let axis_bounds = |size_a: f32, art_a: f32, base_a: f32, doc_min: f32, doc_max: f32| -> (f32, f32) {
-        let visible = MIN_CONTENT_VISIBLE_MARGIN
-            .min(size_a * 0.5)
-            .min(art_a * 0.5)
-            .max(1.0);
-        let min_p = visible - base_a - doc_max * scale;
-        let max_p = size_a - visible - base_a - doc_min * scale;
-        if min_p > max_p {
-            let mid = (min_p + max_p) * 0.5;
-            (mid, mid)
-        } else {
-            (min_p, max_p)
-        }
+    let axis_bounds = |extent: f32, base: f32, start: f32, end: f32| {
+        let inset = 32.0_f32.min(extent * 0.1);
+        let near = inset - base - start * scale;
+        let far = extent - inset - base - end * scale;
+        (near.min(far), near.max(far))
     };
-    let (min_x, max_x) = axis_bounds(size.x, art.x, base_rel.x, content_doc.min.x, content_doc.max.x);
-    let (min_y, max_y) = axis_bounds(size.y, art.y, base_rel.y, content_doc.min.y, content_doc.max.y);
+    let (min_x, max_x) = axis_bounds(size.x, base_rel.x, content_doc.min.x, content_doc.max.x);
+    let (min_y, max_y) = axis_bounds(size.y, base_rel.y, content_doc.min.y, content_doc.max.y);
     Some((Vec2::new(min_x, min_y), Vec2::new(max_x, max_y)))
 }
 
@@ -125,12 +126,8 @@ pub(super) fn node_visible_in_viewport(node_screen: Rect, viewport_bounds: Rect)
         node_screen.max.x.min(viewport_bounds.max.x) - node_screen.min.x.max(viewport_bounds.min.x);
     let overlap_h =
         node_screen.max.y.min(viewport_bounds.max.y) - node_screen.min.y.max(viewport_bounds.min.y);
-    let min_vis_w = NODE_VISIBLE_MIN_PX
-        .min(node_screen.width() * 0.5)
-        .max(1.0);
-    let min_vis_h = NODE_VISIBLE_MIN_PX
-        .min(node_screen.height() * 0.5)
-        .max(1.0);
+    let min_vis_w = NODE_VISIBLE_MIN_PX.min(node_screen.width() * 0.5).max(1.0);
+    let min_vis_h = NODE_VISIBLE_MIN_PX.min(node_screen.height() * 0.5).max(1.0);
     overlap_w >= min_vis_w && overlap_h >= min_vis_h
 }
 

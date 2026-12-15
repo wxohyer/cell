@@ -201,11 +201,14 @@ fn material_preview_central_tab_shape_and_custom_model_are_view_only() {
             key: Some(UiSelectionKey::Text(format!("model:{model}"))),
         },
     );
-    assert!(app.editor_documents.preview_action(
-        &mut app.declarative,
-        &mut app.project_controller,
-        &action
-    ));
+    assert_eq!(
+        app.editor_documents.preview_action(
+            &mut app.declarative,
+            &mut app.project_controller,
+            &action
+        ),
+        Ok(true)
+    );
     wait_preview(app, asset);
     assert_eq!(
         app.project_controller
@@ -220,11 +223,14 @@ fn material_preview_central_tab_shape_and_custom_model_are_view_only() {
     );
     let action =
         UiAction::new(ground, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(false));
-    assert!(app.editor_documents.preview_action(
-        &mut app.declarative,
-        &mut app.project_controller,
-        &action
-    ));
+    assert_eq!(
+        app.editor_documents.preview_action(
+            &mut app.declarative,
+            &mut app.project_controller,
+            &action
+        ),
+        Ok(true)
+    );
     assert_eq!(app.project_controller.image_authority_for_test(), before);
     let key = format!(
         "{}/{asset}",

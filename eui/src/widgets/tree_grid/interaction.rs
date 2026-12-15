@@ -13,7 +13,14 @@ use super::{RowState, TreeGrid, TreeGridRowId, contains};
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct RowHit {
     pub(super) id: TreeGridRowId,
-    pub(super) disclosure: bool,
+    pub(super) part: RowPart,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum RowPart {
+    Body,
+    Disclosure,
+    Action,
 }
 
 pub(super) enum Press {
@@ -248,7 +255,7 @@ impl TreeGrid {
                     } else {
                         self.set_hovered_divider(None);
                         self.set_hover(self.row_hit(point));
-                        if self.hover.is_some_and(|hit| hit.disclosure)
+                        if self.hover.is_some_and(|hit| hit.part != RowPart::Body)
                             || self
                                 .scrollbar()
                                 .is_some_and(|bar| contains(bar.track, point))
@@ -321,8 +328,13 @@ impl TreeGrid {
                     self.drag_scrollbar(point.y, grab_offset);
                     ctx.set_cursor_icon(CursorIcon::Grabbing);
                 } else if let Some(hit) = self.row_hit(point) {
+                    self.set_hover(Some(hit));
+                    if hit.part == RowPart::Action {
+                        self.last_cell_click = None;
+                        ctx.stop_propagation();
+                    }
                     let drag = self.row_drag_handler.as_ref().and_then(|handler| {
-                        if hit.disclosure {
+                        if hit.part != RowPart::Body {
                             return None;
                         }
                         let label = handler.drag_label(hit.id)?;
@@ -393,7 +405,17 @@ impl TreeGrid {
                     Some(Press::Row { hit, cell, .. })
                         if self.pointer_inside && Some(hit) == self.row_hit(point) =>
                     {
-                        if hit.disclosure {
+                        if hit.part == RowPart::Action {
+                            if let Some((key, _)) = self
+                                .rows
+                                .get(hit.id)
+                                .and_then(|row| row.data.icons.as_ref()?.action.as_ref())
+                            {
+                                let value = self.keyed_row_action(hit.id, Some(key.clone()));
+                                ctx.emit_action_value(UiActionKind::Activated, value);
+                            }
+                            ctx.stop_propagation();
+                        } else if hit.part == RowPart::Disclosure {
                             if let Some(expanded) = self.is_expanded(hit.id) {
                                 self.toggle(ctx, hit.id, !expanded);
                             }
@@ -411,10 +433,10 @@ impl TreeGrid {
                                         && now.saturating_duration_since(time)
                                             <= DOUBLE_CLICK_INTERVAL
                                 }) {
-                                    let mut value = self.row_action_value(hit.id);
-                                    if let UiActionValue::Item { key, .. } = &mut value {
-                                        *key = self.columns[column].double_click_key.clone();
-                                    }
+                                    let value = self.keyed_row_action(
+                                        hit.id,
+                                        self.columns[column].double_click_key.clone(),
+                                    );
                                     ctx.emit_action_value(UiActionKind::Activated, value);
                                 } else {
                                     self.last_cell_click = Some((hit.id, column, scene_point, now));
@@ -519,13 +541,36 @@ impl TreeGrid {
         }
         let position = ((point.y - viewport.min.y + self.offset) / self.style.row_height) as usize;
         let row = self.rows.at(position)?;
+        let rect = self.row_rect(position);
+        let part = if row.is_branch()
+            && self
+                .disclosure_bounds(row, rect)
+                .is_some_and(|bounds| contains(bounds, point))
+        {
+            RowPart::Disclosure
+        } else if self
+            .action_bounds(row, rect)
+            .is_some_and(|bounds| contains(bounds, point))
+        {
+            RowPart::Action
+        } else {
+            RowPart::Body
+        };
         Some(RowHit {
             id: row.data.id,
-            disclosure: row.is_branch()
-                && self
-                    .disclosure_bounds(row, self.row_rect(position))
-                    .is_some_and(|bounds| contains(bounds, point)),
+            part,
         })
+    }
+
+    /// 命中和绘制共用首列右边界。窄列优先保留展开按钮，不让两个点击目标重叠。
+    pub(super) fn action_bounds(&self, row: &RowState, rect: Rect) -> Option<Rect> {
+        row.data.icons.as_ref()?.action.as_ref()?;
+        let disclosure = self.disclosure_bounds(row, rect)?;
+        let size = rect.height().min(22.);
+        let right = rect.min.x + self.columns.first()?.width.min(rect.width()) - 3.;
+        let top = (rect.min.y + rect.max.y - size) * 0.5;
+        (right - size >= disclosure.max.x)
+            .then(|| Rect::from_min_max(Vec2::new(right - size, top), Vec2::new(right, top + size)))
     }
 
     pub(super) fn disclosure_bounds(&self, row: &RowState, row_rect: Rect) -> Option<Rect> {
@@ -608,13 +653,17 @@ impl TreeGrid {
     }
 
     pub(super) fn row_action_value(&self, id: TreeGridRowId) -> UiActionValue {
+        self.keyed_row_action(id, None)
+    }
+
+    fn keyed_row_action(&self, id: TreeGridRowId, key: Option<String>) -> UiActionValue {
         UiActionValue::Item {
             index: self
                 .rows
                 .position(id)
                 .expect("only visible rows emit actions"),
             id,
-            key: None,
+            key,
         }
     }
 }

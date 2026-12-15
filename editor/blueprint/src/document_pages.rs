@@ -6,7 +6,7 @@ use crate::{
     GraphData, GraphDefinition, GraphId, GraphPresentation, GraphTarget, INPUT_EVENT_CREATE_ACTION,
     KEY_EVENT_SET_MODIFIERS_ACTION, NoLocalTarget, NodeData, NodeId, NodePresentation, VariableId,
     attachment_working::AttachmentWorking,
-    author_commands::NODE_CREATE_VARIABLE_ARGUMENT,
+    author_commands::{NODE_CREATE_INTERFACE_ARGUMENT, NODE_CREATE_VARIABLE_ARGUMENT},
     parse_graph_target, parse_node_target, parse_pin_target,
     program_adapter::incremental::{self, BlueprintWorkingDefinition},
     standalone_host::PreparedProgramHost,
@@ -138,7 +138,7 @@ pub(crate) fn describe_graph_action(action: &mut SemanticActionDescriptor) {
     action.description = Some(description.into());
 }
 
-fn describe_variable_access(action: &mut SemanticActionDescriptor) {
+fn describe_node_creation(action: &mut SemanticActionDescriptor) {
     if action.operation.as_str() == "blueprint.node_create" {
         action.parameters.push(SemanticParameter {
             name: "blueprint.connect_pin".parse().expect("static parameter"),
@@ -157,6 +157,15 @@ fn describe_variable_access(action: &mut SemanticActionDescriptor) {
             label: "常量初值".into(),
             description: Some("Literal for a newly connected constant on an input pin.".into()),
             schema: SemanticValueSchema::of_kind(SemanticValueKind::Text),
+        });
+        action.parameters.push(SemanticParameter {
+            name: NODE_CREATE_INTERFACE_ARGUMENT.parse().expect("static parameter"),
+            label: "函数或任务".into(),
+            description: Some(
+                "Bind CallFunction or CallTask to a complete blueprint.interface reference in the current definition."
+                    .into(),
+            ),
+            schema: SemanticValueSchema::of_kind(SemanticValueKind::Reference),
         });
         action.parameters.push(SemanticParameter {
             name: NODE_CREATE_VARIABLE_ARGUMENT.parse().expect("static parameter"),
@@ -280,7 +289,7 @@ pub(crate) fn schema(mut schema: ProjectDomainSchema) -> ProjectDomainSchema {
     for operation in &mut schema.operations {
         scope_function_edit(&mut operation.action, None);
         describe_graph_action(&mut operation.action);
-        describe_variable_access(&mut operation.action);
+        describe_node_creation(&mut operation.action);
     }
     schema
 }
@@ -325,7 +334,7 @@ pub(crate) fn query(
     for node in &mut snapshot.nodes {
         node.affordances.retain_mut(|action| {
             describe_graph_action(action);
-            describe_variable_access(action);
+            describe_node_creation(action);
             let operation = action.operation.as_str();
             if operation == "blueprint.organize" {
                 return parse_graph_target(&node.reference)

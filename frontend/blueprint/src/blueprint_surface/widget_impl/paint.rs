@@ -74,7 +74,6 @@ impl View {
                 }
                 self.org.organization_controls.render(r, self.colors());
                 self.draw_organization_properties_controls(r);
-                self.paint_operation_feedback(r, &s);
             }),
         }
         r.pop_clip();
@@ -108,36 +107,6 @@ impl View {
         }
         for (icon, rect, tint) in self.icons(s) {
             r.draw_icon(&icon, rect, tint);
-        }
-    }
-
-    fn paint_operation_feedback(&self, r: &mut Renderer, s: &State) {
-        if let Some(error) = s.current_operation_error().or_else(|| {
-            s.sequence_advisory
-                .borrow_mut()
-                .message(s.author.document.as_ref()?, s.selection.selected?)
-        }) {
-            let box_rect = Rect::from_min_max(
-                Vec2::new(self.bounds.min.x + 8., self.bounds.max.y - 42.),
-                self.bounds.max - Vec2::new(8., 8.),
-            );
-            r.draw_rounded_rect(
-                box_rect,
-                4.,
-                Some(eui::ThemePalette::blend(
-                    self.theme.palette.surface,
-                    self.theme.palette.danger,
-                    0.07,
-                )),
-                None,
-            );
-            r.draw_text(
-                box_rect.min + Vec2::new(9., 7.),
-                error,
-                self.colors().palette.danger,
-                12.,
-                Some((box_rect.width() - 18.).max(0.)),
-            );
         }
     }
 
@@ -292,6 +261,7 @@ impl View {
                     Some(
                         Gesture::Disconnect { .. }
                             | Gesture::DisconnectWire { .. }
+                            | Gesture::BooleanSwitch { .. }
                             | Gesture::Wire { .. }
                     )
                 ))

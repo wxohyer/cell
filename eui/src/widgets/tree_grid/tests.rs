@@ -77,6 +77,78 @@ fn action_rows(frame: &UiFrame, kind: UiActionKind) -> Vec<TreeGridRowId> {
 }
 
 #[test]
+fn hover_action_uses_first_column_and_preserves_selection_and_expansion() {
+    use cell_icons::IconRef;
+    let (mut runtime, mut input) = mount(vec![
+        member(1, "Empty group")
+            .with_children(true)
+            .with_icon(IconRef::from_static("test/group"))
+            .with_hover_action("add", IconRef::from_static("test/plus")),
+        member(2, "Leaf").with_hover_action("other", IconRef::from_static("test/plus")),
+    ]);
+    change_grid(&mut runtime, |tree| {
+        tree.set_selected(Some(id(2)));
+    });
+    update(&mut runtime, &mut input);
+    let first = grid(&runtime).row_bounds(id(1)).unwrap();
+    let second = grid(&runtime).row_bounds(id(2)).unwrap();
+    let requests = |runtime: &UiRuntime, clip| {
+        let mut collector = crate::IconRequestCollector::new(clip, 1.);
+        runtime.scene().root().collect_icon_requests(&mut collector);
+        collector.len()
+    };
+    assert_eq!(requests(&runtime, first), 1);
+    // 悬停第二列也显示首列的按钮。
+    input.pointer_moved(Vec2::new(250., center(first).y));
+    update(&mut runtime, &mut input);
+    assert_eq!(requests(&runtime, first), 2);
+    assert_eq!(requests(&runtime, second), 0);
+    let tree = grid(&runtime);
+    let row = tree.rows.get(id(1)).unwrap();
+    let icons = tree.row_icons(row, first);
+    let button = icons.action.unwrap().1;
+    assert!(button.max.x <= 180. && button.min.x > 140.);
+    assert!(icons.leading.unwrap().1.min.x >= tree.disclosure_bounds(row, first).unwrap().max.x);
+    let point = center(button);
+    input.pointer_moved(point);
+    input.primary_pressed();
+    let down = update(&mut runtime, &mut input);
+    assert!(action_rows(&down, UiActionKind::Activated).is_empty());
+    input.primary_released();
+    let frame = update(&mut runtime, &mut input);
+    assert_eq!(action_rows(&frame, UiActionKind::Activated), [id(1)]);
+    assert!(frame.actions.iter().any(|action| matches!(
+        &action.value, UiActionValue::Item { index: 0, id: row, key: Some(key) }
+            if *row == id(1) && key == "add"
+    )));
+    assert!(action_rows(&frame, UiActionKind::SelectionChanged).is_empty());
+    assert!(action_rows(&frame, UiActionKind::Expanded).is_empty());
+    assert_eq!(grid(&runtime).selected(), Some(id(2)));
+    assert_eq!(grid(&runtime).is_expanded(id(1)), Some(false));
+
+    for end in [
+        Vec2::new(point.x, center(second).y),
+        Vec2::new(80., point.y),
+    ] {
+        input.pointer_moved(point);
+        input.primary_pressed();
+        input.pointer_moved(end);
+        input.primary_released();
+        let frame = update(&mut runtime, &mut input);
+        assert!(action_rows(&frame, UiActionKind::Activated).is_empty());
+        assert_eq!(grid(&runtime).selected(), Some(id(2)));
+    }
+    let leaf = Vec2::new(point.x, center(second).y);
+    let frame = click(&mut runtime, &mut input, leaf);
+    assert_eq!(action_rows(&frame, UiActionKind::Activated), [id(2)]);
+    assert_eq!(requests(&runtime, first), 1);
+    change_grid(&mut runtime, |tree| tree.set_enabled(false));
+    let frame = click(&mut runtime, &mut input, point);
+    assert!(action_rows(&frame, UiActionKind::Activated).is_empty());
+    assert_eq!(requests(&runtime, first), 1);
+}
+
+#[test]
 fn cell_marker_follows_theme_and_selection_without_replacing_rows() {
     let marker = crate::ThemedMarker {
         light: math::Color32::from_rgb(3, 77, 55),

@@ -418,7 +418,7 @@ impl EditorDocuments {
             Ok(true) => Self::flush_parameter_commit(preview, controller, "编辑曲线")
                 .or_else(|| Some(ProjectControllerOutcome::default())),
             Ok(false) => None,
-            Err(error) => Some(crate::scene_ui::status(error)),
+            Err(error) => Some(crate::scene_ui::warning(error)),
         }
     }
     fn flush_parameter_commit(
@@ -429,7 +429,7 @@ impl EditorDocuments {
         let (lease, component, kind) = preview.interaction.take_parameter_commit()?;
         if preview.interaction.owner != Some(lease) {
             preview.interaction.reject_submission();
-            return Some(crate::scene_ui::status("参数手柄目标已变化，修改未提交"));
+            return Some(crate::scene_ui::warning("参数手柄目标已变化，修改未提交"));
         }
         let request = if let Some(mesh) = cell_3d::parametric::ParametricMesh::from_component(&kind)
         {
@@ -438,7 +438,7 @@ impl EditorDocuments {
             scene_editor::SceneEditRequest::SetCurve { component, curve }
         } else {
             preview.interaction.reject_submission();
-            return Some(crate::scene_ui::status("此组件没有参数手柄"));
+            return Some(crate::scene_ui::warning("此组件没有参数手柄"));
         };
         let outcome = controller.scene_submit_edit(request, label, false);
         if outcome.error_code.is_some() || !controller.has_pending_operation() {
@@ -615,7 +615,7 @@ impl EditorDocuments {
                         {
                             if preview.interaction.owner != Some(lease) {
                                 preview.interaction.reject_submission();
-                                return Some(crate::scene_ui::status(
+                                return Some(crate::scene_ui::warning(
                                     "参数手柄目标已变化，修改未提交",
                                 ));
                             }
@@ -632,7 +632,7 @@ impl EditorDocuments {
                                 scene_editor::SceneEditRequest::SetCurve { component, curve }
                             } else {
                                 preview.interaction.reject_submission();
-                                return Some(crate::scene_ui::status("此组件没有参数手柄"));
+                                return Some(crate::scene_ui::warning("此组件没有参数手柄"));
                             };
                             let outcome =
                                 controller.scene_submit_edit(request, "修改几何参数", false);
@@ -644,7 +644,7 @@ impl EditorDocuments {
                             ProjectControllerOutcome::default()
                         }
                     }
-                    Err(error) => crate::scene_ui::status(error),
+                    Err(error) => crate::scene_ui::warning(error),
                 });
             }
         }

@@ -109,7 +109,7 @@ fn activate_trace_widget(
         .iter()
         .find(|a| a.source == button && a.kind == UiActionKind::Activated)
         .expect("mounted real toolbar button emits Activated");
-    assert!(view.action(ui, port, port.author.asset, action));
+    assert_eq!(view.action(ui, port, port.author.asset, action), Ok(true));
 }
 #[test]
 fn trace_toolbar_real_widget_actions_are_view_only_and_busy_preserves_interest() {

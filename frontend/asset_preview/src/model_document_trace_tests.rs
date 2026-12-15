@@ -222,7 +222,7 @@ fn model_viewport_scroll_zooms_in_the_reversed_direction() {
     for (dy, zooms_in) in [(40., false), (-40., true)] {
         let before = doc.preview.orbit.distance();
         let action = ImageViewportAction::Wheel(Vec2::new(0., dy)).to_ui(doc.viewport);
-        assert!(doc.action(&mut ui, &mut port, asset, &action));
+        assert!(doc.action(&mut ui, &mut port, asset, &action).unwrap());
         assert_eq!(doc.preview.orbit.distance() < before, zooms_in);
     }
     assert!((doc.preview.orbit.distance() - distance).abs() < 1e-6);
@@ -275,7 +275,7 @@ fn navigation_keeps_inflight_input_and_hidden_tab_does_not_request() {
     let (before, generation) = port.requests.last().unwrap().clone();
     let requests_before_navigation = port.requests.len();
     let action = ImageViewportAction::PrimaryDrag(Vec2::new(70., 20.)).to_ui(doc.viewport);
-    assert!(doc.action(&mut ui, &mut port, asset, &action));
+    assert!(doc.action(&mut ui, &mut port, asset, &action).unwrap());
     assert!(!doc.trace.view.qualified);
     // The pending factory may be polled again, but it keeps the same request.
     assert_eq!(port.requests.len(), requests_before_navigation + 1);
@@ -285,7 +285,7 @@ fn navigation_keeps_inflight_input_and_hidden_tab_does_not_request() {
     let requests = port.requests.len();
     doc.sync(&mut ui, &mut port, asset, false);
     assert_eq!(port.requests.len(), requests);
-    assert!(!doc.action(&mut ui, &mut port, asset, &action));
+    assert!(!doc.action(&mut ui, &mut port, asset, &action).unwrap());
     doc.sync(&mut ui, &mut port, asset, true);
     assert!(port.requests.len() > requests);
 
@@ -346,7 +346,7 @@ fn qualified_camera_and_exposure_do_not_request_another_host_input() {
     let request_count = port.requests.len();
     for dx in [0.5, 1., -0.2] {
         let action = ImageViewportAction::PrimaryDrag(Vec2::new(dx, 0.)).to_ui(doc.viewport);
-        assert!(doc.action(&mut ui, &mut port, asset, &action));
+        assert!(doc.action(&mut ui, &mut port, asset, &action).unwrap());
     }
     let last = doc
         .trace
@@ -554,7 +554,7 @@ fn focus_cancel_and_zero_navigation_do_not_restart_trace_camera_job() {
         ImageViewportAction::Wheel(Vec2::ZERO),
     ] {
         let action = navigation.to_ui(doc.viewport);
-        assert!(doc.action(&mut ui, &mut port, asset, &action));
+        assert!(doc.action(&mut ui, &mut port, asset, &action).unwrap());
         assert_eq!(
             port.requests.len(),
             count,
@@ -742,7 +742,7 @@ fn select_mode(
 ) -> bool {
     let action = UiAction::new(doc.mode_switch, UiActionKind::SelectionChanged)
         .with_value(UiActionValue::Text(mode.key().into()));
-    doc.action(ui, port, asset, &action)
+    doc.action(ui, port, asset, &action) == Ok(true)
 }
 
 #[test]

@@ -43,6 +43,7 @@ impl CellEditor {
             .unwrap_or_else(|| self.declarative.runtime().scene().is_window_focused());
         self.author_views.set_preview_host_window_focused(focused);
         self.sync_variable_drop_geometry(focused);
+        self.sync_function_drop_geometry(focused);
         let run_view_bounds = self.application_run_ui.view.and_then(|id| {
             self.declarative
                 .runtime()
@@ -250,7 +251,11 @@ impl CellEditor {
         self.sync_application_output();
         self.scene_ui.begin_input(scene_input);
         if let Some(status) = self.pending_preview_status.take() {
-            self.apply_project_outcome(crate::scene_ui::status(status));
+            if self.preview_error.is_some() {
+                self.apply_editor_warning(status);
+            } else {
+                self.apply_project_outcome(crate::scene_ui::status(status));
+            }
         }
         // This frame has not produced its author actions/Drafts yet. Consume
         // receipts and recovery here, but decide new publication only after
@@ -702,6 +707,16 @@ impl CellEditor {
             changed = true;
         }
         changed |= self.process_blueprint_variable_drops();
+        changed |= self.process_blueprint_function_drops();
+        if let Some(message) = self.blueprint_views.take_sequence_advisory() {
+            self.show_project_message(
+                "blueprint-sequence",
+                message,
+                eui::MessageKind::Warning,
+                false,
+            );
+            changed = true;
+        }
         for message in self.blueprint_views.take_ui_feedback() {
             self.show_project_message(
                 "blueprint-input",
@@ -731,9 +746,9 @@ impl CellEditor {
                 || current != Some(drop.geometry)
                 || self.project_controller.blueprint_edit_context() != Some(drop.context)
             {
-                self.blueprint_views.set_operation_feedback(
+                self.show_blueprint_warning(
                     self.project_controller.blueprint_edit_context(),
-                    Some("画布已变化，未添加节点；请在当前画布重新操作。".into()),
+                    "画布已变化，未添加节点；请在当前画布重新操作。",
                 );
                 self.set_status_left("画布已变化，未添加节点；请重新操作".into());
                 changed = true;
@@ -750,9 +765,9 @@ impl CellEditor {
                     .editor_documents
                     .canvas_point_available(&self.declarative, point)
                 {
-                    self.blueprint_views.set_operation_feedback(
+                    self.show_blueprint_warning(
                         Some(drop.context),
-                        Some("此位置不能放置节点，请选择可见的空白画布。".into()),
+                        "此位置不能放置节点，请选择可见的空白画布。",
                     );
                     self.set_status_left("此位置不能放置节点，请选择空白画布".into());
                     changed = true;
@@ -776,9 +791,9 @@ impl CellEditor {
                     });
                     changed = true;
                 } else {
-                    self.blueprint_views.set_operation_feedback(
+                    self.show_blueprint_warning(
                         Some(drop.context),
-                        Some("画布位置已失效，请重新选择放置位置。".into()),
+                        "画布位置已失效，请重新选择放置位置。",
                     );
                     self.set_status_left("画布位置已失效，请重新操作".into());
                     changed = true;
@@ -1137,9 +1152,7 @@ impl CellEditor {
                     );
                     self.apply_project_outcome(outcome);
                 } else {
-                    self.apply_project_outcome(crate::scene_ui::status(
-                        "实体状态已改变，请重新操作",
-                    ));
+                    self.apply_editor_warning("实体状态已改变，请重新操作");
                 }
                 changed = true;
                 continue;
@@ -1171,7 +1184,7 @@ impl CellEditor {
                     Ok(demand) => {
                         self.project_controller.set_scene_resource_demand(demand);
                     }
-                    Err(error) => self.apply_project_outcome(crate::scene_ui::status(error)),
+                    Err(error) => self.apply_editor_warning(error),
                 }
                 changed = true;
                 continue;
@@ -1181,7 +1194,7 @@ impl CellEditor {
                 .scene_playback_action(&mut self.declarative, action)
             {
                 if let Err(error) = result {
-                    self.apply_project_outcome(crate::scene_ui::status(error));
+                    self.apply_editor_warning(error);
                 }
                 changed = true;
                 continue;
@@ -1190,21 +1203,29 @@ impl CellEditor {
                 changed = true;
                 continue;
             }
-            if self.editor_documents.preview_action(
+            match self.editor_documents.preview_action(
                 &mut self.declarative,
                 &mut self.project_controller,
                 action,
             ) {
-                if self
-                    .editor_documents
-                    .active_model_mut()
-                    .is_some_and(|model| model.is_trace_mode_action(action))
-                {
-                    self.reveal_model_controls();
+                Err(error) => {
+                    self.apply_editor_warning(error);
+                    changed = true;
+                    continue;
                 }
-                self.sync_model_controls();
-                changed = true;
-                continue;
+                Ok(true) => {
+                    if self
+                        .editor_documents
+                        .active_model_mut()
+                        .is_some_and(|model| model.is_trace_mode_action(action))
+                    {
+                        self.reveal_model_controls();
+                    }
+                    self.sync_model_controls();
+                    changed = true;
+                    continue;
+                }
+                Ok(false) => {}
             }
             if let Some((asset, command)) = self.editor_documents.command_for(action) {
                 if self
@@ -1261,7 +1282,7 @@ impl CellEditor {
                         let outcome = self.project_controller.clear_scene_selection();
                         self.apply_project_outcome(outcome);
                     }
-                    Err(error) => self.apply_project_outcome(crate::scene_ui::status(error)),
+                    Err(error) => self.apply_editor_warning(error),
                 }
                 changed = true;
                 continue;
@@ -1276,7 +1297,7 @@ impl CellEditor {
                         self.refresh_scene_ui();
                     }
                     Ok(false) => {}
-                    Err(error) => self.apply_project_outcome(crate::scene_ui::status(error)),
+                    Err(error) => self.apply_editor_warning(error),
                 }
                 changed = true;
                 continue;

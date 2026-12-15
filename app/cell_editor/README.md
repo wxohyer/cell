@@ -62,6 +62,8 @@ NO_COLOR=true trunk serve --address 127.0.0.1 --port 8080
 
 ## 作者工作流
 
+编辑操作被拒绝或预览交互失败时，工作台通过统一的 Message 播放提示，同类消息按键更新，可手动关闭，默认 8 秒后消失。蓝图画布不再叠加错误条。字段校验、资源加载占位、交互引导和运行调试标记仍在各自位置显示。
+
 | 工作 | 入口 |
 | --- | --- |
 | 管理项目、资源、页签与分屏 | [工作台操作](docs/workbench-workflows.md#项目资源与文档)、[最近项目](docs/open-recent-projects.md)、[在文件管理器中定位](docs/project-browser-file-manager.md) |

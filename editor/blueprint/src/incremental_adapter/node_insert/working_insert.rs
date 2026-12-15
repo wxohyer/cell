@@ -1,7 +1,6 @@
 //! NodeInsert 变更记录、持久化校验与 Working 节点创建/回滚实现。
 
 use super::*;
-use crate::author_commands::NODE_CREATE_VARIABLE_ARGUMENT;
 use cell_id::NamespacedIdGenerator;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -381,7 +380,7 @@ impl Working {
         request: &SemanticActionRequest,
         birth: &NodeCreateBirth,
     ) -> Result<Option<(NodeData, Option<NodePresentation>)>, ProjectCommandError> {
-        let GraphTarget::Definition { definition, graph } = target;
+        let GraphTarget::Definition { graph, .. } = target;
         let function_graph = *self
             .indexes()
             .function_graphs
@@ -394,29 +393,22 @@ impl Working {
             function_graph,
             birth,
         )?;
-        let Some(variable) = request.arguments.get(NODE_CREATE_VARIABLE_ARGUMENT) else {
-            return Ok(planned);
-        };
         let Some((node, presentation)) = planned else {
-            return Err(invalid("variable access requires a variable node template"));
-        };
-        let SemanticValue::Reference(variable) = variable else {
-            return Err(invalid("complete variable reference required"));
-        };
-        let document = self.base.asset.into_raw();
-        let property = match node.template {
-            NodeTemplate::GetVariable | NodeTemplate::SetVariable => NodeProperty::Variable(Some(
-                behavior::member_id(variable, document, definition, "variables")?,
-            )),
-            NodeTemplate::GetLocal | NodeTemplate::SetLocal => {
-                let (owner, local) =
-                    crate::local_authoring::local_target(document, definition, variable)?;
-                if owner != graph {
-                    return Err(invalid("local variable belongs to a different graph"));
-                }
-                NodeProperty::Local(Some(local))
+            if crate::author_commands::has_creation_binding(request) {
+                return Err(invalid(
+                    "declaration binding requires a supported node template",
+                ));
             }
-            _ => return Err(invalid("variable access requires a variable node template")),
+            return Ok(None);
+        };
+        let Some(property) = crate::author_signature::creation_binding(
+            self.base.asset.into_raw(),
+            target,
+            node.template,
+            request,
+        )?
+        else {
+            return Ok(Some((node, presentation)));
         };
         let mut view = blueprint_definition::SignatureNodeView::from(&node);
         view.property = &property;

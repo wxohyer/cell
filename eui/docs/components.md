@@ -331,6 +331,9 @@ TreeNode 的 `enabled` 仅限制该项，展开后的启用子项仍可通过指
 
 ## TreeGrid
 
+`TreeGridRow::with_icon` 在首列文本前显示图标。`with_hover_action(key, icon)` 在悬停行的首列右侧显示操作按钮。
+在同一按钮按下并松开后，`Activated` 的 `Item` 携带行 ID 和操作键。按钮不触发行选择、折叠或拖动。
+
 通过 `UiScene::with_widget_mut` 调用 `set_inline_editor(Some(row_id), Some(child))` 可在指定行挂载
 真实编辑控件；传入空行 ID 则在表头下预留新增行。正文不插入临时数据，不改变选择、行 ID 和
 展开状态。编辑中表格暂停虚拟行导航，长内容由子控件内部滚动。Esc 或点击表格其它行发出

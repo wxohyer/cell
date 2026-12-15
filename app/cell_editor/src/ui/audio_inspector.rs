@@ -227,6 +227,12 @@ impl CellEditor {
                             .start_asset(&self.audio_device, scope, info.clip.clone())
                     });
                 if let Err(error) = result {
+                    self.show_project_message(
+                        "audio-preview",
+                        &error,
+                        eui::MessageKind::Error,
+                        false,
+                    );
                     self.set_status_left(error);
                 }
             }

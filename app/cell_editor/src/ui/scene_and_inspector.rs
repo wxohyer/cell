@@ -462,9 +462,9 @@ impl CellEditor {
                 .editor_documents
                 .canvas_point_available(&self.declarative, position)
         {
-            self.apply_project_outcome(crate::scene_ui::status(
+            self.apply_editor_warning(
                 "请将单个 Prefab、特效、高斯模型或声音拖入当前可编辑的场景视口",
-            ));
+            );
             return;
         }
         let entry = ProjectBrowserEntryRef {
@@ -581,9 +581,7 @@ impl CellEditor {
             "scene-create" | "scene-place" | "scene-delete" | "scene-save"
         ) && let Some(error) = self.preview_error.as_deref()
         {
-            self.apply_project_outcome(crate::scene_ui::status(
-                crate::scene_ui::preview_failure_status(error),
-            ));
+            self.apply_editor_warning(crate::scene_ui::preview_failure_status(error));
             return;
         }
         let outcome = match command {
@@ -705,44 +703,44 @@ impl CellEditor {
             "scene-next-clip" => self
                 .editor_documents
                 .next_scene_animation()
-                .map_or_else(crate::scene_ui::status, |name| {
+                .map_or_else(crate::scene_ui::warning, |name| {
                     crate::scene_ui::status(format!("动画片段：{name} · 点击播放动画"))
                 }),
             "scene-play" => self
                 .editor_documents
                 .play_scene_animation()
-                .map_or_else(crate::scene_ui::status, |_| {
+                .map_or_else(crate::scene_ui::warning, |_| {
                     crate::scene_ui::status("动画播放中")
                 }),
             "scene-pause" => self
                 .editor_documents
                 .pause_scene_animation()
-                .map_or_else(crate::scene_ui::status, |_| {
+                .map_or_else(crate::scene_ui::warning, |_| {
                     crate::scene_ui::status("动画已暂停")
                 }),
             "scene-step-back" => self
                 .editor_documents
                 .step_scene_animation_back()
-                .map_or_else(crate::scene_ui::status, |_| {
+                .map_or_else(crate::scene_ui::warning, |_| {
                     crate::scene_ui::status("已退回前一帧")
                 }),
             "scene-stop" => self
                 .editor_documents
                 .stop_scene_animation()
-                .map_or_else(crate::scene_ui::status, |_| {
+                .map_or_else(crate::scene_ui::warning, |_| {
                     crate::scene_ui::status("已回到第0帧")
                 }),
             "scene-step" => self
                 .editor_documents
                 .step_scene_animation()
-                .map_or_else(crate::scene_ui::status, |_| {
+                .map_or_else(crate::scene_ui::warning, |_| {
                     crate::scene_ui::status("动画已单步")
                 }),
             "scene-import-cancel" => self.project_controller.scene_cancel_import(),
             "effect-bindings" => self
                 .editor_documents
                 .open_effect_bindings(&mut self.declarative, &mut self.project_controller)
-                .map_or_else(crate::scene_ui::status, |_| {
+                .map_or_else(crate::scene_ui::warning, |_| {
                     crate::scene_ui::status("修改为临时草稿；确认一次写入，取消不改作品")
                 }),
             "effect-import" => {
@@ -775,11 +773,11 @@ impl CellEditor {
         if !self.project_controller.can_modify_project()
             || self.project_controller.has_pending_operation()
         {
-            self.apply_project_outcome(crate::scene_ui::status("项目忙碌或不可写，请稍后导入"));
+            self.apply_editor_warning("项目忙碌或不可写，请稍后导入");
             return;
         }
         let Some(project) = self.project_controller.current_project_id() else {
-            self.apply_project_outcome(crate::scene_ui::status("请先打开项目"));
+            self.apply_editor_warning("请先打开项目");
             return;
         };
         if self.scene_gltf_picker.pick(project) {

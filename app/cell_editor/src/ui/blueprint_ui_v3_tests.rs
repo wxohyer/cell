@@ -1,4 +1,5 @@
 //! 第三版独立验收：真实产品 Reference Provider、UI 意图和原项目事务。
+use super::application_run_tests::project_notice;
 use super::blueprint_tests::{create_asset, open, settle};
 use super::*;
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
@@ -547,6 +548,9 @@ fn reference_ui_v3_async_rejection_preserves_confirmed_authority_and_recovers() 
         .operation_feedback()
         .expect("late rejection must stay visible for the original graph");
     assert!(feedback.contains("不支持"), "{feedback}");
+    let (_, kind, text) = project_notice(&app, "blueprint-input").expect("rejection Message");
+    assert_eq!(kind, eui::MessageKind::Warning);
+    assert_eq!(text, feedback);
     assert_eq!(graph(&app), confirmed);
     let after = app.project_controller.blueprint_snapshot().unwrap();
     assert_eq!(after.edit_cursor, before.edit_cursor);
@@ -605,6 +609,7 @@ fn reference_ui_v3_late_foreign_graph_failure_does_not_appear_on_current_graph()
     open(&mut app, other);
     wait_for_available_create(&mut app);
     let current = graph(&app);
+    let previous = project_notice(&app, "blueprint-input");
     app.apply_project_outcome(ProjectControllerOutcome {
         status: "late denied property from previous graph".into(),
         error_code: Some(
@@ -619,6 +624,7 @@ fn reference_ui_v3_late_foreign_graph_failure_does_not_appear_on_current_graph()
         app.blueprint_views.operation_feedback().is_none(),
         "a late failure must retain its original graph owner"
     );
+    assert_eq!(project_notice(&app, "blueprint-input"), previous);
     assert_eq!(graph(&app), current);
     open(&mut app, original);
     assert!(

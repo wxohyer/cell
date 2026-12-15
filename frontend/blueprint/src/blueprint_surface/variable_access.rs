@@ -1,4 +1,4 @@
-//! Bound variable drops create one ordinary Blueprint edit after a direct or menu confirmation.
+//! Bound declaration drops create one Blueprint edit after a direct or menu confirmation.
 
 use super::*;
 mod choices;
@@ -14,13 +14,14 @@ use eui::{ContextMenu, MenuItem, MenuItemId, UiScene};
 
 #[derive(Default, PartialEq, Eq)]
 pub(crate) struct VariableAccessTitles {
+    calls: BTreeMap<blueprint_editor::ExportId, String>,
     instances: BTreeMap<VariableId, (String, String)>,
     locals: BTreeMap<LocalVariableId, (String, String)>,
 }
 
 impl VariableAccessTitles {
     pub(crate) fn is_empty(&self) -> bool {
-        self.instances.is_empty() && self.locals.is_empty()
+        self.calls.is_empty() && self.instances.is_empty() && self.locals.is_empty()
     }
 }
 
@@ -30,6 +31,11 @@ pub(crate) fn variable_access_titles(
 ) -> VariableAccessTitles {
     let title = |name: &str| (format!("Get {name}"), format!("Set {name}"));
     VariableAccessTitles {
+        calls: definition
+            .interfaces
+            .iter()
+            .map(|item| (item.id, item.name.clone()))
+            .collect(),
         instances: definition
             .variables
             .iter()
@@ -53,6 +59,14 @@ pub(crate) fn variable_access_title<'a>(
         return None;
     }
     let (get, set) = match node.property {
+        NodeProperty::Export(Some(id))
+            if matches!(
+                node.template,
+                NodeTemplate::CallFunction | NodeTemplate::CallTask
+            ) =>
+        {
+            return titles.calls.get(&id).map(String::as_str);
+        }
         NodeProperty::Variable(Some(id)) => titles.instances.get(&id)?,
         NodeProperty::Local(Some(id)) => titles.locals.get(&id)?,
         _ => return None,
@@ -95,8 +109,13 @@ impl State {
 
     pub(super) fn retire_variable_access(&mut self) {
         self.variable_access_menu = None;
-        self.edits
-            .retain(|edit| !matches!(edit.kind, BlueprintEditKind::CreateVariableAccess { .. }));
+        self.edits.retain(|edit| {
+            !matches!(
+                edit.kind,
+                BlueprintEditKind::CreateVariableAccess { .. }
+                    | BlueprintEditKind::CreateInterfaceCall { .. }
+            )
+        });
     }
 
     fn queue_variable_access(
@@ -125,29 +144,60 @@ impl State {
 }
 
 impl BlueprintViews {
-    /// Accept a normalized variable drop over this view and use its presented transform.
-    pub fn drop_variable(&self, drop: BlueprintVariableDrop, scene: &mut UiScene) -> bool {
-        if drop.context != drop.geometry.context
-            || !scene.is_window_focused()
-            || scene.hit_test_widget(drop.point) != Some(drop.geometry.widget)
-        {
+    fn with_member_drop(
+        &self,
+        geometry: CanvasGeometry,
+        point: Vec2,
+        scene: &mut UiScene,
+        accept: impl FnOnce(&mut View, Vec2) -> bool,
+    ) -> bool {
+        if !scene.is_window_focused() || scene.hit_test_widget(point) != Some(geometry.widget) {
             return false;
         }
-        let Some(position) = drop.geometry.screen_to_document(drop.point) else {
+        let Some(position) = geometry.screen_to_document(point) else {
             return false;
         };
-        let mode = drop.mode;
-        let accepted = scene
-            .with_widget_mut(drop.geometry.widget, |widget| {
+        scene
+            .with_widget_mut(geometry.widget, |widget| {
                 widget
                     .as_any_mut()
                     .downcast_mut::<View>()
                     .is_some_and(|view| {
                         Rc::ptr_eq(&view.state, &self.state)
-                            && view.accept_variable_drop(drop, position)
+                            && view.member_drop_geometry_valid(geometry)
+                            && accept(view, position)
                     })
             })
-            .unwrap_or(false);
+            .unwrap_or(false)
+    }
+
+    pub fn drop_function(
+        &self,
+        drop: crate::member_functions::FunctionDrop,
+        scene: &mut UiScene,
+    ) -> bool {
+        self.with_member_drop(drop.geometry, drop.point, scene, |view, position| {
+            view.state.borrow_mut().edits.push(BlueprintEditAction {
+                context: drop.geometry.context,
+                kind: BlueprintEditKind::CreateInterfaceCall {
+                    template: drop.template,
+                    interface: drop.interface,
+                    position,
+                },
+            });
+            true
+        })
+    }
+
+    /// Accept a normalized variable drop over this view and use its presented transform.
+    pub fn drop_variable(&self, drop: BlueprintVariableDrop, scene: &mut UiScene) -> bool {
+        if drop.context != drop.geometry.context {
+            return false;
+        }
+        let mode = drop.mode;
+        let accepted = self.with_member_drop(drop.geometry, drop.point, scene, |view, position| {
+            view.accept_variable_drop(drop, position)
+        });
         if accepted
             && mode == BlueprintVariableDropMode::Choose
             && let Some(menu) = &self.state.borrow().variable_access_menu
@@ -191,7 +241,7 @@ impl BlueprintViews {
 }
 
 impl View {
-    fn variable_drop_geometry_valid(&self, geometry: CanvasGeometry) -> bool {
+    fn member_drop_geometry_valid(&self, geometry: CanvasGeometry) -> bool {
         let admitted = {
             let state = self.state.borrow();
             state.variable_access_allowed(geometry.context)
@@ -204,9 +254,6 @@ impl View {
     }
 
     fn accept_variable_drop(&mut self, drop: BlueprintVariableDrop, position: Vec2) -> bool {
-        if !self.variable_drop_geometry_valid(drop.geometry) {
-            return false;
-        }
         if let Some(result) = self.drop_on_pin(&drop) {
             if let Err(reason) = result {
                 self.state.borrow_mut().ui_feedback.push(reason.to_owned());
@@ -268,7 +315,7 @@ impl View {
                     .then_some(lease.geometry)
             })
         };
-        geometry.is_some_and(|geometry| self.variable_drop_geometry_valid(geometry))
+        geometry.is_some_and(|geometry| self.member_drop_geometry_valid(geometry))
     }
 
     pub(super) fn cancel_stale_variable_access_menu(&mut self) {

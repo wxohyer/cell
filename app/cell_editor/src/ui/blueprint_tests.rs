@@ -1227,7 +1227,7 @@ fn semantic_trackpad_pan_and_pinch_do_not_double_zoom_or_edit_the_graph() {
     manager.handle_window_event(&winit::event::WindowEvent::MouseWheel {
         device_id: winit::event::DeviceId::dummy(),
         delta: winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(
-            24., -18.,
+            24., 18.,
         )),
         phase: winit::event::TouchPhase::Moved,
     });
@@ -1237,7 +1237,7 @@ fn semantic_trackpad_pan_and_pinch_do_not_double_zoom_or_edit_the_graph() {
     app.process_frame(ui, SIZE);
     let panned = app.blueprint_views.canvas_geometry().unwrap();
     assert!((panned.scale - before.scale).abs() < 0.001);
-    assert!((panned.origin - before.origin - Vec2::new(24., -18.)).length() < 0.01);
+    assert!((panned.origin - before.origin - Vec2::new(24., 18.) * 0.65).length() < 0.01);
     manager.handle_input_event(input::InputEvent::TouchpadPinch(0.2));
     let frame = manager.next_frame();
     let anchored = panned.screen_to_document(point).unwrap();

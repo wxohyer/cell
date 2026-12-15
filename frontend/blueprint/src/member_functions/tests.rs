@@ -327,6 +327,36 @@ fn function_and_draft_show_each_port_type_without_coloring_the_function_row() {
 }
 
 #[test]
+fn hover_add_input_targets_the_clicked_owner_even_with_no_parameters() {
+    let (mut panel, mut ui, mut author) = fixture();
+    add_function(&mut author, "First");
+    let (other, _) = add_function(&mut author, "Other");
+    Arc::make_mut(&mut author.definition).interfaces[1]
+        .inputs
+        .clear();
+    panel.set_author(&mut ui, Some(author)).unwrap();
+    let owner = panel.row_id(other).unwrap();
+    let source = panel.id("function-grid");
+    for side in ["输出", "输入"] {
+        let id = TreeGridRowId::new_v5(&owner, side.as_bytes());
+        panel.action(
+            &mut ui,
+            &UiAction::new(source, UiActionKind::Activated).with_value(UiActionValue::Item {
+                id,
+                index: 0,
+                key: Some(ADD_INPUT.into()),
+            }),
+        );
+        assert_eq!(panel.has_draft(ui.runtime().scene()), side == "输入");
+    }
+    assert_eq!(panel.selected_function().unwrap().id, other);
+    assert!(panel.port_control_id(false, 0, "row-name").is_some());
+    assert!(panel.port_control_id(false, 1, "row-name").is_none());
+    assert!(panel.cancel_unconfirmed_draft(&mut ui));
+    assert!(panel.selected_function().unwrap().inputs.is_empty());
+}
+
+#[test]
 fn editing_signature_retains_port_identity_and_freezes_the_original_context() {
     let (mut panel, mut ui, mut author) = fixture();
     let (id, _) = add_function(&mut author, "Boost");
@@ -1074,6 +1104,107 @@ fn inline_function_click_escape_and_enter_keep_a_single_creation_request() {
             );
             key(&mut input, UiInputKey::Enter);
             assert!(frame(&mut panel, &mut ui, &mut input).is_empty());
+        }
+    }
+}
+
+#[test]
+fn function_row_drag_binds_only_declaration_rows_and_retires_stale_inputs() {
+    use crate::{
+        blueprint_availability::{BlueprintOperationState, NODE_CREATE},
+        blueprint_surface::CanvasGeometry,
+    };
+    let size = Vec2::new(328., 620.);
+    let point = Vec2::new(418., 180.);
+    for (kind, purity, template) in [
+        (
+            InterfaceKind::Function,
+            FunctionPurity::Impure,
+            NodeTemplate::CallFunction,
+        ),
+        (
+            InterfaceKind::Function,
+            FunctionPurity::Pure,
+            NodeTemplate::CallFunction,
+        ),
+        (
+            InterfaceKind::Task,
+            FunctionPurity::Impure,
+            NodeTemplate::CallTask,
+        ),
+    ] {
+        let (mut panel, mut ui, mut author) = fixture();
+        let (id, _) = add_function(&mut author, "Compute");
+        let item = &mut Arc::make_mut(&mut author.definition).interfaces[0];
+        item.kind = kind;
+        item.purity = purity;
+        author.availability.operations.insert(
+            NODE_CREATE.into(),
+            BlueprintOperationState {
+                enabled: true,
+                reason: None,
+            },
+        );
+        panel.set_author(&mut ui, Some(author.clone())).unwrap();
+        let geometry = CanvasGeometry {
+            widget: WidgetId::new_v4(),
+            bounds: math::Rect::from_min_max(Vec2::new(328., 0.), Vec2::new(900., 620.)),
+            origin: Vec2::new(340., 30.),
+            scale: 1.892,
+            lease: 1,
+            context: author.context.graph_context().unwrap(),
+        };
+        panel.set_drop_geometry(&mut ui, Some(geometry));
+        let mut input = UiInputCollector::default();
+        let tick = |ui: &mut DeclarativeUi, input: &mut UiInputCollector| {
+            ui.runtime_mut()
+                .update_with_input(size, &input.next_frame_with_delta(None, 0.))
+        };
+        tick(&mut ui, &mut input);
+        let row = panel.row_id(id).unwrap();
+        let parameter = *panel.ports.keys().next().unwrap();
+        for (target, stale) in [(parameter, false), (row, false), (row, true)] {
+            let rect = ui
+                .runtime()
+                .scene()
+                .with_widget(panel.id("function-grid"), |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<TreeGrid>()
+                        .unwrap()
+                        .row_bounds(target)
+                        .unwrap()
+                })
+                .unwrap();
+            input.pointer_moved((rect.min + rect.max) * 0.5);
+            input.primary_pressed();
+            tick(&mut ui, &mut input);
+            input.pointer_moved(point);
+            tick(&mut ui, &mut input);
+            assert!(panel.take_drops().is_empty());
+            if stale {
+                advance(&mut author);
+                panel.set_author(&mut ui, Some(author.clone())).unwrap();
+            }
+            input.primary_released();
+            tick(&mut ui, &mut input);
+            if target == row && !stale {
+                assert_eq!(
+                    panel.take_drops(),
+                    [FunctionDrop {
+                        geometry,
+                        point,
+                        template,
+                        interface: member_ref(
+                            author.context.asset.into_raw(),
+                            author.context.definition,
+                            "interfaces",
+                            id
+                        ),
+                    }]
+                );
+            }
+            assert!(panel.take_drops().is_empty());
         }
     }
 }

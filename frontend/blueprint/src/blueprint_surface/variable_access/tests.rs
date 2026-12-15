@@ -406,3 +406,45 @@ fn variable_drop_uses_pin_direction_and_rejects_conflicts_without_fallback() {
     assert_eq!(graph.nodes.len(), 3);
     assert_eq!(graph.connections.len(), 1);
 }
+
+#[test]
+fn function_drop_uses_the_live_canvas_transform_and_enqueues_one_bound_call() {
+    let (views, mut scene, context, _) = fixture();
+    let retired = views.canvas_geometry().unwrap();
+    assert!(views.navigate_canvas(&mut scene, DROP_POINT, Vec2::new(40., 20.), 1.892, false));
+    scene.update(SIZE, Default::default());
+    canvas(&scene).publish_geometry();
+    let GraphTarget::Definition { definition, .. } = context.graph;
+    let interface = member_ref(
+        context.asset.into_raw(),
+        definition,
+        "interfaces",
+        cell_id::SystemIdGenerator.generate::<blueprint_editor::ExportId>(),
+    );
+    let geometry = views.canvas_geometry().unwrap();
+    let drop = |geometry| crate::member_functions::FunctionDrop {
+        geometry,
+        point: DROP_POINT,
+        template: NodeTemplate::CallFunction,
+        interface: interface.clone(),
+    };
+    assert!(!views.drop_function(drop(retired), &mut scene));
+    assert!(views.take_edit_actions().is_empty());
+    assert!(views.drop_function(drop(geometry), &mut scene));
+    assert!(matches!(
+        views.take_edit_actions().as_slice(),
+        [BlueprintEditAction {
+            context: actual,
+            kind: BlueprintEditKind::CreateInterfaceCall {
+                template: NodeTemplate::CallFunction,
+                interface: target,
+                position,
+            },
+        }] if *actual == context && target == &interface
+            && Some(*position) == geometry.screen_to_document(DROP_POINT)
+    ));
+    assert!(views.drop_function(drop(geometry), &mut scene));
+    views.set_edit_context(Some(context), false, true);
+    views.set_edit_context(Some(context), false, false);
+    assert!(views.take_edit_actions().is_empty());
+}

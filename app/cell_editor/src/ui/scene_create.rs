@@ -356,9 +356,7 @@ impl CellEditor {
                                                 Ok(true) => handled_any = true,
                                                 Ok(false) => {}
                                                 Err(error) => {
-                                                    self.apply_project_outcome(
-                                                        crate::scene_ui::status(error),
-                                                    );
+                                                    self.apply_editor_warning(error);
                                                     handled_any = true;
                                                 }
                                             }
@@ -373,9 +371,7 @@ impl CellEditor {
                                         Ok(true) => handled_any = true,
                                         Ok(false) => {}
                                         Err(error) => {
-                                            self.apply_project_outcome(crate::scene_ui::status(
-                                                error,
-                                            ));
+                                            self.apply_editor_warning(error);
                                             handled_any = true;
                                         }
                                     }
@@ -491,9 +487,7 @@ impl CellEditor {
                                         viewport_pointer,
                                     ) {
                                         Ok(()) => handled_any = true,
-                                        Err(e) => {
-                                            self.apply_project_outcome(crate::scene_ui::status(e))
-                                        }
+                                        Err(e) => self.apply_editor_warning(e),
                                     }
                                 }
                                 "r" if !ctrl && !mods.alt && !mods.shift => {
@@ -502,9 +496,7 @@ impl CellEditor {
                                         viewport_pointer,
                                     ) {
                                         Ok(()) => handled_any = true,
-                                        Err(e) => {
-                                            self.apply_project_outcome(crate::scene_ui::status(e))
-                                        }
+                                        Err(e) => self.apply_editor_warning(e),
                                     }
                                 }
                                 "s" if !ctrl && !mods.shift => {
@@ -518,9 +510,7 @@ impl CellEditor {
                                         .begin_scene_curve_modal(op, viewport_pointer)
                                     {
                                         Ok(()) => handled_any = true,
-                                        Err(e) => {
-                                            self.apply_project_outcome(crate::scene_ui::status(e))
-                                        }
+                                        Err(e) => self.apply_editor_warning(e),
                                     }
                                 }
                                 "t" if ctrl && !mods.alt && !mods.shift => {
@@ -529,9 +519,7 @@ impl CellEditor {
                                         viewport_pointer,
                                     ) {
                                         Ok(()) => handled_any = true,
-                                        Err(e) => {
-                                            self.apply_project_outcome(crate::scene_ui::status(e))
-                                        }
+                                        Err(e) => self.apply_editor_warning(e),
                                     }
                                 }
                                 "t" if mods.alt && !ctrl && !mods.shift => {
@@ -736,7 +724,7 @@ impl CellEditor {
             && self.project_controller.can_modify_project()
             && self.preview_error.is_none();
         if !valid {
-            self.apply_project_outcome(crate::scene_ui::status("场景或视口已改变，请重新创建"));
+            self.apply_editor_warning("场景或视口已改变，请重新创建");
             return true;
         }
         let (request, label) = create_request(kind, None, lease.transform);

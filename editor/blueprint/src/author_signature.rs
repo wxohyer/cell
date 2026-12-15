@@ -10,6 +10,58 @@ mod flow_output_shape;
 pub(crate) use flow_output_shape::{LocalSignatureSummary, local_wire_shapes};
 pub(crate) use flow_outputs::edit_graph_outputs;
 
+/// Resolve an optional declaration before generating the new node's typed signature.
+/// The caller supplies the current graph owner, never an identity inferred from the name.
+pub(crate) fn creation_binding(
+    document: cell_id::CellId,
+    target: GraphTarget,
+    template: NodeTemplate,
+    request: &cell_semantics::SemanticActionRequest,
+) -> Result<Option<NodeProperty>, ProjectCommandError> {
+    use crate::author_commands::{NODE_CREATE_INTERFACE_ARGUMENT, NODE_CREATE_VARIABLE_ARGUMENT};
+    let GraphTarget::Definition { definition, graph } = target;
+    let variable = request.arguments.get(NODE_CREATE_VARIABLE_ARGUMENT);
+    if let Some(interface) = request.arguments.get(NODE_CREATE_INTERFACE_ARGUMENT) {
+        let SemanticValue::Reference(reference) = interface else {
+            return Err(failure("complete interface reference required"));
+        };
+        if variable.is_some()
+            || !matches!(
+                template,
+                NodeTemplate::CallFunction | NodeTemplate::CallTask
+            )
+        {
+            return Err(failure("interface binding requires a single call target"));
+        }
+        return Ok(Some(NodeProperty::Export(Some(behavior::member_id(
+            reference,
+            document,
+            definition,
+            "interfaces",
+        )?))));
+    }
+    let Some(variable) = variable else {
+        return Ok(None);
+    };
+    let SemanticValue::Reference(variable) = variable else {
+        return Err(failure("complete variable reference required"));
+    };
+    Ok(Some(match template {
+        NodeTemplate::GetVariable | NodeTemplate::SetVariable => NodeProperty::Variable(Some(
+            behavior::member_id(variable, document, definition, "variables")?,
+        )),
+        NodeTemplate::GetLocal | NodeTemplate::SetLocal => {
+            let (owner, local) =
+                crate::local_authoring::local_target(document, definition, variable)?;
+            if owner != graph {
+                return Err(failure("local variable belongs to a different graph"));
+            }
+            NodeProperty::Local(Some(local))
+        }
+        _ => return Err(failure("variable access requires a variable node template")),
+    }))
+}
+
 /// 独立图编辑会话与含声明的 Project 共用数学表达式签名、引脚保留与连线清理规则。
 pub(crate) fn edit_graph_math_expression(
     editor: &mut BlueprintEditor,

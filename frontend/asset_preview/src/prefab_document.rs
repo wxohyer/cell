@@ -154,9 +154,9 @@ impl PrefabDocument {
         controller: &mut impl PreviewProjectPort,
         asset: AssetId,
         action: &UiAction,
-    ) -> bool {
+    ) -> Result<bool, String> {
         if !self.active {
-            return false;
+            return Ok(false);
         }
         let drag = ImageViewportAction::from_ui(action, self.viewport);
         let navigation = ViewportNavigationAction::from_ui(action, self.viewport);
@@ -178,16 +178,13 @@ impl PrefabDocument {
                     move_camera(&mut self.preview.orbit, size, drag.unwrap().intent()).map(|_| ())
                 }
             };
-            if let Err(error) = result {
-                self.error = Some(error.to_string());
-            }
-            return true;
+            return result.map(|()| true).map_err(|error| error.to_string());
         }
         if action.kind != UiActionKind::Activated {
-            return false;
+            return Ok(false);
         }
         let Some((_, name)) = self.commands.iter().find(|(id, _)| *id == action.source) else {
-            return false;
+            return Ok(false);
         };
         let result = match *name {
             "fit" => {
@@ -223,14 +220,12 @@ impl PrefabDocument {
                 .map_or(Err("预构建尚未就绪".into()), |data| {
                     self.preview.step_animation(data)
                 }),
-            _ => return false,
+            _ => return Ok(false),
         };
-        if let Err(error) = result {
-            self.error = Some(error);
-        }
+        result?;
         self.feedback_pending = true;
         self.sync(ui, controller, asset, true);
-        true
+        Ok(true)
     }
     pub fn tick(&mut self, ui: &mut DeclarativeUi, dt: f32) {
         if !self.active {
@@ -333,6 +328,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn prefab_rejected_playback_returns_warning_without_overwriting_preview_state() {
+        use cell_id::IdGeneratorExt;
+        let mut ui = DeclarativeUi::new_with_theme(
+            "<VBox/>",
+            "",
+            &eui::WidgetFactoryRegistry::new(),
+            Default::default(),
+            eui::Theme::default(),
+            eui::FontAtlas::default(),
+        )
+        .unwrap();
+        let (_, mut document) = PrefabDocument::new();
+        document.active = true;
+        let play = document
+            .commands
+            .iter()
+            .find(|(_, key)| *key == "play")
+            .unwrap()
+            .0;
+        let mut port = crate::asset_document::tests::Port::default();
+        let result = document.action(
+            &mut ui,
+            &mut port,
+            cell_id::SystemIdGenerator.generate(),
+            &UiAction::new(play, UiActionKind::Activated),
+        );
+        assert_eq!(result.unwrap_err(), "预构建尚未就绪");
+        assert!(document.error.is_none());
+        assert!(!document.feedback_pending());
     }
 
     #[test]

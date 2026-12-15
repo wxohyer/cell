@@ -562,9 +562,9 @@ impl MaterialDocument {
         controller: &mut impl PreviewProjectPort,
         asset: AssetId,
         action: &UiAction,
-    ) -> bool {
+    ) -> Result<bool, String> {
         if !self.active {
-            return false;
+            return Ok(false);
         }
         if action.source == self.model_select && action.kind == UiActionKind::SelectionChanged {
             let UiActionValue::Selection {
@@ -572,7 +572,7 @@ impl MaterialDocument {
                 ..
             } = &action.value
             else {
-                return false;
+                return Ok(false);
             };
             let (shape, model) = match key.as_str() {
                 "sphere" => (PreviewShape::Sphere, None),
@@ -582,10 +582,10 @@ impl MaterialDocument {
                         .strip_prefix("model:")
                         .and_then(|value| value.parse::<AssetId>().ok())
                     else {
-                        return false;
+                        return Ok(false);
                     };
                     if !self.models.iter().any(|(candidate, _)| *candidate == id) {
-                        return false;
+                        return Ok(false);
                     }
                     (PreviewShape::Model, Some(id))
                 }
@@ -604,7 +604,7 @@ impl MaterialDocument {
                 }
                 controller.request_material_preview(asset, model);
             }
-            return true;
+            return Ok(true);
         }
         #[cfg(feature = "pathtrace")]
         if action.source == self.trace
@@ -613,14 +613,14 @@ impl MaterialDocument {
         {
             self.preview.set_trace_enabled(value);
             self.feedback_pending = true;
-            return true;
+            return Ok(true);
         }
         if action.source == self.ground
             && action.kind == UiActionKind::ValueChanged
             && let UiActionValue::Bool(value) = action.value
         {
             self.preview.set_ground(value);
-            return true;
+            return Ok(true);
         }
         if action.kind == UiActionKind::Activated
             && let Some((_, command)) = self.commands.iter().find(|(id, _)| *id == action.source)
@@ -636,10 +636,10 @@ impl MaterialDocument {
                     self.preview.clear_resources();
                     controller.retry_material_preview(asset, self.selected_model);
                 }
-                _ => return false,
+                _ => return Ok(false),
             }
             self.preview.set_exposure(2_f32.powf(self.exposure_ev));
-            return true;
+            return Ok(true);
         }
         let drag = ImageViewportAction::from_ui(action, self.viewport);
         let navigation = ViewportNavigationAction::from_ui(action, self.viewport);
@@ -668,12 +668,9 @@ impl MaterialDocument {
                 )
                 .map(|_| ()),
             };
-            if let Err(error) = result {
-                self.set_message(ui, error.to_string());
-            }
-            return true;
+            return result.map(|()| true).map_err(|error| error.to_string());
         }
-        false
+        Ok(false)
     }
 
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {

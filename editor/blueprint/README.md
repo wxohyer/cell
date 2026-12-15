@@ -71,6 +71,10 @@ Slot 初值。已有节点或公开接口仍引用目标时，提交校验会拒
 或 SetVariable 可将输入或输出提升为新实例变量。声明、节点和连线在同一条历史记录中生效。
 输出提升仅连接数据，Set 的执行路径由作者安排。
 
+独立 Program 在 `blueprint.node_create` 中传入 `blueprint.interface` 完整引用，可创建绑定当前 Definition
+内声明的调用节点。普通函数和纯函数使用 `CallFunction`，异步任务使用 `CallTask`。位置、绑定与签名引脚
+在同一条命令中提交，引用不能与 `blueprint.variable` 同时使用。
+
 独立 Program 的 `blueprint.node_create` 可以通过可选的 `blueprint.variable` 参数创建已经
 绑定实例变量的读取或写入节点。参数为当前 Definition 的完整 `blueprint.variable` 成员引用，
 节点类型为 `blueprint.program.get_variable` 或 `blueprint.program.set_variable`。命令从当前作者

@@ -2,6 +2,7 @@
 
 use std::{cell::Cell, collections::HashMap, ops::Range};
 
+use cell_icons::IconRef;
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
@@ -104,12 +105,32 @@ pub struct TreeGridRow {
     parent: Option<TreeGridRowId>,
     cells: Vec<String>,
     marker: Option<(usize, super::ThemedMarker)>,
+    icons: Option<Box<RowIcons>>,
     emphasized: bool,
     expanded: bool,
     has_children: bool,
 }
 
+#[derive(Clone, Debug, Default)]
+struct RowIcons {
+    leading: Option<IconRef>,
+    action: Option<(String, IconRef)>,
+}
+
 impl TreeGridRow {
+    /// 在首列展开箭头和文字之间绘制图标。点击图标与点击行文字相同。
+    pub fn with_icon(mut self, icon: IconRef) -> Self {
+        self.icons.get_or_insert_with(Default::default).leading = Some(icon);
+        self
+    }
+
+    /// 悬停本行时，在首列右端显示图标按钮。点击只发出带行 ID 与指定键的
+    /// Activated，不改变选择或展开状态；无需预先提供子行。
+    pub fn with_hover_action(mut self, key: impl Into<String>, icon: IconRef) -> Self {
+        self.icons.get_or_insert_with(Default::default).action = Some((key.into(), icon));
+        self
+    }
+
     /// 为本行指定一个带色标的列。重复调用会移动色标，空缺列不绘制。
     pub fn with_cell_marker(mut self, column: usize, marker: super::ThemedMarker) -> Self {
         self.marker = (column < self.cells.len()).then_some((column, marker));
@@ -129,6 +150,7 @@ impl TreeGridRow {
             parent: None,
             cells: cells.into_iter().map(Into::into).collect(),
             marker: None,
+            icons: None,
             emphasized: false,
             expanded: false,
             has_children: false,
@@ -945,6 +967,26 @@ impl Widget for TreeGrid {
 }
 
 impl WidgetSurface for TreeGrid {
+    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
+        let editing = self.inline_position();
+        for position in self.visible_range(collector.clip()) {
+            if Some(position) == editing {
+                continue;
+            }
+            if let Some(row) = self.rows.at(position)
+                && row.data.icons.is_some()
+            {
+                let icons = self.row_icons(row, self.row_rect(position));
+                if let Some((icon, bounds)) = icons.leading {
+                    collector.request(icon, bounds);
+                }
+                if let Some((icon, bounds)) = icons.action {
+                    collector.request(icon, paint::action_icon_rect(bounds));
+                }
+            }
+        }
+    }
+
     fn surface_paint_bounds(&self, _font_scale: f32) -> Option<Rect> {
         Some(self.bounds)
     }

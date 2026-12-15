@@ -2495,7 +2495,7 @@ mod tests {
         let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
         let geometry = views.canvas_geometry().unwrap();
         let point = geometry.bounds.min + Vec2::new(200., 200.);
-        let pan = Vec2::new(18., -24.);
+        let pan = Vec2::new(18., 24.);
         assert!(views.navigate_canvas(&mut scene, point, pan, 1., true));
         let (origin, scale) = scene
             .root()
@@ -2503,7 +2503,7 @@ mod tests {
             .downcast_ref::<View>()
             .unwrap()
             .transform(&graph);
-        assert_eq!(origin, geometry.origin + pan);
+        assert!((origin - geometry.origin - pan * 0.65).length() < 0.001);
         assert_eq!(scale, geometry.scale);
         assert!(views.take_edit_actions().is_empty());
         assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
@@ -2556,7 +2556,7 @@ mod tests {
         assert!(views.navigate_canvas(
             &mut scene,
             Vec2::new(200., 200.),
-            Vec2::new(18., -24.),
+            Vec2::new(18., 24.),
             1.,
             true
         ));
@@ -2568,12 +2568,13 @@ mod tests {
         views.tick_pan_inertia(&mut scene, 1. / 60.);
         let frame = scene.update(size, Default::default());
         let after = scene.root().as_any().downcast_ref::<View>().unwrap().camera.pan;
-        assert!(after.x > before.x && after.y < before.y);
+        assert!(after.x > before.x && after.y > before.y);
         assert!(frame.mesh_changed);
         assert_eq!(frame.timings.layout_passes, 0);
         assert!(views.pan_inertia_active());
-        for _ in 0..30 {
-            views.tick_pan_inertia(&mut scene, 0.1);
+        // 按实际帧率推进两秒。惯性积分会将单帧时间截断到 50 ms。
+        for _ in 0..120 {
+            views.tick_pan_inertia(&mut scene, 1. / 60.);
         }
         assert!(!views.pan_inertia_active());
         scene.update(size, Default::default());
@@ -2588,12 +2589,19 @@ mod tests {
     fn semantic_pan_keeps_gliding_after_navigation_input_stops() {
         let (views, mut scene, _, _, _) = editable_fixture(Kind::Canvas);
         let point = Vec2::new(200., 200.);
-        let pan = Vec2::new(18., -24.);
+        let pan = Vec2::new(18., 24.);
         assert!(views.navigate_canvas(&mut scene, point, pan, 1., true));
         let direct = scene.root().as_any().downcast_ref::<View>().unwrap().camera.pan;
         views.tick_pan_inertia(&mut scene, 1. / 60.);
         let after_release = scene.root().as_any().downcast_ref::<View>().unwrap().camera.pan;
-        assert!(after_release.x > direct.x && after_release.y < direct.y);
+        assert!(after_release.x > direct.x && after_release.y > direct.y);
+        assert!((after_release - direct).length() < pan.length() * 0.12);
+        for _ in 0..120 {
+            views.tick_pan_inertia(&mut scene, 1. / 60.);
+        }
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert!((view.camera.pan - direct).length() < pan.length() * 1.25);
+        assert!(!views.pan_inertia_active());
     }
     #[test]
     fn execution_pin_paint_and_hit_use_separate_directional_rows_at_every_zoom() {
@@ -3813,7 +3821,43 @@ mod tests {
             )
             .unwrap();
             let point = row.max - Vec2::new(18., 12.) * geometry.scale;
+            if template == NodeTemplate::Branch {
+                let label = row.min + Vec2::new(30., 12.) * geometry.scale;
+                pointer_event(&mut scene, label, PointerEventKind::Move, false);
+                let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+                assert!(view.hover.hovered_value.is_none());
+                assert!(view.hover.hovered_node.is_none());
+                pointer_event(&mut scene, label, PointerEventKind::Down, false);
+                let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+                assert!(view.interaction.gesture.is_none());
+                assert!(!view.vfx.has_node_grab());
+                pointer_event(&mut scene, label, PointerEventKind::Up, false);
+                assert!(views.take_edit_actions().is_empty());
+
+                // 在开关上按下后拖出，不能转成节点拖动或提交切换。
+                pointer_event(&mut scene, point, PointerEventKind::Move, false);
+                let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+                assert_eq!(view.hover.hovered_value, Some(node));
+                pointer_event(&mut scene, point, PointerEventKind::Down, false);
+                pointer_event(&mut scene, label, PointerEventKind::Move, false);
+                let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+                assert_eq!(view.node_position(target), target.position);
+                assert!(!view.vfx.has_node_grab());
+                pointer_event(&mut scene, label, PointerEventKind::Up, false);
+                assert!(views.take_edit_actions().is_empty());
+            }
             pointer_event(&mut scene, point, PointerEventKind::Down, false);
+            if template == NodeTemplate::Branch {
+                let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+                assert!(matches!(
+                    view.interaction.gesture,
+                    Some(Gesture::BooleanSwitch { .. })
+                ));
+                assert!(!view.vfx.has_node_grab());
+                assert_eq!(views.state.borrow().selection.selected, None);
+                assert!(views.take_actions().is_empty());
+                assert!(views.take_selection_actions().is_empty());
+            }
             assert!(views.take_edit_actions().is_empty());
             pointer_event(&mut scene, point, PointerEventKind::Up, false);
             let view = scene.root().as_any().downcast_ref::<View>().unwrap();
@@ -4143,6 +4187,20 @@ mod camera_ux_tests {
             assert!(view.canvas_pan_bounds(&graph).is_some());
         }
 
+        // 图能放下时保留整图，放大后两端仍可抵达。
+        for zoom in [1., 3.] {
+            scene.with_widget_mut(scene.root().id(), |widget| {
+                let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+                view.camera.zoom = zoom;
+                let (origin, scale) = view.transform(&graph);
+                let art = view.content_bounds_document(&graph).unwrap();
+                let (lo, hi) = view.canvas_pan_bounds(&graph).unwrap();
+                let (left, right) = if zoom == 1. { (lo, hi) } else { (hi, lo) };
+                assert!((origin.x + left.x + art.min.x * scale - 32.).abs() < 0.01);
+                assert!((origin.x + right.x + art.max.x * scale - 768.).abs() < 0.01);
+                view.camera.zoom = 1.;
+            });
+        }
         // 连续大幅向右平移超出节点包围框安全边界，验证橡皮筋阻尼与回弹。
         let center = Vec2::new(400., 300.);
         for _ in 0..8 {
@@ -4381,8 +4439,8 @@ mod camera_ux_tests {
         }
         {
             let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-            assert_eq!(view.camera.pan_target, Some(Vec2::ZERO));
-            assert_eq!(view.camera.zoom_target, Some(1.0));
+            assert!(view.camera.pan_target.is_some());
+            assert!(view.camera.zoom_target.is_some());
         }
 
         // 清空动画后测试 F 快捷键：有选中节点时平滑聚焦到选中节点，无选中时平滑全览。
@@ -4390,7 +4448,7 @@ mod camera_ux_tests {
             let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
             view.camera.cancel_animations();
             view.camera.pan = Vec2::new(1500., 900.);
-            view.camera.zoom = 1.4;
+            view.camera.zoom = 0.25;
         });
         views.set_selections(&[first], Some(first));
         scene.update_with_event(
@@ -4409,6 +4467,21 @@ mod camera_ux_tests {
             assert_eq!(view.camera.focus_pulse.map(|(id, _)| id), Some(first));
         }
 
+        for _ in 0..100 {
+            views.tick_pan_inertia(&mut scene, 1. / 60.);
+        }
+        {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let (origin, scale) = view.transform(&graph);
+            let rect = view.node_rect(graph.node(first).unwrap(), origin, scale);
+            assert!((scale - 1.5).abs() < 0.001);
+            assert!(((rect.min + rect.max) * 0.5 - Vec2::new(400., 300.)).length() < 0.1);
+            assert_eq!(view.pan_overscroll(&graph), Vec2::ZERO);
+        }
+        scene.with_widget_mut(scene.root().id(), |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.camera.zoom = 6.;
+        });
         views.set_selections(&[], None);
         scene.update_with_event(
             Vec2::new(800., 600.),
@@ -4422,8 +4495,17 @@ mod camera_ux_tests {
         );
         {
             let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-            assert_eq!(view.camera.pan_target, Some(Vec2::ZERO));
-            assert_eq!(view.camera.zoom_target, Some(1.0));
+            assert!(view.camera.pan_target.is_some());
+            assert!(view.camera.zoom_target.is_some());
         }
+        for _ in 0..100 {
+            views.tick_pan_inertia(&mut scene, 1. / 60.);
+        }
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let (origin, scale) = view.transform(&graph);
+        let content = view.content_bounds_document(&graph).unwrap();
+        let center = origin + (content.min + content.max) * (scale * 0.5);
+        assert!((center - Vec2::new(400., 300.)).length() < 0.1);
+        assert!((content.width() * scale - 720.).abs() < 0.1);
     }
 }

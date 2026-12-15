@@ -38,6 +38,17 @@ impl BlueprintViews {
         let s = self.state.borrow();
         s.current_operation_error().map(str::to_owned)
     }
+    pub fn take_sequence_advisory(&self) -> Option<&'static str> {
+        let s = self.state.borrow();
+        let document = s
+            .author
+            .document
+            .as_ref()
+            .filter(|_| !s.author.presentation_suspended);
+        s.sequence_advisory
+            .borrow_mut()
+            .take_message(document, s.selection.selected)
+    }
     pub fn take_ui_feedback(&self) -> Vec<String> {
         std::mem::take(&mut self.state.borrow_mut().ui_feedback)
     }
@@ -242,7 +253,9 @@ impl BlueprintViews {
                             | Gesture::Disconnect { .. }
                             | Gesture::DisconnectWire { .. },
                         ) => true,
-                        Some(Gesture::SpawnNode { .. }) | None => false,
+                        Some(Gesture::SpawnNode { .. } | Gesture::BooleanSwitch { .. }) | None => {
+                            false
+                        }
                     };
                     let deferred = view.interaction.deferred_drag.as_ref().is_some_and(|draft| {
                         !draft.released && draft.position() != draft.expected.position

@@ -606,9 +606,9 @@ impl EffectDocument {
         _controller: &mut impl PreviewProjectPort,
         _asset: AssetId,
         action: &UiAction,
-    ) -> bool {
+    ) -> Result<bool, String> {
         if !self.active {
-            return false;
+            return Ok(false);
         }
 
         let drag = ImageViewportAction::from_ui(action, self.viewport);
@@ -639,13 +639,10 @@ impl EffectDocument {
                 )
                 .map(|_| ()),
             };
-            if let Err(e) = result {
-                self.error = Some(e.to_string());
-            }
-            return true;
+            return result.map(|()| true).map_err(|error| error.to_string());
         }
 
-        false
+        Ok(false)
     }
 
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {

@@ -234,6 +234,10 @@ impl CellEditor {
         self.wait_for_project_task_for_test();
     }
 
+    pub(super) fn apply_editor_warning(&mut self, message: impl Into<String>) {
+        self.apply_project_outcome(crate::scene_ui::warning(message));
+    }
+
     pub(super) fn apply_project_outcome(&mut self, mut outcome: ProjectControllerOutcome) {
         if let Some(owner) = outcome.ui_projection_rejected
             && self
@@ -243,6 +247,28 @@ impl CellEditor {
                 == Some(owner)
         {
             self.author_views.discard_pending_canvas_inspector_preview();
+        }
+        // 打开、保存、导入和蓝图错误各有带来源校验的专属消息入口。
+        let editor_failure = outcome.error_code.is_some()
+            && outcome.project_open.is_none()
+            && !outcome.project_save_completed
+            && !outcome.scene_import_completed
+            && outcome.blueprint_failure.is_none()
+            && outcome.ui_projection_rejected.is_none_or(|owner| {
+                self.project_controller
+                    .current_project_id()
+                    .zip(self.project_controller.active_ui_asset())
+                    == Some(owner)
+            });
+        #[cfg(target_arch = "wasm32")]
+        let editor_failure = editor_failure && !self.project_import_running;
+        if (outcome.editor_warning || editor_failure) && !outcome.status.is_empty() {
+            let kind = if editor_failure {
+                eui::MessageKind::Error
+            } else {
+                eui::MessageKind::Warning
+            };
+            self.show_project_message("editor-operation", &outcome.status, kind, false);
         }
         self.observe_project_switch(&mut outcome);
         #[cfg(not(target_arch = "wasm32"))]
@@ -276,8 +302,7 @@ impl CellEditor {
             outcome.status.clone_from(&message);
             self.project_controller
                 .invalidate_blueprint_operation_availability();
-            self.blueprint_views
-                .set_operation_feedback(Some(owner), Some(message));
+            self.show_blueprint_warning(Some(owner), &message);
         }
         if outcome.error_code.is_none() && outcome.restore_browser_state {
             self.blueprint_views.set_operation_feedback(None, None);
@@ -730,7 +755,7 @@ impl CellEditor {
                 } if valid(curve.target, revision) => match catalog_token {
                     Some(token) => match self.plot_author.valid_context(token) {
                         Some(c) => self.project_controller.ui_create_plot_curve(Some(c), curve),
-                        None => crate::scene_ui::status("函数目录来源已变化，请重新读取"),
+                        None => crate::scene_ui::warning("函数目录来源已变化，请重新读取"),
                     },
                     None => self.project_controller.ui_create_plot_curve(None, curve),
                 },
@@ -744,7 +769,7 @@ impl CellEditor {
                             Some(context) => self
                                 .project_controller
                                 .ui_set_plot_curve_from_context(context, curve),
-                            None => crate::scene_ui::status("函数目录来源已变化，请重新读取"),
+                            None => crate::scene_ui::warning("函数目录来源已变化，请重新读取"),
                         }
                     } else {
                         self.project_controller.ui_set_plot_curve(curve)
@@ -763,7 +788,7 @@ impl CellEditor {
                             self.author_views.clear_plot_function_catalog();
                             crate::scene_ui::status("正在重新读取函数目录…")
                         }
-                        Err(error) => crate::scene_ui::status(&error),
+                        Err(error) => crate::scene_ui::warning(&error),
                     }
                 }
                 UiAuthorAction::SetSlot {
@@ -778,19 +803,15 @@ impl CellEditor {
                     self.project_controller.ui_select_node(node);
                     self.project_controller.ui_set_layout(slot)
                 }
-                _ => crate::scene_ui::status("UI 文档或布局已变化，请重新操作"),
+                _ => crate::scene_ui::warning("UI 文档或布局已变化，请重新操作"),
             };
-            dispatched = Some(
-                if outcome.error_code.is_some()
-                    || outcome.status == "UI 文档或布局已变化，请重新操作"
-                {
-                    UiInspectorDispatchResult::Rejected(outcome.status.clone())
-                } else if self.project_controller.has_pending_operation() {
-                    UiInspectorDispatchResult::Pending
-                } else {
-                    UiInspectorDispatchResult::Completed
-                },
-            );
+            dispatched = Some(if outcome.error_code.is_some() || outcome.editor_warning {
+                UiInspectorDispatchResult::Rejected(outcome.status.clone())
+            } else if self.project_controller.has_pending_operation() {
+                UiInspectorDispatchResult::Pending
+            } else {
+                UiInspectorDispatchResult::Completed
+            });
             self.apply_project_outcome(outcome);
             if canvas_placement && !matches!(dispatched, Some(UiInspectorDispatchResult::Pending)) {
                 self.author_views.discard_pending_canvas_inspector_preview();

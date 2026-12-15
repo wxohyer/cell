@@ -370,6 +370,8 @@ pub enum PreviewPixelsChange {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProjectControllerOutcome {
+    /// 本次编辑操作的即时警告，使用工作台 Message，不改变命令回执语义。
+    pub(crate) editor_warning: bool,
     /// P0 observer identity only; never participates in author state or input policy.
     pub(crate) authoring_trace: Option<crate::authoring_diagnostics::Trace>,
     pub status: String,

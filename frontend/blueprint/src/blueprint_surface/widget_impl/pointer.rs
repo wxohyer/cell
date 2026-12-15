@@ -12,8 +12,10 @@ impl View {
         document: &Arc<BlueprintEditor>,
     ) {
         if matches!(self.kind, Kind::Canvas) {
-            if matches!(self.interaction.gesture, Some(Gesture::SpawnNode { .. }))
-                && matches!(pointer.phase, PointerPhase::Begin | PointerPhase::End)
+            if matches!(
+                self.interaction.gesture,
+                Some(Gesture::SpawnNode { .. } | Gesture::BooleanSwitch { .. })
+            ) && matches!(pointer.phase, PointerPhase::Begin | PointerPhase::End)
                 && pointer.button != eui::PointerButton::Primary
             {
                 ctx.stop_propagation();
@@ -208,7 +210,8 @@ impl View {
                     }
                     *end = point;
                 }
-                Gesture::SpawnNode { start, dragged, .. } => {
+                Gesture::SpawnNode { start, dragged, .. }
+                | Gesture::BooleanSwitch { start, dragged, .. } => {
                     *dragged |= (point - *start).length_squared() >= 16.;
                 }
                 Gesture::Disconnect { .. } | Gesture::DisconnectWire { .. } => {}

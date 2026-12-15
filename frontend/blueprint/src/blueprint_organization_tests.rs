@@ -1112,7 +1112,10 @@ fn secondary_drag_keeps_pan_and_does_not_open_the_organization_menu() {
     assert!(views.state.borrow().org.organization_menu.is_none());
     assert!(views.take_edit_actions().is_empty());
     let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-    assert_eq!(view.camera.pan, Vec2::new(-40., -30.));
+    // 初始位置贴近左上边界，向外拖动应触发阻尼和回弹。
+    assert!((-40.0..0.0).contains(&view.camera.pan.x));
+    assert!((-30.0..0.0).contains(&view.camera.pan.y));
+    assert!(view.camera.pan_bouncing);
 }
 
 #[test]

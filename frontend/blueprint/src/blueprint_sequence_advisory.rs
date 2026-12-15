@@ -11,7 +11,20 @@ pub(super) struct CachedAdvisory {
 }
 
 impl CachedAdvisory {
-    pub(super) fn message(
+    pub(super) fn take_message(
+        &mut self,
+        document: Option<&Arc<BlueprintEditor>>,
+        selection: Option<NodeId>,
+    ) -> Option<&'static str> {
+        let (Some(document), Some(id)) = (document, selection) else {
+            *self = Self::default();
+            return None;
+        };
+        let already_shown = self.selection == selection && self.warning.is_some();
+        self.message(document, id).filter(|_| !already_shown)
+    }
+
+    fn message(
         &mut self,
         document: &Arc<BlueprintEditor>,
         selection: NodeId,
@@ -91,6 +104,24 @@ mod tests {
         };
         graph.connections = vec![edge(second, emit), edge(first, wait)];
         assert!(direct_wait_before_emit(&graph, sequence));
+        let mut advisory = CachedAdvisory::default();
+        let snapshot = Arc::new(graph.clone());
+        assert!(
+            advisory
+                .take_message(Some(&snapshot), Some(sequence))
+                .is_some()
+        );
+        assert!(
+            advisory
+                .take_message(Some(&snapshot), Some(sequence))
+                .is_none()
+        );
+        assert!(advisory.take_message(Some(&snapshot), None).is_none());
+        assert!(
+            advisory
+                .take_message(Some(&snapshot), Some(sequence))
+                .is_some()
+        );
         graph.connections.swap(0, 1);
         assert!(direct_wait_before_emit(&graph, sequence));
         graph.connections = vec![edge(first, emit), edge(second, wait)];

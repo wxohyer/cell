@@ -316,27 +316,27 @@ impl EditorDocuments {
         ui: &mut DeclarativeUi,
         controller: &mut ProjectController,
         action: &UiAction,
-    ) -> bool {
+    ) -> Result<bool, String> {
         if let Some(dialog) = &mut self.effect_bindings
             && dialog.action(ui, controller, action)
         {
-            return true;
+            return Ok(true);
         }
         let Some(record) = self
             .active
             .as_ref()
             .and_then(|key| self.records.get_mut(key))
         else {
-            return false;
+            return Ok(false);
         };
 
         if record.spatial_logic_active() {
-            return false;
+            return Ok(false);
         }
         if let Surface::Preview(document) = &mut record.surface {
             document.action(ui, controller, record.asset, action)
         } else {
-            false
+            Ok(false)
         }
     }
 

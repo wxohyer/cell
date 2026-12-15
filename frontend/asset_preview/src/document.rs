@@ -67,34 +67,32 @@ impl PreviewDocument {
             Self::Prefab(view) => view.sync(ui, port, asset, active),
         }
     }
+    /// 返回是否已处理。操作被拒绝时，Host 消费该动作并通过 Message 提示，
+    /// 文档保留预览来源、加载状态和渲染诊断。
     pub fn action(
         &mut self,
         ui: &mut DeclarativeUi,
         port: &mut impl PreviewProjectPort,
         asset: AssetId,
         action: &UiAction,
-    ) -> bool {
-        if let Self::Asset(view) = self {
-            return view.action(ui, action);
-        }
-        let (handled, viewport, resync) = match self {
-            Self::RenderRecipe(view) => {
-                (view.action(ui, port, asset, action), view.viewport, false)
+    ) -> Result<bool, String> {
+        match self {
+            Self::RenderRecipe(view) => view.action(ui, port, asset, action),
+            Self::Asset(view) => Ok(view.action(ui, action)),
+            Self::Effect(view) => view.action(ui, port, asset, action),
+            Self::Model(view) => view.action(ui, port, asset, action),
+            Self::Material(view) => {
+                let handled = view.action(ui, port, asset, action)?;
+                if handled
+                    && ImageViewportAction::from_ui(action, view.viewport).is_none()
+                    && ViewportNavigationAction::from_ui(action, view.viewport).is_none()
+                {
+                    view.sync(ui, port, asset, true);
+                }
+                Ok(handled)
             }
-            Self::Asset(_) => unreachable!(),
-            Self::Effect(view) => (view.action(ui, port, asset, action), view.viewport, false),
-            Self::Model(view) => return view.action(ui, port, asset, action),
-            Self::Material(view) => (view.action(ui, port, asset, action), view.viewport, true),
-            Self::Prefab(view) => (view.action(ui, port, asset, action), view.viewport, false),
-        };
-        if handled
-            && resync
-            && ImageViewportAction::from_ui(action, viewport).is_none()
-            && ViewportNavigationAction::from_ui(action, viewport).is_none()
-        {
-            self.sync(ui, port, asset, true);
+            Self::Prefab(view) => view.action(ui, port, asset, action),
         }
-        handled
     }
     pub fn tick(&mut self, ui: &mut DeclarativeUi, dt: f32) {
         match self {

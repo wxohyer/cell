@@ -2022,7 +2022,7 @@ mod tests {
         }
     }
     #[test]
-    fn canvas_only_displays_feedback_for_an_operation_error() {
+    fn operation_error_keeps_accessibility_without_a_canvas_banner() {
         let (views, mut scene) = fixture();
         let context = views.operation_owner_context().unwrap();
         views.set_operation_availability(Default::default());
@@ -2050,11 +2050,11 @@ mod tests {
             scene.root().semantics().description.as_deref(),
             Some("无法连接：引脚类型不兼容")
         );
-        assert!(frame.mesh.vertices.iter().any(|v| v.color
+        assert!(!frame.mesh.vertices.iter().any(|v| v.color
             == eui::ThemePalette::blend(p.surface, p.danger, 0.07)
             && contains(expanded, v.pos)));
         assert!(
-            frame
+            !frame
                 .mesh
                 .glyphs
                 .iter()

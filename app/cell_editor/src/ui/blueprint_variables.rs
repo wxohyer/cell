@@ -35,9 +35,22 @@ impl VariableTree {
 impl CellEditor {
     fn variable_drop_geometry(&self) -> Option<crate::blueprint_surface::CanvasGeometry> {
         let tree = self.variable_tree.as_ref()?;
+        self.member_drop_geometry(
+            "blueprint-variables",
+            tree.generation,
+            tree.panel.context()?,
+        )
+    }
+
+    pub(super) fn member_drop_geometry(
+        &self,
+        view: &str,
+        generation: u64,
+        source: DeclarationContext,
+    ) -> Option<crate::blueprint_surface::CanvasGeometry> {
         let controller = &self.project_controller;
-        if tree.generation != controller.application_session_generation()
-            || !self.tool_view_visible("blueprint-variables")
+        if generation != controller.application_session_generation()
+            || !self.tool_view_visible(view)
             || !controller.standalone_blueprint_document()
             || !self.editor_area_visible()
             || self.application_run_ui.running()
@@ -51,13 +64,20 @@ impl CellEditor {
         }
         let context = controller.blueprint_edit_context()?;
         self.blueprint_views.canvas_geometry().filter(|geometry| {
-            geometry.context == context
-                && tree
-                    .panel
-                    .context()
-                    .and_then(|source| source.graph_context())
-                    == Some(context)
+            geometry.context == context && source.graph_context() == Some(context)
         })
+    }
+
+    pub(super) fn member_drop_point_available(&self, point: math::Vec2) -> bool {
+        self.editor_documents
+            .canvas_point_available(&self.declarative, point)
+            && self
+                .declarative
+                .runtime()
+                .scene()
+                .overlay_manager()
+                .topmost_blocking(point)
+                .is_none()
     }
 
     pub(super) fn sync_variable_drop_geometry(&mut self, focused: bool) {
@@ -78,16 +98,7 @@ impl CellEditor {
         };
         for drop in tree.panel.take_variable_drops() {
             if self.variable_drop_geometry() == Some(drop.geometry)
-                && self
-                    .editor_documents
-                    .canvas_point_available(&self.declarative, drop.point)
-                && self
-                    .declarative
-                    .runtime()
-                    .scene()
-                    .overlay_manager()
-                    .topmost_blocking(drop.point)
-                    .is_none()
+                && self.member_drop_point_available(drop.point)
                 && self
                     .blueprint_views
                     .drop_variable(drop, self.declarative.runtime_mut().scene_mut())

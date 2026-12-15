@@ -627,9 +627,17 @@ impl CellEditor {
             let result = draft.write_candidate().and_then(|()| {
                 effect.preview_particle_transform(Some(&draft.definition), Some(feedback.clone()))
             });
-            // 无效输入保持最近有效的画面，并提示当前不能确认。
+            // 输入中的数值校验由变换工具提示，保留最近一次有效画面。
             if let Err(error) = result {
-                effect.set_particle_transform_feedback(format!("{feedback} · {error}"));
+                effect.set_particle_transform_feedback(feedback);
+                if draft.transform.value().is_ok() {
+                    self.show_project_message(
+                        "editor-operation",
+                        error,
+                        eui::MessageKind::Warning,
+                        false,
+                    );
+                }
             }
         }
     }
@@ -664,12 +672,7 @@ impl CellEditor {
                     self.dispatch_particle_author_decision(asset, decision);
                 }
             }
-            Err(error) => {
-                if let Some(effect) = self.editor_documents.active_effect_mut() {
-                    let feedback = draft.transform.feedback().replace('\n', " · ");
-                    effect.set_particle_transform_feedback(format!("{feedback} · {error}"));
-                }
-            }
+            Err(error) => self.apply_editor_warning(error),
         }
         true
     }
@@ -742,9 +745,7 @@ impl CellEditor {
                 }
             };
             return result.unwrap_or_else(|error| {
-                self.particle_workbench
-                    .inspector
-                    .report_error(&mut self.declarative, error);
+                self.apply_editor_warning(error);
                 true
             });
         }

@@ -28,6 +28,46 @@ impl FunctionTree {
 }
 
 impl CellEditor {
+    fn function_drop_geometry(&self) -> Option<crate::blueprint_surface::CanvasGeometry> {
+        let tree = self.function_tree.as_ref()?;
+        if !self
+            .project_controller
+            .blueprint_declaration_semantics_current()
+        {
+            return None;
+        }
+        self.member_drop_geometry(
+            "blueprint-functions",
+            tree.generation,
+            tree.panel.context()?,
+        )
+    }
+
+    pub(in crate::ui) fn sync_function_drop_geometry(&mut self, focused: bool) {
+        let geometry = focused.then(|| self.function_drop_geometry()).flatten();
+        if let Some(tree) = &mut self.function_tree {
+            tree.panel
+                .set_drop_geometry(&mut self.declarative, geometry);
+        }
+    }
+
+    pub(in crate::ui) fn process_blueprint_function_drops(&mut self) -> bool {
+        let Some(tree) = &mut self.function_tree else {
+            return false;
+        };
+        for drop in tree.panel.take_drops() {
+            if self.function_drop_geometry() == Some(drop.geometry)
+                && self.member_drop_point_available(drop.point)
+                && self
+                    .blueprint_views
+                    .drop_function(drop, self.declarative.runtime_mut().scene_mut())
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     pub(in crate::ui) fn sync_function_tree(&mut self, host: WidgetId) {
         let visible = self.tool_view_visible("blueprint-functions");
         let generation = self.project_controller.application_session_generation();

@@ -10,6 +10,7 @@ use crate::{BlueprintEditor, BlueprintNodeRegistry, BlueprintPinId, NodeId, Node
 
 pub const INPUT_EVENT_CREATE_ACTION: &str = "blueprint.input_event_create";
 pub const KEY_EVENT_SET_MODIFIERS_ACTION: &str = "blueprint.key_event_set_modifiers";
+pub(crate) const NODE_CREATE_INTERFACE_ARGUMENT: &str = "blueprint.interface";
 pub(crate) const NODE_CREATE_VARIABLE_ARGUMENT: &str = "blueprint.variable";
 pub(crate) const KEY_EVENT_MODIFIER_ARGUMENTS: [&str; 4] = [
     "blueprint.input_command",
@@ -17,6 +18,15 @@ pub(crate) const KEY_EVENT_MODIFIER_ARGUMENTS: [&str; 4] = [
     "blueprint.input_alt",
     "blueprint.input_shift",
 ];
+
+pub(crate) fn has_creation_binding(request: &cell_semantics::SemanticActionRequest) -> bool {
+    request
+        .arguments
+        .contains_key(NODE_CREATE_VARIABLE_ARGUMENT)
+        || request
+            .arguments
+            .contains_key(NODE_CREATE_INTERFACE_ARGUMENT)
+}
 
 /// The new endpoint or data required by a connected node creation.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +59,11 @@ pub enum BlueprintEditKind {
         node: NodeId,
         pin: BlueprintPinId,
         binding: ConnectedBinding,
+    },
+    CreateInterfaceCall {
+        template: NodeTemplate,
+        interface: SemanticRef,
+        position: Vec2,
     },
     CreateVariableAccess {
         template: NodeTemplate,
@@ -321,6 +336,9 @@ impl BlueprintAuthorPlan {
             | BlueprintEditKind::CreateConnected {
                 template, position, ..
             }
+            | BlueprintEditKind::CreateInterfaceCall {
+                template, position, ..
+            }
             | BlueprintEditKind::CreateVariableAccess {
                 template, position, ..
             }) => {
@@ -356,6 +374,17 @@ impl BlueprintAuthorPlan {
                             );
                         }
                     }
+                } else if let BlueprintEditKind::CreateInterfaceCall { interface, .. } = create {
+                    if !matches!(
+                        template,
+                        NodeTemplate::CallFunction | NodeTemplate::CallTask
+                    ) {
+                        return Err(invalid("调用绑定仅适用于函数或任务调用节点"));
+                    }
+                    arguments.insert(
+                        name(NODE_CREATE_INTERFACE_ARGUMENT),
+                        SemanticValue::Reference(Box::new(interface)),
+                    );
                 } else if let BlueprintEditKind::CreateVariableAccess { variable, .. } = create {
                     arguments.insert(
                         name(NODE_CREATE_VARIABLE_ARGUMENT),

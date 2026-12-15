@@ -24,6 +24,7 @@ struct Scene {
     contact: bool,
     collider: bool,
     pressure: Option<f32>,
+    jelly_press: bool,
 }
 
 impl Scene {
@@ -35,6 +36,9 @@ impl Scene {
         if let Some(target) = self.pressure {
             let accepted = simulation.set_pressure_target(target);
             debug_assert!(accepted, "validated pressure target rejected by airbag");
+        }
+        if self.jelly_press {
+            assert!(simulation.set_jelly_press_enabled(true));
         }
         simulation
     }
@@ -69,6 +73,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
         contact: true,
         collider: true,
         pressure: None,
+        jelly_press: false,
     };
     let mut backend = Backend::Cpu;
     let mut image = None;
@@ -94,9 +99,11 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
                 | "--no-layer-contact"
                 | "--no-collider"
                 | "--pressure-ratio"
+                | "--jelly-press"
         );
         match flag.as_str() {
             "--stress" => stress = true,
+            "--jelly-press" => scene.jelly_press = true,
             "--instances" => {
                 stress_config.instances = args
                     .next()
@@ -208,6 +215,9 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
     if no_coupling && scene.preset != Preset::Coupled {
         return Err("--no-coupling is only available for the coupled preset".into());
     }
+    if scene.jelly_press && scene.preset != Preset::Jelly {
+        return Err("--jelly-press is only available for the jelly preset".into());
+    }
     if scene.pressure.is_some() && scene.preset != Preset::Airbag {
         return Err("--pressure-ratio is only available for the airbag preset".into());
     }
@@ -295,6 +305,11 @@ fn run_cpu(mut sim: Simulation, steps: usize) -> Result<Simulation, String> {
         sim.coupling_enabled(),
         sim.pressure_target(),
     );
+    if let (Some(y), Some((height, min_tet))) = (sim.jelly_platen_y(), sim.jelly_press_metrics()) {
+        println!(
+            "jelly_press platen_y_m={y:.5} height_m={height:.5} min_signed_tet_ratio={min_tet:.6}"
+        );
+    }
     if let Some((cloth_mid_y, jelly_mean_y)) = sim.coupled_heights() {
         println!("coupled_fixture cloth_mid_y_m={cloth_mid_y:.5} jelly_mean_y_m={jelly_mean_y:.5}");
     }
@@ -397,7 +412,7 @@ fn run() -> Result<(), String> {
     match options(std::env::args().skip(1))? {
         None => {
             println!(
-                "cloth_lab [--preset drape|jelly|fold|airbag|coupled|sewn] [--fabric satin|cotton] [--backend cpu|gpu|compare | --live-gpu] [--steps N] [--capture output.png] [--no-self-contact | --no-coupling | --no-layer-contact] [--no-collider] [--pressure-ratio 0.60..1.45] [--window-frames N]"
+                "cloth_lab [--preset drape|jelly|fold|airbag|coupled|sewn] [--fabric satin|cotton] [--backend cpu|gpu|compare | --live-gpu] [--steps N] [--capture output.png] [--no-self-contact | --no-coupling | --no-layer-contact] [--no-collider] [--pressure-ratio 0.60..1.45 | --jelly-press] [--window-frames N]"
             );
             println!(
                 "1–6 preset • H contact on/off • J sewn collider • Up/Down airbag target • Space pause • N single step • R reset • M fabric • G drape backend • C camera"

@@ -6,8 +6,8 @@ mod stress_grid;
 use self::stress_grid::StressGrid;
 use crate::gpu_solver::{GpuCloth, PARTICLE_STRIDE};
 use crate::sim::{
-    COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, CapsulePose, FLOOR_Y, Fabric, Preset, SEWN_HALF_WIDTH,
-    SEWN_RAIL_Y, SEWN_SIDE, SPHERE_CENTER, SPHERE_RADIUS, Simulation,
+    COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, CapsulePose, FLOOR_Y, Fabric, JELLY_PLATEN_HALF_EXTENT,
+    Preset, SEWN_HALF_WIDTH, SEWN_RAIL_Y, SEWN_SIDE, SPHERE_CENTER, SPHERE_RADIUS, Simulation,
 };
 use crate::stress::StressComparison;
 use glam::{
@@ -481,6 +481,32 @@ impl DrawMesh {
         update: wgpu::BufferUsages,
     ) -> Self {
         let (mut vertices, mut indices) = stage(sim.preset());
+        if sim.jelly_platen_y().is_some() {
+            let plate_extent = JELLY_PLATEN_HALF_EXTENT;
+            fixture_box(
+                &mut vertices,
+                &mut indices,
+                Vec3::new(0.0, 0.042, 0.0),
+                Vec3::new(plate_extent, 0.042, plate_extent),
+                7.45,
+            );
+            for x in [-plate_extent - 0.06, plate_extent + 0.06] {
+                fixture_box(
+                    &mut vertices,
+                    &mut indices,
+                    Vec3::new(x, 1.12, -0.87),
+                    Vec3::new(0.035, 1.12, 0.055),
+                    1.0,
+                );
+                fixture_box(
+                    &mut vertices,
+                    &mut indices,
+                    Vec3::new(x, 0.025, -0.76),
+                    Vec3::new(0.13, 0.025, 0.21),
+                    1.0,
+                );
+            }
+        }
         let first = vertices.len() as u32;
         vertices.extend_from_slice(dynamic);
         indices.extend(sim.triangles.iter().flatten().map(|&i| first + i));
@@ -503,6 +529,7 @@ impl DrawMesh {
 
 struct Mesh {
     preset: Preset,
+    platen: bool,
     draw: DrawMesh,
     dynamic: Vec<Vertex>,
     normals: Vec<Vec3>,
@@ -515,6 +542,7 @@ impl Mesh {
         let draw = DrawMesh::new(device, sim, &dynamic, wgpu::BufferUsages::COPY_DST);
         Self {
             preset: sim.preset(),
+            platen: sim.jelly_platen_y().is_some(),
             draw,
             dynamic,
             normals: vec![Vec3::ZERO; sim.positions.len()],
@@ -1081,14 +1109,23 @@ impl Studio {
         export: bool,
     ) -> wgpu::CommandEncoder {
         self.prepare_quality(sim.preset() == Preset::Sewn && (export || !self.software_raster));
-        if self.mesh.as_ref().is_some_and(|m| m.preset != sim.preset()) {
+        if self
+            .mesh
+            .as_ref()
+            .is_some_and(|m| m.preset != sim.preset() || m.platen != sim.jelly_platen_y().is_some())
+        {
             self.mesh = None;
         }
         let mesh = self
             .mesh
             .get_or_insert_with(|| Mesh::new(&self.device, sim));
         let changed = mesh.upload(&self.queue, sim);
-        let frame = Frame::new(camera, self.size, self.srgb, sim.capsule_pose());
+        let mut frame = Frame::new(camera, self.size, self.srgb, sim.capsule_pose());
+        if let Some(y) = sim.jelly_platen_y() {
+            // A platen and capsule are mutually exclusive. Reuse the
+            // already tracked Y uniform, including the shadow cache key.
+            frame.capsule[1] = y;
+        }
         self.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         let mut encoder = self.device.create_command_encoder(&Default::default());

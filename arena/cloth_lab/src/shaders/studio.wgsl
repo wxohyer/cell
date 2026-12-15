@@ -27,6 +27,9 @@ struct Surface {
 }
 
 fn deform_stage(v: Vertex) -> vec3<f32> {
+    if (v.uv_material.z > 7.4 && v.uv_material.z < 7.5) {
+        return v.position + vec3(0.0, frame.capsule.y, 0.0);
+    }
     if (v.uv_material.z > 5.9 && v.uv_material.z < 6.1) {
         return frame.capsule.xyz + frame.capsule.w * v.normal
             + vec3(0.0, frame.capsule_shape.x * v.position.y, 0.0);
@@ -278,10 +281,11 @@ fn output_color(linear: vec3<f32>) -> vec4<f32> {
     } else if (id < 7.8) {
         // Warm satin-painted probe. It stays visible with collision disabled
         // for the same kinematic path and front depth occlusion.
-        let metallic = vec3(0.58, 0.17, 0.064);
+        let platen = id > 7.4 && id < 7.5;
+        let metallic = select(vec3(0.58, 0.17, 0.064), vec3(0.14, 0.23, 0.29), platen);
         let spherical_fill = 0.22 + 0.10 * n.y + 0.96 * key;
         let lobe = 0.28 * pow(nh, 20.0) * sun + 0.065 * rim;
-        rgb = metallic * spherical_fill + vec3(0.86, 0.66, 0.42) * lobe;
+        rgb = metallic * spherical_fill + select(vec3(0.86, 0.66, 0.42), vec3(0.59, 0.74, 0.88), platen) * lobe;
     }
     return output_color(rgb);
 }

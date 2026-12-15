@@ -4,8 +4,10 @@ use glam::Vec3;
 
 mod airbag;
 mod coupled;
+mod jelly_press;
 mod sewn;
 pub use coupled::{COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, COUPLED_SIDE};
+pub use jelly_press::JELLY_PLATEN_HALF_EXTENT;
 pub use sewn::{
     CapsulePose, SEWN_CAPSULE_HALF_SEGMENT, SEWN_CAPSULE_RADIUS, SEWN_HALF_WIDTH, SEWN_RAIL_Y,
     SEWN_SHEET_HEIGHT, SEWN_SIDE, SewnSeamMetrics,
@@ -165,6 +167,7 @@ pub struct Simulation {
     airbag: Option<airbag::Airbag>,
     time: f64,
     collider_enabled: bool,
+    jelly_press_enabled: bool,
     peak_candidates: usize,
     contact_projections: u64,
 }
@@ -196,6 +199,7 @@ impl Simulation {
             airbag: None,
             time: 0.0,
             collider_enabled: preset == Preset::Sewn,
+            jelly_press_enabled: false,
             peak_candidates: 0,
             contact_projections: 0,
         };
@@ -230,9 +234,11 @@ impl Simulation {
 
     pub fn reset(&mut self) {
         let pressure = self.pressure_target();
+        let jelly_press_enabled = self.jelly_press_enabled;
         let collider_enabled = self.collider_enabled;
         *self = Self::with_self_contact(self.preset, self.fabric, self.self_contact.is_some());
         self.collider_enabled = collider_enabled;
+        self.jelly_press_enabled = jelly_press_enabled;
         if let Some(target) = pressure {
             self.set_pressure_target(target);
         }
@@ -401,6 +407,9 @@ impl Simulation {
             .collider_enabled()
             .then(|| (sewn::capsule_pose_at(next), sewn::capsule_pose_at(at)));
         let sphere = self.preset == Preset::Drape;
+        let platen = self
+            .jelly_press_enabled
+            .then(|| jelly_press::platen_y(next));
         let fabric_friction = self.fabric.params().friction;
         let cloth_damping = 1.0 / (1.0 + h * 0.65);
         let solid_damping = 1.0 / (1.0 + h * 0.95);
@@ -471,6 +480,9 @@ impl Simulation {
                 }
                 if let Some((pose, prev)) = capsule {
                     sewn::project_capsule(p, old, pose, prev);
+                }
+                if let Some(y) = platen {
+                    jelly_press::project_platen(p, old, y);
                 }
                 let depth = FLOOR_Y + if cloth_vertex(i) { SHELL } else { 0.0 } - p.y;
                 if depth > 0.0 {

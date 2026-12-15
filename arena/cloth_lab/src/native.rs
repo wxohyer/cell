@@ -131,6 +131,7 @@ impl Lab {
                     Fabric::Satin => "01 布料覆球 / 缎面参数",
                     Fabric::Cotton => "01 布料覆球 / 棉布参数",
                 },
+                Preset::Jelly if self.sim.jelly_platen_y().is_some() => "02 果冻压缩 / 周期回弹",
                 Preset::Jelly => "02 果冻落地",
                 Preset::Fold if self.sim.self_contact_enabled() => "03 折布 / 自碰撞开",
                 Preset::Fold => "03 折布 / 自碰撞关",
@@ -146,6 +147,17 @@ impl Lab {
                 .volume_ratio()
                 .map(|ratio| format!(" · 体积 {:.1}%", ratio * 100.0))
                 .unwrap_or_default();
+            if let (Some(y), Some((height, min_tet))) =
+                (self.sim.jelly_platen_y(), self.sim.jelly_press_metrics())
+            {
+                extra.push_str(&format!(
+                    " · 压板 {:.2}m · 高 {:.2}m · 最小单元 {:.0}% · 回滚 {}",
+                    y,
+                    height,
+                    min_tet * 100.0,
+                    self.sim.rollbacks()
+                ));
+            }
             if let Some(target) = self.sim.pressure_target() {
                 extra.push_str(&format!(" · 充气目标 {:.0}%", target * 100.0));
             }
@@ -164,7 +176,7 @@ impl Lab {
                 "CPU XPBD"
             };
             window.set_title(&format!(
-                "Cell · Cloth Lab | {name} · {mode} · {backend} · t={:.2}s{extra} | 1–6 场景 · Space 暂停 · N 单步 · R 重置 · H 接触 · J 胶囊 · G GPU",
+                "Cell · Cloth Lab | {name} · {mode} · {backend} · t={:.2}s{extra} | 1–6 场景 · Space 暂停 · N 单步 · R 重置 · H 接触 · J 胶囊 · G GPU · V 压板",
                 self.ticks as f64 / 60.0
             ));
         }
@@ -219,6 +231,12 @@ impl Lab {
             KeyCode::Digit4 => self.switch_scene(Preset::Airbag),
             KeyCode::Digit5 => self.switch_scene(Preset::Coupled),
             KeyCode::Digit6 => self.switch_scene(Preset::Sewn),
+            KeyCode::KeyV if self.sim.preset() == Preset::Jelly => {
+                self.end_drag();
+                self.sim
+                    .set_jelly_press_enabled(self.sim.jelly_platen_y().is_none());
+                self.sim_clock_reset();
+            }
             KeyCode::KeyJ if self.sim.preset() == Preset::Sewn => {
                 self.end_drag();
                 self.sim.set_collider_enabled(!self.sim.collider_enabled());

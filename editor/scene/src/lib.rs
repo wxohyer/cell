@@ -8,6 +8,7 @@ pub mod blueprint_incremental;
 mod camera_controller_editing;
 mod discovery;
 mod document_pages;
+mod embedded_blueprint_pages;
 mod material_bindings;
 mod material_editing;
 mod package_remap;

@@ -21,12 +21,23 @@ const SHELL: u8 = 1;
 const ENTITIES: u8 = 2;
 const COMPONENTS: u8 = 3;
 const ATTACHMENT: u8 = 4;
+const GRAPH_INVENTORY: u8 = 5;
+const GRAPH_ROLE_OFFSET: u8 = 4;
 const UNKEYED: [u8; 16] = [0; 16];
 const FORMAT: [u8; 4] = *b"CSCN";
 const VERSION: u8 = 1;
 const ROWS_PER_GROUP: usize = 32;
 const TARGET_PAYLOAD: usize = 48 << 10;
 const MAX_BODY: usize = crate::blueprint_incremental::spatial_working::MAX_BODY_BYTES;
+const SCENE_EMBEDDED_LAYOUT: crate::embedded_blueprint_pages::EmbeddedPageLayout =
+    crate::embedded_blueprint_pages::EmbeddedPageLayout {
+        format: FORMAT,
+        version: VERSION,
+        attachment_role: ATTACHMENT,
+        inventory_role: GRAPH_INVENTORY,
+        graph_role_offset: GRAPH_ROLE_OFFSET,
+        max_body: MAX_BODY,
+    };
 const OPERATIONS: &[&str] = &[
     "behavior.ensure",
     "behavior.event_handler_ensure",
@@ -259,23 +270,184 @@ fn encode_scene(
         previous,
         &mut groups,
     )?;
-    if let Some(attachment) = &scene.attachment {
-        groups.push(group(asset, ATTACHMENT, UNKEYED, UNKEYED, attachment)?);
+    if let Some(attachment) = scene.attachment.clone() {
+        let node_role = SCENE_EMBEDDED_LAYOUT.host_node_role();
+        let previous_ends: Vec<[u8; 16]> = previous
+            .iter()
+            .filter(|g| g.role == node_role)
+            .map(|g| g.last)
+            .collect();
+        groups.extend(crate::embedded_blueprint_pages::encode_attachment_groups(
+            asset,
+            SCENE_EMBEDDED_LAYOUT,
+            attachment,
+            &previous_ends,
+        )?);
     }
     let pages = ProjectDocumentPages { groups };
     pages.validate_payload_extent(MAX_BODY)?;
     Ok(pages)
 }
 
+fn estimated_canonical_upper(pages: &ProjectDocumentPages) -> usize {
+    let raw: usize = pages
+        .groups
+        .iter()
+        .flat_map(|g| g.chunks.iter())
+        .map(Vec::len)
+        .sum();
+    raw.saturating_mul(3).clamp(raw, MAX_BODY)
+}
+
+fn update_scene_attachment_pages(
+    asset: AssetId,
+    scene: &SceneDocument,
+    pages: &ProjectDocumentPages,
+) -> Result<ProjectDocumentPages> {
+    let node_role = SCENE_EMBEDDED_LAYOUT.host_node_role();
+    let previous_ends: Vec<[u8; 16]> = pages
+        .groups
+        .iter()
+        .filter(|g| g.role == node_role)
+        .map(|g| g.last)
+        .collect();
+    let host_end = pages
+        .groups
+        .partition_point(|g| g.role < ATTACHMENT);
+    let mut groups = pages.groups[..host_end].to_vec();
+    if let Some(attachment) = scene.attachment.clone() {
+        groups.extend(crate::embedded_blueprint_pages::encode_attachment_groups(
+            asset,
+            SCENE_EMBEDDED_LAYOUT,
+            attachment,
+            &previous_ends,
+        )?);
+    }
+    let updated = ProjectDocumentPages { groups };
+    updated.validate_payload_extent(MAX_BODY)?;
+    Ok(updated)
+}
+
+fn encode_scene_host_only_or_full(
+    asset: AssetId,
+    before: &SceneDocument,
+    after: &SceneDocument,
+    pages: &ProjectDocumentPages,
+) -> Result<ProjectDocumentPages> {
+    if before.attachment == after.attachment {
+        let host_end = pages
+            .groups
+            .partition_point(|g| g.role < ATTACHMENT);
+        let shell = Shell {
+            name: after.name.clone(),
+            roots: after.roots.clone(),
+            main_camera: after.main_camera,
+            main_audio_listener: after.main_audio_listener,
+        };
+        let mut groups = vec![group(asset, SHELL, UNKEYED, UNKEYED, &shell)?];
+        update_rows(
+            asset,
+            ENTITIES,
+            after.entities.values().collect(),
+            |row| row.id.to_bytes(),
+            &pages.groups[..host_end],
+            &mut groups,
+        )?;
+        update_rows(
+            asset,
+            COMPONENTS,
+            after.components.values().collect(),
+            |row| row.id.to_bytes(),
+            &pages.groups[..host_end],
+            &mut groups,
+        )?;
+        groups.extend_from_slice(&pages.groups[host_end..]);
+        let updated = ProjectDocumentPages { groups };
+        updated.validate_payload_extent(MAX_BODY)?;
+        return Ok(updated);
+    }
+    encode_scene(asset, after, &pages.groups)
+}
+
+fn try_fast_spatial_move(
+    asset: AssetId,
+    revision: u64,
+    source: &Arc<dyn ProjectDomainWorkingState>,
+    root: &Working,
+    pages: &ProjectDocumentPages,
+    request: &SemanticActionRequest,
+) -> Result<Option<ProjectDocumentPageChanges>> {
+    let Some(before_def) = root
+        .scene
+        .attachment
+        .as_ref()
+        .and_then(|a| a.inline_definition())
+    else {
+        return Ok(None);
+    };
+    let Some(fast) = crate::embedded_blueprint_pages::try_fast_definition_move(
+        asset,
+        revision,
+        before_def,
+        request,
+    )?
+    else {
+        return Ok(None);
+    };
+    if fast.diff.changes.is_empty() {
+        return Ok(Some(ProjectDocumentPageChanges {
+            candidate: source.clone(),
+            result: ProjectDomainDeltaResult {
+                delta: serde_json::Value::Null,
+                diff: fast.diff,
+                reverse_diff: fast.reverse_diff,
+            },
+            splices: Vec::new(),
+        }));
+    }
+    let mut scene = root.scene.clone();
+    let Some(blueprint_definition::BehaviorSource::Inline { definition }) =
+        scene.attachment.as_mut().map(|a| &mut a.source)
+    else {
+        unreachable!()
+    };
+    let graph = definition
+        .graphs
+        .iter_mut()
+        .find(|g| g.id == fast.graph_id)
+        .expect("verified move graph");
+    for (node_id, pres) in fast.updates {
+        graph.data.presentation.nodes.insert(node_id, pres);
+    }
+    let updated = update_scene_attachment_pages(asset, &scene, pages)?;
+    let encoded_upper = estimated_canonical_upper(&updated);
+    let splices = ProjectDocumentPageSplice::between(pages, updated);
+    Ok(Some(ProjectDocumentPageChanges {
+        candidate: Arc::new(Working {
+            asset,
+            scene,
+            prefab: root.prefab,
+            references: root.references.clone(),
+            encoded_upper,
+        }),
+        result: ProjectDomainDeltaResult {
+            delta: serde_json::Value::Null,
+            diff: fast.diff,
+            reverse_diff: fast.reverse_diff,
+        },
+        splices,
+    }))
+}
+
 pub(crate) fn open(
-    adapter: &SceneProjectAdapter,
+    _adapter: &SceneProjectAdapter,
     asset: AssetId,
     kind: &AssetKind,
     pages: &ProjectDocumentPages,
 ) -> Result<Arc<dyn ProjectDomainWorkingState>> {
     require_scene(kind)?;
     let scene = decode_scene(asset, pages)?;
-    let encoded_upper = adapter.encode(&scene)?.len();
+    let encoded_upper = estimated_canonical_upper(pages);
     open_spatial(asset, scene, false, encoded_upper)
 }
 
@@ -288,8 +460,9 @@ fn decode_scene(asset: AssetId, pages: &ProjectDocumentPages) -> Result<SceneDoc
     let shell: Shell = unkeyed(asset, SHELL, shell)?;
     let mut entities = BTreeMap::new();
     let mut components = BTreeMap::new();
-    let mut attachment = None;
-    for page in rows {
+    let split = rows.partition_point(|page| page.role < ATTACHMENT);
+    let (host_rows, attachment_rows) = rows.split_at(split);
+    for page in host_rows {
         match page.role {
             ENTITIES => {
                 let rows = decode_rows(asset, page, |row: &SceneEntity| row.id.to_bytes())?;
@@ -299,12 +472,15 @@ fn decode_scene(asset: AssetId, pages: &ProjectDocumentPages) -> Result<SceneDoc
                 let rows = decode_rows(asset, page, |row: &SceneComponent| row.id.to_bytes())?;
                 components.extend(rows.into_iter().map(|row| (row.id, row)));
             }
-            ATTACHMENT => {
-                attachment = Some(unkeyed::<SceneBehaviorAttachment>(asset, ATTACHMENT, page)?)
-            }
             _ => return Err(invalid("unknown Scene document page role")),
         }
     }
+    let attachment: Option<SceneBehaviorAttachment> =
+        crate::embedded_blueprint_pages::decode_attachment_groups(
+            asset,
+            SCENE_EMBEDDED_LAYOUT,
+            attachment_rows,
+        )?;
     let scene = SceneDocument {
         schema_id: "cell.scene".into(),
         schema_version: SCENE_DOCUMENT_SCHEMA_VERSION,
@@ -367,7 +543,7 @@ pub(crate) fn encode_prefab(
 }
 
 pub(crate) fn open_prefab(
-    adapter: &PrefabProjectAdapter,
+    _adapter: &PrefabProjectAdapter,
     asset: AssetId,
     kind: &AssetKind,
     pages: &ProjectDocumentPages,
@@ -376,7 +552,7 @@ pub(crate) fn open_prefab(
         return Err(invalid("selected document is not a Prefab"));
     }
     let prefab = prefab_from_scene(decode_scene(asset, pages)?)?;
-    let len = adapter.encode(&prefab)?.len();
+    let len = estimated_canonical_upper(pages);
     open_spatial(asset, prefab.scene, true, len)
 }
 
@@ -408,19 +584,31 @@ pub(crate) fn prepare_prefab(
     if !root.prefab || !can_query(asset, source.as_ref()) {
         return Err(unsupported("Prefab requires source-dependent authoring"));
     }
-    let change = adapter.apply_action(asset, &root.encode(), revision, request)?;
-    let prefab = adapter.decode(&change.bytes)?;
-    let edited = encode_scene(asset, &prefab.scene, &pages.groups)?;
+    let op = request.operation.as_str();
+    if matches!(op, "blueprint.node_move" | "blueprint.nodes_move")
+        && let Some(fast) = try_fast_spatial_move(asset, revision, source, root, pages, request)?
+    {
+        return Ok(fast);
+    }
+    let before_prefab = prefab_from_scene(root.scene.clone())?;
+    let (prefab, diff, reverse_diff) =
+        adapter.apply_action_to_prefab(asset, &before_prefab, revision, request)?;
+    let edited = if op.starts_with("blueprint.") || op.starts_with("behavior.") {
+        update_scene_attachment_pages(asset, &prefab.scene, pages)?
+    } else {
+        encode_scene_host_only_or_full(asset, &root.scene, &prefab.scene, pages)?
+    };
+    let encoded_upper = estimated_canonical_upper(&edited);
     let splices = ProjectDocumentPageSplice::between(pages, edited);
     let result = ProjectDomainDeltaResult {
         delta: serde_json::Value::Null,
-        diff: change.diff,
-        reverse_diff: change.reverse_diff,
+        diff,
+        reverse_diff,
     };
     let candidate = if splices.is_empty() {
         source.clone()
     } else {
-        open_spatial(asset, prefab.scene, true, change.bytes.len())?
+        open_spatial(asset, prefab.scene, true, encoded_upper)?
     };
     Ok(ProjectDocumentPageChanges {
         candidate,
@@ -443,6 +631,12 @@ pub(crate) fn prepare(
         ));
     }
     let root = working(asset, source.as_ref())?;
+    let op = request.operation.as_str();
+    if matches!(op, "blueprint.node_move" | "blueprint.nodes_move")
+        && let Some(fast) = try_fast_spatial_move(asset, revision, source, root, pages, request)?
+    {
+        return Ok(fast);
+    }
     let mut scene = root.scene.clone();
     adapter.edit_document_for_owner_with_sources(
         asset,
@@ -473,11 +667,15 @@ pub(crate) fn prepare(
             "adding Scene resource references requires authorized source descriptors",
         ));
     }
-    let encoded_upper = adapter.encode(&scene)?.len();
+    let edited = if op.starts_with("blueprint.") || op.starts_with("behavior.") {
+        update_scene_attachment_pages(asset, &scene, pages)?
+    } else {
+        encode_scene_host_only_or_full(asset, &root.scene, &scene, pages)?
+    };
+    let encoded_upper = estimated_canonical_upper(&edited);
     if encoded_upper > MAX_BODY {
         return Err(budget("canonical Scene document exceeds body limit"));
     }
-    let edited = encode_scene(asset, &scene, &pages.groups)?;
     let splices = ProjectDocumentPageSplice::between(pages, edited);
     let before =
         adapter.snapshot_for_owner_with_source(asset, revision, &root.scene, false, None)?;

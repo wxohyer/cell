@@ -3,7 +3,9 @@ use crate::effect_behavior::{
     self, EffectBehaviorHost, effect_anchor_ref, effect_emitter_ref,
 };
 use cell_3d::asset::{AssetData, AssetDocument, MAX_DESCRIPTOR_BYTES};
-use cell_3d::effects::{EffectAsset, EffectBehaviorResource, EffectResourceSource};
+use cell_3d::effects::{
+    EffectAsset, EffectBehaviorResource, EffectResourceSource,
+};
 use cell_project::*;
 use cell_semantics::*;
 use db::{AssetId, AssetKind};
@@ -29,8 +31,22 @@ fn invalid(e: impl std::fmt::Display) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, e.to_string())
 }
 
-const EFFECT_BODY_ROLE: u8 = 1;
-const EFFECT_BODY_KEY: [u8; 16] = [0; 16];
+const EFFECT_SHELL_ROLE: u8 = 1;
+const EFFECT_ATTACHMENT_ROLE: u8 = 2;
+const EFFECT_GRAPH_INVENTORY_ROLE: u8 = 3;
+const EFFECT_GRAPH_ROLE_OFFSET: u8 = 2;
+const EFFECT_UNKEYED: [u8; 16] = [0; 16];
+const EFFECT_PAGE_FORMAT: [u8; 4] = *b"CFXD";
+const EFFECT_PAGE_VERSION: u8 = 1;
+const EFFECT_EMBEDDED_LAYOUT: crate::embedded_blueprint_pages::EmbeddedPageLayout =
+    crate::embedded_blueprint_pages::EmbeddedPageLayout {
+        format: EFFECT_PAGE_FORMAT,
+        version: EFFECT_PAGE_VERSION,
+        attachment_role: EFFECT_ATTACHMENT_ROLE,
+        inventory_role: EFFECT_GRAPH_INVENTORY_ROLE,
+        graph_role_offset: EFFECT_GRAPH_ROLE_OFFSET,
+        max_body: MAX_DESCRIPTOR_BYTES,
+    };
 
 fn default_effect_document() -> AssetDocument {
     use cell_3d::asset::LocalId;
@@ -110,23 +126,129 @@ fn default_effect_document() -> AssetDocument {
     }))
 }
 
-// 规范 JSON 是一个有界作者组，撤销与重开仍使用原 Project 快照。
-fn body_group(bytes: &[u8]) -> ProjectDocumentPageGroup {
-    ProjectDocumentPageGroup {
-        role: EFFECT_BODY_ROLE,
-        first: EFFECT_BODY_KEY,
-        last: EFFECT_BODY_KEY,
-        chunks: bytes
-            .chunks(PROJECT_DOCUMENT_PAGE_MAX_BYTES)
-            .map(<[u8]>::to_vec)
-            .collect::<Vec<_>>()
-            .into(),
+fn encode_effect_shell_group(
+    asset: AssetId,
+    effect: &EffectAsset,
+) -> Result<ProjectDocumentPageGroup, ProjectCommandError> {
+    let mut shell = effect.clone();
+    shell.attachment = None;
+    let payload = serde_json::to_vec(&shell).map_err(invalid)?;
+    ProjectDocumentPageGroup::encode_payload(
+        asset,
+        EFFECT_PAGE_FORMAT,
+        EFFECT_PAGE_VERSION,
+        (EFFECT_SHELL_ROLE, EFFECT_UNKEYED, EFFECT_UNKEYED),
+        &payload,
+        MAX_DESCRIPTOR_BYTES,
+    )
+}
+
+fn decode_effect_shell_group(
+    asset: AssetId,
+    group: &ProjectDocumentPageGroup,
+) -> Result<EffectAsset, ProjectCommandError> {
+    if (group.role, group.first, group.last)
+        != (EFFECT_SHELL_ROLE, EFFECT_UNKEYED, EFFECT_UNKEYED)
+    {
+        return Err(invalid("Effect 壳页组角色或键值无效"));
     }
+    let payload = group.decode_payload(
+        asset,
+        EFFECT_PAGE_FORMAT,
+        EFFECT_PAGE_VERSION,
+        MAX_DESCRIPTOR_BYTES,
+    )?;
+    serde_json::from_slice(&payload).map_err(invalid)
+}
+
+fn encode_effect_pages(
+    asset: AssetId,
+    effect: &EffectAsset,
+    previous_node_ends: &[[u8; 16]],
+) -> Result<ProjectDocumentPages, ProjectCommandError> {
+    let mut groups = vec![encode_effect_shell_group(asset, effect)?];
+    if let Some(attachment) = effect.attachment.clone() {
+        groups.extend(crate::embedded_blueprint_pages::encode_attachment_groups(
+            asset,
+            EFFECT_EMBEDDED_LAYOUT,
+            attachment,
+            previous_node_ends,
+        )?);
+    }
+    let pages = ProjectDocumentPages { groups };
+    pages.validate_payload_extent(MAX_DESCRIPTOR_BYTES)?;
+    Ok(pages)
+}
+
+fn estimated_canonical_upper(pages: &ProjectDocumentPages) -> usize {
+    let raw: usize = pages
+        .groups
+        .iter()
+        .flat_map(|g| g.chunks.iter())
+        .map(Vec::len)
+        .sum();
+    raw.saturating_mul(3).clamp(raw, MAX_DESCRIPTOR_BYTES)
+}
+
+fn update_effect_attachment_pages(
+    asset: AssetId,
+    effect: &EffectAsset,
+    pages: &ProjectDocumentPages,
+) -> Result<ProjectDocumentPages, ProjectCommandError> {
+    let node_role = EFFECT_EMBEDDED_LAYOUT.host_node_role();
+    let previous_ends: Vec<[u8; 16]> = pages
+        .groups
+        .iter()
+        .filter(|g| g.role == node_role)
+        .map(|g| g.last)
+        .collect();
+    let mut updated_groups = vec![pages
+        .groups
+        .first()
+        .filter(|g| g.role == EFFECT_SHELL_ROLE)
+        .cloned()
+        .ok_or_else(|| invalid("Effect 壳页缺失"))?];
+    if let Some(attachment) = effect.attachment.clone() {
+        updated_groups.extend(crate::embedded_blueprint_pages::encode_attachment_groups(
+            asset,
+            EFFECT_EMBEDDED_LAYOUT,
+            attachment,
+            &previous_ends,
+        )?);
+    }
+    let updated = ProjectDocumentPages {
+        groups: updated_groups,
+    };
+    updated.validate_payload_extent(MAX_DESCRIPTOR_BYTES)?;
+    Ok(updated)
+}
+
+fn update_effect_shell_pages(
+    asset: AssetId,
+    before: &EffectAsset,
+    after: &EffectAsset,
+    pages: &ProjectDocumentPages,
+) -> Result<ProjectDocumentPages, ProjectCommandError> {
+    if before.attachment == after.attachment {
+        let mut updated = pages.clone();
+        updated.groups[0] = encode_effect_shell_group(asset, after)?;
+        updated.validate_payload_extent(MAX_DESCRIPTOR_BYTES)?;
+        return Ok(updated);
+    }
+    let node_role = EFFECT_EMBEDDED_LAYOUT.host_node_role();
+    let previous_ends: Vec<[u8; 16]> = pages
+        .groups
+        .iter()
+        .filter(|g| g.role == node_role)
+        .map(|g| g.last)
+        .collect();
+    encode_effect_pages(asset, after, &previous_ends)
 }
 
 struct EffectWorking {
     owner: AssetId,
-    bytes: Vec<u8>,
+    document: AssetDocument,
+    encoded_upper: usize,
     references: Vec<ProjectDomainAssetReference>,
 }
 
@@ -140,11 +262,13 @@ impl ProjectDomainWorkingState for EffectWorking {
     }
 
     fn encoded_size_upper_bound(&self) -> usize {
-        self.bytes.len()
+        self.encoded_upper
     }
 
     fn encode(&self) -> Vec<u8> {
-        self.bytes.clone()
+        self.document
+            .encode()
+            .expect("validated Effect working document")
     }
 
     fn prepare_action(
@@ -444,6 +568,80 @@ impl EffectAdapter {
     }
 }
 
+fn try_fast_node_move(
+    asset: AssetId,
+    revision: u64,
+    source: &Arc<dyn ProjectDomainWorkingState>,
+    source_state: &EffectWorking,
+    pages: &ProjectDocumentPages,
+    request: &SemanticActionRequest,
+) -> Result<Option<ProjectDocumentPageChanges>, ProjectCommandError> {
+    let AssetData::Effect(before_effect) = &source_state.document.data else {
+        return Ok(None);
+    };
+    let Some(before_def) = before_effect
+        .attachment
+        .as_ref()
+        .and_then(|a| a.inline_definition())
+    else {
+        return Ok(None);
+    };
+    let Some(fast) = crate::embedded_blueprint_pages::try_fast_definition_move(
+        asset,
+        revision,
+        before_def,
+        request,
+    )?
+    else {
+        return Ok(None);
+    };
+    if fast.diff.changes.is_empty() {
+        return Ok(Some(ProjectDocumentPageChanges {
+            candidate: source.clone(),
+            result: ProjectDomainDeltaResult {
+                delta: serde_json::Value::Null,
+                diff: fast.diff,
+                reverse_diff: fast.reverse_diff,
+            },
+            splices: Vec::new(),
+        }));
+    }
+    let mut after_doc = source_state.document.clone();
+    let AssetData::Effect(after_effect) = &mut after_doc.data else {
+        unreachable!()
+    };
+    let Some(blueprint_definition::BehaviorSource::Inline { definition }) =
+        after_effect.attachment.as_mut().map(|a| &mut a.source)
+    else {
+        unreachable!()
+    };
+    let graph = definition
+        .graphs
+        .iter_mut()
+        .find(|g| g.id == fast.graph_id)
+        .expect("verified move graph");
+    for (node_id, pres) in fast.updates {
+        graph.data.presentation.nodes.insert(node_id, pres);
+    }
+    let updated = update_effect_attachment_pages(asset, after_effect, pages)?;
+    let encoded_upper = estimated_canonical_upper(&updated);
+    let splices = ProjectDocumentPageSplice::between(pages, updated);
+    Ok(Some(ProjectDocumentPageChanges {
+        candidate: Arc::new(EffectWorking {
+            owner: asset,
+            document: after_doc,
+            encoded_upper,
+            references: source_state.references.clone(),
+        }),
+        result: ProjectDomainDeltaResult {
+            delta: serde_json::Value::Null,
+            diff: fast.diff,
+            reverse_diff: fast.reverse_diff,
+        },
+        splices,
+    }))
+}
+
 impl ProjectDomainAdapter for EffectAdapter {
     fn supports_document_project_creation(&self) -> bool {
         true
@@ -455,17 +653,18 @@ impl ProjectDomainAdapter for EffectAdapter {
 
     fn encode_document_pages(
         &self,
-        _asset: AssetId,
+        asset: AssetId,
         kind: &AssetKind,
         bytes: &[u8],
     ) -> Result<ProjectDocumentPages, ProjectCommandError> {
         if !self.supports(kind) {
             return Err(invalid("Effect 作者资源类型无效"));
         }
-        let bytes = self.decode(bytes)?.encode().map_err(invalid)?;
-        Ok(ProjectDocumentPages {
-            groups: vec![body_group(&bytes)],
-        })
+        let document = self.decode(bytes)?;
+        let AssetData::Effect(effect) = &document.data else {
+            unreachable!()
+        };
+        encode_effect_pages(asset, effect, &[])
     }
 
     fn open_document_pages(
@@ -474,22 +673,34 @@ impl ProjectDomainAdapter for EffectAdapter {
         kind: &AssetKind,
         pages: &ProjectDocumentPages,
     ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
-        let [body] = pages.groups.as_slice() else {
-            return Err(invalid("Effect 需要一个作者组"));
-        };
-        let len = body.chunks.iter().map(Vec::len).sum::<usize>();
-        if !self.supports(kind)
-            || (body.role, body.first, body.last)
-                != (EFFECT_BODY_ROLE, EFFECT_BODY_KEY, EFFECT_BODY_KEY)
-            || !(1..=MAX_DESCRIPTOR_BYTES).contains(&len)
-        {
-            return Err(invalid("Effect 作者组无效"));
+        if !self.supports(kind) {
+            return Err(invalid("Effect 作者资源类型无效"));
         }
-        let document = self.decode(&body.chunks.concat())?;
+        pages.validate_payload_extent(MAX_DESCRIPTOR_BYTES)?;
+        let (shell, rest) = pages
+            .groups
+            .split_first()
+            .ok_or_else(|| invalid("Effect 作者页组为空"))?;
+        let mut effect = decode_effect_shell_group(asset, shell)?;
+        if effect.attachment.is_some() {
+            return Err(invalid("Effect 壳页组不应包含内嵌蓝图"));
+        }
+        effect.attachment = crate::embedded_blueprint_pages::decode_attachment_groups(
+            asset,
+            EFFECT_EMBEDDED_LAYOUT,
+            rest,
+        )?;
+        effect.validate_committed().map_err(invalid)?;
+        effect_behavior::validate_host(Some(asset), &effect)?;
+        let document = AssetDocument::new(AssetData::Effect(effect));
+        document.validate().map_err(invalid)?;
+        let references = effect_references(&document);
+        let encoded_upper = estimated_canonical_upper(pages);
         Ok(Arc::new(EffectWorking {
             owner: asset,
-            bytes: document.encode().map_err(invalid)?,
-            references: effect_references(&document),
+            document,
+            encoded_upper,
+            references,
         }))
     }
 
@@ -498,30 +709,35 @@ impl ProjectDomainAdapter for EffectAdapter {
         asset: AssetId,
         revision: u64,
         source: &Arc<dyn ProjectDomainWorkingState>,
-        _pages: &ProjectDocumentPages,
+        pages: &ProjectDocumentPages,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDocumentPageEdit, ProjectCommandError> {
-        let source = source
-            .as_any()
-            .and_then(|state| state.downcast_ref::<EffectWorking>())
-            .filter(|state| state.owner == asset)
-            .ok_or_else(|| invalid("Effect 作者文档身份不一致"))?;
-        let replaced = self.apply_action(asset, &source.bytes, revision, request)?;
-        let references = effect_references(&self.decode(&replaced.bytes)?);
-        let replacement = Some((0, body_group(&replaced.bytes)));
-        Ok(ProjectDocumentPageEdit {
-            candidate: Arc::new(EffectWorking {
-                owner: asset,
-                bytes: replaced.bytes,
-                references,
-            }),
-            result: ProjectDomainDeltaResult {
-                delta: serde_json::Value::Null,
-                diff: replaced.diff,
-                reverse_diff: replaced.reverse_diff,
+        let context = ProjectDomainPrepareContext::new(
+            db::ProjectId::from_raw(asset.into_raw()),
+            asset,
+            ProjectCommandId::from_raw(request.request_id.into_raw()),
+            ProjectEditCursor {
+                session: ProjectEditSessionId::from_raw(request.request_id.into_raw()),
+                seq: revision,
             },
-            replacement,
-        })
+        );
+        let changes =
+            self.prepare_document_page_changes(asset, revision, source, pages, request, &context)?;
+        if changes.splices.len() == 1
+            && changes.splices[0].remove == 1
+            && changes.splices[0].insert.len() == 1
+        {
+            let splice = changes.splices.into_iter().next().unwrap();
+            return Ok(ProjectDocumentPageEdit {
+                candidate: changes.candidate,
+                result: changes.result,
+                replacement: Some((splice.start, splice.insert.into_iter().next().unwrap())),
+            });
+        }
+        Err(ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "Effect 多页组变更请使用 prepare_document_page_changes",
+        ))
     }
 
     fn prepare_document_page_changes(
@@ -533,23 +749,155 @@ impl ProjectDomainAdapter for EffectAdapter {
         request: &SemanticActionRequest,
         context: &ProjectDomainPrepareContext,
     ) -> Result<ProjectDocumentPageChanges, ProjectCommandError> {
-        let prepare = || {
-            let change = self.prepare_document_page_edit(asset, revision, source, pages, request)?;
-            let mut splices = Vec::new();
-            if let Some((start, group)) = change.replacement {
-                splices.push(ProjectDocumentPageSplice {
-                    start,
-                    remove: 1,
-                    insert: vec![group],
+        let source_state = source
+            .as_any()
+            .and_then(|state| state.downcast_ref::<EffectWorking>())
+            .filter(|state| state.owner == asset)
+            .ok_or_else(|| invalid("Effect 作者文档身份不一致"))?;
+        let operation = request.operation.as_str();
+        let prepare = || -> Result<ProjectDocumentPageChanges, ProjectCommandError> {
+            // 1. 高频节点移动快速路径：直接增量更新 presentation 与语义 Diff，跳过全量快照与全量 JSON 编解码。
+            if matches!(operation, "blueprint.node_move" | "blueprint.nodes_move")
+                && let Some(fast) = try_fast_node_move(asset, revision, source, source_state, pages, request)?
+            {
+                return Ok(fast);
+            }
+
+            // 2. 内嵌蓝图结构/属性编辑路径：在结构化工作态上直接变更，仅重编码受影响的蓝图页组，壳页零重写。
+            if operation.starts_with("behavior.") || operation.starts_with("blueprint.") {
+                validate_domain_request(&self.operation_schema()?, request)?;
+                let before_snapshot = self.snapshot_with_source(
+                    asset,
+                    &source_state.document,
+                    revision,
+                    None,
+                )?;
+                let mut after_doc = source_state.document.clone();
+                {
+                    let AssetData::Effect(effect) = &mut after_doc.data else {
+                        unreachable!()
+                    };
+                    let host = EffectBehaviorHost {
+                        asset: Some(asset),
+                        effect,
+                    };
+                    let applied = blueprint_editor::attachment_authoring::apply_attachment_request_with_sources(
+                        asset.into_raw(),
+                        revision,
+                        effect.attachment.as_ref(),
+                        request,
+                        &Default::default(),
+                        &host,
+                        effect_behavior::project_reference,
+                    )?;
+                    effect.attachment = applied.attachment;
+                    effect.validate_committed().map_err(invalid)?;
+                    effect_behavior::validate_host(Some(asset), effect)?;
+                }
+                let next_rev = revision
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("revision exhausted"))?;
+                let after_snapshot = self.snapshot_with_source(asset, &after_doc, next_rev, None)?;
+                let diff = diff_complete_snapshots(&before_snapshot, &after_snapshot).map_err(invalid)?;
+                let reverse_diff =
+                    diff_complete_snapshots(&after_snapshot, &before_snapshot).map_err(invalid)?;
+                let AssetData::Effect(after_effect) = &after_doc.data else {
+                    unreachable!()
+                };
+                let updated = update_effect_attachment_pages(asset, after_effect, pages)?;
+                let splices = ProjectDocumentPageSplice::between(pages, updated);
+                let result = ProjectDomainDeltaResult {
+                    delta: serde_json::Value::Null,
+                    diff,
+                    reverse_diff,
+                };
+                if splices.is_empty() {
+                    return Ok(ProjectDocumentPageChanges {
+                        candidate: source.clone(),
+                        result,
+                        splices,
+                    });
+                }
+                let references = effect_references(&after_doc);
+                let mut next_pages = pages.clone();
+                for splice in splices.iter().rev() {
+                    next_pages.groups.splice(
+                        splice.start..splice.start + splice.remove,
+                        splice.insert.clone(),
+                    );
+                }
+                let encoded_upper = estimated_canonical_upper(&next_pages);
+                return Ok(ProjectDocumentPageChanges {
+                    candidate: Arc::new(EffectWorking {
+                        owner: asset,
+                        document: after_doc,
+                        encoded_upper,
+                        references,
+                    }),
+                    result,
+                    splices,
                 });
             }
+
+            // 3. 特效主体替换路径：仅在 attachment 未变时原样保留蓝图页组，只替换壳页。
+            validate_domain_request(&self.operation_schema()?, request)?;
+            if request.target != effect_root_ref(asset) {
+                return Err(invalid("Effect target identity mismatch"));
+            }
+            if request.expected_revision.is_some_and(|r| r != revision) {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "Effect author revision changed",
+                ));
+            }
+            if request.dry_run {
+                return Err(invalid("dry run belongs to Project Command"));
+            }
+            let Some(SemanticValue::Text(candidate_text)) =
+                request.arguments.get(&n("effect.document"))
+            else {
+                return Err(invalid("missing Effect document"));
+            };
+            let after_doc = self.decode(candidate_text.as_bytes())?;
+            let AssetData::Effect(before_effect) = &source_state.document.data else {
+                unreachable!()
+            };
+            let AssetData::Effect(after_effect) = &after_doc.data else {
+                unreachable!()
+            };
+            if before_effect == after_effect {
+                return Err(invalid("Effect definition unchanged"));
+            }
+            effect_behavior::validate_host(Some(asset), after_effect)?;
+            let before_snapshot =
+                self.snapshot_with_source(asset, &source_state.document, revision, None)?;
+            let next_rev = revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("revision exhausted"))?;
+            let after_snapshot = self.snapshot_with_source(asset, &after_doc, next_rev, None)?;
+            let diff =
+                diff_complete_snapshots(&before_snapshot, &after_snapshot).map_err(invalid)?;
+            let reverse_diff =
+                diff_complete_snapshots(&after_snapshot, &before_snapshot).map_err(invalid)?;
+            let updated = update_effect_shell_pages(asset, before_effect, after_effect, pages)?;
+            let encoded_upper = estimated_canonical_upper(&updated);
+            let splices = ProjectDocumentPageSplice::between(pages, updated);
+            let references = effect_references(&after_doc);
             Ok(ProjectDocumentPageChanges {
-                candidate: change.candidate,
-                result: change.result,
+                candidate: Arc::new(EffectWorking {
+                    owner: asset,
+                    document: after_doc,
+                    encoded_upper,
+                    references,
+                }),
+                result: ProjectDomainDeltaResult {
+                    delta: serde_json::Value::Null,
+                    diff,
+                    reverse_diff,
+                },
                 splices,
             })
         };
-        let operation = request.operation.as_str();
         if operation.starts_with("behavior.") || operation.starts_with("blueprint.") {
             blueprint_editor::behavior::author_identity::with_confirmed_behavior_ids(
                 asset, revision, request, context, prepare,

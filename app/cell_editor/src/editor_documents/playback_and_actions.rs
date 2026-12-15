@@ -324,13 +324,9 @@ impl EditorDocuments {
                             resources: frame.resources,
                             scale_factor: frame.scale_factor,
                         };
-                    encoded |= record
-                        .spatial
-                        .as_ref()
-                        .unwrap()
-                        .logic
-                        .views
-                        .encode_grid(ui.runtime().scene(), &mut bp_frame)?;
+                    if let Some(logic) = record.spatial.as_ref().and_then(|s| s.logic.as_ref()) {
+                        encoded |= logic.views.encode_grid(ui.runtime().scene(), &mut bp_frame)?;
+                    }
                     continue;
                 }
                 if let Surface::Preview(document) = &mut record.surface {

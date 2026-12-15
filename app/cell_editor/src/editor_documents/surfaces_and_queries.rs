@@ -290,22 +290,27 @@ impl EditorDocuments {
         if spatial.surface.get() == surface {
             return false;
         }
-        spatial
-            .logic
-            .views
-            .cancel_input_drafts(ui.runtime_mut().scene_mut());
+        if let Some(logic) = spatial.logic.as_ref() {
+            logic
+                .views
+                .cancel_input_drafts(ui.runtime_mut().scene_mut());
+        }
         if let Surface::Scene(document) = &mut record.surface {
             document.preview.interaction.cancel_unconfirmed_draft();
+        }
+        if surface == crate::spatial_author_document::SceneAuthorSurface::Logic {
+            spatial.ensure_logic(ui);
         }
         spatial.surface.set(surface);
         record.blueprint_metadata_context = None;
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut(record.root, |_| {});
-        spatial
-            .logic
-            .views
-            .invalidate_changed_views(ui.runtime_mut().scene_mut());
+        if let Some(logic) = spatial.logic.as_ref() {
+            logic
+                .views
+                .invalidate_changed_views(ui.runtime_mut().scene_mut());
+        }
         true
     }
     /// A pixel read completion cannot reinstall author canvases or tool panels.
@@ -429,7 +434,7 @@ impl EditorDocuments {
         if let Some(spatial) = &record.spatial
             && spatial.surface.get() == crate::spatial_author_document::SceneAuthorSurface::Logic
         {
-            return Some(spatial.logic.views.clone());
+            return spatial.logic.as_ref().map(|logic| logic.views.clone());
         }
         match &self.records.get(self.active.as_ref()?)?.surface {
             Surface::Blueprint(document) => Some(document.views.clone()),

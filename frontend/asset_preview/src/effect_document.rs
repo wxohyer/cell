@@ -433,6 +433,24 @@ impl EffectDocument {
         controller.request_effect_author(Some(asset), lease);
 
         let frame = controller.effect_author_frame(asset);
+        if let Some(frame) = frame
+            .as_ref()
+            .filter(|frame| frame.lease == lease && frame.error.is_none())
+            && let Some(author) = frame.author
+            && author.asset == asset
+            && author.project == frame.project
+            && author.project_revision == frame.project_revision
+        {
+            let version = EffectAuthorVersion {
+                project: author.project,
+                asset,
+                project_revision: author.project_revision,
+                author_revision: author.document.revision,
+            };
+            if self.preview.builtin_author == Some(version) {
+                return;
+            }
+        }
         let author = frame
             .as_ref()
             .filter(|frame| frame.lease == lease && frame.error.is_none())

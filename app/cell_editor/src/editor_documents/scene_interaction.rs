@@ -101,9 +101,8 @@ impl EditorDocuments {
             dialog.cancel_unconfirmed_draft(ui);
         }
         for record in self.records.values_mut() {
-            if let Some(spatial) = record.spatial.as_ref() {
-                spatial
-                    .logic
+            if let Some(logic) = record.spatial.as_ref().and_then(|s| s.logic.as_ref()) {
+                logic
                     .views
                     .cancel_input_drafts(ui.runtime_mut().scene_mut());
             }
@@ -477,8 +476,8 @@ impl EditorDocuments {
             }
         };
         for record in self.records.values_mut() {
-            if let Some(spatial) = &record.spatial {
-                reject(&spatial.logic.views);
+            if let Some(logic) = record.spatial.as_ref().and_then(|s| s.logic.as_ref()) {
+                reject(&logic.views);
             }
 
             match &mut record.surface {

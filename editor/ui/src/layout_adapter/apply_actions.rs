@@ -44,7 +44,7 @@ pub(in super::super::super) fn apply_with_allocation(
     }
     let mut document = adapter.decode_layout(bytes)?;
     let structure_before =
-        crate::owning_working::is_structure_operation(request.operation.as_str())
+        crate::owning_working::needs_structure_record(request.operation.as_str())
             .then(|| adapter.encode_layout(&document))
             .transpose()?;
     validate_ref(asset, &document, &request.target)?;

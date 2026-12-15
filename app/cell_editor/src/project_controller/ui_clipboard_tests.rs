@@ -6,6 +6,7 @@ fn settle(controller: &mut ProjectController, initial: ProjectControllerOutcome)
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     while controller.has_pending_operation()
         || controller.has_pending_publication()
+        || controller.document_work_pending_for_test()
         || controller.author_read_requested()
     {
         if let Some(outcome) = controller.poll_async() {
@@ -34,20 +35,15 @@ fn save_fixture_before_durable_operation(controller: &mut ProjectController) {
         );
         std::thread::yield_now();
     }
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        let session = controller.session.as_ref().unwrap();
-        assert!(
-            session
-                .session_is_fully_published(
-                    session.manifest().project_id,
-                    session.edit_cursor().unwrap(),
-                )
-                .unwrap(),
-            "clipboard fixture must be fully published before a durable boundary"
-        );
-    }
+    assert_document_project_saved(controller);
 }
+
+fn assert_document_project_saved(controller: &ProjectController) {
+    let state = controller.document_state_for_test();
+    assert_eq!(state.saved_through, state.author);
+    assert!(!state.dirty && !state.save_in_flight && !state.publication_uncertain);
+}
+
 fn create_ui(controller: &mut ProjectController) -> AssetId {
     let before: std::collections::BTreeSet<_> = controller
         .current_catalog()
@@ -99,9 +95,7 @@ fn add(controller: &mut ProjectController, tag: &str, parent: Option<UiNodeId>) 
 fn fixture() -> (tempfile::TempDir, ProjectController) {
     let temp = tempfile::tempdir().unwrap();
     let mut controller = ProjectController::new();
-    controller.provider = Some(Arc::new(
-        cell_project::DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state")),
-    ));
+    controller.set_isolated_user_state_provider_for_test(temp.path().join("state"));
     let initial = controller.create_project(ProjectSelection::NativePath(
         temp.path()
             .join("UiClipboard.cell")
@@ -114,16 +108,8 @@ fn fixture() -> (tempfile::TempDir, ProjectController) {
 
 #[test]
 fn ui_clipboard_cross_document_deleted_source_batch_history_and_saved_reopen() {
-    let temp = tempfile::tempdir().unwrap();
+    let (temp, mut controller) = fixture();
     let path = temp.path().join("UiClipboard.cell");
-    let mut controller = ProjectController::new();
-    controller.provider = Some(Arc::new(
-        cell_project::DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state")),
-    ));
-    let initial = controller.create_project(ProjectSelection::NativePath(
-        path.to_string_lossy().into_owned(),
-    ));
-    settle(&mut controller, initial);
     let source_asset = create_ui(&mut controller);
     let destination_asset = create_ui(&mut controller);
     open_ui(&mut controller, source_asset);
@@ -139,12 +125,14 @@ fn ui_clipboard_cross_document_deleted_source_batch_history_and_saved_reopen() {
     let before = document(&controller);
     let revision = controller.ui_snapshot().unwrap().project_revision;
     let dirty = controller.ui_snapshot().unwrap().dirty;
+    let history = controller.document_history_for_test();
     let payload = controller
         .ui_copy_fragment(&[parent, leaf, second, before.root])
         .unwrap();
     assert_eq!(document(&controller), before);
     assert_eq!(controller.ui_snapshot().unwrap().project_revision, revision);
     assert_eq!(controller.ui_snapshot().unwrap().dirty, dirty);
+    assert_eq!(controller.document_history_for_test(), history);
     let initial = controller.ui_delete_nodes(vec![parent, leaf, second]);
     settle(&mut controller, initial);
     assert_eq!(document(&controller).nodes.len(), 1);
@@ -215,6 +203,9 @@ fn ui_clipboard_cross_document_deleted_source_batch_history_and_saved_reopen() {
         pasted,
         "duplicate is one batch transaction"
     );
+    // Publish the new resources and the deleted source together. The final
+    // paste then has an isolated destination eligible for the toolbar Save.
+    save_fixture_before_durable_operation(&mut controller);
     let initial = controller.ui_paste_fragment(payload, Some(pasted.root));
     settle(&mut controller, initial);
     let expected = document(&controller);
@@ -222,8 +213,7 @@ fn ui_clipboard_cross_document_deleted_source_batch_history_and_saved_reopen() {
     let initial = controller.ui_save();
     settle(&mut controller, initial);
     assert!(!controller.ui_snapshot().unwrap().dirty);
-    // The deleted source is a separate dirty document; publish the fixture before reopening.
-    save_fixture_before_durable_operation(&mut controller);
+    assert_document_project_saved(&controller);
     assert!(controller.close_project().error_code.is_none());
     let initial = controller.open_project(ProjectSelection::NativePath(
         path.to_string_lossy().into_owned(),
@@ -242,7 +232,7 @@ fn ui_clipboard_cross_document_deleted_source_batch_history_and_saved_reopen() {
 }
 
 #[test]
-fn ui_clipboard_rejected_paste_and_late_applied_do_not_steal_selection() {
+fn ui_clipboard_rejected_paste_and_late_accepted_do_not_steal_selection() {
     let (_temp, mut controller) = fixture();
     let source_asset = create_ui(&mut controller);
     let destination_asset = create_ui(&mut controller);
@@ -268,8 +258,7 @@ fn ui_clipboard_rejected_paste_and_late_applied_do_not_steal_selection() {
     assert!(controller.ui_select_node(selected).error_code.is_none());
     open_ui(&mut controller, source_asset);
     let source = add(&mut controller, "Label", None);
-    // This case deliberately exercises a durable Applied receipt, not a Session edit.
-    // Save the real fixture, then capture its current source key and document revision.
+    // Capture the original view and baseline only after setup has been saved.
     save_fixture_before_durable_operation(&mut controller);
     let key = controller.ui_request_key().unwrap();
     let revision = controller.ui_snapshot().unwrap().document_revision;
@@ -294,7 +283,7 @@ fn ui_clipboard_rejected_paste_and_late_applied_do_not_steal_selection() {
         "late clipboard duplicate".into(),
     ))
     .unwrap();
-    assert_eq!(result.status, cell_project::ProjectCommandStatus::Applied);
+    assert_eq!(result.status, ProjectCommandStatus::AcceptedInSession);
     open_ui(&mut controller, destination_asset);
     assert!(controller.ui_select_node(selected).error_code.is_none());
     controller.ui_author.select_created = Some(UiCreatedSelection { key, applied: None });
@@ -311,4 +300,30 @@ fn ui_clipboard_rejected_paste_and_late_applied_do_not_steal_selection() {
     // A subsequent unrelated creation must never be selected by the old clipboard marker.
     add(&mut controller, "Button", None);
     assert_eq!(controller.ui_selected_nodes(), &[selected]);
+    open_ui(&mut controller, source_asset);
+    let duplicated = document(&controller);
+    assert_eq!(duplicated.nodes.len(), 3);
+    assert!(duplicated.nodes.contains_key(&source));
+}
+
+#[test]
+fn ui_clipboard_explicit_clear_while_copy_pending_wins_over_selection_receipt() {
+    let (_temp, mut controller) = fixture();
+    let asset = create_ui(&mut controller);
+    open_ui(&mut controller, asset);
+    let original = add(&mut controller, "Label", None);
+    assert!(controller.ui_select_node(original).error_code.is_none());
+    let history = controller.document_history_for_test();
+    let initial = controller.ui_duplicate_nodes(vec![original]);
+    assert!(controller.ui_author.select_created.is_some());
+    assert!(controller.ui_clear_selection().error_code.is_none());
+    settle(&mut controller, initial);
+    assert_eq!(document(&controller).nodes.len(), 3);
+    assert_eq!(
+        controller.document_history_for_test().undo_len,
+        history.undo_len + 1
+    );
+    assert_eq!(controller.ui_selected_node(), None);
+    assert!(controller.ui_selected_nodes().is_empty());
+    assert!(controller.ui_author.select_created.is_none());
 }

@@ -8,10 +8,10 @@ use eui::declarative::StyleSource;
 pub struct LayoutFragment {
     schema_id: String,
     schema_version: u32,
-    roots: Vec<ChildLink>,
-    nodes: Vec<UiLayoutNode>,
-    stylesheet: String,
-    public_slots: BTreeMap<UiPublicSlotId, UiPublicSlot>,
+    pub(crate) roots: Vec<ChildLink>,
+    pub(crate) nodes: Vec<UiLayoutNode>,
+    pub(crate) stylesheet: String,
+    pub(crate) public_slots: BTreeMap<UiPublicSlotId, UiPublicSlot>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,12 +52,20 @@ impl LayoutFragment {
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<Self, LayoutError> {
+        let fragment = Self::parse(payload, budget)?;
+        fragment.validate(registry, budget)?;
+        Ok(fragment)
+    }
+
+    /// Decode input for costing only. Command execution must use `decode`
+    /// so that topology, styles and registry contracts are checked as well.
+    pub(crate) fn parse(payload: &str, budget: LayoutBudget) -> Result<Self, LayoutError> {
         if payload.len() > budget.max_bytes {
             return Err(error("fragment", "clipboard byte budget exceeded"));
         }
         let stored: ResourceFragment =
             serde_json::from_str(payload).map_err(|e| error("fragment", e.to_string()))?;
-        let fragment = Self {
+        Ok(Self {
             schema_id: stored.schema_id,
             schema_version: stored.schema_version,
             roots: stored.roots,
@@ -68,9 +76,113 @@ impl LayoutFragment {
                 .collect(),
             stylesheet: stored.stylesheet,
             public_slots: stored.public_slots,
+        })
+    }
+
+    /// Pin the original CSS declarations before changing the selector identity.
+    pub(crate) fn apply_copy_style(
+        node: &mut UiLayoutNode,
+        copied_name: String,
+        source_styles: &StyleSheet,
+        destination_styles: &StyleSheet,
+    ) -> Result<(), LayoutError> {
+        let original_name = node.name.clone();
+        let mut element = UiElement {
+            source_key: None,
+            tag: node.tag.clone(),
+            attributes: node.attributes.clone(),
+            children: Vec::new(),
+            text: node.text.clone(),
         };
-        fragment.validate(registry, budget)?;
-        Ok(fragment)
+        element
+            .attributes
+            .insert("id".into(), original_name.clone());
+        let style = source_styles
+            .resolve(&element)
+            .map_err(|e| error("stylesheet", e.to_string()))?;
+        if node.resource_instance.is_some() && !style.properties().is_empty() {
+            return Err(error(
+                "fragment",
+                "resource-instance CSS cannot be materialized as builtin overrides",
+            ));
+        }
+        for (key, value) in style.sources() {
+            let raw = match value {
+                StyleSource::Inherited => continue,
+                StyleSource::Literal(value) => value.clone(),
+                StyleSource::ThemeToken(value) => format!("token({value})"),
+            };
+            node.attributes.entry(key.clone()).or_insert(raw);
+        }
+        node.name = copied_name;
+        element.attributes = node.attributes.clone();
+        element.attributes.insert("id".into(), node.name.clone());
+        let destination = destination_styles
+            .resolve(&element)
+            .map_err(|e| error("stylesheet", e.to_string()))?;
+        if let Some(key) = destination
+            .properties()
+            .keys()
+            .find(|key| !node.attributes.contains_key(*key))
+        {
+            return Err(error(
+                "stylesheet",
+                format!(
+                    "destination introduces {key} on copied {}; paste cannot preserve appearance",
+                    original_name
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Root links may move to another container. Preserve compatible geometry,
+    /// allocating a fresh cell or region for exclusive Grid/Dock placements.
+    pub(crate) fn adapt_slot<E>(
+        registry: &WidgetFactoryRegistry,
+        parent: &str,
+        child: &str,
+        previous: StoredSlot,
+        default: impl FnOnce() -> Result<StoredSlot, E>,
+    ) -> Result<StoredSlot, E> {
+        if validate_slot_parent(registry, parent, child, previous).is_err() {
+            return default();
+        }
+        match previous {
+            StoredSlot::Grid {
+                item,
+                horizontal,
+                vertical,
+                ..
+            }
+            | StoredSlot::Dock {
+                item,
+                horizontal,
+                vertical,
+                ..
+            } => {
+                let mut slot = default()?;
+                if let StoredSlot::Grid {
+                    item: next,
+                    horizontal: h,
+                    vertical: v,
+                    ..
+                }
+                | StoredSlot::Dock {
+                    item: next,
+                    horizontal: h,
+                    vertical: v,
+                    ..
+                } = &mut slot
+                {
+                    *next = item;
+                    *h = horizontal;
+                    *v = vertical;
+                }
+                Ok(slot)
+            }
+            _ => Ok(previous),
+        }
     }
 
     fn validate(
@@ -283,31 +395,6 @@ impl LayoutDocument {
             if let Some(instance) = &mut node.resource_instance {
                 instance.instance = SystemIdGenerator.generate();
             }
-            let mut element = UiElement {
-                source_key: None,
-                tag: node.tag.clone(),
-                attributes: node.attributes.clone(),
-                children: Vec::new(),
-                text: node.text.clone(),
-            };
-            element.attributes.insert("id".into(), source.name.clone());
-            let style = source_styles
-                .resolve(&element)
-                .map_err(|e| error("stylesheet", e.to_string()))?;
-            if node.resource_instance.is_some() && !style.properties().is_empty() {
-                return Err(error(
-                    "fragment",
-                    "resource-instance CSS cannot be materialized as builtin overrides",
-                ));
-            }
-            for (key, value) in style.sources() {
-                let raw = match value {
-                    StyleSource::Inherited => continue,
-                    StyleSource::Literal(value) => value.clone(),
-                    StyleSource::ThemeToken(value) => format!("token({value})"),
-                };
-                node.attributes.entry(key.clone()).or_insert(raw);
-            }
             node.id = identities[&source.id];
             let base = format!("{}_copy", source.name);
             let mut name = base.clone();
@@ -316,25 +403,7 @@ impl LayoutDocument {
                 name = format!("{base}_{suffix}");
                 suffix += 1;
             }
-            node.name = name;
-            element.attributes = node.attributes.clone();
-            element.attributes.insert("id".into(), node.name.clone());
-            let destination = destination_styles
-                .resolve(&element)
-                .map_err(|e| error("stylesheet", e.to_string()))?;
-            if let Some(key) = destination
-                .properties()
-                .keys()
-                .find(|key| !node.attributes.contains_key(*key))
-            {
-                return Err(error(
-                    "stylesheet",
-                    format!(
-                        "destination introduces {key} on copied {}; paste cannot preserve appearance",
-                        source.name
-                    ),
-                ));
-            }
+            LayoutFragment::apply_copy_style(&mut node, name, &source_styles, &destination_styles)?;
             for link in &mut node.children {
                 link.child = identities[&link.child];
             }
@@ -380,55 +449,13 @@ impl LayoutDocument {
                 validate_slot_parent(registry, &self.nodes[&parent].tag, child_tag, override_slot)?;
                 override_slot
             } else {
-                let previous = link.slot;
-                if validate_slot_parent(registry, &self.nodes[&parent].tag, child_tag, previous)
-                    .is_ok()
-                {
-                    match previous {
-                        StoredSlot::Grid {
-                            item,
-                            horizontal,
-                            vertical,
-                            ..
-                        } => {
-                            let StoredSlot::Grid { row, column, .. } =
-                                self.default_slot(parent, registry)?
-                            else {
-                                unreachable!("validated grid")
-                            };
-                            StoredSlot::Grid {
-                                row,
-                                column,
-                                item,
-                                horizontal,
-                                vertical,
-                            }
-                        }
-                        StoredSlot::Dock {
-                            item,
-                            horizontal,
-                            vertical,
-                            ..
-                        } => {
-                            let mut slot = self.default_slot(parent, registry)?;
-                            if let StoredSlot::Dock {
-                                item: next,
-                                horizontal: h,
-                                vertical: v,
-                                ..
-                            } = &mut slot
-                            {
-                                *next = item;
-                                *h = horizontal;
-                                *v = vertical;
-                            }
-                            slot
-                        }
-                        _ => previous,
-                    }
-                } else {
-                    self.default_slot(parent, registry)?
-                }
+                LayoutFragment::adapt_slot(
+                    registry,
+                    &self.nodes[&parent].tag,
+                    child_tag,
+                    link.slot,
+                    || self.default_slot(parent, registry),
+                )?
             };
             self.nodes
                 .get_mut(&parent)

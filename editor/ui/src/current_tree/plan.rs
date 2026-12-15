@@ -4,6 +4,9 @@ use cell_semantics::{SemanticRef, SemanticValue as V};
 use eui::declarative::WidgetChildPolicy;
 use serde_json::Value;
 
+#[path = "clipboard.rs"]
+mod clipboard;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TreePlan {
@@ -88,6 +91,7 @@ struct Builder<'a> {
     root: &'a UiOwningWorking,
     replay: bool,
     tree: CurrentTreeIndex,
+    births: BTreeSet<UiNodeId>,
     steps: Vec<Step>,
 }
 impl Builder<'_> {
@@ -163,10 +167,7 @@ impl Builder<'_> {
     fn born(&mut self, node: UiLayoutNode) -> Result<(), ProjectCommandError> {
         if (self.root.nodes.get(&node.id).is_some()
             && (!self.replay || self.root.raw_node(node.id).is_some()))
-            || self
-                .steps
-                .iter()
-                .any(|s| matches!(s,Step::Node{id,after:Some(_),..} if *id==node.id))
+            || !self.births.insert(node.id)
         {
             return Err(invalid("allocated widget identity already exists"));
         }
@@ -442,10 +443,12 @@ impl TreePlan {
             root,
             replay,
             tree: root.tree.clone(),
+            births: BTreeSet::new(),
             steps: Vec::new(),
         };
         match r.operation.as_str() {
             "ui.widget_create" => builder.create(target, r, false)?,
+            "ui.widget_paste" | "ui.widget_duplicate" => builder.copy_widgets(target, r)?,
             "ui.widget_replace_content" => builder.create(target, r, true)?,
             "ui.widget_delete" => builder.remove(selected(root, r)?)?,
             "ui.widget_reparent" => builder.reorder(target, r, true)?,

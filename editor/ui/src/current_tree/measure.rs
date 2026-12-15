@@ -263,3 +263,32 @@ impl UiOwningWorking {
             + n.children.capacity() * std::mem::size_of::<ChildLink>()) as u64
     }
 }
+
+impl CurrentTreeIndex {
+    /// A fragment ID might coincide with a live one. Its fields always come
+    /// from the paid fragment, never from a lookup in the destination.
+    pub(crate) fn copy_fields(
+        &self,
+        node: &UiLayoutNode,
+        fragment: bool,
+    ) -> Result<(ImageShape, eui::declarative::AuthoringInputShape), ProjectCommandError> {
+        if node.resource_instance.is_some() {
+            return Err(ProjectCommandError::new(
+                cell_project::ProjectErrorCode::Unsupported,
+                "copying a resource instance requires a resource transaction",
+            ));
+        }
+        if fragment {
+            return Ok((
+                Weight::measure(node).images,
+                cell_ui_eui::lowering::authoring_input_shape(node, None)
+                    .ok_or_else(|| budget("UI fragment shape overflow"))?,
+            ));
+        }
+        let w = self
+            .weights
+            .get(&node.id)
+            .ok_or_else(|| invalid("missing UI copy member"))?;
+        Ok((w.own.images, w.shape))
+    }
+}

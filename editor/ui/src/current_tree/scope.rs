@@ -261,3 +261,68 @@ impl TreePlan {
         Ok(scope)
     }
 }
+
+impl TreeScope {
+    /// Read each selected root once. A selected ancestor subsumes the nested
+    /// selection even when the request lists descendants first.
+    pub(crate) fn copy_sources(
+        root: &UiOwningWorking,
+        request: &SemanticActionRequest,
+    ) -> Result<BTreeSet<UiNodeId>, ProjectCommandError> {
+        let target = lookup(root, &request.target)?;
+        let mut ids = BTreeSet::new();
+        if request.operation.as_str() == "ui.widget_paste" {
+            let Some(V::Reference(source)) = request.arguments.get("ui.source") else {
+                return Err(invalid("missing UI paste source"));
+            };
+            ids.insert(lookup(root, source)?);
+        } else {
+            match (
+                request.arguments.get("ui.nodes"),
+                request.arguments.get("ui.edits"),
+            ) {
+                (None, None) => {
+                    ids.insert(target);
+                }
+                (Some(V::List(rows)), None) | (None, Some(V::List(rows))) => {
+                    let edits = request.arguments.contains_key("ui.edits");
+                    for row in rows {
+                        let reference = match row {
+                            V::Reference(r) if !edits => r,
+                            V::Object(fields) if edits => {
+                                let Some(V::Reference(r)) = fields.get("ui.node") else {
+                                    return Err(invalid("missing UI duplicate edit widget"));
+                                };
+                                r
+                            }
+                            _ => return Err(invalid("invalid UI duplicate entry")),
+                        };
+                        ids.insert(lookup(root, reference)?);
+                    }
+                }
+                _ => return Err(invalid("invalid UI duplicate selection")),
+            }
+        }
+        ids.remove(&root.root());
+        if ids.is_empty() {
+            return Err(invalid("copy requires non-root widgets"));
+        }
+        Ok(ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                !std::iter::successors(root.tree.parent(*id), |p| root.tree.parent(*p))
+                    .any(|p| ids.contains(&p))
+            })
+            .collect())
+    }
+    pub(crate) fn copy_destination(&mut self, root: &UiOwningWorking, parent: UiNodeId) {
+        let tree = &root.tree;
+        self.record_bytes += tree.weight(parent).own.bytes as u64;
+        // Destination placement and source order inspect sibling identities,
+        // never the siblings' fields or descendant records.
+        for p in std::iter::successors(Some(parent), |id| tree.parent(*id)) {
+            self.work += 1 + tree.degree(p) as u64;
+        }
+    }
+}

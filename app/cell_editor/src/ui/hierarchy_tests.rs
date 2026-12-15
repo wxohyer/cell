@@ -41,6 +41,7 @@ fn settle(app: &mut CellEditor, outcome: Option<ProjectControllerOutcome>) {
         }
         if !app.project_controller.has_pending_operation()
             && !app.project_controller.has_pending_publication()
+            && !app.project_controller.document_work_pending_for_test()
         {
             return;
         }
@@ -1176,6 +1177,50 @@ fn blueprint_tree_drop_only_locates_existing_node_without_author_changes() {
             && screen.y <= geometry.bounds.max.y,
         "locate must actually bring the existing node into its canvas"
     );
+}
+
+#[test]
+fn hierarchy_duplicate_selects_only_the_new_root_and_records_one_undo() {
+    let (_temp, mut app, _) = fixture(ProjectAssetTemplate::Ui);
+    let original = ui_node(&mut app, "VBox", None);
+    let leaf = ui_node(&mut app, "Label", Some(original));
+    let select = app
+        .project_controller
+        .ui_select_nodes(Some(original), vec![leaf, original]);
+    settle(&mut app, Some(select));
+    let history = app.project_controller.document_history_for_test();
+    app.hierarchy_basic_command(
+        HierarchyKind::Ui,
+        &[leaf.to_string(), original.to_string()],
+        &original.to_string(),
+        crate::hierarchy_views::HierarchyCommand::Duplicate,
+    );
+    settle(&mut app, None);
+    let copy = app.project_controller.ui_selected_node().unwrap();
+    assert_ne!(copy, original);
+    assert_eq!(app.project_controller.ui_selected_nodes(), &[copy]);
+    let snapshot = app.project_controller.ui_snapshot().unwrap();
+    let layout = snapshot.document.as_ref().unwrap();
+    assert_eq!(layout.nodes.len(), 5);
+    assert_eq!(layout.nodes[&copy].children.len(), 1);
+    assert_ne!(layout.nodes[&copy].children[0].child, leaf);
+    assert_eq!(
+        app.project_controller.document_history_for_test().undo_len,
+        history.undo_len + 1
+    );
+    let undo = app
+        .project_controller
+        .handle("project", ProjectExplorerAction::Undo);
+    settle(&mut app, Some(undo));
+    let layout = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap();
+    assert_eq!(layout.nodes.len(), 3);
+    assert_eq!(layout.nodes[&original].children[0].child, leaf);
 }
 
 #[test]

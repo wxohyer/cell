@@ -120,7 +120,7 @@ fn exact_open_and_local_records_cover_actual_return_peak_and_cumulative_allocati
                 .map(|(k, v)| (k.parse().unwrap(), v))
                 .collect(),
         };
-        for request in [
+        let mut requests = vec![
             make(
                 "ui.widget_create",
                 vec![
@@ -142,19 +142,42 @@ fn exact_open_and_local_records_cover_actual_return_peak_and_cumulative_allocati
                     V::Text(".absent { color: #ff3344; }".into()),
                 )],
             ),
-        ] {
+        ];
+        if let Some(first) = doc.nodes[&parent].children.first() {
+            let source = first.child;
+            let reference = V::Reference(Box::new(crate::widget_ref(asset, source)));
+            let fragment = cell_ui_eui::with_author_registry(|registry| {
+                let budget = LayoutBudget::default();
+                doc.copy_fragment(&[source], registry, budget)
+                    .unwrap()
+                    .encode(registry, budget)
+                    .unwrap()
+            });
+            requests.extend([
+                make("ui.widget_paste", vec![("ui.fragment", V::Text(fragment))]),
+                make("ui.widget_paste", vec![("ui.source", reference.clone())]),
+                make(
+                    "ui.widget_duplicate",
+                    vec![("ui.nodes", V::List(vec![reference.clone(), reference]))],
+                ),
+            ]);
+        }
+        for request in requests {
             let size = serde_json::to_vec(&request).unwrap().len() as u64;
+            let scratch = body.prepare_quote_scratch_upper(&request, size).unwrap();
             let (a, quote) = measure(|| {
                 adapter
                     .typed_action_upper_bound(asset, body.as_ref(), 0, &request, size)
                     .unwrap()
                     .unwrap()
             });
-            assert_eq!(
-                quote.allocated, 0,
-                "unpaid allocation in {}",
-                request.operation
-            );
+            if !copy::handles(request.operation.as_str()) {
+                assert_eq!(
+                    scratch, 0,
+                    "existing local quotes must stay allocation-free"
+                );
+            }
+            cover("numeric prepare quote", scratch, scratch, 0, quote);
             let (value, prepared) = measure(|| {
                 body.prepare_action_with_context(asset, 0, &request, Some(&context))
                     .unwrap()
@@ -176,19 +199,35 @@ fn exact_open_and_local_records_cover_actual_return_peak_and_cumulative_allocati
                 a.work_units >= size + written,
                 "returned witnesses must be visited by prepare"
             );
+            if copy::handles(request.operation.as_str()) {
+                // The cause still asks the verifier to reconstruct the
+                // forest. A shortened receipt must never lower this quote.
+                let mut forged = value.delta.clone();
+                forged["plan"]["records"]["steps"] = serde_json::json!([]);
+                let truncated = serde_json::to_vec(&forged).unwrap().len() as u64;
+                assert!(
+                    body.transition_budget_upper_bound(&forged, false, truncated)
+                        .is_err()
+                );
+            }
             let mut current = body.clone();
             for reverse in [false, true] {
+                let scratch = current
+                    .transition_quote_scratch_upper(&value.delta, reverse, size)
+                    .unwrap();
                 let (t, q) = measure(|| {
                     current
                         .transition_budget_upper_bound(&value.delta, reverse, size)
                         .unwrap()
                         .unwrap()
                 });
-                assert_eq!(
-                    q.allocated, 0,
-                    "unpaid transition quote allocation: {} {reverse}",
-                    request.operation
-                );
+                if !copy::handles(request.operation.as_str()) {
+                    assert_eq!(
+                        scratch, 0,
+                        "existing local replay quotes must stay allocation-free"
+                    );
+                }
+                cover("numeric transition quote", scratch, scratch, 0, q);
                 let (next, observed) =
                     measure(|| current.transition(&value.delta, reverse).unwrap());
                 cover(

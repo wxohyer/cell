@@ -62,3 +62,6 @@ fn edge_history_requires_explicit_null_at_list_boundary() {
     wire.as_object_mut().unwrap().remove("previous");
     assert!(serde_json::from_value::<EdgePlacement>(wire).is_err());
 }
+
+#[path = "tests/clipboard.rs"]
+mod clipboard;

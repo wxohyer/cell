@@ -376,6 +376,12 @@ impl Mutation {
                 unbind,
             } if is_structure_operation(operation) => {
                 records.validate_shape()?;
+                if matches!(operation, "ui.widget_paste" | "ui.widget_duplicate") {
+                    if unbind.is_some() || !retired_curves.is_empty() {
+                        return Err(invalid("copy cannot retire UI bindings or curves"));
+                    }
+                    return records.validate_copy_shape();
+                }
                 if unbind.as_ref().is_some_and(|e| {
                     e.records().iter().any(|r| {
                         !matches!(

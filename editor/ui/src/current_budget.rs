@@ -20,6 +20,8 @@ use blueprint_definition::author_collections::CollectionAllocationUpper as Paths
 use blueprint_editor::BlueprintDefinitionWitnessShape as Shape;
 #[path = "current_budget/cleanup.rs"]
 mod cleanup;
+#[path = "current_budget/copy.rs"]
+pub(in super::super) mod copy;
 #[path = "current_budget/curves.rs"]
 mod curves;
 #[path = "current_budget/properties.rs"]
@@ -118,6 +120,9 @@ pub(super) fn prepare_tree(
     request: &SemanticActionRequest,
     input: u64,
 ) -> Result<Peak, ProjectCommandError> {
+    if copy::handles(request.operation.as_str()) {
+        return copy::prepare(root, request, input);
+    }
     let scope = super::super::current_tree::TreePlan::scope(root, request)?;
     let validation =
         super::super::current_tree::TreePlan::validation_upper(root, request, root.style_shape)?;
@@ -138,11 +143,11 @@ pub(super) fn prepare_tree(
 }
 pub(crate) fn transition_tree(
     root: &UiOwningWorking,
-    records: &Value,
+    plan: &Value,
     reverse: bool,
     input: u64,
+    original: (&Value, u64),
 ) -> Result<Transition, ProjectCommandError> {
-    let plan = records;
     let records = plan
         .get("records")
         .ok_or_else(|| invalid("missing current tree records"))?;
@@ -157,6 +162,20 @@ pub(crate) fn transition_tree(
     let mut moved = 0u64;
     let mut births = 0usize;
     let mut tag_bytes = 0;
+    let copying = original
+        .0
+        .get("operation")
+        .and_then(Value::as_str)
+        .is_some_and(copy::handles);
+    if copying
+        && (plan.get("unbind").is_some_and(|v| !v.is_null())
+            || plan
+                .get("retired_curves")
+                .and_then(Value::as_array)
+                .is_some_and(|v| !v.is_empty()))
+    {
+        return Err(invalid("a UI copy cannot retire bindings or curves"));
+    }
     for step in records
         .get("steps")
         .and_then(Value::as_array)
@@ -204,10 +223,12 @@ pub(crate) fn transition_tree(
         tree_images::installed_bytes(records, reverse)?,
     )?);
     tree.peak = add_upper(tree.peak, tree_depth_check(root, moved)?)?;
-    tree.peak = add_upper(
-        tree.peak,
-        tree_images::name_walk(root, tag_bytes, births, scope_nodes as usize)?,
-    )?;
+    let verification = if copying {
+        copy::verification(root, records, original, reverse)?
+    } else {
+        tree_images::name_walk(root, tag_bytes, births, scope_nodes as usize)?
+    };
+    tree.peak = add_upper(tree.peak, verification)?;
     tree.peak.resident_bytes = tree
         .peak
         .resident_bytes
@@ -215,12 +236,10 @@ pub(crate) fn transition_tree(
     add_transition(tree, cleanup::transition(root, plan, reverse)?)
 }
 
-pub(super) fn stylesheet(
+fn sheet_quote(
     root: &UiOwningWorking,
     css: &str,
-    input: u64,
-    prepare: bool,
-) -> Result<Transition, ProjectCommandError> {
+) -> Result<(eui::declarative::StyleSheetShape, u64, u64, u64), ProjectCommandError> {
     let raw = eui::StyleSheet::authoring_quote_parse_shape(css).map_err(validation_error)?;
     let sheet = eui::declarative::StyleSheetShape {
         rules: raw.rules,
@@ -230,10 +249,6 @@ pub(super) fn stylesheet(
         selector_owned_text_bytes: raw.selector_owned_text_bytes,
         declarations: raw.expanded_declarations,
     };
-    let data = add(
-        crate::author_codec::json_string_len(root.stylesheet()).map_err(invalid)? as u64,
-        crate::author_codec::json_string_len(css).map_err(invalid)? as u64,
-    )?;
     let rules = if raw.rules == 0 {
         0
     } else {
@@ -257,12 +272,28 @@ pub(super) fn stylesheet(
         .clone_staged_bytes_upper()
         .map_err(validation_error)?;
     let parse_stage = add(add(2 * rules, 2 * selector_slots)?, add(blocks, parsed)?)?;
-    let (mut validation, head_peak) = root.stylesheet_validation_phases(css, sheet)?;
-    validation.staged_bytes = add(
-        validation.staged_bytes,
-        add(parse_stage, mul(raw.source_bytes, 6)?)?,
-    )?;
     let parse_peak = add(parsed, add(blocks, 2 * rules + raw.source_bytes)?)?;
+    Ok((
+        sheet,
+        add(parse_stage, mul(raw.source_bytes, 6)?)?,
+        parse_peak,
+        parsed,
+    ))
+}
+
+pub(super) fn stylesheet(
+    root: &UiOwningWorking,
+    css: &str,
+    input: u64,
+    prepare: bool,
+) -> Result<Transition, ProjectCommandError> {
+    let (sheet, parse_stage, parse_peak, parsed) = sheet_quote(root, css)?;
+    let data = add(
+        crate::author_codec::json_string_len(root.stylesheet()).map_err(invalid)? as u64,
+        crate::author_codec::json_string_len(css).map_err(invalid)? as u64,
+    )?;
+    let (mut validation, head_peak) = root.stylesheet_validation_phases(css, sheet)?;
+    validation.staged_bytes = add(validation.staged_bytes, parse_stage)?;
     let validate_peak = add(parsed, head_peak)?;
     let mut upper = Local {
         records: 1,
@@ -271,8 +302,8 @@ pub(super) fn stylesheet(
         paths: Default::default(),
         validation,
         lookup: add(
-            mul(root.live_nodes as u64, raw.source_bytes)?,
-            raw.source_bytes,
+            mul(root.live_nodes as u64, css.len() as u64)?,
+            css.len() as u64,
         )?,
     }
     .phases(
@@ -288,7 +319,7 @@ pub(super) fn stylesheet(
     upper.retained_resident_bytes = Some(add(
         parsed,
         add(
-            raw.source_bytes,
+            css.len() as u64,
             (size_of::<UiOwningWorking>() + 192) as u64,
         )?,
     )?);

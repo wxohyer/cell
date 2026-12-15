@@ -33,7 +33,8 @@ mod current_tree;
 mod current_validation;
 #[path = "structure_effect.rs"]
 mod structure_effect;
-pub(crate) use structure_effect::is_structure_operation;
+use structure_effect::is_structure_operation;
+pub(crate) use structure_effect::needs_structure_record;
 pub use structure_effect::{MAX_STRUCTURE_DIFF_BYTES, MAX_STRUCTURE_EFFECT_BYTES};
 
 // Registered widget parsing uses the same public diagnostic as the full Adapter.
@@ -1280,6 +1281,11 @@ impl ProjectDomainWorkingState for UiOwningWorking {
         request: &SemanticActionRequest,
         input: u64,
     ) -> Result<u64, ProjectCommandError> {
+        use authoring_effect::current_budget::copy;
+        let op = request.operation.as_str();
+        if copy::handles(op) {
+            return copy::work(self, input);
+        }
         if request.operation.as_str() == blueprint_editor::behavior::graph_actions::OPERATION
             && let Some(def) = self.definition()
         {
@@ -1328,6 +1334,10 @@ impl ProjectDomainWorkingState for UiOwningWorking {
         _reverse: bool,
         input: u64,
     ) -> Result<u64, ProjectCommandError> {
+        use authoring_effect::current_budget::copy;
+        if copy::receipt_operation(delta).is_some() {
+            return copy::work(self, input);
+        }
         if let Some(sequence) = delta.field_path("/plan/edit/delta/definition_sequence")
             && let Some(def) = self.definition()
         {
@@ -1404,6 +1414,11 @@ impl ProjectDomainWorkingState for UiOwningWorking {
         request: &SemanticActionRequest,
         input: u64,
     ) -> Result<u64, ProjectCommandError> {
+        use authoring_effect::current_budget::copy;
+        let op = request.operation.as_str();
+        if copy::handles(op) {
+            return copy::scratch(op, input, None);
+        }
         if request.operation.as_str() == blueprint_editor::behavior::graph_actions::OPERATION {
             let steps = match request.arguments.get("behavior.actions") {
                 Some(SemanticValue::List(rows)) => rows.len(),
@@ -1427,6 +1442,14 @@ impl ProjectDomainWorkingState for UiOwningWorking {
         reverse: bool,
         input: u64,
     ) -> Result<u64, ProjectCommandError> {
+        use authoring_effect::current_budget::copy;
+        if let Some(op) = copy::receipt_operation(delta) {
+            return copy::scratch(
+                op,
+                authoring_effect::request_extent_hint(delta)?,
+                Some(input),
+            );
+        }
         if let Some(steps) = delta
             .field_path("/plan/edit/delta/definition_sequence/steps")
             .and_then(serde_json::Value::as_array)

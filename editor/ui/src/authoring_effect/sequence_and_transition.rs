@@ -376,6 +376,7 @@ pub(in super::super) fn current_transition(
                     .ok_or_else(|| invalid("missing tree plan"))?,
                 reverse,
                 input,
+                (raw_request, request_extent),
             )?;
             q.peak = add_upper(q.peak, current_budget::wrapper_input(value, input)?)?;
             Ok(Some(q))

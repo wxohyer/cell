@@ -354,6 +354,18 @@ pub(super) fn added_ui_nodes(changes: &[cell_project::ProjectChange], asset: Ass
     added
 }
 impl UiControllerState {
+    pub(super) fn set_explicit_selection(
+        &mut self,
+        primary: Option<UiNodeId>,
+        nodes: Vec<UiNodeId>,
+    ) {
+        // A later selection intent supersedes auto-selection, even when the user
+        // clears an already empty selection while the command is in flight.
+        self.select_created = None;
+        self.selected = primary;
+        self.selected_nodes = nodes;
+    }
+
     pub(super) fn sync_layout_selection(&mut self, s: &UiAuthorSnapshot) {
         if self.selected.is_some_and(|id| {
             !s.document
@@ -379,14 +391,17 @@ impl UiControllerState {
             && revision == s.project_revision
             && let Some(document) = s.document.as_ref()
         {
-            let roots: Vec<_> = added
+            // The installed layout is a validated tree. Only children of added
+            // parents are nested, so inspect the new forest once per receipt.
+            let nested: BTreeSet<_> = added
                 .iter()
-                .copied()
+                .filter_map(|id| document.nodes.get(id))
+                .flat_map(|node| node.children.iter().map(|link| link.child))
+                .collect();
+            let roots: Vec<_> = added
+                .into_iter()
                 .filter(|id| {
-                    document.nodes.contains_key(id)
-                        && document
-                            .parent_of(*id)
-                            .is_some_and(|parent| !added.contains(&parent))
+                    *id != document.root && document.nodes.contains_key(id) && !nested.contains(id)
                 })
                 .collect();
             if !roots.is_empty() {

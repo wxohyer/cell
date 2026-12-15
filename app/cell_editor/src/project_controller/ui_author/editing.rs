@@ -10,8 +10,7 @@ impl ProjectController {
                 "UI 作者表面当前未激活",
             );
         }
-        self.ui_author.selected = None;
-        self.ui_author.selected_nodes.clear();
+        self.ui_author.set_explicit_selection(None, Vec::new());
         outcome("已清除 UI 选择")
     }
     pub fn ui_select_node(&mut self, node: UiNodeId) -> ProjectControllerOutcome {
@@ -29,8 +28,8 @@ impl ProjectController {
                 "UI 节点不属于当前文档",
             );
         }
-        self.ui_author.selected = Some(node);
-        self.ui_author.selected_nodes = vec![node];
+        self.ui_author
+            .set_explicit_selection(Some(node), vec![node]);
         outcome("已选择 UI 节点")
     }
     pub fn ui_selected_nodes(&self) -> &[UiNodeId] {
@@ -63,8 +62,7 @@ impl ProjectController {
                 "UI 选择与当前文档不一致",
             );
         }
-        self.ui_author.selected = primary;
-        self.ui_author.selected_nodes = nodes;
+        self.ui_author.set_explicit_selection(primary, nodes);
         outcome("已更新 UI 选择")
     }
     #[cfg(test)]
@@ -760,12 +758,13 @@ impl ProjectController {
             .document
             .as_ref()
             .ok_or("当前 UI 作者映像尚未就绪")?;
-        let registry = eui::WidgetFactoryRegistry::default();
-        let budget = LayoutBudget::default();
-        document
-            .copy_fragment(nodes, &registry, budget)
-            .and_then(|fragment| fragment.encode(&registry, budget))
-            .map_err(|error| error.to_string())
+        cell_ui_eui::with_author_registry(|registry| {
+            let budget = LayoutBudget::default();
+            document
+                .copy_fragment(nodes, registry, budget)
+                .and_then(|fragment| fragment.encode(registry, budget))
+                .map_err(|error| error.to_string())
+        })
     }
     /// Parent defaults to a selected container, the primary selection's parent, or root.
     pub fn ui_paste_fragment(
@@ -783,17 +782,18 @@ impl ProjectController {
                 "当前 UI 作者映像尚未就绪",
             );
         };
-        let registry = eui::WidgetFactoryRegistry::default();
         let parent = parent
             .or_else(|| {
                 self.ui_selected_node().map(|selected| {
-                    let container = document
-                        .nodes
-                        .get(&selected)
-                        .and_then(|node| registry.descriptor(&node.tag))
-                        .is_some_and(|descriptor| {
-                            descriptor.child_policy != eui::WidgetChildPolicy::None
-                        });
+                    let container = cell_ui_eui::with_author_registry(|registry| {
+                        document
+                            .nodes
+                            .get(&selected)
+                            .and_then(|node| registry.descriptor(&node.tag))
+                            .is_some_and(|descriptor| {
+                                descriptor.child_policy != eui::WidgetChildPolicy::None
+                            })
+                    });
                     if container {
                         selected
                     } else {

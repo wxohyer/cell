@@ -378,3 +378,48 @@ impl TreePlan {
         })
     }
 }
+
+impl TreePlan {
+    pub(crate) fn copy_parent_upper(
+        root: &UiOwningWorking,
+        parent: UiNodeId,
+    ) -> Result<Upper, ProjectCommandError> {
+        cell_ui_eui::with_author_registry(|registry| {
+            let mut cost = Cost {
+                root,
+                registry,
+                sheet: root.style_shape,
+                upper: Upper::default(),
+            };
+            cost.installed(parent, None, false)?;
+            Ok(cost.upper)
+        })
+    }
+    /// The detached input is checked once under its original sheet and an
+    /// OverlayPanel wrapper. The newly named and styled fields are then
+    /// checked against the destination and its adapted inbound Slot.
+    pub(crate) fn copy_head_upper(
+        root: &UiOwningWorking,
+        sheet: StyleSheetShape,
+        tag: &str,
+        shape: Shape,
+        visible: bool,
+        resolve_only: bool,
+    ) -> Result<Upper, ProjectCommandError> {
+        cell_ui_eui::with_author_registry(|registry| {
+            if resolve_only {
+                return registry
+                    .authoring_edge_upper(tag, shape, sheet)
+                    .ok_or_else(unsupported);
+            }
+            let mut cost = Cost {
+                root,
+                registry,
+                sheet,
+                upper: Upper::default(),
+            };
+            cost.head(tag, shape, visible, SlotFee::unknown(true), true)?;
+            Ok(cost.upper)
+        })
+    }
+}

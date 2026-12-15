@@ -23,6 +23,7 @@ UI 树与 Inspector 通过当前租约读取这些记录，保存、导出、运
 | --- | --- |
 | `ui.property_set`、`ui.properties_set` | 目标控件的 name、text、visible 或声明的普通字段。批量名称交换先释放原名，再检查候选集合的唯一性。受影响的父边、Grid 单元尺寸与绑定在最终候选上验证。 |
 | `ui.widget_create`、`ui.widget_replace_content`、`ui.widget_delete` | 一次事务包含新生或退休的节点、实际入边、必需的默认内容及独占绑定与曲线的清理。新 ID 来自原 Project 命令、owner、cursor 和角色。 |
+| `ui.widget_paste`、`ui.widget_duplicate` | 一次事务写入整批新节点与入边。多选按文档顺序处理，已选祖先覆盖的子树只复制一次。 |
 | `ui.widget_reparent`、`ui.widget_reorder`、`ui.layout_set` | 完整父边以 child ID 定位，兄弟顺序由存活的前后身份核对。移动和撤销保留真实 Slot 字段及浮点符号。 |
 | `ui.stylesheet_set` | 原样保存本地 CSS 源，按新旧样式的实际匹配范围检查控件、其入边及相关容器。资源 URL、导入和绑定须经各自的正式入口。 |
 | 行为声明、事件、Slot 与单图编辑 | 宿主持有 Attachment、Slot 及目标映射，Blueprint 持有当前 Definition。声明和图记录可以与 Slot 变更在同一命令中接受。`behavior.graph_actions` 以单图为边界，最多 1024 个普通操作，用局部别名引用前一步新生对象。 |
@@ -92,8 +93,11 @@ Grid 每格一个子项，Dock 每区域一个子项；重排保留显式位置�
 容器和 Plot 的「渲染 → 离屏表面」通过同一属性命令写入 `attribute.render-surface`。
 `cached` 启用离屏绘制，`direct` 关闭，`Null` 清除覆盖并恢复缺省直绘。
 属性合同由 EUI 注册表判定；保存和发布保留节点身份与作品属性，GPU 缓存由当前视图重新建立。
-当前文档工程支持从组件库新建控件。粘贴、生成副本和克隆现有控件
-（`ui.widget_paste`、`ui.widget_duplicate`、`ui.widget_clone`）在此工程格式中返回 `Unsupported`。
+当前文档工程可通过 `ui.widget_paste` 跨文档粘贴独立的 `ui.fragment`，或用 `ui.source`
+在同一文档内复制现有子树到指定容器并采用其默认布局。`ui.widget_duplicate` 将副本插到各自源节点之后，
+`ui.edits` 的位置覆盖仅作用于副本根。片段粘贴与生成副本保留源样式，遇到无法保留外观的目标样式时整批拒绝。
+Grid 和 Dock 自动选择空位。片段自身上限为 8 MiB，文档工程仍要求完整序列化命令不超过 256 KiB。
+此路径不复制资源实例、公开 Slot 和行为绑定，独立的 `ui.widget_clone` 仍返回 `Unsupported`。
 
 Plot 通过共享注册表进入 Palette 和 Inspector。默认范围、轴平移／缩放和等比例策略使用普通
 属性命令。`plot_curves` 保存系列、目标控件、附件、函数、端口和变量映射，空列表在作者 JSON

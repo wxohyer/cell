@@ -182,7 +182,7 @@ const OPERATIONS: &[Operation] = &[
                 "ui.fragment",
                 Some(Text),
                 false,
-                "Versioned LayoutFragment JSON, at most 8 MiB; exclusive with ui.source",
+                "Versioned LayoutFragment JSON (8 MiB maximum, 256 KiB for the entire document-project request); exclusive with ui.source",
             ),
             p(
                 "ui.source",

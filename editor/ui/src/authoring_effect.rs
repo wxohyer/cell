@@ -16,7 +16,7 @@ const MAX_PATH_DEPTH: usize = 48;
 #[path = "current_behavior.rs"]
 mod current_behavior;
 #[path = "current_budget.rs"]
-mod current_budget;
+pub(super) mod current_budget;
 #[path = "current_plan.rs"]
 mod current_plan;
 #[path = "current_forward_cause.rs"]
@@ -35,6 +35,8 @@ pub(crate) const OPERATIONS: &[&str] = &[
     "ui.property_set",
     "ui.properties_set",
     "ui.widget_create",
+    "ui.widget_paste",
+    "ui.widget_duplicate",
     "ui.widget_replace_content",
     "ui.widget_delete",
     "ui.widget_reparent",

@@ -86,14 +86,18 @@ pub(crate) fn read_bounded(
         None => Ok(SemanticValue::Null),
     }
 }
+pub(crate) fn is_source_field(key: &str) -> bool {
+    key.starts_with("source")
+        || matches!(key, "src" | "resource" | "asset" | "url" | "file" | "path")
+}
 pub(crate) fn validate_value(
     property: &str,
     value: &SemanticValue,
 ) -> Result<(), ProjectCommandError> {
-    if property.strip_prefix("attribute.").is_some_and(|key| {
-        key.starts_with("source")
-            || matches!(key, "src" | "resource" | "asset" | "url" | "file" | "path")
-    }) {
+    if property
+        .strip_prefix("attribute.")
+        .is_some_and(is_source_field)
+    {
         return Err(ProjectCommandError::new(
             ProjectErrorCode::Unsupported,
             "source fields require the complete owning adapter",

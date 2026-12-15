@@ -3356,9 +3356,11 @@ mod tests {
             let input = &canvas(scene).inline_editor.field_input;
             assert_eq!(scene.focused_widget(), Some(input.id()));
             assert_eq!(input.text(), baseline.display_value());
-            assert!(
-                input.bounds().min.y >= area.min.y && input.bounds().max.y <= area.max.y + 0.01
-            );
+            let editor = canvas(scene).inline_editor.field_inline.unwrap();
+            let card = canvas(scene).node_rect(node, geometry.origin, geometry.scale);
+            assert!(editor.min.y >= card.max.y || editor.max.y <= card.min.y);
+            assert!(input.bounds().min.y >= editor.min.y && input.bounds().max.y <= editor.max.y);
+            assert!(editor.min.y >= 0. && editor.max.y <= size.y);
             scene.update_with_event(
                 size,
                 Default::default(),
@@ -3404,7 +3406,10 @@ mod tests {
         let output = canvas(&scene).pin_position(node, 2, geometry.origin, geometry.scale);
         assert!((output.x - expanded.max.x).abs() < 0.001);
         key_event(&mut scene, eui::UiKey::Escape);
-        assert_eq!(canvas(&scene).node_size(node), node.size);
+        assert_eq!(
+            canvas(&scene).node_size(node),
+            BlueprintPaint::projected_size(node)
+        );
         assert!(views.take_edit_actions().is_empty());
         edit(&mut scene, "y=a(x-h)^2+k");
         let draft = canvas(&scene).inline_editor.formula.as_ref().unwrap();

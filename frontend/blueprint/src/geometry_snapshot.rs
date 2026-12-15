@@ -22,7 +22,8 @@ struct NodeGeometry {
     template: NodeTemplate,
     position: Vec2,
     size: Vec2,
-    projected_width: f32,
+    projected_size: Vec2,
+    headerless_formula: bool,
     constant_size: Option<Vec2>,
     format_text_arguments: usize,
     dynamic_pins: Vec<PinDefinition>,
@@ -95,7 +96,8 @@ impl GeometrySnapshot {
                     template: node.template,
                     position: node.position,
                     size: node.size,
-                    projected_width: BlueprintPaint::projected_size(node).x,
+                    projected_size: BlueprintPaint::projected_size(node),
+                    headerless_formula: BlueprintPaint::headerless_formula(node),
                     constant_size: BlueprintPaint::constant_size(node),
                     format_text_arguments: node.format_text_arguments,
                     dynamic_pins: node.dynamic_pins.clone(),
@@ -170,7 +172,8 @@ impl NodeGeometry {
             && self.template == other.template
             && self.position == other.position
             && self.size == other.size
-            && self.projected_width == BlueprintPaint::projected_size(other).x
+            && self.headerless_formula == BlueprintPaint::headerless_formula(other)
+            && self.projected_size == BlueprintPaint::projected_size(other)
             && self.constant_size == BlueprintPaint::constant_size(other)
             && self.format_text_arguments == other.format_text_arguments
             && self.dynamic_pins == other.dynamic_pins
@@ -192,12 +195,38 @@ mod tests {
         node.property = NodeProperty::Text("y=a+b+a+b+a+b+a+b+a+b".into());
         let size = BlueprintPaint::projected_size(node);
         assert!(size.x > node.size.x);
-        assert_eq!(size.y, node.size.y);
+        assert_eq!(
+            size.y,
+            BlueprintPaint::projected_size(graph.node(id).unwrap()).y
+        );
         assert_eq!(BlueprintPaint::pin_offset(node, 2).unwrap().x, size.x);
         assert!(!snapshot.matches(&next));
         assert!(!crate::organization_view::same_geometry(&graph, &next));
         next.node_mut(id).unwrap().property = NodeProperty::Text("y=b+a".into());
         assert!(snapshot.matches(&next));
+    }
+
+    #[test]
+    fn math_expression_height_and_title_move_cached_endpoints_even_at_fixed_width() {
+        let mut graph = BlueprintEditor::new();
+        let id = graph.add_node(NodeTemplate::MathExpression, Vec2::ZERO);
+        graph.node_mut(id).unwrap().size.x = 600.;
+        let snapshot = GeometrySnapshot::capture(&graph).unwrap();
+        for title in [true, false] {
+            let mut next = graph.clone();
+            let node = next.node_mut(id).unwrap();
+            if title {
+                node.title = "有标题的公式".into();
+            } else {
+                node.property = NodeProperty::Text(r"y=\frac{a}{\sqrt{b}}".into());
+            }
+            let size = BlueprintPaint::projected_size(node);
+            let previous = BlueprintPaint::projected_size(graph.node(id).unwrap());
+            assert_eq!(size.x, previous.x);
+            assert!(size.y > previous.y);
+            assert!(!snapshot.matches(&next));
+            assert!(!crate::organization_view::same_geometry(&graph, &next));
+        }
     }
 
     #[test]

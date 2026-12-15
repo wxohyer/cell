@@ -260,7 +260,9 @@ impl Dissolves {
                 colors.effect(colors.palette.accent, Color32::from_rgb(205, 248, 255)),
                 0.58,
             );
-            let header_ratio = if BlueprintPaint::is_method_boundary(g.node.template) {
+            let header_ratio = if BlueprintPaint::headerless_formula(&g.node) {
+                0.
+            } else if BlueprintPaint::is_method_boundary(g.node.template) {
                 (BlueprintPaint::interface_header_height(g.node.size.y) * scale / size.y)
                     .clamp(0.15, 0.55)
             } else {

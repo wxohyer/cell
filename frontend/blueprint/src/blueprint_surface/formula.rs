@@ -1,11 +1,9 @@
 //! 数学表达式在原卡片内编辑。草稿只改变预览，确认仍由通用字段租约和属性命令处理。
 use super::*;
-use crate::blueprint_paint::FormulaDisplay;
 use blueprint_editor::{MathExpression, math_expression_disconnected_wires};
 
 pub(super) struct FormulaDraft {
     pub(super) source: String,
-    display: FormulaDisplay,
     pub(super) warning: Option<String>,
 }
 
@@ -84,7 +82,6 @@ impl View {
                     .and_then(|document| wire_warning(document, field.node, &expression));
                 inline.formula = Some(FormulaDraft {
                     source: source.to_owned(),
-                    display: FormulaDisplay::new(Some(&expression)),
                     warning,
                 });
                 None
@@ -109,34 +106,35 @@ impl View {
                 .and_then(|doc| {
                     let node = doc.node(field.node)?;
                     let (origin, scale) = self.transform(doc);
-                    let preview = self.previewed_node(node, &state);
-                    BlueprintPaint::value_rect(
-                        preview.as_ref().unwrap_or(node),
-                        self.node_position(node),
-                        origin,
-                        scale,
-                    )
+                    Some(self.node_rect(node, origin, scale))
                 })
                 .unwrap_or(anchor)
         };
-        // 小比例和旧版窄卡片保证输入行仍可操作，向下扩展，尽可能避开上方引脚。
+        // 节点自身绘制草稿，输入行贴近节点边缘，避免盖住公式或引脚。
         let size = Vec2::new(
-            anchor.width().max(200.).min(self.bounds.width()),
-            anchor.height().max(84.).min(self.bounds.height()),
+            anchor.width().max(220.).min(self.bounds.width()),
+            54_f32.min(self.bounds.height()),
         );
+        let below = anchor.max.y + 4.;
+        let above = anchor.min.y - size.y - 4.;
+        let y = if below + size.y <= self.bounds.max.y || above < self.bounds.min.y {
+            below
+        } else {
+            above
+        };
         let min = Vec2::new(
             ((anchor.min.x + anchor.max.x - size.x) * 0.5).clamp(
                 self.bounds.min.x,
                 (self.bounds.max.x - size.x).max(self.bounds.min.x),
             ),
-            anchor.min.y.clamp(
+            y.clamp(
                 self.bounds.min.y,
                 (self.bounds.max.y - size.y).max(self.bounds.min.y),
             ),
         );
         let area = Rect::from_min_max(min, min + size);
         self.inline_editor.field_inline = Some(area);
-        let input = Rect::from_min_max(Vec2::new(min.x, (area.max.y - 28.).max(min.y)), area.max);
+        let input = Rect::from_min_max(Vec2::new(min.x, (area.max.y - 30.).max(min.y)), area.max);
         self.inline_editor.field_input.style_mut().min_size = input.size();
         self.inline_editor.field_input.arrange_in_slot(input);
     }
@@ -144,40 +142,27 @@ impl View {
     pub(super) fn render_formula(&self, renderer: &mut Renderer, area: Rect) {
         let palette = self.colors().palette;
         let inline = &self.inline_editor;
-        let bottom = inline.field_input.bounds().min.y;
-        let preview = Rect::from_min_max(area.min, Vec2::new(area.max.x, bottom));
-        // 编辑期间覆盖卡片上原有字形，预览与节点正文共用底色。
-        renderer.draw_rect(area, Some(palette.surface), None);
-        if preview.height() >= 28. {
-            renderer.push_clip(preview);
-            if let Some(error) = &inline.field_error {
-                renderer.draw_text(
-                    area.min + Vec2::new(8., 6.),
-                    error,
-                    palette.danger,
-                    12.,
-                    Some((area.width() - 16.).max(0.)),
-                );
-            } else if let Some(draft) = &inline.formula {
-                let formula = Rect::from_min_max(area.min, preview.max - Vec2::new(0., 18.));
-                let scale = (area.height() / 84.).clamp(1., 4.);
-                draft
-                    .display
-                    .draw(renderer, &draft.source, formula, palette.text, scale);
-                let (message, color) = match draft.warning.as_deref() {
-                    Some(warning) => (warning, palette.warning),
-                    None => ("Enter 确认 · Esc 取消", palette.muted),
-                };
-                renderer.draw_text(
-                    Vec2::new(area.min.x + 6., bottom - 18.),
-                    message,
-                    color,
-                    11.,
-                    Some((area.width() - 12.).max(0.)),
-                );
-            }
-            renderer.pop_clip();
-        }
+        let (message, color) = if let Some(error) = &inline.field_error {
+            (error.as_str(), palette.danger)
+        } else if let Some(warning) = inline
+            .formula
+            .as_ref()
+            .and_then(|draft| draft.warning.as_deref())
+        {
+            (warning, palette.warning)
+        } else {
+            ("Enter 确认 · Esc 取消", palette.muted)
+        };
+        renderer.draw_rounded_rect(area, 5., Some(palette.surface), None);
+        renderer.push_clip(area);
+        renderer.draw_text(
+            area.min + Vec2::new(7., 4.),
+            message,
+            color,
+            12.,
+            Some((area.width() - 14.).max(0.)),
+        );
+        renderer.pop_clip();
         renderer.render_widget(&inline.field_input);
     }
 }

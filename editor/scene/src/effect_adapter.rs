@@ -13,7 +13,9 @@ use db::{AssetId, AssetKind};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]
-pub struct EffectAdapter;
+pub struct EffectAdapter {
+    pub(crate) environment: blueprint_editor::BlueprintDefinitionEnvironment,
+}
 pub fn effect_asset_kind() -> AssetKind {
     AssetKind::Custom("cell.effect".into())
 }
@@ -505,7 +507,7 @@ impl EffectAdapter {
     }
 
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 
     pub fn decode(&self, bytes: &[u8]) -> Result<AssetDocument, ProjectCommandError> {
@@ -571,6 +573,13 @@ impl EffectAdapter {
 }
 
 impl ProjectDomainAdapter for EffectAdapter {
+    fn prepare_environment(
+        &self,
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<(), ProjectCommandError> {
+        self.environment.prepare(budget)
+    }
+
     fn supports_document_project_creation(&self) -> bool {
         true
     }
@@ -626,7 +635,7 @@ impl ProjectDomainAdapter for EffectAdapter {
         let references = effect_references(&document);
         Ok(Arc::new(EffectWorking {
             owner: asset,
-            document: Document::new(document),
+            document: Document::new(asset, document, &self.environment),
             encoded_upper,
             references: references.into(),
         }))
@@ -691,9 +700,10 @@ impl ProjectDomainAdapter for EffectAdapter {
             .ok_or_else(|| invalid("Effect 作者文档身份不一致"))?;
         let operation = request.operation.as_str();
         let prepare = || -> Result<ProjectDocumentPageChanges, ProjectCommandError> {
-            // 1. 高频节点移动快速路径：直接增量更新 presentation 与语义 Diff，跳过全量快照与全量 JSON 编解码。
-            if matches!(operation, "blueprint.node_move" | "blueprint.nodes_move")
-                && let Some(fast) = source_state.document.prepare_move(
+            // 共用内嵌定义的局部记录、正反 Diff 和分页更新。
+            if operation.starts_with("blueprint.")
+                && let AssetData::Effect(effect) = &source_state.document.base.data
+                && let Some(fast) = source_state.document.prepare_edit(
                     asset,
                     EFFECT_EMBEDDED_LAYOUT,
                     revision,
@@ -701,6 +711,8 @@ impl ProjectDomainAdapter for EffectAdapter {
                     pages,
                     request,
                     source,
+                    4, // data.value adds two levels around attachment
+                    &EffectBehaviorHost { asset: Some(asset), effect },
                     |document, encoded_upper| {
                         Arc::new(EffectWorking {
                             owner: asset,
@@ -772,7 +784,7 @@ impl ProjectDomainAdapter for EffectAdapter {
                 return Ok(ProjectDocumentPageChanges {
                     candidate: Arc::new(EffectWorking {
                         owner: asset,
-                        document: Document::new(after_doc),
+                        document: Document::new(asset, after_doc, &self.environment),
                         encoded_upper,
                         references: references.into(),
                     }),
@@ -829,7 +841,7 @@ impl ProjectDomainAdapter for EffectAdapter {
             Ok(ProjectDocumentPageChanges {
                 candidate: Arc::new(EffectWorking {
                     owner: asset,
-                    document: Document::new(after_doc),
+                    document: Document::new(asset, after_doc, &self.environment),
                     encoded_upper,
                     references: references.into(),
                 }),
@@ -1466,8 +1478,8 @@ mod author_tests {
 #[test]
 fn default_effect_fits_the_declared_creation_budget() {
     let bytes = default_effect_document().encode().unwrap();
-    let budget = EffectAdapter.initial_document_size_upper_bound().unwrap();
+    let budget = EffectAdapter::new().initial_document_size_upper_bound().unwrap();
     assert!(bytes.len() <= budget, "{} > {budget}", bytes.len());
     assert!(bytes.capacity() <= 2 * budget + 128);
-    EffectAdapter.validate_document(&bytes).unwrap();
+    EffectAdapter::new().validate_document(&bytes).unwrap();
 }

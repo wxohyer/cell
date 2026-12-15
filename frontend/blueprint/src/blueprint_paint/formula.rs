@@ -1,5 +1,5 @@
 //! 公式只投影解析器给出的排版文本。程序式保留原文，避免把长变量名误解成字母乘积。
-use super::{BlueprintPaint, HEADER_HEIGHT, draw_zoomed_text};
+use super::{BlueprintPaint, HEADER_HEIGHT, PIN_GAP, draw_zoomed_text};
 use blueprint_editor::{BlueprintNode, MathExpression, NodeProperty, NodeTemplate, PinDirection};
 use eui::{MathFormula, Renderer, Widget, WidgetSurface};
 use math::{Color32, Rect, Vec2};
@@ -33,19 +33,78 @@ impl BlueprintPaint {
             .ceil()
     }
 
-    fn formula_layout(node: &BlueprintNode) -> (Vec2, f32) {
-        let margin = Self::formula_margin(node);
-        let width = match &node.property {
-            NodeProperty::Text(source) => MEASUREMENTS
-                .with(|cache| cache.with_display(source, |display| display.natural_size(source).x)),
-            _ => 0.,
-        };
-        let mut size = node.size;
-        size.x = size.x.max(width.ceil() + 2. * (margin + PADDING));
-        (size, margin)
+    pub(crate) fn headerless_formula(node: &BlueprintNode) -> bool {
+        node.template == NodeTemplate::MathExpression
+            && node.enabled
+            && (node.title.is_empty() || node.title == node.template.title())
     }
 
-    /// 画布的公式宽度由排版决定，保留用户指定的最小尺寸，不回写作者图。
+    fn formula_header(node: &BlueprintNode) -> f32 {
+        if Self::headerless_formula(node) {
+            0.
+        } else {
+            HEADER_HEIGHT
+        }
+    }
+
+    fn formula_metrics(node: &BlueprintNode) -> (Vec2, usize, usize) {
+        let natural = match &node.property {
+            NodeProperty::Text(source) => MEASUREMENTS
+                .with(|cache| cache.with_display(source, |display| display.natural_size(source))),
+            _ => Vec2::ZERO,
+        };
+        let inputs = (0..node.pin_count())
+            .filter_map(|i| node.pin(i))
+            .filter(|pin| pin.direction == PinDirection::Input)
+            .count();
+        (natural, inputs, node.pin_count() - inputs)
+    }
+
+    // 两列引脚各自对齐正文中线。最外侧的数值按钮和高分式都要留出内边距。
+    fn formula_body_height(natural: Vec2, rows: usize) -> f32 {
+        let pins = rows.saturating_sub(1) as f32 * PIN_GAP + 40.;
+        pins.max(natural.y.ceil() + 24.).max(56.)
+    }
+
+    fn formula_width(node: &BlueprintNode, natural: Vec2, margin: f32) -> f32 {
+        node.size.x.max(natural.x.ceil() + 2. * (margin + PADDING))
+    }
+
+    fn formula_layout(node: &BlueprintNode) -> (Vec2, Rect) {
+        let (natural, inputs, outputs) = Self::formula_metrics(node);
+        let margin = Self::formula_margin(node);
+        let header = Self::formula_header(node);
+        let width = Self::formula_width(node, natural, margin);
+        let body = Self::formula_body_height(natural, inputs.max(outputs));
+        let area = Rect::from_center_size(
+            Vec2::new(width * 0.5, header + body * 0.5),
+            Vec2::new(width - 2. * margin, (natural.y.ceil() + 12.).max(36.)),
+        );
+        (Vec2::new(width, header + body), area)
+    }
+
+    pub(super) fn formula_pin_offset(
+        node: &BlueprintNode,
+        direction: PinDirection,
+        index: f32,
+    ) -> Vec2 {
+        let (natural, inputs, outputs) = Self::formula_metrics(node);
+        let (x, count) = match direction {
+            PinDirection::Input => (0., inputs),
+            PinDirection::Output => (
+                Self::formula_width(node, natural, Self::formula_margin(node)),
+                outputs,
+            ),
+        };
+        let center = Self::formula_header(node)
+            + Self::formula_body_height(natural, inputs.max(outputs)) * 0.5;
+        Vec2::new(
+            x,
+            center + (index - count.saturating_sub(1) as f32 * 0.5) * PIN_GAP,
+        )
+    }
+
+    /// 公式保留作者指定的最小宽度，高度随内容收放，不回写作者图。
     pub(crate) fn projected_size(node: &BlueprintNode) -> Vec2 {
         if node.template == NodeTemplate::MathExpression {
             Self::formula_layout(node).0
@@ -54,11 +113,8 @@ impl BlueprintPaint {
         }
     }
 
-    pub(super) fn formula_rect(node: &BlueprintNode) -> Option<Rect> {
-        let (size, margin) = Self::formula_layout(node);
-        let height = (size.y - 2. * (HEADER_HEIGHT + 4.)).min(84.);
-        (height >= 16.)
-            .then(|| Rect::from_center_size(size * 0.5, Vec2::new(size.x - 2. * margin, height)))
+    pub(super) fn formula_rect(node: &BlueprintNode) -> Rect {
+        Self::formula_layout(node).1
     }
 }
 
@@ -97,7 +153,7 @@ impl FormulaCache {
     }
 }
 
-pub(crate) struct FormulaDisplay(RefCell<Option<MathFormula>>);
+struct FormulaDisplay(RefCell<Option<MathFormula>>);
 
 impl FormulaDisplay {
     pub(crate) fn new(expression: Option<&MathExpression>) -> Self {
@@ -185,7 +241,8 @@ mod tests {
         let id = graph.add_node(NodeTemplate::MathExpression, Vec2::new(45., 15.));
         let node = graph.node_mut(id).unwrap();
         let authored = node.size;
-        assert_eq!(BlueprintPaint::projected_size(node), authored);
+        assert_eq!(BlueprintPaint::projected_size(node).x, authored.x);
+        assert!(BlueprintPaint::projected_size(node).y < authored.y);
         for source in [
             "y=a+b+a+b+a+b+a+b+a+b",
             "sin(myVariable) * 2 + cos(myVariable) * 3",
@@ -205,6 +262,81 @@ mod tests {
                 assert!(area.width() >= (width + 2. * PADDING) * scale - 0.001);
             }
             assert_eq!(node.size, authored);
+        }
+    }
+
+    #[test]
+    fn math_expression_centers_each_pin_column_and_grows_for_tall_content() {
+        let mut graph = blueprint_editor::BlueprintEditor::new();
+        let id = graph.add_node(NodeTemplate::MathExpression, Vec2::ZERO);
+        let node = graph.node_mut(id).unwrap();
+        let authored = node.size;
+        let mut heights = Vec::new();
+        for source in [
+            "y=2",
+            "y=x",
+            "y=a+b",
+            "y=ax^2+bx+c",
+            r"y=\frac{1}{\sqrt{x}}",
+        ] {
+            let expression = MathExpression::parse(source).unwrap();
+            node.property = NodeProperty::Text(source.into());
+            node.dynamic_pins = expression.pin_definitions();
+            let size = BlueprintPaint::projected_size(node);
+            let area = BlueprintPaint::formula_rect(node);
+            let natural = FormulaDisplay::new(Some(&expression)).natural_size(source);
+            assert!(area.height() >= natural.y + 8.);
+            assert!(area.min.y >= 6. && area.max.y <= size.y - 6.);
+            let output = node.pin_count() - 1;
+            assert_eq!(
+                BlueprintPaint::pin_offset(node, output),
+                Some(Vec2::new(size.x, size.y * 0.5))
+            );
+            for i in 0..output {
+                let pin = BlueprintPaint::pin_offset(node, i).unwrap();
+                let mirror = BlueprintPaint::pin_offset(node, output - 1 - i).unwrap();
+                assert_eq!(pin.x, 0.);
+                assert_eq!(pin.y + mirror.y, size.y);
+                assert!(pin.y >= 20. && pin.y <= size.y - 20.);
+                if i > 0 {
+                    assert_eq!(
+                        pin.y - BlueprintPaint::pin_offset(node, i - 1).unwrap().y,
+                        PIN_GAP
+                    );
+                }
+            }
+            heights.push(size.y);
+        }
+        assert!(heights[3] > heights[2]);
+        assert!(heights[4] > heights[1]);
+        assert_eq!(node.size, authored);
+    }
+
+    #[test]
+    fn math_expression_keeps_custom_titles_and_disabled_status_above_the_body() {
+        let mut graph = blueprint_editor::BlueprintEditor::new();
+        let id = graph.add_node(NodeTemplate::MathExpression, Vec2::ZERO);
+        let node = graph.node_mut(id).unwrap();
+        let size = BlueprintPaint::projected_size(node);
+        let area = BlueprintPaint::formula_rect(node);
+        let pin = BlueprintPaint::pin_offset(node, 2).unwrap();
+        assert!(!BlueprintPaint::has_standard_header(node));
+        for (title, enabled) in [("合计", true), (node.template.title(), false)] {
+            node.title = title.into();
+            node.enabled = enabled;
+            assert!(BlueprintPaint::has_standard_header(node));
+            assert_eq!(
+                BlueprintPaint::projected_size(node).y,
+                size.y + HEADER_HEIGHT
+            );
+            assert_eq!(
+                BlueprintPaint::formula_rect(node).min.y,
+                area.min.y + HEADER_HEIGHT
+            );
+            assert_eq!(
+                BlueprintPaint::pin_offset(node, 2).unwrap().y,
+                pin.y + HEADER_HEIGHT
+            );
         }
     }
 

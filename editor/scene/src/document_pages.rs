@@ -314,7 +314,7 @@ fn update_scene_attachment_pages(
     Ok(updated)
 }
 
-fn try_fast_spatial_move(
+fn try_spatial_graph_edit(
     asset: AssetId,
     revision: u64,
     source: &Arc<dyn ProjectDomainWorkingState>,
@@ -322,7 +322,7 @@ fn try_fast_spatial_move(
     pages: &ProjectDocumentPages,
     request: &SemanticActionRequest,
 ) -> Result<Option<ProjectDocumentPageChanges>> {
-    root.scene.prepare_move(
+    root.scene.prepare_edit(
         asset,
         SCENE_EMBEDDED_LAYOUT,
         revision,
@@ -330,6 +330,12 @@ fn try_fast_spatial_move(
         pages,
         request,
         source,
+        if root.prefab { 2 } else { 0 },
+        &crate::behavior::SceneBehaviorHost {
+            asset: Some(asset),
+            scene: &root.scene.base,
+            is_prefab: root.prefab,
+        },
         |scene, encoded_upper| {
             Arc::new(Working {
                 asset,
@@ -351,7 +357,7 @@ pub(crate) fn open(
     require_scene(kind)?;
     let scene = decode_scene(asset, pages)?;
     let encoded_upper = adapter.encode(&scene)?.len();
-    open_spatial(asset, scene, false, encoded_upper)
+    open_spatial(&adapter.environment, asset, scene, false, encoded_upper)
 }
 
 fn decode_scene(asset: AssetId, pages: &ProjectDocumentPages) -> Result<SceneDocument> {
@@ -399,6 +405,7 @@ fn decode_scene(asset: AssetId, pages: &ProjectDocumentPages) -> Result<SceneDoc
 }
 
 fn open_spatial(
+    environment: &blueprint_editor::BlueprintDefinitionEnvironment,
     asset: AssetId,
     scene: SceneDocument,
     prefab: bool,
@@ -412,7 +419,7 @@ fn open_spatial(
     let references = crate::discovery::referenced_assets(&scene);
     Ok(Arc::new(Working {
         asset,
-        scene: Document::new(scene),
+        scene: Document::new(asset, scene, environment),
         prefab,
         references: references.into(),
         encoded_upper,
@@ -456,7 +463,7 @@ pub(crate) fn open_prefab(
     }
     let prefab = prefab_from_scene(decode_scene(asset, pages)?)?;
     let len = adapter.encode(&prefab)?.len();
-    open_spatial(asset, prefab.scene, true, len)
+    open_spatial(&adapter.environment, asset, prefab.scene, true, len)
 }
 
 pub(crate) fn prefab_schema(adapter: &PrefabProjectAdapter) -> Result<ProjectDomainSchema> {
@@ -488,8 +495,8 @@ pub(crate) fn prepare_prefab(
         return Err(unsupported("Prefab requires source-dependent authoring"));
     }
     let op = request.operation.as_str();
-    if matches!(op, "blueprint.node_move" | "blueprint.nodes_move")
-        && let Some(fast) = try_fast_spatial_move(asset, revision, source, root, pages, request)?
+    if op.starts_with("blueprint.")
+        && let Some(fast) = try_spatial_graph_edit(asset, revision, source, root, pages, request)?
     {
         return Ok(fast);
     }
@@ -511,7 +518,7 @@ pub(crate) fn prepare_prefab(
     let candidate = if splices.is_empty() {
         source.clone()
     } else {
-        open_spatial(asset, prefab.scene, true, encoded_upper)?
+        open_spatial(&adapter.environment, asset, prefab.scene, true, encoded_upper)?
     };
     Ok(ProjectDocumentPageChanges {
         candidate,
@@ -535,8 +542,8 @@ pub(crate) fn prepare(
     }
     let root = working(asset, source.as_ref())?;
     let op = request.operation.as_str();
-    if matches!(op, "blueprint.node_move" | "blueprint.nodes_move")
-        && let Some(fast) = try_fast_spatial_move(asset, revision, source, root, pages, request)?
+    if op.starts_with("blueprint.")
+        && let Some(fast) = try_spatial_graph_edit(asset, revision, source, root, pages, request)?
     {
         return Ok(fast);
     }
@@ -615,7 +622,7 @@ pub(crate) fn prepare(
     Ok(ProjectDocumentPageChanges {
         candidate: Arc::new(Working {
             asset,
-            scene: Document::new(scene),
+            scene: Document::new(asset, scene, &adapter.environment),
             prefab: false,
             references: references.into(),
             encoded_upper,

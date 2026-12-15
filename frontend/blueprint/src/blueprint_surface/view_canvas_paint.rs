@@ -34,7 +34,15 @@ impl View {
             matches!(
                 p.lease.field,
                 Field::Width | Field::Height | Field::MathExpression
-            )
+            ) || matches!(p.lease.field, Field::Title | Field::Enabled)
+                && state
+                    .author
+                    .document
+                    .as_ref()
+                    .and_then(|doc| doc.node(p.lease.node))
+                    .is_some_and(|node| {
+                        node.template == blueprint_editor::NodeTemplate::MathExpression
+                    })
         }) {
             ids.insert(pending.lease.node);
         }
@@ -499,6 +507,14 @@ impl View {
                         scale,
                     );
                     icons.push((icon, icon_rect, self.colors().palette.text));
+                    continue;
+                }
+                if matches!(self.kind, Kind::Canvas)
+                    && n.template == blueprint_editor::NodeTemplate::MathExpression
+                    && BlueprintPaint::headerless_formula(
+                        self.previewed_node(n, s).as_ref().unwrap_or(n),
+                    )
+                {
                     continue;
                 }
                 let input_icon = s.input_event_icon(n.id);

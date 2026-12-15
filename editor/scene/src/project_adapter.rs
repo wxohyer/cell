@@ -21,7 +21,9 @@ use cell_3d::document::{
 mod asset_slots;
 
 #[derive(Default)]
-pub struct SceneProjectAdapter;
+pub struct SceneProjectAdapter {
+    pub(crate) environment: blueprint_editor::BlueprintDefinitionEnvironment,
+}
 
 
 mod document_ops;

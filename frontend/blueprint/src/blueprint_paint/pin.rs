@@ -16,6 +16,13 @@ impl BlueprintPaint {
             .filter_map(|index| node.pin(index))
             .filter(|candidate| candidate.direction == pin.direction)
             .count() as f32;
+        if node.template == NodeTemplate::MathExpression {
+            return Some(Self::formula_pin_offset(
+                node,
+                pin.direction,
+                directional_index,
+            ));
+        }
         if let Some(size) = Self::compact_size(node) {
             let output = pin.direction == PinDirection::Output;
             let y = if Self::is_set(node) {
@@ -33,7 +40,7 @@ impl BlueprintPaint {
         }
         let x = match pin.direction {
             PinDirection::Input => 0.0,
-            PinDirection::Output => Self::projected_size(node).x,
+            PinDirection::Output => node.size.x,
         };
         let y = if Self::is_get(node) {
             Self::GET_HEIGHT * 0.5

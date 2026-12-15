@@ -341,7 +341,7 @@ mod batch_transform_tests {
             ProjectCommand::ApplySemanticAction { request, .. } => {
                 assert_eq!(request.operation.as_str(), "scene.transforms_set");
                 let body = serde_json::to_vec(&scene).unwrap();
-                let adapter = crate::SceneProjectAdapter;
+                let adapter = crate::SceneProjectAdapter::new();
                 let applied = cell_project::ProjectDomainAdapter::apply_action(
                     &adapter, asset, &body, 1, &request,
                 )

@@ -14,6 +14,7 @@ pub fn same_node_geometry(
         && a.template == b.template
         && a.position == b.position
         && a.size == b.size
+        && BlueprintPaint::headerless_formula(a) == BlueprintPaint::headerless_formula(b)
         && BlueprintPaint::projected_size(a) == BlueprintPaint::projected_size(b)
         && BlueprintPaint::constant_size(a) == BlueprintPaint::constant_size(b)
         && a.format_text_arguments == b.format_text_arguments
@@ -246,10 +247,9 @@ pub fn interface_rect(
     {
         min.x = min.x.min(node.position.x);
         min.y = min.y.min(node.position.y);
-        max.x = max
-            .x
-            .max(node.position.x + BlueprintPaint::projected_size(node).x);
-        max.y = max.y.max(node.position.y + node.size.y);
+        let size = BlueprintPaint::projected_size(node);
+        max.x = max.x.max(node.position.x + size.x);
+        max.y = max.y.max(node.position.y + size.y);
     }
     if !min.x.is_finite() {
         min = Vec2::ZERO;

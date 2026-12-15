@@ -32,73 +32,39 @@ fn wait_model(app: &mut CellEditor, asset: db::AssetId) {
     }
 }
 
-fn control(app: &CellEditor, key: &str, predicate: impl Fn(&dyn Widget) -> bool) -> eui::WidgetId {
-    fn find(widget: &dyn Widget, predicate: &dyn Fn(&dyn Widget) -> bool) -> Option<eui::WidgetId> {
-        if predicate(widget) {
-            return Some(widget.id());
+fn model_control(app: &CellEditor, label: &str) -> eui::WidgetId {
+    fn find(node: &eui::SemanticsNode, label: &str) -> Option<eui::WidgetId> {
+        if node.semantics.label.as_deref() == Some(label) {
+            return Some(node.id);
         }
-        let mut result = None;
-        widget.visit_all_children(&mut |child| {
-            if result.is_none() {
-                result = find(child, predicate);
-            }
-        });
-        result
+        node.children.iter().find_map(|child| find(child, label))
     }
-    app.declarative
-        .runtime()
-        .scene()
-        .with_widget(content_id(app, key), |widget| find(widget, &predicate))
-        .flatten()
-        .expect("model preview control")
+    let tree = app.declarative.runtime().scene().semantics_tree().unwrap();
+    find(&tree, label).unwrap_or_else(|| panic!("model control not mounted: {label}"))
 }
 
-fn time(app: &CellEditor, key: &str) -> f64 {
-    let id = control(app, key, |widget| {
-        widget
-            .as_any()
-            .downcast_ref::<eui::Label>()
-            .is_some_and(|label| label.text().contains(" / ") && label.text().ends_with(" s"))
-    });
+fn activate(app: &mut CellEditor, label: &str) {
+    let target = model_control(app, label);
     app.declarative
-        .runtime()
-        .scene()
-        .with_widget(id, |widget| {
-            widget
-                .as_any()
-                .downcast_ref::<eui::Label>()
-                .unwrap()
-                .text()
-                .split(" / ")
-                .next()
-                .unwrap()
-                .parse()
-                .unwrap()
-        })
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target,
+            action: eui::SemanticsAction::Activate,
+        });
+    advance(app, 0.);
+    advance(app, 0.);
+}
+
+fn details(app: &mut CellEditor) -> asset_preview::model_controls::ModelControlDetails {
+    app.editor_documents
+        .active_model_mut()
         .unwrap()
-}
-
-fn timeline(app: &CellEditor, key: &str) -> eui::WidgetId {
-    control(app, key, |widget| widget.as_any().is::<eui::Slider>())
-}
-
-fn dispatch(app: &mut CellEditor, action: UiAction) {
-    let mut frame = app.update(&eui::UiInputFrame::default(), SIZE);
-    frame.actions = vec![action];
-    app.process_frame(frame, SIZE);
+        .control_details()
 }
 
 fn advance(app: &mut CellEditor, seconds: f32) {
     let mut input = input::UiInputCollector::default();
     image_present(app, &input.next_frame_with_delta(None, seconds));
-}
-
-fn seek(app: &mut CellEditor, key: &str, fraction: f64) {
-    dispatch(
-        app,
-        UiAction::new(timeline(app, key), UiActionKind::ValueChanged)
-            .with_value(UiActionValue::Number(fraction)),
-    );
 }
 
 fn select_model(app: &mut CellEditor, asset: db::AssetId, pin: bool) {
@@ -161,88 +127,44 @@ fn model_preview_tabs_play_real_imported_animation_without_author_writes() {
     );
     let duration = animations[0].clip.clip.duration;
     assert!(duration > 1.0);
-    let visibility = control(app, &key, |w| w.as_any().is::<eui::Visibility>());
-    assert_eq!(
-        app.declarative
-            .runtime()
-            .scene()
-            .with_widget(visibility, |w| w.visibility()),
-        Some(eui::WidgetVisibility::Visible)
-    );
-    assert_eq!(time(app, &key), 0.0);
-
-    // The same pointer-down/up path used by the application starts and pauses playback.
-    image_click_tool(app, &key, "播放");
+    // The transport lives in the model sidebar. Its progress is read-only.
+    let name = &animations[0].clip.clip.name;
+    let play = format!("播放 {name}");
+    let pause = format!("暂停 {name}");
+    activate(app, "动画");
+    activate(app, &format!("选择 {name}"));
+    assert_eq!(details(app).active_clip, Some(0));
+    assert_eq!(details(app).clip_time, 0.);
+    activate(app, &play);
     assert!(app.editor_documents.model_animation_active());
     advance(app, 0.2);
-    assert!((time(app, &key) - 0.2).abs() < 0.011);
-    let progress = app
-        .declarative
-        .runtime()
-        .scene()
-        .with_widget(timeline(app, &key), |w| {
-            w.as_any().downcast_ref::<eui::Slider>().unwrap().value()
-        })
-        .unwrap();
-    assert!((f64::from(progress) - 0.2 / duration).abs() < 0.001);
-    image_click_tool(app, &key, "暂停");
+    assert!((details(app).clip_time - 0.2).abs() < 0.011);
+    activate(app, &pause);
     assert!(!app.editor_documents.model_animation_active());
+    let stopped = details(app).clip_time;
     advance(app, 0.2);
-    assert!((time(app, &key) - 0.2).abs() < 0.011);
-
-    seek(app, &key, 0.5);
-    assert!((time(app, &key) - duration * 0.5).abs() < 0.011);
-    assert!(!app.editor_documents.model_animation_active());
-    let speed = control(app, &key, |w| {
-        w.as_any()
-            .downcast_ref::<eui::Select>()
-            .is_some_and(|select| select.options().iter().any(|o| o.value() == "0.25"))
-    });
-    dispatch(
-        app,
-        UiAction::new(speed, UiActionKind::SelectionChanged).with_value(UiActionValue::Selection {
-            index: 3,
-            key: Some(UiSelectionKey::Text("2".into())),
-        }),
-    );
-    seek(app, &key, 0.0);
-    image_click_tool(app, &key, "播放");
+    assert_eq!(details(app).clip_time, stopped);
+    activate(app, "2×");
+    assert_eq!(details(app).speed, 2.);
+    activate(app, &play);
     advance(app, 0.2);
-    assert!(
-        (time(app, &key) - 0.4).abs() < 0.011,
-        "2x speed advances twice as far"
-    );
-
-    let looping = control(app, &key, |w| {
-        w.as_any()
-            .downcast_ref::<eui::Checkbox>()
-            .is_some_and(|checkbox| checkbox.label() == "循环")
-    });
-    dispatch(
-        app,
-        UiAction::new(looping, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(false)),
-    );
-    seek(app, &key, 0.99);
-    image_click_tool(app, &key, "播放");
-    advance(app, 0.25);
-    assert!((time(app, &key) - duration).abs() < 0.011);
-    assert!(
-        !app.editor_documents.model_animation_active(),
-        "play once stops at its end"
-    );
-    dispatch(
-        app,
-        UiAction::new(looping, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(true)),
-    );
-    seek(app, &key, 0.99);
-    image_click_tool(app, &key, "播放");
-    advance(app, 0.25);
-    assert!((time(app, &key) - (0.5 - duration * 0.01)).abs() < 0.011);
-    assert!(
-        app.editor_documents.model_animation_active(),
-        "loop continues across the end"
-    );
-
+    assert!((details(app).clip_time - stopped - 0.4).abs() < 0.011);
+    activate(app, "循环当前片段");
+    assert!(!details(app).looping);
+    for _ in 0..=(duration * 2.).ceil() as usize {
+        advance(app, 0.25);
+    }
+    assert!(!details(app).playing);
+    assert_eq!(details(app).clip_time, duration);
+    activate(app, "循环当前片段");
+    assert!(details(app).looping);
+    activate(app, &play);
+    for _ in 0..=(duration * 2.).ceil() as usize {
+        advance(app, 0.25);
+    }
+    assert!(details(app).playing);
+    assert!(details(app).clip_time < duration);
+    activate(app, &pause);
     let count = headers(app).len();
     let original_content = content_id(app, &key);
     select_model(app, asset, true);
@@ -250,45 +172,9 @@ fn model_preview_tabs_play_real_imported_animation_without_author_writes() {
     assert_eq!(headers(app).len(), count);
     assert_eq!(content_id(app, &key), original_content);
     select_model(app, asset, true);
-    assert_eq!(
-        headers(app).len(),
-        count,
-        "repeat open reuses the pinned page"
-    );
-
-    // Leaving a pinned model releases its heavy source. The asynchronous reload must
-    // preserve lightweight playback state even while data is temporarily absent.
-    seek(app, &key, 0.35);
-    let paused_time = time(app, &key);
-    assert!(paused_time > 0.0);
-    let clip_picker = control(app, &key, |w| {
-        w.as_any()
-            .downcast_ref::<eui::Select>()
-            .is_some_and(|select| {
-                select
-                    .options()
-                    .iter()
-                    .any(|option| option.label() == animations[0].clip.clip.name)
-            })
-    });
-    let selected_clip = |app: &CellEditor| {
-        app.declarative
-            .runtime()
-            .scene()
-            .with_widget(clip_picker, |w| {
-                let picker = w.as_any().downcast_ref::<eui::Select>().unwrap();
-                let value = picker.value().unwrap();
-                let label = picker
-                    .options()
-                    .iter()
-                    .find(|option| option.value() == value)
-                    .unwrap()
-                    .label();
-                (value.to_owned(), label.to_owned())
-            })
-            .unwrap()
-    };
-    let clip_before = selected_clip(app);
+    assert_eq!(headers(app).len(), count);
+    let paused_time = details(app).clip_time;
+    let clip_before = details(app).active_clip;
     let (material, _, _) = app
         .project_controller
         .document_catalog()
@@ -308,12 +194,12 @@ fn model_preview_tabs_play_real_imported_animation_without_author_writes() {
     wait_model(app, asset);
     assert_eq!(content_id(app, &key), original_content);
     assert_eq!(
-        selected_clip(app),
+        details(app).active_clip,
         clip_before,
         "returning to the model keeps its selected clip"
     );
     assert_eq!(
-        time(app, &key),
+        details(app).clip_time,
         paused_time,
         "asynchronous source reload must not reset playback time"
     );
@@ -322,7 +208,7 @@ fn model_preview_tabs_play_real_imported_animation_without_author_writes() {
         "returning to a tab does not auto-play"
     );
     advance(app, 0.25);
-    assert_eq!(time(app, &key), paused_time);
+    assert_eq!(details(app).clip_time, paused_time);
     assert_eq!(app.project_controller.image_authority_for_test(), authority);
     tab_action(app, key, UiActionKind::CloseRequested);
     assert!(app.project_controller.model_preview_data(asset).is_none());
@@ -371,14 +257,10 @@ fn model_preview_gaussian_import_opens_ready_with_animation_controls_collapsed()
     };
     assert_eq!(cloud.splats().len(), 1);
     let key = format!("{project}/{asset}");
-    let visibility = control(app, &key, |w| w.as_any().is::<eui::Visibility>());
-    assert_eq!(
-        app.declarative
-            .runtime()
-            .scene()
-            .with_widget(visibility, |w| w.visibility()),
-        Some(eui::WidgetVisibility::Collapsed)
-    );
+    activate(app, "动画");
+    assert!(details(app).clips.is_empty());
+    assert_eq!(details(app).active_clip, None);
+    model_control(app, "此模型没有动画片段");
     assert!(!app.editor_documents.model_animation_active());
     advance(app, 0.25);
     assert_eq!(app.project_controller.image_authority_for_test(), authority);

@@ -93,7 +93,7 @@ fn author_state(
         snapshot.document_revision,
         snapshot.project_revision,
         snapshot.dirty,
-        app.project_controller.history_state_for_test(),
+        app.project_controller.document_history_for_test(),
     )
 }
 
@@ -174,7 +174,7 @@ fn hint(app: &CellEditor) -> String {
         .unwrap()
 }
 
-fn main_target(definition: &BlueprintDefinition) -> GraphTarget {
+fn scratch_target(definition: &BlueprintDefinition) -> GraphTarget {
     let graph = definition
         .graphs
         .iter()
@@ -239,13 +239,13 @@ fn current_graph_creation_is_one_command_with_undo_redo_and_save_reopen() {
         .ui_ensure_event_handler(&event_intent(&app, "ui.mount"));
     settle(&mut app, Some(outcome));
     let before = definition(&app);
-    let history = app.project_controller.history_state_for_test().undo_len;
+    let history = app.project_controller.document_history_for_test().undo_len;
     create_empty_graph(&mut app);
     let after = definition(&app);
     assert_eq!(after.graphs.len(), before.graphs.len() + 1);
     assert_eq!(after.main_event_graph, before.main_event_graph);
     assert_eq!(
-        app.project_controller.history_state_for_test().undo_len,
+        app.project_controller.document_history_for_test().undo_len,
         history + 1
     );
     let outcome = app
@@ -321,15 +321,15 @@ fn ui_graph_directory_initial_selection_counts_and_empty_main_are_view_only() {
         ))
     );
     assert!(!hint(&app).contains("当前图为空"));
-    choose(&mut app, main_target(&definition));
+    choose(&mut app, scratch_target(&definition));
     assert!(hint(&app).contains("当前图为空"));
     assert!(hint(&app).contains("图目录"));
     app.refresh_scene_ui();
     settle(&mut app, None);
     assert_eq!(
         app.project_controller.blueprint_graph_target().unwrap(),
-        main_target(&definition),
-        "explicit empty-main selection survives refresh"
+        scratch_target(&definition),
+        "explicit empty Scratch selection survives refresh"
     );
     assert_eq!(
         author_state(&app),
@@ -347,18 +347,18 @@ fn ui_graph_directory_rejects_old_selection_lease_and_keeps_each_document_select
     create_handlers(&mut app);
     let first_definition = definition(&app);
     logic(&mut app);
-    let event_main = app
+    let unmount_graph = app
         .project_controller
         .ui_behavior_graph("ui.unmount", None)
         .unwrap();
-    let old_main = graph_option(&app, event_main);
-    let unmount = main_target(&first_definition);
-    choose(&mut app, unmount);
+    let old_option = graph_option(&app, unmount_graph);
+    let first_scratch = scratch_target(&first_definition);
+    choose(&mut app, first_scratch);
     let before = author_state(&app);
-    choose_key(&mut app, old_main.clone());
+    choose_key(&mut app, old_option.clone());
     assert_eq!(
         app.project_controller.blueprint_graph_target().unwrap(),
-        unmount,
+        first_scratch,
         "a directory option from the previous graph lease must be rejected"
     );
     assert_eq!(author_state(&app), before);
@@ -366,13 +366,13 @@ fn ui_graph_directory_rejects_old_selection_lease_and_keeps_each_document_select
     create_handlers(&mut app);
     let second_definition = definition(&app);
     logic(&mut app);
-    let second_main = main_target(&second_definition);
-    choose(&mut app, second_main);
+    let second_scratch = scratch_target(&second_definition);
+    choose(&mut app, second_scratch);
     let second_before = author_state(&app);
-    choose_key(&mut app, old_main);
+    choose_key(&mut app, old_option);
     assert_eq!(
         app.project_controller.blueprint_graph_target().unwrap(),
-        second_main,
+        second_scratch,
         "a foreign document directory lease cannot select another asset's graph"
     );
     assert_eq!(author_state(&app), second_before);
@@ -380,14 +380,24 @@ fn ui_graph_directory_rejects_old_selection_lease_and_keeps_each_document_select
     logic(&mut app);
     assert_eq!(
         app.project_controller.blueprint_graph_target().unwrap(),
-        unmount
+        first_scratch
     );
+    assert_eq!(
+        app.project_controller.blueprint_snapshot().unwrap().graph,
+        first_scratch
+    );
+    assert_eq!(app.project_controller.document_history_for_test(), before.4);
     open(&mut app, second);
     logic(&mut app);
     assert_eq!(
         app.project_controller.blueprint_graph_target().unwrap(),
-        second_main
+        second_scratch
     );
+    assert_eq!(
+        app.project_controller.blueprint_snapshot().unwrap().graph,
+        second_scratch
+    );
+    assert_eq!(author_state(&app), second_before);
 }
 
 #[test]
@@ -450,15 +460,15 @@ fn ui_graph_navigation_keeps_one_command_history_and_all_graphs_on_save_reopen()
     open(&mut app, asset);
     create_handlers(&mut app);
     let complete = definition(&app);
-    let last_created = app
+    let unmount_graph = app
         .project_controller
         .ui_behavior_graph("ui.unmount", None)
         .unwrap();
-    let history = app.project_controller.history_state_for_test();
+    let history = app.project_controller.document_history_for_test();
     logic(&mut app);
-    choose(&mut app, main_target(&complete));
-    choose(&mut app, last_created);
-    assert_eq!(app.project_controller.history_state_for_test(), history);
+    choose(&mut app, scratch_target(&complete));
+    choose(&mut app, unmount_graph);
+    assert_eq!(app.project_controller.document_history_for_test(), history);
     let outcome = app
         .project_controller
         .handle("project", ProjectExplorerAction::Undo);
@@ -468,11 +478,11 @@ fn ui_graph_navigation_keeps_one_command_history_and_all_graphs_on_save_reopen()
     assert!(!undone.graphs.iter().any(|graph| graph.name == "Scratch"));
     assert_eq!(
         app.project_controller.ui_behavior_graph("ui.unmount", None),
-        Some(last_created),
+        Some(unmount_graph),
         "one Undo removes the last graph-create Command, never navigation or a different event"
     );
     assert_eq!(
-        app.project_controller.history_state_for_test().undo_len,
+        app.project_controller.document_history_for_test().undo_len,
         history.undo_len - 1
     );
     let outcome = app

@@ -703,11 +703,12 @@ impl ProjectController {
                     .session
                     .as_ref()
                     .is_some_and(|s| s.document_session().is_some())
-                    && files
-                        .iter()
-                        .any(|f| crate::image_file_picker::is_image_source(&f.name)) =>
+                    && files.iter().any(|f| {
+                        crate::image_file_picker::is_image_source(&f.name)
+                            || crate::editor_registry::gaussian_extension(&f.name).is_some()
+                    }) =>
             {
-                return self.import_document_image_files(destination, files, label);
+                return self.import_document_preview_files(destination, files, label);
             }
             command => command,
         };

@@ -73,7 +73,100 @@ impl ThreeDResourceAdapter {
     }
 }
 
+// Imported descriptors are immutable full images. Blob payloads stay in the
+// resource store and are never folded into the document's working budget.
+const RESOURCE_SCHEMA: &str = "cell.resource3d.descriptor";
+struct ResourceRoot {
+    bytes: Vec<u8>,
+    references: Vec<ProjectDomainAssetReference>,
+}
+
+impl cell_project::ProjectDomainWorkingState for ResourceRoot {
+    fn schema(&self) -> &str {
+        RESOURCE_SCHEMA
+    }
+    fn encode(&self) -> Vec<u8> {
+        self.bytes.clone()
+    }
+    fn encoded_size_upper_bound(&self) -> usize {
+        self.bytes.len()
+    }
+    fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
+        &self.references
+    }
+    fn prepare_action(
+        &self,
+        _: AssetId,
+        _: u64,
+        _: &SemanticActionRequest,
+    ) -> Result<Option<cell_project::ProjectDomainDeltaResult>, ProjectCommandError> {
+        Ok(None)
+    }
+    fn transition(
+        &self,
+        _: &serde_json::Value,
+        _: bool,
+    ) -> Result<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>, ProjectCommandError>
+    {
+        Err(unsupported(
+            "resource descriptors do not accept incremental history",
+        ))
+    }
+}
+
 impl ProjectDomainAdapter for ThreeDResourceAdapter {
+    fn persistence_descriptor(&self) -> Option<cell_project::ProjectDomainPersistenceDescriptor> {
+        Some(cell_project::ProjectDomainPersistenceDescriptor {
+            canonical_codec: RESOURCE_SCHEMA,
+            canonical_version: 1,
+            working_schema: RESOURCE_SCHEMA,
+            delta_version: 1,
+            operations: &[],
+            max_body_bytes: MAX_ANIMATION_DESCRIPTOR_BYTES as u64,
+            max_delta_bytes: MAX_ANIMATION_DESCRIPTOR_BYTES as u64,
+            max_paired_diff_bytes: 2 * MAX_ANIMATION_DESCRIPTOR_BYTES as u64,
+        })
+    }
+    fn working_state_schema(&self) -> Option<&str> {
+        Some(RESOURCE_SCHEMA)
+    }
+    fn supports_incremental_action(&self, _: &SemanticActionRequest) -> bool {
+        // Material edits still require source-aware, full-document validation.
+        false
+    }
+    fn canonical_image_bytes(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        AssetDocument::decode(bytes)
+            .and_then(|doc| doc.encode())
+            .map_err(asset_error)
+    }
+    fn canonical_document_size_upper_bound(
+        &self,
+        source: &[u8],
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<Option<usize>, ProjectCommandError> {
+        budget.reserve(source.len() as u64, 0, 0)?;
+        Ok(Some(MAX_ANIMATION_DESCRIPTOR_BYTES))
+    }
+    fn open_working_state(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<
+        Option<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>>,
+        ProjectCommandError,
+    > {
+        let bytes = self.canonical_image_bytes(asset, bytes)?;
+        let references = self.referenced_assets(&bytes)?;
+        Ok(Some(std::sync::Arc::new(ResourceRoot {
+            bytes,
+            references,
+        })))
+    }
+
     fn requires_local_identity_allocation(&self, request: &SemanticActionRequest) -> bool {
         material_actions::allocates_identity(request)
     }

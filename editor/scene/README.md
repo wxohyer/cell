@@ -64,6 +64,11 @@ RenderRecipe 同步提供 `cell.render_recipe.working` 根，预算为 256 KiB �
 的创建和调整使用原 Scene 命令与 reducer，Project 接受后回显。候选在内存中验证完整的
 选中 Scene，持久化只替换正文实际变化的页组。
 
+Scene 的 `behavior.local_reference_create` 按完整的所属图与目标身份验证局部引用，
+在一次事务中创建绑定声明、目标槽和取值节点。`scene.gaussian_instantiate` 在一次
+事务中创建实体与 GaussianRenderer，ProjectSession 核对来源类型及读取权限。
+两种操作均使用现有命令、语义差异与文档历史。
+
 Prefab 使用同一空间页组保存单根层级和组件，内嵌蓝图保存在所属 Prefab 的 Attachment 中。
 编辑器可以从逻辑页建立 `prefab.ready`、编辑图节点，并按 Prefab 文档撤销、保存与重开。
 新增外部引用和 Shared Behavior 需要跨资产的授权来源。
@@ -179,6 +184,10 @@ anisotropy、sheen 与 subsurface 九个键；各块必须提供完整字段，�
 详见[Recipe 作者合同](docs/render-recipe-authoring.md)。App 注册、GUI 和环境渲染接入仍需竖向闭环。
 
 ## 静态读取与来源转换
+
+在资源会话中，`ThreeDResourceAdapter` 以完整、规范化的描述符保存模型、材质、纹理与动画，
+并保留引用的资源身份和版本。几何与像素数据走独立的资源块预算。材质编辑仍执行完整的来源
+和候选文档校验。配方检查工具在只读打开工程前注册配方和资源适配器。
 
 `AuthorMaterialAnchor` 独立核实真实 Material 根 metadata，不读取旧贴图像素；封闭 key 保留
 原 PR/cursor/hash 与 saved/dirty，支持后续修复 Draft 的读取基线。完整 Author proof 可以合法

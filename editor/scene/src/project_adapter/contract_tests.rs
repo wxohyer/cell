@@ -233,6 +233,98 @@ fn paged_scene_ready_handler_survives_reopen_and_is_idempotent() {
     assert_eq!(repeated.candidate.encode(), image);
 }
 
+#[test]
+fn paged_scene_local_reference_binds_one_exact_target_and_rejects_foreign_owners() {
+    let mut ids = SequenceIdGenerator::new(44_000);
+    let adapter = SceneProjectAdapter::new();
+    let asset = ids.generate();
+    let mut scene = adapter
+        .decode(&adapter.create_document(asset).unwrap())
+        .unwrap();
+    let entity = scene.create_entity(&mut ids, None, "Owner").unwrap();
+    let definition = scene
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap();
+    let graph = definition.main_event_graph.unwrap();
+    let target = blueprint_editor::graph_semantic_ref(
+        asset.into_raw(),
+        blueprint_editor::GraphTarget::Definition {
+            definition: definition.id,
+            graph,
+        },
+    );
+    let mut operation = request(
+        &mut ids,
+        target,
+        "behavior.local_reference_create",
+        vec![
+            ("behavior.name", SemanticValue::Text("Owner".into())),
+            (
+                "behavior.target",
+                SemanticValue::Reference(Box::new(entity_ref(asset, entity))),
+            ),
+            ("blueprint.position_x", SemanticValue::Number(80.)),
+            ("blueprint.position_y", SemanticValue::Number(40.)),
+        ],
+    );
+    let bytes = adapter.encode(&scene).unwrap();
+    let pages = adapter
+        .encode_document_pages(asset, &AssetKind::Scene, &bytes)
+        .unwrap();
+    let root = adapter
+        .open_document_pages(asset, &AssetKind::Scene, &pages)
+        .unwrap();
+    let context = cell_project::ProjectDomainPrepareContext::new(
+        ids.generate(),
+        asset,
+        ids.generate(),
+        cell_project::ProjectEditCursor {
+            session: ids.generate(),
+            seq: 0,
+        },
+    );
+    let prepare = |request: &SemanticActionRequest| {
+        adapter.prepare_document_page_changes(asset, 0, &root, &pages, request, &context)
+    };
+    let bound = prepare(&operation).unwrap();
+    assert!(!bound.splices.is_empty());
+    assert!(!bound.result.diff.changes.is_empty());
+    assert!(!bound.result.reverse_diff.changes.is_empty());
+    let image = bound.candidate.encode();
+    assert_eq!(prepare(&operation).unwrap().candidate.encode(), image);
+    let saved = adapter
+        .encode_document_pages(asset, &AssetKind::Scene, &image)
+        .unwrap();
+    let reopened = adapter
+        .open_document_pages(asset, &AssetKind::Scene, &saved)
+        .unwrap();
+    let after = adapter.decode(&reopened.encode()).unwrap();
+    let attachment = after.attachment.unwrap();
+    let next = attachment.inline_definition().unwrap();
+    assert_eq!(next.bindings.len(), 1);
+    assert_eq!(attachment.slot.targets.len(), 1);
+    let binding = next.bindings[0].id;
+    assert_eq!(
+        attachment.slot.targets[&binding],
+        cell_3d::document::SceneBehaviorTarget::Entity { entity }
+    );
+    let nodes = &next.graph(graph).unwrap().nodes;
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(
+        nodes[0].property,
+        blueprint_editor::NodeProperty::Binding(Some(binding))
+    );
+    operation.arguments.insert(
+        name("behavior.target"),
+        SemanticValue::Reference(Box::new(entity_ref(ids.generate(), entity))),
+    );
+    assert!(prepare(&operation).is_err());
+    assert_eq!(root.encode(), bytes);
+}
+
 fn request(
     ids: &mut SequenceIdGenerator,
     target: SemanticRef,
@@ -369,6 +461,28 @@ fn gaussian_instantiate_is_one_reversible_semantic_change_and_roundtrips() {
         .unwrap();
     assert!(!applied.diff.changes.is_empty());
     assert!(!applied.reverse_diff.changes.is_empty());
+    let pages = adapter
+        .encode_document_pages(scene_asset, &AssetKind::Scene, &bytes)
+        .unwrap();
+    let root = adapter
+        .open_document_pages(scene_asset, &AssetKind::Scene, &pages)
+        .unwrap();
+    let context = cell_project::ProjectDomainPrepareContext::new(
+        ids.generate(),
+        scene_asset,
+        ids.generate(),
+        cell_project::ProjectEditCursor {
+            session: ids.generate(),
+            seq: 0,
+        },
+    );
+    let paged = adapter
+        .prepare_document_page_changes(scene_asset, 0, &root, &pages, &action, &context)
+        .unwrap();
+    assert!(!paged.splices.is_empty());
+    assert_eq!(paged.candidate.encode(), applied.bytes);
+    assert_eq!(paged.result.diff, applied.diff);
+    assert_eq!(paged.result.reverse_diff, applied.reverse_diff);
     let reopened = adapter.decode(&applied.bytes).unwrap();
     assert_eq!(reopened.entities.len(), 1);
     let entity = reopened.entities.values().next().unwrap();

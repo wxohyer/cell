@@ -30,6 +30,7 @@ const MAX_BODY: usize = crate::blueprint_incremental::spatial_working::MAX_BODY_
 const OPERATIONS: &[&str] = &[
     "behavior.ensure",
     "behavior.event_handler_ensure",
+    "behavior.local_reference_create",
     "blueprint.node_create",
     "blueprint.node_delete",
     "blueprint.nodes_delete",
@@ -40,6 +41,7 @@ const OPERATIONS: &[&str] = &[
     "blueprint.pin_disconnect",
     "scene.entity_create",
     "scene.prefab_instantiate",
+    "scene.gaussian_instantiate",
     "scene.effect_instantiate",
     "scene.effect_add",
     "scene.effect_set",
@@ -456,6 +458,7 @@ pub(crate) fn prepare(
     if !matches!(
         request.operation.as_str(),
         "scene.prefab_instantiate"
+            | "scene.gaussian_instantiate"
             | "scene.effect_instantiate"
             | "scene.effect_add"
             | "scene.effect_set"

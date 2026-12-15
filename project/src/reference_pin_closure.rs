@@ -419,6 +419,11 @@ pub(crate) async fn resolve_with_roots<S: AsyncStorage>(
         let source = sources
             .get(*owner, Some(*revision))
             .ok_or_else(|| refs::invalid("pin complete descriptor source missing"))?;
+        // A single adapter can own multiple kinds. Every pin above still
+        // supplies verified data, but only declared relation roots run the hook.
+        if !adapter.validates_relations() || !adapter.validates_relations_for_kind(&source.kind) {
+            continue;
+        }
         crate::domain_preparation::prepare_environment(adapter.as_ref(), budget)?;
         match adapter.validate_relations(*owner, &source.bytes, &sources)? {
             crate::ProjectDomainRelationCheck::Complete => {}

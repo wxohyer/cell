@@ -686,7 +686,7 @@ impl ProjectController {
                             explorer_updated = self.update_blueprint_explorer_after_edit(&result);
                         } else {
                             #[cfg(feature = "memory-authoring-test")]
-                            self.retire_session_blueprint_projection();
+                            self.retire_blueprint_view(Some(&result.diff));
                             #[cfg(not(feature = "memory-authoring-test"))]
                             self.retire_blueprint_projection();
                         }

@@ -15,7 +15,6 @@ impl ProjectDocumentResourceImport {
         asset: db::AssetId,
         revision: db::AssetRevisionId,
     ) -> Result<Self> {
-        crate::transaction::validate_name(&file.name)?;
         if !matches!(
             crate::transaction::imported_kind(&file.name),
             AssetKind::Image
@@ -24,22 +23,40 @@ impl ProjectDocumentResourceImport {
                 "raw image import requires a supported image extension",
             ));
         }
+        Self::raw_preview_source(file, destination, asset, revision)
+    }
+
+    /// Resolve a preview source through the same extension registry as ImportFiles.
+    /// Only image and Gaussian payloads can be published without a domain conversion.
+    pub fn raw_preview_source(
+        file: crate::ProjectImportFile,
+        destination: &crate::ProjectEntryRef,
+        asset: db::AssetId,
+        revision: db::AssetRevisionId,
+    ) -> Result<Self> {
+        crate::transaction::validate_name(&file.name)?;
+        let kind = crate::transaction::imported_kind(&file.name);
+        let message = match &kind {
+            AssetKind::Image => "Import image source",
+            AssetKind::Custom(name) if name == "gaussian-splat" => "Import Gaussian source",
+            _ => return Err(unsupported("unsupported raw preview source extension")),
+        };
         let path = match destination {
             crate::ProjectEntryRef::Project { .. } => db::AssetPath::new(&file.name),
             crate::ProjectEntryRef::Folder { path } => {
                 db::AssetPath::new(format!("{}/{}", path.as_str(), file.name))
             }
-            _ => return Err(invalid("image import destination must be a folder")),
+            _ => return Err(invalid("preview import destination must be a folder")),
         }
         .map_err(|error| invalid(error.to_string()))?;
         Ok(Self {
             asset: db::AssetImport {
                 id: asset,
-                kind: AssetKind::Image,
+                kind,
                 path,
                 display_name: file.name,
                 tags: BTreeSet::new(),
-                message: "Import image source".into(),
+                message: message.into(),
                 bytes: file.bytes,
             },
             revision,

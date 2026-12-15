@@ -44,9 +44,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         let prepare =
             || crate::document_pages::prepare(self, asset, revision, source, pages, request);
         let operation = request.operation.as_str();
-        if matches!(operation, "behavior.ensure" | "behavior.event_handler_ensure")
-            || operation.starts_with("blueprint.")
-        {
+        if operation.starts_with("behavior.") || operation.starts_with("blueprint.") {
             blueprint_editor::behavior::author_identity::with_confirmed_behavior_ids(
                 asset, revision, request, context, prepare,
             )

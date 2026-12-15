@@ -640,6 +640,9 @@ impl Widget for ImageViewport {
     }
     fn mark_clean(&mut self) {
         self.image.mark_clean();
+        if let Some(menu) = &mut self.navigation_menu {
+            menu.mark_clean();
+        }
         self.image_fit_dirty = false;
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -1175,6 +1178,19 @@ mod tests {
             ],
         );
         assert_eq!(runtime.scene().focused_widget(), None);
+    }
+
+    #[test]
+    fn retained_navigation_menu_does_not_invalidate_idle_viewport() {
+        let mut viewport = ImageViewport::new(ExternalImageId::new());
+        viewport.set_blender_navigation(true);
+        let mut scene = UiScene::new(viewport);
+        let size = Vec2::new(420., 360.);
+        scene.update(size, UiInput::default());
+        let frame = scene.update(size, UiInput::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert!(!frame.mesh_changed);
+        assert!(frame.timings.base_mesh_reused);
     }
 
     #[test]

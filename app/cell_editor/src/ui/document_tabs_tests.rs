@@ -20,27 +20,47 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::with_create(
+            ProjectController::create_project,
+            [
+                ProjectAssetTemplate::Scene,
+                ProjectAssetTemplate::Ui,
+                ProjectAssetTemplate::Blueprint,
+            ],
+        )
+    }
+
+    // Project-wide resource edits have a distinct history from v3 documents.
+    #[cfg(feature = "memory-authoring-test")]
+    fn resource_session() -> Self {
+        Self::with_create(
+            ProjectController::create_session_project_for_test,
+            [ProjectAssetTemplate::Scene],
+        )
+    }
+
+    fn with_create(
+        create: fn(&mut ProjectController, ProjectSelection) -> ProjectControllerOutcome,
+        templates: impl IntoIterator<Item = ProjectAssetTemplate>,
+    ) -> Self {
         let temporary = tempfile::tempdir().unwrap();
         let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
             PlatformKind::Windows,
         ));
         app.project_controller
-            .set_user_state_root_for_test(temporary.path().join("user-state"));
-        let outcome = app
-            .project_controller
-            .create_project(ProjectSelection::NativePath(
+            .set_isolated_user_state_provider_for_test(temporary.path().join("user-state"));
+        let outcome = create(
+            &mut app.project_controller,
+            ProjectSelection::NativePath(
                 temporary
                     .path()
                     .join("documents.cell")
                     .to_string_lossy()
                     .into_owned(),
-            ));
+            ),
+        );
         settle(&mut app, Some(outcome));
-        for template in [
-            ProjectAssetTemplate::Scene,
-            ProjectAssetTemplate::Ui,
-            ProjectAssetTemplate::Blueprint,
-        ] {
+        for template in templates {
             let outcome = app.project_controller.create_asset(None, template);
             settle(&mut app, Some(outcome));
         }
@@ -1430,7 +1450,7 @@ fn image_single_click_replaces_preview_double_click_pins_and_tabs_keep_independe
 }
 
 #[test]
-fn undo_imported_image_tabs_activates_and_reloads_hidden_pinned_neighbor() {
+fn closing_imported_image_tabs_activates_and_reloads_hidden_pinned_neighbor() {
     let mut fixture = Fixture::new();
     let project = fixture.app.project_controller.current_project_id().unwrap();
     let import = |app: &mut CellEditor, names: &[&str]| {
@@ -1472,13 +1492,13 @@ fn undo_imported_image_tabs_activates_and_reloads_hidden_pinned_neighbor() {
         .clone();
     let a_key = format!("{project}/{a}");
 
-    import(&mut fixture.app, &["B-removed.png", "C-removed.png"]);
+    import(&mut fixture.app, &["B-closed.png", "C-closed.png"]);
     let imported = fixture
         .app
         .project_controller
         .current_catalog_for_test()
         .unwrap();
-    let removed: Vec<_> = ["B-removed.png", "C-removed.png"]
+    let closed: Vec<_> = ["B-closed.png", "C-closed.png"]
         .into_iter()
         .map(|name| {
             imported
@@ -1489,15 +1509,16 @@ fn undo_imported_image_tabs_activates_and_reloads_hidden_pinned_neighbor() {
                 .id
         })
         .collect();
-    // Keep B open too: batch pruning must not activate this also-deleted neighbor.
-    image_double_click_asset(&mut fixture.app, removed[0]);
-    image_click_asset(&mut fixture.app, removed[1]);
-    image_wait_preview(&mut fixture.app, removed[1]);
+    // B remains pinned while C is the active temporary image.
+    image_show_browser_root(&mut fixture.app);
+    image_double_click_asset(&mut fixture.app, closed[0]);
+    image_click_asset(&mut fixture.app, closed[1]);
+    image_wait_preview(&mut fixture.app, closed[1]);
     assert!(
         !fixture
             .app
             .project_controller
-            .image_document_is_pinned(removed[1])
+            .image_document_is_pinned(closed[1])
     );
     let (region, _, _) = fixture.app.tool_view_owner("project").unwrap();
     fixture
@@ -1507,60 +1528,79 @@ fn undo_imported_image_tabs_activates_and_reloads_hidden_pinned_neighbor() {
     assert!(!fixture.app.project_browser_surface_visible());
     assert!(!fixture.app.project_controller.set_visible_images(&[]));
 
-    for command in ["edit.undo", "edit.redo"] {
-        assert!(fixture.app.execute_command_id(command));
-        settle(&mut fixture.app, None);
-        assert_eq!(
-            fixture.app.project_controller.active_document(),
-            Some((a, EditorKind::Asset))
+    // Resource imports are project transactions. Closing the two preview tabs
+    // must not undo an import or modify any previously accepted asset.
+    let before = fixture.app.project_controller.image_authority_for_test();
+    for id in &closed {
+        tab_action(
+            &mut fixture.app,
+            format!("{project}/{id}"),
+            UiActionKind::CloseRequested,
         );
-        image_wait_preview(&mut fixture.app, a);
-        let preview = fixture.app.project_controller.image_preview(a).unwrap();
-        assert_eq!(preview.source_size, original_pixels.source_size);
-        assert_eq!(preview.preview.pixels, original_pixels.preview.pixels);
-        let canvas_value = fixture
-            .app
-            .declarative
-            .runtime()
-            .scene()
-            .with_widget(image_canvas_id(&fixture.app, &a_key), |widget| {
-                widget.semantics().value.unwrap()
-            })
-            .unwrap();
+    }
+    assert_eq!(
+        fixture.app.project_controller.image_authority_for_test(),
+        before
+    );
+    assert_eq!(
+        fixture.app.project_controller.active_document(),
+        Some((a, EditorKind::Asset))
+    );
+    image_wait_preview(&mut fixture.app, a);
+    let preview = fixture.app.project_controller.image_preview(a).unwrap();
+    assert_eq!(preview.source_size, original_pixels.source_size);
+    assert_eq!(preview.preview.pixels, original_pixels.preview.pixels);
+    let canvas_value = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(image_canvas_id(&fixture.app, &a_key), |widget| {
+            widget.semantics().value.unwrap()
+        })
+        .unwrap();
+    assert!(
+        canvas_value.contains("PNG"),
+        "neighbor canvas must contain decoded pixels: {canvas_value}"
+    );
+    assert!(!canvas_value.contains("正在读取"));
+    let catalog = fixture
+        .app
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap();
+    assert_eq!(catalog, imported);
+    for asset in &closed {
         assert!(
-            canvas_value.contains("PNG"),
-            "neighbor canvas must contain decoded pixels: {canvas_value}"
+            !headers(&fixture.app)
+                .iter()
+                .any(|(key, _, _)| key == &format!("{project}/{asset}"))
         );
-        assert!(!canvas_value.contains("正在读取"));
-        let catalog = fixture
-            .app
-            .project_controller
-            .current_catalog_for_test()
-            .unwrap();
-        for (id, asset) in &original.assets {
-            assert_eq!(
-                catalog.assets.get(id),
-                Some(asset),
-                "previously authored assets survive {command}"
-            );
-        }
-        for (id, revision) in &original.revisions {
-            assert_eq!(
-                catalog.revisions.get(id),
-                Some(revision),
-                "original content revisions survive {command}"
-            );
-        }
-        for asset in &removed {
-            assert_eq!(catalog.assets.contains_key(asset), command == "edit.redo");
-            assert!(
-                !headers(&fixture.app)
-                    .iter()
-                    .any(|(key, _, _)| key == &format!("{project}/{asset}"))
-            );
-        }
-        assert!(fixture.app.project_controller.image_document_is_pinned(a));
-        assert!(!fixture.app.project_controller.set_visible_images(&[]));
+    }
+    assert!(fixture.app.project_controller.image_document_is_pinned(a));
+    assert!(!fixture.app.project_controller.set_visible_images(&[]));
+
+    // The imported batch is published independently of document history.
+    use cell_project::{ProjectDocumentSource, ProjectStoreProvider};
+    let reader = cell_project::DesktopProjectStoreProvider::with_user_state_root(
+        fixture.temporary.path().join("reopen-state"),
+    );
+    crate::session_api::configure_product_provider(&reader).unwrap();
+    let reopened = pollster::block_on(reader.open_document_project(
+        cell_project::ProjectLocator::DesktopPath(fixture.temporary.path().join("documents.cell")),
+        cell_project::ProjectAccessMode::ReadOnly,
+    ))
+    .unwrap();
+    for asset in [a, closed[0], closed[1]] {
+        let saved = pollster::block_on(
+            reopened.read_project_document_metadata(ProjectDocumentSource::Saved, asset),
+        )
+        .unwrap();
+        assert_eq!(
+            saved.current_revision,
+            imported.assets[&asset].current_revision
+        );
+        assert!(saved.current_revision.is_some());
     }
 }
 
@@ -1598,51 +1638,72 @@ fn image_and_asset_thumbnail_interest_tracks_the_actual_project_tool_surface() {
         );
     }
 
+    use cell_id::IdGeneratorExt;
+    use cell_project::{
+        ProjectCommand, ProjectDocumentResourceImport, ProjectEntryRef, ProjectImportFile,
+    };
+
     let mut fixture = Fixture::new();
-    let project = fixture.app.project_controller.current_project_id().unwrap();
-    let imported = fixture.app.project_controller.handle(
-        "project",
-        ProjectExplorerAction::ImportFiles {
-            destination_key: project.to_string(),
-            files: vec![eui_components::ProjectExplorerImportFile {
-                name: "interest-image.png".into(),
-                bytes: include_bytes!("../../fixtures/import-checker.png").to_vec(),
-            }],
+    let controller = &mut fixture.app.project_controller;
+    let source = controller.automation_session().unwrap();
+    let project = source.manifest().project_id;
+    let session = source.document_session().unwrap();
+    let mut ids = cell_id::SystemIdGenerator;
+    let command = ids.generate();
+    let baseline = session.current_revision().unwrap();
+    // Publish real resources together at their final paths. v3 has no post-import
+    // MoveEntries command. Preserve the original GLB dependencies by identity.
+    let converted = pollster::block_on(scene_editor::prepare_document_glb_import(
+        include_bytes!("../../fixtures/two-material-cube.glb"),
+        "interest-model.glb",
+        scene_editor::DocumentGltfImportTarget {
+            project,
+            command,
+            directory: None,
         },
-    );
-    settle(&mut fixture.app, Some(imported));
-    let imported = fixture.app.project_controller.scene_import_glb(
-        include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
-        "interest-model.glb".into(),
-    );
-    settle(&mut fixture.app, Some(imported));
-    let catalog = fixture
-        .app
-        .project_controller
-        .current_catalog_for_test()
-        .unwrap();
-    let subjects: Vec<_> = [
-        db::AssetKind::Image,
-        db::AssetKind::Material,
-        db::AssetKind::Model,
-    ]
-    .into_iter()
-    .map(|kind| {
-        catalog
-            .assets
-            .values()
-            .find(|asset| asset.kind == kind)
-            .expect("real imported resource kind")
-            .id
-    })
-    .collect();
-    let folder = fixture.app.project_controller.handle(
-        "project",
-        ProjectExplorerAction::CreateFolder {
-            parent_key: project.to_string(),
+        cell_storage::OperationContext::default(),
+    ))
+    .unwrap();
+    let ProjectCommand::ImportDocumentResources { mut resources } = converted.command else {
+        panic!("GLB must yield resolved resources");
+    };
+    let image = ProjectDocumentResourceImport::raw_image(
+        ProjectImportFile {
+            name: "interest-image.png".into(),
+            bytes: include_bytes!("../../fixtures/import-checker.png").to_vec(),
         },
+        &ProjectEntryRef::Folder {
+            path: db::AssetPath::new("Interest").unwrap(),
+        },
+        ids.generate(),
+        ids.generate(),
+    )
+    .unwrap();
+    let mut subjects = vec![image.asset.id];
+    for (kind, path) in [
+        (db::AssetKind::Material, "Interest/material"),
+        (db::AssetKind::Model, "Interest/model"),
+    ] {
+        let resource = resources.iter_mut().find(|r| r.asset.kind == kind).unwrap();
+        resource.asset.path = db::AssetPath::new(path).unwrap();
+        subjects.push(resource.asset.id);
+    }
+    resources.push(image);
+    let receipt = pollster::block_on(session.execute_project_command(
+        baseline,
+        command,
+        ProjectCommand::ImportDocumentResources { resources },
+    ))
+    .unwrap();
+    assert_eq!(
+        receipt.status,
+        cell_project::ProjectCommandStatus::Applied,
+        "{receipt:?}"
     );
-    settle(&mut fixture.app, Some(folder));
+    let imported =
+        controller.consume_automation_result(project, controller.automation_generation(), receipt);
+    settle(&mut fixture.app, Some(imported));
+    image_show_browser_root(&mut fixture.app);
     let folder = fixture
         .app
         .project_controller
@@ -1650,21 +1711,11 @@ fn image_and_asset_thumbnail_interest_tracks_the_actual_project_tool_surface() {
         .items
         .iter()
         .find(|item| {
-            item.kind == eui_components::ProjectExplorerItemKind::Folder
-                && item.label == "New Folder"
+            item.kind == eui_components::ProjectExplorerItemKind::Folder && item.label == "Interest"
         })
         .unwrap()
         .key
         .clone();
-    let moved = fixture.app.project_controller.handle(
-        "project",
-        ProjectExplorerAction::DropEntries {
-            keys: subjects.iter().map(ToString::to_string).collect(),
-            destination_key: folder.clone(),
-            copy: false,
-        },
-    );
-    settle(&mut fixture.app, Some(moved));
     fixture
         .app
         .declarative
@@ -1850,34 +1901,35 @@ fn image_and_asset_thumbnail_interest_tracks_the_actual_project_tool_surface() {
 }
 
 /// Use the production context-menu intent route, including the Browser's target lookup.
-fn browser_delete_menu(app: &mut CellEditor, asset: db::AssetId) {
-    let project = app.project_controller.current_project_id().unwrap();
+fn browser_delete_menu(app: &mut CellEditor, asset: db::AssetId, enabled: bool) {
+    image_show_browser_root(app);
+    settle(app, None);
     let actions =
         app.declarative
             .runtime_mut()
             .scene_mut()
             .with_widget_mut(app.ids.project_browser, |w| {
                 let browser = w.as_any_mut().downcast_mut::<ProjectBrowser>().unwrap();
-                browser.navigate_to(eui_components::ProjectBrowserLocation {
-                    source_id: "project".into(),
-                    entry_key: project.to_string(),
-                });
-                browser.actions_from_ui(
+                let opened = browser.actions_from_ui(
                     &UiAction::new(browser.asset_view_id(), UiActionKind::ContextRequested)
                         .with_value(eui::UiActionValue::Selection {
                             index: 0,
                             key: Some(eui::UiSelectionKey::Text(asset.to_string())),
                         }),
                 );
+                assert!(opened.iter().any(|action| matches!(action,
+                    ProjectBrowserAction::Explorer {action: ProjectExplorerAction::ContextRequested {key}, ..} if key == &asset.to_string()
+                )), "context menu did not open on {asset}: {opened:?}");
                 let mut choice = None;
                 browser.visit_children(&mut |child| {
                     if let Some(menu) = child.as_any().downcast_ref::<eui::ContextMenu>() {
+                        assert!(menu.is_visible(), "the real browser must open the context menu");
                         let item = menu
                             .items()
                             .iter()
                             .find(|item| item.label == "删除")
                             .unwrap();
-                        assert!(item.enabled);
+                        assert_eq!(item.enabled, enabled);
                         choice = Some((menu.id(), item.id));
                     }
                 });
@@ -1903,7 +1955,7 @@ fn browser_delete_menu(app: &mut CellEditor, asset: db::AssetId) {
                 }
             ))
             .count(),
-        1
+        usize::from(enabled)
     );
     for action in actions {
         app.handle_browser_action(action);
@@ -1911,10 +1963,15 @@ fn browser_delete_menu(app: &mut CellEditor, asset: db::AssetId) {
     settle(app, None);
 }
 
+#[cfg(feature = "memory-authoring-test")]
 #[test]
 fn browser_delete_menu_once_undo_redo_and_saved_reopen() {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::resource_session();
     let (asset, _) = fixture.document(EditorKind::Scene);
+    // Start with a published asset. Otherwise an empty cold-open directory
+    // could also mean the scene never made it into the Saved selection.
+    let baseline = fixture.app.project_controller.save_project();
+    settle(&mut fixture.app, Some(baseline));
     let has_asset = |app: &CellEditor| {
         app.project_controller
             .document_catalog()
@@ -1922,7 +1979,7 @@ fn browser_delete_menu_once_undo_redo_and_saved_reopen() {
             .iter()
             .any(|(id, _, _)| *id == asset)
     };
-    browser_delete_menu(&mut fixture.app, asset);
+    browser_delete_menu(&mut fixture.app, asset, true);
     assert!(
         !has_asset(&fixture.app),
         "one menu click must delete immediately"
@@ -1947,6 +2004,7 @@ fn browser_delete_menu_once_undo_redo_and_saved_reopen() {
     let provider = cell_project::DesktopProjectStoreProvider::with_user_state_root(
         fixture.temporary.path().join("reopen-state"),
     );
+    crate::session_api::configure_product_provider(&provider).unwrap();
     let reopened = pollster::block_on(provider.open_project(
         cell_project::ProjectLocator::DesktopPath(fixture.temporary.path().join("documents.cell")),
         cell_project::ProjectAccessMode::ReadOnly,
@@ -1960,6 +2018,41 @@ fn browser_delete_menu_once_undo_redo_and_saved_reopen() {
             .any(|entry| entry.key == cell_project::ProjectEntryRef::Asset { id: asset }),
         "saved deletion must survive reopening"
     );
+}
+
+#[test]
+fn document_browser_project_edits_cannot_consume_document_history() {
+    let mut fixture = Fixture::new();
+    let (scene, _) = fixture.document(EditorKind::Scene);
+    let (ui, _) = fixture.document(EditorKind::Ui);
+    open_asset(&mut fixture.app, ui);
+    let root = fixture
+        .app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .root;
+    let create = fixture
+        .app
+        .project_controller
+        .ui_create_widget("Button", Some(root));
+    settle(&mut fixture.app, Some(create));
+    let history = fixture.app.project_controller.document_history_for_test();
+    assert!(history.undo_len > 0);
+    let before = fixture.app.project_controller.document_state_for_test();
+    browser_delete_menu(&mut fixture.app, scene, false);
+    assert_eq!(
+        fixture.app.project_controller.document_state_for_test(),
+        before
+    );
+    assert_eq!(
+        fixture.app.project_controller.document_history_for_test(),
+        history
+    );
+    assert_eq!(fixture.document(EditorKind::Scene).0, scene);
 }
 
 /// Reflow is ambient view maintenance; unchanged constraints must not dirty the

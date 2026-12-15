@@ -187,16 +187,16 @@ impl ProjectController {
         )
     }
 
-    pub(super) fn import_document_image_files(
+    pub(super) fn import_document_preview_files(
         &mut self,
         destination: ProjectEntryRef,
         files: Vec<cell_project::ProjectImportFile>,
         label: &str,
     ) -> ProjectControllerOutcome {
         use cell_id::IdGeneratorExt;
-        const OP: &str = "导入图片";
+        const OP: &str = "导入预览资源";
         if !self.can_modify_project() {
-            return outcome("当前项目不可导入图片");
+            return outcome("当前项目不可导入预览资源");
         }
         let Some(session) = self.session.clone() else {
             return outcome("未打开项目");
@@ -210,14 +210,14 @@ impl ProjectController {
         };
         let project = session.manifest().project_id;
         if matches!(destination, ProjectEntryRef::Project { id } if id != project) {
-            return outcome("目标工程已改变，未导入图片");
+            return outcome("目标工程已改变，未导入预览资源");
         }
         let mut ids = cell_id::SystemIdGenerator;
         let command_id = ids.generate();
         let resources = files
             .into_iter()
             .map(|file| {
-                cell_project::ProjectDocumentResourceImport::raw_image(
+                cell_project::ProjectDocumentResourceImport::raw_preview_source(
                     file,
                     &destination,
                     ids.generate(),
@@ -230,7 +230,7 @@ impl ProjectController {
             Err(error) => {
                 return scene_controller_error(
                     ProjectSessionErrorCode::InvalidRequest,
-                    format!("无法导入图片批次：{error}"),
+                    format!("无法导入预览资源批次：{error}"),
                 );
             }
         };

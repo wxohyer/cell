@@ -463,7 +463,7 @@ fn current_closure_rejects_same_length_digest_corruption_even_with_exact_cached_
             .resolve(&f.adapter(true), &OperationContext::default())
             .unwrap_err();
         assert_eq!(error.code, ProjectErrorCode::InvalidRequest);
-        assert!(error.message.contains("digest"), "{error:?}");
+        assert_eq!(error.message, "relation descriptor integrity mismatch");
         assert!(
             f.storage.reads.load(Ordering::Relaxed) > 0,
             "matching author bytes cannot substitute for intact stored CAS evidence"

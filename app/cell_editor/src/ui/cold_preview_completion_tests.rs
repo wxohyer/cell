@@ -80,12 +80,16 @@ fn exercise_cold_completion(thumbnail: bool, draft: bool, cancel: bool, external
         .id;
     let outcome = fixture.app.project_controller.ui_select_node(button);
     settle(&mut fixture.app, Some(outcome));
+    fixture.app.inspector_owner = InspectorOwner::Editor;
+    fixture.app.show_blueprint_sidebar_view("properties");
+    fixture.app.select_inspector_tab();
     // Consume actual Host setup (TitleBar, input and author projection) before
     // starting a cold reader; direct Scene layout alone does not settle it.
     for _ in 0..8 {
         let frame = fixture.app.update(&eui::UiInputFrame::default(), SIZE);
         fixture.app.process_frame(frame, SIZE);
     }
+    assert!(fixture.app.tool_view_visible("properties"));
     let project = fixture.app.project_controller.current_project_id().unwrap();
     let image = if thumbnail {
         let outcome = fixture.app.project_controller.scene_import_glb(
@@ -95,30 +99,6 @@ fn exercise_cold_completion(thumbnail: bool, draft: bool, cancel: bool, external
         settle(&mut fixture.app, Some(outcome));
         let asset = fixture.app.project_controller.material_preview_models()[0].0;
         open_asset(&mut fixture.app, ui);
-        let saved = fixture.app.project_controller.save_project();
-        settle(&mut fixture.app, Some(saved));
-        let drain = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while fixture.app.project_controller.needs_background_poll()
-            || fixture.app.project_controller.has_pending_publication()
-        {
-            if let Some(outcome) = fixture
-                .app
-                .project_controller
-                .poll_async_without_publication()
-            {
-                assert!(outcome.error_code.is_none(), "thumbnail setup: {outcome:?}");
-                fixture.app.apply_project_outcome(outcome);
-            }
-            assert!(
-                std::time::Instant::now() < drain,
-                "thumbnail published setup must drain: {}",
-                fixture
-                    .app
-                    .project_controller
-                    .source_busy_observation_for_test()
-            );
-            std::thread::yield_now();
-        }
         asset
     } else {
         let outcome = fixture.app.project_controller.handle(
@@ -144,33 +124,13 @@ fn exercise_cold_completion(thumbnail: bool, draft: bool, cancel: bool, external
             .id;
         image
     };
-    if !thumbnail {
-        // Match the Thumbnail fixture's settled published source. A pending
-        // author publication is a separate source change, not cold pixel progress.
-        let saved = fixture.app.project_controller.save_project();
-        settle(&mut fixture.app, Some(saved));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while fixture.app.project_controller.needs_background_poll()
-            || fixture.app.project_controller.has_pending_publication()
-        {
-            if let Some(outcome) = fixture
-                .app
-                .project_controller
-                .poll_async_without_publication()
-            {
-                assert!(
-                    outcome.error_code.is_none(),
-                    "published external fixture: {outcome:?}"
-                );
-                fixture.app.apply_project_outcome(outcome);
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "external fixture publication must drain"
-            );
-            std::thread::yield_now();
-        }
-    }
+    // Wait for this actual publication and its document receipts. General
+    // background demand includes unrelated readers and persistent idle work.
+    let saved = fixture.app.project_controller.save_project();
+    settle(&mut fixture.app, Some(saved));
+    let state = fixture.app.project_controller.document_state_for_test();
+    assert_eq!(state.author, state.saved_through);
+    assert_eq!(state.author, state.recovery_synced);
     if !thumbnail {
         let (region, host, container) = fixture.app.tool_view_owner("project").unwrap();
         fixture
@@ -387,38 +347,15 @@ fn exercise_cold_completion(thumbnail: bool, draft: bool, cancel: bool, external
                 .scene_mut()
                 .request_keyboard_focus(field)
         );
-        fixture
-            .app
-            .declarative
-            .runtime_mut()
-            .scene_mut()
-            .update(SIZE, Default::default());
-        fixture
-            .app
-            .declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(field, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::TextInput>()
-                    .unwrap()
-                    .set_text_silent("Unconfirmed local name")
-            });
-        assert!(
-            fixture.app.inspector_host.ui.handle_action(
-                &UiAction::new(field, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Text("Unconfirmed local name".into())),
-                &views,
-                &mut fixture.app.declarative
-            )
+        image_present(&mut fixture.app, &eui::UiInputFrame::default());
+        assert_eq!(
+            fixture.app.declarative.runtime().scene().focused_widget(),
+            Some(field)
         );
-        fixture
-            .app
-            .declarative
-            .runtime_mut()
-            .scene_mut()
-            .update(SIZE, Default::default());
+        let mut input = input::UiInputCollector::default();
+        input.command(input::UiInputCommand::SelectAll);
+        input.insert_text("Unconfirmed local name");
+        image_present(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
         assert!(
             fixture
                 .app

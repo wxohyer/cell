@@ -4,9 +4,8 @@ use crate::render_recipe_input::freeze_recipe_input;
 use cell_3d::asset::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_storage::OperationContext;
-use cell_storage::{DesktopFsStorage, StorageScheme};
+use db::AssetPath;
 use db::{AssetId, AssetKind, BlobId};
-use db::{AssetPath, ProjectManifest, ProjectWorkspace};
 use std::collections::BTreeMap;
 
 struct Fixture {
@@ -28,16 +27,48 @@ fn options(f: &Fixture, name: &str) -> Options {
         oidn_library: None,
     }
 }
-async fn saved_fixture() -> Fixture {
-    let f = fixture([0.; 3]).await;
+async fn accept(session: &DesktopProjectSession, command: ProjectCommand, label: &str) {
+    let cursor = session.edit_cursor().unwrap();
+    let result = session
+        .accept_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            command,
+            label.into(),
+            session.revision(),
+            cursor,
+        )
+        .await
+        .unwrap();
     assert_eq!(
-        f.session
-            .execute_command(ProjectCommand::SaveAll, "Save fixture")
-            .unwrap()
-            .status,
-        ProjectCommandStatus::Applied
+        result.status,
+        ProjectSessionEditStatus::AcceptedInSession,
+        "{result:?}"
     );
-    f
+    assert_eq!(result.from, cursor);
+    assert_eq!(result.to.seq, cursor.seq + 1);
+}
+
+async fn publish(session: &DesktopProjectSession) {
+    let cursor = session.edit_cursor().unwrap();
+    let saved = session
+        .save_all_session_edits(
+            cell_id::SystemIdGenerator.generate(),
+            "Publish recipe fixture".into(),
+            session.revision(),
+            cursor,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        saved.command.status,
+        ProjectCommandStatus::Applied,
+        "{saved:?}"
+    );
+    assert_eq!(saved.saved_through, cursor);
+}
+
+async fn saved_fixture() -> Fixture {
+    fixture([0.; 3]).await
 }
 fn project_image(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     fn walk(root: &Path, path: &Path, result: &mut BTreeMap<PathBuf, Vec<u8>>) {
@@ -46,10 +77,17 @@ fn project_image(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
             if path.is_dir() {
                 walk(root, &path, result);
             } else {
-                result.insert(
-                    path.strip_prefix(root).unwrap().to_owned(),
-                    std::fs::read(path).unwrap(),
-                );
+                let relative = path.strip_prefix(root).unwrap();
+                let mut bytes = std::fs::read(&path).unwrap();
+                // The fixture's writer keeps renewing its lease during inspection.
+                // Compare every file and lease identity, excluding only the clock.
+                if relative.parent() == Some(Path::new(".cell/journal/lease-heartbeats")) {
+                    let mut lease: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                    assert!(lease["heartbeat_unix_ms"].is_u64());
+                    lease["heartbeat_unix_ms"] = 0.into();
+                    bytes = serde_json::to_vec(&lease).unwrap();
+                }
+                result.insert(relative.to_owned(), bytes);
             }
         }
     }
@@ -144,21 +182,18 @@ fn cli_public_report_rechecks_original_deadline_and_changed_project() {
                 .unwrap()
                 .contains("bounded output")
         );
-        assert_eq!(
-            f.session
-                .execute_command(
-                    ProjectCommand::CreateFolder {
-                        parent: ProjectEntryRef::Project {
-                            id: f.session.manifest().project_id
-                        },
-                        name: "External change".into()
-                    },
-                    "External real command"
-                )
-                .unwrap()
-                .status,
-            ProjectCommandStatus::Applied
-        );
+        accept(
+            &f.session,
+            ProjectCommand::CreateFolder {
+                parent: ProjectEntryRef::Project {
+                    id: f.session.manifest().project_id,
+                },
+                name: "External change".into(),
+            },
+            "External real command",
+        )
+        .await;
+        publish(&f.session).await;
         assert!(
             result
                 .report_bytes(Default::default())
@@ -211,20 +246,17 @@ fn cli_cancel_wrong_kind_unbound_and_project_output_reject_before_publication() 
                 .contains("inside")
         );
         let project = f.session.manifest().project_id;
-        assert_eq!(
-            f.session
-                .execute_command(
-                    ProjectCommand::CreateAsset {
-                        parent: ProjectEntryRef::Project { id: project },
-                        name: "Unbound.cellrenderrecipe".into(),
-                        kind: scene_editor::render_recipe_asset_kind()
-                    },
-                    "Unbound"
-                )
-                .unwrap()
-                .status,
-            ProjectCommandStatus::Applied
-        );
+        accept(
+            &f.session,
+            ProjectCommand::CreateAsset {
+                parent: ProjectEntryRef::Project { id: project },
+                name: "Unbound.cellrenderrecipe".into(),
+                kind: scene_editor::render_recipe_asset_kind(),
+            },
+            "Unbound",
+        )
+        .await;
+        publish(&f.session).await;
         let unbound = f
             .session
             .current_catalog()
@@ -241,6 +273,39 @@ async fn import(
     session: &DesktopProjectSession,
     name: &str,
     document: AssetDocument,
+    blobs: Vec<(&str, Vec<u8>)>,
+) -> AssetRef {
+    import_asset(
+        session,
+        name,
+        document.kind(),
+        document.encode().unwrap(),
+        blobs,
+    )
+    .await
+}
+
+async fn import_recipe(session: &DesktopProjectSession, name: &str, model: AssetRef) -> AssetId {
+    // An incremental edit cannot change the dependency set. Import the complete
+    // definition with its pinned model through the resource transaction.
+    let mut recipe = RenderRecipeAsset::new();
+    recipe.source = cell_3d::render_recipe::RecipeSource::Model { model };
+    import_asset(
+        session,
+        name,
+        scene_editor::render_recipe_asset_kind(),
+        recipe.encode().unwrap(),
+        vec![],
+    )
+    .await
+    .asset
+}
+
+async fn import_asset(
+    session: &DesktopProjectSession,
+    name: &str,
+    kind: AssetKind,
+    document: Vec<u8>,
     blobs: Vec<(&str, Vec<u8>)>,
 ) -> AssetRef {
     let context = OperationContext::default();
@@ -261,10 +326,9 @@ async fn import(
         });
     }
     let key = CandidateAssetKey::new(name).unwrap();
-    let kind = document.kind();
     let extension = match kind {
         AssetKind::Model => "cellmodel",
-        AssetKind::Texture => "celltexture",
+        ref other if *other == scene_editor::render_recipe_asset_kind() => "cellrenderrecipe",
         AssetKind::Material => "cellmaterial",
         _ => unreachable!(),
     };
@@ -279,7 +343,7 @@ async fn import(
                     path: AssetPath::new(format!("{name}.{extension}")).unwrap(),
                     display_name: name.into(),
                     tags: Default::default(),
-                    document: document.encode().unwrap(),
+                    document,
                     blobs: staged,
                     bindings: Default::default(),
                 }],
@@ -297,8 +361,9 @@ async fn import(
     let identity = plan.preview().imported_assets[&key];
     assert_eq!(
         session.apply_prepared(plan).await.unwrap().status,
-        ProjectCommandStatus::Applied
+        ProjectCommandStatus::AcceptedInSession
     );
+    publish(session).await;
     AssetRef {
         asset: identity.asset,
         revision: identity.revision,
@@ -391,49 +456,19 @@ async fn fixture(origin: [f64; 3]) -> Fixture {
         .tempdir_in(&artifacts)
         .unwrap();
     let root = dir.path().join("Input.cell");
-    let project = SequenceIdGenerator::new(775013).generate();
-    let workspace =
-        ProjectWorkspace::create(&root, ProjectManifest::new(project, "Frozen Recipe input"))
-            .unwrap();
-    let storage = DesktopFsStorage::builder()
-        .mount(StorageScheme::Project, &root)
-        .build()
-        .unwrap();
-    let principal = cell_permission::PrincipalContext::new(
-        cell_id::NamespacedIdGenerator::new(project.into_raw())
-            .derive::<cell_permission::PrincipalId>("desktop-local-owner"),
-    );
-    let lease = cell_project::ProjectWriteLease::acquire(workspace.layout(), project).unwrap();
-    let settings = db::ProjectSettings {
-        name: "Input".into(),
-        author: String::new(),
-        description: String::new(),
-        version: String::new(),
-        icon: "cube".into(),
-        raytracing_enabled: false,
-        main: None,
-    };
-    drop(
-        ProjectResourceSession::create_with_domains(
-            storage,
-            ProjectResourceState::new(
-                db::ResourceCatalog::new(project, "Input"),
-                Default::default(),
-            )
-            .unwrap(),
-            settings,
-            cell_id::SystemIdGenerator,
-            Default::default(),
-            Vec::new(),
-            principal,
-            cell_project::ProjectReferenceWriterGuard::native(std::sync::Arc::new(
-                std::sync::Mutex::new(lease),
-            )),
-        )
+    let provider = DesktopProjectStoreProvider::with_user_state_root(dir.path().join("state"));
+    let created = ProjectLifecycleCommands::trusted_local(&provider)
+        .execute(ProjectLifecycleRequest::create(ProjectCreateRequest {
+            name: "Input".into(),
+            locator: Some(ProjectLocator::DesktopPath(root.clone())),
+        }))
         .await
-        .unwrap(),
-    );
+        .into_session()
+        .unwrap();
+    let project = created.manifest().project_id;
+    drop(created);
     let session = open(&root).await;
+    assert_eq!(session.manifest().project_id, project);
     let material = import(
         &session,
         "Material",
@@ -462,83 +497,7 @@ async fn fixture(origin: [f64; 3]) -> Fixture {
         origin,
     );
     let model = import(&session, "Model", doc, vec![("geometry", geometry)]).await;
-    assert_eq!(
-        session
-            .execute_command(
-                ProjectCommand::CreateAsset {
-                    parent: ProjectEntryRef::Project { id: project },
-                    name: "View.cellrenderrecipe".into(),
-                    kind: scene_editor::render_recipe_asset_kind()
-                },
-                "Recipe"
-            )
-            .unwrap()
-            .status,
-        ProjectCommandStatus::Applied
-    );
-    let recipe = session
-        .current_catalog()
-        .asset_by_path(&AssetPath::new("View.cellrenderrecipe").unwrap())
-        .unwrap()
-        .id;
-    let author = session
-        .read_author_document(
-            ProjectAuthorDocumentRequest {
-                project,
-                asset: recipe,
-                expected_project_revision: session.revision(),
-                max_bytes: MAX_RENDER_RECIPE_BYTES as u64,
-            },
-            OperationContext::default(),
-        )
-        .await
-        .unwrap();
-    let n = |s: &str| s.parse::<cell_semantics::SemanticName>().unwrap();
-    assert_eq!(
-        session
-            .execute_command(
-                ProjectCommand::ApplySemanticAction {
-                    asset: recipe,
-                    request: cell_semantics::SemanticActionRequest {
-                        request_id: SequenceIdGenerator::new(611177).generate(),
-                        target: scene_editor::render_recipe_root_ref(recipe),
-                        operation: n("render_recipe.source_set"),
-                        expected_revision: Some(author.document.revision),
-                        dry_run: false,
-                        arguments: BTreeMap::from([(
-                            n("render_recipe.source"),
-                            cell_semantics::SemanticValue::Object(BTreeMap::from([
-                                (
-                                    n("render_recipe.kind"),
-                                    cell_semantics::SemanticValue::Text("model".into())
-                                ),
-                                (
-                                    n("render_recipe.model"),
-                                    cell_semantics::SemanticValue::Object(BTreeMap::from([
-                                        (
-                                            n("render_recipe.asset"),
-                                            cell_semantics::SemanticValue::Text(
-                                                model.asset.to_string()
-                                            )
-                                        ),
-                                        (
-                                            n("render_recipe.revision"),
-                                            cell_semantics::SemanticValue::Text(
-                                                model.revision.unwrap().to_string()
-                                            )
-                                        ),
-                                    ]))
-                                ),
-                            ]))
-                        )]),
-                    },
-                },
-                "Bind fixture"
-            )
-            .unwrap()
-            .status,
-        ProjectCommandStatus::Applied
-    );
+    let recipe = import_recipe(&session, "View", model).await;
     Fixture {
         _dir: dir,
         session,
@@ -705,11 +664,8 @@ fn cli_cancel_after_output_location_check_prevents_real_success_marker() {
 
 #[test]
 fn cli_recipe_document_budget_is_not_reused_for_real_large_geometry() {
-    use asset_preview::render_recipe_inspector::{
-        RecipeApplyRequest, RecipeAuthorVersion, RecipeViewLease,
-    };
     pollster::block_on(async {
-        let f = saved_fixture().await;
+        let mut f = saved_fixture().await;
         let catalog = f.session.current_catalog();
         let material = catalog
             .assets
@@ -758,60 +714,7 @@ fn cli_recipe_document_budget_is_not_reused_for_real_large_geometry() {
             vec![("geometry", geometry)],
         )
         .await;
-        let author = f
-            .session
-            .read_author_document(
-                ProjectAuthorDocumentRequest {
-                    project: f.session.manifest().project_id,
-                    asset: f.recipe,
-                    expected_project_revision: f.session.revision(),
-                    max_bytes: MAX_RENDER_RECIPE_BYTES as u64,
-                },
-                Default::default(),
-            )
-            .await
-            .unwrap();
-        let mut definition = RenderRecipeAsset::decode(&author.document.bytes)
-            .unwrap()
-            .definition();
-        definition.source = cell_3d::render_recipe::RecipeSource::Model { model: dense };
-        let request = RecipeApplyRequest {
-            options_generation: 0,
-            version: RecipeAuthorVersion {
-                project: author.project,
-                asset: f.recipe,
-                project_revision: f.session.revision(),
-                author_revision: author.document.revision,
-            },
-            lease: RecipeViewLease {
-                session_generation: 0,
-                view_generation: 0,
-            },
-            target: scene_editor::render_recipe_root_ref(f.recipe),
-            definition,
-        };
-        assert_eq!(
-            f.session
-                .execute_command(
-                    ProjectCommand::ApplySemanticAction {
-                        asset: f.recipe,
-                        request: request
-                            .semantic_request(SequenceIdGenerator::new(891412).generate())
-                            .unwrap()
-                    },
-                    "Bind true dense source"
-                )
-                .unwrap()
-                .status,
-            ProjectCommandStatus::Applied
-        );
-        assert_eq!(
-            f.session
-                .execute_command(ProjectCommand::SaveAll, "Save dense source")
-                .unwrap()
-                .status,
-            ProjectCommandStatus::Applied
-        );
+        f.recipe = import_recipe(&f.session, "DenseView", dense).await;
         let history = f.session.history_state();
         let revision = f.session.revision();
         let inspection = inspect_recipe(options(&f, "DenseInspection"), Default::default())
@@ -835,7 +738,7 @@ fn cli_recipe_document_budget_is_not_reused_for_real_large_geometry() {
             .session
             .read_author_document(
                 ProjectAuthorDocumentRequest {
-                    project: author.project,
+                    project: f.session.manifest().project_id,
                     asset: f.recipe,
                     expected_project_revision: revision,
                     max_bytes: MAX_RENDER_RECIPE_BYTES as u64,

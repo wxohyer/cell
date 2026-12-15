@@ -140,6 +140,11 @@ fn gaussian_resource_drop_is_one_scene_transaction_and_loads_projection() {
         gaussian_splat_bytes(),
     );
     settle(&mut fixture.app, Some(imported));
+    // The toolbar save below publishes only Scene changes. Publish the newly
+    // imported resource first and verify placement against its exact source.
+    let saved = fixture.app.project_controller.save_project();
+    settle(&mut fixture.app, Some(saved));
+    assert_fully_published(&fixture.app);
     let gaussian = fixture
         .app
         .project_controller

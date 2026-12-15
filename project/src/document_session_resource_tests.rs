@@ -3,6 +3,52 @@ use crate::{ProjectAuthorDocumentRequest, ProjectResourceBlobRequest};
 use db::BlobReference;
 
 #[test]
+fn preview_source_keeps_identity_and_bytes_and_rejects_non_preview_inputs() {
+    let asset = SystemIdGenerator.generate();
+    let revision = SystemIdGenerator.generate();
+    let destination = crate::ProjectEntryRef::Folder {
+        path: db::AssetPath::new("Sources").unwrap(),
+    };
+    let file = |name: &str| crate::ProjectImportFile {
+        name: name.into(),
+        bytes: vec![0, 255, 32],
+    };
+    let prepare = |name| {
+        ProjectDocumentResourceImport::raw_preview_source(file(name), &destination, asset, revision)
+    };
+    for name in ["cloud.ply", "cloud.splat", "cloud.ksplat", "image.png"] {
+        let source = prepare(name).unwrap();
+        let kind = if name == "image.png" {
+            AssetKind::Image
+        } else {
+            AssetKind::Custom("gaussian-splat".into())
+        };
+        assert_eq!(source.asset.kind, kind);
+        assert_eq!(source.asset.id, asset);
+        assert_eq!(source.revision, revision);
+        assert_eq!(
+            source.asset.path,
+            db::AssetPath::new(format!("Sources/{name}")).unwrap()
+        );
+        assert_eq!(source.asset.bytes, file(name).bytes);
+        assert!(source.blobs.is_empty());
+    }
+    for name in [
+        "../cloud.ply",
+        "other/cloud.ply",
+        "model.glb",
+        "source.bp",
+        "unknown",
+    ] {
+        assert!(prepare(name).is_err(), "{name}");
+    }
+    assert!(
+        ProjectDocumentResourceImport::raw_image(file("cloud.ply"), &destination, asset, revision,)
+            .is_err()
+    );
+}
+
+#[test]
 fn resolved_resources_publish_multiple_segments_without_saving_unrelated_author_state() {
     pollster::block_on(async {
         let temporary = tempfile::tempdir().unwrap();

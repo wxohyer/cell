@@ -130,6 +130,14 @@ impl ProjectDomainAdapter for RenderRecipeProjectAdapter {
     ) -> Result<Vec<u8>, ProjectCommandError> {
         self.decode(bytes)?.encode().map_err(recipe_error)
     }
+    fn canonical_document_size_upper_bound(
+        &self,
+        source: &[u8],
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<Option<usize>, ProjectCommandError> {
+        budget.reserve(source.len() as u64, 0, 0)?;
+        Ok(Some(MAX_RENDER_RECIPE_BYTES))
+    }
     fn initial_document_size_upper_bound(&self) -> Option<usize> {
         Some(16 * 1024)
     }

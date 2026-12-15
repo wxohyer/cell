@@ -122,8 +122,11 @@ fn exercise_browser_real_input_scroll(kind: EditorKind) {
         .update(SIZE, Default::default());
     // Settle the actual Host pipeline too: direct UiScene updates alone do not
     // consume legitimate TitleBar/document projection work from opening the UI.
+    let mut collector = input::UiInputCollector::default();
     for _ in 0..8 {
-        let frame = fixture.app.update(&eui::UiInputFrame::default(), SIZE);
+        let frame = fixture
+            .app
+            .update(&collector.next_frame_with_delta(None, 0.1), SIZE);
         fixture.app.process_frame(frame, SIZE);
     }
 
@@ -133,40 +136,79 @@ fn exercise_browser_real_input_scroll(kind: EditorKind) {
         .active_ui_views()
         .and_then(|views| views.inspector_snapshot());
 
-    fn scroll_viewport(widget: &dyn Widget, found: &mut Option<math::Rect>) {
-        if let Some(scroll) = widget.as_any().downcast_ref::<eui::widgets::ScrollView>() {
-            if scroll.content().is_some_and(|content| {
-                content.bounds().height() > scroll.viewport_rect().height() + 100.
-            }) {
-                *found = Some(scroll.viewport_rect());
-                return;
-            }
+    fn asset_scroll(
+        widget: &dyn Widget,
+        asset_view: eui::WidgetId,
+    ) -> Option<(eui::WidgetId, math::Rect)> {
+        if let Some(scroll) = widget.as_any().downcast_ref::<eui::widgets::ScrollView>()
+            && scroll
+                .content()
+                .is_some_and(|child| child.id() == asset_view)
+        {
+            assert!(scroll.vertical_scroll_range() >= 140.);
+            return Some((scroll.id(), scroll.viewport_rect()));
         }
-        widget.visit_all_children(&mut |child| scroll_viewport(child, found));
+        let mut found = None;
+        widget.visit_children(&mut |child| {
+            if found.is_none() {
+                found = asset_scroll(child, asset_view);
+            }
+        });
+        found
     }
-    let bounds = fixture
+    let (scroll_id, bounds) = fixture
         .app
         .declarative
         .runtime()
         .scene()
         .with_widget(fixture.app.ids.project_browser, |widget| {
-            let mut found = None;
-            scroll_viewport(widget, &mut found);
-            found.expect("tall asset view")
+            let browser = widget.as_any().downcast_ref::<ProjectBrowser>().unwrap();
+            asset_scroll(widget, browser.asset_view_id()).expect("visible scrollable asset view")
         })
         .unwrap();
     let point = (bounds.min + bounds.max) * 0.5;
-    let mut collector = input::UiInputCollector::default();
+    let offset = |app: &CellEditor| {
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(scroll_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::widgets::ScrollView>()
+                    .unwrap()
+                    .scroll_offset()
+                    .y
+            })
+            .unwrap()
+    };
+    // A pointer enter can update the scene hover controls. Deliver it before
+    // measuring the six wheel inputs so the measured frames contain only scroll.
     collector.pointer_moved(point);
+    image_present(
+        &mut fixture.app,
+        &collector.next_frame_with_delta(None, 1. / 60.),
+    );
+    image_present(
+        &mut fixture.app,
+        &collector.next_frame_with_delta(None, 1. / 60.),
+    );
     for index in 0..6 {
-        collector.scroll(Vec2::new(0., if index % 2 == 0 { -140. } else { 140. }));
+        let previous = offset(&fixture.app);
+        // The collector accepts a logical scroll offset. Start down from the top.
+        let delta = if index % 2 == 0 { 140. } else { -140. };
+        collector.scroll(Vec2::new(0., delta));
         let input = collector.next_frame_with_delta(None, 1. / 60.);
         let frame = fixture.app.update(&input, SIZE);
         let layouts = frame.timings.layout_passes;
         fixture.app.process_frame(frame, SIZE);
         assert_eq!(
+            offset(&fixture.app),
+            previous + delta,
+            "wheel event {index} must scroll the browser"
+        );
+        assert_eq!(
             layouts, 0,
-            "plain scrolling with active {kind:?} must not relayout the Workbench"
+            "plain scrolling step {index} with active {kind:?} must not relayout the Workbench"
         );
     }
     if let Some(before) = ui_before {

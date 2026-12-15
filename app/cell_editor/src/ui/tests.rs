@@ -1597,6 +1597,7 @@ fn unchanged_document_updates_keep_idle_ui_mesh_clean_with_hidden_scene() {
     );
     for asset in [blueprint, scene, blueprint] {
         super::blueprint_tests::open(&mut app, asset);
+        assert_eq!(app.project_controller.active_document().unwrap().0, asset);
         for _ in 0..5 {
             let frame = app.update(&Default::default(), Vec2::new(1440., 1000.));
             app.process_frame(frame, Vec2::new(1440., 1000.));

@@ -653,18 +653,11 @@ fn parametric_dimension_gizmo_updates_draft_and_confirms_one_command() {
     );
 }
 
-/// A display fault cannot own or cancel an already confirmed Project command.
-/// The default memory-first edit is AcceptedInSession; durable publication is
-/// separately proved by consumption of real SaveAll work and immutable saved bytes.
+/// A display fault cannot cancel an already confirmed Scene command or its
+/// document publication. Host servicing must suffice to consume both receipts.
 #[cfg(all(feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 #[test]
 fn font_fault_keeps_confirmed_session_edit_and_consumes_late_save_without_content_frames() {
-    use cell_id::IdGeneratorExt;
-    use cell_project::{
-        ProjectAuthorDocumentRequest, ProjectChange, ProjectCommand, ProjectRevision,
-        ProjectSavedAuthorDocumentRequest,
-    };
-    use cell_storage::OperationContext;
     use eui_winit::EuiApplication;
     use std::time::{Duration, Instant};
 
@@ -692,6 +685,7 @@ fn font_fault_keeps_confirmed_session_edit_and_consumes_late_save_without_conten
         !app.project_controller.has_pending_operation()
             && !app.project_controller.has_pending_author_operation()
             && !app.project_controller.has_pending_publication()
+            && !app.project_controller.document_work_pending_for_test()
     }
     fn actual_font_fault(app: &mut CellEditor) {
         // Use the same shared runtime atlas and real checked capacity failure.
@@ -727,15 +721,14 @@ fn font_fault_keeps_confirmed_session_edit_and_consumes_late_save_without_conten
     let scene = f.app.project_controller.active_scene_asset().unwrap();
     let session = f.app.project_controller.automation_session().unwrap();
     let project = session.manifest().project_id;
-    let cursor_before = session.edit_cursor().unwrap();
-    let history_before = session.history_state().unwrap();
+    let documents = session.document_session().unwrap();
+    let cursor_before = session.author_cursor().unwrap().unwrap();
+    let history_before = f.app.project_controller.document_history_for_test();
     let revision_before = revision(&f.app);
-    let published_before = session.current_explorer_snapshot().unwrap().generation;
-    assert!(
-        session
-            .session_is_fully_published(project, cursor_before)
-            .unwrap()
-    );
+    let published_before = documents.state().unwrap().saved_through;
+    assert_eq!(published_before, cursor_before.seq);
+    let saved_before = pollster::block_on(documents.open_saved_document(scene)).unwrap();
+    let saved_before_bytes = saved_before.working.encode();
     let length = f
         .app
         .scene_ui
@@ -756,7 +749,7 @@ fn font_fault_keeps_confirmed_session_edit_and_consumes_late_save_without_conten
     );
     assert!(f.app.project_controller.has_pending_author_operation());
     assert!(f.app.scene_parameter_draft.is_none());
-    assert_eq!(session.edit_cursor().unwrap(), cursor_before);
+    assert_eq!(session.author_cursor().unwrap().unwrap(), cursor_before);
     let submitted_preview = f.app.editor_documents.active_scene_parameter_preview();
     assert!(submitted_preview.is_some());
     // A late BeginEdit is refused while the real author writer is pending. Its
@@ -778,7 +771,10 @@ fn font_fault_keeps_confirmed_session_edit_and_consumes_late_save_without_conten
     );
     assert!(!EuiApplication::can_close_host_window(&mut f.app));
     assert!(f.app.project_controller.has_pending_author_operation());
-    assert_eq!(session.history_state().unwrap(), history_before);
+    assert_eq!(
+        f.app.project_controller.document_history_for_test(),
+        history_before
+    );
     release.send(()).unwrap();
     service_until(&mut f.app, |app| {
         local_idle(app)
@@ -786,24 +782,30 @@ fn font_fault_keeps_confirmed_session_edit_and_consumes_late_save_without_conten
                 .project_controller
                 .scene_snapshot()
                 .is_some_and(|snapshot| snapshot.author_revision == revision_before + 1)
-            && session.author_cursor().is_ok()
+            && documents
+                .state()
+                .is_ok_and(|state| state.recovery_synced == state.author)
     });
-    let accepted = session.edit_cursor().unwrap();
+    let accepted = session.author_cursor().unwrap().unwrap();
     assert_eq!(accepted.session, cursor_before.session);
     assert_eq!(accepted.seq, cursor_before.seq + 1);
+    let accepted_history = f.app.project_controller.document_history_for_test();
+    assert_eq!(accepted_history.undo_len, history_before.undo_len + 1);
+    let state = documents.state().unwrap();
+    assert_eq!(state.author, accepted.seq);
+    assert_eq!(state.saved_through, published_before);
+    assert!(state.dirty);
+    let current = documents.current_open_document(scene).unwrap();
+    assert!(current.dirty);
+    assert_eq!(current.baseline.document_revision(), revision_before + 1);
+    let accepted_bytes = current.working.encode();
+    assert_ne!(accepted_bytes, saved_before_bytes);
     assert_eq!(
-        session.history_state().unwrap().undo_len,
-        history_before.undo_len + 1
-    );
-    let accepted_history = session.history_state().unwrap();
-    assert_eq!(
-        session.current_explorer_snapshot().unwrap().generation,
-        published_before
-    );
-    assert!(
-        !session
-            .session_is_fully_published(project, accepted)
+        pollster::block_on(documents.open_saved_document(scene))
             .unwrap()
+            .working
+            .encode(),
+        saved_before_bytes
     );
     let expected = f
         .app
@@ -815,118 +817,66 @@ fn font_fault_keeps_confirmed_session_edit_and_consumes_late_save_without_conten
     assert!(
         matches!(&expected.components[&component].kind, SceneComponentKind::CubeMesh(mesh) if mesh.length == 8.)
     );
-    let author = pollster::block_on(session.read_author_document(
-        ProjectAuthorDocumentRequest {
-            project,
-            asset: scene,
-            expected_project_revision: ProjectRevision::new(published_before),
-            max_bytes: 1024 * 1024,
-        },
-        OperationContext::default(),
-    ))
-    .unwrap();
-
-    // SessionSave has its own queue; pause_writer_for_test does NOT pause it.
-    // Enqueue once through the native menu's unique ProjectController delegate and
-    // deliver the completed receipt only
-    // after the display fault. The cfg(test) native menu shim itself would drain
-    // poll_async before returning, so its actual click is a separate GUI gate.
-    // This proves late consumption, not wall-clock order
-    // of the underlying storage commit relative to the second font-fault call.
+    // Hold the actual SaveAll worker until the second display retirement.
+    let release = f.app.project_controller.pause_writer_for_test();
     let saving = f.app.project_controller.save_project();
     assert!(saving.error_code.is_none(), "{saving:?}");
     f.app.apply_project_outcome(saving);
-    assert!(f.app.project_controller.has_pending_publication());
+    assert!(f.app.project_controller.has_pending_operation());
     actual_font_fault(&mut f.app);
-    service_until(&mut f.app, |app| {
-        local_idle(app)
-            && session
-                .session_is_fully_published(project, accepted)
-                .is_ok_and(|saved| saved)
-    });
-    let published = session.current_explorer_snapshot().unwrap().generation;
-    assert!(published > published_before);
-    assert_eq!(session.edit_cursor().unwrap(), accepted);
-    // Explicit SaveAll uses the canonical Checkpoint history policy: it adds
-    // one reversible UndoSave, independently of the one accepted domain edit.
-    let saved_history = session.history_state().unwrap();
-    assert_eq!(saved_history.undo_len, accepted_history.undo_len + 1);
-    assert_eq!(saved_history.redo_len, accepted_history.redo_len);
-    let saved_author = pollster::block_on(session.read_author_document(
-        ProjectAuthorDocumentRequest {
-            project,
-            asset: scene,
-            expected_project_revision: ProjectRevision::new(published),
-            max_bytes: 1024 * 1024,
-        },
-        OperationContext::default(),
-    ))
-    .unwrap();
-    assert!(!saved_author.document.dirty);
-    assert_eq!(saved_author.document.bytes, author.document.bytes);
-    // Review the actual top history entry without applying it. A second author
-    // edit would expose a Semantic change, whereas UndoSave only restores the
-    // previous saved revision and the same accepted body as dirty.
-    let undo_save = pollster::block_on(session.prepare_session_edit(
-        cell_id::SystemIdGenerator.generate(),
-        ProjectCommand::Undo,
-        "只读审阅字体故障后的保存历史".into(),
-        ProjectRevision::new(published),
-        accepted,
-    ))
-    .unwrap();
+    assert_eq!(documents.state().unwrap(), state);
+    release.send(()).unwrap();
+    service_until(&mut f.app, local_idle);
+    let published = documents.state().unwrap();
+    assert_fully_published(&f.app);
+    assert_eq!(published.author, accepted.seq + 1);
+    assert_eq!(published.recovery_synced, published.author);
+    // v3 publishes the frozen edit without adding an UndoSave entry.
     assert_eq!(
-        undo_save.preview().changes,
-        vec![
-            ProjectChange::AssetRevisionChanged {
-                asset: scene,
-                before: saved_author.saved_revision,
-                after: author.saved_revision,
-            },
-            ProjectChange::WorkingCopyChanged {
-                asset: scene,
-                dirty: true,
-            },
-        ]
+        f.app.project_controller.document_history_for_test(),
+        accepted_history
     );
-    drop(undo_save);
-    let saved = pollster::block_on(
-        session.read_saved_author_document(
-            ProjectSavedAuthorDocumentRequest {
-                project,
-                asset: scene,
-                revision: saved_author
-                    .saved_revision
-                    .expect("real save must publish an immutable asset revision"),
-                expected_project_revision: ProjectRevision::new(published),
-                max_bytes: 1024 * 1024,
-            },
-            OperationContext::default(),
-        ),
-    )
-    .unwrap();
-    assert_eq!(saved.bytes.as_slice(), author.document.bytes.as_slice());
+    let current = documents.current_open_document(scene).unwrap();
+    assert!(!current.dirty);
+    assert_eq!(current.baseline.document_revision(), revision_before + 1);
+    assert_eq!(current.working.encode(), accepted_bytes);
+    let saved = pollster::block_on(documents.open_saved_document(scene)).unwrap();
+    assert_ne!(
+        saved.asset.current_revision,
+        saved_before.asset.current_revision
+    );
+    assert_eq!(saved.working.encode(), accepted_bytes);
 
     // Repeated service is observation, not a retry of either command.
     for _ in 0..8 {
         EuiApplication::service_host_work(&mut f.app);
     }
-    assert_eq!(session.edit_cursor().unwrap(), accepted);
-    assert_eq!(session.history_state().unwrap(), saved_history);
+    assert_eq!(documents.state().unwrap(), published);
     assert_eq!(
-        session.current_explorer_snapshot().unwrap().generation,
-        published
+        f.app.project_controller.document_history_for_test(),
+        accepted_history
     );
     assert!(EuiApplication::can_close_host_window(&mut f.app));
-    drop(session);
     let closed = f.app.project_controller.close_project();
     assert!(closed.error_code.is_none(), "{closed:?}");
     f.app.apply_project_outcome(closed);
     service_until(&mut f.app, |app| {
         local_idle(app) && app.project_controller.current_project_id().is_none()
     });
-    let opened = f
-        .app
+    // The retired editor and outstanding readers can still own the old write
+    // lease. Start a new Host only after its final session reference retires.
+    drop(f.app);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while std::sync::Arc::strong_count(&session) != 1 {
+        assert!(
+            Instant::now() < deadline,
+            "retired Scene session still in use"
+        );
+        std::thread::yield_now();
+    }
+    drop(session);
+    let mut reopened = super::super::blueprint_tests::app(&f._temporary);
+    let opened = reopened
         .project_controller
         .open_project(ProjectSelection::NativePath(
             f._temporary
@@ -936,19 +886,19 @@ fn font_fault_keeps_confirmed_session_edit_and_consumes_late_save_without_conten
                 .into_owned(),
         ));
     assert!(opened.error_code.is_none(), "{opened:?}");
-    f.app.apply_project_outcome(opened);
-    service_until(&mut f.app, |app| {
+    reopened.apply_project_outcome(opened);
+    service_until(&mut reopened, |app| {
         local_idle(app) && app.project_controller.current_project_id() == Some(project)
     });
-    let opened = f.app.project_controller.handle(
+    let opened = reopened.project_controller.handle(
         "project",
         ProjectExplorerAction::OpenPinned {
             key: scene.to_string(),
         },
     );
     assert!(opened.error_code.is_none(), "{opened:?}");
-    f.app.apply_project_outcome(opened);
-    service_until(&mut f.app, |app| {
+    reopened.apply_project_outcome(opened);
+    service_until(&mut reopened, |app| {
         local_idle(app)
             && app
                 .project_controller
@@ -956,10 +906,18 @@ fn font_fault_keeps_confirmed_session_edit_and_consumes_late_save_without_conten
                 .is_some_and(|snapshot| snapshot.scene_asset == scene && snapshot.scene == expected)
     });
     assert_eq!(
-        f.app.project_controller.scene_snapshot().unwrap().scene,
+        reopened.project_controller.scene_snapshot().unwrap().scene,
         expected
     );
-    assert!(EuiApplication::can_close_host_window(&mut f.app));
+    assert!(EuiApplication::can_close_host_window(&mut reopened));
+    assert_fully_published(&reopened);
+    assert_eq!(
+        reopened
+            .project_controller
+            .document_history_for_test()
+            .undo_len,
+        0
+    );
 }
 
 #[cfg(all(feature = "memory-authoring-test", not(target_arch = "wasm32")))]

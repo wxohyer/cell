@@ -350,7 +350,9 @@ impl ProjectController {
     }
 
     #[cfg(feature = "memory-authoring-test")]
-    pub(in crate::project_controller) fn session_blueprint_projection(&self) -> Option<Arc<BlueprintAuthorSnapshot>> {
+    pub(in crate::project_controller) fn session_blueprint_projection(
+        &self,
+    ) -> Option<Arc<BlueprintAuthorSnapshot>> {
         self.blueprint_author.snapshot.clone().filter(|snapshot| {
             Some(snapshot.project) == self.current_project_id() && snapshot.edit_cursor.is_some()
         })
@@ -582,12 +584,34 @@ impl ProjectController {
     }
     #[cfg(feature = "memory-authoring-test")]
     pub(in crate::project_controller) fn retire_session_blueprint_projection(&mut self) {
+        self.retire_blueprint_view(None);
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(in crate::project_controller) fn retire_blueprint_view(
+        &mut self,
+        changes: Option<&cell_project::ProjectDiff>,
+    ) {
         self.retire_blueprint_projection();
         self.blueprint_author
             .generation
             .fetch_add(1, Ordering::AcqRel);
-        self.blueprint_author.graph_targets.clear();
-        self.blueprint_author.owner_graph_requested.clear();
+        // A verified author-only edit may retire its own graph. Other tabs
+        // keep routing identities only. On return they need fresh read leases.
+        let edits = changes.and_then(|diff| diff.author_edits_without_catalog_changes());
+        let project = self.current_project_id();
+        let unaffected = |&(owner, asset): &(ProjectId, AssetId)| {
+            Some(owner) == project
+                && edits
+                    .as_ref()
+                    .is_some_and(|changed| !changed.contains_key(&asset))
+        };
+        self.blueprint_author
+            .graph_targets
+            .retain(|key, _| unaffected(key));
+        self.blueprint_author
+            .owner_graph_requested
+            .retain(unaffected);
         self.blueprint_author.initialize_owner_graph = None;
         self.blueprint_author.selected = None;
         self.blueprint_author.selected_nodes.clear();

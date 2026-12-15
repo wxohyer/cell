@@ -506,6 +506,13 @@ pub(super) async fn prepare_recipe_with_admission(
     let provider =
         DesktopProjectStoreProvider::new_with_read_admission(managed.read_admission.clone())
             .map_err(|e| e.to_string())?; // Fresh original readonly registry; no cache writes.
+    // Saved images must be decoded by the registered domains during open.
+    provider
+        .register_domain_adapters(vec![
+            Arc::new(scene_editor::ThreeDResourceAdapter::new()),
+            Arc::new(scene_editor::RenderRecipeProjectAdapter::new()),
+        ])
+        .map_err(|e| e.to_string())?;
     let session = provider
         .open_project_with_read_admission(
             ProjectLocator::DesktopPath(options.project.clone()),
@@ -519,12 +526,6 @@ pub(super) async fn prepare_recipe_with_admission(
     if session.access_mode().map_err(|e| e.to_string())? != ProjectAccessMode::ReadOnly {
         return Err("inspection requires a read-only Session".into());
     }
-    session
-        .register_domain_adapter(Arc::new(scene_editor::ThreeDResourceAdapter::new()))
-        .map_err(|e| e.to_string())?;
-    session
-        .register_domain_adapter(Arc::new(scene_editor::RenderRecipeProjectAdapter::new()))
-        .map_err(|e| e.to_string())?;
     let project = session.manifest().project_id;
     let revision = ProjectRevision::new(
         session

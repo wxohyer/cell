@@ -37,6 +37,9 @@ GUI、CLI、Agent 不另建作者状态或历史，不得绕过正式命令。
 - `CreateAsset`、`SetEntrypoint`、`SaveAll` 可在项目作用域执行；创建复用已注册领域的有界工厂。
   `CreateFolder` 保存显式空目录，`RenameEntry` 可重命名无资源的显式目录及其子目录；资源
   路径上的隐含目录由目录投影派生。作者和 Saved 的入口、目录可分别查询。
+- 导入原始图片与高斯模型可通过 `ProjectDocumentResourceImport::raw_preview_source` 生成描述，
+  仅导入图片的调用方使用 `raw_image`。两者都由 `ImportDocumentResources` 验证并原子发布，
+  入口不直接写存储。
 - 只含 `content` 的导入资产可由支持分页的领域按原资产 ID 打开。首次有效编辑才将转换前后
   页组纳入事务；若有资源固定引用来源版本，首次编辑或首次发布按引用冲突拒绝。
 - 分页资源命令由 Adapter 声明精确输入。会话从同一 Saved 目录读取已授权的不可变导入描述，

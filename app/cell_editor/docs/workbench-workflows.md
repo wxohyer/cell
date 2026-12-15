@@ -33,6 +33,8 @@
 
 UI 标签的 Layout／Logic 用于选择作者表面，Layout 内的 Design／Preview 则切换作者控件和真实控件输入。布局预览不运行蓝图。布局 Inspector 可打开已有事件处理器；缺少处理器时才由正式命令创建。图目录导航不创建图、不改作品或历史。图选择、缩放、相机与浮窗几何属于视图状态。
 
+切换 UI 标签时，编辑器按项目和文档分别记住所选的图。只编辑另一份文档的内容时，原标签的选择会保留。切回后重新读取当前版本，旧目录选项不能切换当前图。项目恢复或资源目录发生变化时，编辑器会重新确认可用的图。
+
 「UI 资源组合」以授权 UI 资产为来源插入实例；公开构造参数和内容槽经正式资源合同读取。挂入内容保留调用方身份。Logic 中从层级拖入控件或用「添加到蓝图／获取值／获取文本」菜单建立绑定，读请求按实际控件能力和敏感值边界展示。删除目标的同一命令移除目标映射，保留可由 Undo 恢复的引用关系。见[UI 前端](../../../frontend/ui/README.md)和[领域操作](../../../editor/ui/README.md)。
 
 ## 场景、预设件与导入
@@ -65,6 +67,7 @@ Scene 和 Prefab 各有内容与 Logic 表面。Prefab Logic 编辑定义资产�
 
 - 图片单击使用临时预览页签，双击或 Enter 固定。画布聚焦时 `F`／Home 适应，`1` 原始大小，`+`／`-` 缩放，方向键平移，`Q`／`E` 旋转，`B` 切换背景。支持静态图片及 HDR 显示；部分多帧格式只预览首帧，部分压缩格式仅支持二维基级。参见[图片资源浏览器](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/image-resource-browser-plan.md)和[渲染合同](../../../render/docs/raster-images.md)。
 - 文件菜单的「导入图片」可多选（至多 32 张、单文件 64 MiB、整批 128 MiB），用选择时的授权项目和目录执行一次命令。「导入 HDR 纹理」是另外的纹理及来源记录入口，不能与图片的 HDR 显示混为一谈；见 [HDR 作者入口](../../../editor/scene/README.md#hdr-纹理导入)。
+- 文档工程将图片和高斯模型（`.splat`、`.ply`、`.ksplat`）的原始文件作为资源导入。文件选择器的输入检查通过后，项目仍会核对权限、目录和资源预算，每个资源最多 48 MiB。导入不会替其他文档保存尚未发布的修改。
 - 模型有独立层级、材质槽和动画片段面板；隐藏模型节点只影响该预览。参见[模型预览器](../../../frontend/asset_preview/README.md#模型预览光追)和[材质预览器](../../../frontend/asset_preview/README.md#材质预览)。Gaussian 预览不使用普通 PBR 重照明。
 - `.fx` 资源页提供播放、定位、逐帧、速度及路径辅助线；场景工具栏接入导入和绑定。发布的是当前支持的特效资源，不执行外部 DCC 的原生特效图。参见[特效验收作品](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/courseware-effects-acceptance.md)。
 - 「导入声音」接受 WAV/MP3/OGG；将资源拖入 Scene 生成声音来源。试听与项目运行互斥，不写作者状态；Web 需要实际浏览器输入激活音频。见[音频作者入口](../../../editor/scene/README.md#声音作者入口)及[音频示例](audio-stage12-acceptance.md)。

@@ -40,6 +40,12 @@ Shared 图在实际 Library 来源编辑。编辑器状态不能单独充当作�
 纳入同一个撤销步骤。当前图拓扑
 以单图为组，大图拓扑修改可能写入该组的多个页。
 
+独立 Program 与 Scene、Prefab、Effect 的内嵌图共用[节点页更新器](src/document_pages/graph_updates.rs)。
+独立 Program 提供领域命令已确定的变更，内嵌图从验证后的前后记录提取变更。按稳定身份归并
+同页多个图的修改，保留原节点顺序号的空位，只拆分改动后的超限组。字段比较由
+[作者定义](../../blueprint_definition/src/data/author_equality.rs)提供，包含浮点正负零和复合值。
+页更新器不按节点模板或外部库身份选择算法。
+
 独立 Program 通过 `blueprint.library_call_create` 创建内置和外部调用。外部来源由 Project
 在同一作者版本上核对读取权限、不可变资源身份和保存版本，Adapter 再校验库声明与实现摘要。
 创建时复用完整领域校验和双向 Diff，重建所选 Program 索引，只替换变化的声明和节点页组。

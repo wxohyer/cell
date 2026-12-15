@@ -180,6 +180,10 @@ impl View {
 
     pub(super) fn node_size(&self, node: &BlueprintNode) -> Vec2 {
         let state = self.state.borrow();
+        if node.template == blueprint_editor::NodeTemplate::MathExpression {
+            let preview = self.previewed_node(node, &state);
+            return BlueprintPaint::projected_size(preview.as_ref().unwrap_or(node));
+        }
         let mut size = state
             .pending
             .pending_field
@@ -215,6 +219,10 @@ impl View {
             .as_ref()
             .filter(|p| p.lease.node == node.id);
         let mut painted = pending.and_then(|p| field_feedback::painted_node(node, p));
+        if let Some(draft) = self.formula_draft(node.id) {
+            let target = painted.get_or_insert_with(|| node.clone());
+            target.property = blueprint_editor::NodeProperty::Text(draft.source.clone());
+        }
         if let Some(preview) = state
             .inspector
             .inspector_number_preview
@@ -308,7 +316,8 @@ impl View {
     }
 
     fn has_transient_geometry(&self, state: &State) -> bool {
-        state.pending.pending_move.is_some()
+        self.inline_editor.formula.is_some()
+            || state.pending.pending_move.is_some()
             || state.pending.pending_field.is_some()
             || state.inspector.inspector_number_preview.is_some()
             || state.org.organization_layout.is_some()
@@ -582,7 +591,12 @@ impl View {
             );
         }
         self.draw_input_chips(renderer, document, state, origin, scale);
-        if let Some(node) = self.hover.hovered_value.and_then(|node| document.node(node)) {
+        if let Some(node) = self
+            .hover
+            .hovered_value
+            .and_then(|node| document.node(node))
+            && node.template != blueprint_editor::NodeTemplate::MathExpression
+        {
             let painted = self.previewed_node(node, state);
             let drawn = painted.as_ref().unwrap_or(node);
             if let Some(row) =

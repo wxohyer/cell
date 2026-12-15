@@ -46,6 +46,13 @@ pub(super) fn painted_node(node: &BlueprintNode, pending: &PendingField) -> Opti
     }
     let mut shown = node.clone();
     match (pending.lease.field, name.as_str(), value) {
+        (
+            Field::MathExpression,
+            "blueprint.math_expression",
+            cell_semantics::SemanticValue::Text(source),
+        ) => {
+            shown.property = blueprint_editor::NodeProperty::Text(source.clone());
+        }
         (Field::Value, "blueprint.value", cell_semantics::SemanticValue::List(values)) => {
             use blueprint_editor::NodeProperty;
             use cell_semantics::SemanticValue::Number;

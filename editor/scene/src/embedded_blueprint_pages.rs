@@ -1,6 +1,9 @@
 //! Shared paged storage and incremental move fast-path for embedded Blueprint attachments
 //! across Effect, Scene, and Prefab editors.
 
+mod working;
+pub(crate) use working::Document;
+
 use blueprint_definition::{
     BehaviorAttachment, BehaviorSource, BlueprintDefinition, GraphId, NodeId, NodePresentation,
 };
@@ -82,51 +85,6 @@ fn decode_unkeyed<V: DeserializeOwned + Serialize>(
     Ok(value)
 }
 
-pub(crate) fn encode_attachment_groups<R, T>(
-    asset: AssetId,
-    layout: EmbeddedPageLayout,
-    mut attachment: BehaviorAttachment<R, T>,
-    previous_node_ends: &[[u8; 16]],
-) -> Result<Vec<ProjectDocumentPageGroup>, ProjectCommandError>
-where
-    R: Serialize,
-    T: Serialize,
-{
-    if let BehaviorSource::Inline { definition } = &mut attachment.source
-        && definition
-            .graphs
-            .iter()
-            .map(|g| g.data.nodes.len())
-            .sum::<usize>()
-            > EMBEDDED_BLUEPRINT_PAGE_NODE_THRESHOLD
-    {
-        let graphs = std::mem::take(&mut definition.graphs);
-        let order = graphs.iter().map(|g| g.id).collect();
-        let inventory = GraphInventory { attachment, order };
-        let mut groups = vec![encode_unkeyed(
-            asset,
-            layout,
-            layout.inventory_role,
-            &inventory,
-        )?];
-        groups.extend(
-            blueprint_editor::encode_definition_graph_pages(asset, graphs, previous_node_ends)?
-                .into_iter()
-                .map(|mut group| {
-                    group.role += layout.graph_role_offset;
-                    group
-                }),
-        );
-        return Ok(groups);
-    }
-    Ok(vec![encode_unkeyed(
-        asset,
-        layout,
-        layout.attachment_role,
-        &attachment,
-    )?])
-}
-
 pub(crate) fn decode_attachment_groups<R, T>(
     asset: AssetId,
     layout: EmbeddedPageLayout,
@@ -156,6 +114,84 @@ where
             "attachment inventory shell must not embed graph bodies",
         ));
     }
+    let pages = native_graph_pages(layout, parts)?;
+    definition.graphs = blueprint_editor::decode_definition_graph_pages(asset, order, &pages)?;
+    Ok(Some(attachment))
+}
+
+/// Build the inventory without cloning graph payloads. Existing node ranges and
+/// ordinal gaps are meaningful even when only the host body changed.
+pub(crate) fn update_attachment_groups<R: Serialize + Clone, T: Serialize + Clone>(
+    asset: AssetId,
+    layout: EmbeddedPageLayout,
+    before: Option<&BehaviorAttachment<R, T>>,
+    after: Option<&BehaviorAttachment<R, T>>,
+    groups: &[ProjectDocumentPageGroup],
+) -> Result<Vec<ProjectDocumentPageGroup>, ProjectCommandError> {
+    let Some(after) = after else {
+        return Ok(vec![]);
+    };
+    let split = after.inline_definition().filter(|definition| {
+        definition
+            .graphs
+            .iter()
+            .map(|g| g.data.nodes.len())
+            .sum::<usize>()
+            > EMBEDDED_BLUEPRINT_PAGE_NODE_THRESHOLD
+    });
+    let Some(definition) = split else {
+        return Ok(vec![encode_unkeyed(
+            asset,
+            layout,
+            layout.attachment_role,
+            after,
+        )?]);
+    };
+    // Initial encoding and crossing the threshold are insertions into an empty index.
+    let (previous, header, parts) = match groups.split_first() {
+        Some((header, parts)) if header.role == layout.inventory_role => {
+            let previous = before
+                .and_then(BehaviorAttachment::inline_definition)
+                .ok_or_else(|| invalid("missing paged attachment baseline"))?;
+            (previous.graphs.as_slice(), Some(header), parts)
+        }
+        _ => (&[][..], None, &[][..]),
+    };
+    let inventory = GraphInventory {
+        attachment: BehaviorAttachment {
+            slot_id: after.slot_id,
+            source: BehaviorSource::Inline {
+                definition: Box::new(definition.clone_without_graphs()),
+            },
+            slot: after.slot.clone(),
+        },
+        order: definition.graphs.iter().map(|g| g.id).collect(),
+    };
+    let encoded = encode_unkeyed(asset, layout, layout.inventory_role, &inventory)?;
+    let native = native_graph_pages(layout, parts)?;
+    let mut pages = blueprint_editor::update_definition_graph_pages(
+        asset,
+        previous,
+        &definition.graphs,
+        &native,
+    )?;
+    for page in &mut pages {
+        page.role += layout.graph_role_offset;
+    }
+    pages.insert(
+        0,
+        header
+            .filter(|h| h.chunks == encoded.chunks)
+            .cloned()
+            .unwrap_or(encoded),
+    );
+    Ok(pages)
+}
+
+fn native_graph_pages(
+    layout: EmbeddedPageLayout,
+    parts: &[ProjectDocumentPageGroup],
+) -> Result<Vec<ProjectDocumentPageGroup>, ProjectCommandError> {
     let mut pages = parts.to_vec();
     for group in &mut pages {
         group.role = group
@@ -163,11 +199,10 @@ where
             .checked_sub(layout.graph_role_offset)
             .ok_or_else(|| invalid("invalid embedded graph page role offset"))?;
     }
-    definition.graphs = blueprint_editor::decode_definition_graph_pages(asset, order, &pages)?;
-    Ok(Some(attachment))
+    Ok(pages)
 }
 
-pub(crate) struct FastMoveResult {
+struct FastMoveResult {
     pub graph_id: GraphId,
     pub encoded_len: usize,
     pub updates: Vec<(NodeId, NodePresentation)>,
@@ -177,7 +212,7 @@ pub(crate) struct FastMoveResult {
 
 /// Small inline attachments have just one host group. For paged attachments,
 /// resolve each node by the stable range and only re-encode the affected rows.
-pub(crate) fn update_move_pages(
+fn update_move_pages(
     asset: AssetId,
     layout: EmbeddedPageLayout,
     pages: &cell_project::ProjectDocumentPages,
@@ -228,10 +263,11 @@ pub(crate) fn update_move_pages(
 /// Fast incremental reducer for `blueprint.node_move` and `blueprint.nodes_move` on an
 /// embedded inline `BlueprintDefinition`. Returns `Ok(None)` when the request should
 /// fall back to the full snapshot path (e.g. grouped nodes or missing presentation).
-pub(crate) fn try_fast_definition_move(
+fn try_fast_definition_move(
     asset: AssetId,
     revision: u64,
     definition: &BlueprintDefinition,
+    positions: &working::Positions,
     mut encoded_len: usize,
     max_body: usize,
     request: &SemanticActionRequest,
@@ -277,7 +313,10 @@ pub(crate) fn try_fast_definition_move(
         }
         // Only replacing an existing presentation preserves the surrounding JSON
         // shape. Insertion uses the regular validated reducer and full size check.
-        let Some(before_pres) = graph.data.presentation.nodes.get(&node_id) else {
+        let Some(before_pres) = positions
+            .get(&(graph_id, node_id))
+            .or_else(|| graph.data.presentation.nodes.get(&node_id))
+        else {
             return Ok(None);
         };
         let after_pres = NodePresentation {

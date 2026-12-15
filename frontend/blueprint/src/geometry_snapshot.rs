@@ -1,5 +1,6 @@
 //! 可丢弃、有界的几何一致性证明，独立于作者或展示 Arc 生命周期。
 //! 字段有意与 organization_view::same_geometry 对齐；不保留作者值、历史、声明正文或图强引用。
+use crate::blueprint_paint::BlueprintPaint;
 use blueprint_editor::{
     BlueprintConnection, BlueprintEditor, BlueprintNode, ConnectionData, GroupPin, NodeId,
     NodeTemplate, PinDefinition, PresentationId,
@@ -21,6 +22,7 @@ struct NodeGeometry {
     template: NodeTemplate,
     position: Vec2,
     size: Vec2,
+    projected_width: f32,
     constant_size: Option<Vec2>,
     format_text_arguments: usize,
     dynamic_pins: Vec<PinDefinition>,
@@ -93,7 +95,8 @@ impl GeometrySnapshot {
                     template: node.template,
                     position: node.position,
                     size: node.size,
-                    constant_size: crate::blueprint_paint::BlueprintPaint::constant_size(node),
+                    projected_width: BlueprintPaint::projected_size(node).x,
+                    constant_size: BlueprintPaint::constant_size(node),
                     format_text_arguments: node.format_text_arguments,
                     dynamic_pins: node.dynamic_pins.clone(),
                 })
@@ -167,7 +170,8 @@ impl NodeGeometry {
             && self.template == other.template
             && self.position == other.position
             && self.size == other.size
-            && self.constant_size == crate::blueprint_paint::BlueprintPaint::constant_size(other)
+            && self.projected_width == BlueprintPaint::projected_size(other).x
+            && self.constant_size == BlueprintPaint::constant_size(other)
             && self.format_text_arguments == other.format_text_arguments
             && self.dynamic_pins == other.dynamic_pins
     }
@@ -178,6 +182,24 @@ mod tests {
     use super::*;
     use blueprint_editor::{CollapsedGroup, GroupPin, NodeProperty, WireRoute};
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    #[test]
+    fn math_expression_width_invalidates_wire_geometry_without_changing_pins() {
+        let mut graph = BlueprintEditor::new();
+        let id = graph.add_node(NodeTemplate::MathExpression, Vec2::ZERO);
+        let snapshot = GeometrySnapshot::capture(&graph).unwrap();
+        let mut next = graph.clone();
+        let node = next.node_mut(id).unwrap();
+        node.property = NodeProperty::Text("y=a+b+a+b+a+b+a+b+a+b".into());
+        let size = BlueprintPaint::projected_size(node);
+        assert!(size.x > node.size.x);
+        assert_eq!(size.y, node.size.y);
+        assert_eq!(BlueprintPaint::pin_offset(node, 2).unwrap().x, size.x);
+        assert!(!snapshot.matches(&next));
+        assert!(!crate::organization_view::same_geometry(&graph, &next));
+        next.node_mut(id).unwrap().property = NodeProperty::Text("y=b+a".into());
+        assert!(snapshot.matches(&next));
+    }
+
     #[test]
     fn exact_geometry_proof_matches_original_predicate_for_nodes_groups_routes_and_pins() {
         let mut graph = BlueprintEditor::new();

@@ -2,6 +2,8 @@ use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod author_equality;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NodeData {
@@ -332,9 +334,18 @@ impl Clone for BlueprintDefinition {
     fn clone(&self) -> Self {
         crate::work_observation::record_full_clone();
         Self {
+            graphs: self.graphs.clone(),
+            ..self.clone_without_graphs()
+        }
+    }
+}
+impl BlueprintDefinition {
+    /// Copy declarations for a graph inventory without copying node or topology records.
+    pub fn clone_without_graphs(&self) -> Self {
+        Self {
             types: self.types.clone(),
             id: self.id,
-            graphs: self.graphs.clone(),
+            graphs: Vec::new(),
             main_event_graph: self.main_event_graph,
             variables: self.variables.clone(),
             events: self.events.clone(),

@@ -39,7 +39,7 @@ impl<'a> VisibleNode<'a> {
     ) -> Option<Self> {
         let compact = BlueprintPaint::compact_size(node);
         let min = origin + position * scale;
-        let size = compact.unwrap_or(node.size) * scale;
+        let size = compact.unwrap_or_else(|| BlueprintPaint::projected_size(node)) * scale;
         let rect = Rect::from_min_max(min, min + size);
         if !BlueprintPaint::node_paint_visible(rect, viewport, scale) {
             return None;

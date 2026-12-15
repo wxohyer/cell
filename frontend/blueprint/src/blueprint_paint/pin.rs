@@ -33,7 +33,7 @@ impl BlueprintPaint {
         }
         let x = match pin.direction {
             PinDirection::Input => 0.0,
-            PinDirection::Output => node.size.x,
+            PinDirection::Output => Self::projected_size(node).x,
         };
         let y = if Self::is_get(node) {
             Self::GET_HEIGHT * 0.5

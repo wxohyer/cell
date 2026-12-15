@@ -25,12 +25,17 @@ impl View {
             ids.insert(pending.node);
             ids.extend(pending.others.keys().copied());
         }
-        if let Some(pending) = state
-            .pending
-            .pending_field
-            .as_ref()
-            .filter(|p| matches!(p.lease.field, Field::Width | Field::Height))
+        if let Some(field) = self.inline_editor.field
+            && field.field == Field::MathExpression
         {
+            ids.insert(field.node);
+        }
+        if let Some(pending) = state.pending.pending_field.as_ref().filter(|p| {
+            matches!(
+                p.lease.field,
+                Field::Width | Field::Height | Field::MathExpression
+            )
+        }) {
             ids.insert(pending.lease.node);
         }
         if let Some(preview) = state
@@ -280,12 +285,9 @@ impl View {
                     |pin| connected.contains(&(node.id, pin)),
                     Some(&self.render_caches.formulas),
                 );
-            } else if let Some(pending) = pending.filter(|p| {
-                matches!(
-                    p.lease.field,
-                    Field::Value | Field::PrintText | Field::MathExpression
-                )
-            }) {
+            } else if let Some(pending) =
+                pending.filter(|p| matches!(p.lease.field, Field::Value | Field::PrintText))
+            {
                 BlueprintPaint::draw_value_label(
                     self.colors(),
                     renderer,
@@ -456,11 +458,7 @@ impl View {
                     Some(&self.render_caches.formulas),
                 );
             } else if let Some(pending) = state.pending.pending_field.as_ref().filter(|p| {
-                p.lease.node == node.id
-                    && matches!(
-                        p.lease.field,
-                        Field::Value | Field::PrintText | Field::MathExpression
-                    )
+                p.lease.node == node.id && matches!(p.lease.field, Field::Value | Field::PrintText)
             }) {
                 BlueprintPaint::draw_value_label(
                     self.colors(),

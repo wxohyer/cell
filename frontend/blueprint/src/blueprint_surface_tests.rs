@@ -3397,6 +3397,15 @@ mod tests {
         assert!(canvas(&scene).inline_editor.field_error.is_none());
         key_event(&mut scene, eui::UiKey::Escape);
         assert!(views.take_edit_actions().is_empty());
+        edit(&mut scene, "y=a+b+a+b+a+b+a+b+a+b");
+        scene.update(size, Default::default());
+        let expanded = canvas(&scene).node_rect(node, geometry.origin, geometry.scale);
+        assert!(expanded.width() > node.size.x * geometry.scale);
+        let output = canvas(&scene).pin_position(node, 2, geometry.origin, geometry.scale);
+        assert!((output.x - expanded.max.x).abs() < 0.001);
+        key_event(&mut scene, eui::UiKey::Escape);
+        assert_eq!(canvas(&scene).node_size(node), node.size);
+        assert!(views.take_edit_actions().is_empty());
         edit(&mut scene, "y=a(x-h)^2+k");
         let draft = canvas(&scene).inline_editor.formula.as_ref().unwrap();
         assert_eq!(draft.source, "y=a(x-h)^2+k");
@@ -3872,8 +3881,8 @@ mod tests {
         assert!(view.input_chip(&graph, node, 2, origin, scale).is_none());
         let chip = view.input_chip(&graph, node, 1, origin, scale).unwrap();
         let formula = BlueprintPaint::value_rect(node, node.position, origin, scale).unwrap();
-        assert!(chip.max.y < formula.min.y);
-        assert!(chip.min.x >= formula.min.x + 32. * scale);
+        assert!(chip.max.x <= formula.min.x + 0.001);
+        assert!(chip.min.x >= origin.x + (node.position.x + 30.) * scale - 0.001);
         let point = (chip.min + chip.max) * 0.5;
         pointer_event(&mut scene, point, PointerEventKind::Down, false);
         pointer_event(&mut scene, point, PointerEventKind::Up, false);

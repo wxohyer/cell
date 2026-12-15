@@ -29,6 +29,9 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
+mod graph_updates;
+pub use graph_updates::update_definition_graph_pages;
+
 type Result<T> = std::result::Result<T, ProjectCommandError>;
 type Environment = incremental::node_budget::domain_environment::PreparedEnvironment;
 
@@ -1366,114 +1369,22 @@ fn edit_nodes(
     edits: &[GraphNodeEdits],
     splices: &mut Vec<ProjectDocumentPageSplice>,
 ) -> Result<()> {
-    let mut by_group = BTreeMap::<usize, Vec<(NodeId, Option<u32>, &GraphNodeEdits)>>::new();
+    let mut updates = graph_updates::NodeEdits::new(&pages.groups);
     for edit in edits {
         for (&id, &ordinal) in &edit.nodes {
-            let key = id.to_bytes();
-            let upper = pages
-                .groups
-                .partition_point(|page| (page.role, page.last) < (NODE, key));
-            let index = pages
-                .groups
-                .get(upper)
-                .filter(|page| page.role == NODE && page.first <= key)
-                .map(|_| upper)
-                .or_else(|| {
-                    upper
-                        .checked_sub(1)
-                        .filter(|index| pages.groups[*index].role == NODE)
-                })
-                .or_else(|| {
-                    pages
-                        .groups
-                        .get(upper)
-                        .filter(|page| page.role == NODE)
-                        .map(|_| upper)
-                });
-            by_group
-                .entry(index.unwrap_or(upper))
-                .or_default()
-                .push((id, ordinal, edit));
+            updates.add(
+                id,
+                edit.before
+                    .as_ref()
+                    .and_then(|g| graph_updates::Record::from_working(edit.graph, g, id)),
+                edit.after
+                    .as_ref()
+                    .and_then(|g| graph_updates::Record::from_working(edit.graph, g, id)),
+                ordinal,
+            );
         }
     }
-    // A stable NodeId page can contain rows owned by several graphs.
-    for (start, edits) in by_group {
-        let prior = pages.groups.get(start).filter(|group| group.role == NODE);
-        let mut rows: Vec<OwnedNodeRow> = prior
-            .map(|page| decode_nodes(asset, page))
-            .transpose()?
-            .unwrap_or_default();
-        let mut changed = false;
-        for (id, ordinal, edit) in edits {
-            let graph = edit.graph;
-            let original = edit.before.as_ref().and_then(|graph| graph.node(id));
-            let candidate = edit.after.as_ref().and_then(|graph| graph.node(id));
-            let new_presentation = edit
-                .after
-                .as_ref()
-                .and_then(|graph| graph.node_presentation_override(id));
-            match rows.binary_search_by_key(&id, |row| row.node.id) {
-                Ok(index) => {
-                    let row = &mut rows[index];
-                    if row.graph != graph
-                        || !same(&Some(&row.node), &original)?
-                        || !same(
-                            &row.presentation.as_ref(),
-                            &edit
-                                .before
-                                .as_ref()
-                                .and_then(|graph| graph.node_presentation_override(id)),
-                        )?
-                    {
-                        return Err(invalid("Program page node differs from author state"));
-                    }
-                    match candidate {
-                        None => {
-                            rows.remove(index);
-                            changed = true;
-                        }
-                        Some(candidate) => {
-                            if !same(&row.node, candidate)?
-                                || !same(&row.presentation.as_ref(), &new_presentation)?
-                            {
-                                row.node = candidate.clone();
-                                row.presentation = new_presentation.cloned();
-                                changed = true;
-                            }
-                        }
-                    }
-                }
-                Err(index) => {
-                    if original.is_some() {
-                        return Err(invalid("unexpected Program page membership change"));
-                    }
-                    let ordinal =
-                        ordinal.ok_or_else(|| invalid("Program page insertion order missing"))?;
-                    let candidate =
-                        candidate.ok_or_else(|| invalid("Program effect node is missing"))?;
-                    rows.insert(
-                        index,
-                        NodeRow {
-                            graph,
-                            ordinal,
-                            node: candidate.clone(),
-                            presentation: new_presentation.cloned(),
-                        },
-                    );
-                    changed = true;
-                }
-            }
-        }
-        if changed {
-            let insert = encode_nodes(asset, rows.iter().map(borrow))?;
-            splices.push(ProjectDocumentPageSplice {
-                start,
-                remove: usize::from(prior.is_some()),
-                insert,
-            });
-        }
-    }
-    Ok(())
+    updates.splice(asset, splices)
 }
 
 fn graph_group(asset: AssetId, graph: &BlueprintWorkingGraph) -> Result<ProjectDocumentPageGroup> {

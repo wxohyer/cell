@@ -488,9 +488,11 @@ impl View {
             && !selection.contains(&node.id)
         {
             let rect = self.node_rect(node, origin, scale);
+            let painted = self.previewed_node(node, state);
+            let drawn = painted.as_ref().unwrap_or(node);
             renderer.draw_rounded_rect(
                 rect,
-                7. * scale,
+                BlueprintPaint::node_corner_radius(drawn, rect, scale),
                 None,
                 Some(stroke(
                     self.colors().palette.accent.with_alpha(220),

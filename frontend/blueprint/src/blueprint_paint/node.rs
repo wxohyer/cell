@@ -235,19 +235,19 @@ impl BlueprintPaint {
         let VisibleNode {
             rect, scale, card, ..
         } = view;
+        // Get 的作者矩形只用于粗筛；卡片和引脚前的抓握描边共用可见胶囊。
+        let rect = if card == Card::Get {
+            Self::get_rect(node, heading.title, rect.min, scale)
+        } else {
+            rect
+        };
         match card {
             Card::Compact => {
                 Self::draw_compact(colors, renderer, node, rect, heading.title, selected, scale)
             }
-            Card::Get => Self::draw_get(
-                colors,
-                renderer,
-                node,
-                rect.min,
-                heading.title,
-                selected,
-                scale,
-            ),
+            Card::Get => {
+                Self::draw_get(colors, renderer, node, rect, heading.title, selected, scale)
+            }
             Card::Method => Self::draw_method_card(colors, renderer, node, rect, selected, scale),
             Card::Standard => {
                 Self::draw_standard_card(colors, renderer, &view, selected, heading, &is_connected)

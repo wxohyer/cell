@@ -3780,93 +3780,56 @@ mod tests {
     }
 
     #[test]
-    fn canvas_boolean_value_uses_checkbox_and_emits_the_same_property_edit() {
-        let mut graph = BlueprintEditor::new();
-        let node = graph.add_node(blueprint_editor::NodeTemplate::Boolean, Vec2::new(40., 40.));
-        let graph = Arc::new(graph);
-        let views = BlueprintViews::new();
-        views.sync(Some(graph.clone()), Some(node), "test".into());
-        views.set_edit_context(Some(edit_context()), false, false);
-        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
-        scene.update(Vec2::new(800., 600.), Default::default());
-        scene
-            .root()
-            .as_any()
-            .downcast_ref::<View>()
-            .unwrap()
-            .publish_geometry();
-        let geometry = views.canvas_geometry().unwrap();
-        let value_rect = BlueprintPaint::value_rect(
-            graph.node(node).unwrap(),
-            graph.node(node).unwrap().position,
-            geometry.origin,
-            geometry.scale,
-        )
-        .unwrap();
-        let point = (value_rect.min + value_rect.max) * 0.5;
-        pointer_event(&mut scene, point, PointerEventKind::Down, false);
-        pointer_event(&mut scene, point, PointerEventKind::Up, false);
-        pointer_event(&mut scene, point, PointerEventKind::Down, false);
-        pointer_event(&mut scene, point, PointerEventKind::Up, false);
-        scene.update(Vec2::new(800., 600.), Default::default());
-        let checkbox = scene
-            .root()
-            .as_any()
-            .downcast_ref::<View>()
-            .unwrap()
-            .inline_editor.field_checkbox
-            .id();
-        let (checkbox_enabled, select_enabled, checkbox_checked, checkbox_point) = {
-            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-            (
-                view.inline_editor.field_checkbox.is_enabled(),
-                view.inline_editor.field_select.is_enabled(),
-                view.inline_editor.field_checkbox.is_checked(),
-                view.inline_editor.field_checkbox.bounds().min + Vec2::splat(8.),
+    fn canvas_boolean_switch_toggles_once_without_opening_an_editor() {
+        use blueprint_editor::{NodeProperty, NodeTemplate};
+
+        for (template, checked) in [(NodeTemplate::Boolean, false), (NodeTemplate::Branch, true)] {
+            let mut graph = BlueprintEditor::new();
+            let node = graph.add_node(template, Vec2::new(330., 40.));
+            graph.node_mut(node).unwrap().property = NodeProperty::Boolean(checked);
+            if template == NodeTemplate::Branch {
+                let source = graph.add_node(NodeTemplate::Boolean, Vec2::new(40., 40.));
+                graph.connect(source, 0, node, 1).unwrap();
+            }
+            let graph = Arc::new(graph);
+            let views = BlueprintViews::new();
+            views.sync(Some(graph.clone()), None, "test".into());
+            views.set_edit_context(Some(edit_context()), false, false);
+            let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+            scene.update(Vec2::new(800., 600.), Default::default());
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .publish_geometry();
+            let geometry = views.canvas_geometry().unwrap();
+            let target = graph.node(node).unwrap();
+            let row = BlueprintPaint::value_rect(
+                target,
+                target.position,
+                geometry.origin,
+                geometry.scale,
             )
-        };
-        assert!(checkbox_enabled);
-        assert!(!select_enabled);
-        assert!(checkbox_checked);
-        assert_eq!(scene.focused_widget(), Some(checkbox));
-        scene.update_with_event(
-            Vec2::new(800., 600.),
-            Default::default(),
-            UiEventKind::Pointer(eui::PointerEvent {
-                kind: PointerEventKind::Down,
-                button: eui::PointerButton::Primary,
-                position: checkbox_point,
-                pressed: true,
-                modifiers: Default::default(),
-            }),
-        );
-        let frame = scene.update_with_event(
-            Vec2::new(800., 600.),
-            Default::default(),
-            UiEventKind::Pointer(eui::PointerEvent {
-                kind: PointerEventKind::Up,
-                button: eui::PointerButton::Primary,
-                position: checkbox_point,
-                pressed: false,
-                modifiers: Default::default(),
-            }),
-        );
-        let action = frame
-            .actions
-            .iter()
-            .find(|action| {
-                action.source == checkbox
-                    && action.kind == eui::UiActionKind::ValueChanged
-                    && action.value == eui::UiActionValue::Bool(false)
-            })
-            .expect("checkbox click must emit one semantic bool action");
-        assert!(views.handle_action(action));
-        assert!(matches!(
-            views.take_edit_actions().as_slice(),
-            [BlueprintEditAction { kind: BlueprintEditKind::SetProperty { node: changed, name, value: cell_semantics::SemanticValue::Bool(false) }, .. }]
-                if *changed == node && name == "blueprint.value"
-        ));
+            .unwrap();
+            let point = row.max - Vec2::new(18., 12.) * geometry.scale;
+            pointer_event(&mut scene, point, PointerEventKind::Down, false);
+            assert!(views.take_edit_actions().is_empty());
+            pointer_event(&mut scene, point, PointerEventKind::Up, false);
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            assert!(view.inline_editor.field.is_none());
+            assert!(matches!(
+                views.take_edit_actions().as_slice(),
+                [BlueprintEditAction { kind: BlueprintEditKind::SetProperty { node: changed, name, value: cell_semantics::SemanticValue::Bool(value) }, .. }]
+                    if *changed == node && name == "blueprint.value" && *value != checked
+            ));
+            // 首次命令尚未收到回执时，重复点击不能再次入队。
+            pointer_event(&mut scene, point, PointerEventKind::Down, false);
+            pointer_event(&mut scene, point, PointerEventKind::Up, false);
+            assert!(views.take_edit_actions().is_empty());
+        }
     }
+
     #[test]
     fn field_validation_rejects_nonfinite_numbers_and_maps_advanced_fields() {
         let mut graph = BlueprintEditor::new();

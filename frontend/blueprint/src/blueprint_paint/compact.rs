@@ -32,6 +32,24 @@ impl BlueprintPaint {
         name.lines().next().unwrap_or_default()
     }
 
+    fn get_width(label: &str, max_width: f32) -> f32 {
+        (eui::widgets::widget::estimate_text_size(label, 13.).x + 40.)
+            .ceil()
+            .max(76.)
+            .min(max_width)
+    }
+
+    // A compact Get is right-aligned inside the authored node. Center the
+    // visible capsule on a blank-canvas drop without moving its pin on rename.
+    pub(crate) fn variable_drop_origin(template: NodeTemplate, label: &str, point: Vec2) -> Vec2 {
+        if !matches!(template, NodeTemplate::GetVariable | NodeTemplate::GetLocal) {
+            return point;
+        }
+        let pin = Self::variable_data_offset(template);
+        let width = Self::get_width(label.lines().next().unwrap_or_default(), pin.x);
+        point - pin + Vec2::new(width * 0.5, 0.)
+    }
+
     // The output is the stable anchor. Renaming a variable only changes the
     // left edge, so retained wires and hit testing never need a font atlas.
     pub(crate) fn get_rect(
@@ -42,10 +60,7 @@ impl BlueprintPaint {
     ) -> Rect {
         let right = min.x + node.size.x * scale;
         let label = Self::get_name(node, title);
-        let width = (eui::widgets::widget::estimate_text_size(label, 13.).x + 40.)
-            .ceil()
-            .max(76.)
-            .min(node.size.x);
+        let width = Self::get_width(label, node.size.x);
         Rect::from_min_max(
             Vec2::new(right - width * scale, min.y),
             Vec2::new(right, min.y + Self::GET_HEIGHT * scale),
@@ -56,12 +71,11 @@ impl BlueprintPaint {
         colors: CanvasColors,
         renderer: &mut Renderer<'_>,
         node: &BlueprintNode,
-        min: Vec2,
+        rect: Rect,
         title: Option<&str>,
         selected: bool,
         scale: f32,
     ) {
-        let rect = Self::get_rect(node, title, min, scale);
         let stroke = if selected {
             colors.palette.accent
         } else if node.enabled {
@@ -71,7 +85,7 @@ impl BlueprintPaint {
         };
         renderer.draw_rounded_rect_with_shadow(
             rect,
-            rect.height() * 0.5,
+            Self::node_corner_radius(node, rect, scale),
             Some(if node.enabled {
                 colors.palette.surface
             } else {
@@ -337,6 +351,45 @@ mod tests {
                     BlueprintPaint::pin_screen_position(node, node.position, 0, Vec2::ZERO, scale)
                         .unwrap();
                 assert_eq!(output, Vec2::new(short.max.x, short.min.y + 14. * scale));
+            }
+        }
+    }
+
+    #[test]
+    fn get_grab_decoration_tracks_the_visible_capsule_during_drag() {
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        for template in [NodeTemplate::GetVariable, NodeTemplate::GetLocal] {
+            let mut graph = BlueprintEditor::new();
+            let id = graph.add_node(template, Vec2::ZERO);
+            let node = graph.node(id).unwrap();
+            let origin = Vec2::new(-45., 53.);
+            let position = Vec2::new(120., 45.);
+            for (title, scale) in [("Get a", 1.892), ("Get HorizontalSpeed", 0.75)] {
+                let mut decoration = None;
+                BlueprintPaint::draw_node_with_pin_state_layers(
+                    Default::default(),
+                    &mut renderer,
+                    &Default::default(),
+                    Rect::from_min_max(Vec2::ZERO, Vec2::splat(1200.)),
+                    node,
+                    true,
+                    position,
+                    (origin, scale),
+                    NodeHeader {
+                        title: Some(title),
+                        icon: None,
+                    },
+                    None,
+                    |_, rect| decoration = Some(rect),
+                );
+                let visible =
+                    BlueprintPaint::get_rect(node, Some(title), origin + position * scale, scale);
+                assert_eq!(decoration, Some(visible));
+                assert_eq!(
+                    BlueprintPaint::node_corner_radius(node, visible, scale),
+                    visible.height() * 0.5
+                );
             }
         }
     }

@@ -20,7 +20,7 @@ impl OverlayWidget for TreeGrid {
         };
         Some(OverlayDescriptor {
             kind: OverlayKind::DragPreview,
-            bounds: drag_preview_bounds(drag.position?),
+            bounds: drag.preview_bounds()?,
             pointer_policy: OverlayPointerPolicy::PassThrough,
             dismiss_policy: OverlayDismissPolicy::MANUAL,
             focus_scope: false,
@@ -36,10 +36,9 @@ impl OverlayWidget for TreeGrid {
         else {
             return;
         };
-        let Some(position) = drag.position else {
+        let Some(bounds) = drag.preview_bounds() else {
             return;
         };
-        let bounds = drag_preview_bounds(position);
         renderer.draw_rounded_rect(
             bounds,
             CornerRadii::same(5.0),
@@ -56,13 +55,6 @@ impl OverlayWidget for TreeGrid {
             &request,
         );
     }
-}
-
-fn drag_preview_bounds(position: Vec2) -> Rect {
-    Rect::from_min_max(
-        position + Vec2::splat(14.0),
-        position + Vec2::new(206.0, 44.0),
-    )
 }
 
 /// 固定高度和配色。调用方可从当前 Theme 派生样式再覆盖字段。

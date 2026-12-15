@@ -837,26 +837,18 @@ impl BlueprintViews {
                 return true;
             }
         }
-        let (source, lease, value) = match (&action.kind, &action.value) {
-            (
-                UiActionKind::SelectionChanged,
-                UiActionValue::Selection {
-                    key: Some(UiSelectionKey::Text(value)),
-                    ..
-                },
-            ) => {
-                let Some((source, lease)) = s.pending.field_select else {
-                    return false;
-                };
-                (source, lease, value.clone())
-            }
-            (UiActionKind::ValueChanged, UiActionValue::Bool(value)) => {
-                let Some((source, lease)) = s.pending.field_checkbox else {
-                    return false;
-                };
-                (source, lease, value.to_string())
-            }
-            _ => return false,
+        let (
+            UiActionKind::SelectionChanged,
+            UiActionValue::Selection {
+                key: Some(UiSelectionKey::Text(value)),
+                ..
+            },
+        ) = (&action.kind, &action.value)
+        else {
+            return false;
+        };
+        let Some((source, lease)) = s.pending.field_select else {
+            return false;
         };
         if source != action.source
             || s.author.context != Some(lease.context)
@@ -872,26 +864,16 @@ impl BlueprintViews {
             .as_ref()
             .and_then(|document| document.node(lease.node))
         else {
-            if action.kind == UiActionKind::SelectionChanged {
-                s.pending.field_select = None;
-            } else {
-                s.pending.field_checkbox = None;
-            }
+            s.pending.field_select = None;
             return true;
         };
-        match parse_field(node, lease.field, &value) {
-            Ok(kind) => {
-                if !field_feedback::unchanged(node, lease.field, &kind) {
-                    s.queue_field(lease, value, kind);
-                }
-                if action.kind == UiActionKind::SelectionChanged {
-                    s.pending.field_select = None;
-                } else {
-                    s.pending.field_checkbox = None;
-                }
-            }
-            Err(_) => return false,
+        let Ok(kind) = parse_field(node, lease.field, value) else {
+            return false;
+        };
+        if !field_feedback::unchanged(node, lease.field, &kind) {
+            s.queue_field(lease, value.clone(), kind);
         }
+        s.pending.field_select = None;
         true
     }
     pub fn canvas_hit(&self, point: Vec2) -> Option<CanvasGeometry> {

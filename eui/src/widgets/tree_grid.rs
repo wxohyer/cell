@@ -29,6 +29,11 @@ pub trait TreeGridRowDragHandler {
     /// Admit a row and return the label to show beside the captured pointer.
     fn drag_label(&self, row: TreeGridRowId) -> Option<&str>;
 
+    /// Preview rectangle relative to the pointer, measured once at press time.
+    fn drag_preview_rect(&self, _label: &str, _font_size: f32) -> Rect {
+        Rect::from_min_max(Vec2::splat(14.0), Vec2::new(206.0, 44.0))
+    }
+
     /// Report the original row and final position once after a completed drag.
     fn drop_row(&mut self, row: TreeGridRowId, position: Vec2, modifiers: UiModifiers);
 }

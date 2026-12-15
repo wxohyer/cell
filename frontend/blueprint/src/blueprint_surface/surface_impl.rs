@@ -78,7 +78,6 @@ impl eui::WidgetSurface for View {
             visitor(&self.variable_access_menu);
             visitor(&self.inline_editor.field_input);
             visitor(&self.inline_editor.field_select);
-            visitor(&self.inline_editor.field_checkbox);
             visitor(&self.inline_editor.event_once_menu);
         }
     }
@@ -91,7 +90,6 @@ impl eui::WidgetSurface for View {
             visitor(&mut self.variable_access_menu);
             visitor(&mut self.inline_editor.field_input);
             visitor(&mut self.inline_editor.field_select);
-            visitor(&mut self.inline_editor.field_checkbox);
             visitor(&mut self.inline_editor.event_once_menu);
         }
     }

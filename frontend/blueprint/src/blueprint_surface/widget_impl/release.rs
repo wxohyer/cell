@@ -227,16 +227,24 @@ impl View {
                 .push(TimelineEditRequest { context, node });
             s.epoch = s.epoch.wrapping_add(1);
         } else if let Some(spec) = BlueprintPaint::inline_value_field(target) {
-            self.begin_field_at(
-                FieldLease {
-                    context,
-                    node,
-                    field: spec.field,
-                },
-                spec.value,
-                click.anchor,
-                ctx,
-            );
+            let lease = FieldLease {
+                context,
+                node,
+                field: spec.field,
+            };
+            if let blueprint_editor::NodeProperty::Boolean(checked) = &target.property {
+                // Branch 只修改未接线时的条件默认值，已有的输入连线保持不变。
+                self.inline_editor.last_value_click = None;
+                let value = (!*checked).to_string();
+                if let Ok(kind) = parse_field(target, spec.field, &value) {
+                    let mut state = self.state.borrow_mut();
+                    if !state.deny_operation(operation_for_edit(&kind)) {
+                        state.queue_field(lease, value, kind);
+                    }
+                }
+            } else {
+                self.begin_field_at(lease, spec.value, click.anchor, ctx);
+            }
         }
     }
 

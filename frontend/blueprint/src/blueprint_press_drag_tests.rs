@@ -612,3 +612,28 @@ fn timeline_grab_rim_stays_below_pins_during_press_and_drag() {
         }
     }
 }
+
+#[test]
+fn hovering_a_get_node_follows_the_pill_at_high_zoom() {
+    let (views, mut runtime, graph, id) = fixture_with_template(
+        false,
+        1.892,
+        blueprint_editor::NodeTemplate::GetVariable,
+        false,
+    );
+    let g = views.canvas_geometry().unwrap();
+    let rect = view(&runtime).node_rect(graph.node(id).unwrap(), g.origin, g.scale);
+    let mut input = UiInputCollector::default();
+    input.pointer_moved((rect.min + rect.max) * 0.5);
+    frame(&mut runtime, &mut input);
+    let color = view(&runtime).colors().palette.accent.with_alpha(220);
+    let mesh = runtime.render(SIZE);
+    let outline = mesh
+        .vertices
+        .iter()
+        .find(|v| v.mode == -2. && v.color == color)
+        .expect("Get hover stroke");
+    assert!((outline.data[0] - rect.width() * 0.5).abs() < 0.001);
+    assert!((outline.data[1] - rect.height() * 0.5).abs() < 0.001);
+    assert_eq!(outline.data[2], outline.data[1], "full pill radius");
+}

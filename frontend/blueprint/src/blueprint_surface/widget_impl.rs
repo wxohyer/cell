@@ -22,7 +22,6 @@ impl Widget for View {
         self.theme = *theme;
         crate::blueprint_theme::theme_input(&mut self.inline_editor.field_input, theme);
         self.inline_editor.field_select.apply_theme(theme);
-        self.inline_editor.field_checkbox.apply_theme(theme);
         self.inline_editor.event_once_menu.apply_theme(theme);
         self.node_search.apply_theme(theme);
         self.variable_access_menu.apply_theme(theme);
@@ -99,12 +98,6 @@ impl Widget for View {
                 .is_some_and(|field| self.field_uses_select(field))
             {
                 visitor(&self.inline_editor.field_select);
-            } else if self
-                .inline_editor
-                .field
-                .is_some_and(|field| self.field_uses_checkbox(field))
-            {
-                visitor(&self.inline_editor.field_checkbox);
             } else {
                 visitor(&self.inline_editor.field_input);
             }
@@ -134,12 +127,6 @@ impl Widget for View {
                 .is_some_and(|field| self.field_uses_select(field))
             {
                 visitor(&mut self.inline_editor.field_select);
-            } else if self
-                .inline_editor
-                .field
-                .is_some_and(|field| self.field_uses_checkbox(field))
-            {
-                visitor(&mut self.inline_editor.field_checkbox);
             } else {
                 visitor(&mut self.inline_editor.field_input);
             }

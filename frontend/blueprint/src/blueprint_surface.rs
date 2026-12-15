@@ -228,7 +228,6 @@ struct PendingEditState {
     field_ack: Option<(BlueprintAppliedReceipt, u64, u64)>,
     pending_wire: Option<PendingWire>,
     field_select: Option<(WidgetId, FieldLease)>,
-    field_checkbox: Option<(WidgetId, FieldLease)>,
 }
 
 /// 蓝图控件引用节点的能力、标签与 Getter 请求状态。
@@ -656,7 +655,6 @@ struct PinEffectsDrag {
 struct ViewInlineEditorState {
     field_input: eui::TextInput,
     field_select: eui::Select,
-    field_checkbox: eui::Checkbox,
     event_once_menu: eui::ContextMenu,
     field: Option<FieldLease>,
     field_inline: Option<Rect>,

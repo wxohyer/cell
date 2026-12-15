@@ -52,9 +52,7 @@ impl View {
             self.route_field_text(ctx, event);
             return;
         }
-        if ctx.target() == self.inline_editor.field_select.id()
-            || ctx.target() == self.inline_editor.field_checkbox.id()
-        {
+        if ctx.target() == self.inline_editor.field_select.id() {
             if ctx.phase() == UiEventPhase::Bubble
                 && matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out)
             {

@@ -4,7 +4,7 @@ use std::{cell::RefCell, collections::BTreeMap, mem, rc::Rc, sync::Arc};
 
 use blueprint_editor::BlueprintDefinition;
 use eui::{DeclarativeUi, TreeGrid, TreeGridRowDragHandler, TreeGridRowId, UiModifiers, WidgetId};
-use math::Vec2;
+use math::{Rect, Vec2};
 
 use crate::{
     author_members::DeclarationContext,
@@ -102,6 +102,12 @@ struct VariableRowDrag {
 impl TreeGridRowDragHandler for VariableRowDrag {
     fn drag_label(&self, row: TreeGridRowId) -> Option<&str> {
         self.rows.get(&row)?.name(&self.definition, self.context)
+    }
+
+    fn drag_preview_rect(&self, label: &str, font_size: f32) -> Rect {
+        let text = eui::widgets::widget::estimate_text_size(label, font_size);
+        let width = (text.x.ceil() + 22.).clamp(48., 192.);
+        Rect::from_min_max(Vec2::new(-width, 0.), Vec2::new(0., 30.))
     }
 
     fn drop_row(&mut self, row: TreeGridRowId, point: Vec2, modifiers: UiModifiers) {

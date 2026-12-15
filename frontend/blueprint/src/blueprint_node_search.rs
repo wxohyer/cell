@@ -296,8 +296,8 @@ impl NodeSearch {
             state.epoch = state.epoch.wrapping_add(1);
         }
         self.rebuild();
-        let width = 360f32.min(geometry.bounds.width()).max(1.);
-        let height = 330f32.min(geometry.bounds.height()).max(1.);
+        let width = 304f32.min(geometry.bounds.width()).max(1.);
+        let height = 316f32.min(geometry.bounds.height()).max(1.);
         let min = Vec2::new(
             screen.x.clamp(
                 geometry.bounds.min.x,
@@ -500,10 +500,15 @@ impl NodeSearch {
         ((self.bounds.height() - 76.) / 30.).floor().max(1.) as usize
     }
     fn arrange(&mut self) {
-        self.search.layout(
-            self.bounds.min + Vec2::new(10., 10.),
-            Vec2::new((self.bounds.width() - 20.).max(0.), 32.),
-        );
+        // Widget::layout treats the supplied size as a cap. Give the input
+        // and each result the same full-width hit area, including short labels.
+        let origin = self.bounds.min;
+        let width = (self.bounds.width() - 20.).max(0.);
+        let slot = |top, height| {
+            let min = origin + Vec2::new(10., top);
+            Rect::from_min_max(min, min + Vec2::new(width, height))
+        };
+        self.search.arrange_in_slot(slot(10., 32.));
         let count = self.rows();
         for (index, b) in self.buttons.iter_mut().enumerate() {
             b.set_kind(if index == self.highlight {
@@ -512,10 +517,7 @@ impl NodeSearch {
                 ButtonKind::Text
             });
             if index >= self.start && index < self.start + count {
-                b.layout(
-                    self.bounds.min + Vec2::new(10., 48. + (index - self.start) as f32 * 30.),
-                    Vec2::new((self.bounds.width() - 20.).max(0.), 28.),
-                );
+                b.arrange_in_slot(slot(48. + (index - self.start) as f32 * 30., 28.));
             }
         }
     }
@@ -963,9 +965,12 @@ mod tests {
         }
     }
     fn fixture() -> (BlueprintViews, eui::UiScene) {
+        fixture_with(NodeTemplate::Float)
+    }
+    fn fixture_with(template: NodeTemplate) -> (BlueprintViews, eui::UiScene) {
         use cell_id::IdGeneratorExt;
         let mut graph = BlueprintEditor::new();
-        graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 40.));
+        graph.add_node(template, Vec2::new(40., 40.));
         let graph = Arc::new(graph);
         let views = BlueprintViews::new();
         let context = BlueprintEditContext {
@@ -1090,6 +1095,35 @@ mod tests {
         key(&mut scene, eui::UiKey::Enter);
         assert!(views.take_edit_actions().is_empty());
     }
+    #[test]
+    fn connected_search_uses_full_rows_before_and_after_filtering() {
+        let (views, _scene) = fixture_with(NodeTemplate::BeginPlay);
+        let graph = views.state.borrow().author.document.clone().unwrap();
+        let mut popup = NodeSearch::new(views.state.clone());
+        for width in [900., 260.] {
+            let mut geometry = views.canvas_geometry().unwrap();
+            geometry.bounds.max.x = geometry.bounds.min.x + width;
+            let end = geometry.bounds.max - Vec2::new(2., 2.);
+            popup.open(geometry, end);
+            popup.restrict_to_pin(&graph.nodes[0], 0);
+            assert_eq!(popup.bounds.max, geometry.bounds.max);
+            assert_eq!(popup.bounds.width(), width.min(304.));
+            for query in ["", "分支"] {
+                popup.search.set_text(query);
+                popup.sync_query();
+                let field = popup.search.bounds();
+                assert_eq!(field.width(), popup.bounds.width() - 20.);
+                assert!(!popup.buttons.is_empty());
+                for row in popup.buttons.iter().take(popup.rows()) {
+                    assert_eq!(row.bounds().min.x, field.min.x);
+                    assert_eq!(row.bounds().max.x, field.max.x);
+                    assert!(row.bounds().max.y <= popup.bounds.max.y - 28.);
+                }
+            }
+            popup.close();
+        }
+    }
+
     #[test]
     fn matching_port_uses_its_own_type_even_when_the_source_needs_conversion() {
         let (views, _scene) = fixture();

@@ -11,8 +11,6 @@ impl View {
         field_input.style_mut().min_size = Vec2::new(20., 24.);
         let mut field_select = eui::Select::from_options(Vec::new());
         field_select.set_enabled(false);
-        let mut field_checkbox = eui::Checkbox::new("");
-        field_checkbox.set_enabled(false);
         let mut event_once_menu = eui::ContextMenu::themed();
         event_once_menu.add_item(eui::MenuItem::new("触发此事件一次"));
         let id = WidgetId::new_v4();
@@ -62,7 +60,6 @@ impl View {
             inline_editor: ViewInlineEditorState {
                 field_input,
                 field_select,
-                field_checkbox,
                 event_once_menu,
                 field: None,
                 field_inline: None,
@@ -248,14 +245,6 @@ impl View {
         {
             self.state.borrow_mut().pending.field_select = None;
         }
-        if self
-            .state
-            .borrow()
-            .pending.field_checkbox
-            .is_some_and(|(source, _)| source == self.inline_editor.field_checkbox.id())
-        {
-            self.state.borrow_mut().pending.field_checkbox = None;
-        }
         self.inline_editor.field = None;
         self.inline_editor.field_inline = None;
         self.inline_editor.literal_pin = None;
@@ -269,8 +258,6 @@ impl View {
         self.inline_editor.field_select.set_enabled(false);
         self.inline_editor.field_select.set_open(false);
         self.inline_editor.field_select.layout(self.bounds.min, Vec2::ZERO);
-        self.inline_editor.field_checkbox.set_enabled(false);
-        self.inline_editor.field_checkbox.layout(self.bounds.min, Vec2::ZERO);
         self.dirty = true;
     }
     pub(super) fn field_kind(&self, field: FieldLease) -> Option<FieldEditorKind> {
@@ -290,9 +277,6 @@ impl View {
 
     pub(super) fn field_uses_select(&self, field: FieldLease) -> bool {
         self.field_kind(field) == Some(FieldEditorKind::Choice)
-    }
-    pub(super) fn field_uses_checkbox(&self, field: FieldLease) -> bool {
-        self.field_kind(field) == Some(FieldEditorKind::Boolean)
     }
     pub(super) fn gesture_valid(&self) -> bool {
         let Some(gesture) = &self.interaction.gesture else {
@@ -418,12 +402,6 @@ impl View {
                         .borrow()
                         .pending.field_select
                         .is_some_and(|(source, _)| source == self.inline_editor.field_select.id()))
-                || (self.field_uses_checkbox(f)
-                    && !self
-                        .state
-                        .borrow()
-                        .pending.field_checkbox
-                        .is_some_and(|(source, _)| source == self.inline_editor.field_checkbox.id()))
         }) {
             self.cancel_field();
         }
@@ -671,12 +649,10 @@ impl View {
             self.inline_editor.field_input.layout(rect.min, rect.size());
             self.inline_editor.field_select.set_available_bounds(self.bounds);
             self.inline_editor.field_select.layout(rect.min, rect.size());
-            self.inline_editor.field_checkbox.layout(rect.min, rect.size());
             return;
         }
         self.inline_editor.field_input.layout(self.bounds.min, Vec2::ZERO);
         self.inline_editor.field_select.layout(self.bounds.min, Vec2::ZERO);
-        self.inline_editor.field_checkbox.layout(self.bounds.min, Vec2::ZERO);
     }
     pub(super) fn begin_field_at(
         &mut self,
@@ -733,14 +709,6 @@ impl View {
             drop(state);
             self.inline_editor.field_select.set_enabled(true);
             self.state.borrow_mut().pending.field_select = Some((self.inline_editor.field_select.id(), lease));
-        } else if self.field_uses_checkbox(lease) {
-            let checked = matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "true" | "1" | "是"
-            );
-            self.inline_editor.field_checkbox.set_checked(checked);
-            self.inline_editor.field_checkbox.set_enabled(true);
-            self.state.borrow_mut().pending.field_checkbox = Some((self.inline_editor.field_checkbox.id(), lease));
         } else {
             self.inline_editor.field_input.set_text(value);
             self.inline_editor.field_input.select_all();
@@ -749,8 +717,6 @@ impl View {
         self.arrange_field();
         if self.field_uses_select(lease) {
             self.inline_editor.field_select.id()
-        } else if self.field_uses_checkbox(lease) {
-            self.inline_editor.field_checkbox.id()
         } else {
             self.inline_editor.field_input.id()
         }
@@ -877,11 +843,8 @@ impl View {
             return;
         }
         let uses_select = self.field_uses_select(field);
-        let uses_checkbox = self.field_uses_checkbox(field);
         let input = if uses_select {
             self.inline_editor.field_select.bounds()
-        } else if uses_checkbox {
-            self.inline_editor.field_checkbox.bounds()
         } else {
             self.inline_editor.field_input.bounds()
         };
@@ -917,8 +880,6 @@ impl View {
         }
         if uses_select {
             renderer.render_widget(&self.inline_editor.field_select);
-        } else if uses_checkbox {
-            renderer.render_widget(&self.inline_editor.field_checkbox);
         } else {
             renderer.render_widget(&self.inline_editor.field_input);
         }

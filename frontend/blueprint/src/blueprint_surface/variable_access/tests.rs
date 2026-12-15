@@ -81,14 +81,31 @@ fn dispatch(views: &BlueprintViews, scene: &mut UiScene, frame: &eui::UiFrame) {
 fn expect_edit(views: &BlueprintViews, drop: &BlueprintVariableDrop, template: NodeTemplate) {
     let [action]: [BlueprintEditAction; 1] = views.take_edit_actions().try_into().unwrap();
     assert_eq!(action.context, drop.context);
-    assert_eq!(
-        action.kind,
-        BlueprintEditKind::CreateVariableAccess {
-            template,
-            variable: drop.variable.clone(),
-            position: drop.geometry.screen_to_document(drop.point).unwrap(),
-        },
-    );
+    let BlueprintEditKind::CreateVariableAccess {
+        template: actual,
+        variable,
+        position,
+    } = action.kind
+    else {
+        panic!("expected a variable access edit");
+    };
+    assert_eq!(actual, template);
+    assert_eq!(variable, drop.variable);
+    let geometry = drop.geometry;
+    if matches!(template, NodeTemplate::GetVariable | NodeTemplate::GetLocal) {
+        let mut graph = BlueprintEditor::new();
+        let id = graph.add_node(template, position);
+        let visible = BlueprintPaint::get_rect(
+            graph.node(id).unwrap(),
+            Some(&format!("Get {}", drop.label)),
+            geometry.origin + position * geometry.scale,
+            geometry.scale,
+        );
+        let delta = (visible.min + visible.max) * 0.5 - drop.point;
+        assert!(delta.x.abs() < 0.001 && delta.y.abs() < 0.001, "{delta:?}");
+    } else {
+        assert_eq!(position, geometry.screen_to_document(drop.point).unwrap());
+    }
 }
 
 #[test]
@@ -156,6 +173,28 @@ fn menu_uses_the_frozen_drop_anchor_for_pointer_and_keyboard_confirmations() {
     let selected = key(&mut scene, eui::UiKey::Enter);
     dispatch(&views, &mut scene, &selected);
     expect_edit(&views, &drop, NodeTemplate::GetVariable);
+}
+
+#[test]
+fn choosing_get_centers_the_visible_capsule_on_release_at_189_percent_zoom() {
+    let (views, mut scene, _, variable) = fixture();
+    assert!(views.navigate_canvas(&mut scene, DROP_POINT, Vec2::new(40., 20.), 1.892, false));
+    scene.update(SIZE, Default::default());
+    canvas(&scene).publish_geometry();
+    for label in ["a", "b", "HorizontalSpeed"] {
+        let mut drop = drop_payload(&views, variable, BlueprintVariableDropMode::Choose);
+        drop.label = label.into();
+        assert!(views.drop_variable(drop.clone(), &mut scene));
+        scene.update(SIZE, Default::default());
+        let bounds = canvas(&scene).variable_access_menu.item_bounds(0).unwrap();
+        let point = (bounds.min + bounds.max) * 0.5;
+        for kind in [eui::PointerEventKind::Down, eui::PointerEventKind::Up] {
+            let frame = pointer(&mut scene, point, kind);
+            dispatch(&views, &mut scene, &frame);
+        }
+        expect_edit(&views, &drop, NodeTemplate::GetVariable);
+        scene.update(SIZE, Default::default());
+    }
 }
 
 #[test]

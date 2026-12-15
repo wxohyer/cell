@@ -21,45 +21,6 @@ const GRAB_LIFT_DURATION: f32 = 0.11;
 const GRAB_DROP_DURATION: f32 = 0.14;
 const GRAB_GLINT_DURATION: f32 = 0.28;
 
-/// A defocused capsule follows the header, not a rectangular white overlay.
-fn grab_header_sheen(
-    header: Rect,
-    scale: f32,
-    progress: f32,
-    lift: f32,
-    color: Color32,
-) -> Option<(Rect, Shadow)> {
-    if !(0.0 < progress && progress < 1.0) || header.width() < (28.0 * scale).max(18.0) {
-        return None;
-    }
-    // Zero slope at both endpoints, with subdued brightness even at full lift.
-    let envelope = (std::f32::consts::PI * progress).sin().powi(2);
-    let alpha = (54.0 * lift * envelope).round() as u8;
-    if alpha == 0 {
-        return None;
-    }
-    let height = header.height();
-    let core_w = (header.width() * 0.16).clamp(12.0 * scale, 34.0 * scale);
-    let core_h = (height * 0.14).clamp(1.6 * scale, 4.0 * scale);
-    let blur = (height * 0.29).clamp(4.0 * scale, 10.0 * scale);
-    let travel = progress * progress * (3.0 - 2.0 * progress);
-    let margin = (core_w * 0.5 + blur) * 0.70;
-    let center = Vec2::new(
-        header.min.x - margin + (header.width() + 2.0 * margin) * travel,
-        header.min.y + height * 0.47,
-    );
-    let half = Vec2::new(core_w, core_h) * 0.5;
-    Some((
-        Rect::from_min_max(center - half, center + half),
-        Shadow {
-            offset: Vec2::ZERO,
-            spread: 0.0,
-            blur,
-            color: eui::ThemePalette::blend(color, Color32::white(), 0.64).with_alpha(alpha),
-        },
-    ))
-}
-
 /// 点击波纹（文档坐标系）。
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ClickRipple {
@@ -542,20 +503,10 @@ impl CanvasVfxLayer {
                     0.45 * scale,
                 );
             }
-            if let Some((core, halo)) =
-                grab_header_sheen(header_rect, scale, glint_t, lift, grab.color)
-            {
-                // Reuse the analytic soft-coverage primitive: one quad, no
-                // temporary texture, with real falloff on both axes.
-                renderer.draw_rounded_rect_with_shadow(
-                    core,
-                    core.height() * 0.5,
-                    None,
-                    None,
-                    Some(halo),
-                );
-            }
             renderer.pop_clip();
+            BlueprintPaint::draw_grab_sheen(
+                renderer, rect, radius, scale, glint_t, lift, grab.color,
+            );
         }
     }
 }
@@ -611,30 +562,12 @@ mod grab_sheen_tests {
     }
 
     #[test]
-    fn grab_header_sheen_is_one_soft_clipped_pass_and_respects_reduced_motion() {
+    fn branch_grab_sweeps_a_continuous_band_once_and_respects_reduced_motion() {
         let mut graph = BlueprintEditor::new();
-        let node = graph.add_node(blueprint_editor::NodeTemplate::Timeline, Vec2::ZERO);
+        let node = graph.add_node(blueprint_editor::NodeTemplate::Branch, Vec2::ZERO);
         let node = graph.node(node).unwrap();
         let rect = Rect::from_min_max(Vec2::new(30., 50.), Vec2::new(290., 230.));
-        let header = Rect::from_min_max(
-            rect.min,
-            Vec2::new(
-                rect.max.x,
-                rect.min.y + BlueprintCanvasTheme::DEFAULT.node_header_height,
-            ),
-        );
         let color = Color32::from_rgba_unmultiplied(60, 165, 219, 255);
-        assert!(grab_header_sheen(header, 1., 0., 1., color).is_none());
-        assert!(grab_header_sheen(header, 1., 1., 1., color).is_none());
-        let (early, early_halo) = grab_header_sheen(header, 1., 0.24, 1., color).unwrap();
-        let (mid, mid_halo) = grab_header_sheen(header, 1., 0.5, 1., color).unwrap();
-        let (late, late_halo) = grab_header_sheen(header, 1., 0.76, 1., color).unwrap();
-        assert!(early.min.x < mid.min.x && mid.min.x < late.min.x);
-        assert!(mid_halo.blur > mid.height());
-        assert!(mid_halo.color.a() > early_halo.color.a());
-        assert!(mid_halo.color.a() > late_halo.color.a());
-        assert!(mid_halo.color.a() <= 54);
-
         let build = |seconds, reduced_motion| {
             let mut layer = CanvasVfxLayer::default();
             layer.begin_node_grab(node.id, vec![node.id], color);
@@ -651,25 +584,27 @@ mod grab_sheen_tests {
             renderer.into_mesh().vertices
         };
         let sweeping = build(GRAB_GLINT_DURATION * 0.5, false);
-        let lens = sweeping
-            .iter()
-            .filter(|v| v.mode == -3.)
-            .collect::<Vec<_>>();
-        assert_eq!(lens.len(), 4, "one analytic glow quad");
+        let steady = build(GRAB_GLINT_DURATION + 0.01, false);
+        assert!(!steady.is_empty(), "static press feedback remains");
+        assert_eq!(steady, build(GRAB_GLINT_DURATION * 0.5, true));
+        assert_eq!(steady.len(), build(0., false).len());
+        let band = &sweeping[steady.len()..];
+        assert!(!band.is_empty());
+        assert!(band.iter().all(|v| v.mode != -3.), "no isolated glow quad");
+        let bright = band.iter().filter(|v| v.color.a() > 100);
+        let left = bright
+            .clone()
+            .map(|v| v.pos.x)
+            .fold(f32::INFINITY, f32::min);
+        let right = bright.map(|v| v.pos.x).fold(f32::NEG_INFINITY, f32::max);
         assert!(
-            lens.iter()
-                .all(|v| v.clip_min == header.min && v.clip_max == header.max)
+            right - left > rect.width() * 0.45,
+            "the crest spans the header"
         );
-        for vertices in [
-            build(0., false),
-            build(GRAB_GLINT_DURATION + 0.01, false),
-            build(GRAB_GLINT_DURATION * 0.5, true),
-        ] {
-            assert!(!vertices.is_empty(), "static press feedback remains");
-            assert!(
-                vertices.iter().all(|v| v.mode != -3.),
-                "no repeated or reduced-motion sweep"
-            );
-        }
+        assert!(
+            band.iter()
+                .any(|v| v.color.a() > 100 && v.pos.y > rect.min.y + 10.),
+            "the band follows the corner onto the side"
+        );
     }
 }

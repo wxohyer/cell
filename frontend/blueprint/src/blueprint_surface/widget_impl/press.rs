@@ -335,17 +335,17 @@ impl View {
         (origin, scale): (Vec2, f32),
         previous_value_click: Option<(NodeId, Instant, Vec2)>,
     ) -> Option<(NodeId, NodeValueClick)> {
-        let (node, value_rect, input) =
-            self.hit_node_value(document, node, point, origin, scale)?;
+        let (id, value_rect, input) = self.hit_node_value(document, node, point, origin, scale)?;
         Some((
-            node,
+            id,
             NodeValueClick {
                 input,
                 anchor: value_rect,
                 activate: input.is_some()
-                    || self.state.borrow().selection.selected == Some(node)
+                    || matches!(node.property, blueprint_editor::NodeProperty::Boolean(_))
+                    || self.state.borrow().selection.selected == Some(id)
                         && previous_value_click.is_some_and(|(last, at, previous)| {
-                            last == node
+                            last == id
                                 && Instant::now().duration_since(at).as_millis() <= 450
                                 && previous.distance(point) <= 8.
                         }),

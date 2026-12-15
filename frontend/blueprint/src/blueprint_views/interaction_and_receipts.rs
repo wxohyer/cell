@@ -618,7 +618,6 @@ impl BlueprintViews {
             s.author.applied_receipt = None;
             s.author.pointer_submission_ack = None;
             s.pending.field_select = None;
-            s.pending.field_checkbox = None;
             s.selection.selected_wire = None;
         }
         if let Some(context) = context {

@@ -107,6 +107,46 @@ impl FlowLight {
 }
 
 impl BlueprintPaint {
+    /// 按压时沿轮廓扫过一段宽光带。亮度随弧长和抬起进度渐变，前锋不叠加点光。
+    pub(crate) fn draw_grab_sheen(
+        renderer: &mut Renderer<'_>,
+        rect: Rect,
+        radius: f32,
+        scale: f32,
+        progress: f32,
+        lift: f32,
+        accent: Color32,
+    ) {
+        let envelope = smooth(progress / 0.28) * smooth((1. - progress) / 0.42) * lift;
+        if envelope < 0.01 || rect.width() <= 1. || rect.height() <= 1. {
+            return;
+        }
+        let radius = radius.min(rect.width().min(rect.height()) * 0.5);
+        let perimeter = rounded_rect_perimeter_length(rect, radius);
+        let length = (perimeter * 0.56).min(350. * scale);
+        // 在一次短按时间内从顶边滑向右边，保留长尾，避免快速绕圈。
+        let peak = perimeter * (0.04 + 0.42 * progress);
+        let samples = std::array::from_fn::<_, 97, _>(|i| {
+            let u = i as f32 / 96.;
+            let at = sample_rounded_rect_perimeter(rect, radius, peak + (u - 0.68) * length);
+            let strength = smooth(u / 0.68) * smooth((1. - u) / 0.32);
+            (at, strength * envelope)
+        });
+        let light = FlowLight {
+            base: accent,
+            halo: accent,
+            crest: blend_color(accent, Color32::white(), 0.52),
+            node_glow: accent,
+            glint: blend_color(accent, Color32::white(), 0.92),
+        };
+        light.trail(
+            renderer,
+            &samples,
+            (1.4 * scale).max(1.),
+            (1.5 * scale).max(0.8),
+        );
+    }
+
     pub(crate) fn draw_debug_flowing_border(
         renderer: &mut Renderer<'_>,
         rect: Rect,

@@ -46,11 +46,20 @@ fn within_click_distance(a: Vec2, b: Vec2) -> bool {
 
 pub(super) struct RowDrag {
     start: Vec2,
-    pub(super) position: Option<Vec2>,
+    position: Option<Vec2>,
+    preview: Rect,
     pub(super) label: String,
 }
 
 impl RowDrag {
+    pub(super) fn preview_bounds(&self) -> Option<Rect> {
+        let pointer = self.position?;
+        Some(Rect::from_min_max(
+            pointer + self.preview.min,
+            pointer + self.preview.max,
+        ))
+    }
+
     fn follow(&mut self, scene_position: Vec2, position: Vec2) -> bool {
         if self.position.is_none() && within_click_distance(scene_position, self.start) {
             return false;
@@ -316,10 +325,12 @@ impl TreeGrid {
                         if hit.disclosure {
                             return None;
                         }
+                        let label = handler.drag_label(hit.id)?;
                         Some(RowDrag {
                             start: scene_point,
                             position: None,
-                            label: handler.drag_label(hit.id)?.to_owned(),
+                            preview: handler.drag_preview_rect(label, self.style.font_size),
+                            label: label.to_owned(),
                         })
                     });
                     let cell = self

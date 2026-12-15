@@ -134,10 +134,12 @@ fn real_drag_freezes_member_source_and_resolves_modifiers_only_at_release() {
         assert!(panel.take_variable_drops().is_empty());
         assert!(preview(&panel, &ui).is_none());
 
-        input.pointer_moved(RELEASE - Vec2::new(15.0, 0.0));
+        let pointer = RELEASE - Vec2::new(15.0, 0.0);
+        input.pointer_moved(pointer);
         tick(&mut ui, &mut input);
         let drag_preview = preview(&panel, &ui).expect("label follows the captured pointer");
-        assert!(drag_preview.min.x > VIEWPORT.x);
+        assert_eq!(Vec2::new(drag_preview.max.x, drag_preview.min.y), pointer);
+        assert!(drag_preview.width() < 192.);
         assert!(panel.take_variable_drops().is_empty());
 
         input.modifiers_input(modifiers);

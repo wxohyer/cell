@@ -1,7 +1,7 @@
 //! 行内值和动态执行引脚按钮。画布命中与绘制使用同一份字段资格和区域。
 use crate::blueprint_theme::CanvasColors;
 use blueprint_editor::inspector_schema::{self, Field, FieldSpec};
-use blueprint_editor::{BlueprintNode, NodeTemplate, PinDirection, PinType};
+use blueprint_editor::{BlueprintNode, NodeProperty, NodeTemplate, PinDirection, PinType};
 use eui::{Renderer, StrokeStyle};
 use math::{Rect, Vec2};
 
@@ -25,6 +25,19 @@ impl BlueprintPaint {
                 Some(colors.palette.field),
                 Some(StrokeStyle::new(colors.palette.border, scale)),
             );
+            if let NodeProperty::Boolean(current) = &node.property {
+                // 提交等待回执期间，开关和文字必须同时反映同一份预览。
+                let checked = label.parse().unwrap_or(*current);
+                Self::draw_boolean_switch(
+                    colors,
+                    renderer,
+                    pill,
+                    scale,
+                    checked,
+                    node.template == NodeTemplate::Branch,
+                );
+                return;
+            }
             let color_inset = crate::node_color_preview::paint(renderer, node, pill, scale);
             draw_zoomed_text(
                 renderer,
@@ -37,6 +50,61 @@ impl BlueprintPaint {
                 12.0,
                 scale,
                 Some(pill.width() - 16.0 * scale - color_inset),
+            );
+        }
+    }
+
+    fn draw_boolean_switch(
+        colors: CanvasColors,
+        renderer: &mut Renderer,
+        row: Rect,
+        scale: f32,
+        checked: bool,
+        branch: bool,
+    ) {
+        let unit = scale.min(row.width() / 42.);
+        let center_y = (row.min.y + row.max.y) * 0.5;
+        let right = row.max.x - 6. * unit;
+        let track = Rect::from_min_max(
+            Vec2::new(right - 30. * unit, center_y - 8. * unit),
+            Vec2::new(right, center_y + 8. * unit),
+        );
+        let palette = colors.palette;
+        let fill = if checked {
+            palette.accent
+        } else {
+            palette.muted
+        };
+        renderer.draw_rounded_rect(track, 8. * unit, Some(fill), None);
+        let knob_x = if checked {
+            track.max.x - 8. * unit
+        } else {
+            track.min.x + 8. * unit
+        };
+        let center = Vec2::new(knob_x, center_y);
+        let radius = 6. * unit;
+        renderer.draw_rounded_rect(
+            Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius)),
+            radius,
+            Some(palette.field),
+            None,
+        );
+        let width = track.min.x - row.min.x - 16. * scale;
+        if width >= 36. * scale {
+            let text = match (branch && width >= 108. * scale, checked) {
+                (true, true) => "条件默认值  true",
+                (true, false) => "条件默认值  false",
+                (false, true) => "true",
+                (false, false) => "false",
+            };
+            draw_zoomed_text(
+                renderer,
+                row.min + Vec2::new(8., 4.) * scale,
+                text,
+                palette.text,
+                12.,
+                scale,
+                Some(width),
             );
         }
     }

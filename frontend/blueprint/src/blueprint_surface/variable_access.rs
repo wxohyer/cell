@@ -3,13 +3,13 @@
 use super::*;
 mod choices;
 mod pin_drop;
-pub(super) use choices::VariableChoice;
 use crate::blueprint_actions::{BlueprintVariableDrop, BlueprintVariableDropMode};
 use blueprint_editor::{
     BlueprintDefinition, GraphId, LocalVariableId, NodeProperty, NodeTemplate, PresentationId,
     VariableId,
 };
 use cell_semantics::SemanticRef;
+pub(super) use choices::VariableChoice;
 use eui::{ContextMenu, MenuItem, MenuItemId, UiScene};
 
 #[derive(Default, PartialEq, Eq)]
@@ -69,6 +69,7 @@ pub(super) struct VariableAccessMenuLease {
     source: WidgetId,
     scope: Option<PresentationId>,
     variable: SemanticRef,
+    label: String,
     position: Vec2,
     get: MenuItemId,
     set: MenuItemId,
@@ -103,6 +104,7 @@ impl State {
         context: BlueprintEditContext,
         template: NodeTemplate,
         variable: SemanticRef,
+        label: &str,
         position: Vec2,
     ) {
         let template = match (variable.kind.as_str(), template) {
@@ -110,6 +112,7 @@ impl State {
             ("blueprint.local", NodeTemplate::SetVariable) => NodeTemplate::SetLocal,
             _ => template,
         };
+        let position = BlueprintPaint::variable_drop_origin(template, label, position);
         self.edits.push(BlueprintEditAction {
             context,
             kind: BlueprintEditKind::CreateVariableAccess {
@@ -223,6 +226,7 @@ impl View {
                     drop.context,
                     template,
                     drop.variable,
+                    &drop.label,
                     position,
                 );
                 true
@@ -247,6 +251,7 @@ impl View {
             geometry: drop.geometry,
             scope: state.org.group_scope,
             variable: drop.variable,
+            label: drop.label,
             position,
             get: get_id,
             set: set_id,
@@ -318,6 +323,7 @@ impl View {
                 lease.geometry.context,
                 template,
                 lease.variable,
+                &lease.label,
                 lease.position,
             );
         }

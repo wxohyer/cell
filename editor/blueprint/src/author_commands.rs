@@ -40,6 +40,8 @@ pub enum ConnectedBinding {
     Literal(String),
     Variable(SemanticRef),
     HostOperation(blueprint::HostOperation),
+    /// An embedded graph action connects the new host node's named target input.
+    HostTarget(blueprint::HostOperation),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -207,6 +209,50 @@ fn position_valid(position: Vec2) -> bool {
         && position.y.is_finite()
         && position.x.abs() <= 10_000_000.
         && position.y.abs() <= 10_000_000.
+}
+
+// Resolve the new target by its signature key inside the same candidate.
+// The original endpoint stays a complete, revision-qualified pin reference.
+fn connected_host_actions(
+    source: SemanticRef,
+    operation: blueprint::HostOperation,
+    position: Vec2,
+) -> BTreeMap<SemanticName, SemanticValue> {
+    use SemanticValue::{List, Number, Object, Reference, Text};
+    let create = Object(BTreeMap::from([
+        (name("behavior.alias"), Text("host".into())),
+        (
+            name("behavior.operation"),
+            Text("behavior.host_node_create".into()),
+        ),
+        (
+            name("behavior.arguments"),
+            Object(BTreeMap::from([
+                (
+                    name("behavior.operation"),
+                    Text(operation.identifier().into()),
+                ),
+                (name("blueprint.position_x"), Number(position.x.into())),
+                (name("blueprint.position_y"), Number(position.y.into())),
+            ])),
+        ),
+    ]));
+    let target = Object(BTreeMap::from([
+        (name("behavior.node_alias"), Text("host".into())),
+        (name("behavior.pin_key"), Text("target".into())),
+    ]));
+    let connect = Object(BTreeMap::from([
+        (name("behavior.target"), Reference(Box::new(source))),
+        (
+            name("behavior.operation"),
+            Text("blueprint.pin_connect".into()),
+        ),
+        (
+            name("behavior.arguments"),
+            Object(BTreeMap::from([(name("blueprint.target_pin"), target)])),
+        ),
+    ]));
+    BTreeMap::from([(name("behavior.actions"), List(vec![create, connect]))])
 }
 
 impl BlueprintAuthorPlan {
@@ -402,6 +448,37 @@ impl BlueprintAuthorPlan {
                                 name(NODE_CREATE_HOST_OPERATION_ARGUMENT),
                                 SemanticValue::Text(operation.identifier().into()),
                             );
+                        }
+                        ConnectedBinding::HostTarget(operation) => {
+                            let expected = match operation.kind() {
+                                blueprint::HostOperationKind::Command => NodeTemplate::HostCommand,
+                                blueprint::HostOperationKind::Query => NodeTemplate::HostQuery,
+                                blueprint::HostOperationKind::Task => NodeTemplate::HostTask,
+                            };
+                            if template != expected {
+                                return Err(invalid("宿主操作与节点类型不符"));
+                            }
+                            let is_binding = document.node(node).is_some_and(|source| {
+                                source.template == NodeTemplate::GetBinding
+                                    && source
+                                        .pin_index(pin)
+                                        .and_then(|i| source.pin(i))
+                                        .is_some_and(|p| {
+                                            p.direction == crate::PinDirection::Output
+                                                && p.data_type == crate::PinType::Handle
+                                        })
+                            });
+                            if !is_binding {
+                                return Err(invalid("需要有效的局部绑定输出引脚"));
+                            }
+                            let source = pin_ref(node, pin);
+                            return Ok(Some(Self {
+                                graph,
+                                target: graph_ref(),
+                                operation: crate::behavior::graph_actions::OPERATION,
+                                arguments: connected_host_actions(source, operation, position),
+                                label: "创建并连接宿主操作",
+                            }));
                         }
                     }
                 } else if let BlueprintEditKind::CreateInterfaceCall { interface, .. } = create {

@@ -205,6 +205,7 @@ struct SearchAdmission {
     input_graph: bool,
     input_event: bool,
     connected: bool,
+    host_connected: bool,
     promote: bool,
 }
 
@@ -250,6 +251,7 @@ impl State {
         SearchAdmission {
             template: self.operation_reason(NODE_CREATE).is_none(),
             connected: self.can_create_connected(),
+            host_connected: self.can_connect_host(),
             promote: self.operation_reason("behavior.variable_create").is_none(),
             input_graph,
             input_event: input_graph && self.operation_reason(INPUT_EVENT_CREATE).is_none(),
@@ -262,6 +264,61 @@ impl State {
             .is_none_or(|a| a.connected_create)
             && self.operation_reason(NODE_CREATE).is_none()
             && self.operation_reason("blueprint.pin_connect").is_none()
+    }
+
+    pub(super) fn can_connect_host(&self) -> bool {
+        self.operation_reason(blueprint_editor::behavior::graph_actions::OPERATION)
+            .is_none()
+            && self.operation_reason("behavior.host_node_create").is_none()
+            && self.operation_reason("blueprint.pin_connect").is_none()
+    }
+
+    pub(super) fn wire_object_kind(
+        &self,
+        node: &BlueprintNode,
+        index: usize,
+    ) -> Option<blueprint::ObjectKind> {
+        let pin = node.pin(index)?;
+        if pin.direction != PinDirection::Output {
+            return None;
+        }
+        if self.can_create_connected() {
+            if pin.data_type != PinType::Object {
+                return None;
+            }
+        } else if node.template != NodeTemplate::GetBinding || pin.data_type != PinType::Handle {
+            return None;
+        }
+        match &node.property {
+            blueprint_editor::NodeProperty::Binding(Some(id)) => {
+                if pin.data_type == PinType::Handle
+                    && let Some(bindings) = self
+                        .qualified_inspector_metadata()
+                        .and_then(|m| m.library_bindings.as_ref())
+                {
+                    if bindings.host_kind != blueprint_editor::LibraryHostKind::Effect {
+                        return None;
+                    }
+                    return bindings.bindings.get(id).copied();
+                }
+                if self.widget_refs.binding_object_kinds_context != self.author.context {
+                    return None;
+                }
+                self.widget_refs.binding_object_kinds.get(id).copied()
+            }
+            blueprint_editor::NodeProperty::HostCall(call) => {
+                let operation = call.operation?;
+                self.qualified_inspector_metadata()?
+                    .host_specs
+                    .iter()
+                    .find(|s| s.operation == operation && s.version == call.version)?
+                    .outputs
+                    .iter()
+                    .find(|p| p.name == pin.id.as_ref())?
+                    .object_kind
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn can_open_node_search(&self) -> bool {
@@ -467,38 +524,7 @@ impl NodeSearch {
             self.close();
             return;
         };
-        let object_kind = if pin.direction == PinDirection::Output && pin.data_type == PinType::Object {
-            let state = self.state.borrow();
-            match &node.property {
-                blueprint_editor::NodeProperty::Binding(Some(binding_id)) => {
-                    if state.widget_refs.binding_object_kinds_context == state.author.context {
-                        state.widget_refs.binding_object_kinds.get(binding_id).copied()
-                    } else {
-                        None
-                    }
-                }
-                blueprint_editor::NodeProperty::HostCall(call) => {
-                    call.operation.and_then(|op| {
-                        state
-                            .qualified_inspector_metadata()
-                            .and_then(|m| {
-                                m.host_specs
-                                    .iter()
-                                    .find(|s| s.operation == op && s.version == call.version)
-                                    .and_then(|s| {
-                                        s.outputs
-                                            .iter()
-                                            .find(|p| p.name == pin.id.as_ref())
-                                            .and_then(|p| p.object_kind)
-                                    })
-                            })
-                    })
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
+        let object_kind = self.state.borrow().wire_object_kind(node, index);
         self.wire = Some(WireSource {
             endpoint: (node.id, id),
             direction: pin.direction,
@@ -555,7 +581,7 @@ impl NodeSearch {
             .chain(self.admission.input_graph.then_some(Candidate::InputEvent))
             .chain(templates)
             .flat_map(|candidate| match (self.wire, candidate) {
-                (Some(wire), Candidate::Template(t)) => {
+                (Some(wire), Candidate::Template(t)) if self.admission.connected => {
                     wire.results(t, &self.state.borrow(), self.admission.promote)
                 }
                 (Some(_), _) => vec![],
@@ -574,7 +600,9 @@ impl NodeSearch {
             })
             .collect();
         if let Some(wire) = self.wire {
-            if let Some(kind) = wire.object_kind {
+            if let Some(kind) = wire.object_kind
+                && (self.admission.connected || self.admission.host_connected)
+            {
                 let state = self.state.borrow();
                 let specs: Vec<blueprint::HostOperationSpec> = state
                     .qualified_inspector_metadata()
@@ -584,9 +612,10 @@ impl NodeSearch {
                 let host_candidates: Vec<Candidate> = specs
                     .iter()
                     .filter(|spec| {
-                        spec.inputs
-                            .first()
-                            .is_some_and(|p| p.object_kind == Some(kind))
+                        spec.inputs.first().is_some_and(|p| {
+                            (self.admission.connected || p.name == "target")
+                                && p.object_kind == Some(kind)
+                        })
                     })
                     .map(|spec| Candidate::HostCall(spec.operation))
                     .filter(|candidate| candidate.matches(&self.query))
@@ -646,7 +675,9 @@ impl NodeSearch {
                                     NodeTemplate::BeginPlay | NodeTemplate::EventParameter
                                 ))
                     }
-                    Candidate::HostCall(_) => self.admission.template && self.admission.connected,
+                    Candidate::HostCall(_) => {
+                        self.admission.connected || self.admission.host_connected
+                    }
                     Candidate::Variable(_) => self.admission.template,
                     Candidate::InputEvent => self.admission.input_event,
                 };
@@ -819,7 +850,11 @@ impl NodeSearch {
                 Candidate::Pin(t, key) => (t, ConnectedBinding::Pin(key.to_owned())),
                 Candidate::HostCall(op) => (
                     host_operation_template(op),
-                    ConnectedBinding::HostOperation(op),
+                    if self.admission.connected {
+                        ConnectedBinding::HostOperation(op)
+                    } else {
+                        ConnectedBinding::HostTarget(op)
+                    },
                 ),
                 Candidate::Variable(_) => {
                     let choice = choice.expect("validated variable result");
@@ -834,7 +869,9 @@ impl NodeSearch {
                 _ => return,
             };
             let (node, pin) = wire.endpoint;
-            if !self.admission.connected
+            let allowed = self.admission.connected
+                || (matches!(candidate, Candidate::HostCall(_)) && self.admission.host_connected);
+            if !allowed
                 || !s
                     .author
                     .document
@@ -2400,6 +2437,110 @@ mod tests {
         assert!(views.take_edit_actions().is_empty());
     }
 
+    #[test]
+    fn effect_binding_drag_searches_and_connects_without_standalone_creation() {
+        use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
+        use blueprint::HostOperation::EffectSetEmitterRate;
+        use cell_id::IdGeneratorExt;
+        let (views, mut scene) = fixture();
+        let binding_id = cell_id::SystemIdGenerator.generate();
+        let node = {
+            let mut state = views.state.borrow_mut();
+            let doc = Arc::make_mut(state.author.document.as_mut().unwrap());
+            let mut data = doc.to_graph_data().unwrap();
+            let mut raw = blueprint_editor::NodeData::new(
+                cell_id::SystemIdGenerator.generate(),
+                NodeTemplate::GetBinding,
+            );
+            raw.property = blueprint_editor::NodeProperty::Binding(Some(binding_id));
+            raw.dynamic_pins = vec![blueprint_editor::PinDefinition::new(
+                "out",
+                "绑定",
+                PinType::Handle,
+                PinDirection::Output,
+            )];
+            raw.pins = vec![cell_id::SystemIdGenerator.generate()];
+            let id = raw.id;
+            data.push_node(raw, [40., 260.]);
+            *doc = BlueprintEditor::from_graph_data(&data).unwrap();
+            doc.node(id).unwrap().clone()
+        };
+        let context = views.operation_owner_context();
+        views.set_binding_object_kinds(
+            context,
+            [(binding_id, blueprint::ObjectKind::EffectEmitter)].into(),
+        );
+        views.set_operation_availability(BlueprintAvailability {
+            context,
+            connected_create: false,
+            operations: [
+                NODE_CREATE,
+                "blueprint.pin_connect",
+                "behavior.host_node_create",
+                "behavior.graph_actions",
+            ]
+            .into_iter()
+            .map(|op| {
+                (
+                    op.into(),
+                    BlueprintOperationState {
+                        enabled: true,
+                        reason: None,
+                    },
+                )
+            })
+            .collect(),
+            ..Default::default()
+        });
+        for text in ["速率", "rate"] {
+            scene.update(SIZE, Default::default());
+            let geometry = views.canvas_geometry().unwrap();
+            let start = scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .pin_position(&node, 0, geometry.origin, geometry.scale);
+            let end = Vec2::new(670., 460.);
+            for (position, kind) in [
+                (start, eui::PointerEventKind::Down),
+                (end, eui::PointerEventKind::Move),
+                (end, eui::PointerEventKind::Up),
+            ] {
+                pointer(&mut scene, position, kind, eui::PointerButton::Primary);
+            }
+            assert!(views.node_search_open());
+            let popup = &scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .node_search;
+            assert!(
+                popup
+                    .candidates
+                    .contains(&Candidate::HostCall(EffectSetEmitterRate))
+            );
+            assert!(!popup.candidates.contains(&Candidate::HostCall(
+                blueprint::HostOperation::EffectFireEmitterIgnite
+            )));
+            assert_eq!(scene.focused_widget(), Some(popup.input_id()));
+            query(&mut scene, text);
+            assert!(views.take_edit_actions().is_empty());
+            key(&mut scene, eui::UiKey::Enter);
+            assert!(matches!(
+                views.take_edit_actions().as_slice(),
+                [BlueprintEditAction {
+                    kind: BlueprintEditKind::CreateConnected {
+                        node: id,
+                        pin,
+                        binding: ConnectedBinding::HostTarget(EffectSetEmitterRate),
+                        ..
+                    }, ..
+                }] if *id == node.id && Some(*pin) == node.pin_id(0)
+            ));
+        }
+    }
     #[test]
     fn object_pin_drop_suggests_typed_effect_host_operations_and_emits_create_connected() {
         let (views, _scene) = fixture();

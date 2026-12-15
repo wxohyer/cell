@@ -732,8 +732,14 @@ impl BlueprintViews {
                         blueprint_editor::NodeTemplate::GetVariable
                             | blueprint_editor::NodeTemplate::SetVariable
                     );
+                    let can_connect = match binding {
+                        blueprint_editor::author_commands::ConnectedBinding::HostTarget(_) => {
+                            state.can_connect_host()
+                        }
+                        _ => state.can_create_connected(),
+                    };
                     if !state.variable_access_allowed(edit.context)
-                        || !state.can_create_connected()
+                        || !can_connect
                         || (promotion && state.deny_operation("behavior.variable_create"))
                     {
                         return false;

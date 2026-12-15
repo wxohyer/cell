@@ -984,6 +984,66 @@ fn local_reference_create_one_candidate_contains_binding_slot_and_exact_graph_no
     assert_ne!(nodes[0].id, nodes[1].id);
     assert_eq!(nodes[0].property, nodes[1].property);
     assert_eq!(nodes[1].title, "Renamed");
+    let asset = db::AssetId::from_raw(host.owner);
+    let context = ProjectDomainPrepareContext::new(
+        ids.generate(),
+        asset,
+        ids.generate(),
+        ProjectEditCursor {
+            session: ids.generate(),
+            seq: 2,
+        },
+    );
+    let editor = BlueprintEditor::from_graph_data(&next.definition.graphs[0].data).unwrap();
+    let plan = author_commands::BlueprintAuthorPlan::from_kind_for_graph(
+        asset,
+        GraphTarget::Definition {
+            definition: next.definition.id,
+            graph,
+        },
+        &editor,
+        author_commands::BlueprintEditKind::CreateConnected {
+            template: NodeTemplate::HostCommand,
+            node: node.id,
+            pin: node.pins[0],
+            position: math::Vec2::new(500., 80.),
+            binding: author_commands::ConnectedBinding::HostTarget(
+                blueprint::HostOperation::EffectSetEmitterRate,
+            ),
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(plan.operation, "behavior.graph_actions");
+    let action = SemanticActionRequest {
+        request_id: ids.generate(),
+        target: plan.target,
+        operation: name(plan.operation),
+        arguments: plan.arguments,
+        expected_revision: Some(1),
+        dry_run: false,
+    };
+    let applied = author_identity::with_confirmed_behavior_ids(asset, 1, &action, &context, || {
+        apply_behavior_request(host.owner, 1, Some(next), &action, &host)
+    })
+    .unwrap();
+    let after = applied.behavior.unwrap();
+    let data = &after.definition.graphs[0].data;
+    assert_eq!(data.nodes.len(), 2);
+    assert_eq!(data.connections.len(), 1);
+    let command = &data.nodes[1];
+    let edge = &data.connections[0];
+    assert_eq!(edge.from_node, node.id);
+    assert_eq!(edge.from_pin, node.pins[0]);
+    assert_eq!(edge.to_node, command.id);
+    let input = command
+        .pins
+        .iter()
+        .position(|pin| *pin == edge.to_pin)
+        .unwrap();
+    assert_eq!(command.pin(input).unwrap().id, "target");
+    assert_eq!(next.definition.graphs[0].data.nodes.len(), 1);
+
     let mut bad = request.clone();
     bad.arguments.insert(
         name("behavior.target"),

@@ -93,6 +93,10 @@ pub(crate) fn operation_for_edit(
 ) -> &'static str {
     use crate::blueprint_actions::BlueprintEditKind::*;
     match kind {
+        CreateConnected {
+            binding: blueprint_editor::author_commands::ConnectedBinding::HostTarget(_),
+            ..
+        } => blueprint_editor::behavior::graph_actions::OPERATION,
         Create { .. }
         | CreateConnected { .. }
         | CreateVariableAccess { .. }

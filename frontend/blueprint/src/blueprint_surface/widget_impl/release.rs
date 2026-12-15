@@ -309,8 +309,12 @@ impl View {
         if candidate.is_none()
             && contains(self.bounds, point)
             && self.blank_canvas_point(document, point)
-            && self.state.borrow().can_create_connected()
             && let Some(source) = document.node(node)
+            && {
+                let state = self.state.borrow();
+                state.can_create_connected()
+                    || (state.can_connect_host() && state.wire_object_kind(source, pin).is_some())
+            }
             && source.pin(pin).is_some_and(|p| {
                 p.direction == PinDirection::Output
                     || !document

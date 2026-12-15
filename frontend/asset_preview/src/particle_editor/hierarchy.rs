@@ -1622,7 +1622,7 @@ mod layout_tests {
                 })
                 .unwrap();
             let start = (label.min + label.max) * 0.5;
-            let mut pointer = |position, down, released| {
+            let mut pointer = |position, down, released: bool| {
                 scene
                     .update(
                         size,

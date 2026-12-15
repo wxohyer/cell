@@ -248,7 +248,7 @@ fn exercise_structure<R: Clone, L: Clone>(
         }
         let expected = encode(attachment.clone());
         assert!(candidate == expected, "{kind:?} step {step} working bytes");
-        assert!(changes.candidate.encoded_size_upper_bound() >= expected.len());
+        assert_eq!(changes.candidate.encoded_size_upper_bound(), expected.len());
         let before_snapshot = adapter
             .query_snapshot_with_project(project, asset, &before, revision)
             .unwrap();
@@ -308,6 +308,41 @@ fn exercise_structure<R: Clone, L: Clone>(
                 assert!(
                     actual.changes.contains(expected_change),
                     "{kind:?} step {step} {action} reverse={backward}: missing {expected_change:?}"
+                );
+            }
+            if action != "move" {
+                let (rows, affected, removed) = if action == "delete" {
+                    (
+                        &inline(&mut before_attachment).graphs[0].data.nodes,
+                        node,
+                        true,
+                    )
+                } else {
+                    (
+                        &inline(&mut attachment).graphs[0].data.nodes,
+                        created.unwrap(),
+                        false,
+                    )
+                };
+                let index = rows.iter().position(|row| row.id == affected).unwrap();
+                let previous = index.checked_sub(1).map(|i| rows[i].id);
+                let next = rows.get(index + 1).map(|row| row.id);
+                let anchor = Some(SemanticValue::Text(
+                    serde_json::json!({"previous": previous, "next": next}).to_string(),
+                ));
+                let (before, after) = if removed != backward {
+                    (anchor, None)
+                } else {
+                    (None, anchor)
+                };
+                assert!(
+                    actual.changes.contains(&SemanticChange::PropertyChanged {
+                        target: node_semantic_ref(asset.into_raw(), scope, affected),
+                        property: n("behavior.node_order_anchor"),
+                        before,
+                        after,
+                    }),
+                    "{kind:?} step {step} reverse={backward}: missing exact order anchor"
                 );
             }
             if action == "move" {

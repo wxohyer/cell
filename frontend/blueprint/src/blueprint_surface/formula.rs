@@ -54,6 +54,14 @@ impl eui::ClipboardWidget for View {
 }
 
 impl View {
+    pub(super) fn formula_draft(&self, id: NodeId) -> Option<&FormulaDraft> {
+        let field = self.inline_editor.field?;
+        if field.node != id || field.field != Field::MathExpression {
+            return None;
+        }
+        self.inline_editor.formula.as_ref()
+    }
+
     pub(super) fn update_formula(&mut self, field: FieldLease) {
         let inline = &mut self.inline_editor;
         let source = inline.field_input.text();
@@ -101,7 +109,13 @@ impl View {
                 .and_then(|doc| {
                     let node = doc.node(field.node)?;
                     let (origin, scale) = self.transform(doc);
-                    BlueprintPaint::value_rect(node, self.node_position(node), origin, scale)
+                    let preview = self.previewed_node(node, &state);
+                    BlueprintPaint::value_rect(
+                        preview.as_ref().unwrap_or(node),
+                        self.node_position(node),
+                        origin,
+                        scale,
+                    )
                 })
                 .unwrap_or(anchor)
         };
@@ -132,12 +146,8 @@ impl View {
         let inline = &self.inline_editor;
         let bottom = inline.field_input.bounds().min.y;
         let preview = Rect::from_min_max(area.min, Vec2::new(area.max.x, bottom));
-        renderer.draw_rounded_rect(
-            area,
-            4.,
-            Some(palette.field),
-            Some(stroke(palette.border, 1.)),
-        );
+        // 编辑期间覆盖卡片上原有字形，预览与节点正文共用底色。
+        renderer.draw_rect(area, Some(palette.surface), None);
         if preview.height() >= 28. {
             renderer.push_clip(preview);
             if let Some(error) = &inline.field_error {

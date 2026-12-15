@@ -445,7 +445,7 @@ impl BlueprintViews {
         let Some(target) = document.node(node) else {
             return false;
         };
-        let center = target.position + target.size * 0.5;
+        let center = target.position + BlueprintPaint::projected_size(target) * 0.5;
         let mut focused = false;
         for id in ids {
             // Focusing a node may expose or replace the group navigation controls.

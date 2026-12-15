@@ -29,13 +29,10 @@ impl View {
         let (x, width) = if node.template == NodeTemplate::PrintString && pin.id == "duration" {
             (node.size.x - 84., 68.)
         } else if node.template == NodeTemplate::MathExpression && state.can_create_connected() {
-            // 给输入变量和右侧结果分别留出文字列，旧卡片过窄时不挡住标签。
-            let label = eui::widgets::widget::estimate_text_size(&pin.label, 12.).x;
-            let x = (label + 22.).max(52.);
-            if x + 44. > node.size.x * 0.55 {
-                return None;
-            }
-            (x, 44.)
+            (
+                BlueprintPaint::formula_chip_x(&pin.label),
+                BlueprintPaint::FORMULA_CHIP_WIDTH,
+            )
         } else if BlueprintPaint::compact_size(node).is_some() && state.can_create_connected() {
             if BlueprintPaint::is_set(node) {
                 (82., 66.)

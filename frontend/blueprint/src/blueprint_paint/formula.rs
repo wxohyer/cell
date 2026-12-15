@@ -1,22 +1,64 @@
 //! 公式只投影解析器给出的排版文本。程序式保留原文，避免把长变量名误解成字母乘积。
-use super::{BlueprintPaint, PIN_GAP, PIN_TOP, draw_zoomed_text};
-use blueprint_editor::{BlueprintNode, MathExpression, PinDirection};
+use super::{BlueprintPaint, HEADER_HEIGHT, draw_zoomed_text};
+use blueprint_editor::{BlueprintNode, MathExpression, NodeProperty, NodeTemplate, PinDirection};
 use eui::{MathFormula, Renderer, Widget, WidgetSurface};
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, collections::VecDeque};
 
+const FONT_SIZE: f32 = 24.;
+const TEXT_SIZE: f32 = 14.;
+const PADDING: f32 = 8.;
+
+// 连线和命中也会在 Renderer 之外查询宽度。以逻辑字号测量，避免缩放改变节点和端点。
+thread_local! {
+    static MEASUREMENTS: FormulaCache = FormulaCache::default();
+}
+
 impl BlueprintPaint {
-    pub(super) fn formula_rect(node: &BlueprintNode) -> Option<Rect> {
-        let inputs = (0..node.pin_count())
+    pub(crate) const FORMULA_CHIP_WIDTH: f32 = 30.;
+
+    pub(crate) fn formula_chip_x(label: &str) -> f32 {
+        (20. + eui::widgets::widget::estimate_text_size(label, 12.).x).max(30.)
+    }
+
+    // 两侧保留同宽的引脚列，鼠标移入显示数值按钮时公式不跳动。
+    fn formula_margin(node: &BlueprintNode) -> f32 {
+        (0..node.pin_count())
             .filter_map(|i| node.pin(i))
-            .filter(|pin| pin.direction == PinDirection::Input)
-            .count();
-        let last_pin = PIN_TOP + inputs.saturating_sub(1) as f32 * PIN_GAP;
-        // 兼容较小的旧卡片，不覆盖 Pin，也不为显示公式修改作者尺寸。
-        let bottom = node.size.y - 10.;
-        let top = (last_pin + 14.).max(bottom - 84.);
-        (node.size.x > 40. && bottom - top >= 16.)
-            .then(|| Rect::from_min_max(Vec2::new(12., top), Vec2::new(node.size.x - 12., bottom)))
+            .map(|pin| match pin.direction {
+                PinDirection::Input => Self::formula_chip_x(&pin.label) + Self::FORMULA_CHIP_WIDTH,
+                PinDirection::Output => 12. + pin.label.chars().count() as f32 * 12. * 0.78,
+            })
+            .fold(24., f32::max)
+            .ceil()
+    }
+
+    fn formula_layout(node: &BlueprintNode) -> (Vec2, f32) {
+        let margin = Self::formula_margin(node);
+        let width = match &node.property {
+            NodeProperty::Text(source) => MEASUREMENTS
+                .with(|cache| cache.with_display(source, |display| display.natural_size(source).x)),
+            _ => 0.,
+        };
+        let mut size = node.size;
+        size.x = size.x.max(width.ceil() + 2. * (margin + PADDING));
+        (size, margin)
+    }
+
+    /// 画布的公式宽度由排版决定，保留用户指定的最小尺寸，不回写作者图。
+    pub(crate) fn projected_size(node: &BlueprintNode) -> Vec2 {
+        if node.template == NodeTemplate::MathExpression {
+            Self::formula_layout(node).0
+        } else {
+            node.size
+        }
+    }
+
+    pub(super) fn formula_rect(node: &BlueprintNode) -> Option<Rect> {
+        let (size, margin) = Self::formula_layout(node);
+        let height = (size.y - 2. * (HEADER_HEIGHT + 4.)).min(84.);
+        (height >= 16.)
+            .then(|| Rect::from_center_size(size * 0.5, Vec2::new(size.x - 2. * margin, height)))
     }
 }
 
@@ -33,6 +75,12 @@ impl FormulaCache {
         color: Color32,
         scale: f32,
     ) {
+        self.with_display(source, |display| {
+            display.draw(renderer, source, rect, color, scale)
+        });
+    }
+
+    fn with_display<T>(&self, source: &str, use_display: impl FnOnce(&FormulaDisplay) -> T) -> T {
         let mut entries = self.0.borrow_mut();
         let index = entries
             .iter()
@@ -45,7 +93,7 @@ impl FormulaCache {
                 entries.push_back((source.to_owned(), FormulaDisplay::new(expression.as_ref())));
                 entries.len() - 1
             });
-        entries[index].1.draw(renderer, source, rect, color, scale);
+        use_display(&entries[index].1)
     }
 }
 
@@ -60,6 +108,21 @@ impl FormulaDisplay {
         ))
     }
 
+    fn natural_size(&self, source: &str) -> Vec2 {
+        if let Some(formula) = self.0.borrow_mut().as_mut() {
+            if formula.style().font_size != FONT_SIZE {
+                let mut style = formula.style().clone();
+                style.font_size = FONT_SIZE;
+                formula.set_style(style).expect("formula font size");
+            }
+            let size = formula.preferred_size();
+            if formula.formula_metrics().is_some() && size.x > 0. && size.y > 0. {
+                return size;
+            }
+        }
+        eui::widgets::widget::estimate_text_size(source, TEXT_SIZE)
+    }
+
     pub(crate) fn draw(
         &self,
         renderer: &mut Renderer,
@@ -68,7 +131,7 @@ impl FormulaDisplay {
         color: Color32,
         scale: f32,
     ) {
-        let inset = Vec2::new(8., 4.) * scale;
+        let inset = Vec2::new(PADDING, 4.) * scale;
         let content = Rect::from_min_max(rect.min + inset, rect.max - inset);
         if content.width() <= 0. || content.height() <= 0. || scale <= 0. {
             return;
@@ -78,7 +141,7 @@ impl FormulaDisplay {
             let lod = scale.log2().round().exp2().clamp(0.5, 4.);
             let mut style = formula.style().clone();
             style.color = color;
-            style.font_size = 24. * lod;
+            style.font_size = FONT_SIZE * lod;
             formula.set_style(style).expect("bounded formula font size");
             let size = formula.preferred_size();
             if formula.formula_metrics().is_some() && size.x > 0. && size.y > 0. {
@@ -97,13 +160,14 @@ impl FormulaDisplay {
                 }
             }
         }
+        let text = eui::widgets::widget::estimate_text_size(source, TEXT_SIZE);
         renderer.push_clip(content);
         draw_zoomed_text(
             renderer,
-            Vec2::new(content.min.x, (rect.min.y + rect.max.y) * 0.5 - 9. * scale),
+            (rect.min + rect.max - text * scale) * 0.5,
             source,
             color,
-            14.,
+            TEXT_SIZE,
             scale,
             None,
         );
@@ -114,6 +178,35 @@ impl FormulaDisplay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn math_expression_fits_natural_width_and_stays_centered_at_every_zoom() {
+        let mut graph = blueprint_editor::BlueprintEditor::new();
+        let id = graph.add_node(NodeTemplate::MathExpression, Vec2::new(45., 15.));
+        let node = graph.node_mut(id).unwrap();
+        let authored = node.size;
+        assert_eq!(BlueprintPaint::projected_size(node), authored);
+        for source in [
+            "y=a+b+a+b+a+b+a+b+a+b",
+            "sin(myVariable) * 2 + cos(myVariable) * 3",
+        ] {
+            let expression = MathExpression::parse(source).unwrap();
+            let width = FormulaDisplay::new(Some(&expression))
+                .natural_size(source)
+                .x;
+            node.property = NodeProperty::Text(source.into());
+            let size = BlueprintPaint::projected_size(node);
+            assert!(size.x > authored.x);
+            for scale in [0.25, 1., 2.] {
+                let origin = Vec2::new(18., 73.);
+                let area = BlueprintPaint::value_rect(node, node.position, origin, scale).unwrap();
+                let center = origin + (node.position + size * 0.5) * scale;
+                assert!(((area.min + area.max) * 0.5 - center).length() < 0.001);
+                assert!(area.width() >= (width + 2. * PADDING) * scale - 0.001);
+            }
+            assert_eq!(node.size, authored);
+        }
+    }
 
     #[test]
     fn math_expression_layout_uses_math_glyphs_and_stays_in_the_scaled_slot() {

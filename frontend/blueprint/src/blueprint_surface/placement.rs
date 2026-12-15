@@ -97,7 +97,8 @@ impl BlueprintViews {
             .iter()
             .filter(|n| selected.as_ref().is_none_or(|ids| ids.contains(&n.id)))
             .map(|n| {
-                let mut size = BlueprintPaint::compact_size(n).unwrap_or(n.size);
+                let mut size = BlueprintPaint::compact_size(n)
+                    .unwrap_or_else(|| BlueprintPaint::projected_size(n));
                 if n.template == NodeTemplate::PrintString {
                     size.y = BlueprintPaint::print_height(!advanced.contains(&n.id), size.y);
                 }
@@ -126,7 +127,12 @@ impl BlueprintViews {
                 destination
                     .nodes
                     .iter()
-                    .map(|n| Rect::from_min_max(n.position, n.position + n.size))
+                    .map(|n| {
+                        Rect::from_min_max(
+                            n.position,
+                            n.position + BlueprintPaint::projected_size(n),
+                        )
+                    })
                     .collect()
             });
         let visible = geometry.map(|g| {

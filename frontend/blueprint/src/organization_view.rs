@@ -14,6 +14,7 @@ pub fn same_node_geometry(
         && a.template == b.template
         && a.position == b.position
         && a.size == b.size
+        && BlueprintPaint::projected_size(a) == BlueprintPaint::projected_size(b)
         && a.format_text_arguments == b.format_text_arguments
         && a.dynamic_pins == b.dynamic_pins
 }
@@ -244,7 +245,9 @@ pub fn interface_rect(
     {
         min.x = min.x.min(node.position.x);
         min.y = min.y.min(node.position.y);
-        max.x = max.x.max(node.position.x + node.size.x);
+        max.x = max
+            .x
+            .max(node.position.x + BlueprintPaint::projected_size(node).x);
         max.y = max.y.max(node.position.y + node.size.y);
     }
     if !min.x.is_finite() {

@@ -223,6 +223,11 @@ eui_declarative = { path = "eui_declarative" }
 eui_winit = { path = "eui_winit" }
 eui_components = { path = "eui_components" }
 
+# Keep package optimizations below, but avoid redoing cross-unit optimization
+# after small edits. Cargo's boolean false still allows local ThinLTO.
+[profile.dev]
+lto = "off"
+
 [profile.perf]
 inherits = "release"
 debug = 2
@@ -232,6 +237,7 @@ strip = "none"
 # Native dev package settings and the original call budgets remain unchanged.
 [profile.web-dev]
 inherits = "dev"
+lto = false
 opt-level = 2
 debug-assertions = true
 overflow-checks = true

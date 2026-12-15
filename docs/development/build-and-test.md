@@ -6,6 +6,18 @@
 python3 scripts/check_environment.py
 ```
 
+## 日常增量构建
+
+VS Code 打开仓库根目录时，[工作区设置](../../.vscode/settings.json) 让 rust-analyzer 在 Cargo
+目标目录的 `rust-analyzer` 子目录中检查代码。保存时仍检查完整工作区，终端的 `cargo run`
+可以独立取得构建锁。首次检查需要另建缓存，会增加磁盘占用。并行检查和编译仍会争用 CPU 和内存。
+
+默认 `dev` 和继承它的 `test` 关闭 LTO，保留各包的优化级别、调试信息和断言。
+切换配置后的第一次构建需要重新准备依赖。专用 `web-dev` 保留原来的局部 ThinLTO 策略，
+`release` 和 `perf` 沿用发布配置。要定位重编开销，可连续运行两次
+`cargo build --locked -p cell_editor --bin cell_editor_desktop --timings`，
+在目标目录的 `cargo-timings` 中对照两次报告。排查前保留现有缓存。
+
 ## 验证矩阵
 
 | 改动 | 证据与建议入口 |

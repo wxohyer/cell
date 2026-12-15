@@ -15,6 +15,7 @@ pub fn same_node_geometry(
         && a.position == b.position
         && a.size == b.size
         && BlueprintPaint::projected_size(a) == BlueprintPaint::projected_size(b)
+        && BlueprintPaint::constant_size(a) == BlueprintPaint::constant_size(b)
         && a.format_text_arguments == b.format_text_arguments
         && a.dynamic_pins == b.dynamic_pins
 }

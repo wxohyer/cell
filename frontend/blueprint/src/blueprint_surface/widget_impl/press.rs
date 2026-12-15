@@ -206,8 +206,13 @@ impl View {
             .and_then(|id| document.node(id));
         // 条件文字只读。整行拦截节点的选择和拖动，只有开关能发起点击。
         if let Some(node) = target
-            && node.template == blueprint_editor::NodeTemplate::Branch
+            && matches!(
+                node.template,
+                blueprint_editor::NodeTemplate::Branch | blueprint_editor::NodeTemplate::Boolean
+            )
             && let Some((_, row, _)) = self.hit_node_value(document, node, point, origin, scale)
+            && (node.template == blueprint_editor::NodeTemplate::Branch
+                || contains(BlueprintPaint::boolean_switch_rect(row, scale), point))
         {
             self.inline_editor.last_value_click = None;
             let track = BlueprintPaint::boolean_switch_rect(row, scale);
@@ -442,6 +447,8 @@ impl View {
         BlueprintPaint::value_rect(drawn, self.node_position(node), origin, scale)
             .filter(|rect| {
                 contains(*rect, point)
+                    && (node.template != blueprint_editor::NodeTemplate::Boolean
+                        || contains(BlueprintPaint::boolean_switch_rect(*rect, scale), point))
                     || drawn.template == blueprint_editor::NodeTemplate::MathExpression
                         && point.y <= rect.min.y
                         && self.hit_pin(document, point, origin, scale).is_none()

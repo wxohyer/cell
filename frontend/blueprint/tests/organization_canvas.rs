@@ -488,7 +488,10 @@ fn graph_point(views: &BlueprintViews, position: Vec2) -> Vec2 {
 
 fn node_center(views: &BlueprintViews, source: &BlueprintEditor, id: NodeId) -> Vec2 {
     let node = source.node(id).unwrap();
-    graph_point(views, node.position + node.size * 0.5)
+    let center = BlueprintPaint::value_rect(node, node.position, Vec2::ZERO, 1.)
+        .map(|r| (r.min + r.max) * 0.5)
+        .unwrap_or(node.position + node.size * 0.5);
+    graph_point(views, center)
 }
 
 #[test]

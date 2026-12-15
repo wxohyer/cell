@@ -27,8 +27,10 @@ impl View {
         {
             let rect = self.node_rect(node, origin, scale);
             if rects_overlap(rect, self.bounds) {
-                let corner_radius = if BlueprintPaint::is_get(node) {
-                    rect.height() * 0.5
+                let corner_radius = if BlueprintPaint::is_get(node)
+                    || BlueprintPaint::constant_size(node).is_some()
+                {
+                    BlueprintPaint::node_corner_radius(node, rect, scale)
                 } else if BlueprintPaint::is_method_boundary(node.template) {
                     6.0 * scale
                 } else {
@@ -60,8 +62,10 @@ impl View {
             let is_boundary = BlueprintPaint::is_method_boundary(node.template);
             if marker.current {
                 // 暂停态直接将原节点自身圆角边框着色为黄色（不再外加直角框），并重绘引脚保持层序。
-                let corner_radius = if BlueprintPaint::is_get(node) {
-                    rect.height() * 0.5
+                let corner_radius = if BlueprintPaint::is_get(node)
+                    || BlueprintPaint::constant_size(node).is_some()
+                {
+                    BlueprintPaint::node_corner_radius(node, rect, scale)
                 } else if is_boundary {
                     6.0 * scale
                 } else {

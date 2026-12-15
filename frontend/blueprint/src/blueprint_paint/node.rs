@@ -294,6 +294,8 @@ impl BlueprintPaint {
     pub(crate) fn node_corner_radius(node: &BlueprintNode, rect: Rect, scale: f32) -> f32 {
         if Self::is_get(node) {
             rect.height() * 0.5
+        } else if Self::constant_width(node.template).is_some() {
+            5. * scale
         } else if Self::compact_size(node).is_some() {
             (if Self::is_set(node) { 9.0 } else { 12.0 }) * scale
         } else {
@@ -315,6 +317,9 @@ impl BlueprintPaint {
         scale: f32,
     ) {
         let radius = Self::node_corner_radius(node, rect, scale);
+        if Self::constant_width(node.template).is_some() {
+            Self::constant_glow(colors, renderer, rect, scale);
+        }
         renderer.draw_rounded_rect(
             rect,
             radius,

@@ -53,6 +53,19 @@ pub(super) fn painted_node(node: &BlueprintNode, pending: &PendingField) -> Opti
         ) => {
             shown.property = blueprint_editor::NodeProperty::Text(source.clone());
         }
+        (Field::Value, "blueprint.value", cell_semantics::SemanticValue::List(values)) => {
+            use blueprint_editor::NodeProperty;
+            use cell_semantics::SemanticValue::Number;
+            shown.property = match (&node.property, values.as_slice()) {
+                (NodeProperty::Vector(_), [Number(x), Number(y), Number(z)]) => {
+                    NodeProperty::Vector([*x, *y, *z])
+                }
+                (NodeProperty::Color(_), [Number(r), Number(g), Number(b), Number(a)]) => {
+                    NodeProperty::Color([*r as f32, *g as f32, *b as f32, *a as f32])
+                }
+                _ => return None,
+            };
+        }
         (Field::Title, "blueprint.title", cell_semantics::SemanticValue::Text(title)) => {
             shown.title = title.clone();
         }

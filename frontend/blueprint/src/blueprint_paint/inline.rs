@@ -21,6 +21,24 @@ impl BlueprintPaint {
         connected: impl Fn(usize) -> bool,
         formulas: Option<&super::FormulaCache>,
     ) {
+        if let Some(size) = Self::constant_size(node) {
+            let min = origin + position * scale;
+            // Color and vector edits already have a typed pending projection.
+            if !matches!(
+                node.property,
+                NodeProperty::Color(_) | NodeProperty::Vector(_)
+            ) {
+                Self::draw_constant(
+                    colors,
+                    renderer,
+                    node,
+                    Rect::from_min_max(min, min + size * scale),
+                    scale,
+                    Some(label),
+                );
+            }
+            return;
+        }
         if let Some(pill) = Self::value_rect(node, position, origin, scale) {
             if node.template == NodeTemplate::MathExpression {
                 formulas.unwrap_or(&super::FormulaCache::default()).draw(
@@ -89,7 +107,7 @@ impl BlueprintPaint {
             })
     }
 
-    fn draw_boolean_switch(
+    pub(super) fn draw_boolean_switch(
         colors: CanvasColors,
         renderer: &mut Renderer,
         row: Rect,
@@ -168,6 +186,14 @@ impl BlueprintPaint {
             ));
         }
         Self::inline_value_field(node)?;
+        if let Some(size) = Self::constant_size(node) {
+            let min = origin + position * scale;
+            return Some(Self::constant_field(
+                node,
+                Rect::from_min_max(min, min + size * scale),
+                scale,
+            ));
+        }
         let min_x = 12.0;
         let max_x = node.size.x - 12.0;
         let min_y = if node.template == NodeTemplate::PrintString {

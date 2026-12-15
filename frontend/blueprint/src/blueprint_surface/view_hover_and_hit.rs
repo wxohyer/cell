@@ -157,7 +157,7 @@ impl View {
     pub(super) fn free_node_position(
         &self, document: &BlueprintEditor, desired: Vec2, template: blueprint_editor::NodeTemplate,
     ) -> Vec2 {
-        let [w, h] = template.default_size_array();
+        let [w, h] = BlueprintPaint::creation_size(template);
         let mut blocked = Vec::new();
         for n in &document.nodes {
             let r = self.node_rect(n, Vec2::ZERO, 1.);
@@ -448,6 +448,13 @@ impl View {
             let row = BlueprintPaint::value_rect(drawn, pos, origin, scale)
                 .filter(|rect| contains(*rect, point));
             let (node, value) = match row {
+                Some(row) if drawn.template == blueprint_editor::NodeTemplate::Boolean => {
+                    if contains(BlueprintPaint::boolean_switch_rect(row, scale), point) {
+                        (None, Some(id))
+                    } else {
+                        (Some(id), None)
+                    }
+                }
                 Some(row) if drawn.template == blueprint_editor::NodeTemplate::Branch => {
                     let track = BlueprintPaint::boolean_switch_rect(row, scale);
                     (None, contains(track, point).then_some(id))
@@ -595,7 +602,11 @@ impl View {
             if let Some(row) =
                 BlueprintPaint::value_rect(drawn, self.node_position(node), origin, scale)
             {
-                let (rect, radius) = if drawn.template == blueprint_editor::NodeTemplate::Branch {
+                let (rect, radius) = if matches!(
+                    drawn.template,
+                    blueprint_editor::NodeTemplate::Branch
+                        | blueprint_editor::NodeTemplate::Boolean
+                ) {
                     let track = BlueprintPaint::boolean_switch_rect(row, scale);
                     (track, track.height() * 0.5)
                 } else {

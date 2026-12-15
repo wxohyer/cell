@@ -23,6 +23,7 @@ struct NodeGeometry {
     position: Vec2,
     size: Vec2,
     projected_width: f32,
+    constant_size: Option<Vec2>,
     format_text_arguments: usize,
     dynamic_pins: Vec<PinDefinition>,
 }
@@ -95,6 +96,7 @@ impl GeometrySnapshot {
                     position: node.position,
                     size: node.size,
                     projected_width: BlueprintPaint::projected_size(node).x,
+                    constant_size: BlueprintPaint::constant_size(node),
                     format_text_arguments: node.format_text_arguments,
                     dynamic_pins: node.dynamic_pins.clone(),
                 })
@@ -169,6 +171,7 @@ impl NodeGeometry {
             && self.position == other.position
             && self.size == other.size
             && self.projected_width == BlueprintPaint::projected_size(other).x
+            && self.constant_size == BlueprintPaint::constant_size(other)
             && self.format_text_arguments == other.format_text_arguments
             && self.dynamic_pins == other.dynamic_pins
     }

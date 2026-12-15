@@ -7,6 +7,7 @@ use math::{Color32, Vec2};
 use crate::blueprint_theme::BlueprintCanvasTheme;
 
 mod compact;
+mod constant;
 mod debug;
 mod formula;
 mod grid;

@@ -988,9 +988,6 @@ impl CellEditor {
                 .canvas_geometry()
                 .filter(|g| g.context.asset == asset && g.bounds.width() > 0. && g.bounds.height() > 0.)
                 .ok_or("请先打开当前特效的内嵌蓝图画布")?;
-            let position = geometry
-                .screen_to_document(point)
-                .ok_or("请将特效对象拖放到右侧蓝图画布内")?;
             let effect = self
                 .particle_workbench
                 .inspector
@@ -1008,14 +1005,14 @@ impl CellEditor {
                     let emitter = effect.emitter(i).ok_or("粒子发射器已不存在")?;
                     (
                         scene_editor::effect_emitter_ref(asset, &emitter.id),
-                        format!("发射器 · {}", emitter.id.as_str()),
+                        emitter.id.as_str().to_owned(),
                     )
                 }
                 asset_preview::particle_editor::ParticleSelection::Anchor(i) => {
                     let anchor = effect.anchors.get(i).ok_or("特效锚点已不存在")?;
                     (
                         scene_editor::effect_anchor_ref(asset, &anchor.id),
-                        format!("锚点 · {}", anchor.id.as_str()),
+                        anchor.id.as_str().to_owned(),
                     )
                 }
                 asset_preview::particle_editor::ParticleSelection::System(i) => {
@@ -1023,12 +1020,12 @@ impl CellEditor {
                     if system.particles().is_some() {
                         (
                             scene_editor::effect_particle_system_ref(asset, &system.id),
-                            format!("粒子系统 · {}", system.name),
+                            system.name.clone(),
                         )
                     } else if system.fire().is_some() {
                         (
                             scene_editor::effect_fire_simulation_ref(asset, &system.id),
-                            format!("烟火模拟 · {}", system.name),
+                            system.name.clone(),
                         )
                     } else {
                         return Err("该系统暂不支持作为蓝图控制目标".into());
@@ -1043,11 +1040,14 @@ impl CellEditor {
                     }
                     (
                         scene_editor::effect_fire_emitter_ref(asset, &system.id, &obj.id),
-                        format!("烟火发射器 · {}", obj.name),
+                        obj.name.clone(),
                     )
                 }
                 _ => return Err("该节点暂不支持作为蓝图控制目标".into()),
             };
+            let position = geometry
+                .binding_drop_origin(point, &label)
+                .ok_or("请将特效对象拖放到右侧蓝图画布内")?;
             let context = geometry.context;
             let request = cell_semantics::SemanticActionRequest {
                 request_id: cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator),

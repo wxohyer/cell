@@ -29,6 +29,17 @@ pub struct CanvasGeometry {
 }
 
 impl CanvasGeometry {
+    /// Center the compact GetBinding capsule on the hierarchy drop.
+    pub fn binding_drop_origin(self, point: Vec2, label: &str) -> Option<Vec2> {
+        self.screen_to_document(point).map(|point| {
+            crate::blueprint_paint::BlueprintPaint::variable_drop_origin(
+                blueprint_editor::NodeTemplate::GetBinding,
+                label,
+                point,
+            )
+        })
+    }
+
     pub fn screen_to_document(self, point: Vec2) -> Option<Vec2> {
         (self.bounds.width() > 0.
             && self.bounds.height() > 0.

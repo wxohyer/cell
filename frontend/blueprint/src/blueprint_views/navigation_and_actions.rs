@@ -445,7 +445,6 @@ impl BlueprintViews {
         let Some(target) = document.node(node) else {
             return false;
         };
-        let center = target.position + target.size * 0.5;
         let mut focused = false;
         for id in ids {
             // Focusing a node may expose or replace the group navigation controls.
@@ -481,12 +480,8 @@ impl BlueprintViews {
                 view.sync_organization_controls();
                 let (origin, scale) = view.transform(&document);
                 let visible_center = (view.bounds.min + view.bounds.max) * 0.5;
-                let node_center = if BlueprintPaint::is_get(target) {
-                    let rect = view.node_rect(target, origin, scale);
-                    (rect.min + rect.max) * 0.5
-                } else {
-                    origin + center * scale
-                };
+                let rect = view.node_rect(target, origin, scale);
+                let node_center = (rect.min + rect.max) * 0.5;
                 view.camera.pan += visible_center - node_center;
                 view.dirty = true;
                 focused = true;

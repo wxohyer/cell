@@ -100,7 +100,16 @@ fn immediate_press_drag_event_batch_matrix() {
         for selected in [false, true] {
             for zoom in [0.6, 1.] {
                 for batch in 0..4 {
-                    let (views, mut runtime, graph, node) = fixture(selected, zoom);
+                    let (views, mut runtime, graph, node) = if area == "value" {
+                        fixture(selected, zoom)
+                    } else {
+                        fixture_with_template(
+                            selected,
+                            zoom,
+                            blueprint_editor::NodeTemplate::PrintString,
+                            false,
+                        )
+                    };
                     let g = views.canvas_geometry().unwrap();
                     let original = graph.node(node).unwrap().position;
                     let point = match area {
@@ -636,4 +645,49 @@ fn hovering_a_get_node_follows_the_pill_at_high_zoom() {
     assert!((outline.data[0] - rect.width() * 0.5).abs() < 0.001);
     assert!((outline.data[1] - rect.height() * 0.5).abs() < 0.001);
     assert_eq!(outline.data[2], outline.data[1], "full pill radius");
+}
+
+#[test]
+fn constant_inline_editor_at_189_percent_stays_inside_card_and_escape_cancels() {
+    let (views, mut runtime, graph, node) = fixture(false, 1.892);
+    let point = value_point(&views, &graph, node);
+    let mut input = UiInputCollector::default();
+    click(&mut runtime, &mut input, point);
+    fresh_first_click(&mut runtime, node, point);
+    click(&mut runtime, &mut input, point);
+    let canvas = view(&runtime);
+    let geometry = views.canvas_geometry().unwrap();
+    let card = canvas.node_rect(graph.node(node).unwrap(), geometry.origin, geometry.scale);
+    let field = canvas.inline_editor.field_input.bounds();
+    assert!(canvas.inline_editor.field.is_some());
+    assert!(field.min.x > card.min.x && field.max.x < card.max.x);
+    assert!(field.min.y > card.min.y && field.max.y < card.max.y);
+    input.key_input(input::UiInputKey::Escape, true, false);
+    input.key_input(input::UiInputKey::Escape, false, false);
+    frame(&mut runtime, &mut input);
+    assert!(view(&runtime).inline_editor.field.is_none());
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn boolean_card_body_drag_moves_without_toggling() {
+    let (views, mut runtime, graph, node) =
+        fixture_with_template(false, 1.892, blueprint_editor::NodeTemplate::Boolean, false);
+    let g = views.canvas_geometry().unwrap();
+    let original = graph.node(node).unwrap().position;
+    let point = g.origin + (original + Vec2::new(12., 14.)) * g.scale;
+    let mut input = UiInputCollector::default();
+    input.pointer_moved(point);
+    input.primary_pressed();
+    frame(&mut runtime, &mut input);
+    input.pointer_moved(point + Vec2::new(48., 20.));
+    frame(&mut runtime, &mut input);
+    assert!(views.take_edit_actions().is_empty());
+    input.primary_released();
+    frame(&mut runtime, &mut input);
+    assert!(matches!(
+        views.take_edit_actions().as_slice(),
+        [BlueprintEditAction { kind: BlueprintEditKind::Move { node: id, .. }, .. }] if *id == node
+    ));
+    assert_eq!(graph.node(node).unwrap().position, original);
 }

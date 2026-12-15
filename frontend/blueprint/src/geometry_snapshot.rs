@@ -21,6 +21,7 @@ struct NodeGeometry {
     template: NodeTemplate,
     position: Vec2,
     size: Vec2,
+    constant_size: Option<Vec2>,
     format_text_arguments: usize,
     dynamic_pins: Vec<PinDefinition>,
 }
@@ -92,6 +93,7 @@ impl GeometrySnapshot {
                     template: node.template,
                     position: node.position,
                     size: node.size,
+                    constant_size: crate::blueprint_paint::BlueprintPaint::constant_size(node),
                     format_text_arguments: node.format_text_arguments,
                     dynamic_pins: node.dynamic_pins.clone(),
                 })
@@ -165,6 +167,7 @@ impl NodeGeometry {
             && self.template == other.template
             && self.position == other.position
             && self.size == other.size
+            && self.constant_size == crate::blueprint_paint::BlueprintPaint::constant_size(other)
             && self.format_text_arguments == other.format_text_arguments
             && self.dynamic_pins == other.dynamic_pins
     }

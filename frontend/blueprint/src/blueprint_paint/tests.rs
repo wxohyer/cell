@@ -50,7 +50,7 @@ fn analytic_data_pin_keeps_its_hit_center_radius_color_and_stroke_at_every_zoom(
 #[test]
 fn selected_node_has_distinct_perimeter_and_inset_header() {
     let mut document = BlueprintEditor::new();
-    let id = document.add_node(NodeTemplate::Float, Vec2::new(12., 34.));
+    let id = document.add_node(NodeTemplate::PrintString, Vec2::new(12., 34.));
     let node = document.node(id).unwrap();
     let mut font = eui::FontAtlas::default();
     let normal_perimeter = crate::blueprint_theme::CanvasColors::default().outline();

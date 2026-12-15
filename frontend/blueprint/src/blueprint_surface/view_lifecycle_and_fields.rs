@@ -607,11 +607,29 @@ impl View {
         self.dirty = true;
         true
     }
+    fn inline_constant(&self, field: FieldLease) -> bool {
+        field.field == Field::Value
+            && self
+                .inline_editor
+                .field_inline
+                .is_some_and(|r| r.height() >= 20. && r.width() >= 64.)
+            && self
+                .state
+                .borrow()
+                .author
+                .document
+                .as_ref()
+                .and_then(|doc| doc.node(field.node))
+                .is_some_and(|node| BlueprintPaint::constant_size(node).is_some())
+    }
+
     pub(super) fn arrange_field(&mut self) {
         if let (Some(anchor), Some(field)) = (self.inline_editor.field_inline, self.inline_editor.field) {
-            // 打印文本在原行编辑。其它节点继续使用固定屏幕尺寸的浮层。
-            let in_place = field.field == Field::PrintText;
-            let width = if in_place {
+            let constant = self.inline_constant(field);
+            let in_place = field.field == Field::PrintText || constant;
+            let width = if constant {
+                anchor.width().min(184.)
+            } else if in_place {
                 anchor.width().max(120.)
             } else {
                 match self.field_kind(field).unwrap_or(FieldEditorKind::Text) {
@@ -633,7 +651,7 @@ impl View {
             } else {
                 32.
             };
-            let mut min = if in_place {
+            let mut min = if in_place && !constant {
                 anchor.min
             } else {
                 (anchor.min + anchor.max - Vec2::new(width, height)) * 0.5
@@ -846,7 +864,7 @@ impl View {
         let Some(field) = self.inline_editor.field.filter(|_| self.inline_editor.field_inline.is_some()) else {
             return;
         };
-        if field.field == Field::PrintText {
+        if field.field == Field::PrintText || self.inline_constant(field) {
             renderer.render_widget(&self.inline_editor.field_input);
             return;
         }

@@ -183,6 +183,9 @@ impl BlueprintPaint {
     }
 
     pub(crate) fn compact_size(node: &BlueprintNode) -> Option<Vec2> {
+        if let Some(size) = Self::constant_size(node) {
+            return Some(size);
+        }
         if Self::is_set(node) {
             return Some(Vec2::new(node.size.x.min(174.), 62.));
         }
@@ -216,9 +219,12 @@ impl BlueprintPaint {
             colors.palette.muted
         };
         let set = Self::is_set(node);
+        if selected && Self::constant_width(node.template).is_some() {
+            Self::constant_glow(colors, renderer, rect, scale);
+        }
         renderer.draw_rounded_rect_with_shadow(
             rect,
-            if set { 9. } else { 12. } * scale,
+            Self::node_corner_radius(node, rect, scale),
             Some(if node.enabled {
                 colors.palette.surface
             } else {
@@ -235,6 +241,10 @@ impl BlueprintPaint {
                 color: colors.shadow(88),
             }),
         );
+        if Self::constant_size(node).is_some() {
+            Self::draw_constant(colors, renderer, node, rect, scale, None);
+            return;
+        }
         if set {
             let name = title
                 .and_then(|s| s.strip_prefix("Set "))

@@ -177,7 +177,7 @@ impl View {
         let template = self
             .literal_template(lease, pin, value)
             .ok_or("请输入有效数值")?;
-        let [w, h] = template.default_size_array();
+        let [w, h] = BlueprintPaint::creation_size(template);
         let desired = node.position + Vec2::new(-w - 48., if index == 0 { -h - 4. } else { 12. });
         let position = self.free_node_position(document, desired, template);
         Ok(BlueprintEditKind::CreateConnected {

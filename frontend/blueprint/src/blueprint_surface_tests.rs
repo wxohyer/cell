@@ -3314,7 +3314,8 @@ mod tests {
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
         let (origin, scale) = view.transform(&graph);
         let node = graph.node(second).unwrap();
-        let projected = origin + (node.position + node.size * 0.5) * scale;
+        let rect = view.node_rect(node, origin, scale);
+        let projected = (rect.min + rect.max) * 0.5;
         let visible_center = (view.bounds.min + view.bounds.max) * 0.5;
         assert!((projected - visible_center).length() < 0.001);
         assert_eq!(views.take_actions(), vec![Some(second)]);
@@ -4008,7 +4009,7 @@ mod tests {
                 assert!(views.take_edit_actions().is_empty());
             }
             pointer_event(&mut scene, point, PointerEventKind::Down, false);
-            if template == NodeTemplate::Branch {
+            {
                 let view = scene.root().as_any().downcast_ref::<View>().unwrap();
                 assert!(matches!(
                     view.interaction.gesture,

@@ -107,7 +107,11 @@ impl WireHitCache {
             .nodes
             .iter()
             .filter(|n| crate::organization_view::node_visible(document, scope, n.id))
-            .map(|n| Rect::from_min_max(position(n) * scale, (position(n) + n.size) * scale))
+            .map(|n| {
+                let min = position(n) * scale;
+                let size = BlueprintPaint::compact_size(n).unwrap_or(n.size);
+                Rect::from_min_max(min, min + size * scale)
+            })
             .collect();
         self.nodes.extend(
             document

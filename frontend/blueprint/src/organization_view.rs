@@ -14,6 +14,8 @@ pub fn same_node_geometry(
         && a.template == b.template
         && a.position == b.position
         && a.size == b.size
+        && crate::blueprint_paint::BlueprintPaint::constant_size(a)
+            == crate::blueprint_paint::BlueprintPaint::constant_size(b)
         && a.format_text_arguments == b.format_text_arguments
         && a.dynamic_pins == b.dynamic_pins
 }

@@ -127,7 +127,7 @@ fn accepted_reference_progresses_past_due_capability_retry_without_new_input() {
     port.result_page_limit.store(4096, Ordering::SeqCst);
 
     // First prove the exclusion is a real worker ownership rule, using the same
-    // production capability TaskHost while an actual accepted Reference waits.
+    // production capability TaskHost. The author command queues until it drains.
     let gate = Arc::new(CapabilityGate::default());
     let _release_on_panic = ReleaseCapability(gate.clone());
     *port.capability_gate.lock().unwrap() = Some(gate.clone());
@@ -148,15 +148,29 @@ fn accepted_reference_progresses_past_due_capability_retry_without_new_input() {
     let outcome = title_edit(&mut controller, node, &first_title);
     assert!(outcome.error_code.is_none(), "{outcome:?}");
     let first_request = controller.blueprint_author.feedback_submission.unwrap().0;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while controller.blueprint_author.receipt_delivery.is_none() {
+    // Holding the read must prevent dispatch, not just defer receipt reads.
+    for _ in 0..8 {
         poll_record(&mut controller, &mut requests);
-        assert!(
-            Instant::now() < deadline,
-            "the actual command did not return a Reference"
-        );
-        std::thread::sleep(Duration::from_millis(1));
+        assert!(controller.blueprint_capabilities.worker_pending());
+        assert!(controller.blueprint_author.queued_edit.is_some());
+        assert!(controller.blueprint_author.receipt_delivery.is_none());
+        assert!(controller.start_scene_refresh().is_none());
+        assert_eq!(port.accepts.load(Ordering::SeqCst), accepts);
+        assert_eq!(session.edit_cursor().unwrap(), before);
+        assert!(requests.is_empty());
     }
+    gate.release();
+    *port.capability_gate.lock().unwrap() = None;
+    assert!(wait_for_projection(
+        &mut controller,
+        ProjectEditCursor {
+            seq: before.seq + 1,
+            ..before
+        },
+        node,
+        &first_title,
+        &mut requests,
+    ));
     let first_receipt = port
         .accepted_receipts
         .lock()
@@ -176,45 +190,6 @@ fn accepted_reference_progresses_past_due_capability_retry_without_new_input() {
     );
     assert_eq!(first_receipt.from, before);
     assert_eq!(first_receipt.to.seq, before.seq + 1);
-    let pending = controller
-        .blueprint_author
-        .receipt_delivery
-        .as_ref()
-        .unwrap();
-    assert_eq!(pending.receipt.command_id, first_receipt.command_id);
-    assert!(ProjectSessionHandle::ptr_eq(&pending.session, &session));
-    assert!(controller.blueprint_capabilities.worker_pending());
-    for _ in 0..8 {
-        poll_record(&mut controller, &mut requests);
-        assert!(controller.start_scene_refresh().is_none());
-        assert_eq!(
-            controller
-                .blueprint_author
-                .receipt_delivery
-                .as_ref()
-                .unwrap()
-                .offset,
-            0
-        );
-    }
-    assert!(
-        !port
-            .result_pages
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(source, _, _)| source == first_source),
-        "an actual capability worker must exclude receipt page reads"
-    );
-    gate.release();
-    *port.capability_gate.lock().unwrap() = None;
-    assert!(wait_for_projection(
-        &mut controller,
-        first_receipt.to,
-        node,
-        &first_title,
-        &mut requests
-    ));
     assert_original_pages(&port, first_source);
     assert_eq!(requests, [first_request]);
     assert_eq!(port.accepts.load(Ordering::SeqCst), accepts + 1);
@@ -344,7 +319,7 @@ fn single_page_reference_returns_its_completed_progress_with_the_original_ack() 
     let before = session.edit_cursor().unwrap();
     let history = session.history_state().unwrap();
     let accepts = port.accepts.load(Ordering::SeqCst);
-    let title = format!("S2 single page {}", "单".repeat(2048));
+    let title = format!("S2 single page {}", "单".repeat(1536));
     let dispatched = title_edit(&mut controller, node, &title);
     assert!(dispatched.error_code.is_none(), "{dispatched:?}");
     let (request, context, _, _) = controller.blueprint_author.feedback_submission.unwrap();
@@ -367,7 +342,7 @@ fn single_page_reference_returns_its_completed_progress_with_the_original_ack() 
         std::thread::sleep(Duration::from_millis(1));
     };
     // Check the actual causal precondition before judging the status: this must
-    // be a real Reference drained in its first 64KiB page by that same poll.
+    // be a real Reference drained in one page, including JSON byte-array overhead.
     let receipt = port
         .accepted_receipts
         .lock()

@@ -57,6 +57,10 @@ fn build_persistent_ui_from_archive(
     AssetId,
     blueprint_editor::LibraryCatalogEntry,
 ) {
+    build_from_archive_in_fixture(archive, ui_mount_fixture())
+}
+
+fn ui_mount_fixture() -> (tempfile::TempDir, ProjectController, AssetId) {
     let (directory, mut controller, _) = fixture();
     let created = controller.create_asset(None, ProjectAssetTemplate::Ui);
     assert!(created.error_code.is_none(), "{created:?}");
@@ -93,7 +97,120 @@ fn build_persistent_ui_from_archive(
     }
     settle(&mut controller);
     assert_eq!(controller.blueprint_snapshot().unwrap().graph, graph);
-    build_from_archive_in_fixture(archive, (directory, controller, asset))
+    (directory, controller, asset)
+}
+
+#[test]
+fn ui_package_call_validates_exact_source_and_restores_dependency_with_document() {
+    let (directory, mut controller, asset) = ui_mount_fixture();
+    let entry = super::sync_number_tests::import_sync_number(
+        &mut controller,
+        e3::release(e3::Program::Identity).archive,
+    );
+    let package = entry.package_source.unwrap();
+    let pin = blueprint_editor::function_library::package_source_reference(package);
+    let snapshot = controller.blueprint_snapshot().unwrap();
+    let session = controller.session.as_ref().unwrap().clone();
+    let documents = session.document_session().unwrap();
+    let current = || documents.current_open_document(asset).unwrap();
+    let before = current();
+    assert!(!before.working.referenced_assets().contains(&pin));
+    let history = controller.document_history_for_test();
+    let create = |entry| BlueprintEditKind::CreateLibraryCall {
+        entry,
+        position: math::Vec2::new(300., 120.),
+    };
+    let review = |entry| {
+        let plan = blueprint_editor::author_commands::BlueprintAuthorPlan::from_kind_for_graph(
+            asset,
+            snapshot.graph,
+            &snapshot.document,
+            create(entry),
+        )
+        .unwrap()
+        .unwrap();
+        pollster::block_on(documents.prepare_document_command(
+            before.baseline,
+            cell_id::SystemIdGenerator.generate(),
+            ProjectCommand::ApplySemanticAction {
+                asset,
+                request: SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target: plan.target,
+                    operation: plan.operation.parse().unwrap(),
+                    arguments: plan.arguments,
+                    expected_revision: Some(snapshot.document_revision),
+                    dry_run: false,
+                },
+            },
+        ))
+    };
+    let mut foreign = entry.clone();
+    foreign.package_source.as_mut().unwrap().project = asset.into_raw();
+    let error = review(foreign).err().expect("foreign project accepted");
+    assert_eq!(error.code(), ProjectSessionErrorCode::InvalidRequest);
+    assert!(
+        error
+            .provider_message()
+            .contains("function package source project"),
+        "{error:?}"
+    );
+    let preview = review(entry.clone()).unwrap();
+    assert!(
+        preview
+            .preview()
+            .changes
+            .iter()
+            .any(|change| matches!(change,
+        cell_project::ProjectChange::Semantic { diff, .. } if !diff.changes.is_empty()))
+    );
+    drop(preview);
+    assert_eq!(current().baseline, before.baseline);
+    assert_eq!(controller.document_history_for_test(), history);
+
+    edit(&mut controller, create(entry));
+    let accepted = current();
+    assert!(accepted.working.referenced_assets().contains(&pin));
+    assert_eq!(
+        controller.document_history_for_test().undo_len,
+        history.undo_len + 1
+    );
+    for (action, expected) in [
+        (ProjectExplorerAction::Undo, &before),
+        (ProjectExplorerAction::Redo, &accepted),
+    ] {
+        let result = controller.handle(PROJECT_BROWSER_SOURCE_ID, action);
+        assert!(result.error_code.is_none(), "{result:?}");
+        settle(&mut controller);
+        assert_eq!(
+            current().working.referenced_assets(),
+            expected.working.referenced_assets()
+        );
+        assert_eq!(current().working.encode(), expected.working.encode());
+    }
+    let saved = controller.save_project();
+    assert!(saved.error_code.is_none(), "{saved:?}");
+    settle(&mut controller);
+    crate::project_controller::tests::retire_controller_for_reopen(controller, session);
+    let mut reopened = ProjectController::new();
+    let opened = reopened.open_project(ProjectSelection::NativePath(
+        directory
+            .path()
+            .join("Blueprint.cell")
+            .to_string_lossy()
+            .into_owned(),
+    ));
+    assert!(opened.error_code.is_none(), "{opened:?}");
+    settle(&mut reopened);
+    let documents = reopened
+        .session
+        .as_ref()
+        .unwrap()
+        .document_session()
+        .unwrap();
+    let cold = pollster::block_on(documents.open_saved_document(asset)).unwrap();
+    assert!(cold.working.referenced_assets().contains(&pin));
+    assert_eq!(cold.working.encode(), accepted.working.encode());
 }
 
 fn with_input_variable(
@@ -208,7 +325,7 @@ fn authority(controller: &ProjectController) -> Authority {
     .unwrap();
     (
         body,
-        session.history_state().unwrap(),
+        controller.document_history_for_test(),
         session.author_cursor().unwrap(),
     )
 }

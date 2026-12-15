@@ -1033,6 +1033,34 @@ fn one_busy_after_real_accept_retries_only_projection_without_whole_body_work() 
         terminal_errors.push(format!("{immediate:?}"));
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    // Capture the whole operation. Separate the command's validation and codec
+    // work from the retry at the first Busy read of the accepted lease.
+    while port.busy_hits.load(Ordering::SeqCst) == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing accepted lease read: {outcomes:?}"
+        );
+        if let Some(result) = controller.poll_async() {
+            assert!(
+                result.error_code.is_none()
+                    || result.error_code
+                        == Some(ProjectControllerErrorCode::Session(
+                            ProjectSessionErrorCode::Busy
+                        )),
+                "{result:?}"
+            );
+            outcomes.push(format!("{result:?}"));
+        }
+        std::thread::yield_now();
+    }
+    assert!(
+        controller
+            .blueprint_author
+            .pending_local_projection
+            .is_some()
+    );
+    let accepted_definition = definition.snapshot();
+    let accepted_blueprint = blueprint.snapshot();
     let mut projected = false;
     while std::time::Instant::now() < deadline {
         if let Some(outcome) = controller.poll_async() {
@@ -1099,23 +1127,21 @@ fn one_busy_after_real_accept_retries_only_projection_without_whole_body_work() 
     );
     assert_eq!((image_delta, full_delta), (0, 0));
     assert_eq!(
-        (
-            definition_work.full_clone_calls,
-            definition_work.full_validate_calls
-        ),
-        (0, 0)
+        definition_work, accepted_definition,
+        "retry repeated definition work"
     );
     assert_eq!(
+        blueprint_work, accepted_blueprint,
+        "retry repeated codec work"
+    );
+    assert_eq!(definition_work.full_clone_calls, 0);
+    assert_eq!(
         (
-            blueprint_work.document_decodes,
-            blueprint_work.document_encodes,
-            blueprint_work.typed_decode_attempts,
-            blueprint_work.typed_encode_attempts,
             blueprint_work.graph_projection_clones,
             blueprint_work.graph_projection_clone_nodes,
             blueprint_work.graph_projection_clone_edges
         ),
-        (0, 0, 0, 0, 0, 0, 0)
+        (0, 0, 0)
     );
     assert_eq!(
         (

@@ -29,6 +29,11 @@ UI 树与 Inspector 通过当前租约读取这些记录，保存、导出、运
 | 行为声明、事件、Slot 与单图编辑 | 宿主持有 Attachment、Slot 及目标映射，Blueprint 持有当前 Definition。声明和图记录可以与 Slot 变更在同一命令中接受。`behavior.graph_actions` 以单图为边界，最多 1024 个普通操作，用局部别名引用前一步新生对象。 |
 | `ui.plot_curve_create/set/remove` | 创建只提交曲线参数，由确认命令分配 SeriesId。更新和删除要求同一 Plot 上的存活 SeriesId。函数 purity、输入／输出端口和参数变量按当前 Definition 检查。 |
 
+v3 文档工程的内嵌图通过 `blueprint.library_call_create` 创建外部函数调用。Project 按包的
+资源身份和保存版本授权读取，Blueprint 校验项目、函数契约与实现摘要，UI 用同一命令更新
+附件和精确依赖。该资源操作会重建所选 UI 的作者根，只替换发生变化的附件页组。
+撤销和重做同时恢复调用与依赖。执行仍需[本次会话授权](../../app/cell_editor/docs/function-libraries.md)。
+
 控件输入先形成 Draft。GUI、CLI 和 Agent 在确认时提交同一个 Project Command。接受后通过
 作者租约或返回的双向 Diff 回显。权限、作者修订、撤销／重做、恢复同步和保存发布由
 ProjectSession 管理。未保存的 Accepted 数据可供继续编辑或运行，RecoverySynced 与 Saved

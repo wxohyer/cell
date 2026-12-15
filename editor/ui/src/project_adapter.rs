@@ -296,6 +296,40 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         crate::paged_author::project::prepare_edit(self, asset, revision, source, pages, request)
     }
 
+    fn supports_resource_action(&self, request: &SemanticActionRequest) -> bool {
+        request.operation.as_str() == "blueprint.library_call_create"
+            && !matches!(
+                request.arguments.get("blueprint.package_source"),
+                None | Some(SemanticValue::Null)
+            )
+    }
+
+    fn resource_action_sources(
+        &self,
+        _source: &dyn cell_project::ProjectDomainWorkingState,
+        request: &SemanticActionRequest,
+    ) -> Result<Vec<cell_project::ProjectDomainAssetReference>, ProjectCommandError> {
+        let package = blueprint_editor::function_library::request_package_source(request)?
+            .ok_or_else(|| invalid("UI library creation requires an exact package source"))?;
+        Ok(vec![
+            blueprint_editor::function_library::package_source_reference(package),
+        ])
+    }
+
+    fn prepare_document_resource_page_changes(
+        &self,
+        revision: u64,
+        source: &std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>,
+        pages: &cell_project::ProjectDocumentPages,
+        request: &SemanticActionRequest,
+        context: &cell_project::ProjectDomainPrepareContext,
+        sources: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDocumentPageChanges, ProjectCommandError> {
+        crate::paged_author::project::prepare_library_call(
+            self, revision, source, pages, request, context, sources,
+        )
+    }
+
     fn prepare_document_page_changes(
         &self,
         asset: AssetId,

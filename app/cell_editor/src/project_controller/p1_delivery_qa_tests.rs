@@ -204,12 +204,12 @@ fn complete_page_integrity_and_permanent_failures_preserve_accepted_header_witho
 }
 
 #[test]
-fn p1_five_registered_domain_hooks_accept_real_legacy_blueprint_deltas() {
+fn p1_five_domain_hooks_validate_current_typed_deltas() {
     use cell_project::ProjectDomainAdapter;
     use cell_semantics::{SemanticActionRequest, SemanticValue};
     let mut ids = SequenceIdGenerator::new(985_200_000);
     let asset: db::AssetId = ids.generate();
-    let producer = blueprint_editor::BlueprintProjectAdapter::new();
+    let producer = crate::project_controller::tests::prepared_blueprint_adapter();
     let mut document =
         blueprint_editor::decode_program(&producer.create_document(asset).unwrap()).unwrap();
     let node = ids.generate();
@@ -225,10 +225,44 @@ fn p1_five_registered_domain_hooks_accept_real_legacy_blueprint_deltas() {
     let adapters: Vec<Arc<dyn ProjectDomainAdapter>> = vec![
         Arc::new(blueprint_editor::BlueprintProjectAdapter::new()),
         Arc::new(blueprint_editor::BlueprintLibraryProjectAdapter::new()),
-        Arc::new(ui_editor::UiProjectAdapter::new()),
         Arc::new(scene_editor::SceneProjectAdapter::new()),
         Arc::new(scene_editor::PrefabProjectAdapter::new()),
     ];
+    let ui =
+        crate::project_controller::tests::prepared_test_adapter(ui_editor::UiProjectAdapter::new());
+    let layout = ui
+        .open_working_state(asset, &ui.create_layout_document(asset).unwrap())
+        .unwrap()
+        .unwrap();
+    let rename = SemanticActionRequest {
+        request_id: ids.generate(),
+        target: ui_editor::UiProjectAdapter::widget_reference(
+            asset,
+            ui_editor::UiProjectAdapter::initial_root(asset),
+        ),
+        operation: "ui.property_set".parse().unwrap(),
+        arguments: [
+            (
+                "ui.property_name".parse().unwrap(),
+                SemanticValue::Text("name".into()),
+            ),
+            (
+                "ui.property_value".parse().unwrap(),
+                SemanticValue::Text("Renamed".into()),
+            ),
+        ]
+        .into(),
+        expected_revision: Some(0),
+        dry_run: false,
+    };
+    let edit = layout.prepare_action(asset, 0, &rename).unwrap().unwrap();
+    ui.validate_persisted_delta(asset, layout.schema(), &edit.delta)
+        .unwrap();
+    assert!(
+        ui.validate_persisted_delta(asset, "qa.wrong.schema", &edit.delta)
+            .is_err()
+    );
+
     let target = blueprint_editor::node_semantic_ref(
         asset.into_raw(),
         blueprint_editor::GraphTarget::Definition {
@@ -261,7 +295,7 @@ fn p1_five_registered_domain_hooks_accept_real_legacy_blueprint_deltas() {
                 ),
                 (
                     "blueprint.property_value".parse().unwrap(),
-                    SemanticValue::Text("Legacy title".into()),
+                    SemanticValue::Text("Current title".into()),
                 ),
             ]
             .into(),
@@ -276,8 +310,12 @@ fn p1_five_registered_domain_hooks_accept_real_legacy_blueprint_deltas() {
             dry_run: false,
         };
         let prepared = root.prepare_action(asset, 0, &request).unwrap().unwrap();
-        // The producer is the actual established program reducer. These codecs
-        // share the current nested BP delta schema; host replay remains a separate gate.
+        // UI history requires an owning typed effect. A naked program delta
+        // must not be admitted even though the other adapters embed that codec.
+        assert!(
+            ui.validate_persisted_delta(asset, layout.schema(), &prepared.delta)
+                .is_err()
+        );
         for adapter in &adapters {
             let schema = adapter.working_state_schema().unwrap();
             adapter

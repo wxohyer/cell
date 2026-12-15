@@ -9,17 +9,7 @@ fn imported_fixture() -> (
     AssetId,
     Vec<blueprint_editor::LibraryCatalogEntry>,
 ) {
-    import_into(fixture())
-}
-
-fn import_into(
-    (directory, mut controller, asset): (tempfile::TempDir, ProjectController, AssetId),
-) -> (
-    tempfile::TempDir,
-    ProjectController,
-    AssetId,
-    Vec<blueprint_editor::LibraryCatalogEntry>,
-) {
+    let (directory, mut controller, asset) = fixture();
     let project = controller.current_project_id().unwrap();
     let (_, revision, _) = controller.application_run_source().unwrap();
     let result = controller.import_function_package(
@@ -403,15 +393,11 @@ fn m6a_actual_app_default_propagate_still_faults_without_printing_success() {
     assert_eq!(errors[0].field.as_deref(), Some("message"));
 }
 
-/// The product Bridge uses this exact Desktop ProjectSessionPort preparation
-/// path. Both an accepted draft and a cold saved package must resolve the same
-/// original source closure before classifying the author's mode as unchanged.
-#[cfg(feature = "memory-authoring-test")]
+/// Both the accepted document and the reopened Saved version must preserve
+/// the exact package source and classify an unchanged error mode as a no-op.
 #[test]
 fn real_imported_package_same_mode_review_is_empty_before_apply() {
-    let (temp, host) = crate::project_controller::tests::session_controller_fixture("Blueprint");
-    let (directory, mut controller, asset, entries) =
-        import_into(open_blueprint_fixture(temp, host));
+    let (directory, mut controller, asset, entries) = imported_fixture();
     let entry = entries
         .into_iter()
         .find(|entry| entry.reference.identity.function_id == "fail")
@@ -428,10 +414,13 @@ fn real_imported_package_same_mode_review_is_empty_before_apply() {
     let source = controller.session.as_ref().unwrap().clone();
     crate::project_controller::tests::retire_controller_for_reopen(controller, source);
     let mut reopened = ProjectController::new();
-    let opened = reopened.open_session_project_for_test(
-        &directory.path().join("Blueprint.cell"),
-        ProjectAccessMode::Writable,
-    );
+    let opened = reopened.open_project(ProjectSelection::NativePath(
+        directory
+            .path()
+            .join("Blueprint.cell")
+            .to_string_lossy()
+            .into_owned(),
+    ));
     assert!(opened.error_code.is_none(), "{opened:?}");
     settle(&mut reopened);
     reopened.open_document(project, asset);
@@ -440,33 +429,21 @@ fn real_imported_package_same_mode_review_is_empty_before_apply() {
     assert_real_imported_mode_review(&reopened, asset, node);
 }
 
-#[cfg(feature = "memory-authoring-test")]
 fn assert_real_imported_mode_review(controller: &ProjectController, asset: AssetId, node: NodeId) {
     use cell_id::IdGeneratorExt;
-    let snapshot = controller.blueprint_snapshot().unwrap().clone();
-    let session = controller.session.as_ref().unwrap().clone();
-    // The preceding author receipt can settle before its disposable readers
-    // release the real Session gate. Retry only this immutable cursor query;
-    // the reviewed command below still uses the one captured source/baseline.
-    let cursor = pollster::block_on(crate::run_input::read_with_backoff(
-        &OperationContext::default(),
-        || std::future::ready(session.edit_cursor()),
-    ))
-    .unwrap_or_else(|error| {
-        panic!(
-            "capture review cursor admission failed: {error:?}; {}",
-            controller.source_busy_observation_for_test()
-        )
-    });
-    let before = session
-        .session_author_image(
-            controller.current_project_id().unwrap(),
-            asset,
-            snapshot.project_revision,
-            cursor,
-            8 * 1024 * 1024,
-        )
-        .unwrap();
+    let snapshot = controller.blueprint_snapshot().unwrap();
+    let session = controller.session.as_ref().unwrap();
+    let documents = session.document_session().unwrap();
+    let before = documents.current_open_document(asset).unwrap();
+    assert_eq!(
+        before.baseline.project_revision(),
+        snapshot.project_revision
+    );
+    assert_eq!(
+        before.baseline.document_revision(),
+        snapshot.document_revision
+    );
+    let history = documents.document_history(before.baseline).unwrap();
     let prepare = |mode| {
         let plan = blueprint_editor::author_commands::BlueprintAuthorPlan::from_kind_for_graph(
             asset,
@@ -476,7 +453,8 @@ fn assert_real_imported_mode_review(controller: &ProjectController, asset: Asset
         )
         .unwrap()
         .unwrap();
-        pollster::block_on(session.prepare_session_edit(
+        pollster::block_on(documents.prepare_document_command(
+            before.baseline,
             cell_id::SystemIdGenerator.generate(),
             ProjectCommand::ApplySemanticAction {
                 asset,
@@ -489,9 +467,6 @@ fn assert_real_imported_mode_review(controller: &ProjectController, asset: Asset
                     dry_run: false,
                 },
             },
-            "Real imported package mode review".into(),
-            snapshot.project_revision,
-            cursor,
         ))
         .unwrap()
     };
@@ -512,27 +487,16 @@ fn assert_real_imported_mode_review(controller: &ProjectController, asset: Asset
         "same-mode is no-op, not a dirty/revision prediction: {:?}",
         reviewed.preview().changes
     );
-    assert_eq!(session.edit_cursor().unwrap(), cursor);
-    // Only the controlled test project applies the verified no-op. The live
-    // product's faulty prepare was never applied during investigation.
-    let accepted = pollster::block_on(session.apply_prepared_session_edit(reviewed)).unwrap();
+    let receipt = pollster::block_on(documents.apply_prepared_document_command(reviewed)).unwrap();
     assert_eq!(
-        accepted.status,
-        cell_project::ProjectSessionEditStatus::AcceptedInSession
+        receipt.result.status,
+        cell_project::ProjectCommandStatus::Validated
     );
-    assert_eq!(accepted.from, cursor);
-    assert_eq!(accepted.to, cursor);
-    assert_eq!(session.edit_cursor().unwrap(), cursor);
-    let after = session
-        .session_author_image(
-            controller.current_project_id().unwrap(),
-            asset,
-            snapshot.project_revision,
-            cursor,
-            8 * 1024 * 1024,
-        )
-        .unwrap();
-    assert_eq!(after.document.revision, before.document.revision);
-    assert_eq!(after.document.dirty, before.document.dirty);
-    assert_eq!(after.document.bytes, before.document.bytes);
+    assert!(receipt.result.diff.changes.is_empty());
+    assert_eq!(receipt.baseline, before.baseline);
+    let after = documents.current_open_document(asset).unwrap();
+    assert_eq!(after.baseline, before.baseline);
+    assert_eq!(after.dirty, before.dirty);
+    assert!(Arc::ptr_eq(&after.working, &before.working));
+    assert_eq!(documents.document_history(after.baseline).unwrap(), history);
 }

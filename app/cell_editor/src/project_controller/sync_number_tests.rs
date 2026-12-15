@@ -72,17 +72,10 @@ pub(super) fn build_from_archive(
 ) {
     build_from_archive_in_fixture(archive, fixture())
 }
-/// Reuse the same formal import/author/save recipe with a real owning asset.
-pub(super) fn build_from_archive_in_fixture(
+pub(super) fn import_sync_number(
+    controller: &mut ProjectController,
     archive: Vec<u8>,
-    fixture: (tempfile::TempDir, ProjectController, AssetId),
-) -> (
-    tempfile::TempDir,
-    ProjectController,
-    AssetId,
-    blueprint_editor::LibraryCatalogEntry,
-) {
-    let (temp, mut controller, asset) = fixture;
+) -> blueprint_editor::LibraryCatalogEntry {
     let project = controller.current_project_id().unwrap();
     let (_, revision, _) = controller.application_run_source().unwrap();
     let result = controller.import_function_package(
@@ -95,7 +88,7 @@ pub(super) fn build_from_archive_in_fixture(
         },
     );
     assert!(result.error_code.is_none(), "{result:?}");
-    settle(&mut controller);
+    settle(controller);
     let (_, revision, _) = controller.application_run_source().unwrap();
     let catalog = pollster::block_on(
         crate::function_library_catalog::read_project_function_catalog(
@@ -106,7 +99,21 @@ pub(super) fn build_from_archive_in_fixture(
         ),
     )
     .unwrap();
-    let entry = catalog[0].entries[0].clone();
+    catalog[0].entries[0].clone()
+}
+
+/// Reuse the same formal import/author/save recipe with a real owning asset.
+pub(super) fn build_from_archive_in_fixture(
+    archive: Vec<u8>,
+    fixture: (tempfile::TempDir, ProjectController, AssetId),
+) -> (
+    tempfile::TempDir,
+    ProjectController,
+    AssetId,
+    blueprint_editor::LibraryCatalogEntry,
+) {
+    let (temp, mut controller, asset) = fixture;
+    let entry = import_sync_number(&mut controller, archive);
     let before = controller
         .blueprint_snapshot()
         .unwrap()
@@ -223,12 +230,25 @@ pub(super) fn build_from_archive_in_fixture(
     let outcome = controller.save_project();
     assert!(outcome.error_code.is_none(), "{outcome:?}");
     settle(&mut controller);
+    let graph = controller.blueprint_snapshot().unwrap().graph;
     let outcome = controller.set_selected_main_entrypoint(&[ProjectBrowserEntryRef {
         source_id: PROJECT_BROWSER_SOURCE_ID.into(),
         entry_key: eui_project::entry_key(&ProjectEntryRef::Asset { id: asset }),
     }]);
-    assert!(outcome.error_code.is_none(), "{outcome:?}");
+    // The project-level entrypoint command retires embedded view selections.
+    // Drain its receipt before requesting the original graph on the new baseline.
+    let outcomes = crate::project_controller::tests::drain_scene_tasks(&mut controller, outcome);
+    assert!(
+        outcomes.iter().all(|o| o.error_code.is_none()),
+        "{outcomes:?}"
+    );
+    assert_eq!(controller.active_document().unwrap().0, asset);
+    controller.select_blueprint_graph_target(graph);
+    if let Some(refresh) = controller.start_blueprint_refresh() {
+        assert!(refresh.error_code.is_none(), "{refresh:?}");
+    }
     settle(&mut controller);
+    assert_eq!(controller.blueprint_snapshot().unwrap().graph, graph);
     let outcome = controller.save_project();
     assert!(outcome.error_code.is_none());
     settle(&mut controller);

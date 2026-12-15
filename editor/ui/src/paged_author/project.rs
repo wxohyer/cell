@@ -1,7 +1,8 @@
 //! Mapping between the Project transport and the UI author page roles.
 use super::*;
 use cell_project::{
-    ProjectDocumentPageChanges, ProjectDocumentPageSplice, ProjectDomainPrepareContext,
+    ProjectDocumentPageChanges, ProjectDocumentPageSplice, ProjectDomainAdapter,
+    ProjectDomainPrepareContext,
 };
 use cell_project::{ProjectDocumentPageEdit, ProjectDocumentPageGroup, ProjectDocumentPages};
 use db::AssetKind;
@@ -83,6 +84,50 @@ pub(crate) fn prepare_edit(
     })
 }
 
+/// A package call can add an exact dependency. Rebuild the validated owning
+/// root and its references, then replace only the changed attachment groups.
+pub(crate) fn prepare_library_call(
+    adapter: &UiProjectAdapter,
+    revision: u64,
+    source: &Arc<dyn ProjectDomainWorkingState>,
+    pages: &ProjectDocumentPages,
+    request: &SemanticActionRequest,
+    context: &ProjectDomainPrepareContext,
+    sources: &cell_project::ProjectDomainDescriptors,
+) -> Result<ProjectDocumentPageChanges> {
+    let asset = context.asset();
+    let current = owning(source.as_ref(), asset)?;
+    if !adapter.supports_resource_action(request) || sources.project() != Some(context.project()) {
+        return Err(invalid("UI library command or source project differs"));
+    }
+    let applied = blueprint_editor::behavior::author_identity::with_confirmed_behavior_ids(
+        asset,
+        revision,
+        request,
+        context,
+        || adapter.apply_action_with_sources(asset, &current.encode(), revision, request, sources),
+    )?;
+    let candidate = adapter
+        .open_working_state(asset, &applied.bytes)?
+        .ok_or_else(|| invalid("UI library candidate missing"))?;
+    let next = owning(candidate.as_ref(), asset)?;
+    let mut updated = pages.clone();
+    update_attachment_groups(asset, next, &mut updated)?;
+    let splices = ProjectDocumentPageSplice::between(pages, updated);
+    if splices.is_empty() {
+        return Err(invalid("UI library call did not change the attachment"));
+    }
+    Ok(ProjectDocumentPageChanges {
+        candidate,
+        result: ProjectDomainDeltaResult {
+            delta: serde_json::Value::Null,
+            diff: applied.diff,
+            reverse_diff: applied.reverse_diff,
+        },
+        splices,
+    })
+}
+
 pub(crate) fn prepare_changes(
     asset: AssetId,
     revision: u64,
@@ -127,22 +172,7 @@ pub(crate) fn prepare_changes(
         );
     }
     if rows.attachment {
-        let previous_ends = updated
-            .groups
-            .iter()
-            .filter(|g| g.role == HOST_NODE_ROLE)
-            .map(|g| g.last)
-            .collect::<Vec<_>>();
-        updated.groups.truncate(
-            updated
-                .groups
-                .partition_point(|g| g.role < PageRole::Attachment as u8),
-        );
-        if let Some(attachment) = next.page_attachment() {
-            updated
-                .groups
-                .extend(attachment_groups(asset, attachment, &previous_ends)?);
-        }
+        update_attachment_groups(asset, next, &mut updated)?;
     }
     update_widget_groups(asset, current, next, &mut updated.groups, rows.widgets)?;
     let splices = ProjectDocumentPageSplice::between(pages, updated);
@@ -154,6 +184,30 @@ pub(crate) fn prepare_changes(
         result,
         splices,
     })
+}
+
+fn update_attachment_groups(
+    asset: AssetId,
+    next: &UiOwningWorking,
+    updated: &mut ProjectDocumentPages,
+) -> Result<()> {
+    let previous_ends = updated
+        .groups
+        .iter()
+        .filter(|g| g.role == HOST_NODE_ROLE)
+        .map(|g| g.last)
+        .collect::<Vec<_>>();
+    updated.groups.truncate(
+        updated
+            .groups
+            .partition_point(|g| g.role < PageRole::Attachment as u8),
+    );
+    if let Some(attachment) = next.page_attachment() {
+        updated
+            .groups
+            .extend(attachment_groups(asset, attachment, &previous_ends)?);
+    }
+    Ok(())
 }
 
 type Attachment = BehaviorAttachment<UiBehaviorResource, UiBehaviorTarget>;

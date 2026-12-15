@@ -1,5 +1,5 @@
 //! 蓝图模板节点库；搜索和展开使用标准 EUI 控件。
-use eui::WidgetSurface;
+use eui::{Button, WidgetExt, WidgetSurface};
 #[cfg(test)]
 #[path = "blueprint_palette_refresh_tests.rs"]
 mod blueprint_palette_refresh_tests;
@@ -225,6 +225,30 @@ impl BlueprintPalette {
         std::mem::take(&mut self.state.borrow_mut().drops)
     }
     pub fn handle_action(&self, action: &UiAction, scene: &mut eui::UiScene) -> bool {
+        if action.kind == UiActionKind::Activated {
+            let state = self.state.borrow();
+            let query = state.roots.iter().find_map(|(id, _)| {
+                scene
+                    .with_widget(*id, |widget| {
+                        let palette = widget.as_any().downcast_ref::<Palette>()?;
+                        let button = palette.search_canvas.as_ref()?;
+                        (button.id() == action.source
+                            && button.is_enabled()
+                            && palette.query == palette.search.text().trim().to_lowercase())
+                        .then(|| palette.search.text().to_owned())
+                    })
+                    .flatten()
+            });
+            let Some(query) = query else { return false };
+            let geometry = state
+                .geometry
+                .filter(|g| state.writable && Some(g.context) == state.context);
+            drop(state);
+            if let Some(geometry) = geometry {
+                geometry.search_from_palette(scene, &query);
+            }
+            return true;
+        }
         if action.kind != UiActionKind::ValueChanged {
             return false;
         }
@@ -477,6 +501,7 @@ struct Palette {
     id: WidgetId,
     bounds: Rect,
     search: TextInput,
+    search_canvas: Option<Button>,
     scroll: ScrollView,
     state: Rc<RefCell<State>>,
     query: String,
@@ -489,7 +514,8 @@ struct Palette {
 impl Palette {
     fn new(state: Rc<RefCell<State>>) -> Self {
         let mut search = TextInput::new();
-        search.set_placeholder("搜索节点…");
+        search.set_placeholder("搜索节点类型…");
+        search.set_allow_clear(true);
         search.style_mut().font_size = 12.;
         search.style_mut().min_size = Vec2::new(120., 28.);
         search.style_mut().padding = Vec2::new(26., 5.);
@@ -507,6 +533,7 @@ impl Palette {
             id,
             bounds: empty_rect(),
             search,
+            search_canvas: None,
             scroll,
             state,
             query: String::new(),
@@ -530,6 +557,32 @@ impl Palette {
             .as_any()
             .downcast_ref::<Collapse>()
             .unwrap()
+    }
+    fn single_result(&self) -> Option<&Row> {
+        let [item] = self.collapse().items() else {
+            return None;
+        };
+        let [row] = item
+            .content()
+            .as_any()
+            .downcast_ref::<Rows>()?
+            .rows
+            .as_slice()
+        else {
+            return None;
+        };
+        item.is_expanded().then_some(row)
+    }
+    fn search_hint(&self) -> &'static str {
+        if self.search_canvas.is_some() {
+            "没有匹配的节点类型"
+        } else if self.query.is_empty() {
+            "节点类型 · 拖入画布或点击添加"
+        } else if self.single_result().is_some() {
+            "节点类型 · Enter 添加"
+        } else {
+            "节点类型 · Tab 选行，Enter 添加"
+        }
     }
     fn filter(&mut self, query: &str) {
         let query = query.trim().to_lowercase();
@@ -591,11 +644,17 @@ impl Palette {
     fn rebuild(&mut self) {
         let style = self.group_style();
         let mut collapse = Collapse::with_style(style);
+        // 浏览时保留常用快捷项，检索时每个模板只出现一次。库条目仍按完整身份分列。
+        let mut seen = Vec::new();
         for (key, templates) in groups() {
             let templates: Vec<_> = templates
                 .into_iter()
+                .filter(|t| self.query.is_empty() || !seen.contains(t))
                 .filter(|t| matches(*t, &self.query))
                 .collect();
+            if !self.query.is_empty() {
+                seen.extend_from_slice(&templates);
+            }
             if templates.is_empty() {
                 continue;
             }
@@ -665,6 +724,12 @@ impl Palette {
             item.set_extra(count.to_string());
             collapse.add_item(item).expect("unique library category");
         }
+        self.search_canvas = collapse.items().is_empty().then(|| {
+            let mut button = Button::new("转到画布搜索");
+            button.set_theme_style(|_, style| style.font_size = 12.);
+            button.apply_theme(&self.theme);
+            button
+        });
         self.catalog_revision = self.state.borrow().catalog_revision;
         self.scroll.set_content(Box::new(collapse));
     }
@@ -709,10 +774,16 @@ impl Widget for Palette {
     }
     fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
         v(&self.search);
+        if let Some(button) = &self.search_canvas {
+            v(button);
+        }
         v(&self.scroll);
     }
     fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
         v(&mut self.search);
+        if let Some(button) = &mut self.search_canvas {
+            v(button);
+        }
         v(&mut self.scroll);
     }
     fn mark_clean(&mut self) {
@@ -736,7 +807,26 @@ impl Widget for Palette {
             eui::WidgetInvalidation::Clean
         }
     }
-    fn handle_event(&mut self, _ctx: &mut EventContext<'_>, event: &UiEvent) {
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        // 仅允许一个明确且已展开的结果直接确认。多项由 Tab 聚焦行后确认。
+        if ctx.phase() == UiEventPhase::Capture
+            && ctx.target() == self.search.id()
+            && editor_input::key(event) == Some(KeyIntent::Confirm)
+            && !self.search.has_pending_composition()
+        {
+            let text = self.search.text().to_owned();
+            if self.query != text.trim().to_lowercase() {
+                self.filter(&text);
+                ctx.request_layout();
+            }
+            if !self.query.is_empty()
+                && let Some(drop) = self.single_result().and_then(Row::intent)
+            {
+                self.state.borrow_mut().drops.push(drop);
+            }
+            ctx.stop_propagation();
+            return;
+        }
         // ScrollView 转换子事件前，此祖先先收到未滚动坐标。
         if let Some(pointer) = editor_input::pointer(event) {
             self.state.borrow_mut().pointer = Some((self.id, pointer.position));
@@ -760,9 +850,19 @@ impl Widget for Palette {
             self.colors().palette.muted,
         );
         self.scroll.render(r);
+        r.draw_text(
+            self.bounds.min + Vec2::new(8., 42.),
+            self.search_hint(),
+            self.colors().palette.muted,
+            11.,
+            Some((self.bounds.width() - 16.).max(0.)),
+        );
+        if let Some(button) = &self.search_canvas {
+            r.render_widget(button);
+        }
         if let Some(reason) = self.blocked_reason() {
             r.draw_text(
-                self.bounds.min + Vec2::new(8., 45.),
+                self.bounds.min + Vec2::new(8., 63.),
                 &reason,
                 self.colors().palette.muted,
                 11.,
@@ -854,11 +954,17 @@ impl eui::WidgetSurface for Palette {
         {
             collapse.style_mut().min_width = r.width().max(0.);
         }
-        let top = if self.blocked_reason().is_some() {
-            68.
-        } else {
-            44.
-        };
+        let blocked = self.blocked_reason().is_some();
+        let mut top = if blocked { 88. } else { 64. };
+        if let Some(button) = &mut self.search_canvas {
+            button.set_enabled(!blocked);
+            let min = r.min + Vec2::new(8., top);
+            button.arrange_in_slot(Rect::from_min_max(
+                min,
+                min + Vec2::new((r.width() - 16.).max(0.), 28.),
+            ));
+            top += 36.;
+        }
         self.scroll.layout(
             r.min + Vec2::new(0., top),
             Vec2::new(r.width(), (r.height() - top).max(0.)),
@@ -966,6 +1072,7 @@ struct Row {
     catalog_revision: u64,
     state: Rc<RefCell<State>>,
     drag: Option<Drag>,
+    focused: bool,
     dirty: bool,
     painted: u64,
 }
@@ -982,6 +1089,7 @@ impl Row {
             state,
             owner: WidgetId::new_v4(),
             drag: None,
+            focused: false,
             dirty: true,
             painted: 0,
         }
@@ -1163,6 +1271,14 @@ impl Widget for Row {
     }
     fn render(&self, r: &mut Renderer) {
         r.push_clip(self.bounds);
+        if self.focused {
+            r.draw_rounded_rect(
+                self.bounds,
+                math::CornerRadii::same(4.),
+                None,
+                Some(eui::StrokeStyle::new(self.colors.palette.accent, 1.)),
+            );
+        }
         let (icon, tint) = icon(self.visual_template());
         let color = template_result_type(self.template)
             .map_or_else(|| self.colors.tint(tint), |ty| self.colors.pin(ty));
@@ -1206,6 +1322,11 @@ impl Widget for Row {
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() != UiEventPhase::Target {
             return;
+        }
+        if let eui::UiEventKind::Focus(focus) = &event.kind {
+            self.focused = focus.kind == eui::UiFocusEventKind::In;
+            self.dirty = true;
+            ctx.request_paint();
         }
         if self
             .drag
@@ -1421,14 +1542,72 @@ mod tests {
             .unwrap()
             .set_expanded("数学", true);
         widget.filter("PrintString");
-        assert_eq!(widget.collapse().items().len(), 2);
-        assert_eq!(widget.collapse().active_keys(), vec!["常用", "工具"]);
+        assert_eq!(widget.collapse().items().len(), 1);
+        assert_eq!(widget.collapse().active_keys(), vec!["常用"]);
         widget.filter("");
         assert_eq!(widget.collapse().active_keys(), vec!["常用", "数学"]);
         assert!(matches(NodeTemplate::Delay, "等待"));
         assert!(matches(NodeTemplate::PrintString, "print string"));
         assert!(!matches(NodeTemplate::Float, "print"));
     }
+    #[test]
+    fn palette_search_enter_adds_one_expanded_print_result_and_never_guesses() {
+        for query in ["打印", "打印字符串", "输出文本", "Print", "for", "Count"] {
+            let palette = BlueprintPalette::new();
+            let (context, geometry) = context();
+            palette.set_context(Some(context), Some(geometry), true);
+            let widget = Palette::new(palette.state.clone());
+            let input = widget.search.id();
+            let mut scene = eui::UiScene::new(widget);
+            let size = Vec2::new(220., 260.);
+            scene.request_focus(input);
+            scene.update(size, Default::default());
+            let frame = scene.update_with_event(
+                size,
+                Default::default(),
+                eui::UiEventKind::Text(eui::UiTextEvent { text: query.into() }),
+            );
+            for action in &frame.actions {
+                palette.handle_action(action, &mut scene);
+            }
+            scene.update(size, Default::default());
+            let widget = scene.root().as_any().downcast_ref::<Palette>().unwrap();
+            assert_eq!(widget.query, query.to_lowercase());
+            assert!(widget.search.allow_clear());
+            assert!(palette.take_drops().is_empty());
+            match query {
+                "Count" => {
+                    assert!(widget.search_hint().contains("没有匹配"));
+                    let button = widget.search_canvas.as_ref().unwrap();
+                    assert!(button.bounds().min.y > widget.search.bounds().max.y);
+                    assert!(button.bounds().max.y <= widget.scroll.bounds().min.y);
+                }
+                "for" => assert!(widget.search_hint().contains("Tab")),
+                _ => {
+                    assert_eq!(widget.single_result().unwrap().title(), "Print String");
+                    assert!(widget.search_hint().contains("Enter"));
+                }
+            }
+            scene.update_with_event(
+                size,
+                Default::default(),
+                eui::UiEventKind::Key(eui::UiKeyEvent {
+                    key: eui::UiKey::Enter,
+                    repeat_count: 1,
+                    modifiers: Default::default(),
+                }),
+            );
+            let drops = palette.take_drops();
+            if matches!(query, "Count" | "for") {
+                assert!(drops.is_empty());
+            } else {
+                assert_eq!(drops.len(), 1);
+                assert_eq!(drops[0].template, NodeTemplate::PrintString);
+                assert_eq!(drops[0].geometry, geometry);
+            }
+        }
+    }
+
     #[test]
     fn only_unambiguous_value_templates_advertise_a_result_type() {
         for (template, ty) in [
@@ -1682,7 +1861,7 @@ mod tests {
         scene.with_widget_mut(root, |w| {
             let p = w.as_any_mut().downcast_mut::<Palette>().unwrap();
             assert_eq!(p.query, "delay");
-            assert_eq!(p.collapse().items().len(), 2);
+            assert_eq!(p.collapse().items().len(), 1);
         });
         let foreign = UiAction::new(WidgetId::new_v4(), UiActionKind::ValueChanged)
             .with_value(UiActionValue::Text("float".into()));

@@ -119,6 +119,10 @@ fn effect_logic_toolbar_lazily_opens_one_editable_empty_graph() {
     use crate::titlebar_toolbar::PrimaryAction;
     let (temp, mut app, _) = fixture();
     let effect = create_asset(&mut app, ProjectAssetTemplate::ParticleSystem);
+    // Publish both newly created resources before exercising the isolated toolbar save.
+    let saved = app.project_controller.save_project();
+    settle(&mut app, Some(saved));
+    assert!(!app.project_controller.has_pending_publication());
     open(&mut app, effect);
     let before = author(&app, effect);
     let session = app.project_controller.automation_session().unwrap();
@@ -242,7 +246,74 @@ fn effect_logic_toolbar_readonly_does_not_synthesize_an_attachment() {
     assert!(app.author_surface_is_blueprint());
     assert!(app.project_controller.blueprint_edit_context().is_none());
     assert!(app.project_controller.blueprint_status().contains("只读"));
+    let (operation, _, add) = app
+        .editor_documents
+        .spatial_operation_controls(&app.declarative);
+    let scene = app.declarative.runtime().scene();
+    scene
+        .with_widget(operation, |widget| {
+            let select = widget.as_any().downcast_ref::<eui::Select>().unwrap();
+            assert_eq!(
+                select.options()[0].value(),
+                ::blueprint::HostOperation::EffectSetEmitterEnabled.identifier()
+            );
+        })
+        .unwrap();
+    assert_eq!(
+        scene.with_widget(add, |w| {
+            w.as_any()
+                .downcast_ref::<eui::Button>()
+                .unwrap()
+                .is_enabled()
+        }),
+        Some(false)
+    );
     assert_eq!(author(&app, effect), before);
+}
+
+#[test]
+fn effect_logic_remounts_particle_inspector_with_current_readonly_selection() {
+    fn inspect(widget: &dyn eui::Widget, global_title: &mut bool, play_enabled: &mut Option<bool>) {
+        if let Some(label) = widget.as_any().downcast_ref::<eui::Label>() {
+            *global_title |= label.text().starts_with("全局设置 · ");
+        }
+        if let Some(select) = widget.as_any().downcast_ref::<eui::Select>()
+            && select
+                .options()
+                .iter()
+                .any(|o| o.value().ends_with(":periodic"))
+        {
+            *play_enabled = Some(select.is_enabled());
+        }
+        widget.visit_all_children(&mut |child| inspect(child, global_title, play_enabled));
+    }
+    let (_temp, mut app, _) = fixture();
+    let effect = create_asset(&mut app, ProjectAssetTemplate::ParticleSystem);
+    open(&mut app, effect);
+    click_logic(&mut app);
+    assert!(app.execute_command_id("view.particle-hierarchy"));
+    settle(&mut app, None);
+    let select = eui::UiAction::new(
+        app.particle_workbench.hierarchy_tree_id_for_test(),
+        eui::UiActionKind::SelectionChanged,
+    )
+    .with_value(eui::UiActionValue::Selection {
+        index: 0,
+        key: Some(eui::UiSelectionKey::Text("global".into())),
+    });
+    assert!(app.handle_particle_workbench_action(&select));
+    settle(&mut app, None);
+    let mut global_title = false;
+    let mut play_enabled = None;
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.secondary_side_bar, |sidebar| {
+            inspect(sidebar, &mut global_title, &mut play_enabled);
+        })
+        .unwrap();
+    assert!(global_title);
+    assert_eq!(play_enabled, Some(false));
 }
 
 #[test]

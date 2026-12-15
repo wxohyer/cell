@@ -285,7 +285,10 @@ impl CellEditor {
             }
         });
 
-        if !active && !dock.prev_secondary_visible {
+        if active && dock.detached_inspector.is_none() {
+            // Selection and write access can both change while the page is detached.
+            dock.inspector.refresh(&mut self.declarative);
+        } else if !active && !dock.prev_secondary_visible {
             self.with_workbench_mut(|w| {
                 w.set_region_visible(WorkbenchRegion::SecondarySideBar, false)
             });

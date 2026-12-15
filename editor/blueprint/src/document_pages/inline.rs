@@ -42,6 +42,7 @@ impl BlueprintWorkingDefinition {
         {
             return Ok(None);
         }
+        crate::attachment_authoring::validate_paged_attachment_request(revision, request)?;
         if context.asset() != self.asset() || shell.id != self.id() {
             return Err(invalid("inline graph edit owner differs"));
         }
@@ -51,6 +52,7 @@ impl BlueprintWorkingDefinition {
         let noop = prepared.is_verified_noop(self);
         let (mut result, next) = prepared.into_parts();
         if noop {
+            result.delta = serde_json::Value::Null;
             return Ok(Some(InlineGraphEdit {
                 definition: next,
                 result,

@@ -1325,16 +1325,15 @@ fn placement_pastes_the_frozen_fragment_twice_in_distinct_slots() {
         .blueprint_select_node(Some(original.id));
     settle(&mut app, Some(selected));
     let canvas = app.blueprint_views.canvas_geometry().unwrap().widget;
-    app.declarative
-        .runtime_mut()
-        .scene_mut()
-        .request_focus(canvas);
-    let text = app
-        .encode_author_fragment(&app.author_target().unwrap())
-        .unwrap();
+    // A headless fixture has no OS window focus. Resolve the canvas just as the menu does.
+    let canvas_target = |app: &CellEditor| {
+        app.target_for_kind(HierarchyKind::Blueprint, canvas)
+            .unwrap()
+    };
+    let text = app.encode_author_fragment(&canvas_target(&app)).unwrap();
     let mut positions = vec![original.position];
     for _ in 0..2 {
-        let target = app.author_target().unwrap();
+        let target = canvas_target(&app);
         let before = app
             .project_controller
             .blueprint_snapshot()

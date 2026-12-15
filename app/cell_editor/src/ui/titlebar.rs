@@ -175,11 +175,12 @@ impl CellEditor {
                 .as_ref()
                 .is_some_and(|live| live.effect_presentation.is_some());
             if has_effect_run {
-                actions.push(runtime_button(
+                actions.push(action(
                     PrimaryAction::EffectStepFrame,
                     "推进 1 帧",
-                    "cell/actions/step-over",
+                    "cell/navigation/forward",
                     paused,
+                    false,
                 ));
             }
             if graph_trial {
@@ -210,6 +211,8 @@ impl CellEditor {
                         "cell/resources/blueprint-scene",
                         !canvas_visible,
                     );
+                    show_runtime.icon_only = !has_effect_run;
+                    show_canvas.icon_only = !has_effect_run;
                     show_runtime.visible = canvas_visible;
                     show_canvas.visible = !canvas_visible;
                     actions.extend([show_runtime, show_canvas]);

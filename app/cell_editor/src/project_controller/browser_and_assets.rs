@@ -372,9 +372,7 @@ impl ProjectController {
     }
 
     pub(crate) fn queue_workbench_layout(&mut self, bytes: Vec<u8>) -> Result<u64, String> {
-        let session = self
-            .workbench_layout_source()
-            .ok_or("项目布局会话不可用")?;
+        let session = self.workbench_layout_source().ok_or("项目布局会话不可用")?;
         let generation = self
             .browser_state_writer
             .queue_project_preference(session, WORKBENCH_LAYOUT_KEY, bytes)
@@ -762,7 +760,7 @@ impl ProjectController {
         };
         let save_all = matches!(command, ProjectCommand::SaveAll);
         if save_all && session.document_session().is_some() {
-            return self.dispatch_document_save(session);
+            return self.dispatch_document_save(session, None);
         }
         let label = label.to_owned();
         let pending_label = label.clone();

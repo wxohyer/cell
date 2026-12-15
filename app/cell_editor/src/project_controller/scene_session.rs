@@ -3,7 +3,9 @@
 use super::*;
 
 impl ProjectController {
-    pub(super) fn current_scene_snapshot(&self) -> Result<&SceneResourceSnapshot, ProjectControllerOutcome> {
+    pub(super) fn current_scene_snapshot(
+        &self,
+    ) -> Result<&SceneResourceSnapshot, ProjectControllerOutcome> {
         let asset = self.active_scene_asset().ok_or_else(|| {
             scene_controller_error(
                 ProjectSessionErrorCode::InvalidTarget,
@@ -117,7 +119,10 @@ impl ProjectController {
         self.scene.error = self.scene.refresh_requested.then(|| "正在更新场景…".into());
     }
 
-    pub(super) fn select_browser_asset(&mut self, entry: &ProjectBrowserEntryRef) -> ProjectControllerOutcome {
+    pub(super) fn select_browser_asset(
+        &mut self,
+        entry: &ProjectBrowserEntryRef,
+    ) -> ProjectControllerOutcome {
         let snapshot =
             match self.resolve_entry_snapshot(entry, ProjectControllerErrorCode::StaleEntry) {
                 Ok(snapshot) => snapshot,
@@ -243,6 +248,12 @@ impl ProjectController {
         };
         let key = self.scene_request_key().expect("validated Scene identity");
         let session = self.session.as_ref().unwrap().clone();
+        // Document projects publish through the same SaveAll ticket as Blueprint.
+        // Keep target validation above and the project-session scoped save path intact.
+        if session.document_session().is_some() && matches!(request, SceneEditRequest::Save { .. })
+        {
+            return self.dispatch_document_save(session, Some(key.scene));
+        }
         let generation = self.scene.generation.clone();
         let label = label.to_owned();
         let pending_label = label.clone();

@@ -7,6 +7,27 @@ use cell_project::{
 #[path = "settings_save.rs"]
 pub(super) mod settings_save;
 
+fn save_is_isolated(changes: &[cell_project::ProjectChange], target: AssetId) -> bool {
+    use cell_project::ProjectChange;
+    let mut target_revision = false;
+    for change in changes {
+        match change {
+            ProjectChange::ResourceSavedSelectionChanged { .. } => {}
+            ProjectChange::AssetRevisionChanged {
+                asset,
+                before: Some(_),
+                ..
+            } if *asset == target => target_revision = true,
+            ProjectChange::WorkingCopyChanged {
+                asset,
+                dirty: false,
+            } if *asset == target => {}
+            _ => return false,
+        }
+    }
+    changes.is_empty() || target_revision
+}
+
 impl ProjectController {
     pub fn create_checkpoint(&mut self) -> ProjectControllerOutcome {
         self.execute(
@@ -43,6 +64,7 @@ impl ProjectController {
     pub(super) fn dispatch_document_save(
         &mut self,
         source: ProjectSessionHandle,
+        only_asset: Option<AssetId>,
     ) -> ProjectControllerOutcome {
         if let Some(outcome) = self.retry_document_save() {
             return outcome;
@@ -64,6 +86,21 @@ impl ProjectController {
                         ));
                     }
                 };
+                // v3 has a single publication ticket. A toolbar save may use it
+                // only when the complete frozen plan changes this document alone.
+                if let Some(target) = only_asset
+                    && !save_is_isolated(&plan.preview().changes, target)
+                {
+                    return ProjectTaskEvent::ProjectSaveCompleted(Box::new(
+                        ProjectTaskEvent::Failed(ProjectTaskFailure::Session(
+                            ProjectSessionPortError::new(
+                                ProjectSessionErrorCode::InvalidRequest,
+                                "document save",
+                                "包含新资源或其他未保存修改，请使用“保存项目”",
+                            ),
+                        )),
+                    ));
+                }
                 let Some(ticket) = plan.document_project_result_ticket() else {
                     return ProjectTaskEvent::ProjectSaveCompleted(Box::new(
                         ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(

@@ -41,6 +41,13 @@ impl ProjectController {
         let key = self.ui_request_key().expect("validated UI target");
         let generation = self.ui_author.generation.clone();
         let session = self.session.as_ref().unwrap().clone();
+        // Document projects publish through the same SaveAll ticket as Blueprint.
+        // Keep target validation above and the project-session scoped save path intact.
+        if session.document_session().is_some()
+            && matches!(command, ProjectCommand::CommitWorkingCopy { asset, .. } if asset == key.asset)
+        {
+            return self.dispatch_document_save(session, Some(key.asset));
+        }
         let label = label.to_owned();
         self.ui_author.pending = Some(key);
         self.ui_author.error = Some(format!("{label}…"));
@@ -640,7 +647,10 @@ impl ProjectController {
     }
 
     #[cfg(feature = "memory-authoring-test")]
-    pub(in crate::project_controller) fn save_ui_session_edits(&mut self, label: &str) -> ProjectControllerOutcome {
+    pub(in crate::project_controller) fn save_ui_session_edits(
+        &mut self,
+        label: &str,
+    ) -> ProjectControllerOutcome {
         if self.has_pending_operation() {
             return scene_controller_error(
                 ProjectSessionErrorCode::Busy,

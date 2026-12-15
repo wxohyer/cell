@@ -194,6 +194,7 @@ pub struct ParticleInspector {
     unknown: bool,
     dirty: bool,
     message: Option<String>,
+    blueprint_override_note: Option<String>,
     source_error: Option<String>,
     preview_generation: u64,
     preview_authorized: bool,
@@ -691,6 +692,7 @@ impl ParticleInspector {
                 unknown: false,
                 dirty: false,
                 message: None,
+                blueprint_override_note: None,
                 source_error: None,
                 preview_generation: 0,
                 preview_authorized: false,
@@ -880,6 +882,32 @@ impl ParticleInspector {
 
     pub fn selected(&self) -> &ParticleSelection {
         &self.selected
+    }
+
+    pub fn set_blueprint_override_note(&mut self, scene: &mut eui::UiScene, note: Option<String>) {
+        if self.blueprint_override_note == note {
+            return;
+        }
+        self.blueprint_override_note = note;
+        let validation_err = self
+            .draft
+            .as_ref()
+            .and_then(|d| d.validate().err())
+            .map(|e| e.to_string());
+        let message = self
+            .message
+            .as_deref()
+            .or(validation_err.as_deref())
+            .or(self.source_error.as_deref())
+            .or(self.blueprint_override_note.as_deref())
+            .unwrap_or(if self.baseline.is_none() {
+                "正在读取特效作者状态…"
+            } else if self.dirty {
+                "本地草稿预览中（尚未应用）"
+            } else {
+                "当前特效作者参数 · 已同步"
+            });
+        set_label(scene, self.status, message);
     }
 
     pub fn set_selected(&mut self, ui: &mut DeclarativeUi, selection: ParticleSelection) {
@@ -2763,6 +2791,7 @@ impl ParticleInspector {
             .as_deref()
             .or(validation_err.as_deref())
             .or(self.source_error.as_deref())
+            .or(self.blueprint_override_note.as_deref())
             .unwrap_or(if self.baseline.is_none() {
                 "正在读取特效作者状态…"
             } else if self.dirty {

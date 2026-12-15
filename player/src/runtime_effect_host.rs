@@ -555,6 +555,23 @@ impl RuntimeEffectHost {
         .flatten()
     }
 
+    /// Advance the effect clock by one frame (e.g. 1/60s) while paused at a Blueprint
+    /// breakpoint, without unpausing the VM or firing host completion events.
+    pub fn step_frame_while_paused(
+        &mut self,
+        session: &mut RunSession,
+        delta_seconds: f64,
+    ) -> Result<bool, String> {
+        if self.gate != RunState::Paused || delta_seconds <= 0.0 || !delta_seconds.is_finite() {
+            return Ok(false);
+        }
+        let saved = self.gate;
+        self.gate = RunState::Running;
+        let result = self.advance(session, delta_seconds);
+        self.gate = saved;
+        result
+    }
+
     pub fn advance(
         &mut self,
         session: &mut RunSession,

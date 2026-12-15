@@ -1282,7 +1282,7 @@ impl CellEditor {
                     .ok_or("运行驱动预算代次耗尽")?;
                 live.host.begin_library_advance_for_epoch(epoch);
             }
-            match granularity {
+            let report = match granularity {
                 Some(granularity) => live.run.session_mut().debug_control_with_granularity(
                     lease,
                     command,
@@ -1294,11 +1294,39 @@ impl CellEditor {
                     .session_mut()
                     .debug_control(lease, command, &mut live.host),
             }
-            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+            if let Some(effect) = live.effect_presentation.as_mut() {
+                effect.mark_dirty();
+            }
+            report
         };
+        self.application_run_ui.request_runtime_progress();
         self.debugger_ui.proof = Some(proof);
         self.accept_debug_report(report)?;
         Ok(self.debugger_ui.lease.clone())
+    }
+
+    /// Advance the frozen 120Hz EffectClock by 1 frame (1/60s = 2 ticks) while paused at a breakpoint.
+    #[allow(dead_code)]
+    pub(crate) fn step_effect_frame(&mut self) -> Result<bool, String> {
+        let advanced = {
+            let mut shared = self.application_run_ui.shared.borrow_mut();
+            let Some(live) = shared.as_mut() else {
+                return Ok(false);
+            };
+            let moved = live
+                .host
+                .effect_host
+                .step_frame_while_paused(live.run.session_mut(), 1.0 / 60.0)?;
+            if moved && let Some(effect) = live.effect_presentation.as_mut() {
+                effect.mark_dirty();
+            }
+            moved
+        };
+        if advanced {
+            self.application_run_ui.request_runtime_progress();
+        }
+        Ok(advanced)
     }
 }
 

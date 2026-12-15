@@ -50,6 +50,7 @@ pub(super) struct ParticleWorkbenchDock {
     active_asset: Option<db::AssetId>,
     spatial_draft: Option<ParticleSpatialDraft>,
     pointer: Option<Vec2>,
+    last_synced_blueprint_binding: Option<blueprint_editor::BindingId>,
 }
 
 struct ParticleSpatialDraft {
@@ -136,6 +137,7 @@ impl ParticleWorkbenchDock {
             active_asset: None,
             spatial_draft: None,
             pointer: None,
+            last_synced_blueprint_binding: None,
         }
     }
 
@@ -474,23 +476,115 @@ impl CellEditor {
             self.blueprint_views
                 .set_binding_object_kinds(Some(ctx), kinds);
         }
-        if !visual {
-            return;
-        }
-        scene.with_widget_mut_preserving_structure(timeline_id, |w| {
-            if let Some(tl) = w.as_any_mut().downcast_mut::<ParticleTimelineWidget>() {
-                tl.set_diagnostics(diagnostic);
-                tl.sync_state(asset_ref, selected, visibility, phase);
+        let override_note = asset_ref.and_then(|effect_asset| {
+            let shared = self.application_run_ui.shared.borrow();
+            let live = shared.as_ref()?;
+            let root = live.run.root_owner();
+            if live.host.effect_host.owner_asset(root).ok()?.asset != asset {
+                return None;
             }
+            let (_, controls) = live.host.effect_host.sample_controls(root).ok()?;
+            let overridden = match selected {
+                asset_preview::particle_editor::ParticleSelection::Emitter(i) => {
+                    effect_asset
+                        .emitter(*i)
+                        .is_some_and(|e| controls.is_emitter_overridden(&e.id))
+                }
+                asset_preview::particle_editor::ParticleSelection::Anchor(i) => effect_asset
+                    .anchors
+                    .get(*i)
+                    .is_some_and(|a| controls.is_anchor_overridden(&a.id)),
+                asset_preview::particle_editor::ParticleSelection::System(i) => {
+                    effect_asset.systems.get(*i).is_some_and(|sys| {
+                        controls.is_particle_system_overridden(&sys.id)
+                            || controls.is_fire_simulation_overridden(&sys.id)
+                    })
+                }
+                asset_preview::particle_editor::ParticleSelection::FireObject(i, j) => {
+                    effect_asset.systems.get(*i).is_some_and(|sys| {
+                        sys.fire().and_then(|f| f.objects.get(*j)).is_some_and(|obj| {
+                            controls.is_fire_emitter_overridden(&sys.id, &obj.id)
+                        })
+                    })
+                }
+                _ => false,
+            };
+            overridden.then(|| "⚡ 蓝图控制中 · 运行期覆写优先于当前静态属性".to_owned())
         });
-        self.particle_workbench.curve_panel.sync(
-            scene,
-            asset_ref,
-            selected,
-            size_key_idx,
-            color_key_idx,
-            writable,
-        );
+        let canvas_binding = self.blueprint_views.selected_binding_id();
+        let mut pending_synced_sel = None;
+        if canvas_binding != self.particle_workbench.last_synced_blueprint_binding {
+            self.particle_workbench.last_synced_blueprint_binding = canvas_binding;
+            if let (Some(binding_id), Some(effect_asset)) = (canvas_binding, asset_ref)
+                && let Some(target) = effect_asset
+                    .attachment
+                    .as_ref()
+                    .and_then(|att| att.slot.targets.get(&binding_id))
+            {
+                let synced_sel = match target {
+                    cell_3d::effects::EffectBehaviorTarget::Anchor { id } => effect_asset
+                        .anchors
+                        .iter()
+                        .position(|a| &a.id == id)
+                        .map(asset_preview::particle_editor::ParticleSelection::Anchor),
+                    cell_3d::effects::EffectBehaviorTarget::Emitter { id } => effect_asset
+                        .emitters()
+                        .position(|e| &e.id == id)
+                        .map(asset_preview::particle_editor::ParticleSelection::Emitter),
+                    cell_3d::effects::EffectBehaviorTarget::ParticleSystem { id }
+                    | cell_3d::effects::EffectBehaviorTarget::FireSimulation { id } => effect_asset
+                        .systems
+                        .iter()
+                        .position(|sys| &sys.id == id)
+                        .map(asset_preview::particle_editor::ParticleSelection::System),
+                    cell_3d::effects::EffectBehaviorTarget::FireEmitter { system, object } => {
+                        effect_asset
+                            .systems
+                            .iter()
+                            .position(|sys| &sys.id == system)
+                            .and_then(|si| {
+                                effect_asset.systems[si]
+                                    .fire()?
+                                    .objects
+                                    .iter()
+                                    .position(|o| &o.id == object)
+                                    .map(|oi| {
+                                        asset_preview::particle_editor::ParticleSelection::FireObject(
+                                            si, oi,
+                                        )
+                                    })
+                            })
+                    }
+                };
+                if let Some(sel) = synced_sel && &sel != selected {
+                    pending_synced_sel = Some(sel);
+                }
+            }
+        }
+        if visual {
+            scene.with_widget_mut_preserving_structure(timeline_id, |w| {
+                if let Some(tl) = w.as_any_mut().downcast_mut::<ParticleTimelineWidget>() {
+                    tl.set_diagnostics(diagnostic);
+                    tl.sync_state(asset_ref, selected, visibility, phase);
+                }
+            });
+            self.particle_workbench.curve_panel.sync(
+                scene,
+                asset_ref,
+                selected,
+                size_key_idx,
+                color_key_idx,
+                writable,
+            );
+        }
+        self.particle_workbench
+            .inspector
+            .set_blueprint_override_note(scene, override_note);
+        if let Some(sel) = pending_synced_sel {
+            self.particle_workbench
+                .inspector
+                .set_selected(&mut self.declarative, sel);
+        }
     }
 
     /// 粒子播放期间仅同步底部时间轴播放头，避免每帧重建完整属性与层级。
@@ -1006,7 +1100,69 @@ impl CellEditor {
                 ParticleHierarchyAction::Select(sel) => {
                     self.particle_workbench
                         .inspector
-                        .set_selected(&mut self.declarative, sel);
+                        .set_selected(&mut self.declarative, sel.clone());
+                    let matching_binding = self
+                        .particle_workbench
+                        .inspector
+                        .draft()
+                        .or_else(|| {
+                            self.editor_documents
+                                .active_effect()
+                                .and_then(|effect| effect.particle_preview_asset())
+                        })
+                        .and_then(|effect_asset| {
+                            let target = match &sel {
+                                asset_preview::particle_editor::ParticleSelection::Anchor(i) => {
+                                    effect_asset.anchors.get(*i).map(|a| {
+                                        cell_3d::effects::EffectBehaviorTarget::Anchor {
+                                            id: a.id.clone(),
+                                        }
+                                    })
+                                }
+                                asset_preview::particle_editor::ParticleSelection::Emitter(i) => {
+                                    effect_asset.emitter(*i).map(|e| {
+                                        cell_3d::effects::EffectBehaviorTarget::Emitter {
+                                            id: e.id.clone(),
+                                        }
+                                    })
+                                }
+                                asset_preview::particle_editor::ParticleSelection::System(i) => {
+                                    effect_asset.systems.get(*i).and_then(|sys| {
+                                        if sys.particles().is_some() {
+                                            Some(cell_3d::effects::EffectBehaviorTarget::ParticleSystem {
+                                                id: sys.id.clone(),
+                                            })
+                                        } else if sys.fire().is_some() {
+                                            Some(cell_3d::effects::EffectBehaviorTarget::FireSimulation {
+                                                id: sys.id.clone(),
+                                            })
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                }
+                                asset_preview::particle_editor::ParticleSelection::FireObject(
+                                    i,
+                                    j,
+                                ) => effect_asset.systems.get(*i).and_then(|sys| {
+                                    let obj = sys.fire()?.objects.get(*j)?;
+                                    Some(cell_3d::effects::EffectBehaviorTarget::FireEmitter {
+                                        system: sys.id.clone(),
+                                        object: obj.id.clone(),
+                                    })
+                                }),
+                                _ => None,
+                            }?;
+                            effect_asset.attachment.as_ref()?.slot.targets.iter().find_map(
+                                |(bid, t)| (t == &target).then_some(*bid),
+                            )
+                        });
+                    if let Some(binding_id) = matching_binding {
+                        self.particle_workbench.last_synced_blueprint_binding = Some(binding_id);
+                        let scene = self.declarative.runtime_mut().scene_mut();
+                        self.blueprint_views
+                            .select_nodes_for_binding(scene, binding_id);
+                    }
                 }
                 ParticleHierarchyAction::ToggleVisibility(key) => {
                     self.particle_workbench.visibility.toggle_key(&key);

@@ -472,6 +472,67 @@ impl BlueprintViews {
         }
         focused
     }
+
+    /// Highlight/select all `GetBinding` nodes bound to `binding` (for Hierarchy -> Blueprint sync).
+    pub fn select_nodes_for_binding(
+        &self,
+        scene: &mut eui::UiScene,
+        binding: blueprint_editor::BindingId,
+    ) -> usize {
+        let (nodes, ids) = {
+            let s = self.state.borrow();
+            let Some(document) = s.author.document.as_ref() else {
+                return 0;
+            };
+            let matched = document
+                .nodes
+                .iter()
+                .filter(|n| {
+                    n.template == blueprint_editor::NodeTemplate::GetBinding
+                        && n.property == blueprint_editor::NodeProperty::Binding(Some(binding))
+                })
+                .map(|n| n.id)
+                .collect::<Vec<_>>();
+            (matched, s.view_ids.clone())
+        };
+        if nodes.is_empty() {
+            return 0;
+        }
+        let primary = nodes[0];
+        let count = nodes.len();
+        {
+            let mut s = self.state.borrow_mut();
+            if s.selection.selected_nodes == nodes && s.selection.selected == Some(primary) {
+                return count;
+            }
+            s.cancel_unsubmitted_move();
+            s.selection.selected = Some(primary);
+            s.selection.selected_nodes = nodes;
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+        for id in ids {
+            scene.with_widget_mut(id, |widget| {
+                if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
+                    view.dirty = true;
+                }
+            });
+        }
+        count
+    }
+
+    /// Return the `BindingId` if the primary selected node on the canvas is a `GetBinding` node.
+    pub fn selected_binding_id(&self) -> Option<blueprint_editor::BindingId> {
+        let s = self.state.borrow();
+        let selected = s.selection.selected?;
+        let node = s.author.document.as_ref()?.node(selected)?;
+        if node.template == blueprint_editor::NodeTemplate::GetBinding
+            && let blueprint_editor::NodeProperty::Binding(Some(binding)) = node.property
+        {
+            Some(binding)
+        } else {
+            None
+        }
+    }
     /// 若节点当前不在画布视口内（或位于其他分组作用域），启动平滑缓动将其移至视口中心；已在视口内则保持静止。
     pub fn focus_node_if_outside_viewport(&self, scene: &mut eui::UiScene, node: NodeId) -> bool {
         let (document, ids) = {

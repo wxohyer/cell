@@ -142,6 +142,21 @@ fn same_owner(a: BlueprintEditContext, b: BlueprintEditContext) -> bool {
     a.same_graph(b)
 }
 
+// 作者回执可以先于同一修订的能力回执到达。此时只保留指针意图，
+// 不用旧修订的能力允许移动，也不在缺失作者图时产生新意图。
+fn move_admission_pending(state: &State) -> bool {
+    state.busy
+        || state.pending.pending_move.is_some()
+        || state.pending.pending_field.is_some()
+        || state.pending.pending_wire.is_some()
+        || state.availability.as_ref().is_some_and(|a| {
+            a.pending
+                && a.context.is_some()
+                && a.context == state.author.context
+                && a.context == state.author.author_context
+        })
+}
+
 impl View {
     pub(super) fn begin_deferred_drag(
         &mut self,
@@ -155,11 +170,7 @@ impl View {
         }
         let state = self.state.borrow();
         if state.read_only
-            || !(state.busy
-                || state.pending.pending_move.is_some()
-                || state.pending.pending_field.is_some()
-                || state.pending.pending_wire.is_some()
-                || !self.interaction.queued_drags.is_empty())
+            || (!move_admission_pending(&state) && self.interaction.queued_drags.is_empty())
         {
             return;
         }
@@ -273,11 +284,7 @@ impl View {
                 .interaction.gesture_selection
                 .as_ref()
                 .is_none_or(|(p, n)| s.selection.selected == *p && s.selection.selected_nodes == *n);
-            let writer_blocked = s.busy
-                || s.pending.pending_move.is_some()
-                || s.pending.pending_field.is_some()
-                || s.pending.pending_wire.is_some();
-            if writer_blocked
+            if move_admission_pending(&s)
                 && !s.read_only
                 && s.author.context == Some(context)
                 && camera_ok
@@ -387,10 +394,15 @@ impl View {
         let context = s.author.context;
         let delivered = context.is_some() && s.author.author_context.is_none_or(|a| Some(a) == context);
         let receipt = s.author.applied_receipt;
-        let blocked = s.busy
-            || s.pending.pending_move.is_some()
-            || s.pending.pending_field.is_some()
-            || s.pending.pending_wire.is_some();
+        // Host 先安装作者回执，再刷新能力。在两者之间，上一笔写入的
+        // pending 投影不能视作新修订的明确拒绝。
+        let blocked = move_admission_pending(&s)
+            || s.availability.as_ref().is_some_and(|a| {
+                a.pending
+                    && receipt.is_some_and(|r| {
+                        Some(r.after) == context && a.context.is_none_or(|old| old == r.before)
+                    })
+            });
         drop(s);
         if cancel_held {
             self.cancel_pointer_intents(false);
@@ -418,6 +430,12 @@ impl View {
             return;
         }
         if blocked {
+            return;
+        }
+        // 松手可能早于核对完成。只有当前来源明确允许移动时才能升级到编辑队列。
+        let denied = self.state.borrow().operation_reason("blueprint.nodes_move");
+        if let Some(reason) = denied {
+            self.reject_pointer_queue(&reason);
             return;
         }
         if let Some(front) = self.interaction.queued_drags.front_mut()

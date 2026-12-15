@@ -49,6 +49,44 @@ impl ProjectController {
         }
     }
 
+    // Only a verified, installed edit of a standalone graph can leave all
+    // catalog metadata and preview resources unchanged. A clean transition
+    // needs a full refresh to resolve the aggregate project/folder state.
+    fn update_blueprint_explorer_after_edit(
+        &mut self,
+        result: &cell_project::ProjectCommandResult,
+    ) -> bool {
+        use eui_components::{ProjectExplorerItemKind, ProjectExplorerItemState};
+        let Some((asset, EditorKind::Blueprint)) = self.active_document() else {
+            return false;
+        };
+        if self.model.state != ProjectExplorerState::Ready
+            || self.model.generation != result.diff.from_revision.value()
+            || !self.blueprint_snapshot().is_some_and(|snapshot| {
+                snapshot.asset == asset
+                    && snapshot.dirty
+                    && snapshot.project_revision == result.revision
+            })
+        {
+            return false;
+        }
+        // SelectedDocumentPort projects the project dirty flag on the root
+        // and every folder. Assets each have their own document dirty flag.
+        let key = asset.to_string();
+        for item in &mut self.model.items {
+            if item.key == key
+                || matches!(
+                    item.kind,
+                    ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder
+                )
+            {
+                item.state = ProjectExplorerItemState::Dirty;
+            }
+        }
+        self.model.generation = result.revision.value();
+        true
+    }
+
     pub(super) fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
         match event {
             ProjectTaskEvent::ProjectOpenNeedsSave(selection) => ProjectControllerOutcome {
@@ -622,6 +660,7 @@ impl ProjectController {
                     if let Some(source) = session.as_ref() {
                         self.request_document_recovery(source.clone(), result.revision.value());
                     }
+                    let mut explorer_updated = false;
                     if !result.diff.changes.is_empty() {
                         let preserve_document_ui = session
                             .as_ref()
@@ -633,7 +672,9 @@ impl ProjectController {
                         } else {
                             self.invalidate_scene_snapshot();
                         }
-                        if !self.try_apply_document_blueprint_result(&result) {
+                        if self.try_apply_document_blueprint_result(&result) {
+                            explorer_updated = self.update_blueprint_explorer_after_edit(&result);
+                        } else {
                             #[cfg(feature = "memory-authoring-test")]
                             self.retire_session_blueprint_projection();
                             #[cfg(not(feature = "memory-authoring-test"))]
@@ -661,7 +702,9 @@ impl ProjectController {
                         // alone proves neither RecoverySynced nor Saved.
                         self.session_recovery.activate(source);
                     }
-                    self.refresh();
+                    if !explorer_updated {
+                        self.refresh();
+                    }
                     if let Some(generation) = effects.clear_clipboard_generation {
                         self.clear_clipboard_if_generation(generation);
                     }

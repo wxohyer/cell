@@ -10,7 +10,8 @@ impl BlueprintPaint {
     pub(crate) const PRINT_ADVANCED: std::ops::Range<usize> = 2..7;
     pub(crate) const PRINT_HEIGHT: f32 = 126.;
 
-    pub(crate) fn print_height(folded: bool, authored: f32) -> f32 {
+    /// Print String 的显示高度，折叠可选引脚时保留作品中的原始尺寸。
+    pub fn print_height(folded: bool, authored: f32) -> f32 {
         if folded {
             Self::PRINT_HEIGHT
         } else {

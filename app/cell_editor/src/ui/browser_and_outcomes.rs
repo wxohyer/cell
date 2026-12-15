@@ -279,6 +279,10 @@ impl CellEditor {
         }
         if outcome.blueprint_capabilities_changed {
             self.sync_blueprint_palette();
+            // 拖动可能已松手且动画已结束。让画布立即核对等待中的意图，
+            // 无需下一次指针事件或连续绘制。
+            self.blueprint_views
+                .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
             // 能力是独立的只读完成事件；同时刷新已有属性行的可用状态，
             // 不重新读取作者正文，也不以全量视图刷新覆盖正在输入的 Draft。
             self.inspector_host

@@ -141,17 +141,34 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
     assert!(initial.error_code.is_none());
     assert!(controller.select_blueprint_graph_target(graph_b));
     let deadline = Instant::now() + Duration::from_secs(10);
+    let mut accepted = Vec::new();
     while controller.has_pending_operation() {
         if let Some(outcome) = controller.poll_async() {
             assert!(outcome.error_code.is_none(), "{outcome:?}");
+            if let Some(receipt) = outcome.blueprint_submission {
+                let BlueprintSubmissionResult::Accepted { before, .. } = receipt.result else {
+                    panic!("the submitted edit on graph A was rejected");
+                };
+                accepted.push(before);
+            }
         }
         assert!(Instant::now() < deadline);
         std::thread::yield_now();
     }
+    assert_eq!(accepted, [context]);
     assert_eq!(controller.blueprint_graph_target(), Some(graph_b));
     controller.start_blueprint_refresh();
     settle(&mut controller);
     assert_eq!(controller.blueprint_snapshot().unwrap().graph, graph_b);
+    assert_eq!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .project_revision
+            .value(),
+        old_key.2 + 1
+    );
+    assert!(controller.blueprint_applied_receipt().is_none());
     assert_eq!(
         controller
             .blueprint_snapshot()

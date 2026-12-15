@@ -16,6 +16,16 @@ Readonly and Published-only reads use the same target guards. Unsupported point
 metadata does not fabricate a new lease: the complete captured author cursor must
 still match. Nothing in a read receipt acknowledges an author write or a save.
 
+If an edit of graph A completes after navigation to graph B in the same document,
+the retained declaration projection can establish the previous document revision.
+The controller consumes the write once and requests a fresh authorized read of B.
+It keeps B selected and delivers no graph A edit acknowledgement to B.
+
+For a verified local edit of a standalone Blueprint, the controller can advance
+the visible browser generation and dirty flags from the installed snapshot.
+Changes to the catalog, a mismatched generation or a transition back to clean
+require the regular browser refresh.
+
 ## Failure and retry
 
 Busy, source conflict and cancellation share the original first attempt plus at

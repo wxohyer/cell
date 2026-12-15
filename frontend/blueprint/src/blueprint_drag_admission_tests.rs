@@ -122,6 +122,64 @@ fn drag_admission_receipt_before_down_does_not_require_a_paint_frame() {
 }
 
 #[test]
+fn drag_admission_release_waits_for_the_current_move_capability() {
+    use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
+
+    for allowed in [true, false] {
+        let (views, mut runtime, graph, node, context) = fixture();
+        let g = views.canvas_geometry().unwrap();
+        let original = graph.node(node).unwrap().position;
+        let start = g.origin + (original + Vec2::new(60., 14.)) * g.scale;
+        let delta = Vec2::new(64., 32.);
+        let availability = |enabled| BlueprintAvailability {
+            context: Some(context),
+            operations: BTreeMap::from([(
+                "blueprint.nodes_move".into(),
+                BlueprintOperationState {
+                    enabled,
+                    reason: None,
+                },
+            )]),
+            ..Default::default()
+        };
+        views.set_operation_availability(BlueprintAvailability {
+            context: Some(context),
+            pending: true,
+            blocked_reason: Some("正在核对可用操作".into()),
+            ..Default::default()
+        });
+        let mut input = UiInputCollector::default();
+        input.pointer_moved(start);
+        input.primary_pressed();
+        input.pointer_moved(start + delta);
+        input.primary_released();
+        frame(&mut runtime, &mut input);
+        assert_eq!(view(&runtime).interaction.queued_drags.len(), 1);
+        assert!(views.state.borrow().edits.is_empty());
+        assert!(views.state.borrow().pending.pending_move.is_none());
+        assert_eq!(graph.node(node).unwrap().position, original);
+
+        // 没有新输入时，能力回执也必须唤醒或退役已松手的意图。
+        views.set_operation_availability(availability(allowed));
+        views.invalidate_changed_views(runtime.scene_mut());
+        if allowed {
+            let edits = views.take_edit_actions();
+            assert!(matches!(edits.as_slice(), [BlueprintEditAction {
+                context: c,
+                kind: BlueprintEditKind::Move { node: id, position },
+            }] if *c == context && *id == node
+                && (*position - original - delta / g.scale).length() < 0.001));
+        } else {
+            assert!(view(&runtime).interaction.queued_drags.is_empty());
+            assert!(views.state.borrow().edits.is_empty());
+            views.set_operation_availability(availability(true));
+            views.invalidate_changed_views(runtime.scene_mut());
+        }
+        assert!(views.take_edit_actions().is_empty());
+    }
+}
+
+#[test]
 fn drag_admission_same_revision_reread_does_not_cancel_a_live_drag() {
     let (views, mut runtime, graph, node, context) = fixture();
     let g = views.canvas_geometry().unwrap();

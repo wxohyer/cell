@@ -424,7 +424,15 @@ fn assert_canvas_label(app: &mut CellEditor, print: NodeId, expected: &str) {
         "no Run/Stop refresh workaround"
     );
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
-    let node = snapshot.document.node(print).unwrap();
+    // Only the execution pin is connected. The canvas folds Print String's
+    // optional inputs without changing the authored height.
+    let mut drawn = snapshot.document.node(print).unwrap().clone();
+    assert_eq!(drawn.template, NodeTemplate::PrintString);
+    drawn.size.y = blueprint_editor_frontend::blueprint_paint::BlueprintPaint::print_height(
+        true,
+        drawn.size.y,
+    );
+    let node = &drawn;
     assert_eq!(node.property.display_value(), expected);
     let geometry = app.blueprint_views.canvas_geometry().unwrap();
     let field = blueprint_editor_frontend::blueprint_paint::BlueprintPaint::value_rect(
@@ -480,7 +488,9 @@ fn assert_canvas_label(app: &mut CellEditor, print: NodeId, expected: &str) {
                 "Canvas glyph differs: {actual:?} != {expected:?}"
             );
         }
-        assert_eq!(actual.color, expected.color);
+        // draw_node uses the standalone dark theme. The host paints value
+        // text with the active workbench palette.
+        assert_eq!(actual.color, app.declarative.theme().palette.text);
     }
 }
 

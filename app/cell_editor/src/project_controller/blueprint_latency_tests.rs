@@ -248,6 +248,11 @@ fn property_submission_has_no_foreground_project_queries_and_one_worker_delivery
         before.document_revision + 1
     );
     assert!(controller.can_undo());
+    // Projection must match a full refresh, including the dirty flags and
+    // revision used by the next browser action.
+    let projected = controller.model.clone();
+    controller.refresh();
+    assert_eq!(projected, controller.model);
     eprintln!(
         "blueprint property: foreground={admission:?}, complete={:?}, foreground_queries=0, worker_jobs=1",
         start.elapsed()

@@ -250,7 +250,12 @@ impl ProjectController {
         let Some((project, asset, _, Some(target))) = self.blueprint_key() else {
             return false;
         };
-        let Some(snapshot) = self.blueprint_author.snapshot.as_deref() else {
+        // Navigation retains the previous graph's declarations. They can prove the
+        // owner revision of a submitted edit, but cannot supply the new graph's body.
+        let baseline = self.blueprint_author.snapshot.as_deref();
+        #[cfg(feature = "memory-authoring-test")]
+        let baseline = baseline.or(self.blueprint_author.declaration_projection.as_deref());
+        let Some(baseline) = baseline else {
             return false;
         };
         let [
@@ -270,11 +275,10 @@ impl ProjectController {
         };
         if result.status != ProjectCommandStatus::AcceptedInSession
             || result.diff.to_revision != result.revision
-            || result.diff.from_revision != snapshot.project_revision
-            || snapshot.project != project
-            || snapshot.asset != asset
-            || snapshot.graph != target
-            || (*changed, *dirty_asset, *before) != (asset, asset, snapshot.document_revision)
+            || result.diff.from_revision != baseline.project_revision
+            || baseline.project != project
+            || baseline.asset != asset
+            || (*changed, *dirty_asset, *before) != (asset, asset, baseline.document_revision)
             || result.diff.from_revision.value().checked_add(1) != Some(result.revision.value())
         {
             return false;
@@ -298,6 +302,14 @@ impl ProjectController {
             || self.blueprint_author.read_lease
                 != Some((self.session_binding_generation, Some(from)))
         {
+            return false;
+        }
+        let Some(snapshot) = self.blueprint_author.snapshot.as_deref() else {
+            // Keep the selected graph and reacquire it from the accepted owner.
+            return source.current_revision().ok() == Some(result.revision)
+                && self.reload_accepted_blueprint_owner(result.revision);
+        };
+        if snapshot.graph != target {
             return false;
         }
         let body = cell_project::ProjectDocumentBytes::from_working_state(author.working);

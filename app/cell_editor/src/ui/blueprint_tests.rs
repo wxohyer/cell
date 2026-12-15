@@ -1347,21 +1347,40 @@ fn cutting_a_wire_uses_project_history_and_preserves_other_branch() {
     };
     let points = crate::blueprint_paint::BlueprintPaint::wire_points(pos(source, 0), pos(first, 1));
     let point = points[points.len() / 2];
-    // Exercise the real configured modifier path, including cursor without pointer motion.
+    use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+    use winit::keyboard::ModifiersState;
+
+    // Use one InputManager for both the configured shortcut and each pointer
+    // sample. Changing the modifier over a stationary wire must update the cursor.
     let mut manager = input::InputManager::new();
     manager.apply_config(CellEditor::input_config()).unwrap();
-    manager.handle_input_event(input::InputEvent::keyboard(
-        winit::keyboard::KeyCode::ControlLeft,
-        winit::event::ElementState::Pressed,
-    ));
-    app.process_input(&manager.next_frame(), SIZE);
-    let mut collector = UiInputCollector::default();
-    collector.pointer_moved(point);
-    let frame = app.update(&collector.next_frame_with_delta(None, 0.), SIZE);
-    assert_eq!(frame.cursor_icon, Some(eui::CursorIcon::Hidden));
-    app.process_frame(frame, SIZE);
-    collector.primary_pressed();
-    input(&mut app, &mut collector);
+    let mut send = |app: &mut CellEditor, event| {
+        manager.handle_window_event(&event);
+        let input = manager.next_frame();
+        app.process_input(&input, SIZE);
+        let frame = app.update(input.ui(), SIZE);
+        let cursor = frame.cursor_icon;
+        app.process_frame(frame, SIZE);
+        cursor
+    };
+    send(
+        &mut app,
+        WindowEvent::CursorMoved {
+            device_id: DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(point.x as f64, point.y as f64),
+        },
+    );
+    let modifiers = |state: ModifiersState| WindowEvent::ModifiersChanged(state.into());
+    let button = |state| WindowEvent::MouseInput {
+        device_id: DeviceId::dummy(),
+        state,
+        button: MouseButton::Left,
+    };
+    assert_eq!(
+        send(&mut app, modifiers(ModifiersState::CONTROL)),
+        Some(eui::CursorIcon::Hidden)
+    );
+    send(&mut app, button(ElementState::Pressed));
     assert_eq!(
         app.project_controller
             .blueprint_snapshot()
@@ -1369,8 +1388,7 @@ fn cutting_a_wire_uses_project_history_and_preserves_other_branch() {
             .document_revision,
         before
     );
-    collector.primary_released();
-    input(&mut app, &mut collector);
+    send(&mut app, button(ElementState::Released));
     settle(&mut app, None);
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
     assert_eq!(snapshot.document_revision, before + 1);
@@ -1387,13 +1405,10 @@ fn cutting_a_wire_uses_project_history_and_preserves_other_branch() {
             .len(),
         2
     );
-    manager.handle_input_event(input::InputEvent::keyboard(
-        winit::keyboard::KeyCode::ControlLeft,
-        winit::event::ElementState::Released,
-    ));
-    app.process_input(&manager.next_frame(), SIZE);
-    let frame = app.update(&collector.next_frame_with_delta(None, 0.), SIZE);
-    assert_eq!(frame.cursor_icon, Some(eui::CursorIcon::Default));
+    assert_eq!(
+        send(&mut app, modifiers(ModifiersState::empty())),
+        Some(eui::CursorIcon::Default)
+    );
 }
 
 // Selection and drag must consume ordered input without requiring an idle frame.

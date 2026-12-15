@@ -40,7 +40,7 @@ fn assert_same_nodes(
 
 fn dispatch(app: &mut CellEditor, collector: &mut UiInputCollector) {
     let mut input = input::InputManager::new().next_frame_with_delta(0.);
-    *input.ui_mut() = collector.next_frame(None);
+    *input.ui_mut() = collector.next_frame_with_delta(None, 0.);
     app.process_input(&input, SIZE);
     let frame = app.update(input.ui(), SIZE);
     app.process_frame(frame, SIZE);

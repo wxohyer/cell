@@ -868,14 +868,17 @@ fn complete_upper(
         mul(pin_row, state.indexes().live_pin_count() as u64)?,
         mul(state.encoded_upper_bound as u64, 16)?,
     ])?;
-    // Extraction may introduce a parameter node and corresponding call/entry
-    // pins for each boundary pin. Include those rows in addition to source rows.
+    // Each distinct boundary data source needs at least one crossing edge.
+    // Reserve call/entry/return and their flow pins, then at most one parameter
+    // node and two endpoints per crossing, including task extraction.
     let generated = if extract {
-        let pins = state.indexes().live_pin_count() as u64;
-        sum(&[
-            mul(node_row, sum(&[pins, 3])?)?,
-            mul(pin_row, mul(pins, 4)?)?,
-        ])?
+        let edges = state
+            .wires
+            .as_ref()
+            .ok_or_else(|| invalid("extraction requires indexed connections"))?
+            .edge_count() as u64;
+        let nodes = sum(&[edges, 3])?;
+        sum(&[mul(node_row, nodes)?, mul(pin_row, mul(nodes, 2)?)?])?
     } else {
         0
     };
@@ -884,7 +887,6 @@ fn complete_upper(
     // request; its owning JSON layout is charged separately from wire text.
     let candidate_rows = sum(&[current_rows, generated, mul(request, 8)?, mul(wire, 32)?])?;
     let paired = sum(&[mul(candidate_rows, 2)?, mul(output, 8)?])?;
-    eprintln!("quote {node_row} {pin_row} {output} {generated} {current_rows} {paired} {request} {wire}");
     // Full authoring decodes/clones the domain DTO, not the entire Working
     // owner with shared catalog, schema, signature/index and path caches.
     // Keep the cold DTO plus current node/aux/wire/presentation payload bounds;

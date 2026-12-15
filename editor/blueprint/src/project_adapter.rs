@@ -483,6 +483,27 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         )
         .map(Some)
     }
+    fn requires_local_identity_allocation(&self, request: &SemanticActionRequest) -> bool {
+        request.operation.as_str() == "behavior.function_extract"
+    }
+
+    fn apply_action_with_context(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        sources: &cell_project::ProjectDomainDescriptors,
+        context: &cell_project::ProjectDomainActionContext<'_>,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        let apply = || self.apply_action_with_sources(asset, bytes, revision, request, sources);
+        if self.requires_local_identity_allocation(request) {
+            crate::behavior::author_identity::with_full_allocation(context, asset, apply)
+        } else {
+            apply()
+        }
+    }
+
     fn supports_full_action(&self, request: &SemanticActionRequest) -> bool {
         matches!(
             request.operation.as_str(),

@@ -9,7 +9,7 @@ use std::cell::RefCell;
 
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
 struct Scope {
-    context: ProjectDomainPrepareContext,
+    context: Option<ProjectDomainPrepareContext>,
     namespace: CellId,
     ordinal: u64,
 }
@@ -36,9 +36,6 @@ pub fn with_confirmed_behavior_ids<T>(
         return Err(invalid(
             "confirmed behavior needs a complete same-owner target",
         ));
-    }
-    if CURRENT.with(|slot| slot.borrow().is_some()) {
-        return Err(invalid("confirmed behavior identity scopes cannot nest"));
     }
     struct Request(Vec<u8>);
     impl std::io::Write for Request {
@@ -70,9 +67,36 @@ pub fn with_confirmed_behavior_ids<T>(
             cursor.session,
             cursor.seq
         ));
+    with_scope(Some(*context), namespace, run)
+}
+
+/// A Full producer receives the original Project allocation nonce on replay.
+/// It has no typed command cursor and must not manufacture one.
+pub(crate) fn with_full_allocation<T>(
+    context: &cell_project::ProjectDomainActionContext<'_>,
+    asset: db::AssetId,
+    run: impl FnOnce() -> Result<T, ProjectCommandError>,
+) -> Result<T, ProjectCommandError> {
+    if context.asset() != asset {
+        return Err(invalid("Full behavior allocation owner differs"));
+    }
+    let namespace = context
+        .allocated_identity()
+        .ok_or_else(|| invalid("Full behavior allocation missing"))?;
+    with_scope(None, namespace, run)
+}
+
+fn with_scope<T>(
+    context: Option<ProjectDomainPrepareContext>,
+    namespace: CellId,
+    run: impl FnOnce() -> Result<T, ProjectCommandError>,
+) -> Result<T, ProjectCommandError> {
+    if CURRENT.with(|slot| slot.borrow().is_some()) {
+        return Err(invalid("confirmed behavior identity scopes cannot nest"));
+    }
     CURRENT.with(|slot| {
         *slot.borrow_mut() = Some(Scope {
-            context: *context,
+            context,
             namespace,
             ordinal: 0,
         })
@@ -90,13 +114,13 @@ pub fn with_confirmed_behavior_ids<T>(
 /// Read-only original identity for forwarding to existing confirmed graph kernels.
 /// This carries no privilege and is absent from pure/Draft candidate calls.
 pub fn current_context() -> Option<ProjectDomainPrepareContext> {
-    CURRENT.with(|slot| slot.borrow().as_ref().map(|scope| scope.context))
+    CURRENT.with(|slot| slot.borrow().as_ref().and_then(|scope| scope.context))
 }
 
 /// Only source-scoped reducer allocation sites use this helper. Existing pure
 /// author/Draft construction keeps its ordinary fresh System ID behavior.
 pub(crate) fn fresh<T: TypedCellId>(role: &'static str) -> T {
-    if current_context().is_some() {
+    if CURRENT.with(|slot| slot.borrow().is_some()) {
         confirmed_fresh(role).expect("bounded static behavior identity role")
     } else {
         SystemIdGenerator.generate()

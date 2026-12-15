@@ -25,10 +25,12 @@ pub fn prefab_component_ref(
 }
 
 #[derive(Default)]
-pub struct PrefabProjectAdapter;
+pub struct PrefabProjectAdapter {
+    pub(crate) environment: blueprint_editor::BlueprintDefinitionEnvironment,
+}
 impl PrefabProjectAdapter {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 
     pub fn encode(&self, prefab: &PrefabDocument) -> Result<Vec<u8>, ProjectCommandError> {
@@ -216,6 +218,13 @@ impl PrefabProjectAdapter {
 }
 
 impl ProjectDomainAdapter for PrefabProjectAdapter {
+    fn prepare_environment(
+        &self,
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<(), ProjectCommandError> {
+        self.environment.prepare(budget)
+    }
+
     fn supports_document_project_creation(&self) -> bool {
         true
     }

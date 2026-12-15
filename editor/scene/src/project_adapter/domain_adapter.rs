@@ -3,6 +3,13 @@
 use super::*;
 
 impl ProjectDomainAdapter for SceneProjectAdapter {
+    fn prepare_environment(
+        &self,
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<(), ProjectCommandError> {
+        self.environment.prepare(budget)
+    }
+
     fn supports_document_project_creation(&self) -> bool {
         true
     }

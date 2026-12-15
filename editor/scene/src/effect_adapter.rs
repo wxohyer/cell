@@ -13,7 +13,9 @@ use db::{AssetId, AssetKind};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]
-pub struct EffectAdapter;
+pub struct EffectAdapter {
+    pub(crate) environment: blueprint_editor::BlueprintDefinitionEnvironment,
+}
 pub fn effect_asset_kind() -> AssetKind {
     AssetKind::Custom("cell.effect".into())
 }
@@ -505,7 +507,7 @@ impl EffectAdapter {
     }
 
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 
     pub fn decode(&self, bytes: &[u8]) -> Result<AssetDocument, ProjectCommandError> {
@@ -571,6 +573,13 @@ impl EffectAdapter {
 }
 
 impl ProjectDomainAdapter for EffectAdapter {
+    fn prepare_environment(
+        &self,
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<(), ProjectCommandError> {
+        self.environment.prepare(budget)
+    }
+
     fn supports_document_project_creation(&self) -> bool {
         true
     }
@@ -1466,8 +1475,8 @@ mod author_tests {
 #[test]
 fn default_effect_fits_the_declared_creation_budget() {
     let bytes = default_effect_document().encode().unwrap();
-    let budget = EffectAdapter.initial_document_size_upper_bound().unwrap();
+    let budget = EffectAdapter::new().initial_document_size_upper_bound().unwrap();
     assert!(bytes.len() <= budget, "{} > {budget}", bytes.len());
     assert!(bytes.capacity() <= 2 * budget + 128);
-    EffectAdapter.validate_document(&bytes).unwrap();
+    EffectAdapter::new().validate_document(&bytes).unwrap();
 }

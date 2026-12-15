@@ -22,7 +22,7 @@ mod style;
 mod wire;
 mod wire_feedback;
 
-pub(crate) use formula::{FormulaCache, FormulaDisplay};
+pub(crate) use formula::FormulaCache;
 pub use grid::{BlueprintGpuFrame, BlueprintGrid, grid_style};
 pub(crate) use node::NodeHeader;
 pub(crate) use pin_hint::PinHint;

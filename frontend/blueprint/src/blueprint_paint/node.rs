@@ -305,7 +305,7 @@ impl BlueprintPaint {
 
     /// 判断节点是否为带标准标题栏的常规卡片（用于按压抓握时的标题栏高光反馈）。
     pub(crate) fn has_standard_header(node: &BlueprintNode) -> bool {
-        !Self::is_get(node) && Self::compact_size(node).is_none()
+        !Self::headerless_formula(node) && !Self::is_get(node) && Self::compact_size(node).is_none()
     }
 
     /// 在静态底图缓存上方绘制单节点选中高亮描边，与各卡片圆角和线宽保持一致。
@@ -370,6 +370,46 @@ impl BlueprintPaint {
             }),
         );
 
+        if !Self::headerless_formula(node) {
+            Self::draw_standard_header(colors, renderer, view, heading, border_width);
+        }
+
+        if node.template == NodeTemplate::PrintString
+            && !Self::PRINT_ADVANCED.clone().any(is_connected)
+        {
+            Self::draw_print_toggle(colors, renderer, rect, scale, node);
+        }
+        let label = match &node.property {
+            blueprint_editor::NodeProperty::Text(source) => {
+                std::borrow::Cow::Borrowed(source.as_str())
+            }
+            _ => std::borrow::Cow::Owned(node.property.display_value()),
+        };
+        Self::draw_value_label(
+            colors,
+            renderer,
+            node,
+            position,
+            origin,
+            scale,
+            &label,
+            is_connected,
+            formulas,
+        );
+
+        Self::draw_flow_add_pin_button(colors, renderer, node, position, origin, scale);
+    }
+
+    fn draw_standard_header(
+        colors: CanvasColors,
+        renderer: &mut Renderer<'_>,
+        view: &VisibleNode<'_>,
+        heading: NodeHeader<'_>,
+        border_width: f32,
+    ) {
+        let VisibleNode {
+            node, rect, scale, ..
+        } = *view;
         let header = Rect::from_min_max(
             rect.min,
             Vec2::new(rect.max.x, rect.min.y + HEADER_HEIGHT * scale),
@@ -417,31 +457,6 @@ impl BlueprintPaint {
             scale,
             Some((rect.width() - 26.0 * scale - icon_slot).max(0.0)),
         );
-
-        if node.template == NodeTemplate::PrintString
-            && !Self::PRINT_ADVANCED.clone().any(is_connected)
-        {
-            Self::draw_print_toggle(colors, renderer, rect, scale, node);
-        }
-        let label = match &node.property {
-            blueprint_editor::NodeProperty::Text(source) => {
-                std::borrow::Cow::Borrowed(source.as_str())
-            }
-            _ => std::borrow::Cow::Owned(node.property.display_value()),
-        };
-        Self::draw_value_label(
-            colors,
-            renderer,
-            node,
-            position,
-            origin,
-            scale,
-            &label,
-            is_connected,
-            formulas,
-        );
-
-        Self::draw_flow_add_pin_button(colors, renderer, node, position, origin, scale);
     }
 
     pub(super) fn draw_header_fill(

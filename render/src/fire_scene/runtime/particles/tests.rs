@@ -39,6 +39,61 @@ fn sample(program: &EffectProgram, step: u32) -> EffectFrame {
 }
 
 #[test]
+fn fire_run_wraps_without_rewind_but_manual_seek_and_late_instances_start_locally() {
+    let program = embers();
+    let first = sample(&program, 479);
+    let run = FireRun::start(&first.fire[0]);
+    let next = sample(&program, 480);
+    let draw = &next.fire[0];
+    assert_eq!((draw.cycle, draw.phase_ticks), (1, 0.));
+    let target = run.target(draw, 479).unwrap();
+    assert_eq!(target.step, 480);
+    assert_eq!(step_interval(0.01, target.ticks, 480), Some((0., 0.01)));
+    assert_eq!(FireRun::start(draw).target(draw, 0).unwrap().step, 0);
+
+    // A deferred seek candidate cannot affect the running solver. When
+    // accepted, seek/replay starts at the same target as a cold instance.
+    let sought = program
+        .evaluate(
+            TimeSample::from_ticks(978., 1).unwrap(),
+            &Default::default(),
+        )
+        .unwrap();
+    let sought = &sought.fire[0];
+    assert!(run.target(sought, 479).is_none());
+    assert_eq!(run.target(draw, 479).unwrap().step, 480);
+    let replay = FireRun::start(sought);
+    assert_eq!(replay.target(sought, 0).unwrap().step, 9);
+    assert!(replay.target(sought, 10).is_none());
+    let later = sample(&program, 21_615);
+    assert_eq!(run.target(&later.fire[0], 480).unwrap().step, 21_615);
+}
+
+#[test]
+fn fire_run_quantizes_after_odd_wrap_and_rejects_bursts_and_overflow() {
+    let mut draw = sample(&embers(), 0).fire.remove(0);
+    draw.duration_ticks = 15;
+    draw.cycle = -1;
+    let run = FireRun::start(&draw);
+    draw.cycle = 0;
+    draw.phase_ticks = 1.;
+    assert_eq!(run.target(&draw, 7).unwrap().step, 8);
+    draw.cycle = i64::MAX;
+    assert!(run.target(&draw, 7).is_none());
+    draw.cycle = 1_000_000_000;
+    assert!(run.target(&draw, 7).is_none());
+    draw.cycle = 0;
+    let fire = Arc::make_mut(&mut draw.definition);
+    for object in &mut fire.objects {
+        if let FireObjectKind::Emitter(e) = &mut object.kind {
+            e.burst_mode = true;
+        }
+    }
+    assert!(run.target(&draw, 7).is_none());
+    assert_eq!(FireRun::start(&draw).target(&draw, 0).unwrap().step, 0);
+}
+
+#[test]
 fn particle_flow_fractional_birth_and_grouped_steps() {
     // A particle born at 1.5 ticks traverses the same interval on a single
     // catch-up or individual presentations at 60 Hz.
@@ -96,7 +151,7 @@ fn particle_flow_mixes_fields_and_isolates_instances_cycles_and_originals() {
     let mut fields = [0usize, 1].map(|i| SampledField {
         instance: 11,
         draw: &frame.fire[i],
-        cycle: 0,
+        run: FireRun::start(&frame.fire[i]),
         step: 12,
         offsets: &offsets[i],
     });
@@ -111,7 +166,7 @@ fn particle_flow_mixes_fields_and_isolates_instances_cycles_and_originals() {
     assert_eq!(mixed[2].frame, &pure);
     assert_eq!(project(&inputs, &fields, 0.).inputs()[0].frame, &frame);
     fields[0].step += 1;
-    fields[1].cycle += 1;
+    fields[1].run.origin_cycle += 1;
     assert_eq!(project(&inputs, &fields, 1.).inputs()[0].frame, &frame);
 }
 
@@ -159,8 +214,8 @@ fn particle_flow_uses_real_mac_velocity_and_replays_fixed_steps() {
         let current = sample(&program, k);
         frequent.stage(&current.fire[0], &current.particles);
         preview.step(&mut scene).unwrap();
-        grouped.step(&preview, fire, k);
-        frequent.step(&preview, &current.fire[0], k);
+        grouped.step(&preview, fire, fire.phase_ticks, k);
+        frequent.step(&preview, &current.fire[0], current.fire[0].phase_ticks, k);
         if k == 1 {
             assert!(frequent.capture(&preview));
         }
@@ -169,7 +224,7 @@ fn particle_flow_uses_real_mac_velocity_and_replays_fixed_steps() {
     let mut distant = fire.clone();
     distant.local_to_world[3][0] += 50_000.;
     outside.stage(&distant, &target.particles);
-    outside.step(&preview, &distant, 6);
+    outside.step(&preview, &distant, distant.phase_ticks, 6);
     assert!(outside.capture(&preview));
     assert!(grouped.capture(&preview));
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
@@ -219,7 +274,7 @@ fn particle_flow_uses_real_mac_velocity_and_replays_fixed_steps() {
         frequent.stage(&current.fire[0], &current.particles);
         for k in end - 2..=end {
             preview.step(&mut scene).unwrap();
-            frequent.step(&preview, &current.fire[0], k);
+            frequent.step(&preview, &current.fire[0], current.fire[0].phase_ticks, k);
         }
     }
     assert!(frequent.capture(&preview));

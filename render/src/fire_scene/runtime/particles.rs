@@ -1,7 +1,7 @@
 //! Each solver owns an independent displacement history. GPU work starts only
 //! after a presentation receipt. The next draw consumes the latest complete
 //! displacement sample before billboard preparation, depth sorting and batching.
-use super::{FIXED_DT, FireDraw, FirePreview, SceneFireRenderer, TICK_RATE, same_field};
+use super::{FIXED_DT, FireDraw, FirePreview, FireRun, SceneFireRenderer, TICK_RATE, same_field};
 use crate::effects::{EffectRenderInput, EffectRenderResources};
 use cell_3d::{
     asset::LocalId,
@@ -40,8 +40,10 @@ struct State {
     changed: bool,
 }
 
-fn step_interval(age: f64, phase_ticks: f64, step: u32) -> Option<(f64, f32)> {
-    let end = age - phase_ticks / f64::from(TICK_RATE) + f64::from(step) * FIXED_DT;
+fn step_interval(age: f64, target_ticks: f64, step: u32) -> Option<(f64, f32)> {
+    // Subtract in the field's unwrapped time domain. Birth age is already local.
+    let remaining_ticks = target_ticks - f64::from(step) * (FIXED_DT * f64::from(TICK_RATE));
+    let end = age - remaining_ticks / f64::from(TICK_RATE);
     // A birth part-way through the step only spends its own lifetime in the field.
     (end > 1e-10).then_some(((end - FIXED_DT).max(0.), end.min(FIXED_DT) as f32))
 }
@@ -83,7 +85,13 @@ impl ParticleFlow {
             .is_some_and(|s| s.captured.is_some() || s.changed)
     }
 
-    pub(super) fn step(&mut self, gpu: &FirePreview, draw: &FireDraw, step: u32) {
+    pub(super) fn step(
+        &mut self,
+        gpu: &FirePreview,
+        draw: &FireDraw,
+        target_ticks: f64,
+        step: u32,
+    ) {
         if self.live.is_empty() {
             self.reset_history();
             return;
@@ -96,7 +104,7 @@ impl ParticleFlow {
         let mut probes = Vec::with_capacity(self.live.len());
         let mut slots = BTreeMap::new();
         for birth in &self.live {
-            let Some((age, seconds)) = step_interval(birth.age, draw.phase_ticks, step) else {
+            let Some((age, seconds)) = step_interval(birth.age, target_ticks, step) else {
                 continue;
             };
             let Some(base) = draw.particle_tracks[birth.track].position_at(&birth.id.1, age) else {
@@ -221,7 +229,7 @@ impl ParticleProjection<'_> {
 struct SampledField<'a> {
     instance: u64,
     draw: &'a FireDraw,
-    cycle: i64,
+    run: FireRun,
     step: u32,
     offsets: &'a BTreeMap<Birth, [f32; 4]>,
 }
@@ -247,8 +255,7 @@ fn project<'a>(
                 let Some(draw) = input.frame.fire.iter().find(|draw| {
                     field.draw.system == draw.system
                         && field.draw.seed == draw.seed
-                        && field.cycle == draw.cycle
-                        && field.step <= super::target_step(draw)
+                        && field.run.target(draw, field.step).is_some()
                         && same_field(field.draw, draw)
                 }) else {
                     continue;
@@ -297,7 +304,7 @@ impl SceneFireRenderer {
                 Some(SampledField {
                     instance: layer.instance,
                     draw: &layer.draw,
-                    cycle: layer.cycle,
+                    run: layer.run?,
                     step: layer.step,
                     offsets: &layer.flow.state.as_ref()?.visible,
                 })

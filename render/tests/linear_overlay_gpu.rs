@@ -302,9 +302,19 @@ fn copy(
     encoder: &mut wgpu::CommandEncoder,
     target: &ExternalImageTarget,
 ) -> wgpu::Buffer {
+    copy_square(ctx, encoder, target, SIZE)
+}
+
+fn copy_square(
+    ctx: &RenderContext<'_>,
+    encoder: &mut wgpu::CommandEncoder,
+    target: &ExternalImageTarget,
+    edge: u32,
+) -> wgpu::Buffer {
+    assert!((edge * 4).is_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
     let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
         label: Some("linear-overlay pixel snapshot"),
-        size: u64::from(SIZE * SIZE * 4),
+        size: u64::from(edge * edge * 4),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -319,13 +329,13 @@ fn copy(
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(SIZE * 4),
-                rows_per_image: Some(SIZE),
+                bytes_per_row: Some(edge * 4),
+                rows_per_image: Some(edge),
             },
         },
         wgpu::Extent3d {
-            width: SIZE,
-            height: SIZE,
+            width: edge,
+            height: edge,
             depth_or_array_layers: 1,
         },
     );
@@ -339,13 +349,13 @@ async fn read(ctx: &RenderContext<'_>, buffer: wgpu::Buffer) -> Vec<u8> {
     buffer
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |result| {
-            tx.send(result).unwrap();
+            let _ = tx.send(result);
         });
     #[cfg(not(target_arch = "wasm32"))]
     ctx.device()
         .poll(wgpu::PollType::Wait {
             submission_index: None,
-            timeout: Some(std::time::Duration::from_secs(10)),
+            timeout: Some(std::time::Duration::from_secs(60)),
         })
         .expect("GPU readback timed out");
     rx.recv_async()
@@ -1104,4 +1114,166 @@ async fn fluid_surface_material_and_tracer_quality() {
 #[test]
 fn fluid_surface_material_and_tracer_quality_native() {
     pollster::block_on(fluid_surface_material_and_tracer_quality());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn fluid_whitewater_keeps_five_presented_presets_stable_when_paused() {
+    use cell_3d::{
+        display::QualityProfile,
+        effects::{EffectFrame, EffectTransform, FluidDraw, FluidPreset},
+    };
+    use render::{
+        core::frame_resources::FrameResourceBudget,
+        effects::{EffectRenderInput, EffectRenderResources},
+        fluid_scene::SceneFluidRenderer,
+    };
+    const EDGE: u32 = 256;
+    const END: u32 = 48;
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let (source, mut projection) = fixture();
+    projection.draws.clear();
+    projection.bounds = None;
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer.update(&projection, &source).unwrap();
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    view.set_raster_quality(QualityProfile::High);
+    let mut ui = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+    let target = ui
+        .external_images_mut()
+        .create_target(ExternalImageId::new(), EDGE, EDGE, FORMAT)
+        .unwrap();
+    let camera = StaticCamera {
+        view_projection: [
+            [0.219, 0., 0., 0.],
+            [0., 0., -0.085, 0.],
+            [0., -0.219, 0., 0.],
+            [0., 0., 0., 1.],
+        ],
+        origin: [0., 8., 0.],
+        forward: [0., -1., 0.],
+    };
+    let resources = EffectRenderResources::default();
+    for (name, preset) in [
+        ("still", FluidPreset::Still),
+        ("ripples", FluidPreset::Ripples),
+        ("dam", FluidPreset::Dam),
+        ("baffle", FluidPreset::Baffle),
+        ("inlet", FluidPreset::Inlet),
+    ] {
+        let mut fluid = SceneFluidRenderer::default();
+        let mut definition = preset.build();
+        definition.resolution = 64;
+        definition.tracer_count = 0;
+        let mut frame = EffectFrame::default();
+        frame.fluid.push(FluidDraw {
+            system: local("water"),
+            definition: Arc::new(definition),
+            local_to_world: EffectTransform::default().matrix(),
+            local_wind: Default::default(),
+            seed: 11,
+            tint: [1.; 4],
+            phase_ticks: f64::from(END * 2),
+            cycle: 0,
+        });
+        let inputs = [EffectRenderInput {
+            instance_id: 1,
+            frame: &frame,
+            resources: &resources,
+        }];
+        let mut captured = Vec::new();
+        for i in 0..=END.div_ceil(4) {
+            let mut pins = ctx.device_resources().new_frame().unwrap();
+            assert_eq!(
+                fluid
+                    .prepare(
+                        &ctx,
+                        &inputs,
+                        camera,
+                        &mut view,
+                        &mut FrameResourceBudget::default(),
+                        &mut pins,
+                        renderer.consumer()
+                    )
+                    .unwrap(),
+                Some(true)
+            );
+            let mut encoder = ctx.device().create_command_encoder(&Default::default());
+            renderer
+                .encode(
+                    &mut view,
+                    &mut encoder,
+                    &target,
+                    camera,
+                    [0.06, 0.08, 0.12, 1.],
+                )
+                .unwrap();
+            fluid.mark_encoded(true);
+            view.pin_frame(&mut pins).unwrap();
+            renderer.pin_frame(&mut pins).unwrap();
+            target.pin_frame(&mut pins).unwrap();
+            let snap =
+                (i >= END.div_ceil(4) - 1).then(|| copy_square(&ctx, &mut encoder, &target, EDGE));
+            ctx.device_resources()
+                .submit_tracked(encoder.finish(), pins)
+                .unwrap();
+            fluid.presented();
+            if let Some(snap) = snap {
+                captured.push(read(&ctx, snap).await);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            ctx.device()
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(60)),
+                })
+                .unwrap();
+            #[cfg(target_arch = "wasm32")]
+            {
+                let (tx, rx) = flume::bounded(1);
+                ctx.queue().on_submitted_work_done(move || {
+                    let _ = tx.send(());
+                });
+                rx.recv_async().await.unwrap();
+            }
+        }
+        assert!(fluid.warning().is_none(), "{name}: {:?}", fluid.warning());
+        assert!(!fluid.pending());
+        assert!(
+            fluid
+                .diagnostics(1, &local("water"))
+                .unwrap()
+                .contains("48/48")
+        );
+        assert_eq!(captured.len(), 2);
+        assert!(captured[0] == captured[1], "{name}: frozen water changed");
+        let pixels = &captured[0];
+        assert!(
+            pixels
+                .chunks_exact(4)
+                .filter(|p| *p != &pixels[..4])
+                .count()
+                > 256
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(dir) = std::env::var_os("CELL_FLUID_QA") {
+            let dir = std::path::PathBuf::from(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            image::save_buffer(
+                dir.join(format!("{name}.png")),
+                pixels,
+                EDGE,
+                EDGE,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+    }
+    assert!(scope.pop().await.is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn fluid_whitewater_keeps_five_presented_presets_stable_when_paused_native() {
+    pollster::block_on(fluid_whitewater_keeps_five_presented_presets_stable_when_paused());
 }

@@ -65,6 +65,33 @@ fn number(
 }
 
 #[test]
+fn interrupted_field_restores_only_its_own_edit_and_retires_late_confirmation() {
+    let (mut ui, mut panel) = inspector();
+    let baseline = panel.draft().unwrap().clone();
+    assert!(panel.add_system(&mut ui, ops::SystemTemplate::FireSimulation));
+    let staged = panel.draft().unwrap().clone();
+    let id = panel.number_widget(NumField::Fire(FireField::Buoyancy, 0));
+    panel.action(&mut ui, &UiAction::new(id, UiActionKind::EditStarted));
+    panel.action(
+        &mut ui,
+        &UiAction::new(id, UiActionKind::ValueChanged).with_value(UiActionValue::Number(17.)),
+    );
+    assert_ne!(panel.draft(), Some(&staged));
+    panel.interrupt_input(&mut ui);
+    panel.action(
+        &mut ui,
+        &UiAction::new(id, UiActionKind::EditConfirmed).with_value(UiActionValue::Number(18.)),
+    );
+    panel.interrupt_input(&mut ui);
+    assert_eq!(panel.draft(), Some(&staged));
+    assert_eq!(panel.selected(), &ParticleSelection::System(1));
+    assert!(panel.undo(&mut ui));
+    assert_eq!(panel.draft(), Some(&baseline));
+    assert!(panel.redo(&mut ui));
+    assert_eq!(panel.draft(), Some(&staged));
+}
+
+#[test]
 fn mixed_system_edits_preview_cancel_and_submit_once() {
     let (mut ui, mut panel) = inspector();
     let original = panel.draft().unwrap().clone();

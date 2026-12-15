@@ -3,9 +3,9 @@ use crate::fire_effect_preview::{DEBUG_FIELDS, WARMUP};
 use cell_3d::{
     asset::LocalId,
     effects::{
-        EffectAsset, EffectFrame, EffectSystemKind, FireObjectKind, MAX_EFFECT_EMITTERS,
-        MAX_EFFECT_SYSTEMS, MAX_FIRE_OBJECTS, MAX_FIRE_SYSTEMS, MAX_FLUID_SYSTEMS, MAX_PARTICLES,
-        Motion, ResourceKind, ops::SystemTemplate,
+        EffectAsset, EffectFrame, EffectSystemKind, FireColliderShape, FireObjectKind,
+        MAX_EFFECT_EMITTERS, MAX_EFFECT_SYSTEMS, MAX_FIRE_OBJECTS, MAX_FIRE_SYSTEMS,
+        MAX_FLUID_SYSTEMS, MAX_PARTICLES, Motion, ResourceKind, ops::SystemTemplate,
     },
 };
 use eui::widgets::ScrollView;
@@ -1116,11 +1116,15 @@ fn build_tree_nodes(
                 .iter()
                 .filter_map(|object| {
                     let (label, icon) = match &object.kind {
-                        FireObjectKind::Emitter(_) => {
-                            ("发射器", Some("cell/resources/fire-emitter"))
-                        }
-                        FireObjectKind::Force(_) => ("力场", Some("cell/resources/force-field")),
-                        FireObjectKind::Collider(_) => ("碰撞体", None),
+                        FireObjectKind::Emitter(_) => ("发射器", "cell/resources/fire-emitter"),
+                        FireObjectKind::Force(_) => ("力场", "cell/resources/force-field"),
+                        FireObjectKind::Collider(c) => (
+                            "碰撞体",
+                            match c.shape {
+                                FireColliderShape::Sphere { .. } => "cell/resources/mesh-uv-sphere",
+                                FireColliderShape::Box { .. } => "cell/resources/mesh-box",
+                            },
+                        ),
                     };
                     if !show_all && !matches(&object.name) && !matches(label) {
                         return None;
@@ -1128,10 +1132,8 @@ fn build_tree_nodes(
                     let key = object_key(&system.id, &object.id);
                     let mut row = TreeNode::new(&object.name)
                         .with_id(eui::virtual_semantics_id(owner, &key))
-                        .with_key(&key);
-                    if let Some(icon) = icon {
-                        row = row.with_icon(TreeNodeIcon::reference(IconRef::from_static(icon)));
-                    }
+                        .with_key(&key)
+                        .with_icon(TreeNodeIcon::reference(IconRef::from_static(icon)));
                     row.secondary = Some(if object.enabled {
                         label.into()
                     } else {
@@ -1382,6 +1384,57 @@ mod layout_tests {
             assert_eq!(&row.label, name);
             assert_eq!(row.key, ParticleSelection::System(index).key(&asset));
             assert!(row.expanded && !row.children.is_empty());
+            assert!(matches!(&row.icon, Some(TreeNodeIcon::Ref(r)) if r.as_str() == icon));
+        }
+    }
+
+    #[test]
+    fn fire_collider_shape_icons_keep_the_object_key_when_filtered() {
+        use cell_3d::effects::{FireCollider, FireObject, ops};
+        let mut asset = ops::ParticlePreset::Fountain.build("mixed");
+        let index = ops::add_system(&mut asset, SystemTemplate::FireSimulation).unwrap();
+        let id = asset.systems[index].id.clone();
+        let cases = [
+            (
+                "sphere",
+                FireColliderShape::Sphere { radius: 0.5 },
+                "cell/resources/mesh-uv-sphere",
+            ),
+            (
+                "box",
+                FireColliderShape::Box { size: [1.; 3] },
+                "cell/resources/mesh-box",
+            ),
+        ];
+        for (name, shape, _) in cases {
+            asset.systems[index]
+                .fire_mut()
+                .unwrap()
+                .objects
+                .push(FireObject::new(
+                    LocalId::new(name).unwrap(),
+                    name,
+                    FireObjectKind::Collider(FireCollider {
+                        shape,
+                        ..Default::default()
+                    }),
+                ));
+        }
+        let owner = TreeView::new().id();
+        let rows = build_tree_nodes(
+            owner,
+            &asset,
+            &ParticleSelection::Global,
+            &ParticleVisibilityFilter::default(),
+            "碰撞体",
+        );
+        let [fire] = rows.as_slice() else {
+            panic!("expected one smoke system");
+        };
+        assert_eq!(fire.children.len(), 2);
+        for (row, (name, _, icon)) in fire.children.iter().zip(cases) {
+            assert_eq!(row.key, object_key(&id, &LocalId::new(name).unwrap()));
+            assert_eq!(row.secondary.as_deref(), Some("碰撞体"));
             assert!(matches!(&row.icon, Some(TreeNodeIcon::Ref(r)) if r.as_str() == icon));
         }
     }

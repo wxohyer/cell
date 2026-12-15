@@ -55,6 +55,10 @@ pub struct FireDraw {
     /// Shared, immutable analytic trajectories for reconstructing intermediate fixed steps.
     /// Only mixed frames carry tracks. No GPU state or offsets enter the author asset.
     pub particle_tracks: Arc<[ParticleTrack]>,
+    /// Render-only playback identity. A seek/replay changes the generation;
+    /// natural wraps change only the cycle. The authored phase stays local.
+    pub request_generation: u64,
+    pub duration_ticks: u32,
     pub phase_ticks: f64,
     pub cycle: i64,
 }
@@ -256,6 +260,8 @@ impl EffectProgram {
                 seed,
                 tint,
                 particle_tracks: Arc::default(),
+                request_generation: time.request_generation,
+                duration_ticks: self.asset.duration_ticks,
                 phase_ticks: phase,
                 cycle,
             });

@@ -1188,6 +1188,26 @@ fn effect_system_hierarchy_drafts_cancel_and_apply_as_one_command() {
     activate(&mut app, "+ 烟火模拟");
     activate(&mut app, "+碰撞体");
     activate(&mut app, "+ 流体系统");
+    let mut input = input::UiInputCollector::default();
+    let size = Vec2::new(1440., 1000.);
+    for focused in [false, true] {
+        if focused {
+            input.focus_gained();
+        } else {
+            input.focus_lost();
+        }
+        let frame = app.update(&input.next_frame_with_delta(None, 0.), size);
+        app.process_frame(frame, size);
+        assert!(app.particle_workbench.has_open_draft());
+        let staged = app
+            .editor_documents
+            .active_effect()
+            .unwrap()
+            .particle_preview_asset()
+            .unwrap();
+        assert!(staged.systems[2].fire().is_some());
+        assert_eq!(undo_len(), undo);
+    }
     assert_eq!(author(&app, asset), before);
     run_toolbar(&mut app, PrimaryAction::ParticleApply);
     settle(&mut app, None);

@@ -11,7 +11,9 @@ const _: () = assert!(MAX_MEDIA == 4);
 const PAGE_WIDTH: u32 = 4096;
 const MAX_ROWS: u32 = 4096; // 64 MiB, including unused tail entries.
 const MAX_BOXES: usize = 512; // 128 tiles per Scene solver, at most one cluster per tile.
-const MAX_REDUCED_PIXELS: u64 = 2048 * 2048; // 32 MiB of linear premultiplied RGBA16F.
+
+mod budget;
+pub use budget::JointCameraStats;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -79,6 +81,45 @@ pub struct JointMedium {
     pages: wgpu::Texture,
     pools: [wgpu::TextureView; 3],
     spectrum: wgpu::TextureView,
+}
+
+impl JointMedium {
+    /// One-shot, per-encoder camera limits. Call on the exact slice passed to
+    /// encode, with coverage in the same order. No change to the simulation,
+    /// light pools, motion or the full-resolution depth target.
+    pub fn plan_camera(
+        media: &mut [Self],
+        size: [u32; 2],
+        coverage: &[f32],
+        target: Option<u64>,
+        previous: Option<u32>,
+    ) -> Result<JointCameraStats> {
+        ensure!(
+            !media.is_empty()
+                && media.len() <= MAX_MEDIA
+                && media.len() == coverage.len()
+                && !size.contains(&0),
+            "联合烟域采样计划参数无效"
+        );
+        let mut inputs = [budget::Demand::default(); MAX_MEDIA];
+        let inputs = &mut inputs[..media.len()];
+        let mut base = u32::MAX;
+        for ((input, m), &pixels) in inputs.iter_mut().zip(&*media).zip(coverage) {
+            input.limit = m.ray_limit();
+            input.pixels = pixels;
+            base = base.min(m.divisor);
+        }
+        let stats = budget::plan(size, base, inputs, target, previous);
+        for (m, input) in media.iter_mut().zip(inputs) {
+            m.domain.slice.sampling[0] = input.limit as f32;
+            m.divisor = m.divisor.max(stats.requested_divisor);
+        }
+        Ok(stats)
+    }
+
+    pub fn ray_limit(&self) -> u32 {
+        self.domain.slice.sampling[0] as u32
+    }
 }
 
 impl SceneVolumeRenderer {
@@ -380,11 +421,10 @@ impl JointVolumeRenderer {
                     .all(|v| v.texture().sample_count() == 1),
             "联合烟域需要匹配的线性 HDR 与深度目标"
         );
-        let mut divisor = media.iter().map(|m| m.divisor).min().unwrap_or(1);
-        let (mut rw, mut rh) = (w.div_ceil(divisor), h.div_ceil(divisor));
-        if divisor == 1 || u64::from(rw) * u64::from(rh) > MAX_REDUCED_PIXELS {
-            (divisor, rw, rh) = (1, 1, 1);
-        }
+        let requested = media.iter().map(|m| m.divisor).min().unwrap_or(1);
+        let (divisor, extent) = budget::resolution([w, h], requested);
+        // The direct path still needs a valid, unused texture binding.
+        let [rw, rh] = if divisor == 1 { [1, 1] } else { extent };
         let mut frame = Frame {
             clip_to_scene,
             viewport: [w, h, rw, rh].map(|v| v as f32),

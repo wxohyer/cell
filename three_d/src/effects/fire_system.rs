@@ -26,6 +26,16 @@ pub struct FireSimulationDefinition {
     pub objects: Vec<FireObject>,
 }
 
+impl FireSimulationDefinition {
+    /// Continuous sources share a live field. Bursts in that field are initial
+    /// conditions; only burst-only systems replay them on every natural wrap.
+    pub fn has_continuous_emitter(&self) -> bool {
+        self.objects
+            .iter()
+            .any(|o| o.enabled && matches!(&o.kind, FireObjectKind::Emitter(e) if !e.burst_mode))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FireGrid {

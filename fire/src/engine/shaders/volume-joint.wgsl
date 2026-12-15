@@ -87,14 +87,9 @@ fn jointNext(ray: DomainRay, d: JointDomain, t: f32, end: f32) -> Interval {
 
 fn jointSample(
     field: texture_3d<f32>, smoke: texture_3d<f32>, light: texture_3d<f32>,
-    ray: DomainRay, d: JointDomain, box: FireProBox, t: f32,
+    ray: DomainRay, d: JointDomain, box: FireProBox, p: vec3f, cell: vec3f,
 ) -> vec4f {
-    let p = ray.ray.origin + ray.ray.direction * (t * ray.metres);
-    let cell = p / d.grid.x;
     let shift = u32(d.grid.y);
-    if fireProPage(pages, box, vec3i(floor(cell)) >> vec3u(shift)) < 0 {
-        return vec4f(0);
-    }
     let f = fireProRenderField(field, smoke, linearSampler, pages, box, shift, cell, d.sampling.z);
     if f.x + fireProGlow(f.z) <= .002 {
         return vec4f(0);
@@ -117,6 +112,7 @@ fn jointIntegrate(uv: vec2f, pixel: vec2u, depth: f32) -> vec4f {
     let count = frame.info.x;
     var rays: array<DomainRay, 4>;
     var hits: array<Interval, 4>;
+    var lastExit = vec4f(0);
     var remaining = vec4f(1);
     var t = end;
     var events = 0u;
@@ -125,19 +121,32 @@ fn jointIntegrate(uv: vec2f, pixel: vec2u, depth: f32) -> vec4f {
         let v = (d.toLocal * vec4f(scene.direction, 0)).xyz;
         let ratio = length(v);
         let local = FireProRay((d.toLocal * vec4f(scene.origin, 1)).xyz, v / ratio);
-        let direct = fireProDirect(local.direction, d.optical, d.light, d.sceneLight);
-        var ray = DomainRay(local, ratio, 0.0, fireProJitter(pixel, d.sampling.y), direct);
+        var ray = DomainRay(local, ratio, 0.0, 0.0, vec3f(0));
+        var first = Interval(end, end, 0u);
         var span = 0.0;
         let side = d.grid.x * exp2(d.grid.y);
+        // The step lattice depends on the *unclipped* length through every
+        // box. Find the first visible interval in this same ordered scan.
         for (var j = d.indices.x; j < d.indices.x + d.indices.y; j++) {
             let hit = jointHit(ray, boxes[j], side);
             span += max(0.0, hit.y - hit.x);
+            if hit.y > hit.x && hit.x < end {
+                let exit = min(hit.y, end);
+                if hit.x < first.start {
+                    first = Interval(hit.x, exit, j);
+                }
+                lastExit[i] = max(lastExit[i], exit);
+                events += 2u;
+            }
         }
-        ray.stepSize = fireProStep(d.grid, span * ratio, d.sampling.x) / ratio;
-        rays[i] = ray;
-        hits[i] = jointNext(ray, d, 0.0, end);
-        t = min(t, hits[i].start);
-        events += 2u * d.indices.y;
+        hits[i] = first;
+        if first.start < end {
+            ray.stepSize = fireProStep(d.grid, span * ratio, d.sampling.x) / ratio;
+            ray.direct = fireProDirect(local.direction, d.optical, d.light, d.sceneLight);
+            ray.jitter = fireProJitter(pixel, d.sampling.y);
+            rays[i] = ray;
+            t = min(t, first.start);
+        }
     }
 
     var transmittance = 1.0;
@@ -149,6 +158,10 @@ fn jointIntegrate(uv: vec2f, pixel: vec2u, depth: f32) -> vec4f {
         var stepSize = 1e30;
         var participating = 0u;
         for (var i = 0u; i < count; i++) {
+            // No more intervals: in particular, never rescan a single-box domain.
+            if t >= lastExit[i] {
+                continue;
+            }
             if hits[i].end <= t {
                 hits[i] = jointNext(rays[i], frame.domains[i], t, end);
             }
@@ -170,20 +183,26 @@ fn jointIntegrate(uv: vec2f, pixel: vec2u, depth: f32) -> vec4f {
             let ds = (until - t) / f32(steps);
             for (var k = 0u; k < steps && transmittance >= .008; k++) {
                 var medium = vec4f(0);
-                for (var i = 0u; i < count; i++) {
-                    if (participating & (1u << i)) == 0u {
-                        continue;
-                    }
+                // Visit only participating domains, still in increasing slot order.
+                for (var live = participating; live != 0u; live &= live - 1u) {
+                    let i = firstTrailingBit(live);
                     let d = frame.domains[i];
                     let r = rays[i];
                     let b = boxes[hits[i].index];
-                    let p = t + (f32(k) + r.jitter) * ds;
+                    let distance = t + (f32(k) + r.jitter) * ds;
+                    let p = r.ray.origin + r.ray.direction * (distance * r.metres);
+                    let cell = p / d.grid.x;
+                    // Empty bricks do not dispatch any of the four texture paths.
+                    // Their optical depth is zero, including for faded instances.
+                    if fireProPage(pages, b, vec3i(floor(cell)) >> vec3u(u32(d.grid.y))) < 0 {
+                        continue;
+                    }
                     var sample = vec4f(0);
                     switch i {
-                        case 0u: { sample = jointSample(field0, smoke0, light0, r, d, b, p); }
-                        case 1u: { sample = jointSample(field1, smoke1, light1, r, d, b, p); }
-                        case 2u: { sample = jointSample(field2, smoke2, light2, r, d, b, p); }
-                        default: { sample = jointSample(field3, smoke3, light3, r, d, b, p); }
+                        case 0u: { sample = jointSample(field0, smoke0, light0, r, d, b, p, cell); }
+                        case 1u: { sample = jointSample(field1, smoke1, light1, r, d, b, p, cell); }
+                        case 2u: { sample = jointSample(field2, smoke2, light2, r, d, b, p, cell); }
+                        default: { sample = jointSample(field3, smoke3, light3, r, d, b, p, cell); }
                     }
                     // Instance opacity fades the whole medium. Convert that
                     // fade to a local coefficient using T' = (1-a) + a*T.
@@ -200,6 +219,9 @@ fn jointIntegrate(uv: vec2f, pixel: vec2u, depth: f32) -> vec4f {
                         sample *= scale;
                     }
                     medium += sample;
+                }
+                if all(medium == vec4f(0)) {
+                    continue;
                 }
                 // Sum coefficients before applying Beer-Lambert, including
                 // the optically thin limit of a purely emissive segment.

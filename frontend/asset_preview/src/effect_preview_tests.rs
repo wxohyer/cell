@@ -1012,8 +1012,13 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
     );
     preview.fire.set_warmup(1, 1);
     clock.playing = true;
+    let cold = campfire_pixels(&context, images, id, &mut preview);
     for i in 0..19 {
-        campfire_pixels(&context, images, id, &mut preview);
+        let partial = campfire_pixels(&context, images, id, &mut preview);
+        assert!(
+            differences(&partial, &cold) < 5,
+            "预热未完成时泄露了中间画面 {i}"
+        );
         assert!(preview.presented(true, &mut clock).unwrap());
         assert_eq!(clock.sample(), time, "预热重算时不得推进作品时间 {i}");
     }
@@ -1026,6 +1031,11 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
             .contains("38/38")
     );
     assert!(preview.fire.diagnostics(2, &clock).unwrap().contains("8/8"));
+    let warm = campfire_pixels(&context, images, id, &mut preview);
+    assert!(
+        differences(&warm, &cold) > 5,
+        "预热结束后应直接显示成熟的场"
+    );
     clock.playing = false;
     let mut light = Vec::new();
     for name in ["寿命", "温度", "密度", "速度", "光照", "阴影"] {
@@ -1043,4 +1053,82 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
     }
     assert_eq!(clock.sample(), time);
     assert_eq!(pollster::block_on(scope.pop()).map(|e| e.to_string()), None);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires sparse fire support and actual effect-workbench pixel readback"]
+fn author_preview_renders_fire_particles_and_water_together() {
+    use cell_3d::effects::{EffectAnchor, EffectTransform, FluidPreset};
+    let mut asset = mixed_effect();
+    // Keep one fire domain here; multi-domain camera workload has its own fixture.
+    asset.systems.pop();
+    let water = ops::add_system(&mut asset, ops::SystemTemplate::FluidSystem).unwrap();
+    let water_anchor = LocalId::new("test-basin").unwrap();
+    asset.anchors.push(EffectAnchor {
+        id: water_anchor.clone(),
+        preview_transform: EffectTransform {
+            translation: [0.75, -0.4, 0.2],
+            scale: [0.18; 3],
+            ..Default::default()
+        },
+    });
+    let mut basin = FluidPreset::Baffle.build();
+    basin.anchor = water_anchor;
+    basin.resolution = 64;
+    basin.tracer_count = 0;
+    *asset.systems[water].fluid_mut().unwrap() = basin;
+    asset.validate().unwrap();
+
+    let context = simulation_context();
+    let scope = context
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let id = ExternalImageId::new();
+    let mut preview = EffectPreview::default();
+    preview.ground = false;
+    preview.install_builtin_program(&asset).unwrap();
+    let mut clock = cell_3d::runtime::PlaybackGroup::new(2.).unwrap();
+    clock.seek(14. / 60.).unwrap();
+    let sample = clock.sample();
+    let mut settle = |preview: &mut EffectPreview, clock: &mut cell_3d::runtime::PlaybackGroup| {
+        for _ in 0..30 {
+            let pixels = campfire_pixels(&context, images, id, preview);
+            if !preview.presented(true, clock).unwrap() {
+                return pixels;
+            }
+        }
+        panic!("mixed author viewport did not settle");
+    };
+    assert!(preview.sample(sample).unwrap() > 0);
+    assert_eq!(preview.frame.fluid.len(), 1);
+    let mixed = settle(&mut preview, &mut clock);
+    assert!(preview.fluid_diagnostics(water).is_some());
+    assert_eq!(clock.sample(), sample);
+    for (index, label) in [(0, "particle"), (1, "fire"), (water, "water")] {
+        let mut filter = ParticleVisibilityFilter::default();
+        let key = ParticleSelection::System(index).key(&asset);
+        assert!(filter.toggle_key(&key));
+        preview.set_visibility_and_selection(filter, ParticleSelection::Global);
+        preview.sample(sample).unwrap();
+        let without = settle(&mut preview, &mut clock);
+        let changed = mixed
+            .chunks_exact(4)
+            .zip(without.chunks_exact(4))
+            .filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 5))
+            .count();
+        assert!(changed > 6, "hiding {label} did not change the mixed frame");
+        assert_eq!(clock.sample(), sample);
+        preview.set_visibility_and_selection(Default::default(), ParticleSelection::Global);
+        preview.sample(sample).unwrap();
+        assert_eq!(
+            mixed,
+            settle(&mut preview, &mut clock),
+            "paused reconstruction changed"
+        );
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
 }

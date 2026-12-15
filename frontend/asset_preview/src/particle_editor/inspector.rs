@@ -1160,6 +1160,16 @@ impl ParticleInspector {
         self.refresh(ui);
     }
 
+    /// Retire the current field/curve edit without reverting the tab's staged changes.
+    pub fn interrupt_input(&mut self, ui: &mut DeclarativeUi) {
+        if self.editing.is_none() && self.pre_edit_draft.is_none() {
+            return;
+        }
+        self.cancel_active_numeric_edit();
+        self.retire_inputs(ui);
+        self.refresh(ui);
+    }
+
     pub fn cancel_unconfirmed_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
         if self.submitted || self.pending || self.unknown || !self.has_unconfirmed_draft() {
             return false;
@@ -1421,13 +1431,9 @@ impl ParticleInspector {
             }
         }
         if action.kind == UiActionKind::EditCancelled && !self.submitted {
-            if num_pos.is_some() {
-                if self.editing.is_some_and(|(id, _, _)| id == action.source) {
-                    self.editing = None;
-                    self.cancel_active_numeric_edit();
-                }
-            } else {
-                self.cancel_draft(ui);
+            if num_pos.is_some() && self.editing.is_some_and(|(id, _, _)| id == action.source) {
+                self.editing = None;
+                self.cancel_active_numeric_edit();
             }
             self.refresh(ui);
             return Some(EffectAuthorDecision::Updated);

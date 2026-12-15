@@ -43,7 +43,19 @@ fn fire_temporal_profile_presented_domains() {
     };
     let frames = env("CELL_FIRE_PROFILE_FRAMES", 8, 600);
     let edge = env("CELL_FIRE_PROFILE_EDGE", 64, 2048).next_multiple_of(32) as u32;
+    // The optional three snapshots compare against the same frozen High
+    // field without history. Never change the original timing or golden frames.
+    let sample_target = std::env::var("CELL_FIRE_PROFILE_TARGET")
+        .ok()
+        .map(|v| v.parse::<u64>().expect("invalid CELL_FIRE_PROFILE_TARGET"));
     let warm = 4;
+    // Keep the default reference profile unchanged. Opt into frequent odd
+    // cycle boundaries to exercise the same solver and presentation assertions.
+    let duration_ticks = if std::env::var_os("CELL_FIRE_PROFILE_WRAP").is_some() {
+        15
+    } else {
+        7200
+    };
     let instance = Arc::new(wgpu::Instance::new(
         wgpu::InstanceDescriptor::new_without_display_handle(),
     ));
@@ -115,7 +127,17 @@ fn fire_temporal_profile_presented_domains() {
     definition.grid.max_voxels = 65536;
     let definition = Arc::new(definition);
     let resources = EffectRenderResources::default();
-    for count in [1, 2, 4] {
+    let selected = std::env::var("CELL_FIRE_PROFILE_DOMAINS").unwrap_or_else(|_| "1,2,4".into());
+    let domains = selected
+        .split(',')
+        .map(|n| match n.trim() {
+            "1" => 1,
+            "2" => 2,
+            "4" => 4,
+            _ => panic!("CELL_FIRE_PROFILE_DOMAINS must list 1, 2, or 4"),
+        })
+        .collect::<Vec<usize>>();
+    for count in [1, 2, 4].into_iter().filter(|c| domains.contains(c)) {
         eprintln!("starting {count} domains");
         let mut fire = SceneFireRenderer::default();
         let mut frame = EffectFrame::default();
@@ -126,6 +148,8 @@ fn fire_temporal_profile_presented_domains() {
                 definition: definition.clone(),
                 seed: 3,
                 cycle: 0,
+                request_generation: 0,
+                duration_ticks,
                 phase_ticks: 0.,
                 local_wind: Default::default(),
                 particle_tracks: Default::default(),
@@ -148,12 +172,18 @@ fn fire_temporal_profile_presented_domains() {
         let mut reused = 0;
         let last = frames + warm;
         let mut baseline_limit = 0;
-        for i in 0..last + 6 {
+        let mut fixed = vec![];
+        let mut limited = vec![];
+        let snapshots = if sample_target.is_some() { 9 } else { 6 };
+        for i in 0..last + snapshots {
             let snapshot = i.saturating_sub(last);
             let measure = (warm..last).contains(&i);
             let mut options = FireViewOptions::default();
-            if snapshot == 3 {
+            if snapshot == 3 || snapshot >= 6 {
                 options.max_history_bytes = 0;
+            }
+            if matches!(snapshot, 6 | 7) {
+                options.joint_sample_target = sample_target;
             }
             let quality = match snapshot {
                 1 => QualityProfile::Balanced,
@@ -176,7 +206,9 @@ fn fire_temporal_profile_presented_domains() {
                 forward: [0., 0., -1.],
             };
             for draw in &mut frame.fire {
-                draw.phase_ticks = 2. * ((i + 1).min(last) as f64);
+                let ticks = 2 * (i + 1).min(last);
+                draw.cycle = (ticks / draw.duration_ticks as usize) as i64;
+                draw.phase_ticks = (ticks % draw.duration_ticks as usize) as f64;
             }
             let mut pins = ctx.device_resources().new_frame().unwrap();
             let mut encoder = device.create_command_encoder(&Default::default());
@@ -285,13 +317,28 @@ fn fire_temporal_profile_presented_domains() {
                     "domains={count} snapshot={snapshot} lit={lit}"
                 );
                 assert!(data.chunks_exact(8).all(|v| v[6..] == [0, 0x3c]));
+                let name = format!("07b-{count}-{snapshot}-{edge}.rgba16f");
+                if snapshot < 6
+                    && let Some(path) = std::env::var_os("CELL_FIRE_PROFILE_REFERENCE")
+                {
+                    // Compare before writing any new output. Equal dimensions
+                    // alone are not enough to establish pixel equivalence.
+                    let path = std::path::Path::new(&path).join(&name);
+                    let reference = std::fs::read(&path)
+                        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                    assert_eq!(reference.len(), data.len(), "{name}");
+                    if let Some(byte) = data.iter().zip(&reference).position(|(a, b)| a != b) {
+                        panic!(
+                            "{name} differs at pixel {}, byte {}: expected {}, got {}",
+                            byte / 8,
+                            byte % 8,
+                            reference[byte],
+                            data[byte],
+                        );
+                    }
+                }
                 if let Some(path) = std::env::var_os("CELL_LIGHT_QA") {
-                    std::fs::write(
-                        std::path::Path::new(&path)
-                            .join(format!("07b-{count}-{snapshot}-{edge}.rgba16f")),
-                        &data,
-                    )
-                    .unwrap();
+                    std::fs::write(std::path::Path::new(&path).join(name), &data).unwrap();
                 }
                 match snapshot {
                     0 => {
@@ -300,8 +347,43 @@ fn fire_temporal_profile_presented_domains() {
                     }
                     1 => assert!(stats.layers[0].ray_limit <= baseline_limit),
                     2 => assert_eq!(stats.history_reset, Some("low_quality")),
-                    3 => assert_eq!(stats.history_reset, Some("budget")),
+                    3 => {
+                        assert_eq!(stats.history_reset, Some("budget"));
+                        if sample_target.is_some() {
+                            fixed = data;
+                        }
+                    }
                     5 => assert_eq!(stats.history_reset, Some("invisible")),
+                    6 => {
+                        assert_eq!(stats.history_reset, Some("budget"));
+                        if count == 1 {
+                            assert!(stats.joint.is_none());
+                            assert!(fixed == data, "joint budget affected the single medium");
+                        } else {
+                            let joint = stats.joint.unwrap();
+                            assert_eq!(joint.sample_target, sample_target);
+                            assert!(joint.estimated_samples <= joint.baseline_samples);
+                            if sample_target.unwrap() <= 1 {
+                                assert!(joint.over_target);
+                                assert_eq!((joint.base_divisor, joint.divisor), (2, 4));
+                                assert_eq!(joint.size, [edge.div_ceil(4); 2]);
+                                assert!(
+                                    stats
+                                        .layers
+                                        .iter()
+                                        .all(|s| s.ray_limit == 8 && s.lod_ray_limit > 8)
+                                );
+                                assert!(fixed != data, "camera budget did not alter actual HDR");
+                            }
+                        }
+                        eprintln!("domains={count} limited {stats:?}");
+                        limited = data;
+                    }
+                    7 => assert!(limited == data, "frozen joint budget drifted"),
+                    8 => assert!(
+                        fixed == data,
+                        "disabling the joint budget must restore the frozen field"
+                    ),
                     _ => {}
                 }
                 assert!(!fire.pending(), "paused view must sleep");

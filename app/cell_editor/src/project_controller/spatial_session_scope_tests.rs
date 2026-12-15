@@ -15,7 +15,7 @@ fn fixture() -> (tempfile::TempDir, ProjectController, AssetId, AssetId) {
     // Scope tests need isolated storage, not the recent-project reader that
     // competes with the real Session activation probe during project creation.
     controller.set_isolated_user_state_provider_for_test(temporary.path().join("state"));
-    let result = controller.create_project(ProjectSelection::NativePath(
+    let result = controller.create_session_project_for_test(ProjectSelection::NativePath(
         temporary
             .path()
             .join("SpatialScope.cell")

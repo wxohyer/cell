@@ -91,7 +91,7 @@ impl ProjectSessionExternalPort for PublishedOnlyPort {
 
 #[test]
 fn direct_bound_local_port_activates_on_formal_document_entry() {
-    let (_temporary, mut controller) = controller_fixture("DirectBoundProduction");
+    let (_temporary, mut controller) = session_controller_fixture("DirectBoundProduction");
     let asset: AssetId =
         create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
             .parse()
@@ -119,7 +119,7 @@ fn direct_bound_local_port_activates_on_formal_document_entry() {
 
 #[test]
 fn rebinding_explicit_published_only_port_replaces_all_stale_mode_flags() {
-    let (_temporary, mut controller) = controller_fixture("PublishedCapabilityRebind");
+    let (_temporary, mut controller) = session_controller_fixture("PublishedCapabilityRebind");
     let inner = controller.session.take().unwrap();
     controller.session = Some(Arc::new(PublishedOnlyPort {
         inner,
@@ -147,7 +147,7 @@ fn partial_or_busy_capability_never_silently_downgrades_to_published() {
             ProjectSessionErrorCode::Busy,
         ),
     ] {
-        let (_temporary, mut controller) = controller_fixture("FailClosedCapabilityRebind");
+        let (_temporary, mut controller) = session_controller_fixture("FailClosedCapabilityRebind");
         let inner = controller.session.take().unwrap();
         controller.session = Some(Arc::new(PublishedOnlyPort {
             inner,
@@ -169,7 +169,7 @@ fn partial_or_busy_capability_never_silently_downgrades_to_published() {
 
 #[test]
 fn project_open_activates_local_session_authoring_without_test_switches() {
-    let (_temporary, controller) = controller_fixture("ProductionAuthoringActivation");
+    let (_temporary, controller) = session_controller_fixture("ProductionAuthoringActivation");
     assert_eq!(
         controller.production_authoring_mode().unwrap(),
         ProjectAuthoringMode::Session
@@ -186,7 +186,7 @@ fn project_open_activates_local_session_authoring_without_test_switches() {
 #[test]
 fn blueprint_undo_is_global_even_without_an_active_author_tab() {
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
-    let (_temporary, mut controller) = controller_fixture("ProductionGlobalUndo");
+    let (_temporary, mut controller) = session_controller_fixture("ProductionGlobalUndo");
     let asset: AssetId =
         create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
             .parse()
@@ -228,7 +228,7 @@ fn blueprint_undo_is_global_even_without_an_active_author_tab() {
 #[test]
 fn explicit_save_rebases_blueprint_lease_without_replacing_its_graph() {
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
-    let (_temporary, mut controller) = controller_fixture("ProductionSaveLease");
+    let (_temporary, mut controller) = session_controller_fixture("ProductionSaveLease");
     let asset: AssetId =
         create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
             .parse()

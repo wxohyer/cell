@@ -3,7 +3,6 @@ use super::blueprint_tests::{create_asset, fixture, open, settle};
 use super::*;
 use crate::command::ProjectSelection;
 use crate::project_controller::ProjectAssetTemplate;
-use eui::Widget;
 use eui_components::{
     ViewDropDirection, WorkbenchLayoutState, WorkbenchViewGrid, WorkbenchViewGridState,
 };
@@ -216,23 +215,20 @@ fn blueprint_maximize_keeps_split_layout_and_each_document_identity_on_restore()
 #[test]
 fn blueprint_maximize_rejects_focused_text_and_same_batch_modal_commands() {
     let (_temporary, mut app, _) = fixture();
-    let input = eui::TextInput::new();
-    let field = input.id();
-    app.declarative
-        .runtime_mut()
-        .scene_mut()
-        .with_widget_mut(app.ids.workbench, |widget| {
-            widget
-                .as_any_mut()
-                .downcast_mut::<Workbench>()
-                .unwrap()
-                .set_command_center(Some(Box::new(input)));
-        });
+    let node = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes[0]
+        .id;
+    app.select_blueprint_nodes_from_ui(vec![node], Some(node));
     settle(&mut app, None);
-    app.declarative
-        .runtime_mut()
-        .scene_mut()
-        .request_focus(field);
+    assert!(app.tool_view_visible("properties"));
+    assert!(
+        app.blueprint_views
+            .begin_rename(app.declarative.runtime_mut().scene_mut())
+    );
     settle(&mut app, None);
     assert!(app.text_editor_focused());
     assert!(app.execute_command_id("view.blueprint-maximize"));

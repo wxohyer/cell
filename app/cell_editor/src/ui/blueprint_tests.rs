@@ -92,17 +92,32 @@ pub(super) fn app(temporary: &tempfile::TempDir) -> CellEditor {
 }
 
 pub(super) fn fixture() -> (tempfile::TempDir, CellEditor, db::AssetId) {
+    fixture_with_create(ProjectController::create_project)
+}
+
+// Project-wide Accepted cursors, scoped saves and idle publication belong to
+// Session. Ordinary workbench fixtures use the document project entrypoint.
+#[cfg(feature = "memory-authoring-test")]
+pub(super) fn session_fixture() -> (tempfile::TempDir, CellEditor, db::AssetId) {
+    fixture_with_create(ProjectController::create_session_project_for_test)
+}
+
+#[cfg(not(feature = "memory-authoring-test"))]
+pub(super) use fixture as session_fixture;
+
+fn fixture_with_create(
+    create: fn(&mut ProjectController, ProjectSelection) -> ProjectControllerOutcome,
+) -> (tempfile::TempDir, CellEditor, db::AssetId) {
     let temporary = tempfile::tempdir().unwrap();
     let mut app = app(&temporary);
-    let outcome = app
-        .project_controller
-        .create_project(ProjectSelection::NativePath(
-            temporary
-                .path()
-                .join("blueprint.cell")
-                .to_string_lossy()
-                .into_owned(),
-        ));
+    let selection = ProjectSelection::NativePath(
+        temporary
+            .path()
+            .join("blueprint.cell")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    let outcome = create(&mut app.project_controller, selection);
     settle(&mut app, Some(outcome));
     let asset = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
     open(&mut app, asset);
@@ -526,8 +541,12 @@ fn node_release_keeps_its_pose_through_real_host_busy_and_snapshot_delivery() {
     let original = snapshot.document.node(node).unwrap().position;
     let before = snapshot.document_revision;
     let before_cursor = snapshot.edit_cursor;
-    let before_published = snapshot.project_revision;
-    let before_history = app.project_controller.history_state_for_test();
+    let before_revision = snapshot.project_revision;
+    let before_published = app
+        .project_controller
+        .document_state_for_test()
+        .saved_through;
+    let before_history = app.project_controller.document_history_for_test();
     let geometry = app.blueprint_views.canvas_geometry().unwrap();
     let start = geometry.origin + (original + Vec2::new(30., 14.)) * geometry.scale;
     // Hold the real author task until the submitted pose has been observed.
@@ -542,9 +561,9 @@ fn node_release_keeps_its_pose_through_real_host_busy_and_snapshot_delivery() {
     assert_eq!(draft.document.node(node).unwrap().position, original);
     assert_eq!(draft.document_revision, before);
     assert_eq!(draft.edit_cursor, before_cursor);
-    assert_eq!(draft.project_revision, before_published);
+    assert_eq!(draft.project_revision, before_revision);
     assert_eq!(
-        app.project_controller.history_state_for_test(),
+        app.project_controller.document_history_for_test(),
         before_history
     );
     assert!(
@@ -587,9 +606,18 @@ fn node_release_keeps_its_pose_through_real_host_busy_and_snapshot_delivery() {
         let accepted = snapshot.edit_cursor.expect("delivered session cursor");
         assert_eq!(accepted.session, before_cursor.session);
         assert_eq!(accepted.seq, before_cursor.seq + 1);
-        assert_eq!(snapshot.project_revision, before_published);
+        assert_eq!(
+            snapshot.project_revision.value(),
+            before_revision.value() + 1
+        );
+        assert_eq!(
+            app.project_controller
+                .document_state_for_test()
+                .saved_through,
+            before_published
+        );
     }
-    let accepted_history = app.project_controller.history_state_for_test();
+    let accepted_history = app.project_controller.document_history_for_test();
     assert_eq!(accepted_history.undo_len, before_history.undo_len + 1);
     assert_eq!(accepted_history.redo_len, 0);
     assert!(app.blueprint_views.submitted_move_for_test().is_none());
@@ -605,7 +633,7 @@ fn node_release_keeps_its_pose_through_real_host_busy_and_snapshot_delivery() {
             .position,
         original
     );
-    let undone_history = app.project_controller.history_state_for_test();
+    let undone_history = app.project_controller.document_history_for_test();
     assert_eq!(undone_history.undo_len, before_history.undo_len);
     assert_eq!(undone_history.redo_len, accepted_history.redo_len + 1);
     assert!(app.blueprint_views.submitted_move_for_test().is_none());
@@ -629,9 +657,13 @@ fn accepted_move_keeps_pose_when_real_host_selects_another_node() {
     let original = snapshot.document.node(node).unwrap().position;
     let before = snapshot.document_revision;
     let before_cursor = snapshot.edit_cursor.expect("delivered session cursor");
-    let before_published = snapshot.project_revision;
+    let before_revision = snapshot.project_revision;
+    let before_published = app
+        .project_controller
+        .document_state_for_test()
+        .saved_through;
     // Capture history while the fixture is idle, before the controlled gesture.
-    let before_history = app.project_controller.history_state_for_test();
+    let before_history = app.project_controller.document_history_for_test();
     let geometry = app.blueprint_views.canvas_geometry().unwrap();
     let start = geometry.origin + (original + Vec2::new(30., 14.)) * geometry.scale;
     // This case exercises the outstanding-delivery phase, not a worker-speed race.
@@ -685,12 +717,21 @@ fn accepted_move_keeps_pose_when_real_host_selects_another_node() {
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
     assert_eq!(snapshot.document.node(node).unwrap().position, displayed);
     assert_eq!(snapshot.document_revision, before + 1);
-    assert_eq!(snapshot.project_revision, before_published);
+    assert_eq!(
+        snapshot.project_revision.value(),
+        before_revision.value() + 1
+    );
+    assert_eq!(
+        app.project_controller
+            .document_state_for_test()
+            .saved_through,
+        before_published
+    );
     let delivered_cursor = snapshot.edit_cursor.expect("canonical session cursor");
     assert_eq!(delivered_cursor.session, before_cursor.session);
     assert_eq!(delivered_cursor.seq, before_cursor.seq + 1);
     // The writer and delivery have both finished before querying final history.
-    let delivered_history = app.project_controller.history_state_for_test();
+    let delivered_history = app.project_controller.document_history_for_test();
     assert_eq!(delivered_history.undo_len, before_history.undo_len + 1);
     assert_eq!(delivered_history.redo_len, 0);
     eprintln!(
@@ -825,10 +866,9 @@ fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() 
 fn declared_inspector_title_uses_the_host_command_and_survives_save_reopen() {
     let (temporary, mut editor, asset) = fixture();
     let node = create_node(&mut editor, NodeTemplate::Boolean);
-    let selected = editor.project_controller.blueprint_select_node(Some(node));
-    editor.apply_project_outcome(selected);
-    let frame = editor.update(&Default::default(), SIZE);
-    editor.process_frame(frame, SIZE);
+    editor.select_blueprint_nodes_from_ui(vec![node], Some(node));
+    settle(&mut editor, None);
+    assert!(editor.tool_view_visible("properties"));
     assert!(
         editor
             .blueprint_views
@@ -901,20 +941,18 @@ fn declared_inspector_title_uses_the_host_command_and_survives_save_reopen() {
 #[test]
 fn gui_blueprint_title_uses_session_acceptance_before_save() {
     let (temporary, mut editor, asset) = fixture();
-    editor
-        .project_controller
-        .enable_blueprint_session_edits_for_test();
-    settle(&mut editor, None);
+    assert_eq!(
+        editor
+            .project_controller
+            .production_authoring_mode()
+            .unwrap(),
+        crate::project_controller::ProjectAuthoringMode::Document
+    );
     let node = create_node(&mut editor, NodeTemplate::Boolean);
-    let selected = editor.project_controller.blueprint_select_node(Some(node));
-    editor.apply_project_outcome(selected);
-    let frame = editor.update(&Default::default(), SIZE);
-    editor.process_frame(frame, SIZE);
-    let published = editor
-        .project_controller
-        .blueprint_snapshot()
-        .unwrap()
-        .project_revision;
+    editor.select_blueprint_nodes_from_ui(vec![node], Some(node));
+    settle(&mut editor, None);
+    assert!(editor.tool_view_visible("properties"));
+    let before = editor.project_controller.document_state_for_test();
     assert!(
         editor
             .blueprint_views
@@ -937,7 +975,14 @@ fn gui_blueprint_title_uses_session_acceptance_before_save() {
     settle(&mut editor, None);
     let snapshot = editor.project_controller.blueprint_snapshot().unwrap();
     assert_eq!(snapshot.document.node(node).unwrap().title, "Session title");
-    assert_eq!(snapshot.project_revision, published);
+    assert_eq!(snapshot.project_revision.value(), before.author + 1);
+    assert_eq!(
+        editor
+            .project_controller
+            .document_state_for_test()
+            .saved_through,
+        before.saved_through
+    );
     assert!(snapshot.dirty);
     let saved = editor.project_controller.save_project();
     settle(&mut editor, Some(saved));
@@ -1614,7 +1659,11 @@ fn graph_trial_print_to_screen_uses_the_visible_canvas_without_the_scene_surface
     let scene = editor.declarative.runtime().scene();
     let canvas = editor.application_run_ui.view.unwrap();
     let bounds = scene.with_widget(canvas, |w| w.bounds()).unwrap();
-    let id = editor.declarative.output().id("blueprint-messages").unwrap();
+    let id = editor
+        .declarative
+        .output()
+        .id("blueprint-messages")
+        .unwrap();
     scene
         .with_widget(id, |w| {
             let host = w

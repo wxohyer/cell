@@ -4,7 +4,6 @@ use crate::run_compile::{PreparedRunInput, frozen_reference, prepare_run};
 use crate::run_input::{FrozenAssetKey, FrozenRunAsset, FrozenRunInput, RunReadPolicy};
 use ::blueprint::{DefinitionSourceKey, SourceLocation};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
-use cell_project::ProjectDomainAdapter;
 use std::{collections::BTreeMap, sync::Arc};
 
 fn frozen_fixture() -> (
@@ -18,8 +17,9 @@ fn frozen_fixture() -> (
         asset,
         pinned: None,
     };
-    let bytes = blueprint_editor::BlueprintProjectAdapter::new()
-        .create_document(asset)
+    let bytes = crate::session_api::blueprint_scalar_pair_template()
+        .unwrap()
+        .create_document(0, asset)
         .unwrap();
     let fingerprint = db::BlobId::for_bytes(&bytes);
     let input = FrozenRunInput {

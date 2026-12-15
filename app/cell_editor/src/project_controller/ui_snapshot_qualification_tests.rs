@@ -2,7 +2,7 @@
 //! Faults are armed only after an actual document has already been read/decoded.
 use super::*;
 use crate::project_controller::tests::{
-    controller_fixture, create_asset_for_test, drain_scene_tasks,
+    create_asset_for_test, drain_scene_tasks, session_controller_fixture,
 };
 use cell_project::*;
 use std::cell::Cell;
@@ -249,7 +249,9 @@ fn fixture() -> (
     UiRequestKey,
     Arc<UiAuthorSnapshot>,
 ) {
-    let (temporary, mut controller) = controller_fixture("UiLateLoadedQualification");
+    let (temporary, mut controller) = session_controller_fixture("UiLateLoadedQualification");
+    // The fixture owns the original save ticket and delivers its exact receipt.
+    controller.set_author_interaction_active(true);
     let asset = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
         .parse()
         .unwrap();

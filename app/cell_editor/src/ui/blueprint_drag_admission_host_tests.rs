@@ -35,7 +35,7 @@ fn autosaved_blueprint_move_undo_survives_subsequent_publication() {
         }
     }
     for create_extra_node in [true, false] {
-        let (_tmp, mut app, _) = fixture();
+        let (_tmp, mut app, _) = session_fixture();
         let node = if create_extra_node {
             create_node(&mut app, NodeTemplate::Float)
         } else {

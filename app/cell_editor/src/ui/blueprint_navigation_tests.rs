@@ -1,14 +1,16 @@
 //! Reference navigation exercises formal authorship and stable breadcrumb identity.
 use super::super::blueprint_tests::{create_asset, fixture, open, settle};
 use super::*;
+#[cfg(feature = "memory-authoring-test")]
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
 use crate::project_controller::ProjectAssetTemplate;
-use blueprint_editor::{BindingId, NodeId, NodeTemplate};
-use cell_id::IdGeneratorExt;
+use blueprint_editor::{BindingDeclaration, BindingKind, NodeData, NodeId, NodeTemplate};
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
     ProjectSessionErrorCode, ProjectSessionFuture, ProjectSessionPortError, ProjectSessionQueryPort,
 };
-use cell_semantics::{SemanticActionRequest, SemanticRef, SemanticValue as V};
+#[cfg(feature = "memory-authoring-test")]
+use cell_semantics::SemanticValue as V;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
@@ -165,106 +167,134 @@ fn author(app: &CellEditor) -> (BlueprintDefinition, u64, bool) {
     )
 }
 
-fn semantic(
-    app: &mut CellEditor,
-    target: SemanticRef,
-    operation: &str,
-    arguments: BTreeMap<cell_semantics::SemanticName, V>,
-) {
-    let context = app.project_controller.blueprint_edit_context().unwrap();
-    let outcome = app.project_controller.apply_behavior_author_request(
-        context,
-        SemanticActionRequest {
-            request_id: cell_id::SystemIdGenerator.generate(),
-            target,
-            operation: operation.parse().unwrap(),
-            arguments,
-            expected_revision: Some(context.document_revision),
-            dry_run: false,
-        },
-        "导航测试的正式作者命令",
-    );
-    settle(app, Some(outcome));
-}
-
+#[cfg(feature = "memory-authoring-test")]
 fn edit(app: &mut CellEditor, kind: BlueprintEditKind) {
     let context = app.project_controller.blueprint_edit_context().unwrap();
     app.apply_blueprint_action(BlueprintEditAction { context, kind });
     settle(app, None);
 }
 
-fn reference(app: &mut CellEditor, owner: db::AssetId, target: db::AssetId) -> NodeId {
-    open(app, owner);
-    let context = app.project_controller.blueprint_edit_context().unwrap();
-    let definition = author(app).0.id;
-    semantic(
-        app,
-        blueprint_editor::behavior::definition_ref(owner.into_raw(), definition),
-        "behavior.binding_create",
-        BTreeMap::from([
-            ("behavior.kind".parse().unwrap(), V::Text("resource".into())),
-            ("behavior.name".parse().unwrap(), V::Text("Child".into())),
-        ]),
-    );
-    let binding: BindingId = author(app).0.bindings.last().unwrap().id;
-    semantic(
-        app,
-        blueprint_editor::behavior::member_ref(owner.into_raw(), definition, "bindings", binding),
-        "behavior.resource_bind",
-        BTreeMap::from([(
-            "behavior.resource".parse().unwrap(),
-            V::Object(BTreeMap::from([
-                (
-                    "behavior.asset".parse().unwrap(),
-                    V::Text(target.to_string()),
-                ),
-                (
-                    "behavior.expected_kind".parse().unwrap(),
-                    V::Text("blueprint".into()),
-                ),
-            ])),
-        )]),
-    );
-    let before: Vec<_> = app
-        .project_controller
-        .blueprint_snapshot()
-        .unwrap()
-        .document
-        .nodes
-        .iter()
-        .map(|n| n.id)
-        .collect();
-    edit(
-        app,
-        BlueprintEditKind::Create {
-            template: NodeTemplate::GetBinding,
-            position: Vec2::new(200., 100.),
+// Both project ports reject standalone binding_create. Import a complete
+// owner through the document command, keeping the reference and all reads real.
+fn bind_reference<L>(
+    attachment: &mut blueprint_editor::BehaviorAttachment<
+        cell_project::ProjectDomainAssetReference,
+        L,
+    >,
+    target: db::AssetId,
+) -> NodeId {
+    let binding = SystemIdGenerator.generate();
+    attachment.slot.resources.insert(
+        binding,
+        cell_project::ProjectDomainAssetReference {
+            asset: target,
+            expected_kind: Some(db::AssetKind::Blueprint),
+            pinned_revision: None,
         },
     );
-    let node = app
-        .project_controller
-        .blueprint_snapshot()
+    let definition = attachment.inline_definition_mut().unwrap();
+    definition.bindings.push(BindingDeclaration {
+        id: binding,
+        kind: BindingKind::Resource,
+        name: "Child".into(),
+    });
+    let graph = definition.main_event_graph.unwrap();
+    let node = SystemIdGenerator.generate();
+    let mut data = NodeData::new(node, NodeTemplate::GetBinding);
+    data.property = NodeProperty::Binding(Some(binding));
+    definition
+        .graphs
+        .iter_mut()
+        .find(|g| g.id == graph)
         .unwrap()
-        .document
-        .nodes
-        .iter()
-        .find(|n| !before.contains(&n.id))
-        .unwrap()
-        .id;
-    edit(
-        app,
-        BlueprintEditKind::SetProperty {
-            node,
-            name: "blueprint.symbol".into(),
-            value: V::Reference(Box::new(blueprint_editor::behavior::member_ref(
-                context.asset.into_raw(),
-                definition,
-                "bindings",
-                binding,
-            ))),
-        },
-    );
+        .data
+        .push_node(data, [200., 100.]);
+    blueprint_editor::author_signature::configure_node(
+        definition,
+        graph,
+        node,
+        NodeProperty::Binding(Some(binding)),
+        &::blueprint::builtin_operation_specs(),
+    )
+    .unwrap();
     node
+}
+
+fn import_reference(
+    app: &mut CellEditor,
+    target: db::AssetId,
+    path: &str,
+    kind: EditorKind,
+) -> (db::AssetId, NodeId) {
+    use cell_project::{ProjectCommand, ProjectCommandStatus, ProjectDocumentResourceImport};
+    let asset = SystemIdGenerator.generate();
+    let (kind, node, bytes) = match kind {
+        EditorKind::Blueprint => {
+            let bytes = crate::session_api::blueprint_scalar_pair_template()
+                .unwrap()
+                .create_document(0, asset)
+                .unwrap();
+            let mut program = blueprint_editor::decode_program(&bytes).unwrap();
+            let node = bind_reference(&mut program.attachment, target);
+            (
+                db::AssetKind::Blueprint,
+                node,
+                blueprint_editor::encode_program(&program).unwrap(),
+            )
+        }
+        EditorKind::Ui => {
+            let adapter = ui_editor::UiProjectAdapter::new();
+            let mut layout = adapter
+                .decode_layout(&adapter.create_layout_document(asset).unwrap())
+                .unwrap();
+            let node = bind_reference(layout.attachment.as_mut().unwrap(), target);
+            (
+                db::AssetKind::Custom("ui".into()),
+                node,
+                adapter.encode_layout(&layout).unwrap(),
+            )
+        }
+        _ => unreachable!("navigation fixture owner"),
+    };
+    // Imported references resolve against Saved, including the leaf created
+    // through the normal authoring workflow.
+    if app.project_controller.document_state_for_test().dirty {
+        let publish = app.project_controller.save_project();
+        settle(app, Some(publish));
+    }
+    let source = app.project_controller.automation_session().unwrap();
+    let session = source.document_session().unwrap();
+    let generation = app.project_controller.automation_generation();
+    let command = ProjectCommand::ImportDocumentResources {
+        resources: vec![ProjectDocumentResourceImport {
+            asset: db::AssetImport {
+                id: asset,
+                kind,
+                path: db::AssetPath::new(path).unwrap(),
+                display_name: path.into(),
+                tags: Default::default(),
+                message: "Reference navigation fixture".into(),
+                bytes,
+            },
+            revision: SystemIdGenerator.generate(),
+            blobs: vec![],
+        }],
+    };
+    let receipt = pollster::block_on(session.execute_project_command(
+        session.current_revision().unwrap(),
+        SystemIdGenerator.generate(),
+        command,
+    ))
+    .unwrap();
+    assert_eq!(receipt.status, ProjectCommandStatus::Applied);
+    let outcome = app.project_controller.consume_automation_result(
+        source.manifest().project_id,
+        generation,
+        receipt,
+    );
+    settle(app, Some(outcome));
+    open(app, asset);
+    (asset, node)
 }
 
 fn select(app: &mut CellEditor, node: NodeId) {
@@ -337,11 +367,10 @@ fn activate_breadcrumb(app: &mut CellEditor, key: eui::UiSelectionKey, misleadin
 
 #[test]
 fn blueprint_reference_navigation_three_levels_return_and_stale_keys_are_view_only() {
-    let (_temporary, mut app, parent) = fixture();
-    let child = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
-    let leaf = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
-    let parent_ref = reference(&mut app, parent, child);
-    let child_ref = reference(&mut app, child, leaf);
+    let (_temporary, mut app, leaf) = fixture();
+    let (child, child_ref) = import_reference(&mut app, leaf, "Child.bp", EditorKind::Blueprint);
+    let (parent, parent_ref) =
+        import_reference(&mut app, child, "Parent.bp", EditorKind::Blueprint);
     // Compare view-only navigation against a published setup, so the ordinary
     // autosave clock cannot change the dirty flag or project revision mid-case.
     let saved = app.project_controller.save_project();
@@ -357,7 +386,7 @@ fn blueprint_reference_navigation_three_levels_return_and_stale_keys_are_view_on
         .blueprint_snapshot()
         .unwrap()
         .project_revision;
-    let history = app.project_controller.history_state_for_test();
+    let history = app.project_controller.document_history_for_test();
     select(&mut app, parent_ref);
     let (_, open_button) = app
         .editor_documents
@@ -422,7 +451,7 @@ fn blueprint_reference_navigation_three_levels_return_and_stale_keys_are_view_on
         Some((parent, EditorKind::Blueprint))
     );
     assert_eq!(app.blueprint_navigation.levels.len(), 1);
-    assert_eq!(app.project_controller.history_state_for_test(), history);
+    assert_eq!(app.project_controller.document_history_for_test(), history);
     for asset in [parent, child, leaf] {
         open(&mut app, asset);
         assert_eq!(author(&app), before[&asset]);
@@ -438,10 +467,9 @@ fn blueprint_reference_navigation_three_levels_return_and_stale_keys_are_view_on
 
 #[test]
 fn blueprint_reference_navigation_rejects_a_read_completed_after_owner_changed() {
-    let (_temporary, mut app, parent) = fixture();
-    let target = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
+    let (_temporary, mut app, target) = fixture();
     let foreign = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
-    let selected = reference(&mut app, parent, target);
+    let (parent, selected) = import_reference(&mut app, target, "Parent.bp", EditorKind::Blueprint);
     let original = app.project_controller.blueprint_snapshot().unwrap().clone();
     let (source, published, generation) = app.project_controller.application_run_source().unwrap();
     open(&mut app, target);
@@ -537,9 +565,8 @@ fn blueprint_breadcrumb_same_labels_keep_complete_resource_and_graph_identity() 
 
 #[test]
 fn blueprint_reference_navigation_repeated_request_preserves_the_first_read_lease() {
-    let (_temporary, mut app, parent) = fixture();
-    let child = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
-    let selected = reference(&mut app, parent, child);
+    let (_temporary, mut app, child) = fixture();
+    let (parent, selected) = import_reference(&mut app, child, "Parent.bp", EditorKind::Blueprint);
     select(&mut app, selected);
     let before = author(&app);
     app.open_selected_blueprint_reference().unwrap();
@@ -564,14 +591,15 @@ fn blueprint_reference_navigation_repeated_request_preserves_the_first_read_leas
 #[cfg(feature = "memory-authoring-test")]
 #[test]
 fn navigation_late_result_rejects_new_author_revision_without_publishing_or_navigating() {
-    let (_temporary, mut app, parent) = fixture();
-    let target = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
-    let selected = reference(&mut app, parent, target);
+    let (_temporary, mut app, target) = fixture();
+    let (parent, selected) = import_reference(&mut app, target, "Parent.bp", EditorKind::Blueprint);
     open(&mut app, target);
     let target_snapshot = app.project_controller.blueprint_snapshot().unwrap().clone();
-    app.project_controller
-        .enable_blueprint_session_edits_for_test();
     open(&mut app, parent);
+    let saved_through = app
+        .project_controller
+        .document_state_for_test()
+        .saved_through;
     select(&mut app, selected);
     let original = app.project_controller.blueprint_snapshot().unwrap().clone();
     let (source, published, generation) = app.project_controller.application_run_source().unwrap();
@@ -584,11 +612,17 @@ fn navigation_late_result_rejects_new_author_revision_without_publishing_or_navi
         },
     );
     let updated = app.project_controller.blueprint_snapshot().unwrap();
-    assert_eq!(updated.project_revision, published);
+    assert_eq!(updated.project_revision.value(), published.value() + 1);
+    assert_eq!(
+        app.project_controller
+            .document_state_for_test()
+            .saved_through,
+        saved_through
+    );
     assert_eq!(updated.graph, original.graph);
     assert_eq!(updated.document_revision, original.document_revision + 1);
     let before = author(&app);
-    let history = app.project_controller.history_state_for_test();
+    let history = app.project_controller.document_history_for_test();
     let serial = app.blueprint_navigation.serial;
     app.blueprint_navigation.origin = Some((
         original.project,
@@ -622,18 +656,17 @@ fn navigation_late_result_rejects_new_author_revision_without_publishing_or_navi
         Some((parent, EditorKind::Blueprint))
     );
     assert_eq!(author(&app), before);
-    assert_eq!(app.project_controller.history_state_for_test(), history);
+    assert_eq!(app.project_controller.document_history_for_test(), history);
     assert!(app.blueprint_navigation.read_source.is_none());
 }
 
 #[test]
 fn blueprint_reference_navigation_late_busy_retries_only_the_original_read_stage() {
-    let (_temporary, mut app, parent) = fixture();
-    let child = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
-    let selected = reference(&mut app, parent, child);
+    let (_temporary, mut app, child) = fixture();
+    let (parent, selected) = import_reference(&mut app, child, "Parent.bp", EditorKind::Blueprint);
     select(&mut app, selected);
     let before = author(&app);
-    let history = app.project_controller.history_state_for_test();
+    let history = app.project_controller.document_history_for_test();
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
     let NodeProperty::Binding(Some(binding)) = snapshot.document.node(selected).unwrap().property
     else {
@@ -714,7 +747,7 @@ fn blueprint_reference_navigation_late_busy_retries_only_the_original_read_stage
             assert!([parent, child].contains(&request.asset));
         }
         assert_eq!(author(&app), before);
-        assert_eq!(app.project_controller.history_state_for_test(), history);
+        assert_eq!(app.project_controller.document_history_for_test(), history);
         assert_eq!(
             app.project_controller
                 .blueprint_snapshot()
@@ -731,8 +764,7 @@ fn embedded_ui_blueprint_reference_navigation_and_breadcrumb_parity() {
     use ui_editor_frontend::author_view::UiAuthorSurface;
 
     let (_temporary, mut app, target) = fixture();
-    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
-    open(&mut app, ui);
+    let (ui, node) = import_reference(&mut app, target, "Owner.eui", EditorKind::Ui);
     let snapshot = app.project_controller.ui_snapshot().unwrap();
     let intent = ui_editor_frontend::author_view::UiEventHandlerIntent {
         project: snapshot.project,
@@ -758,76 +790,6 @@ fn embedded_ui_blueprint_reference_navigation_and_breadcrumb_parity() {
             .collect::<Vec<_>>(),
         vec![ui],
         "UI 内嵌蓝图应同步面包屑根层级"
-    );
-
-    let context = app.project_controller.blueprint_edit_context().unwrap();
-    let definition = author(&app).0.id;
-    semantic(
-        &mut app,
-        blueprint_editor::behavior::definition_ref(ui.into_raw(), definition),
-        "behavior.binding_create",
-        BTreeMap::from([
-            ("behavior.kind".parse().unwrap(), V::Text("resource".into())),
-            ("behavior.name".parse().unwrap(), V::Text("TargetBp".into())),
-        ]),
-    );
-    let binding: BindingId = author(&app).0.bindings.last().unwrap().id;
-    semantic(
-        &mut app,
-        blueprint_editor::behavior::member_ref(ui.into_raw(), definition, "bindings", binding),
-        "behavior.resource_bind",
-        BTreeMap::from([(
-            "behavior.resource".parse().unwrap(),
-            V::Object(BTreeMap::from([
-                (
-                    "behavior.asset".parse().unwrap(),
-                    V::Text(target.to_string()),
-                ),
-                (
-                    "behavior.expected_kind".parse().unwrap(),
-                    V::Text("blueprint".into()),
-                ),
-            ])),
-        )]),
-    );
-    let before: Vec<_> = app
-        .project_controller
-        .blueprint_snapshot()
-        .unwrap()
-        .document
-        .nodes
-        .iter()
-        .map(|node| node.id)
-        .collect();
-    edit(
-        &mut app,
-        BlueprintEditKind::Create {
-            template: NodeTemplate::GetBinding,
-            position: Vec2::new(200., 120.),
-        },
-    );
-    let node = app
-        .project_controller
-        .blueprint_snapshot()
-        .unwrap()
-        .document
-        .nodes
-        .iter()
-        .find(|node| !before.contains(&node.id))
-        .unwrap()
-        .id;
-    edit(
-        &mut app,
-        BlueprintEditKind::SetProperty {
-            node,
-            name: "blueprint.symbol".into(),
-            value: V::Reference(Box::new(blueprint_editor::behavior::member_ref(
-                context.asset.into_raw(),
-                definition,
-                "bindings",
-                binding,
-            ))),
-        },
     );
 
     select(&mut app, node);

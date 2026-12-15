@@ -77,6 +77,7 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
     while app.project_controller.has_pending_operation()
         || app.project_controller.has_pending_publication()
         || app.project_controller.has_pending_author_operation()
+        || app.project_controller.document_work_pending_for_test()
     {
         if let Some(outcome) = app.project_controller.poll_async_without_publication() {
             // ProjectOpened may expose transient Busy while the existing authoring
@@ -767,6 +768,8 @@ fn ui_split_retains_independent_author_state_across_activation() {
 #[test]
 fn ui_author_receipt_is_installed_once_before_sidebar_refresh() {
     let mut fixture = Fixture::new();
+    let baseline = fixture.app.project_controller.save_project();
+    settle(&mut fixture.app, Some(baseline));
     fixture.select(EditorKind::Ui);
     let root = fixture
         .app
@@ -779,27 +782,39 @@ fn ui_author_receipt_is_installed_once_before_sidebar_refresh() {
         .root;
     let selection = fixture.app.project_controller.ui_select_node(root);
     settle(&mut fixture.app, Some(selection));
+    let frame = fixture.app.update(&Default::default(), SIZE);
+    fixture.app.process_frame(frame, SIZE);
     let views = fixture.app.editor_documents.active_ui_views().unwrap();
-    let before = views.geometry_generation().unwrap();
+    let before = views.inspector_snapshot().unwrap().revision;
     let edit = fixture.app.project_controller.ui_set_property(
         "name",
         cell_semantics::SemanticValue::Text("Single install".into()),
     );
     assert!(edit.error_code.is_none());
-    while fixture.app.project_controller.has_pending_operation() {
-        let receipt = fixture
-            .app
-            .project_controller
-            .complete_pending_for_test(ProjectControllerOutcome::default());
-        assert!(receipt.error_code.is_none(), "{receipt:?}");
-    }
+    let results = crate::project_controller::tests::drain_scene_tasks(
+        &mut fixture.app.project_controller,
+        edit,
+    );
+    assert!(
+        results.iter().all(|receipt| receipt.error_code.is_none()),
+        "{results:?}"
+    );
     fixture.app.editor_documents.sync(
         &mut fixture.app.declarative,
         &mut fixture.app.project_controller,
         false,
     );
     let installed = views.geometry_generation().unwrap();
-    assert!(!before.same_instance(installed));
+    // Local property patches can reuse the preview instance. Verify installation
+    // against the accepted revision before triggering the global refresh.
+    let accepted = fixture
+        .app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document_revision;
+    assert_eq!(accepted, before + 1);
+    assert_eq!(views.inspector_snapshot().unwrap().revision, accepted);
     fixture.app.refresh_scene_ui();
     assert!(
         installed.same_instance(views.geometry_generation().unwrap()),

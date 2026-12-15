@@ -38,7 +38,8 @@ fn same_binding_busy_is_reprobed_without_implicit_capability_downgrade() {
 
 #[test]
 fn scene_save_rebase_uses_asset_metadata_after_unrelated_blueprint_suffix() {
-    let (_temporary, mut controller, scene, _) = scene_fixture("PerAssetSaveLease");
+    let (_temporary, mut controller, scene, _) =
+        with_scene_assets(session_controller_fixture("PerAssetSaveLease"));
     let blueprint: AssetId =
         create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
             .parse()

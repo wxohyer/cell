@@ -208,6 +208,31 @@ pub(crate) fn controller_fixture(name: &str) -> (tempfile::TempDir, ProjectContr
     (temporary, controller)
 }
 
+// Tests of the project-wide Session cursor, recovery observer and scoped Save
+// must exercise the corresponding provider contract. Keep controller_fixture
+// on the default document project used by the workbench.
+#[cfg(feature = "memory-authoring-test")]
+pub(crate) fn session_controller_fixture(name: &str) -> (tempfile::TempDir, ProjectController) {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().join(format!("{name}.cell"));
+    let mut controller = ProjectController::new();
+    controller.set_isolated_user_state_provider_for_test(temporary.path().join("user-state"));
+    let initial = controller.create_session_project_for_test(ProjectSelection::NativePath(
+        root.to_string_lossy().into_owned(),
+    ));
+    let outcomes = drain_scene_tasks(&mut controller, initial);
+    assert!(
+        outcomes.iter().all(|outcome| outcome.error_code.is_none())
+            && outcomes.iter().any(|outcome| outcome.model_changed),
+        "{outcomes:?}"
+    );
+    assert!(controller.session.as_ref().unwrap().edit_cursor().is_ok());
+    (temporary, controller)
+}
+
+#[cfg(not(feature = "memory-authoring-test"))]
+use controller_fixture as session_controller_fixture;
+
 fn save_fixture_before_durable_operation(controller: &mut ProjectController) {
     // Setup Save is explicit at each durable/external test boundary.
     let initial = controller.save_project();
@@ -227,9 +252,15 @@ fn save_fixture_before_durable_operation(controller: &mut ProjectController) {
         );
         std::thread::yield_now();
     }
+    let session = controller.session.as_ref().unwrap();
+    if session.document_session().is_some() {
+        let state = controller.document_state_for_test();
+        assert_eq!(state.saved_through, state.author);
+        assert!(!state.dirty && !state.save_in_flight && !state.publication_uncertain);
+        return;
+    }
     #[cfg(feature = "memory-authoring-test")]
     {
-        let session = controller.session.as_ref().unwrap();
         assert!(
             session
                 .session_is_fully_published(
@@ -1207,8 +1238,12 @@ pub(super) fn create_asset_for_test(
         .map(|item| item.key.clone())
         .collect::<std::collections::BTreeSet<_>>();
     let initial = controller.create_asset(parent, template);
-    let completed = complete_task(controller, initial);
-    assert!(completed.model_changed, "{}", completed.status);
+    let outcomes = drain_scene_tasks(controller, initial);
+    assert!(
+        outcomes.iter().all(|outcome| outcome.error_code.is_none())
+            && outcomes.iter().any(|outcome| outcome.model_changed),
+        "{outcomes:?}"
+    );
     controller
         .model
         .items
@@ -1806,6 +1841,83 @@ fn task_spawn_failure_reaches_ui_and_releases_busy_gate() {
     assert!(result.status.contains("injected controller spawn failure"));
     assert!(!controller.has_pending_operation());
 }
+
+// Independent canonical Diff oracle. Production commands still use the Project's
+// own budget and adapters; the fixture bounds its separate codec environment.
+pub(crate) fn prepared_blueprint_adapter() -> blueprint_editor::BlueprintProjectAdapter {
+    use cell_project::ProjectDomainAdapter;
+    #[derive(Default)]
+    struct PreparationBudget([u64; 3]);
+    impl cell_project::ProjectDomainPreparationBudget for PreparationBudget {
+        fn reserve(
+            &mut self,
+            work: u64,
+            stage: u64,
+            resident: u64,
+        ) -> Result<(), cell_project::ProjectCommandError> {
+            for (used, next) in self.0.iter_mut().zip([work, stage, resident]) {
+                *used = used
+                    .checked_add(next)
+                    .filter(|total| *total <= 64 << 20)
+                    .ok_or_else(|| {
+                        cell_project::ProjectCommandError::new(
+                            cell_project::ProjectErrorCode::BudgetExceeded,
+                            "factory test environment budget",
+                        )
+                    })?;
+            }
+            Ok(())
+        }
+    }
+
+    let adapter = blueprint_editor::BlueprintProjectAdapter::new();
+    adapter
+        .prepare_environment(&mut PreparationBudget::default())
+        .unwrap();
+    adapter
+}
+
+pub(super) fn settle_blueprint_fixture(
+    controller: &mut ProjectController,
+    initial: ProjectControllerOutcome,
+) {
+    assert!(initial.error_code.is_none(), "{initial:?}");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(outcome) = controller.poll_async() {
+            let retrying_cursor_read = matches!(
+                outcome.error_code,
+                Some(ProjectControllerErrorCode::Session(
+                    ProjectSessionErrorCode::Busy
+                ))
+            ) && !outcome.discard_submitted_edit
+                && outcome
+                    .status
+                    .starts_with("project session edit cursor failed")
+                && controller.has_pending_author_operation();
+            assert!(
+                outcome.error_code.is_none() || retrying_cursor_read,
+                "{outcome:?}"
+            );
+        }
+        if !controller.has_pending_operation()
+            && !controller.has_pending_publication()
+            && !controller.document_work_pending_for_test()
+            && !controller.background_read_in_flight()
+            && !controller.blueprint_author_queued()
+            && (controller.active_document().is_none() || controller.blueprint_snapshot().is_some())
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Blueprint fixture did not settle: {}",
+            controller.source_busy_observation_for_test()
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 pub(crate) fn drain_scene_tasks(
     controller: &mut ProjectController,
     initial: ProjectControllerOutcome,
@@ -1814,7 +1926,9 @@ pub(crate) fn drain_scene_tasks(
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while controller.has_pending_operation()
         || controller.has_pending_publication()
+        || controller.document_work_pending_for_test()
         || controller.author_read_requested()
+        || controller.blueprint_author_queued()
         || controller.scene.load_plan.is_some()
         || controller.background_read_in_flight()
     {
@@ -2062,7 +2176,12 @@ pub(super) fn retire_controller_for_reopen(
 }
 
 fn scene_fixture(name: &str) -> (tempfile::TempDir, ProjectController, AssetId, AssetId) {
-    let (temporary, mut controller) = controller_fixture(name);
+    with_scene_assets(controller_fixture(name))
+}
+
+fn with_scene_assets(
+    (temporary, mut controller): (tempfile::TempDir, ProjectController),
+) -> (tempfile::TempDir, ProjectController, AssetId, AssetId) {
     let first = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Scene)
         .parse()
         .unwrap();
@@ -2085,7 +2204,11 @@ fn prefab_preview_uses_saved_scene_projection_without_author_mutation() {
         "创建预构建",
         CommandCompletionEffects::default(),
     );
-    complete_task(&mut controller, initial);
+    let outcomes = drain_scene_tasks(&mut controller, initial);
+    assert!(
+        outcomes.iter().all(|o| o.error_code.is_none()),
+        "{outcomes:?}"
+    );
     let session = controller.session.as_ref().unwrap().clone();
     let catalog = session.current_catalog().unwrap();
     let prefab = catalog
@@ -2094,42 +2217,50 @@ fn prefab_preview_uses_saved_scene_projection_without_author_mutation() {
         .find(|asset| asset.kind == AssetKind::Prefab)
         .unwrap()
         .id;
-    let root = cell_3d::document::PrefabDocument::new(prefab, "Preview").root;
+    let opened = controller.open_document(project, prefab);
+    let outcomes = drain_scene_tasks(&mut controller, opened);
+    assert!(
+        outcomes.iter().all(|o| o.error_code.is_none()),
+        "{outcomes:?}"
+    );
+    let snapshot = controller.scene_snapshot().unwrap();
+    assert_eq!(snapshot.scene_asset, prefab);
+    let root = snapshot.scene.roots[0];
+    let author_revision = snapshot.author_revision;
     let edited = controller.execute(
         ProjectCommand::ApplySemanticAction {
             asset: prefab,
             request: cell_semantics::SemanticActionRequest {
                 request_id: cell_id::SystemIdGenerator.generate(),
-                target: cell_semantics::SemanticRef::document_path(
-                    "prefab.entity".parse().unwrap(),
-                    prefab.into_raw(),
-                    cell_semantics::SemanticPath::new(format!("prefab/entity/{root}")).unwrap(),
-                ),
+                target: scene_editor::prefab_entity_ref(prefab, root),
                 operation: "prefab.entity_create".parse().unwrap(),
                 arguments: [(
                     "prefab.name".parse().unwrap(),
                     cell_semantics::SemanticValue::Text("Child".into()),
                 )]
                 .into(),
-                expected_revision: Some(0),
+                expected_revision: Some(author_revision),
                 dry_run: false,
             },
         },
         "编辑预构建",
         CommandCompletionEffects::default(),
     );
-    complete_task(&mut controller, edited);
-    let saved = controller.execute(
-        ProjectCommand::CommitWorkingCopy {
-            asset: prefab,
-            message: "Save Prefab for preview".into(),
-        },
-        "保存预构建",
-        CommandCompletionEffects::default(),
+    let outcomes = drain_scene_tasks(&mut controller, edited);
+    assert!(
+        outcomes.iter().all(|o| o.error_code.is_none()),
+        "{outcomes:?}"
     );
-    complete_task(&mut controller, saved);
-    let revision = session.current_explorer_snapshot().unwrap().generation;
-    let history = session.history_state();
+    let saved = controller.save_project();
+    let outcomes = drain_scene_tasks(&mut controller, saved);
+    assert!(
+        outcomes.iter().all(|o| o.error_code.is_none()),
+        "{outcomes:?}"
+    );
+    let state = controller.document_state_for_test();
+    assert!(!state.dirty);
+    assert_eq!(state.author, state.saved_through);
+    let history = controller.document_history_for_test();
     assert!(controller.request_model_preview(prefab));
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while controller.model_preview_data(prefab).is_none() {
@@ -2152,11 +2283,8 @@ fn prefab_preview_uses_saved_scene_projection_without_author_mutation() {
     assert_eq!(snapshot.scene_asset, prefab);
     assert_eq!(snapshot.scene.roots.len(), 1);
     assert_eq!(snapshot.scene.entities.len(), 2);
-    assert_eq!(
-        session.current_explorer_snapshot().unwrap().generation,
-        revision
-    );
-    assert_eq!(session.history_state(), history);
+    assert_eq!(controller.document_state_for_test(), state);
+    assert_eq!(controller.document_history_for_test(), history);
 }
 
 #[test]
@@ -2401,12 +2529,28 @@ fn moving_loaded_entity_keeps_residency_and_presets_and_tabs_do_not_reload() {
     assert_eq!(controller.image_authority_for_test(), baseline);
 }
 
+fn place_scoped_scene_fixture(controller: &mut ProjectController) {
+    let imported = controller.scene_import_glb(scene_test_glb(), "scoped.glb".into());
+    let outcomes = drain_scene_tasks(controller, imported);
+    assert!(
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "scoped scene import: {outcomes:?}"
+    );
+    let placed = controller.scene_instantiate_selected_prefab();
+    let outcomes = drain_scene_tasks(controller, placed);
+    assert!(
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "scoped scene placement: {outcomes:?}"
+    );
+}
+
 #[test]
 fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab_return() {
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
     use cell_3d::display::ResourceDemand;
     use cell_semantics::SemanticValue;
-    let (_dir, mut controller, scene_asset, _) = scene_fixture("BlueprintSceneScopedDiff");
+    let (_dir, mut controller, scene_asset, _) =
+        with_scene_assets(session_controller_fixture("BlueprintSceneScopedDiff"));
     let blueprint: AssetId =
         create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
             .parse()
@@ -2426,10 +2570,7 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
     save_fixture_before_durable_operation(&mut controller);
 
     open_scene_for_test(&mut controller, scene_asset);
-    let imported = controller.scene_import_glb(scene_test_glb(), "scoped.glb".into());
-    drain_scene_tasks(&mut controller, imported);
-    let placed = controller.scene_instantiate_selected_prefab();
-    drain_scene_tasks(&mut controller, placed);
+    place_scoped_scene_fixture(&mut controller);
     let before = controller.scene.snapshot.as_ref().unwrap().clone();
     assert_eq!(before.demand, ResourceDemand::UNLIT);
     assert!(!before.blocks.is_empty());
@@ -2596,22 +2737,12 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
 fn isolated_second_scene_edit_retains_first_scene_payload_and_display_plan() {
     use cell_3d::display::ResourceDemand;
 
-    let (_temporary, mut controller, first, second) = scene_fixture("TwoSceneScopedDiff");
+    let (_temporary, mut controller, first, second) =
+        with_scene_assets(session_controller_fixture("TwoSceneScopedDiff"));
     save_fixture_before_durable_operation(&mut controller);
     let project = controller.current_project_id().unwrap();
     open_scene_for_test(&mut controller, first);
-    let imported = controller.scene_import_glb(scene_test_glb(), "scoped.glb".into());
-    assert!(
-        drain_scene_tasks(&mut controller, imported)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
-    );
-    let placed = controller.scene_instantiate_selected_prefab();
-    assert!(
-        drain_scene_tasks(&mut controller, placed)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
-    );
+    place_scoped_scene_fixture(&mut controller);
     let before = controller.scene.snapshot.as_ref().unwrap().clone();
     #[cfg(feature = "memory-authoring-test")]
     let authority = session_fixture_authority(&controller);
@@ -2690,7 +2821,7 @@ fn isolated_second_scene_edit_retains_first_scene_payload_and_display_plan() {
 fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return() {
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
     use cell_semantics::SemanticValue;
-    let (_dir, mut controller) = controller_fixture("BlueprintUiScopedDiff");
+    let (_dir, mut controller) = session_controller_fixture("BlueprintUiScopedDiff");
     // Install the observer before the first Accepted edit. Replacing its Arc
     // later would create two recovery sources over the same underlying Session.
     let author_reads = fixture_author_reads::install(&mut controller);
@@ -2866,7 +2997,8 @@ fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return(
 fn isolated_scene_edit_preserves_unrelated_blueprint_graph_on_tab_return() {
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
     use cell_semantics::SemanticValue;
-    let (_dir, mut controller, scene_asset, _) = scene_fixture("SceneBlueprintScopedDiff");
+    let (_dir, mut controller, scene_asset, _) =
+        with_scene_assets(session_controller_fixture("SceneBlueprintScopedDiff"));
     let blueprint: AssetId =
         create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
             .parse()
@@ -4671,6 +4803,12 @@ pub(crate) mod fixture_author_reads {
             #[cfg(feature = "memory-authoring-test")]
             fn edit_cursor(&self) -> Result<ProjectEditCursor, ProjectSessionPortError>;
             #[cfg(feature = "memory-authoring-test")]
+            fn session_edit_result_byte_page(&self, reference: &ProjectChangeSetRef, offset: usize, limit: usize, max_bytes: usize) -> Result<ProjectSessionResultBytePage, ProjectSessionPortError>;
+            #[cfg(feature = "memory-authoring-test")]
+            fn session_edit_change_page(&self, reference: &ProjectChangeSetRef, offset: usize, limit: usize, max_bytes: usize) -> Result<ProjectSessionChangePage, ProjectSessionPortError>;
+            #[cfg(feature = "memory-authoring-test")]
+            fn session_author_root_lease(&self, project: db::ProjectId, asset: db::AssetId, revision: ProjectRevision, cursor: ProjectEditCursor, max_bytes: u64) -> Result<ProjectAuthorRootLease, ProjectSessionPortError>;
+            #[cfg(feature = "memory-authoring-test")]
             fn session_is_fully_published(&self, project: db::ProjectId, cursor: ProjectEditCursor) -> Result<bool, ProjectSessionPortError>;
             #[cfg(feature = "memory-authoring-test")]
             fn recovery_candidates(&self) -> ProjectSessionFuture<'_, Vec<cell_project::session_recovery::RecoveryCandidate>>;
@@ -4761,6 +4899,8 @@ pub(crate) mod fixture_author_reads {
         }
         forward! {
             fn execute_command_at_revision(&self, command: ProjectCommand, label: String, revision: ProjectRevision) -> ProjectSessionFuture<'_, ProjectCommandResult>;
+            #[cfg(feature = "memory-authoring-test")]
+            fn accept_session_edit_receipt(&self, id: ProjectCommandId, command: ProjectCommand, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionEditReceipt>;
             #[cfg(feature = "memory-authoring-test")]
             fn accept_session_edit(&self, id: ProjectCommandId, command: ProjectCommand, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionEditResult>;
             #[cfg(feature = "memory-authoring-test")]

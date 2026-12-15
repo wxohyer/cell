@@ -186,14 +186,21 @@ mod tests {
         view.arrange_in_slot(slot);
         view.mark_clean();
         dirty.set(true);
-        assert!(view.is_dirty());
-        assert!(!view.invalidation().needs_layout());
+        // The scene visits the canvas independently of its clean parent.
+        assert_eq!(view.invalidation(), eui::WidgetInvalidation::Clean);
+        let mut dirty_children = Vec::new();
+        view.visit_children(&mut |child| {
+            if child.is_dirty() {
+                dirty_children.push(child.id());
+            }
+        });
         assert_eq!(view.bounds(), slot);
         assert_eq!(view.layout_support(), eui::layout::LayoutSupport::Slot);
         let navigation = view
             .as_any()
             .downcast_ref::<BlueprintNavigationView>()
             .unwrap();
+        assert_eq!(dirty_children, [navigation.canvas.id()]);
         assert_eq!(
             navigation.canvas.bounds().min,
             slot.min + Vec2::new(0., 32.)

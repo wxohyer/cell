@@ -9,7 +9,7 @@ fn actual_blueprint_adapter_accepts_in_memory_then_saves_and_reopens() {
     use cell_project::ProjectSessionEditStatus;
     use cell_semantics::{SemanticActionRequest, SemanticValue};
 
-    let (temporary, mut controller) = controller_fixture("MemoryBlueprintHost");
+    let (temporary, mut controller) = session_controller_fixture("MemoryBlueprintHost");
     let asset: AssetId =
         create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
             .parse()
@@ -94,9 +94,7 @@ fn actual_blueprint_adapter_accepts_in_memory_then_saves_and_reopens() {
 
     let mut reopened = ProjectController::new();
     let root = temporary.path().join("MemoryBlueprintHost.cell");
-    let opened = reopened.open_project(ProjectSelection::NativePath(
-        root.to_string_lossy().into_owned(),
-    ));
+    let opened = reopened.open_session_project_for_test(&root, ProjectAccessMode::Writable);
     assert!(
         drain_scene_tasks(&mut reopened, opened)
             .iter()
@@ -126,7 +124,7 @@ fn blueprint_controller_session_edit_reprojects_before_explicit_save() {
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
     use cell_semantics::SemanticValue;
 
-    let (temporary, mut controller) = controller_fixture("MemoryBlueprintGui");
+    let (temporary, mut controller) = session_controller_fixture("MemoryBlueprintGui");
     let asset: AssetId =
         create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
             .parse()
@@ -257,9 +255,7 @@ fn blueprint_controller_session_edit_reprojects_before_explicit_save() {
     retire_controller_for_reopen(controller, source);
     let mut reopened = ProjectController::new();
     let root = temporary.path().join("MemoryBlueprintGui.cell");
-    let opened = reopened.open_project(ProjectSelection::NativePath(
-        root.to_string_lossy().into_owned(),
-    ));
+    let opened = reopened.open_session_project_for_test(&root, ProjectAccessMode::Writable);
     assert!(
         drain_scene_tasks(&mut reopened, opened)
             .iter()
@@ -502,7 +498,7 @@ fn blueprint_controller_rejects_stale_cursor_then_reads_accepted_authority() {
     use cell_id::IdGeneratorExt;
     use cell_semantics::{SemanticActionRequest, SemanticValue};
 
-    let (_temporary, mut controller) = controller_fixture("MemoryBlueprintStale");
+    let (_temporary, mut controller) = session_controller_fixture("MemoryBlueprintStale");
     let asset: AssetId =
         create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
             .parse()
@@ -593,7 +589,7 @@ fn actual_ui_slot_adapter_accepts_in_memory_then_saves_and_reopens() {
     use cell_semantics::{SemanticActionRequest, SemanticPath, SemanticRef, SemanticValue};
     use ui_editor::{author_commands::UiAuthorCommandPlan, layout_document::StoredSlot};
 
-    let (temporary, mut controller) = controller_fixture("MemoryUiHost");
+    let (temporary, mut controller) = session_controller_fixture("MemoryUiHost");
     let asset: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
         .parse()
         .unwrap();
@@ -737,9 +733,7 @@ fn actual_ui_slot_adapter_accepts_in_memory_then_saves_and_reopens() {
 
     let mut reopened = ProjectController::new();
     let root_path = temporary.path().join("MemoryUiHost.cell");
-    let opened = reopened.open_project(ProjectSelection::NativePath(
-        root_path.to_string_lossy().into_owned(),
-    ));
+    let opened = reopened.open_session_project_for_test(&root_path, ProjectAccessMode::Writable);
     assert!(
         drain_scene_tasks(&mut reopened, opened)
             .iter()
@@ -779,7 +773,7 @@ fn actual_ui_slot_adapter_accepts_in_memory_then_saves_and_reopens() {
 fn ui_controller_session_edits_reproject_undo_and_save_once() {
     use cell_semantics::SemanticValue;
 
-    let (temporary, mut controller) = controller_fixture("MemoryUiGui");
+    let (temporary, mut controller) = session_controller_fixture("MemoryUiGui");
     let asset: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
         .parse()
         .unwrap();
@@ -927,9 +921,7 @@ fn ui_controller_session_edits_reproject_undo_and_save_once() {
 
     let mut reopened = ProjectController::new();
     let path = temporary.path().join("MemoryUiGui.cell");
-    let opened = reopened.open_project(ProjectSelection::NativePath(
-        path.to_string_lossy().into_owned(),
-    ));
+    let opened = reopened.open_session_project_for_test(&path, ProjectAccessMode::Writable);
     assert!(
         drain_scene_tasks(&mut reopened, opened)
             .iter()
@@ -967,7 +959,7 @@ fn ui_controller_session_edits_reproject_undo_and_save_once() {
 #[cfg(feature = "memory-authoring-test")]
 #[test]
 fn ui_session_duplicate_keeps_created_selection() {
-    let (_temporary, mut controller) = controller_fixture("MemoryUiDuplicate");
+    let (_temporary, mut controller) = session_controller_fixture("MemoryUiDuplicate");
     let asset: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
         .parse()
         .unwrap();
@@ -1023,7 +1015,7 @@ fn three_editors_share_one_session_save_all_without_cross_tab_loss() {
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
     use cell_semantics::SemanticValue;
 
-    let (temporary, mut controller) = controller_fixture("MemoryMixedEditors");
+    let (temporary, mut controller) = session_controller_fixture("MemoryMixedEditors");
     let blueprint: AssetId =
         create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
             .parse()
@@ -1174,9 +1166,7 @@ fn three_editors_share_one_session_save_all_without_cross_tab_loss() {
 
     let mut reopened = ProjectController::new();
     let path = temporary.path().join("MemoryMixedEditors.cell");
-    let opened = reopened.open_project(ProjectSelection::NativePath(
-        path.to_string_lossy().into_owned(),
-    ));
+    let opened = reopened.open_session_project_for_test(&path, ProjectAccessMode::Writable);
     let open_outcomes = drain_scene_tasks(&mut reopened, opened);
     assert!(
         open_outcomes
@@ -1238,7 +1228,8 @@ fn actual_scene_adapter_accepts_in_memory_then_saves_and_reopens() {
     use cell_project::ProjectSessionEditStatus;
     use cell_semantics::{SemanticActionRequest, SemanticValue};
 
-    let (temporary, mut controller, scene_asset, _) = scene_fixture("MemorySceneHost");
+    let (temporary, mut controller, scene_asset, _) =
+        with_scene_assets(session_controller_fixture("MemorySceneHost"));
     open_scene_for_test(&mut controller, scene_asset);
     let created = controller.scene_create_entity();
     assert!(
@@ -1302,9 +1293,7 @@ fn actual_scene_adapter_accepts_in_memory_then_saves_and_reopens() {
 
     let mut reopened = ProjectController::new();
     let root_path = temporary.path().join("MemorySceneHost.cell");
-    let opened = reopened.open_project(ProjectSelection::NativePath(
-        root_path.to_string_lossy().into_owned(),
-    ));
+    let opened = reopened.open_session_project_for_test(&root_path, ProjectAccessMode::Writable);
     assert!(
         drain_scene_tasks(&mut reopened, opened)
             .iter()
@@ -1320,7 +1309,8 @@ fn actual_scene_adapter_accepts_in_memory_then_saves_and_reopens() {
 #[cfg(feature = "memory-authoring-test")]
 #[test]
 fn scene_controller_scalar_edits_reproject_and_save() {
-    let (temporary, mut controller, scene_asset, _) = scene_fixture("MemorySceneGui");
+    let (temporary, mut controller, scene_asset, _) =
+        with_scene_assets(session_controller_fixture("MemorySceneGui"));
     open_scene_for_test(&mut controller, scene_asset);
     let created = controller.scene_create_entity();
     assert!(
@@ -1419,9 +1409,7 @@ fn scene_controller_scalar_edits_reproject_and_save() {
 
     let mut reopened = ProjectController::new();
     let path = temporary.path().join("MemorySceneGui.cell");
-    let opened = reopened.open_project(ProjectSelection::NativePath(
-        path.to_string_lossy().into_owned(),
-    ));
+    let opened = reopened.open_session_project_for_test(&path, ProjectAccessMode::Writable);
     assert!(
         drain_scene_tasks(&mut reopened, opened)
             .iter()
@@ -1453,7 +1441,7 @@ fn scene_controller_scalar_edits_reproject_and_save() {
 #[test]
 fn scene_session_transform_retains_loaded_model_blocks() {
     let (_temporary, mut controller, scene_asset, other_scene) =
-        scene_fixture("MemorySceneResourceReuse");
+        with_scene_assets(session_controller_fixture("MemorySceneResourceReuse"));
     open_scene_for_test(&mut controller, scene_asset);
     let imported = controller.scene_import_glb(scene_test_glb(), "triangle.glb".into());
     assert!(
@@ -1537,7 +1525,8 @@ fn scene_session_transform_retains_loaded_model_blocks() {
 fn accepted_scene_receipt_after_tab_switch_updates_its_retained_view_only() {
     use cell_id::IdGeneratorExt;
 
-    let (_temporary, mut controller, scene_asset, other_scene) = scene_fixture("MemorySceneLate");
+    let (_temporary, mut controller, scene_asset, other_scene) =
+        with_scene_assets(session_controller_fixture("MemorySceneLate"));
     open_scene_for_test(&mut controller, scene_asset);
     let created = controller.scene_create_entity();
     drain_scene_tasks(&mut controller, created);
@@ -1612,7 +1601,8 @@ fn accepted_scene_receipt_after_tab_switch_updates_its_retained_view_only() {
 fn scene_stale_cursor_rejects_old_edit_and_resyncs_session_authority() {
     use cell_id::IdGeneratorExt;
 
-    let (_temporary, mut controller, scene_asset, _) = scene_fixture("MemorySceneStale");
+    let (_temporary, mut controller, scene_asset, _) =
+        with_scene_assets(session_controller_fixture("MemorySceneStale"));
     open_scene_for_test(&mut controller, scene_asset);
     let created = controller.scene_create_entity();
     drain_scene_tasks(&mut controller, created);

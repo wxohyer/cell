@@ -50,7 +50,11 @@ fn enter_then_escape_in_one_batch_keeps_the_confirmed_transform() {
         let mut f = Fixture::new("TransformEnterEscape");
         let id = focus_transform(&mut f.app, "scene-position-x");
         let before = revision(&f.app);
-        let history = f.app.project_controller.history_state_for_test().undo_len;
+        let history = f
+            .app
+            .project_controller
+            .document_history_for_test()
+            .undo_len;
         let release = f.app.project_controller.hold_scene_payload_for_test();
         let mut input = UiInputCollector::default();
         input.command(UiInputCommand::SelectAll);
@@ -101,7 +105,10 @@ fn enter_then_escape_in_one_batch_keeps_the_confirmed_transform() {
         assert_eq!(translation(&f.app, f.first), [25., 0., 0.]);
         assert_eq!(revision(&f.app), before + 1);
         assert_eq!(
-            f.app.project_controller.history_state_for_test().undo_len,
+            f.app
+                .project_controller
+                .document_history_for_test()
+                .undo_len,
             history + 1
         );
         undo(&mut f.app);
@@ -119,7 +126,11 @@ fn pointer_up_then_down_in_one_batch_cannot_replace_the_pending_confirmation() {
         .unwrap();
     let origin = drag_origin(&f.app, id);
     let before = revision(&f.app);
-    let history = f.app.project_controller.history_state_for_test().undo_len;
+    let history = f
+        .app
+        .project_controller
+        .document_history_for_test()
+        .undo_len;
     let release = f.app.project_controller.hold_scene_payload_for_test();
     let mut input = UiInputCollector::default();
     input.pointer_moved(origin);
@@ -166,7 +177,10 @@ fn pointer_up_then_down_in_one_batch_cannot_replace_the_pending_confirmation() {
     assert_eq!(translation(&f.app, f.first), [confirmed, 0., 0.]);
     assert_eq!(revision(&f.app), before + 1);
     assert_eq!(
-        f.app.project_controller.history_state_for_test().undo_len,
+        f.app
+            .project_controller
+            .document_history_for_test()
+            .undo_len,
         history + 1
     );
     // Once the receipt is read, an intentional new segment gets a fresh author baseline.
@@ -185,7 +199,11 @@ fn same_batch_text_segments_keep_the_first_write_and_allow_a_noop_before_a_write
         let mut f = Fixture::new("TransformTextSegments");
         let id = focus_transform(&mut f.app, "scene-position-x");
         let before = revision(&f.app);
-        let history = f.app.project_controller.history_state_for_test().undo_len;
+        let history = f
+            .app
+            .project_controller
+            .document_history_for_test()
+            .undo_len;
         let release = f.app.project_controller.hold_scene_payload_for_test();
         let mut input = UiInputCollector::default();
         for value in [first, 90.] {
@@ -215,7 +233,10 @@ fn same_batch_text_segments_keep_the_first_write_and_allow_a_noop_before_a_write
         assert_eq!(translation(&f.app, f.first), [expected, 0., 0.]);
         assert_eq!(revision(&f.app), before + 1);
         assert_eq!(
-            f.app.project_controller.history_state_for_test().undo_len,
+            f.app
+                .project_controller
+                .document_history_for_test()
+                .undo_len,
             history + 1
         );
     }

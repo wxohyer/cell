@@ -229,11 +229,36 @@ mod tests {
     async fn command(session: &ProjectSessionHandle, command: ProjectCommand) {
         let revision =
             ProjectRevision::new(session.current_explorer_snapshot().unwrap().generation);
-        let result = session
-            .execute_command_at_revision(command, "author factory fixture".into(), revision)
+        let accepted = session
+            .accept_session_edit(
+                SystemIdGenerator.generate(),
+                command,
+                "author factory fixture".into(),
+                revision,
+                session.edit_cursor().unwrap(),
+            )
             .await
             .unwrap();
-        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+        assert_eq!(
+            accepted.status,
+            cell_project::ProjectSessionEditStatus::AcceptedInSession,
+            "{accepted:?}"
+        );
+        let saved = session
+            .save_all_session_edits(
+                SystemIdGenerator.generate(),
+                "publish author factory baseline".into(),
+                revision,
+                accepted.to,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            saved.command.status,
+            ProjectCommandStatus::Applied,
+            "{saved:?}"
+        );
+        assert_eq!(saved.saved_through, accepted.to);
     }
     fn request(session: &ProjectSessionHandle, entry: AuthorRunEntry) -> AuthorRunRequest {
         AuthorRunRequest {
@@ -732,8 +757,20 @@ mod tests {
                     .await
                     .unwrap()
                     .status,
-                ProjectCommandStatus::Applied
+                ProjectCommandStatus::AcceptedInSession
             );
+            let cursor = session.edit_cursor().unwrap();
+            let saved = session
+                .save_all_session_edits(
+                    SystemIdGenerator.generate(),
+                    "publish imported function package".into(),
+                    revision,
+                    cursor,
+                )
+                .await
+                .unwrap();
+            assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
+            assert_eq!(saved.saved_through, cursor);
             let revision = request(&session, AuthorRunEntry::Main).revision;
             let catalog = crate::function_library_catalog::read_project_function_catalog(
                 session.as_ref(),

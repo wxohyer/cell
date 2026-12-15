@@ -130,6 +130,10 @@ impl ProjectSessionCommandPort for Probe {
         self.document_save(id, asset, label, revision, cursor)
     }
     forward! {
+        fn prepare_session_edit(&self, id: ProjectCommandId, command: ProjectCommand, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectPreparedSessionEdit>;
+        fn apply_prepared_session_edit(&self, plan: ProjectPreparedSessionEdit) -> ProjectSessionFuture<'_, ProjectSessionEditResult>;
+        fn accept_session_edit_receipt(&self, id: ProjectCommandId, command: ProjectCommand, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionEditReceipt>;
+        fn apply_prepared_session_edit_receipt(&self, plan: ProjectPreparedSessionEdit) -> ProjectSessionFuture<'_, ProjectSessionEditReceipt>;
         fn execute_command_at_revision(&self, command: ProjectCommand, label: String, revision: ProjectRevision) -> ProjectSessionFuture<'_, ProjectCommandResult>;
         #[cfg(feature = "memory-authoring-test")]
         fn accept_session_edit(&self, id: ProjectCommandId, command: ProjectCommand, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionEditResult>;
@@ -275,15 +279,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let (temporary, mut controller) =
-            crate::project_controller::tests::controller_fixture("UiPublicationHandoff");
-        let probe = Arc::new(Probe {
-            inner: controller.session.as_ref().unwrap().clone(),
-            state: Arc::new(Mutex::new(Observations::default())),
-        });
-        let session: ProjectSessionHandle = probe.clone();
-        controller.session = Some(session.clone());
-        controller.activate_production_authoring().unwrap();
-        // Install the one wrapper identity before any UI author read, edit, or save.
+            crate::project_controller::tests::session_controller_fixture("UiPublicationHandoff");
         let asset: AssetId = crate::project_controller::tests::create_asset_for_test(
             &mut controller,
             None,
@@ -291,6 +287,28 @@ impl Fixture {
         )
         .parse()
         .unwrap();
+        // Publish the new catalog entry before injecting scoped UI save faults.
+        let baseline = controller.save_project();
+        assert!(baseline.error_code.is_none(), "{baseline:?}");
+        settle(&mut controller);
+        assert!(
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .current_catalog()
+                .unwrap()
+                .assets[&asset]
+                .current_revision
+                .is_some()
+        );
+        let probe = Arc::new(Probe {
+            inner: controller.session.as_ref().unwrap().clone(),
+            state: Arc::new(Mutex::new(Observations::default())),
+        });
+        let session: ProjectSessionHandle = probe.clone();
+        controller.session = Some(session.clone());
+        controller.activate_production_authoring().unwrap();
         let initial = controller.handle(
             PROJECT_BROWSER_SOURCE_ID,
             ProjectExplorerAction::OpenPreview {

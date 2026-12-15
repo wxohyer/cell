@@ -19,8 +19,9 @@ fn settle(controller: &mut ProjectController) {
         }
         if !controller.has_pending_operation()
             && !controller.has_pending_publication()
-            && !controller.document_recovery.needs_poll()
-            && !controller.document_directory.needs_poll()
+            && !controller.document_work_pending_for_test()
+            && !controller.background_read_in_flight()
+            && !controller.blueprint_author_queued()
             && (controller.active_document().is_none() || controller.blueprint_snapshot().is_some())
         {
             break;
@@ -44,6 +45,13 @@ fn fixture() -> (tempfile::TempDir, ProjectController, AssetId) {
     ));
     assert!(result.error_code.is_none(), "{}", result.status);
     settle(&mut controller);
+    open_blueprint_fixture(temp, controller)
+}
+
+fn open_blueprint_fixture(
+    temp: tempfile::TempDir,
+    mut controller: ProjectController,
+) -> (tempfile::TempDir, ProjectController, AssetId) {
     let result = controller.create_asset(None, ProjectAssetTemplate::Blueprint);
     assert!(result.error_code.is_none(), "{}", result.status);
     settle(&mut controller);
@@ -86,7 +94,7 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
         &mut controller,
         "blueprint.definition",
         format!("behavior/{definition}"),
-        "behavior.graph_create",
+        "behavior.task_create",
         vec![("behavior.name", SemanticValue::Text("Graph B".into()))],
     );
     let session = controller.session.as_ref().unwrap();
@@ -101,18 +109,17 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
     ))
     .unwrap();
     let definition_body = blueprint_editor::decode_program(&owner.document.bytes).unwrap();
-    let graph_b_id = definition_body
+    let expected_b = definition_body
         .attachment
         .inline_definition()
         .unwrap()
         .graphs
         .iter()
         .find(|g| g.name == "Graph B")
-        .unwrap()
-        .id;
+        .unwrap();
     let graph_b = blueprint_editor::GraphTarget::Definition {
         definition,
-        graph: graph_b_id,
+        graph: expected_b.id,
     };
     let before = controller
         .blueprint_author
@@ -145,13 +152,14 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
     controller.start_blueprint_refresh();
     settle(&mut controller);
     assert_eq!(controller.blueprint_snapshot().unwrap().graph, graph_b);
-    assert!(
+    assert_eq!(
         controller
             .blueprint_snapshot()
             .unwrap()
             .document
-            .nodes
-            .is_empty()
+            .to_graph_data()
+            .unwrap(),
+        expected_b.data
     );
     // Even a delayed successful read of A cannot install into B's view.
     controller.apply_blueprint_event(BlueprintTaskEvent::Loaded {
@@ -165,13 +173,14 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
         result: Ok(before),
     });
     assert_eq!(controller.blueprint_snapshot().unwrap().graph, graph_b);
-    assert!(
+    assert_eq!(
         controller
             .blueprint_snapshot()
             .unwrap()
             .document
-            .nodes
-            .is_empty()
+            .to_graph_data()
+            .unwrap(),
+        expected_b.data
     );
     assert!(controller.select_blueprint_graph_target(old_key.3.unwrap()));
     controller.start_blueprint_refresh();
@@ -375,13 +384,8 @@ fn author_connect_save_and_reopen_keeps_persistent_pin_identity() {
             .len(),
         1
     );
-    let result = controller.execute_blueprint_command(
-        ProjectCommand::CommitWorkingCopy {
-            asset,
-            message: "Save Blueprint".into(),
-        },
-        "保存蓝图",
-    );
+    // The newly created asset also needs its project directory entry published.
+    let result = controller.save_project();
     assert!(result.error_code.is_none());
     settle(&mut controller);
     assert!(!controller.blueprint_snapshot().unwrap().dirty);

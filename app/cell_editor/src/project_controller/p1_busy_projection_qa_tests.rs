@@ -854,8 +854,8 @@ fn one_busy_after_real_accept_retries_only_projection_without_whole_body_work() 
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let evidence = std::path::Path::new("/Volumes/App/codex/cell-large-document-p1/logs")
-            .join(format!("busy-projection-child-{}.log", std::process::id()));
+        let evidence =
+            std::env::temp_dir().join(format!("busy-projection-child-{}.log", std::process::id()));
         std::fs::write(&evidence, format!("STDOUT\n{stdout}\nSTDERR\n{stderr}")).unwrap();
         eprintln!("BUSY_CHILD_EVIDENCE {}", evidence.display());
         assert!(output.status.success(), "{stdout}\n{stderr}");
@@ -865,7 +865,7 @@ fn one_busy_after_real_accept_retries_only_projection_without_whole_body_work() 
         );
         return;
     }
-    let base = std::path::Path::new("/Volumes/App/codex/cell-large-document-p1/busy-projection");
+    let base = &std::env::temp_dir();
     std::fs::create_dir_all(base).unwrap();
     let temporary = tempfile::Builder::new()
         .prefix("native-")
@@ -874,7 +874,7 @@ fn one_busy_after_real_accept_retries_only_projection_without_whole_body_work() 
     let mut controller = ProjectController::new();
     controller.set_author_interaction_active(true);
     controller.set_user_state_root_for_test(temporary.path().join("state"));
-    let created = controller.create_project(ProjectSelection::NativePath(
+    let created = controller.create_session_project_for_test(ProjectSelection::NativePath(
         temporary
             .path()
             .join("Busy.cell")
@@ -1150,9 +1150,7 @@ fn setup_busy_branch() -> (
     AssetId,
     NodeId,
 ) {
-    setup_busy_branch_in(std::path::Path::new(
-        "/Volumes/App/codex/cell-large-document-p1/busy-projection",
-    ))
+    setup_busy_branch_in(&std::env::temp_dir())
 }
 
 fn setup_busy_branch_in(
@@ -1173,7 +1171,7 @@ fn setup_busy_branch_in(
     let mut controller = ProjectController::new();
     controller.set_author_interaction_active(true);
     controller.set_user_state_root_for_test(temporary.path().join("state"));
-    let created = controller.create_project(ProjectSelection::NativePath(
+    let created = controller.create_session_project_for_test(ProjectSelection::NativePath(
         temporary
             .path()
             .join("Busy.cell")
@@ -1321,8 +1319,8 @@ fn exact_branch_child(marker: &str) -> bool {
         .env(CHILD, &exact)
         .output()
         .unwrap();
-    let logs = std::path::Path::new("/Volumes/App/codex/cell-large-document-p1/logs");
-    std::fs::create_dir_all(logs).unwrap();
+    let logs = std::env::temp_dir();
+    std::fs::create_dir_all(&logs).unwrap();
     let evidence_name = format!("{marker}-{}", std::process::id());
     std::fs::write(
         logs.join(format!("{evidence_name}.stdout.log")),
@@ -1773,10 +1771,8 @@ fn native_undo_redo_each_retry_one_accepted_projection_busy_without_full_work_or
         let busy_delta = port.busy_hits.load(Ordering::SeqCst) - counts.4;
         let evidence = serde_json::json!({"history_command": label, "before": before, "after": after, "history_before": history, "history_after": after_history, "accept_delta": accept_delta, "legacy_delta": legacy_delta, "image_delta": image_delta, "full_delta": full_delta, "busy_delta": busy_delta, "projected": projected, "outcomes": outcomes, "terminal_errors": terminal_errors, "core": core_work, "definition": definition_work, "blueprint": blueprint_work, "ui": ui_work});
         println!("P1_BUSY_HISTORY_RAW {evidence}");
-        let output = std::path::Path::new(
-            "/Volumes/App/codex/cell-large-document-p1/busy-projection/history-evidence",
-        );
-        std::fs::create_dir_all(output).unwrap();
+        let output = std::env::temp_dir().join("history-evidence");
+        std::fs::create_dir_all(&output).unwrap();
         std::fs::write(
             output.join(format!("{label}-{}.json", std::process::id())),
             serde_json::to_vec_pretty(&evidence).unwrap(),

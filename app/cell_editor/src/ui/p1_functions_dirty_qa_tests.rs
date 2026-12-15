@@ -142,11 +142,10 @@ fn p1_dirty_pure_function_draft_does_not_renew_after_real_literal_content_change
             .env("CELL_P1_FUNCTIONS_CAPTURE_CHILD", "1")
             .output()
             .unwrap();
+        let logs = std::path::Path::new("/Volumes/App/codex/cell-large-document-p1/logs");
+        std::fs::create_dir_all(logs).unwrap();
         std::fs::write(
-            format!(
-                "/Volumes/App/codex/cell-large-document-p1/logs/functions-child-{}.log",
-                std::process::id()
-            ),
+            logs.join(format!("functions-child-{}.log", std::process::id())),
             &output.stderr,
         )
         .unwrap();
@@ -160,7 +159,8 @@ fn p1_dirty_pure_function_draft_does_not_renew_after_real_literal_content_change
         );
         return;
     }
-    let (_temporary, mut app, _) = fixture();
+    // This capture measures the Session typed opener and its exact recovery prefix.
+    let (_temporary, mut app, _) = session_fixture();
     app.project_controller
         .hold_background_publication_for_test(true);
     let before_ids: Vec<_> = app

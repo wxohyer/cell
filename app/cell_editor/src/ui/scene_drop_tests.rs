@@ -326,7 +326,7 @@ fn author_mark(app: &CellEditor) -> AuthorMark {
         published: snapshot.project_revision.value(),
         document: snapshot.author_revision,
         cursor,
-        history: app.project_controller.history_state_for_test(),
+        history: app.project_controller.document_history_for_test(),
     }
 }
 
@@ -672,13 +672,13 @@ fn assert_success(mode: ProjectBrowserViewMode) {
         fixture
             .app
             .project_controller
-            .history_state_for_test()
+            .document_history_for_test()
             .undo_len,
         before.history.undo_len + 1
     );
     assert_eq!(resource_paths(&fixture.app), paths);
     let placed = snapshot.scene.clone();
-    let placed_history = fixture.app.project_controller.history_state_for_test();
+    let placed_history = fixture.app.project_controller.document_history_for_test();
     let placed_author = author_mark(&fixture.app);
     assert_capture_released(&mut fixture.app);
     // Orbit may schedule a disposable Scene read. A real GUI Undo stays disabled until
@@ -686,7 +686,7 @@ fn assert_success(mode: ProjectBrowserViewMode) {
     settle(&mut fixture.app, None);
     assert_eq!(author_mark(&fixture.app), placed_author);
     assert_eq!(
-        fixture.app.project_controller.history_state_for_test(),
+        fixture.app.project_controller.document_history_for_test(),
         placed_history
     );
     assert!(fixture.app.project_controller.can_undo());
@@ -695,7 +695,7 @@ fn assert_success(mode: ProjectBrowserViewMode) {
         .project_controller
         .handle("project", ProjectExplorerAction::Undo);
     settle(&mut fixture.app, Some(undone));
-    let undone_history = fixture.app.project_controller.history_state_for_test();
+    let undone_history = fixture.app.project_controller.document_history_for_test();
     assert_eq!(undone_history.undo_len + 1, placed_history.undo_len);
     assert_eq!(undone_history.redo_len, placed_history.redo_len + 1);
     assert_author_transition(&fixture.app, &placed_author, before.document, 1);
@@ -723,7 +723,7 @@ fn assert_success(mode: ProjectBrowserViewMode) {
     settle(&mut fixture.app, Some(redone));
     assert_author_transition(&fixture.app, &undone_author, placed_author.document, 1);
     assert_eq!(
-        fixture.app.project_controller.history_state_for_test(),
+        fixture.app.project_controller.document_history_for_test(),
         placed_history
     );
     assert_eq!(
@@ -836,7 +836,7 @@ fn queued_drop_rejects_changed_scene_and_busy_author_transaction() {
     assert_eq!(revision(&fixture.app), before);
     assert_eq!(author_mark(&fixture.app).cursor, author_before.cursor);
     assert_eq!(
-        fixture.app.project_controller.history_state_for_test(),
+        fixture.app.project_controller.document_history_for_test(),
         author_before.history
     );
     open_scene(&mut fixture.app, fixture.first_scene);
@@ -880,7 +880,7 @@ fn queued_drop_rejects_changed_scene_and_busy_author_transaction() {
         fixture
             .app
             .project_controller
-            .history_state_for_test()
+            .document_history_for_test()
             .undo_len,
         before_create.history.undo_len + 1
     );
@@ -1004,7 +1004,7 @@ fn queued_drop_is_rejected_when_scene_preview_fails() {
         fixture
             .app
             .project_controller
-            .history_state_for_test()
+            .document_history_for_test()
             .undo_len,
         author_before.history.undo_len + 1
     );
@@ -1088,7 +1088,7 @@ fn navigating_after_scene_layout_reauthorizes_prefab_drop() {
         fixture
             .app
             .project_controller
-            .history_state_for_test()
+            .document_history_for_test()
             .undo_len,
         before.history.undo_len + 1
     );
@@ -1177,7 +1177,7 @@ fn viewport_resize_cancels_old_gesture_and_new_drag_still_places_prefab() {
         fixture
             .app
             .project_controller
-            .history_state_for_test()
+            .document_history_for_test()
             .undo_len,
         author_before.history.undo_len + 1
     );

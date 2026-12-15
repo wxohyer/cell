@@ -108,7 +108,7 @@ fn open(controller: &mut ProjectController, asset: AssetId) {
 }
 
 fn fixture(name: &str) -> (tempfile::TempDir, ProjectController, AssetId) {
-    let (temporary, mut controller) = controller_fixture(name);
+    let (temporary, mut controller) = session_controller_fixture(name);
     assert_eq!(
         controller.production_authoring_mode().unwrap(),
         ProjectAuthoringMode::Session
@@ -117,7 +117,7 @@ fn fixture(name: &str) -> (tempfile::TempDir, ProjectController, AssetId) {
     let asset = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Blueprint)
         .parse()
         .unwrap();
-    // controller_fixture has accepted setup metadata. Publish that exact setup
+    // The session has accepted setup metadata. Publish that exact setup
     // explicitly before a Native read-only handoff or a scoped document save.
     let saved = controller.save_project();
     settle(&mut controller, saved);
@@ -213,7 +213,25 @@ fn accept(controller: &ProjectController) -> (ProjectSessionHandle, ProjectSessi
     (source, accepted)
 }
 
-fn save(source: &ProjectSessionHandle, asset: AssetId) -> ProjectSessionSaveResult {
+fn lifecycle(
+    source: &ProjectSessionHandle,
+    proof: &CoreProof,
+) -> cell_project::ProjectSessionLifecycleStatus {
+    let cursor = proof.cursor.unwrap();
+    let status = source
+        .query_session_lifecycle(proof.project, proof.published, cursor)
+        .unwrap();
+    assert_eq!(status.project, proof.project);
+    assert_eq!(status.published_revision, proof.published);
+    assert_eq!(status.cursor, cursor);
+    status
+}
+
+fn save(
+    source: &ProjectSessionHandle,
+    asset: AssetId,
+    expected_prefix: ProjectEditCursor,
+) -> ProjectSessionSaveResult {
     let before = core(source);
     let prepared = pollster::block_on(source.prepare_session_save(
         cell_id::SystemIdGenerator.generate(),
@@ -233,11 +251,12 @@ fn save(source: &ProjectSessionHandle, asset: AssetId) -> ProjectSessionSaveResu
     let saved = pollster::block_on(source.apply_prepared_session_save(prepared)).unwrap();
     assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
     assert!(saved.command.diagnostics.is_empty(), "{saved:?}");
-    assert_eq!(saved.saved_through, before.cursor.unwrap());
+    assert_eq!(saved.saved_through, expected_prefix);
     assert_eq!(saved.command.revision.value(), before.published.value() + 1);
     let after = core(source);
     assert_eq!(after.project, before.project);
     assert_eq!(after.published, saved.command.revision);
+    assert_eq!(lifecycle(source, &after).saved_through, expected_prefix);
     assert_eq!(after.cursor, before.cursor);
     assert_eq!(after.history, saved.command.history);
     assert_eq!(after.history.undo_len, before.history.undo_len + 1);
@@ -270,17 +289,13 @@ fn flush_original(controller: &mut ProjectController, source: &ProjectSessionHan
             .synced_seq(before.project, cursor.session),
         Some(cursor.seq)
     );
-    // Core reads the actual recovery log. No UI RecoveryRestoreReport is fabricated,
-    // and the test never flushes Core directly to bypass the origin hook/scheduler.
-    let candidates = pollster::block_on(source.recovery_candidates()).unwrap();
-    assert!(
-        candidates
-            .iter()
-            .any(|candidate| candidate.session == cursor.session
-                && candidate.last_seq == cursor.seq
-                && candidate.base_matches_current_head),
-        "{candidates:?}"
-    );
+    // The reference Session persists its accepted prefix in the project WAL.
+    // Check Core separately from the Host scheduler; sidecar discovery is for
+    // explicitly selected legacy logs and does not enumerate this prefix.
+    let status = lifecycle(source, &before);
+    assert_eq!(status.recovery_synced, cursor);
+    assert!(status.saved_through.seq < cursor.seq);
+    assert!(status.unpublished && !status.fully_published);
     assert_eq!(
         core(source),
         before,
@@ -320,7 +335,7 @@ fn consume_late_pair(
     assert_view_frozen(controller, &view_before);
     assert_eq!(core(&current), current_before);
     let author_before = read(&source, asset);
-    let saved = save(&source, asset);
+    let saved = save(&source, asset, accepted_to);
     let saved_through = saved.saved_through;
     let published_before_consumption = core(&source);
     assert!(
@@ -370,22 +385,19 @@ fn same_project_changed_pointer_routes_original_receipts_without_current_project
     let (temporary, mut controller, asset) = fixture(name);
     let generation = controller.automation_generation();
     let (source, accepted) = accept(&controller);
-    let replacement = pollster::block_on(
-        DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("reader-state"))
-            .open_project(
-                ProjectLocator::DesktopPath(temporary.path().join(format!("{name}.cell"))),
-                ProjectAccessMode::ReadOnly,
-            ),
-    )
+    let provider =
+        DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("reader-state"));
+    crate::session_api::configure_product_provider(&provider).unwrap();
+    let replacement = pollster::block_on(provider.open_project(
+        ProjectLocator::DesktopPath(temporary.path().join(format!("{name}.cell"))),
+        ProjectAccessMode::ReadOnly,
+    ))
     .unwrap();
     assert_eq!(
         replacement.manifest().project_id,
         source.manifest().project_id
     );
     assert!(!ProjectSessionHandle::ptr_eq(&replacement, &source));
-    replacement
-        .register_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter::new()))
-        .unwrap();
     controller.session_recovery.retire(&source);
     // A trusted direct binding replaces only the real port; retaining generation
     // deliberately isolates the pointer guard from the project/generation guards.
@@ -411,16 +423,13 @@ fn same_pointer_retired_generation_keeps_newer_author_cursor_selection_and_recov
     let (temporary, mut controller, asset) = fixture(name);
     let old_generation = controller.automation_generation();
     let (source, old_accepted) = accept(&controller);
-    let old_saved = save(&source, asset);
+    let old_saved = save(&source, asset, old_accepted.to);
     let closed = controller.close_project();
     assert!(closed.error_code.is_none(), "{closed:?}");
-    let reopened = controller.open_project(ProjectSelection::NativePath(
-        temporary
-            .path()
-            .join(format!("{name}.cell"))
-            .to_string_lossy()
-            .into_owned(),
-    ));
+    let reopened = controller.open_session_project_for_test(
+        &temporary.path().join(format!("{name}.cell")),
+        ProjectAccessMode::Writable,
+    );
     settle(&mut controller, reopened);
     controller.author_interaction_active = true;
     assert!(ProjectSessionHandle::ptr_eq(
@@ -510,7 +519,7 @@ fn different_project_late_receipts_consume_only_original_recovery_and_publicatio
     let (source, accepted) = accept(&controller);
     let closed = controller.close_project();
     assert!(closed.error_code.is_none(), "{closed:?}");
-    let created = controller.create_project(ProjectSelection::NativePath(
+    let created = controller.create_session_project_for_test(ProjectSelection::NativePath(
         temporary
             .path()
             .join("AutomationOriginCurrent.cell")
@@ -602,8 +611,12 @@ fn current_source_refreshes_author_and_document_save_preserves_other_dirty_core_
     assert!(target_before.document.dirty && other_before.document.dirty);
     let before_save_view = view(&controller);
     let before_save = core(&source);
-    let saved = save(&source, target);
-    assert_eq!(saved.saved_through, cursor);
+    // The other dirty owner keeps the global publication prefix at the last
+    // complete Save. The selected asset still receives a new Saved revision.
+    let prefix = before_view.snapshot.edit_cursor.unwrap();
+    assert_eq!(lifecycle(&source, &before_save).saved_through, prefix);
+    assert!(prefix.seq < first_cursor.seq && first_cursor.seq < cursor.seq);
+    let saved = save(&source, target, prefix);
     let saved_revision = saved.command.revision;
     let after_save = core(&source);
     let consumed = controller.consume_automation_session_save(
@@ -806,13 +819,10 @@ fn retired_generation_discard_consumes_original_core_without_replacing_current_v
     let discarded = discard(&source);
     let closed = controller.close_project();
     assert!(closed.error_code.is_none(), "{closed:?}");
-    let reopened = controller.open_project(ProjectSelection::NativePath(
-        temporary
-            .path()
-            .join("AutomationOriginDiscardLate.cell")
-            .to_string_lossy()
-            .into_owned(),
-    ));
+    let reopened = controller.open_session_project_for_test(
+        &temporary.path().join("AutomationOriginDiscardLate.cell"),
+        ProjectAccessMode::Writable,
+    );
     settle(&mut controller, reopened);
     controller.author_interaction_active = true;
     open(&mut controller, asset);
@@ -855,6 +865,10 @@ fn real_recovered_fixture(
     );
     settle(&mut original, consumed);
     flush_original(&mut original, &source);
+    let synced = core(&source);
+    let expected = lifecycle(&source, &synced);
+    let author = read(&source, asset);
+    assert!(author.document.dirty);
     let original_source = Arc::downgrade(&source);
     drop(source);
     drop(original);
@@ -867,29 +881,38 @@ fn real_recovered_fixture(
         std::thread::yield_now();
     }
     let mut controller = ProjectController::new();
+    controller
+        .set_isolated_user_state_provider_for_test(temporary.path().join("cold-reader-state"));
     controller.author_interaction_active = true;
-    let reopened = controller.open_project(ProjectSelection::NativePath(
-        temporary
-            .path()
-            .join(format!("{name}.cell"))
-            .to_string_lossy()
-            .into_owned(),
-    ));
+    let reopened = controller.open_session_project_for_test(
+        &temporary.path().join(format!("{name}.cell")),
+        ProjectAccessMode::Writable,
+    );
     settle(&mut controller, reopened);
     open(&mut controller, asset);
     let source = controller.automation_session().unwrap();
-    let candidate = pollster::block_on(source.recovery_candidates())
-        .unwrap()
-        .into_iter()
-        .find(|candidate| {
-            candidate.session == accepted_to.session
-                && candidate.last_seq == accepted_to.seq
-                && candidate.base_matches_current_head
-        })
-        .expect("real original recovery candidate");
-    let report = pollster::block_on(source.restore_session_recovery(candidate.paths)).unwrap();
-    assert_eq!(source.edit_cursor().unwrap(), accepted_to);
-    assert_eq!(report.restored_through_seq, accepted_to.seq);
+    // A fresh provider has already replayed the WAL at open. Bind the Host
+    // handoff to its verified cursor, history and recovered author bytes.
+    let recovered = core(&source);
+    assert_eq!(recovered, synced);
+    let actual = lifecycle(&source, &recovered);
+    assert_eq!(actual, expected);
+    assert_eq!(actual.cursor, accepted_to);
+    assert_eq!(actual.recovery_synced, accepted_to);
+    let restored = read(&source, asset);
+    assert_eq!(restored.document.bytes, author.document.bytes);
+    assert_eq!(restored.document.revision, author.document.revision);
+    assert_eq!(restored.saved_revision, author.saved_revision);
+    assert!(restored.document.dirty);
+    // No sidecar segments were replayed. Only the verified Core prefixes are
+    // handed to the GUI recovery observer, which rechecks them on delivery.
+    let report = cell_project::session_recovery::RecoveryRestoreReport {
+        restored_through_seq: actual.cursor.seq,
+        saved_through_seq: actual.saved_through.seq,
+        recovery_synced_seq: actual.recovery_synced.seq,
+        frame_count: 0,
+        ignored_tail_bytes: 0,
+    };
     (temporary, controller, asset, source, report, accepted_to)
 }
 
@@ -985,7 +1008,7 @@ fn old_accepted_and_save_receipts_do_not_rewind_gui_after_discard_epoch_change()
     );
     settle(&mut controller, accepted);
     // Preserve a real old publication receipt for a later duplicate delivery.
-    let old_saved = save(&source, asset);
+    let old_saved = save(&source, asset, old_accepted.to);
     let published = controller.consume_automation_session_save(
         source.manifest().project_id,
         generation,

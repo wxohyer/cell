@@ -100,8 +100,10 @@ fn setup(app: &mut CellEditor) -> (NodeId, NodeId) {
 }
 
 fn select(app: &mut CellEditor, node: NodeId) {
-    let selected = app.project_controller.blueprint_select_node(Some(node));
-    settle(app, Some(selected));
+    app.select_blueprint_nodes_from_ui(vec![node], Some(node));
+    settle(app, None);
+    assert_eq!(app.project_controller.blueprint_selected_node(), Some(node));
+    assert!(app.tool_view_visible("properties"));
 }
 
 fn open_author_document(app: &mut CellEditor, asset: db::AssetId) {

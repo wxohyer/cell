@@ -1094,6 +1094,36 @@ impl ProjectController {
         self.session.as_ref().unwrap().history_state().unwrap()
     }
 
+    // The toolbar falls back to disabled on a failed read. Tests need to
+    // distinguish that failure from a genuinely empty active document history.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn document_history_for_test(&self) -> cell_project::ProjectHistoryState {
+        let source = self.session.as_ref().unwrap();
+        let documents = source.document_session().expect("document project");
+        let (asset, _) = self.active_document().expect("active document");
+        pollster::block_on(cell_project::retry_immutable_session_read(
+            &cell_storage::OperationContext::default(),
+            "read active document history",
+            || async {
+                let snapshot = documents.current_open_document(asset)?;
+                documents.document_history(snapshot.baseline)
+            },
+        ))
+        .unwrap()
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn document_state_for_test(&self) -> cell_project::ProjectDocumentSessionState {
+        let source = self.session.as_ref().unwrap();
+        let documents = source.document_session().expect("document project");
+        pollster::block_on(cell_project::retry_immutable_session_read(
+            &cell_storage::OperationContext::default(),
+            "read document session state",
+            || async { documents.state() },
+        ))
+        .unwrap()
+    }
+
     #[cfg(test)]
     pub(crate) fn current_catalog_for_test(&self) -> Result<db::ResourceCatalog, String> {
         self.current_catalog()
@@ -1160,20 +1190,14 @@ impl ProjectController {
     /// Fixtures testing Recent navigation use set_user_state_root_for_test instead.
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn set_isolated_user_state_provider_for_test(&mut self, root: std::path::PathBuf) {
-        self.provider = Some(Arc::new(DesktopProjectStoreProvider::with_user_state_root(
-            root,
-        )));
-    }
-
-    /// Dedicated new-format lifecycle fixtures. Keep the old broad fixture's
-    /// provider behavior unchanged; configure the real product before open.
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(crate) fn set_product_user_state_provider_for_test(&mut self, root: std::path::PathBuf) {
         let provider = DesktopProjectStoreProvider::with_user_state_root(root);
         crate::session_api::configure_product_provider(&provider)
             .expect("fresh dedicated test provider accepts product domains/template");
         self.provider = Some(Arc::new(provider));
-        self.recent_projects.enabled_for_test = true;
-        self.refresh_recent_projects(None);
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn set_product_user_state_provider_for_test(&mut self, root: std::path::PathBuf) {
+        self.set_user_state_root_for_test(root);
     }
 }

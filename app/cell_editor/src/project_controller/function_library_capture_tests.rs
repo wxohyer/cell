@@ -9,7 +9,17 @@ fn imported_fixture() -> (
     AssetId,
     Vec<blueprint_editor::LibraryCatalogEntry>,
 ) {
-    let (directory, mut controller, asset) = fixture();
+    import_into(fixture())
+}
+
+fn import_into(
+    (directory, mut controller, asset): (tempfile::TempDir, ProjectController, AssetId),
+) -> (
+    tempfile::TempDir,
+    ProjectController,
+    AssetId,
+    Vec<blueprint_editor::LibraryCatalogEntry>,
+) {
     let project = controller.current_project_id().unwrap();
     let (_, revision, _) = controller.application_run_source().unwrap();
     let result = controller.import_function_package(
@@ -399,7 +409,9 @@ fn m6a_actual_app_default_propagate_still_faults_without_printing_success() {
 #[cfg(feature = "memory-authoring-test")]
 #[test]
 fn real_imported_package_same_mode_review_is_empty_before_apply() {
-    let (directory, mut controller, asset, entries) = imported_fixture();
+    let (temp, host) = crate::project_controller::tests::session_controller_fixture("Blueprint");
+    let (directory, mut controller, asset, entries) =
+        import_into(open_blueprint_fixture(temp, host));
     let entry = entries
         .into_iter()
         .find(|entry| entry.reference.identity.function_id == "fail")
@@ -416,13 +428,10 @@ fn real_imported_package_same_mode_review_is_empty_before_apply() {
     let source = controller.session.as_ref().unwrap().clone();
     crate::project_controller::tests::retire_controller_for_reopen(controller, source);
     let mut reopened = ProjectController::new();
-    let opened = reopened.open_project(ProjectSelection::NativePath(
-        directory
-            .path()
-            .join("Blueprint.cell")
-            .to_string_lossy()
-            .into_owned(),
-    ));
+    let opened = reopened.open_session_project_for_test(
+        &directory.path().join("Blueprint.cell"),
+        ProjectAccessMode::Writable,
+    );
     assert!(opened.error_code.is_none(), "{opened:?}");
     settle(&mut reopened);
     reopened.open_document(project, asset);

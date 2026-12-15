@@ -1,4 +1,6 @@
 //! Sidebar initialization exercises real pointer actions and the production menu route.
+#[cfg(feature = "memory-first-authoring")]
+use super::blueprint_tests::session_fixture;
 use super::blueprint_tests::{fixture, settle};
 use super::*;
 use blueprint_editor_frontend::author_members::DeclarationContext;
@@ -21,6 +23,7 @@ struct AuthorState {
     definition: Option<Arc<blueprint_editor::BlueprintDefinition>>,
     document_revision: u64,
     project_revision: cell_project::ProjectRevision,
+    document_history: Option<cell_project::ProjectHistoryState>,
     dirty: bool,
     history: (bool, bool, usize, usize),
 }
@@ -32,6 +35,12 @@ fn author_state(app: &CellEditor) -> AuthorState {
         definition: snapshot.author_definition.clone(),
         document_revision: snapshot.document_revision,
         project_revision: snapshot.project_revision,
+        document_history: app
+            .project_controller
+            .automation_session()
+            .unwrap()
+            .document_session()
+            .map(|_| app.project_controller.document_history_for_test()),
         dirty: snapshot.dirty,
         history: (
             history.can_undo,
@@ -40,6 +49,17 @@ fn author_state(app: &CellEditor) -> AuthorState {
             history.redo_len,
         ),
     }
+}
+
+#[cfg(feature = "memory-first-authoring")]
+fn author_cursor(source: &cell_project::ProjectSessionHandle) -> cell_project::ProjectEditCursor {
+    pollster::block_on(cell_project::retry_immutable_session_read(
+        &cell_storage::OperationContext::default(),
+        "read sidebar author cursor",
+        || async { source.author_cursor() },
+    ))
+    .unwrap()
+    .expect("document session author cursor")
 }
 
 fn active_key(app: &CellEditor) -> String {
@@ -278,7 +298,7 @@ fn sidebar_switching_preserves_dirty_author_revision_and_history() {
     assert_member_trees(&app);
     let before = author_state(&app);
     assert!(before.dirty);
-    assert!(before.history.2 > 0);
+    assert!(before.document_history.unwrap().undo_len > 0);
     for key in ["properties", MEMBERS, "debugger", MEMBERS] {
         click_secondary_tab(&mut app, key);
         if key == MEMBERS {
@@ -337,7 +357,7 @@ fn declaration_acceptance_case(page: &str) {
     use blueprint_editor::{FunctionPurity, InterfaceVisibility, PinType};
     use cell_project::ProjectAuthorDocumentRequest;
 
-    let (_temporary, mut app, asset) = fixture();
+    let (_temporary, mut app, asset) = session_fixture();
     assert_eq!(
         app.project_controller.production_authoring_mode().unwrap(),
         ProjectAuthoringMode::Session
@@ -692,7 +712,7 @@ fn sidebar_memory_unconfirmed_draft_cancel_does_not_change_author_state() {
         open_from_menu(&mut app, page);
         let before = author_state(&app);
         let source = app.project_controller.automation_session().unwrap();
-        let cursor = source.edit_cursor().unwrap();
+        let cursor = author_cursor(&source);
         declaration_action(
             &mut app,
             page,
@@ -704,7 +724,7 @@ fn sidebar_memory_unconfirmed_draft_cancel_does_not_change_author_state() {
             settle(&mut app, None);
         }
         assert_eq!(author_state(&app), before);
-        assert_eq!(source.edit_cursor().unwrap(), cursor);
+        assert_eq!(author_cursor(&source), cursor);
         let form = if page == FUNCTIONS {
             app.blueprint_functions.as_ref().unwrap()
         } else {
@@ -726,7 +746,7 @@ fn sidebar_memory_unconfirmed_draft_cancel_does_not_change_author_state() {
         };
         assert!(!form.has_draft(app.declarative.runtime().scene()));
         assert_eq!(author_state(&app), before);
-        assert_eq!(source.edit_cursor().unwrap(), cursor);
+        assert_eq!(author_cursor(&source), cursor);
     }
 }
 
@@ -743,7 +763,7 @@ fn sidebar_memory_pending_submission_survives_unknown_and_unrelated_notification
         UiActionValue::Text("PendingCounter".into()),
     );
     let source = app.project_controller.automation_session().unwrap();
-    let cursor = source.edit_cursor().unwrap();
+    let cursor = author_cursor(&source);
     let release = app.project_controller.pause_writer_for_test();
     let confirm = declaration_source(&mut app, VARIABLES, "member-apply");
     let mut frame = UiFrame::default();
@@ -775,7 +795,7 @@ fn sidebar_memory_pending_submission_survives_unknown_and_unrelated_notification
             .unwrap()
             .has_draft(app.declarative.runtime().scene())
     );
-    assert_eq!(source.edit_cursor().unwrap(), cursor);
+    assert_eq!(author_cursor(&source), cursor);
     release.send(()).unwrap();
     settle(&mut app, None);
     assert!(app.blueprint_member_submission.is_none());
@@ -785,13 +805,13 @@ fn sidebar_memory_pending_submission_survives_unknown_and_unrelated_notification
             .unwrap()
             .has_draft(app.declarative.runtime().scene())
     );
-    assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 1);
+    assert_eq!(author_cursor(&source).seq, cursor.seq + 1);
 }
 
 #[cfg(feature = "memory-first-authoring")]
 #[test]
 fn sidebar_memory_reconfirm_existing_value_does_not_leave_a_pending_lock() {
-    let (_temporary, mut app, _) = fixture();
+    let (_temporary, mut app, _) = session_fixture();
     open_from_menu(&mut app, VARIABLES);
     declaration_action(
         &mut app,
@@ -888,7 +908,7 @@ fn sidebar_memory_rejected_declaration_retains_unconfirmed_draft() {
     await_accepted_declaration(&mut app);
     let before = author_state(&app);
     let source = app.project_controller.automation_session().unwrap();
-    let cursor = source.edit_cursor().unwrap();
+    let cursor = author_cursor(&source);
     declaration_action(
         &mut app,
         VARIABLES,
@@ -935,7 +955,7 @@ fn sidebar_memory_rejected_declaration_retains_unconfirmed_draft() {
     );
     settle(&mut app, None);
     assert_eq!(author_state(&app), before);
-    assert_eq!(source.edit_cursor().unwrap(), cursor);
+    assert_eq!(author_cursor(&source), cursor);
     assert!(
         app.blueprint_variables
             .as_ref()
@@ -969,7 +989,7 @@ fn sidebar_memory_function_is_selectable_before_save_and_partial_save_keeps_othe
 fn sidebar_memory_accepted_receipt_waits_for_projection_without_replaying_command() {
     use std::sync::atomic::Ordering;
     for page in [FUNCTIONS, VARIABLES] {
-        let (_temporary, mut app, _) = fixture();
+        let (_temporary, mut app, _) = session_fixture();
         open_from_menu(&mut app, page);
         let name = if page == FUNCTIONS {
             "DelayedReceiptFunction"
@@ -1124,7 +1144,7 @@ fn sidebar_memory_rejected_receipt_waits_for_projection_and_preserves_draft() {
     );
     let before = author_state(&app);
     let source = app.project_controller.automation_session().unwrap();
-    let cursor = source.edit_cursor().unwrap();
+    let cursor = author_cursor(&source);
     let release_writer = app.project_controller.pause_writer_for_test();
     let confirm = declaration_source(&mut app, VARIABLES, "member-apply");
     let mut frame = UiFrame::default();
@@ -1156,7 +1176,7 @@ fn sidebar_memory_rejected_receipt_waits_for_projection_and_preserves_draft() {
     }
     assert!(app.blueprint_member_submission.is_some());
     assert_eq!(author_state(&app), before);
-    assert_eq!(source.edit_cursor().unwrap(), cursor);
+    assert_eq!(author_cursor(&source), cursor);
     projection.store(true, Ordering::SeqCst);
     let frame = app.update(&Default::default(), SIZE);
     app.process_frame(frame, SIZE);
@@ -1168,14 +1188,14 @@ fn sidebar_memory_rejected_receipt_waits_for_projection_and_preserves_draft() {
             .has_draft(app.declarative.runtime().scene())
     );
     assert_eq!(author_state(&app), before);
-    assert_eq!(source.edit_cursor().unwrap(), cursor);
+    assert_eq!(author_cursor(&source), cursor);
 }
 
 #[cfg(feature = "memory-first-authoring")]
 #[test]
 fn sidebar_memory_accepted_command_survives_failed_first_delivery_without_replay() {
     for page in [FUNCTIONS, VARIABLES] {
-        let (_temporary, mut app, _) = fixture();
+        let (_temporary, mut app, _) = session_fixture();
         open_from_menu(&mut app, page);
         declaration_action(
             &mut app,

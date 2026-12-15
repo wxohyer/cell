@@ -163,22 +163,7 @@ fn trace_ui_reopen_metadata(
 }
 
 fn fixture(name: &str) -> (tempfile::TempDir, ProjectController) {
-    // QA controls the generated-output base through TMPDIR; no task/date path.
-    let artifacts = std::env::temp_dir();
-    std::fs::create_dir_all(&artifacts).unwrap();
-    let temporary = tempfile::Builder::new()
-        .prefix("scoped-save-")
-        .tempdir_in(&artifacts)
-        .unwrap();
-    let mut controller = ProjectController::new();
-    let opened = controller.create_project(ProjectSelection::NativePath(
-        temporary
-            .path()
-            .join(format!("{name}.cell"))
-            .to_string_lossy()
-            .into_owned(),
-    ));
-    settle(&mut controller, opened);
+    let (temporary, mut controller) = session_controller_fixture(name);
     // Hold automatic publication while explicitly exercising DocumentSave and ProjectSave.
     controller.author_interaction_active = true;
     (temporary, controller)
@@ -190,25 +175,29 @@ fn open(controller: &mut ProjectController, asset: AssetId) {
 }
 
 fn handler(controller: &mut ProjectController, asset: AssetId, event: &str) -> GraphTarget {
-    let author = read(controller, asset);
-    let initial = controller.execute(
-        ProjectCommand::ApplySemanticAction {
-            asset,
-            request: SemanticActionRequest {
-                request_id: cell_id::SystemIdGenerator.generate(),
-                target: behavior_owner_ref(asset.into_raw()),
-                operation: "behavior.event_handler_ensure".parse().unwrap(),
-                arguments: BTreeMap::from([(
-                    "behavior.host_event".parse().unwrap(),
-                    SemanticValue::Text(event.into()),
-                )]),
-                expected_revision: Some(author.document.revision),
-                dry_run: false,
+    let initial = if matches!(event, "scene.ready" | "prefab.ready") {
+        controller.ensure_spatial_ready_handler()
+    } else {
+        let author = read(controller, asset);
+        controller.execute(
+            ProjectCommand::ApplySemanticAction {
+                asset,
+                request: SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target: behavior_owner_ref(asset.into_raw()),
+                    operation: "behavior.event_handler_ensure".parse().unwrap(),
+                    arguments: BTreeMap::from([(
+                        "behavior.host_event".parse().unwrap(),
+                        SemanticValue::Text(event.into()),
+                    )]),
+                    expected_revision: Some(author.document.revision),
+                    dry_run: false,
+                },
             },
-        },
-        "Ensure scoped owner graph",
-        CommandCompletionEffects::default(),
-    );
+            "Ensure scoped owner graph",
+            CommandCompletionEffects::default(),
+        )
+    };
     settle(controller, initial);
     let author = read(controller, asset);
     let projection = super::super::author_graph::decode_owner_graph(
@@ -620,10 +609,15 @@ fn scoped_save_case(name: &str, template: ProjectAssetTemplate, event: Option<&s
         .parse()
         .unwrap();
     assert_ne!(target, other);
+    // Scoped Save requires existing catalog entries and saved asset revisions.
+    let setup = controller.save_project();
+    settle(&mut controller, setup);
     let project = controller.current_project_id().unwrap();
     let asset_count = controller.current_catalog().unwrap().assets.len();
     let target_original = read(&controller, target);
     let other_original = read(&controller, other);
+    assert!(target_original.saved_revision.is_some());
+    assert!(other_original.saved_revision.is_some());
     let initial_history = controller
         .session
         .as_ref()
@@ -685,10 +679,9 @@ fn scoped_save_case(name: &str, template: ProjectAssetTemplate, event: Option<&s
         None
     };
     let saved = if graph_before.is_some() {
-        controller.apply_blueprint_edit(BlueprintEditAction {
-            context: controller.blueprint_edit_context().unwrap(),
-            kind: BlueprintEditKind::Save,
-        })
+        // The workbench Save action saves all documents. Exercise the
+        // scoped Session command here, including its host-owner resolution.
+        controller.save_blueprint_session_edits("Save graph owner")
     } else if template == ProjectAssetTemplate::Ui {
         controller.ui_save()
     } else {
@@ -910,13 +903,11 @@ fn scoped_save_case(name: &str, template: ProjectAssetTemplate, event: Option<&s
     retire_controller_for_reopen(controller, session);
 
     let mut reopened = ProjectController::new();
-    let opened = reopened.open_project(ProjectSelection::NativePath(
-        temporary
-            .path()
-            .join(format!("{name}.cell"))
-            .to_string_lossy()
-            .into_owned(),
-    ));
+    reopened.set_isolated_user_state_provider_for_test(temporary.path().join("cold-state"));
+    let opened = reopened.open_session_project_for_test(
+        &temporary.path().join(format!("{name}.cell")),
+        ProjectAccessMode::Writable,
+    );
     settle(&mut reopened, opened);
     reopened.author_interaction_active = true;
     assert_eq!(reopened.current_project_id(), Some(project));

@@ -128,7 +128,7 @@ fn group_drag_actual_host_is_atomic_through_busy_delivery_delete_and_undo() {
                 app.project_controller
                     .automation_session()
                     .unwrap()
-                    .edit_cursor(),
+                    .author_cursor(),
                 snapshot.edit_cursor,
                 snapshot.document_revision,
                 app.project_controller.blueprint_applied_receipt(),

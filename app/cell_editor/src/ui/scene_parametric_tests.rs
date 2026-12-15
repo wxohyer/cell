@@ -68,7 +68,11 @@ fn repeated_real_numeric_click_select_paste_enter_confirms_each_mesh_edit() {
         frame(&mut f.app, &mut input);
     }
     for (i, value) in [21., 1., 3.].into_iter().enumerate() {
-        let history = f.app.project_controller.history_state_for_test().undo_len;
+        let history = f
+            .app
+            .project_controller
+            .document_history_for_test()
+            .undo_len;
         let before = f
             .app
             .project_controller
@@ -127,7 +131,10 @@ fn repeated_real_numeric_click_select_paste_enter_confirms_each_mesh_edit() {
             before
         );
         assert_eq!(
-            f.app.project_controller.history_state_for_test().undo_len,
+            f.app
+                .project_controller
+                .document_history_for_test()
+                .undo_len,
             history
         );
         input.key_input(UiInputKey::Enter, true, false);
@@ -144,7 +151,10 @@ fn repeated_real_numeric_click_select_paste_enter_confirms_each_mesh_edit() {
             "edit {i} did not commit {value}"
         );
         assert_eq!(
-            f.app.project_controller.history_state_for_test().undo_len,
+            f.app
+                .project_controller
+                .document_history_for_test()
+                .undo_len,
             history + 1
         );
         for _ in 0..5 {
@@ -184,7 +194,11 @@ fn parametric_menu_all_twelve_create_one_transaction_and_reopen_without_models()
     {
         let ids = f.app.editor_documents.active_scene_ids().unwrap();
         let before = revision(&f.app);
-        let history = f.app.project_controller.history_state_for_test().undo_len;
+        let history = f
+            .app
+            .project_controller
+            .document_history_for_test()
+            .undo_len;
         let entities = f
             .app
             .project_controller
@@ -222,7 +236,10 @@ fn parametric_menu_all_twelve_create_one_transaction_and_reopen_without_models()
         settle(&mut f.app, None);
         assert_eq!(revision(&f.app), before + 1, "{kind:?}");
         assert_eq!(
-            f.app.project_controller.history_state_for_test().undo_len,
+            f.app
+                .project_controller
+                .document_history_for_test()
+                .undo_len,
             history + 1
         );
         assert_eq!(
@@ -303,7 +320,11 @@ fn parametric_inspector_hundred_updates_confirm_once_and_invalid_release_keeps_a
         .kind
         .clone();
     let before = revision(&f.app);
-    let history = f.app.project_controller.history_state_for_test().undo_len;
+    let history = f
+        .app
+        .project_controller
+        .document_history_for_test()
+        .undo_len;
     let mut input = UiInputCollector::default();
     input.primary_pressed();
     queue_frame(
@@ -319,7 +340,10 @@ fn parametric_inspector_hundred_updates_confirm_once_and_invalid_release_keeps_a
         );
         assert_eq!(revision(&f.app), before);
         assert_eq!(
-            f.app.project_controller.history_state_for_test().undo_len,
+            f.app
+                .project_controller
+                .document_history_for_test()
+                .undo_len,
             history
         );
         assert_eq!(
@@ -342,7 +366,10 @@ fn parametric_inspector_hundred_updates_confirm_once_and_invalid_release_keeps_a
     settle(&mut f.app, None);
     assert_eq!(revision(&f.app), before + 1);
     assert_eq!(
-        f.app.project_controller.history_state_for_test().undo_len,
+        f.app
+            .project_controller
+            .document_history_for_test()
+            .undo_len,
         history + 1
     );
     let accepted = f

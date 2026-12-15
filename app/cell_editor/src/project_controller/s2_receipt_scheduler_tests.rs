@@ -119,9 +119,7 @@ fn assert_original_pages(port: &BusyPort, reference: &ProjectChangeSetRef) {
 
 #[test]
 fn accepted_reference_progresses_past_due_capability_retry_without_new_input() {
-    let base = std::path::Path::new(
-        "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-20261101/receipt-scheduler",
-    );
+    let base = &std::env::temp_dir().join("receipt-scheduler");
     let (_temporary, mut controller, port, session, _asset, node) = setup_busy_branch_in(base);
     let mut requests = Vec::new();
     // The query Port may return a shorter legal page; the original Session still
@@ -341,9 +339,7 @@ fn accepted_reference_progresses_past_due_capability_retry_without_new_input() {
 
 #[test]
 fn single_page_reference_returns_its_completed_progress_with_the_original_ack() {
-    let base = std::path::Path::new(
-        "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-20261101/receipt-status-progress",
-    );
+    let base = &std::env::temp_dir().join("receipt-status-progress");
     let (_temporary, mut controller, port, session, asset, node) = setup_busy_branch_in(base);
     let before = session.edit_cursor().unwrap();
     let history = session.history_state().unwrap();
@@ -621,9 +617,7 @@ impl ReferenceInspector {
 
 #[test]
 fn reference_context_none_retains_real_text_ime_and_rejects_confirmation_until_original_ack() {
-    let base = std::path::Path::new(
-        "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-20261101/receipt-draft-context",
-    );
+    let base = &std::env::temp_dir().join("receipt-draft-context");
     let (_temporary, mut controller, port, session, _asset, node) = setup_busy_branch_in(base);
     port.result_page_limit.store(4096, Ordering::SeqCst);
     let before = session.edit_cursor().unwrap();
@@ -814,9 +808,7 @@ fn reference_context_none_never_retains_a_revoked_or_retired_presentation_source
         "binding",
         "view",
     ] {
-        let base = std::path::Path::new(
-            "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-20261101/receipt-draft-context-negative",
-        );
+        let base = &std::env::temp_dir().join("receipt-draft-context-negative");
         let (_temporary, mut controller, port, session, _asset, node) = setup_busy_branch_in(base);
         port.result_page_limit.store(4096, Ordering::SeqCst);
         let mut panel = ReferenceInspector::new(&mut controller, node);
@@ -992,9 +984,7 @@ fn setup_real_sdk_gain() -> (
     String,
     ImmutableSdkSeed,
 ) {
-    let base = std::path::Path::new(
-        "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-20261101/sdk-parameter-reference",
-    );
+    let base = &std::env::temp_dir().join("sdk-parameter-reference");
     let seed = std::env::var_os("CELL_S2_SDK_SEED")
         .map(std::path::PathBuf::from)
         .expect("this ignored QA requires CELL_S2_SDK_SEED pointing to the closed Saved35 SDK project; see tests/fixtures/s2-sdk/README.md");
@@ -1444,9 +1434,7 @@ fn setup_real_sdk_concat() -> (
     blueprint_editor::PortId,
     String,
 ) {
-    let base = std::path::Path::new(
-        "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-20261101/sdk-string-reference",
-    );
+    let base = &std::env::temp_dir().join("sdk-string-reference");
     std::fs::create_dir_all(base).unwrap();
     let temporary = tempfile::Builder::new()
         .prefix("native-concat-")
@@ -1455,7 +1443,7 @@ fn setup_real_sdk_concat() -> (
     let mut controller = ProjectController::new();
     controller.set_author_interaction_active(true);
     controller.set_product_user_state_provider_for_test(temporary.path().join("state"));
-    let created = controller.create_project(ProjectSelection::NativePath(
+    let created = controller.create_session_project_for_test(ProjectSelection::NativePath(
         temporary
             .path()
             .join("String.cell")

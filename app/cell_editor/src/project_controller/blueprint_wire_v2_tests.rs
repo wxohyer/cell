@@ -1,40 +1,10 @@
 //! 独立普通项目验收：只走默认 Provider、正式作品命令及全新 Session。
+use super::tests::settle_blueprint_fixture as settle;
 use super::*;
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
 use blueprint_editor::NodeTemplate;
 use math::Vec2;
 use std::time::Instant;
-
-fn settle(controller: &mut ProjectController, initial: ProjectControllerOutcome) {
-    assert!(initial.error_code.is_none(), "{initial:?}");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Some(outcome) = controller.poll_async() {
-            let retrying_cursor_read = matches!(
-                outcome.error_code,
-                Some(ProjectControllerErrorCode::Session(
-                    ProjectSessionErrorCode::Busy
-                ))
-            ) && !outcome.discard_submitted_edit
-                && outcome
-                    .status
-                    .starts_with("project session edit cursor failed")
-                && controller.has_pending_author_operation();
-            assert!(
-                outcome.error_code.is_none() || retrying_cursor_read,
-                "{outcome:?}"
-            );
-        }
-        if !controller.has_pending_operation()
-            && !controller.has_pending_publication()
-            && (controller.active_document().is_none() || controller.blueprint_snapshot().is_some())
-        {
-            return;
-        }
-        assert!(Instant::now() < deadline, "wire v2 settle timed out");
-        std::thread::yield_now();
-    }
-}
 
 fn fixture() -> (tempfile::TempDir, ProjectController, AssetId) {
     let temporary = tempfile::Builder::new()
@@ -141,8 +111,10 @@ fn reopen(
     state: &str,
 ) -> ProjectController {
     let project = controller.current_project_id().unwrap();
+    let before_save = controller.document_history_for_test();
     let initial = controller.save_project();
     settle(&mut controller, initial);
+    assert_eq!(controller.document_history_for_test(), before_save);
     let initial = controller.close_project();
     settle(&mut controller, initial);
     drop(controller);
@@ -241,14 +213,8 @@ fn reference_wire_v2_flow_data_replace_disconnect_history_two_cold_opens() {
     let mut cold = reopen(&temporary, controller, asset, "cold-state");
     assert_eq!(graph(&cold), saved);
     assert!(!cold.blueprint_snapshot().unwrap().dirty);
-    history(&mut cold, ProjectExplorerAction::Undo);
-    assert_eq!(graph(&cold), saved); // Save is one history item.
-    history(&mut cold, ProjectExplorerAction::Undo);
-    assert_eq!(graph(&cold), flow_replaced);
-    history(&mut cold, ProjectExplorerAction::Redo);
-    assert_eq!(graph(&cold), saved);
-    history(&mut cold, ProjectExplorerAction::Redo);
-    assert!(!cold.blueprint_snapshot().unwrap().dirty);
+    // Closing the last view releases its history. The graph survives via Saved.
+    assert_eq!(cold.document_history_for_test(), Default::default());
     for node in [&a, &b, &sum, &ready] {
         assert_eq!(
             cold.blueprint_snapshot()
@@ -269,8 +235,18 @@ fn reference_wire_v2_flow_data_replace_disconnect_history_two_cold_opens() {
         },
     );
     let second = graph(&cold);
+    assert_eq!(cold.document_history_for_test().undo_len, 2);
+    for _ in 0..2 {
+        history(&mut cold, ProjectExplorerAction::Undo);
+    }
+    assert_eq!(graph(&cold), saved);
+    for _ in 0..2 {
+        history(&mut cold, ProjectExplorerAction::Redo);
+    }
+    assert_eq!(graph(&cold), second);
     let reopened = reopen(&temporary, cold, asset, "second-cold-state");
     assert_eq!(graph(&reopened), second);
+    assert_eq!(reopened.document_history_for_test(), Default::default());
     assert!(!reopened.blueprint_snapshot().unwrap().dirty);
 }
 
@@ -285,12 +261,7 @@ fn reference_wire_v2_invalid_direction_type_identity_same_node_and_stale_reject(
     edit(&mut controller, connect(&a, 0, &sum, 0));
     let before = graph(&controller);
     let cursor = controller.blueprint_snapshot().unwrap().edit_cursor;
-    let state = controller
-        .session
-        .as_ref()
-        .unwrap()
-        .history_state()
-        .unwrap();
+    let state = controller.document_history_for_test();
     for kind in [
         connect(&sum, 0, &a, 0),
         connect(&text, 0, &sum, 1),
@@ -330,15 +301,7 @@ fn reference_wire_v2_invalid_direction_type_identity_same_node_and_stale_reject(
     });
     assert!(result.error_code.is_some());
     assert_eq!(graph(&controller), before);
-    assert_eq!(
-        controller
-            .session
-            .as_ref()
-            .unwrap()
-            .history_state()
-            .unwrap(),
-        state
-    );
+    assert_eq!(controller.document_history_for_test(), state);
 }
 
 #[test]
@@ -394,10 +357,10 @@ fn reference_wire_v2_headless_connect_matches_host_and_returns_authority_change(
         OperationContext::default(),
     ))
     .unwrap();
-    let expected_diff = match &command {
+    let full = match &command {
         ProjectCommand::ApplySemanticAction { request, .. } => {
             cell_project::ProjectDomainAdapter::apply_action_with_sources(
-                &blueprint_editor::BlueprintProjectAdapter::new(),
+                &super::tests::prepared_blueprint_adapter(),
                 asset,
                 &before_document.document.bytes,
                 snapshot.document_revision,
@@ -405,25 +368,31 @@ fn reference_wire_v2_headless_connect_matches_host_and_returns_authority_change(
                 &cell_project::ProjectDomainDescriptors::default(),
             )
             .unwrap()
-            .diff
         }
         _ => unreachable!(),
     };
-    let accepted = pollster::block_on(session.accept_session_edit(
-        SystemIdGenerator.generate(),
+    let accepted = pollster::block_on(session.execute_command_at_revision(
         command,
         "无窗口替换连线".into(),
         snapshot.project_revision,
-        session.edit_cursor().unwrap(),
     ))
     .unwrap();
     assert_eq!(
         accepted.status,
-        cell_project::ProjectSessionEditStatus::AcceptedInSession
+        cell_project::ProjectCommandStatus::AcceptedInSession
     );
-    assert_eq!(accepted.to.seq, accepted.from.seq + 1);
+    assert_eq!(accepted.diff.from_revision, snapshot.project_revision);
+    assert_eq!(accepted.diff.to_revision, accepted.revision);
+    assert_eq!(
+        accepted.revision.value(),
+        snapshot.project_revision.value() + 1
+    );
+    assert_eq!(
+        session.author_cursor().unwrap().unwrap().seq,
+        accepted.revision.value()
+    );
     assert!(
-        !accepted.changes.is_empty(),
+        !accepted.diff.changes.is_empty(),
         "accepted write must deliver its authority changes"
     );
     let expected_relation =
@@ -444,6 +413,7 @@ fn reference_wire_v2_headless_connect_matches_host_and_returns_authority_change(
             label: None,
         };
     let diffs = accepted
+        .diff
         .changes
         .iter()
         .filter_map(|change| match change {
@@ -456,35 +426,77 @@ fn reference_wire_v2_headless_connect_matches_host_and_returns_authority_change(
         })
         .collect::<Vec<_>>();
     assert_eq!(diffs.len(), 1);
+    // The full reducer emits an attachment image. The document port describes
+    // the same edit with two relations and the exact ordered edge records.
+    use cell_semantics::{SemanticChange, SemanticValue};
+    let mut changes = vec![
+        SemanticChange::RelationRemoved {
+            relation: expected_relation(&original),
+        },
+        SemanticChange::RelationAdded {
+            relation: expected_relation(&source),
+        },
+    ];
+    let mut records = std::collections::BTreeMap::new();
+    for (node, added) in [(&original, false), (&source, true)] {
+        let edge = blueprint_editor::ConnectionData {
+            from_node: node.id,
+            from_pin: node.pin_id(0).unwrap(),
+            to_node: target.id,
+            to_pin: target.pin_id(0).unwrap(),
+        };
+        let reference = blueprint_editor::graph_address::connection_record_semantic_ref(
+            asset.into_raw(),
+            snapshot.graph,
+            &edge,
+        );
+        for (name, text) in [
+            (
+                "behavior.connection_order_anchor",
+                r#"{"previous":null,"next":null}"#.to_owned(),
+            ),
+            (
+                "behavior.connection_record",
+                serde_json::to_string(&edge).unwrap(),
+            ),
+        ] {
+            let value = SemanticValue::Text(text);
+            records.insert(
+                (serde_json::to_string(&reference).unwrap(), name),
+                SemanticChange::PropertyChanged {
+                    target: reference.clone(),
+                    property: SemanticName::new(name).unwrap(),
+                    before: (!added).then(|| value.clone()),
+                    after: added.then_some(value),
+                },
+            );
+        }
+    }
+    changes.extend(records.into_values());
     assert_eq!(
-        *diffs[0], expected_diff,
+        diffs[0].changes, changes,
         "receipt must include the complete canonical semantic diff"
     );
-    assert!(
-        diffs[0]
-            .changes
-            .contains(&cell_semantics::SemanticChange::RelationRemoved {
-                relation: expected_relation(&original)
-            })
-    );
-    assert!(
-        diffs[0]
-            .changes
-            .contains(&cell_semantics::SemanticChange::RelationAdded {
-                relation: expected_relation(&source)
-            })
-    );
+    let documents = session.document_session().unwrap();
+    let synced = pollster::block_on(documents.flush_document_recovery()).unwrap();
+    assert_eq!(synced, accepted.revision.value());
+    pollster::block_on(documents.acknowledge_observed_command_result(accepted.clone())).unwrap();
     let document = pollster::block_on(session.read_author_document(
         cell_project::ProjectAuthorDocumentRequest {
             project: snapshot.project,
             asset,
-            expected_project_revision: snapshot.project_revision,
+            expected_project_revision: accepted.revision,
             max_bytes: 8 * 1024 * 1024,
         },
         OperationContext::default(),
     ))
     .unwrap();
     let program = blueprint_editor::decode_program(&document.document.bytes).unwrap();
+    assert_eq!(
+        serde_json::to_value(&program).unwrap(),
+        serde_json::to_value(blueprint_editor::decode_program(&full.bytes).unwrap()).unwrap(),
+        "the document edit and independent full reducer must agree on the entire program"
+    );
     let graph = program
         .attachment
         .inline_definition()
@@ -519,7 +531,7 @@ fn reference_wire_v2_read_only_rejects_connect_disconnect_without_history() {
     let initial = reader.open_document(project, asset);
     settle(&mut reader, initial);
     let before = reader.blueprint_snapshot().unwrap().clone();
-    let history = reader.session.as_ref().unwrap().history_state().unwrap();
+    let history = reader.document_history_for_test();
     for kind in [
         connect(&source, 0, &target, 1),
         BlueprintEditKind::Disconnect {
@@ -569,17 +581,16 @@ fn reference_wire_v2_read_only_rejects_connect_disconnect_without_history() {
         );
         match result {
             Err(_) => {}
-            Ok(result) => assert_ne!(
-                result.status,
-                ProjectCommandStatus::Applied,
+            Ok(result) => assert!(
+                matches!(
+                    result.status,
+                    ProjectCommandStatus::Rejected | ProjectCommandStatus::Conflict
+                ),
                 "read-only headless write applied"
             ),
         }
     }
-    assert_eq!(
-        reader.session.as_ref().unwrap().history_state().unwrap(),
-        history
-    );
+    assert_eq!(reader.document_history_for_test(), history);
     assert_eq!(
         reader.blueprint_snapshot().unwrap().document_revision,
         before.document_revision
@@ -607,12 +618,7 @@ fn reference_wire_v2_identical_connect_and_empty_disconnect_are_validated_noops(
     edit(&mut controller, edge.clone());
     let before = controller.blueprint_snapshot().unwrap().clone();
     let author = graph(&controller);
-    let history = controller
-        .session
-        .as_ref()
-        .unwrap()
-        .history_state()
-        .unwrap();
+    let history = controller.document_history_for_test();
     for kind in [
         edge,
         BlueprintEditKind::Disconnect {
@@ -626,15 +632,7 @@ fn reference_wire_v2_identical_connect_and_empty_disconnect_are_validated_noops(
         assert_eq!(after.edit_cursor, before.edit_cursor);
         assert_eq!(after.document_revision, before.document_revision);
         assert_eq!(after.dirty, before.dirty);
-        assert_eq!(
-            controller
-                .session
-                .as_ref()
-                .unwrap()
-                .history_state()
-                .unwrap(),
-            history
-        );
+        assert_eq!(controller.document_history_for_test(), history);
         assert!(!controller.has_pending_operation());
     }
 }
@@ -669,25 +667,23 @@ fn reference_wire_v2_headless_noop_with_stale_document_revision_is_rejected() {
         },
     };
     let session = controller.session.as_ref().unwrap();
-    let history = session.history_state().unwrap();
-    let accepted = pollster::block_on(session.accept_session_edit(
-        SystemIdGenerator.generate(),
+    let history = controller.document_history_for_test();
+    let accepted = pollster::block_on(session.execute_command_at_revision(
         command,
         "旧版本无窗口拒绝".into(),
         before.project_revision,
-        session.edit_cursor().unwrap(),
     ));
     match accepted {
         Err(_) => {}
         Ok(receipt) => assert!(
             matches!(
                 receipt.status,
-                cell_project::ProjectSessionEditStatus::Rejected
-                    | cell_project::ProjectSessionEditStatus::Conflict
+                cell_project::ProjectCommandStatus::Rejected
+                    | cell_project::ProjectCommandStatus::Conflict
             ),
             "stale no-op must reject: {receipt:?}"
         ),
     }
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(controller.document_history_for_test(), history);
     assert_eq!(graph(&controller), author);
 }

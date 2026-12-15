@@ -9,6 +9,83 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
+// These tests exercise the project-wide edit cursor and its activation retries.
+// The desktop document selection port has a different, per-document authority.
+impl ProjectController {
+    pub(crate) fn create_session_project_for_test(
+        &mut self,
+        selection: ProjectSelection,
+    ) -> ProjectControllerOutcome {
+        let ProjectSelection::NativePath(path) = selection else {
+            panic!("session fixture requires a native project path");
+        };
+        let root = std::path::PathBuf::from(path);
+        let request = cell_project::ProjectLifecycleRequest::create(ProjectCreateRequest {
+            name: root.file_stem().unwrap().to_str().unwrap().to_owned(),
+            locator: Some(ProjectLocator::DesktopPath(root)),
+        });
+        let provider = self.provider.clone().unwrap();
+        let previous = self.session.clone();
+        self.dispatch_task(
+            move || async move {
+                if let Some(event) = preflight_project_open(previous.as_ref(), None).await {
+                    return event;
+                }
+                match crate::project_lifecycle_service::execute_create(provider.as_ref(), request)
+                    .await
+                    .into_session()
+                {
+                    Ok(session) => ProjectTaskEvent::ProjectOpened {
+                        label: format!("创建项目 · {}", session.manifest().name),
+                        session,
+                        projects: Vec::new(),
+                        browser_state: None,
+                        scene_tool_state: None,
+                        scene_tool_warning: None,
+                    },
+                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
+                }
+            },
+            "正在创建项目…".into(),
+        )
+    }
+
+    pub(crate) fn open_session_project_for_test(
+        &mut self,
+        path: &std::path::Path,
+        access: ProjectAccessMode,
+    ) -> ProjectControllerOutcome {
+        let provider = self.provider.clone().unwrap();
+        let previous = self.session.clone();
+        let locator = ProjectLocator::DesktopPath(path.to_owned());
+        self.dispatch_task(
+            move || async move {
+                if let Some(event) = preflight_project_open(previous.as_ref(), None).await {
+                    return event;
+                }
+                let session = match provider.open_project(locator, access).await {
+                    Ok(session) => session,
+                    Err(error) => {
+                        return ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error));
+                    }
+                };
+                let project = session.manifest().project_id;
+                let (scene_tool_state, scene_tool_warning) =
+                    read_scene_tool_state(&provider, project).await;
+                ProjectTaskEvent::ProjectOpened {
+                    label: format!("打开项目 · {}", session.manifest().name),
+                    session,
+                    projects: Vec::new(),
+                    browser_state: read_browser_state(&provider, project).await,
+                    scene_tool_state,
+                    scene_tool_warning,
+                }
+            },
+            "正在打开项目…".into(),
+        )
+    }
+}
+
 #[derive(Default)]
 struct Calls {
     cursor_reads: AtomicUsize,
@@ -142,6 +219,16 @@ impl ProjectSessionQueryPort for ProbePort {
     fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
         self.inner.current_catalog()
     }
+    fn session_edit_result_byte_page(
+        &self,
+        reference: &cell_project::ProjectChangeSetRef,
+        offset: usize,
+        limit: usize,
+        max_bytes: usize,
+    ) -> Result<cell_project::ProjectSessionResultBytePage, ProjectSessionPortError> {
+        self.inner
+            .session_edit_result_byte_page(reference, offset, limit, max_bytes)
+    }
     fn read_author_document(
         &self,
         request: cell_project::ProjectAuthorDocumentRequest,
@@ -207,6 +294,21 @@ impl ProjectSessionAdapterPort for ProbePort {
     }
 }
 impl ProjectSessionCommandPort for ProbePort {
+    fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
+        self.inner.flush_session_recovery()
+    }
+    fn accept_session_edit_receipt(
+        &self,
+        id: cell_project::ProjectCommandId,
+        command: ProjectCommand,
+        label: String,
+        published: cell_project::ProjectRevision,
+        cursor: cell_project::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectSessionEditReceipt> {
+        self.calls.commands.fetch_add(1, Ordering::SeqCst);
+        self.inner
+            .accept_session_edit_receipt(id, command, label, published, cursor)
+    }
     fn accept_session_edit(
         &self,
         id: cell_project::ProjectCommandId,
@@ -239,9 +341,13 @@ impl ProjectSessionExternalPort for ProbePort {
     }
 }
 
+fn session_scene_fixture(name: &str) -> (tempfile::TempDir, ProjectController, AssetId, AssetId) {
+    with_scene_assets(session_controller_fixture(name))
+}
+
 #[test]
 fn scene_structure_busy_preparation_keeps_frozen_lease_and_accepts_once() {
-    let (_temporary, controller, scene, _) = scene_fixture("SceneStructuralReadBusy");
+    let (_temporary, controller, scene, _) = session_scene_fixture("SceneStructuralReadBusy");
     let source = controller.session.as_ref().unwrap().clone();
     let cursor = source.edit_cursor().unwrap();
     let published =
@@ -302,7 +408,7 @@ fn scene_structure_busy_preparation_keeps_frozen_lease_and_accepts_once() {
 
 #[test]
 fn scene_structure_terminal_read_gate_is_not_retried_or_accepted() {
-    let (_temporary, controller, scene, _) = scene_fixture("SceneStructuralReadDenied");
+    let (_temporary, controller, scene, _) = session_scene_fixture("SceneStructuralReadDenied");
     let source = controller.session.as_ref().unwrap().clone();
     let cursor = source.edit_cursor().unwrap();
     let published =
@@ -337,7 +443,7 @@ fn scene_structure_terminal_read_gate_is_not_retried_or_accepted() {
 
 #[test]
 fn scene_snapshot_busy_proof_retains_original_arc_without_reading_body_again() {
-    let (_temporary, mut controller, scene, _) = scene_fixture("SceneSnapshotProofBusy");
+    let (_temporary, mut controller, scene, _) = session_scene_fixture("SceneSnapshotProofBusy");
     open_scene_for_test(&mut controller, scene);
     let snapshot = controller.scene.snapshot.as_ref().unwrap().clone();
     let key = controller.scene_request_key().unwrap();
@@ -376,7 +482,8 @@ fn scene_snapshot_busy_proof_retains_original_arc_without_reading_body_again() {
 
 #[test]
 fn scene_snapshot_busy_proof_has_bounded_retries_and_keeps_authority() {
-    let (_temporary, mut controller, scene, _) = scene_fixture("SceneSnapshotProofExhausted");
+    let (_temporary, mut controller, scene, _) =
+        session_scene_fixture("SceneSnapshotProofExhausted");
     open_scene_for_test(&mut controller, scene);
     let snapshot = controller.scene.snapshot.as_ref().unwrap().clone();
     let key = controller.scene_request_key().unwrap();
@@ -499,7 +606,8 @@ fn creation_waits_for_busy_metadata_without_replaying_the_accepting_command() {
 
 #[test]
 fn deferred_scene_proof_keeps_the_completed_batch_continuation() {
-    let (_temporary, mut controller, scene, _) = scene_fixture("SceneDeferredBatchContinuation");
+    let (_temporary, mut controller, scene, _) =
+        session_scene_fixture("SceneDeferredBatchContinuation");
     open_scene_for_test(&mut controller, scene);
     let plan = controller.scene.cached_load_plans.remove(&scene).unwrap();
     assert!(
@@ -564,12 +672,12 @@ impl Fixture {
     fn new(hold_activation: bool) -> Self {
         let temporary = tempfile::Builder::new()
             .prefix("activation-retry-")
-            .tempdir_in("/Volumes/App/codex/cell-blueprint-refactor/tmp")
+            .tempdir()
             .unwrap();
         let mut controller = ProjectController::new();
-        controller.set_user_state_root_for_test(temporary.path().join("state"));
+        controller.set_isolated_user_state_provider_for_test(temporary.path().join("state"));
         let generation = controller.application_session_generation();
-        let initial = controller.create_project(ProjectSelection::NativePath(
+        let initial = controller.create_session_project_for_test(ProjectSelection::NativePath(
             temporary
                 .path()
                 .join("Activation.cell")
@@ -896,6 +1004,8 @@ fn project_open_busy_resumes_only_the_remaining_initialization() {
 /// author image or accepting command is reconstructed by this test.
 struct ActivationOpenProvider {
     inner: cell_project::ProjectStoreProviderHandle,
+    project: ProjectId,
+    root: std::path::PathBuf,
     opened: Mutex<Option<Arc<ProbePort>>>,
     opens: AtomicUsize,
 }
@@ -920,7 +1030,16 @@ impl ProjectStoreProvider for ActivationOpenProvider {
     ) -> cell_project::ProjectStoreFuture<'_, ProjectSessionHandle> {
         self.opens.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
-            let inner = self.inner.open_project(locator, access).await?;
+            // Native path selection mounts the document port. Address this
+            // session provider by project ID and reopen its actual backing store.
+            if locator != ProjectLocator::BrowserProject(self.project) {
+                return Err(ProjectStoreError::InvalidLocator(locator));
+            }
+            let inner = self
+                .inner
+                .open_project(ProjectLocator::DesktopPath(self.root.clone()), access)
+                .await?;
+            assert_eq!(inner.manifest().project_id, self.project);
             let port = Arc::new(ProbePort::new(inner, 0));
             port.hold_activation();
             *self.opened.lock().unwrap() = Some(port.clone());
@@ -968,6 +1087,8 @@ fn exercise_original_automation_open_activation(hold_recent_reader: bool) {
         let f = Fixture::new(false);
         let provider = Arc::new(ActivationOpenProvider {
             inner: f.controller.provider.as_ref().unwrap().clone(),
+            project: f.port.inner.manifest().project_id,
+            root: f._temporary.path().join("Activation.cell"),
             opened: Mutex::new(None),
             opens: AtomicUsize::new(0),
         });
@@ -979,7 +1100,7 @@ fn exercise_original_automation_open_activation(hold_recent_reader: bool) {
         let initial = controller.begin_automation_lifecycle(
             sequence,
             crate::automation::ProjectIntent::Open {
-                locator: ProjectLocator::DesktopPath(f._temporary.path().join("Activation.cell")),
+                locator: ProjectLocator::BrowserProject(provider.project),
                 access: ProjectAccessMode::Writable,
                 expected_session_generation: generation,
             },

@@ -158,7 +158,7 @@ fn gaussian_resource_drop_is_one_scene_transaction_and_loads_projection() {
     let history_before_drop = fixture
         .app
         .project_controller
-        .history_state_for_test()
+        .document_history_for_test()
         .undo_len;
     let dropped = fixture.app.project_controller.scene_drop_resource(
         &target,
@@ -178,7 +178,7 @@ fn gaussian_resource_drop_is_one_scene_transaction_and_loads_projection() {
         fixture
             .app
             .project_controller
-            .history_state_for_test()
+            .document_history_for_test()
             .undo_len,
         history_before_drop + 1,
         "modern project placement adds one undo step and preserves existing history"
@@ -1251,32 +1251,60 @@ fn scene_entity_active_checkbox_is_one_reversible_project_command() {
     );
 }
 
+#[test]
+fn scene_toolbar_save_does_not_publish_other_pending_assets() {
+    let mut fixture = Fixture::new("IsolatedSceneSave");
+    let app = &mut fixture.app;
+    let created = app
+        .project_controller
+        .create_asset(None, ProjectAssetTemplate::Ui);
+    settle(app, Some(created));
+    let changed = app.project_controller.scene_set_translation([4., 0., 0.]);
+    settle(app, Some(changed));
+    let before = app.project_controller.document_state_for_test();
+    assert!(before.dirty);
+    let save = app.project_controller.scene_save();
+    let outcomes =
+        crate::project_controller::tests::drain_scene_tasks(&mut app.project_controller, save);
+    assert!(
+        outcomes
+            .iter()
+            .any(|o| o.status.contains("保存项目") && o.error_code.is_some()),
+        "{outcomes:?}"
+    );
+    let after = app.project_controller.document_state_for_test();
+    assert_eq!(after.saved_through, before.saved_through);
+    assert_eq!(after.author, before.author);
+    assert!(after.dirty);
+    assert_eq!(translation(app, fixture.first), [4., 0., 0.]);
+}
+
 #[cfg(feature = "memory-authoring-test")]
 #[test]
 fn gui_scene_coordinate_uses_session_acceptance_before_save() {
     let mut fixture = Fixture::new("SceneMemoryInput");
-    fixture
-        .app
-        .project_controller
-        .enable_scene_session_edits_for_test()
-        .unwrap();
+    let before = fixture.app.project_controller.document_state_for_test();
+    assert_eq!(before.author, before.saved_through);
     let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
-    let published_before = snapshot.project_revision;
     let author_before = snapshot.author_revision;
     type_transform(&mut fixture.app, "scene-position-x", 3.5);
     settle(&mut fixture.app, None);
     assert_eq!(translation(&fixture.app, fixture.first), [3.5, 0., 0.]);
     let accepted = fixture.app.project_controller.scene_snapshot().unwrap();
     assert_eq!(accepted.author_revision, author_before + 1);
-    assert_eq!(accepted.project_revision, published_before);
+    let edited = fixture.app.project_controller.document_state_for_test();
+    assert_eq!(edited.author, before.author + 1);
+    assert_eq!(edited.saved_through, before.saved_through);
+    assert!(edited.dirty);
     let saved = fixture.app.project_controller.save_project();
     settle(&mut fixture.app, Some(saved));
     assert_eq!(translation(&fixture.app, fixture.first), [3.5, 0., 0.]);
     let published = fixture.app.project_controller.scene_snapshot().unwrap();
-    assert_eq!(
-        published.project_revision.value(),
-        published_before.value() + 1
-    );
+    let saved = fixture.app.project_controller.document_state_for_test();
+    // SaveAll publishes its own project sequence, without another Scene edit.
+    assert_eq!(saved.saved_through, edited.author + 1);
+    assert_eq!(saved.author, saved.saved_through);
+    assert!(!saved.dirty);
     assert_eq!(published.author_revision, author_before + 1);
 }
 
@@ -1301,7 +1329,7 @@ fn viewport_transform_keys_preview_commit_once_and_escape_discards() {
         .prepare_gizmo_for_test(&app.declarative);
 
     let author = revision(app);
-    let history = app.project_controller.history_state_for_test();
+    let history = app.project_controller.document_history_for_test();
     let mut input = UiInputCollector::default();
     let mut keys = |app: &mut CellEditor, values: &[UiInputKey]| {
         for key in values {
@@ -1319,7 +1347,7 @@ fn viewport_transform_keys_preview_commit_once_and_escape_discards() {
     );
     assert_eq!(translation(app, fixture.first), [1., 0., 0.]);
     assert_eq!(revision(app), author);
-    assert_eq!(app.project_controller.history_state_for_test(), history);
+    assert_eq!(app.project_controller.document_history_for_test(), history);
 
     keys(app, &[UiInputKey::Enter]);
     settle(app, None);
@@ -1331,7 +1359,7 @@ fn viewport_transform_keys_preview_commit_once_and_escape_discards() {
     app.editor_documents
         .prepare_gizmo_for_test(&app.declarative);
     let author = revision(app);
-    let history = app.project_controller.history_state_for_test();
+    let history = app.project_controller.document_history_for_test();
     keys(app, &[ch("g"), ch("y"), ch("9")]);
     assert_eq!(
         app.editor_documents.scene_draft().unwrap().translation,
@@ -1342,7 +1370,7 @@ fn viewport_transform_keys_preview_commit_once_and_escape_discards() {
     assert!(app.editor_documents.scene_draft().is_none());
     assert_eq!(translation(app, fixture.first), [1., 0., 0.]);
     assert_eq!(revision(app), author);
-    assert_eq!(app.project_controller.history_state_for_test(), history);
+    assert_eq!(app.project_controller.document_history_for_test(), history);
 }
 
 fn focus_scene_duplicate_target(app: &mut CellEditor) {
@@ -1359,7 +1387,11 @@ fn scene_basic_duplicate_native_menu_restores_activation_and_one_history_then_re
     let name = "SceneDuplicateMenu";
     let mut f = Fixture::new(name);
     focus_scene_duplicate_target(&mut f.app);
-    let before = f.app.project_controller.history_state_for_test().undo_len;
+    let before = f
+        .app
+        .project_controller
+        .document_history_for_test()
+        .undo_len;
     let original = f
         .app
         .project_controller
@@ -1376,7 +1408,10 @@ fn scene_basic_duplicate_native_menu_restores_activation_and_one_history_then_re
     // A redraw while the native menu still owns activation must retain the command.
     queue_frame(&mut f.app, &Default::default(), vec![]);
     assert_eq!(
-        f.app.project_controller.history_state_for_test().undo_len,
+        f.app
+            .project_controller
+            .document_history_for_test()
+            .undo_len,
         before
     );
     input.focus_gained();
@@ -1395,7 +1430,10 @@ fn scene_basic_duplicate_native_menu_restores_activation_and_one_history_then_re
     assert_eq!(copied.transform(duplicate), original.transform(f.first));
     assert!(copied.entities[&duplicate].name.ends_with(" Copy"));
     assert_eq!(
-        f.app.project_controller.history_state_for_test().undo_len,
+        f.app
+            .project_controller
+            .document_history_for_test()
+            .undo_len,
         before + 1
     );
     undo(&mut f.app);
@@ -1440,7 +1478,11 @@ fn scene_basic_duplicate_native_menu_restores_activation_and_one_history_then_re
 fn scene_basic_duplicate_activation_restore_rejects_changed_selection_and_focus_cycle() {
     let mut f = Fixture::new("SceneDuplicateMenuStale");
     focus_scene_duplicate_target(&mut f.app);
-    let before = f.app.project_controller.history_state_for_test().undo_len;
+    let before = f
+        .app
+        .project_controller
+        .document_history_for_test()
+        .undo_len;
     let mut input = UiInputCollector::default();
     input.focus_lost();
     queue_frame(&mut f.app, &input.next_frame_with_delta(None, 0.), vec![]);
@@ -1451,7 +1493,10 @@ fn scene_basic_duplicate_activation_restore_rejects_changed_selection_and_focus_
     queue_frame(&mut f.app, &input.next_frame_with_delta(None, 0.), vec![]);
     settle(&mut f.app, None);
     assert_eq!(
-        f.app.project_controller.history_state_for_test().undo_len,
+        f.app
+            .project_controller
+            .document_history_for_test()
+            .undo_len,
         before
     );
     f.app
@@ -1466,7 +1511,10 @@ fn scene_basic_duplicate_activation_restore_rejects_changed_selection_and_focus_
     queue_frame(&mut f.app, &input.next_frame_with_delta(None, 0.), vec![]);
     settle(&mut f.app, None);
     assert_eq!(
-        f.app.project_controller.history_state_for_test().undo_len,
+        f.app
+            .project_controller
+            .document_history_for_test()
+            .undo_len,
         before
     );
 }
@@ -1476,7 +1524,11 @@ fn scene_basic_duplicate_keyboard_uses_real_input_config_and_one_transaction() {
     use winit::{event::ElementState, keyboard::KeyCode};
     let mut f = Fixture::new("SceneDuplicateKeyboard");
     focus_scene_duplicate_target(&mut f.app);
-    let before = f.app.project_controller.history_state_for_test().undo_len;
+    let before = f
+        .app
+        .project_controller
+        .document_history_for_test()
+        .undo_len;
     let mut input = input::InputManager::new();
     input
         .apply_config(CellEditorCommandRegistry::new().input_config())
@@ -1499,7 +1551,10 @@ fn scene_basic_duplicate_keyboard_uses_real_input_config_and_one_transaction() {
         3
     );
     assert_eq!(
-        f.app.project_controller.history_state_for_test().undo_len,
+        f.app
+            .project_controller
+            .document_history_for_test()
+            .undo_len,
         before + 1
     );
 }
@@ -1515,7 +1570,11 @@ fn scene_basic_duplicate_bound_targets_are_disabled_with_reason_without_history(
         .scene
         .clone();
     let before_logic_revision = revision(&f.app);
-    let before_logic_history = f.app.project_controller.history_state_for_test().undo_len;
+    let before_logic_history = f
+        .app
+        .project_controller
+        .document_history_for_test()
+        .undo_len;
     f.app
         .set_spatial_author_surface(crate::spatial_author_document::SceneAuthorSurface::Logic)
         .unwrap();
@@ -1527,7 +1586,10 @@ fn scene_basic_duplicate_bound_targets_are_disabled_with_reason_without_history(
     );
     assert_eq!(revision(&f.app), before_logic_revision);
     assert_eq!(
-        f.app.project_controller.history_state_for_test().undo_len,
+        f.app
+            .project_controller
+            .document_history_for_test()
+            .undo_len,
         before_logic_history
     );
     let ready = f.app.project_controller.ensure_spatial_ready_handler();
@@ -1556,7 +1618,11 @@ fn scene_basic_duplicate_bound_targets_are_disabled_with_reason_without_history(
     let selected = f.app.project_controller.select_scene_entity(f.first);
     settle(&mut f.app, Some(selected));
     focus_scene_duplicate_target(&mut f.app);
-    let before = f.app.project_controller.history_state_for_test().undo_len;
+    let before = f
+        .app
+        .project_controller
+        .document_history_for_test()
+        .undo_len;
     let reason = f
         .app
         .basic_command_disabled_reason(CellEditorCommand::Duplicate)
@@ -1568,7 +1634,10 @@ fn scene_basic_duplicate_bound_targets_are_disabled_with_reason_without_history(
         .with_workbench_mut(|w| assert!(w.chrome().status_left.contains("场景逻辑绑定目标")));
     settle(&mut f.app, None);
     assert_eq!(
-        f.app.project_controller.history_state_for_test().undo_len,
+        f.app
+            .project_controller
+            .document_history_for_test()
+            .undo_len,
         before
     );
     assert_eq!(
@@ -2353,7 +2422,7 @@ fn viewport_gizmo_draft_and_cancel_preserve_published_head_and_history() {
         .scene_snapshot()
         .unwrap()
         .project_revision;
-    let history = fixture.app.project_controller.history_state_for_test();
+    let history = fixture.app.project_controller.document_history_for_test();
     gizmo_frame(
         &mut fixture.app,
         G::Begin {
@@ -2382,7 +2451,7 @@ fn viewport_gizmo_draft_and_cancel_preserve_published_head_and_history() {
             published
         );
         assert_eq!(
-            fixture.app.project_controller.history_state_for_test(),
+            fixture.app.project_controller.document_history_for_test(),
             history
         );
     }
@@ -2402,7 +2471,7 @@ fn viewport_gizmo_draft_and_cancel_preserve_published_head_and_history() {
         published
     );
     assert_eq!(
-        fixture.app.project_controller.history_state_for_test(),
+        fixture.app.project_controller.document_history_for_test(),
         history
     );
 }
@@ -3725,7 +3794,11 @@ fn color_picker_field_and_preset_lifecycles_only_confirm_one_project_transaction
                 .unwrap()
                 .scene
                 .clone();
-            let history = f.app.project_controller.history_state_for_test().undo_len;
+            let history = f
+                .app
+                .project_controller
+                .document_history_for_test()
+                .undo_len;
             queue_frame(
                 &mut f.app,
                 &Default::default(),
@@ -3746,7 +3819,10 @@ fn color_picker_field_and_preset_lifecycles_only_confirm_one_project_transaction
                     "source={source:?}, cancel={cancel}"
                 );
                 assert_eq!(
-                    f.app.project_controller.history_state_for_test().undo_len,
+                    f.app
+                        .project_controller
+                        .document_history_for_test()
+                        .undo_len,
                     history
                 );
                 assert!(f.app.scene_parameter_draft.is_some());
@@ -3765,7 +3841,10 @@ fn color_picker_field_and_preset_lifecycles_only_confirm_one_project_transaction
             );
             settle(&mut f.app, None);
             assert_eq!(
-                f.app.project_controller.history_state_for_test().undo_len,
+                f.app
+                    .project_controller
+                    .document_history_for_test()
+                    .undo_len,
                 history + usize::from(!cancel)
             );
             let after = &f.app.project_controller.scene_snapshot().unwrap().scene;

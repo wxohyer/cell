@@ -1,40 +1,7 @@
 //! 独立普通项目验收：只走默认 Provider、正式作品命令及全新 Session。
+use super::tests::settle_blueprint_fixture as settle;
 use super::*;
 use std::time::Instant;
-
-fn settle(controller: &mut ProjectController, initial: ProjectControllerOutcome) {
-    assert!(initial.error_code.is_none(), "{initial:?}");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Some(outcome) = controller.poll_async() {
-            let retrying_cursor_read = matches!(
-                outcome.error_code,
-                Some(ProjectControllerErrorCode::Session(
-                    ProjectSessionErrorCode::Busy
-                ))
-            ) && !outcome.discard_submitted_edit
-                && outcome
-                    .status
-                    .starts_with("project session edit cursor failed")
-                && controller.has_pending_author_operation();
-            assert!(
-                outcome.error_code.is_none() || retrying_cursor_read,
-                "{outcome:?}"
-            );
-        }
-        if !controller.has_pending_operation()
-            && !controller.has_pending_publication()
-            && (controller.active_document().is_none() || controller.blueprint_snapshot().is_some())
-        {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "ui v3 capability settle timed out"
-        );
-        std::thread::yield_now();
-    }
-}
 
 fn fixture() -> (tempfile::TempDir, ProjectController, AssetId) {
     let temporary = tempfile::Builder::new()

@@ -63,19 +63,19 @@ async fn execute(
         command,
     };
     if matches!(request.command, ProjectCommand::SaveAll) {
-        let saved = session.save_all_in_session(&request, cursor).await;
+        let saved = Box::pin(session.save_all_in_session(&request, cursor)).await;
         assert_eq!(
             saved.command.status,
             ProjectCommandStatus::Applied,
             "{saved:?}"
         );
     } else {
-        let result = session
-            .accept_in_session(&ProjectSessionEditRequest {
-                expected: cursor,
-                command: request,
-            })
-            .await;
+        // Keep the large command future out of every enclosing fixture future.
+        let result = Box::pin(session.accept_in_session(&ProjectSessionEditRequest {
+            expected: cursor,
+            command: request,
+        }))
+        .await;
         assert_eq!(
             result.status,
             ProjectSessionEditStatus::AcceptedInSession,
@@ -117,9 +117,19 @@ fn frozen(
     session: &ProjectResourceSession<MemoryStorage, SequenceIdGenerator>,
     asset: db::AssetId,
 ) -> Arc<PreparedRunInput> {
+    frozen_ui(session, asset, None)
+}
+
+fn frozen_ui(
+    session: &ProjectResourceSession<MemoryStorage, SequenceIdGenerator>,
+    asset: db::AssetId,
+    static_layout: Option<Vec<u8>>,
+) -> Arc<PreparedRunInput> {
     let copy = &session.state().working_copies[&asset];
+    let standalone = static_layout.is_some();
+    let bytes = static_layout.unwrap_or_else(|| copy.bytes.to_vec());
     let project = session.state().catalog.project_id;
-    let fingerprint = BlobId::for_bytes(&copy.bytes);
+    let fingerprint = BlobId::for_bytes(&bytes);
     let key = FrozenAssetKey {
         asset,
         pinned: None,
@@ -136,10 +146,12 @@ fn frozen(
                 path: db::AssetPath::new("UI/Counter.eui").unwrap(),
                 kind: AssetKind::Custom("ui".into()),
                 domain: "cell.ui".into(),
-                saved_revision: session.state().catalog.assets[&asset].current_revision,
-                author_revision: Some(copy.revision),
+                saved_revision: session.state().catalog.assets[&asset]
+                    .current_revision
+                    .filter(|_| !standalone),
+                author_revision: Some(if standalone { 1 } else { copy.revision }),
                 dirty: copy.dirty,
-                bytes: Arc::new(copy.bytes.to_vec()),
+                bytes: Arc::new(bytes),
                 fingerprint,
                 references: vec![],
                 blobs: Default::default(),
@@ -1380,7 +1392,15 @@ fn runtime_ui_host_current_static_ui_materializes_without_author_change() {
             session.state().clone(),
             session.history_state(),
         );
-        let input = frozen(&session, asset);
+        // New UI assets include a behavior. Encode a standalone static layout
+        // without claiming the original asset's saved or author revision.
+        let mut layout = document(&session, asset);
+        layout.attachment = None;
+        let input = frozen_ui(
+            &session,
+            asset,
+            Some(adapter.encode_layout(&layout).unwrap()),
+        );
         assert!(input.programs.is_empty());
         let mut host = RuntimeUiHost::new(
             input.clone(),

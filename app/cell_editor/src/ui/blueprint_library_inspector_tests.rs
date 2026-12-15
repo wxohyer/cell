@@ -109,8 +109,9 @@ fn escape_cancels_library_input_without_author_changes_or_delayed_blur_submissio
         .find(|node| node.template == NodeTemplate::LibraryCall)
         .unwrap()
         .id;
-    let outcome = editor.project_controller.blueprint_select_node(Some(node));
-    settle(&mut editor, Some(outcome));
+    editor.select_blueprint_nodes_from_ui(vec![node], Some(node));
+    settle(&mut editor, None);
+    assert!(editor.tool_view_visible("properties"));
     editor.handle_blueprint_command("blueprint-save");
     settle(&mut editor, None);
     let input = field_input(&mut editor, "t");
@@ -126,7 +127,7 @@ fn escape_cancels_library_input_without_author_changes_or_delayed_blur_submissio
     );
     let before_graph = before.document.to_graph_data().unwrap();
     let session = editor.project_controller.automation_session().unwrap();
-    let before_history = session.history_state().unwrap();
+    let before_history = editor.project_controller.document_history_for_test();
     let before_cursor = session.author_cursor().unwrap();
     assert_eq!(text(&editor, input), "0.5");
 
@@ -139,7 +140,10 @@ fn escape_cancels_library_input_without_author_changes_or_delayed_blur_submissio
     );
     assert!(!editor.project_controller.has_pending_operation());
     assert_eq!(session.author_cursor().unwrap(), before_cursor);
-    assert_eq!(session.history_state().unwrap(), before_history);
+    assert_eq!(
+        editor.project_controller.document_history_for_test(),
+        before_history
+    );
 
     let mut keyboard = UiInputCollector::default();
     keyboard.key_input(UiInputKey::Escape, true, false);
@@ -177,7 +181,10 @@ fn escape_cancels_library_input_without_author_changes_or_delayed_blur_submissio
     assert_eq!(after.dirty, before.dirty);
     assert_eq!(after.document.to_graph_data().unwrap(), before_graph);
     assert_eq!(session.author_cursor().unwrap(), before_cursor);
-    assert_eq!(session.history_state().unwrap(), before_history);
+    assert_eq!(
+        editor.project_controller.document_history_for_test(),
+        before_history
+    );
     assert!(!editor.project_controller.has_pending_operation());
 
     // Suppression belongs only to the cancelled edit. A fresh edit still
@@ -189,7 +196,10 @@ fn escape_cancels_library_input_without_author_changes_or_delayed_blur_submissio
     let after = editor.project_controller.blueprint_snapshot().unwrap();
     assert_eq!(after.document_revision, before.document_revision + 1);
     assert_eq!(
-        session.history_state().unwrap().undo_len,
+        editor
+            .project_controller
+            .document_history_for_test()
+            .undo_len,
         before_history.undo_len + 1
     );
     assert!(after.dirty);

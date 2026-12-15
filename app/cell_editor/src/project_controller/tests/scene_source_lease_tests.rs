@@ -9,7 +9,7 @@ fn fixture(
     ProjectController,
     Arc<SceneResourceSnapshot>,
 ) {
-    let (directory, mut controller, asset, _) = scene_fixture(name);
+    let (directory, mut controller, asset, _) = with_scene_assets(session_controller_fixture(name));
     open_scene_for_test(&mut controller, asset);
     controller.enable_scene_session_edits_for_test().unwrap();
     let cursor = controller.session.as_ref().unwrap().edit_cursor().unwrap();

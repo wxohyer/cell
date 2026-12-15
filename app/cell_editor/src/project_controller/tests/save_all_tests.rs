@@ -76,7 +76,7 @@ fn ui_save_rebase_uses_asset_metadata_after_unrelated_cursor_advances() {
     use cell_project::ProjectSessionEditStatus;
     use cell_semantics::SemanticActionRequest;
 
-    let (_temporary, mut controller) = controller_fixture("UiSaveMetadata");
+    let (_temporary, mut controller) = session_controller_fixture("UiSaveMetadata");
     let ui: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
         .parse()
         .unwrap();
@@ -191,7 +191,7 @@ fn save_project_empty_batch_is_success_without_revision_or_history_change() {
 #[cfg(feature = "memory-first-authoring")]
 #[test]
 fn save_project_clean_published_ui_is_noop_without_advancing_publication_or_author_lease() {
-    let (_temporary, mut controller) = controller_fixture("CleanPublishedProjectSave");
+    let (_temporary, mut controller) = session_controller_fixture("CleanPublishedProjectSave");
     controller.author_interaction_active = true;
     let asset: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
         .parse()

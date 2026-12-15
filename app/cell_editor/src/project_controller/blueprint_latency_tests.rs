@@ -22,6 +22,17 @@ impl Probe {
     }
 }
 impl ProjectSessionQueryPort for Probe {
+    fn document_session(&self) -> Option<&dyn cell_project::ProjectDocumentSessionPort> {
+        self.inner.document_session()
+    }
+    fn current_project_revision(
+        &self,
+    ) -> Result<cell_project::ProjectRevision, ProjectSessionPortError> {
+        self.inner.current_project_revision()
+    }
+    fn has_unsaved_author_changes(&self) -> Result<bool, ProjectSessionPortError> {
+        self.inner.has_unsaved_author_changes()
+    }
     fn author_cursor(
         &self,
     ) -> Result<Option<cell_project::ProjectEditCursor>, ProjectSessionPortError> {
@@ -465,7 +476,7 @@ fn attachment_receipt_rejects_changed_slot_other_graph_and_owner_before_local_re
         expected_revision: Some(baseline.document_revision),
         dry_run: false,
     };
-    let applied = BlueprintProjectAdapter::new()
+    let applied = crate::project_controller::tests::prepared_blueprint_adapter()
         .apply_action(
             asset,
             &source.document.bytes,

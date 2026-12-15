@@ -540,14 +540,14 @@ impl Fixture {
     fn with_explicit_publication(explicit_publication: bool) -> Self {
         let temporary = tempfile::Builder::new()
             .prefix("blueprint-read-lease-")
-            .tempdir_in("/Volumes/App/codex/cell-blueprint-refactor/tmp")
+            .tempdir()
             .unwrap();
         let mut controller = ProjectController::new();
         // Only the metadata-publication test owns an explicit publication schedule.
         // Its intentionally dirty author remains recoverable; no autosave competes.
         controller.set_author_interaction_active(explicit_publication);
-        controller.set_user_state_root_for_test(temporary.path().join("state"));
-        let outcome = controller.create_project(ProjectSelection::NativePath(
+        controller.set_isolated_user_state_provider_for_test(temporary.path().join("state"));
+        let outcome = controller.create_session_project_for_test(ProjectSelection::NativePath(
             temporary
                 .path()
                 .join("ReadLease.cell")

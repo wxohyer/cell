@@ -1,40 +1,9 @@
 //! 独立普通项目验收：只走默认 Provider、正式作品命令及全新 Session。
+use super::tests::settle_blueprint_fixture as settle;
 use super::*;
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
 use blueprint_editor::NodeTemplate;
 use math::Vec2;
-use std::time::Instant;
-
-fn settle(controller: &mut ProjectController, initial: ProjectControllerOutcome) {
-    assert!(initial.error_code.is_none(), "{initial:?}");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Some(outcome) = controller.poll_async() {
-            let retrying_cursor_read = matches!(
-                outcome.error_code,
-                Some(ProjectControllerErrorCode::Session(
-                    ProjectSessionErrorCode::Busy
-                ))
-            ) && !outcome.discard_submitted_edit
-                && outcome
-                    .status
-                    .starts_with("project session edit cursor failed")
-                && controller.has_pending_author_operation();
-            assert!(
-                outcome.error_code.is_none() || retrying_cursor_read,
-                "{outcome:?}"
-            );
-        }
-        if !controller.has_pending_operation()
-            && !controller.has_pending_publication()
-            && (controller.active_document().is_none() || controller.blueprint_snapshot().is_some())
-        {
-            return;
-        }
-        assert!(Instant::now() < deadline, "node v1 settle timed out");
-        std::thread::yield_now();
-    }
-}
 
 fn fixture() -> (tempfile::TempDir, ProjectController, AssetId) {
     let temporary = tempfile::Builder::new()
@@ -170,7 +139,7 @@ fn reference_node_v1_create_move_delete_history_save_cold_reopen() {
     );
     let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
     settle(&mut controller, initial);
-    // 撤销删除后，继续撤销移动和创建，证明全局历史没有隐藏第二个作者栈。
+    // 撤销删除后，继续沿当前文档历史撤销移动和创建。
     let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
     settle(&mut controller, initial);
     assert_eq!(
@@ -220,6 +189,39 @@ fn reference_node_v1_create_move_delete_history_save_cold_reopen() {
             .unwrap(),
     )
     .unwrap();
+    let before_save = controller.document_history_for_test();
+    let initial = controller.save_project();
+    settle(&mut controller, initial);
+    assert!(!controller.blueprint_snapshot().unwrap().dirty);
+    assert_eq!(controller.document_history_for_test(), before_save);
+    // Save is not a document edit. Exercise both original steps before closing.
+    for step in 0..2 {
+        let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+        settle(&mut controller, initial);
+        let current = controller.blueprint_snapshot().unwrap();
+        if step == 0 {
+            assert_eq!(
+                current.document.node(node.id).unwrap().position,
+                node.position
+            );
+        } else {
+            assert!(current.document.node(node.id).is_none());
+        }
+    }
+    for position in [node.position, moved.position] {
+        let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
+        settle(&mut controller, initial);
+        let current = controller.blueprint_snapshot().unwrap();
+        assert_eq!(current.document.node(node.id).unwrap().position, position);
+        assert_eq!(
+            current.document.node(node.id).unwrap().pin_id(0),
+            node.pin_id(0)
+        );
+    }
+    // Redo installs a new author version even when the graph matches Saved.
+    let after_redo = controller.document_state_for_test();
+    assert!(after_redo.author > after_redo.saved_through);
+    assert!(controller.blueprint_snapshot().unwrap().dirty);
     let initial = controller.save_project();
     settle(&mut controller, initial);
     assert!(!controller.blueprint_snapshot().unwrap().dirty);
@@ -250,62 +252,8 @@ fn reference_node_v1_create_move_delete_history_save_cold_reopen() {
         expected
     );
     assert!(!cold.blueprint_snapshot().unwrap().dirty);
-    // SavedSelection、原创建和移动的历史必须能在新Session撤销／重做，且重用原节点和Pin。
-    for step in 0..3 {
-        let initial = cold.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
-        settle(&mut cold, initial);
-        let current = cold.blueprint_snapshot().unwrap();
-        match step {
-            0 => assert_eq!(
-                current.document.node(node.id).unwrap().position,
-                moved.position
-            ),
-            1 => assert_eq!(
-                current.document.node(node.id).unwrap().position,
-                node.position
-            ),
-            2 => assert!(current.document.node(node.id).is_none()),
-            _ => unreachable!(),
-        }
-    }
-    assert!(
-        cold.blueprint_snapshot()
-            .unwrap()
-            .document
-            .node(node.id)
-            .is_none()
-    );
-    for step in 0..3 {
-        let initial = cold.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
-        settle(&mut cold, initial);
-        let current = cold.blueprint_snapshot().unwrap();
-        assert_eq!(
-            current.document.node(node.id).unwrap().position,
-            if step == 0 {
-                node.position
-            } else {
-                moved.position
-            }
-        );
-        assert_eq!(
-            current.document.node(node.id).unwrap().pin_id(0),
-            node.pin_id(0)
-        );
-        if step == 2 {
-            assert!(!current.dirty);
-        }
-    }
-    assert_eq!(
-        serde_json::to_value(
-            cold.blueprint_snapshot()
-                .unwrap()
-                .document
-                .to_graph_data()
-                .unwrap()
-        )
-        .unwrap(),
-        expected
-    );
+    // Only the author graph and persistent identities cross the final view close.
+    assert_eq!(cold.document_history_for_test(), Default::default());
     assert_eq!(
         cold.blueprint_snapshot()
             .unwrap()
@@ -444,7 +392,7 @@ fn reference_node_v1_read_only_rejects_create_move_delete_without_history() {
     settle(&mut reader, initial);
     let before = reader.blueprint_snapshot().unwrap().clone();
     let ready = before.document.nodes[0].id;
-    let history = reader.session.as_ref().unwrap().history_state().unwrap();
+    let history = reader.document_history_for_test();
     for kind in [
         BlueprintEditKind::Create {
             template: NodeTemplate::Float,
@@ -498,17 +446,16 @@ fn reference_node_v1_read_only_rejects_create_move_delete_without_history() {
         );
         match result {
             Err(_) => {}
-            Ok(result) => assert_ne!(
-                result.status,
-                ProjectCommandStatus::Applied,
+            Ok(result) => assert!(
+                matches!(
+                    result.status,
+                    ProjectCommandStatus::Rejected | ProjectCommandStatus::Conflict
+                ),
                 "read-only headless write applied"
             ),
         }
     }
-    assert_eq!(
-        reader.session.as_ref().unwrap().history_state().unwrap(),
-        history
-    );
+    assert_eq!(reader.document_history_for_test(), history);
     assert_eq!(
         reader.blueprint_snapshot().unwrap().document_revision,
         before.document_revision
@@ -578,28 +525,39 @@ fn reference_node_v1_headless_move_matches_host_and_returns_authority_change() {
         },
     };
     let session = controller.session.as_ref().unwrap();
-    let accepted = pollster::block_on(session.accept_session_edit(
-        SystemIdGenerator.generate(),
+    let accepted = pollster::block_on(session.execute_command_at_revision(
         command,
         "无窗口移动".into(),
         snapshot.project_revision,
-        session.edit_cursor().unwrap(),
     ))
     .unwrap();
     assert_eq!(
         accepted.status,
-        cell_project::ProjectSessionEditStatus::AcceptedInSession
+        cell_project::ProjectCommandStatus::AcceptedInSession
     );
-    assert_eq!(accepted.to.seq, accepted.from.seq + 1);
+    assert_eq!(accepted.diff.from_revision, snapshot.project_revision);
+    assert_eq!(accepted.diff.to_revision, accepted.revision);
+    assert_eq!(
+        accepted.revision.value(),
+        snapshot.project_revision.value() + 1
+    );
+    assert_eq!(
+        session.author_cursor().unwrap().unwrap().seq,
+        accepted.revision.value()
+    );
     assert!(
-        !accepted.changes.is_empty(),
+        !accepted.diff.changes.is_empty(),
         "accepted write must deliver its authority changes"
     );
+    let documents = session.document_session().unwrap();
+    let synced = pollster::block_on(documents.flush_document_recovery()).unwrap();
+    assert_eq!(synced, accepted.revision.value());
+    pollster::block_on(documents.acknowledge_observed_command_result(accepted.clone())).unwrap();
     let document = pollster::block_on(session.read_author_document(
         cell_project::ProjectAuthorDocumentRequest {
             project: snapshot.project,
             asset,
-            expected_project_revision: snapshot.project_revision,
+            expected_project_revision: accepted.revision,
             max_bytes: 8 * 1024 * 1024,
         },
         OperationContext::default(),

@@ -90,7 +90,11 @@ fn ordinary_submission_keeps_number_through_apply_and_snapshot_read() {
     let mut f = Fixture::new("StableOrdinarySubmission");
     let focus = focus_position(&mut f.app);
     let before = revision(&f.app);
-    let history_before = f.app.project_controller.history_state_for_test().undo_len;
+    let history_before = f
+        .app
+        .project_controller
+        .document_history_for_test()
+        .undo_len;
     type_transform(&mut f.app, "scene-position-x", 25.);
     // A warm Session scalar command may be accepted synchronously. The
     // presentation contract holds across both immediate and queued acceptance.
@@ -110,7 +114,10 @@ fn ordinary_submission_keeps_number_through_apply_and_snapshot_read() {
     assert_eq!(translation(&f.app, f.first), [25., 0., 0.]);
     assert_eq!(revision(&f.app), before + 1);
     assert_eq!(
-        f.app.project_controller.history_state_for_test().undo_len,
+        f.app
+            .project_controller
+            .document_history_for_test()
+            .undo_len,
         history_before + 1
     );
     assert_eq!(
@@ -126,7 +133,11 @@ fn ordinary_submission_keeps_number_through_apply_and_snapshot_read() {
 fn retiring_the_inspector_after_confirmation_still_consumes_applied_and_its_read() {
     let mut f = Fixture::new("InspectorLateApplied");
     let before = revision(&f.app);
-    let history = f.app.project_controller.history_state_for_test().undo_len;
+    let history = f
+        .app
+        .project_controller
+        .document_history_for_test()
+        .undo_len;
     // Keep the actual writer pending through view retirement, including when a
     // warm Session would otherwise finish within the confirmation frame.
     let release = f.app.project_controller.pause_writer_for_test();
@@ -142,7 +153,10 @@ fn retiring_the_inspector_after_confirmation_still_consumes_applied_and_its_read
     // The write has been dispatched. Retiring the view does not drop its task/result.
     assert_eq!(revision(&f.app), before);
     assert_eq!(
-        f.app.project_controller.history_state_for_test().undo_len,
+        f.app
+            .project_controller
+            .document_history_for_test()
+            .undo_len,
         history
     );
     release.send(()).unwrap();
@@ -162,7 +176,10 @@ fn retiring_the_inspector_after_confirmation_still_consumes_applied_and_its_read
     assert_eq!(translation(&f.app, f.second), [100., 0., 0.]);
     assert_eq!(revision(&f.app), before + 1);
     assert_eq!(
-        f.app.project_controller.history_state_for_test().undo_len,
+        f.app
+            .project_controller
+            .document_history_for_test()
+            .undo_len,
         history + 1
     );
     assert!(f.app.scene_ui.submitted_transform().is_none());

@@ -1037,3 +1037,78 @@ fn local_rows_are_scoped_and_old_dialog_cannot_follow_a_graph_switch() {
     ));
     assert!(panel.operation_reason(Operation::Edit(key)).is_some());
 }
+
+#[test]
+fn variable_navigation_reveals_hidden_rows_and_cycles_only_matching_bindings() {
+    let (mut panel, mut ui, mut author) = fixture();
+    panel.enable_reference_navigation();
+    let definition = Arc::make_mut(&mut author.definition);
+    let variable = definition.variables[0].id;
+    let local = SystemIdGenerator.generate();
+    let graph = &mut definition.graphs[0];
+    graph.locals.push(LocalVariableDeclaration {
+        id: local,
+        name: "Speed".into(),
+        data_type: PinType::Integer,
+        default: AuthorValue::Integer(3),
+    });
+    let mut add = |template, property| {
+        let mut node = NodeData::new(SystemIdGenerator.generate(), template);
+        node.title = "同名节点".into();
+        node.property = property;
+        let id = node.id;
+        graph.data.push_node(node, [0., 0.]);
+        id
+    };
+    let get = add(
+        NodeTemplate::GetVariable,
+        NodeProperty::Variable(Some(variable)),
+    );
+    let other = add(NodeTemplate::GetLocal, NodeProperty::Local(Some(local)));
+    let set = add(
+        NodeTemplate::SetVariable,
+        NodeProperty::Variable(Some(variable)),
+    );
+    let context = author.context.graph_context().unwrap();
+    let graph_id = graph.id;
+    panel.set_author(&mut ui, Some(author)).unwrap();
+    click(&mut panel, &mut ui, "member-toggle-search");
+    edit_text(&mut panel, &mut ui, "member-search", "missing");
+    assert!(panel.row_id(variable).is_none());
+    panel.reveal_declaration(&mut ui, context, get).unwrap();
+    assert_eq!(panel.selected, Some(MemberKey::Instance(variable)));
+    assert_eq!(panel.next_reference(context, None), Some((get, 1, 2)));
+    assert_eq!(panel.next_reference(context, Some(get)), Some((set, 2, 2)));
+    assert_eq!(panel.next_reference(context, Some(set)), Some((get, 1, 2)));
+    let source = panel.context().unwrap();
+    let parent = TreeGridRowId::new_v5(&group_id(source), graph_id.to_string().as_bytes());
+    let grid = panel.id("member-grid");
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(grid, |w| {
+            w.as_any_mut()
+                .downcast_mut::<TreeGrid>()
+                .unwrap()
+                .set_expanded(parent, false);
+        });
+    panel.reveal_declaration(&mut ui, context, other).unwrap();
+    let key = MemberKey::Local(graph_id, local);
+    assert_eq!(panel.selected, Some(key));
+    assert_eq!(panel.next_reference(context, None), Some((other, 1, 1)));
+    ui.runtime()
+        .scene()
+        .with_widget(grid, |w| {
+            let grid = w.as_any().downcast_ref::<TreeGrid>().unwrap();
+            assert_eq!(grid.is_expanded(parent), Some(true));
+            assert_eq!(grid.selected(), Some(key.row(source)));
+        })
+        .unwrap();
+    let stale = crate::blueprint_actions::BlueprintEditContext {
+        document_revision: 2,
+        ..context
+    };
+    assert!(panel.reveal_declaration(&mut ui, stale, get).is_err());
+    assert_eq!(panel.selected, Some(key));
+    assert!(panel.next_reference(stale, None).is_none());
+    assert!(panel.dialog.is_none() && panel.pending.is_none());
+}

@@ -121,7 +121,8 @@ impl CellEditor {
             if !visible || !self.author_surface_is_blueprint() {
                 return;
             }
-            let (root, panel) = MemberVariablesPanel::new(&self.declarative.theme());
+            let (root, mut panel) = MemberVariablesPanel::new(&self.declarative.theme());
+            panel.enable_reference_navigation();
             let mounted =
                 self.declarative
                     .runtime_mut()
@@ -230,6 +231,74 @@ impl CellEditor {
         }
     }
 
+    pub(super) fn process_variable_declaration_navigation(&mut self) -> bool {
+        let Some((context, node)) = self.blueprint_views.take_variable_declaration() else {
+            return false;
+        };
+        if !self.author_surface_is_blueprint()
+            || self.project_controller.blueprint_edit_context() != Some(context)
+        {
+            return false;
+        }
+        if self.blueprint_maximize_project.is_some() {
+            self.restore_blueprint_maximize();
+        }
+        self.show_blueprint_sidebar_view("blueprint-variables");
+        self.sync_variable_tree(self.ids.blueprint_variables_panel);
+        let result = self
+            .variable_tree
+            .as_mut()
+            .ok_or_else(|| "变量面板未打开".to_string())
+            .and_then(|tree| {
+                tree.panel
+                    .reveal_declaration(&mut self.declarative, context, node)
+            });
+        if let Err(message) = result {
+            self.set_status_left(message);
+        }
+        true
+    }
+
+    fn locate_variable_reference(&mut self) {
+        let Some(context) = self
+            .project_controller
+            .blueprint_edit_context()
+            .filter(|context| {
+                self.author_surface_is_blueprint()
+                    && self.editor_area_visible()
+                    && self
+                        .variable_tree
+                        .as_ref()
+                        .and_then(|tree| tree.panel.context())
+                        .and_then(|source| source.graph_context())
+                        == Some(*context)
+            })
+        else {
+            self.set_status_left("当前蓝图已变化，请重新选择变量".into());
+            return;
+        };
+        let selected = self.project_controller.blueprint_selected_node();
+        let Some((node, index, count)) = self
+            .variable_tree
+            .as_ref()
+            .and_then(|tree| tree.panel.next_reference(context, selected))
+        else {
+            self.set_status_left("当前图没有此变量的引用".into());
+            return;
+        };
+        if self.blueprint_views.focus_variable_reference(
+            self.declarative.runtime_mut().scene_mut(),
+            context,
+            node,
+        ) {
+            let outcome = self.project_controller.blueprint_select_node(Some(node));
+            self.apply_project_outcome(outcome);
+            self.set_status_left(format!("当前图变量引用 {index}/{count}"));
+        } else {
+            self.set_status_left("当前画布无法定位该引用".into());
+        }
+    }
+
     pub(super) fn handle_variable_tree_action(&mut self, action: &eui::UiAction) -> bool {
         if self.variable_tree.is_none() || !self.tool_view_visible("blueprint-variables") {
             return false;
@@ -238,6 +307,12 @@ impl CellEditor {
         let tree = self.variable_tree.as_mut().unwrap();
         if tree.generation != self.project_controller.application_session_generation() {
             return false;
+        }
+        if action.kind == eui::UiActionKind::Activated
+            && tree.panel.control_id("member-references") == Some(action.source)
+        {
+            self.locate_variable_reference();
+            return true;
         }
         // A run can start between projection and activation/confirmation in one frame.
         tree.panel

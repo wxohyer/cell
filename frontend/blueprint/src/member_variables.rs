@@ -29,6 +29,7 @@ use crate::{
 };
 
 mod dragging;
+mod references;
 #[cfg(test)]
 mod tests;
 
@@ -38,7 +39,7 @@ const DEFAULT_CELL: &str = "variable-default";
 
 thread_local! {
     static PANEL: ParsedTemplate = ParsedTemplate::parse(
-        "blueprint", "member-variables", 3, include_str!("../ui/member-variables.eui.xml"),
+        "blueprint", "member-variables", 4, include_str!("../ui/member-variables.eui.xml"),
         include_str!("../ui/member-tools.eui.css"),
     ).expect("member variables panel");
     static DELETE: ParsedTemplate = ParsedTemplate::parse(
@@ -197,6 +198,7 @@ pub struct MemberVariablesPanel {
     query: String,
     searching: bool,
     grid_width: f32,
+    reference_navigation: bool,
     default_editing_enabled: bool,
     dialog: Option<Dialog>,
     pending: Option<Pending>,
@@ -229,6 +231,7 @@ impl MemberVariablesPanel {
                 query: String::new(),
                 searching: false,
                 grid_width: 328.,
+                reference_navigation: false,
                 default_editing_enabled: true,
                 dialog: None,
                 pending: None,
@@ -1067,6 +1070,11 @@ impl MemberVariablesPanel {
         projection::button(scene, self.id("member-toggle-search"), idle);
         projection::button(
             scene,
+            self.id("member-references"),
+            idle && self.selected.is_some(),
+        );
+        projection::button(
+            scene,
             self.id("member-add"),
             idle && create_reason.is_none(),
         );
@@ -1102,6 +1110,10 @@ impl MemberVariablesPanel {
         projection::label(scene, self.id("member-panel-status"), status);
         for (key, visible) in [
             ("member-search-visible", self.searching && idle),
+            (
+                "member-references-visible",
+                self.reference_navigation && total > 0 && idle,
+            ),
             ("member-panel-status-visible", idle && !status.is_empty()),
         ] {
             let visibility = if visible {
@@ -1494,12 +1506,7 @@ fn reference_summary(definition: &BlueprintDefinition, id: MemberKey) -> String 
     let mut locations = Vec::new();
     for graph in &definition.graphs {
         for node in &graph.data.nodes {
-            if match id {
-                MemberKey::Instance(id) => node.property == NodeProperty::Variable(Some(id)),
-                MemberKey::Local(owner, id) => {
-                    owner == graph.id && node.property == NodeProperty::Local(Some(id))
-                }
-            } {
+            if MemberKey::from_property(graph.id, &node.property) == Some(id) {
                 total += 1;
                 if locations.len() < PREVIEW_LIMIT {
                     locations.push(format!("{} / {}", graph.name, node.title));

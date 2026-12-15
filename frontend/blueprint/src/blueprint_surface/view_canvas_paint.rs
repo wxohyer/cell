@@ -717,6 +717,7 @@ impl View {
             .min((size.y - 2. * inset) / rect.height().max(1.))
             .clamp(0.05, 1.5);
         // zoom 相对首次绘制的适配基线，平移目标必须按最终比例换算。
+        self.remember_view(d);
         let ratio = target_scale / scale;
         let base = origin - self.bounds.min - self.camera.pan;
         let center = (rect.min + rect.max) * 0.5;
@@ -785,6 +786,7 @@ impl View {
         }
         let scope_changed = self.state.borrow().org.group_scope != scope;
         if scope_changed {
+            self.remember_view(d);
             self.state.borrow_mut().org.group_scope = scope;
             self.sync_organization_controls();
         }
@@ -798,6 +800,9 @@ impl View {
         }
         let visible_center = (self.bounds.min + self.bounds.max) * 0.5;
         let node_center = (rect.min + rect.max) * 0.5;
+        if !scope_changed {
+            self.remember_view(d);
+        }
         let raw_target = self.camera.pan + (visible_center - node_center);
         self.camera.cancel_animations();
         self.camera.hovered_return_pill = false;
@@ -810,7 +815,8 @@ impl View {
 
     pub(super) fn camera_motion_active(&self) -> bool {
         matches!(self.kind, Kind::Canvas)
-            && (self.camera.pan_inertia.is_active()
+            && (self.edge_velocity() != Vec2::ZERO
+                || self.camera.pan_inertia.is_active()
                 || self.camera.pan_bouncing
                 || self.camera.pan_target.is_some()
                 || self.camera.zoom_target.is_some()

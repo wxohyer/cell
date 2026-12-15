@@ -516,6 +516,15 @@ fn prepare_run_internal(
                                 cell_3d::effects::EffectBehaviorTarget::Emitter { .. } => {
                                     ObjectKind::EffectEmitter
                                 }
+                                cell_3d::effects::EffectBehaviorTarget::ParticleSystem { .. } => {
+                                    ObjectKind::EffectParticleSystem
+                                }
+                                cell_3d::effects::EffectBehaviorTarget::FireSimulation { .. } => {
+                                    ObjectKind::EffectFireSimulation
+                                }
+                                cell_3d::effects::EffectBehaviorTarget::FireEmitter { .. } => {
+                                    ObjectKind::EffectFireEmitter
+                                }
                             };
                             Ok((kind, target.runtime_object_id(owner)))
                         },

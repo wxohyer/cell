@@ -38,6 +38,37 @@ pub fn effect_emitter_ref(asset: AssetId, id: &LocalId) -> SemanticRef {
     )
 }
 
+pub fn effect_particle_system_ref(asset: AssetId, id: &LocalId) -> SemanticRef {
+    SemanticRef::document_path(
+        n("effect.particle_system"),
+        asset.into_raw(),
+        SemanticPath::new(format!("effect/particle_system/{}", id.as_str()))
+            .expect("valid particle system path"),
+    )
+}
+
+pub fn effect_fire_simulation_ref(asset: AssetId, id: &LocalId) -> SemanticRef {
+    SemanticRef::document_path(
+        n("effect.fire_simulation"),
+        asset.into_raw(),
+        SemanticPath::new(format!("effect/fire_simulation/{}", id.as_str()))
+            .expect("valid fire simulation path"),
+    )
+}
+
+pub fn effect_fire_emitter_ref(asset: AssetId, system: &LocalId, object: &LocalId) -> SemanticRef {
+    SemanticRef::document_path(
+        n("effect.fire_emitter"),
+        asset.into_raw(),
+        SemanticPath::new(format!(
+            "effect/fire_emitter/{}/{}",
+            system.as_str(),
+            object.as_str()
+        ))
+        .expect("valid fire emitter path"),
+    )
+}
+
 pub(crate) struct EffectBehaviorHost<'a> {
     pub asset: Option<AssetId>,
     pub effect: &'a EffectAsset,
@@ -115,6 +146,9 @@ pub(crate) fn local_kind(
     Ok(match target {
         EffectBehaviorTarget::Anchor { .. } => ObjectKind::EffectAnchor,
         EffectBehaviorTarget::Emitter { .. } => ObjectKind::EffectEmitter,
+        EffectBehaviorTarget::ParticleSystem { .. } => ObjectKind::EffectParticleSystem,
+        EffectBehaviorTarget::FireSimulation { .. } => ObjectKind::EffectFireSimulation,
+        EffectBehaviorTarget::FireEmitter { .. } => ObjectKind::EffectFireEmitter,
     })
 }
 
@@ -154,9 +188,35 @@ impl BehaviorHost<EffectBehaviorResource, EffectBehaviorTarget> for EffectBehavi
             EffectBehaviorTarget::Emitter {
                 id: emitter.id.clone(),
             }
+        } else if let Some(system) = self.effect.systems.iter().find(|system| {
+            system.particles().is_some()
+                && effect_particle_system_ref(asset, &system.id) == *reference
+        }) {
+            EffectBehaviorTarget::ParticleSystem {
+                id: system.id.clone(),
+            }
+        } else if let Some(system) = self.effect.systems.iter().find(|system| {
+            system.fire().is_some()
+                && effect_fire_simulation_ref(asset, &system.id) == *reference
+        }) {
+            EffectBehaviorTarget::FireSimulation {
+                id: system.id.clone(),
+            }
+        } else if let Some((system_id, object_id)) = self.effect.systems.iter().find_map(|s| {
+            let fire = s.fire()?;
+            fire.objects.iter().find_map(|obj| {
+                (matches!(obj.kind, cell_3d::effects::FireObjectKind::Emitter(_))
+                    && effect_fire_emitter_ref(asset, &s.id, &obj.id) == *reference)
+                    .then(|| (s.id.clone(), obj.id.clone()))
+            })
+        }) {
+            EffectBehaviorTarget::FireEmitter {
+                system: system_id,
+                object: object_id,
+            }
         } else {
             return Err(invalid(
-                "behavior local target must be a complete current anchor/emitter reference in the owning Effect",
+                "behavior local target must be a complete current anchor/emitter/system reference in the owning Effect",
             ));
         };
         self.validate_local(&target)?;

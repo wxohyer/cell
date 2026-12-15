@@ -244,6 +244,8 @@ struct WidgetReferenceState {
     widget_reference_labels: std::collections::BTreeMap<NodeId, (String, bool)>,
     widget_reference_label_context: Option<BlueprintEditContext>,
     widget_getter_requests: Vec<WidgetGetterRequest>,
+    binding_object_kinds_context: Option<BlueprintEditContext>,
+    binding_object_kinds: std::collections::BTreeMap<blueprint_editor::BindingId, blueprint::ObjectKind>,
 }
 
 /// 蓝图各视图共用的展示协调状态，包含只读图投影、选择、草稿和意图队列；作品权威仍归 ProjectSession。

@@ -94,7 +94,7 @@ impl Default for EffectInstance {
 pub struct EffectProgram {
     asset: EffectAsset,
     paths: BTreeMap<LocalId, Arc<CompiledPath>>,
-    fire: Vec<(LocalId, Arc<FireSimulationDefinition>)>,
+    fire: Vec<(LocalId, bool, Arc<FireSimulationDefinition>)>,
     fluid: Vec<(LocalId, Arc<FluidSystemDefinition>)>,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -124,10 +124,9 @@ impl EffectAsset {
             fire: self
                 .systems
                 .iter()
-                .filter(|s| s.enabled)
                 .filter_map(|s| {
                     s.fire()
-                        .map(|definition| (s.id.clone(), Arc::new(definition.clone())))
+                        .map(|definition| (s.id.clone(), s.enabled, Arc::new(definition.clone())))
                 })
                 .collect(),
             fluid: self
@@ -250,40 +249,145 @@ impl EffectProgram {
                 cycle,
             });
         }
-        for (system, definition) in &self.fire {
-            let local_to_world = self.anchor(&definition.anchor, instance);
+        for (system, authored_enabled, definition) in &self.fire {
+            let fire_ctrl = controls.and_then(|c| c.fire_simulations.get(system));
+            if !fire_ctrl.and_then(|c| c.enabled).unwrap_or(*authored_enabled) {
+                continue;
+            }
+            let has_emitter_overrides = controls.is_some_and(|c| {
+                c.fire_emitters
+                    .keys()
+                    .any(|(sys_id, _)| sys_id == system)
+            });
+            let has_sim_overrides = fire_ctrl.is_some_and(|c| {
+                c.buoyancy.is_some()
+                    || c.vorticity.is_some()
+                    || c.dissipation.is_some()
+                    || c.intensity.is_some()
+            });
+            let effective_def = if has_sim_overrides || has_emitter_overrides {
+                let mut cloned = (**definition).clone();
+                if let Some(fc) = fire_ctrl {
+                    if let Some(b) = fc.buoyancy {
+                        cloned.motion.buoyancy = b;
+                    }
+                    if let Some(v) = fc.vorticity {
+                        cloned.motion.vorticity = v;
+                    }
+                    if let Some(d) = fc.dissipation {
+                        cloned.smoke.dissipation = d;
+                    }
+                    if let Some(i) = fc.intensity {
+                        cloned.flame.brightness = i;
+                        cloned.lighting.intensity = i;
+                    }
+                }
+                if let Some(c) = controls {
+                    for obj in &mut cloned.objects {
+                        if let Some(ec) = c.fire_emitters.get(&(system.clone(), obj.id.clone())) {
+                            if let Some(en) = ec.enabled {
+                                obj.enabled = en;
+                            }
+                            if let FireObjectKind::Emitter(em) = &mut obj.kind {
+                                if let Some(temp) = ec.temperature {
+                                    em.emission.heat = temp;
+                                }
+                                if let Some(fuel) = ec.fuel_rate {
+                                    em.emission.fuel = fuel;
+                                }
+                                if let Some(smoke) = ec.smoke_rate {
+                                    em.emission.smoke = smoke;
+                                }
+                                if let Some(vel) = ec.velocity {
+                                    let speed =
+                                        (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
+                                    em.velocity = if speed > 1e-6 {
+                                        Some(FireVelocity {
+                                            direction: [
+                                                vel[0] / speed,
+                                                vel[1] / speed,
+                                                vel[2] / speed,
+                                            ],
+                                            speed,
+                                        })
+                                    } else {
+                                        None
+                                    };
+                                }
+                                const FIRE_BURST_PULSE_TICKS: f64 = 18.0;
+                                if let Some(burst_tick) = ec.last_burst_tick
+                                    && ec.last_burst_amount > 0.0
+                                {
+                                    let age = t - burst_tick;
+                                    if (0.0..FIRE_BURST_PULSE_TICKS).contains(&age) {
+                                        let decay = (1.0 - age / FIRE_BURST_PULSE_TICKS) as f32;
+                                        em.emission.fuel += ec.last_burst_amount * decay;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Arc::new(cloned)
+            } else {
+                definition.clone()
+            };
+            let local_to_world = self.anchor(&effective_def.anchor, instance);
+            let effective_wind = fire_ctrl
+                .and_then(|c| c.wind)
+                .unwrap_or(self.asset.wind)
+                .in_local_space(local_to_world)?;
+            let reset_gen = fire_ctrl.map_or(0, |c| c.reset_generation);
             frame.fire.push(FireDraw {
                 system: system.clone(),
-                definition: definition.clone(),
+                definition: effective_def,
                 local_to_world,
-                local_wind: self.asset.wind.in_local_space(local_to_world)?,
+                local_wind: effective_wind,
                 seed,
                 tint,
                 particle_tracks: Arc::default(),
-                request_generation: time.request_generation,
+                request_generation: time.request_generation.wrapping_add(reset_gen),
                 duration_ticks: self.asset.duration_ticks,
                 phase_ticks: phase,
                 cycle,
             });
         }
         let mut tracks = Vec::new();
-        for (system, e) in self
+        for (system, ps_enabled, e) in self
             .asset
             .systems
             .iter()
-            .filter(|system| system.enabled)
-            .filter_map(|s| s.particles().map(|p| (&s.id, p)))
-            .flat_map(|(id, system)| system.emitters.iter().map(move |e| (id, e)))
+            .filter_map(|s| s.particles().map(|p| (&s.id, s.enabled, p)))
+            .flat_map(|(id, enabled, system)| system.emitters.iter().map(move |e| (id, enabled, e)))
         {
+            let ps_ctrl = controls.and_then(|c| c.particle_systems.get(system));
+            if !ps_ctrl.and_then(|c| c.enabled).unwrap_or(ps_enabled) {
+                continue;
+            }
+            let effective_wind = ps_ctrl.and_then(|c| c.wind).unwrap_or(self.asset.wind);
+            let effective_time_scale = ps_ctrl.and_then(|c| c.time_scale).unwrap_or(1.0);
+            let effective_lifetime = controls
+                .and_then(|c| c.lifetimes.get(&e.id))
+                .map(|&lt| [lt, lt])
+                .unwrap_or(e.lifetime_ticks);
+            let mut effective_motion = e.motion.clone();
+            if let Some(&spd) = controls.and_then(|c| c.speeds.get(&e.id))
+                && let Motion::Ballistic { speed, .. } = &mut effective_motion
+            {
+                *speed = [spd, spd];
+            }
+            let velocity_override = controls.and_then(|c| c.velocities.get(&e.id).copied());
             let matrix = matrix_mul(self.anchor(&e.anchor, instance), e.transform.matrix());
             let track = ParticleTrack {
                 system: system.clone(),
                 emitter: e.id.clone(),
                 seed,
-                lifetime_ticks: e.lifetime_ticks,
+                lifetime_ticks: effective_lifetime,
                 matrix,
-                wind: self.asset.wind,
-                motion: e.motion.clone(),
+                wind: effective_wind,
+                motion: effective_motion,
+                velocity_override,
+                time_scale: effective_time_scale,
                 path: match &e.motion {
                     Motion::Path { path, .. } => Some(self.paths[path].clone()),
                     Motion::Ballistic { .. } => None,
@@ -303,32 +407,41 @@ impl EffectProgram {
                     history.births(e, cycle_start, local_t, |index, age| {
                         self.particle(e, &track, birth_cycle, 0, index, age, instance, &mut frame);
                     })?;
-                } else if rate > 0 {
-                    let total =
-                        ((e.window[1] - e.window[0]) as u64 * rate as u64).div_ceil(120) as u32;
-                    let lo = ((((local_t - e.lifetime_ticks[1] as f64 - e.window[0] as f64)
-                        * rate as f64
-                        / 120.)
+                } else if rate > 0 && effective_time_scale > 0.0 {
+                    let scaled_rate = (rate as f64 * effective_time_scale).clamp(1.0, 4096.0);
+                    let life_window = effective_lifetime[1] as f64 / effective_time_scale;
+                    let total = if (effective_time_scale - 1.0).abs() <= f64::EPSILON {
+                        ((e.window[1] - e.window[0]) as u64 * rate as u64).div_ceil(120) as u32
+                    } else {
+                        ((e.window[1] - e.window[0]) as f64 * scaled_rate / 120.).ceil() as u32
+                    };
+                    let lo = ((((local_t - life_window - e.window[0] as f64) * scaled_rate / 120.)
                         .floor()
                         + 1.)
                         .max(0.) as u32)
                         .min(total);
-                    let hi = (((local_t - e.window[0] as f64) * rate as f64 / 120.)
+                    let hi = (((local_t - e.window[0] as f64) * scaled_rate / 120.)
                         .floor()
                         .max(-1.) as i64
                         + 1)
                     .max(0)
                     .min(total as i64) as u32;
                     for k in lo..hi {
+                        let age = if (effective_time_scale - 1.0).abs() <= f64::EPSILON {
+                            (local_t * rate as f64
+                                - (e.window[0] as u64 * rate as u64 + k as u64 * 120) as f64)
+                                / rate as f64
+                        } else {
+                            (local_t * scaled_rate - (e.window[0] as f64 * scaled_rate + k as f64 * 120.))
+                                / scaled_rate
+                        };
                         self.particle(
                             e,
                             &track,
                             birth_cycle,
                             0,
                             k,
-                            (local_t * rate as f64
-                                - (e.window[0] as u64 * rate as u64 + k as u64 * 120) as f64)
-                                / rate as f64,
+                            age,
                             instance,
                             &mut frame,
                         );
@@ -336,9 +449,10 @@ impl EffectProgram {
                 }
                 let mut index = 0;
                 for b in &e.bursts {
+                    let burst_age = local_t - b.tick as f64;
                     if history.is_none_or(|h| h.enabled_at(e, cycle_start + i64::from(b.tick)))
-                        && local_t >= b.tick as f64
-                        && local_t - (b.tick as f64) < (e.lifetime_ticks[1] as f64)
+                        && burst_age >= 0.0
+                        && burst_age * effective_time_scale < (effective_lifetime[1] as f64)
                     {
                         for k in 0..b.count {
                             self.particle(
@@ -347,7 +461,7 @@ impl EffectProgram {
                                 birth_cycle,
                                 1,
                                 index + k,
-                                local_t - b.tick as f64,
+                                burst_age,
                                 instance,
                                 &mut frame,
                             );
@@ -357,10 +471,37 @@ impl EffectProgram {
                 }
             }
             if let Some(c) = controls {
+                if let Some(bursts) = c.dynamic_bursts.get(&e.id) {
+                    let max_life = f64::from(effective_lifetime[1]);
+                    for b in bursts {
+                        let age = t - b.tick as f64;
+                        if age >= 0.0 && age * effective_time_scale < max_life {
+                            for k in 0..b.count {
+                                self.particle(
+                                    e,
+                                    &track,
+                                    b.cycle,
+                                    2,
+                                    b.base_index.wrapping_add(k),
+                                    age,
+                                    instance,
+                                    &mut frame,
+                                );
+                            }
+                        }
+                    }
+                }
+                let size_override = c.size_overrides.get(&e.id);
                 let size = c.sizes.get(&e.id);
                 let tint = c.tints.get(&e.id);
-                if size.is_some() || tint.is_some() {
+                if size_override.is_some() || size.is_some() || tint.is_some() {
+                    let matrix_scale = (0..3)
+                        .map(|i| matrix[i][0].hypot(matrix[i][1]).hypot(matrix[i][2]))
+                        .fold(0., f64::max);
                     for particle in &mut frame.particles[first_particle..] {
+                        if let Some(&abs_size) = size_override {
+                            particle.size = abs_size * matrix_scale;
+                        }
                         if let Some(size) = size {
                             particle.size *= size;
                         }
@@ -440,15 +581,16 @@ impl EffectProgram {
         frame: &mut EffectFrame,
     ) {
         let lifetime = track.lifetime(kind, index);
-        if age < 0. || age >= lifetime as f64 {
+        let effective_age = age * track.time_scale;
+        if effective_age < 0. || effective_age >= lifetime as f64 {
             return;
         }
-        let u = age / lifetime as f64;
+        let u = effective_age / lifetime as f64;
         let matrix = track.matrix;
         let scale = (0..3)
             .map(|i| matrix[i][0].hypot(matrix[i][1]).hypot(matrix[i][2]))
             .fold(0., f64::max);
-        let position = track.sample(kind, index, age, u);
+        let position = track.sample(kind, index, effective_age, u);
         frame.particles.push(ParticleDraw {
             id: ParticleId {
                 emitter: e.id.clone(),
@@ -459,7 +601,7 @@ impl EffectProgram {
             position,
             size: sample_scalar(&e.size_over_life, u) * scale,
             color: color(sample_array(&e.color_over_life, u), instance.tint),
-            output: output(&e.output, age / 120., u, instance.intensity),
+            output: output(&e.output, effective_age / 120., u, instance.intensity),
         });
     }
 }
@@ -474,6 +616,8 @@ pub struct ParticleTrack {
     matrix: [[f64; 4]; 4],
     wind: EffectWind,
     motion: Motion,
+    velocity_override: Option<[f64; 3]>,
+    time_scale: f64,
     path: Option<Arc<CompiledPath>>,
 }
 
@@ -484,7 +628,7 @@ impl ParticleTrack {
     }
 
     pub fn position_at(&self, id: &ParticleId, seconds: f64) -> Option<[f64; 3]> {
-        let age = seconds * f64::from(TICK_RATE);
+        let age = seconds * f64::from(TICK_RATE) * self.time_scale;
         let lifetime = f64::from(self.lifetime(id.kind, id.index));
         if id.emitter != self.emitter || !(0.0..lifetime).contains(&age) {
             return None;
@@ -494,28 +638,39 @@ impl ParticleTrack {
 
     fn sample(&self, kind: u8, index: u32, age: f64, u: f64) -> [f64; 3] {
         let random = |c| random_unit(self.seed, &self.emitter, kind, index, c);
-        let local = match &self.motion {
-            Motion::Path { radius, .. } => self.path.as_ref().expect("compiled path").sample(
-                u,
-                radius * random(1).sqrt(),
-                random(2) * std::f64::consts::TAU,
-            ),
-            Motion::Ballistic {
-                speed,
-                cone_degrees,
-                acceleration,
-            } => {
-                let cos = 1. - random(1) * (1. - cone_degrees.to_radians().cos());
-                let sin = (1. - cos * cos).max(0.).sqrt();
-                let phi = random(2) * std::f64::consts::TAU;
-                let v = speed[0] + random(3) * (speed[1] - speed[0]);
-                let sec = age / 120.;
-                let dir = [sin * phi.cos(), sin * phi.sin(), cos];
-                std::array::from_fn(|i| dir[i] * v * sec + 0.5 * acceleration[i] * sec * sec)
+        let local = if let Some(vel) = self.velocity_override {
+            let sec = age / 120.;
+            let acc = match &self.motion {
+                Motion::Ballistic { acceleration, .. } => *acceleration,
+                Motion::Path { .. } => [0.0; 3],
+            };
+            std::array::from_fn(|i| vel[i] * sec + 0.5 * acc[i] * sec * sec)
+        } else {
+            match &self.motion {
+                Motion::Path { radius, .. } => self.path.as_ref().expect("compiled path").sample(
+                    u,
+                    radius * random(1).sqrt(),
+                    random(2) * std::f64::consts::TAU,
+                ),
+                Motion::Ballistic {
+                    speed,
+                    cone_degrees,
+                    acceleration,
+                } => {
+                    let cos = 1. - random(1) * (1. - cone_degrees.to_radians().cos());
+                    let sin = (1. - cos * cos).max(0.).sqrt();
+                    let phi = random(2) * std::f64::consts::TAU;
+                    let v = speed[0] + random(3) * (speed[1] - speed[0]);
+                    let sec = age / 120.;
+                    let dir = [sin * phi.cos(), sin * phi.sin(), cos];
+                    std::array::from_fn(|i| dir[i] * v * sec + 0.5 * acceleration[i] * sec * sec)
+                }
             }
         };
         let mut position = transform_point(self.matrix, local);
-        if matches!(self.motion, Motion::Ballistic { .. }) && !self.wind.is_calm() {
+        if (self.velocity_override.is_some() || matches!(self.motion, Motion::Ballistic { .. }))
+            && !self.wind.is_calm()
+        {
             let seconds = age / f64::from(TICK_RATE);
             fields::FieldSample::from(self.wind).apply_uniform_acceleration(&mut position, seconds);
         }

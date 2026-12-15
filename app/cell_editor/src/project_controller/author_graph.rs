@@ -322,6 +322,31 @@ pub(super) fn spatial_local_choices(
                 reference: scene_editor::effect_emitter_ref(asset, &emitter.id),
             });
         }
+        for system in &effect.systems {
+            if system.particles().is_some() {
+                choices.push(SpatialLocalChoice {
+                    label: format!("粒子系统 · {}", system.name),
+                    reference: scene_editor::effect_particle_system_ref(asset, &system.id),
+                });
+            } else if let Some(fire) = system.fire() {
+                choices.push(SpatialLocalChoice {
+                    label: format!("烟火模拟 · {}", system.name),
+                    reference: scene_editor::effect_fire_simulation_ref(asset, &system.id),
+                });
+                for obj in &fire.objects {
+                    if matches!(obj.kind, cell_3d::effects::FireObjectKind::Emitter(_)) {
+                        choices.push(SpatialLocalChoice {
+                            label: format!("烟火发射器 · {}", obj.name),
+                            reference: scene_editor::effect_fire_emitter_ref(
+                                asset,
+                                &system.id,
+                                &obj.id,
+                            ),
+                        });
+                    }
+                }
+            }
+        }
         return Ok(choices);
     }
     let scene = match domain {

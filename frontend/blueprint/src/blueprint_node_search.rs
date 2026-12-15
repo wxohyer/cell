@@ -11,8 +11,111 @@ use eui::{Button, ButtonKind, OverlayWidget, TextInput, WidgetExt};
 pub(super) enum Candidate {
     Template(NodeTemplate),
     Pin(NodeTemplate, &'static str),
+    HostCall(blueprint::HostOperation),
     Variable(usize),
     InputEvent,
+}
+
+fn host_operation_template(op: blueprint::HostOperation) -> NodeTemplate {
+    match op.kind() {
+        blueprint::HostOperationKind::Query => NodeTemplate::HostQuery,
+        blueprint::HostOperationKind::Command => NodeTemplate::HostCommand,
+        blueprint::HostOperationKind::Task => NodeTemplate::HostTask,
+    }
+}
+
+fn object_kind_label(kind: blueprint::ObjectKind) -> &'static str {
+    use blueprint::ObjectKind::*;
+    match kind {
+        UiInstance => "UI 实例",
+        UiWidget => "UI 控件",
+        SceneInstance => "场景实例",
+        PrefabInstance => "预制体实例",
+        Entity => "实体",
+        Component => "组件",
+        Animator => "动画控制器",
+        AudioSource => "音频源",
+        EffectInstance => "特效实例",
+        EffectAnchor => "特效锚点",
+        EffectEmitter => "粒子发射器",
+        EffectParticleSystem => "粒子系统",
+        EffectFireSimulation => "烟火模拟",
+        EffectFireEmitter => "烟火发射器",
+    }
+}
+
+fn host_operation_label(op: blueprint::HostOperation) -> &'static str {
+    use blueprint::HostOperation::*;
+    match op {
+        EffectPlay => "播放特效 · Play",
+        EffectPause => "暂停特效 · Pause",
+        EffectStop => "停止特效 · Stop",
+        EffectRestart => "重播特效 · Restart",
+        EffectSetAnchorTransform => "设置锚点变换 · Set Anchor Transform",
+        EffectSetAnchorPosition => "设置锚点位置 · Set Anchor Position",
+        EffectAnchorClearOverrides => "清除锚点蓝图覆写 · Clear Overrides",
+        EffectSetEmitterEnabled => "设置发射器开关 · Set Enabled",
+        EffectSetEmitterRate => "设置发射速率 · Set Rate",
+        EffectSetEmitterSize => "设置粒子大小倍率 · Set Size Scale",
+        EffectSetEmitterSizeValue => "覆盖粒子大小 · Set Size",
+        EffectSetEmitterTint => "设置粒子颜色 · Set Tint",
+        EffectSetEmitterSpeed => "设置粒子初速度 · Set Speed",
+        EffectSetEmitterVelocity => "设置粒子速度向量 · Set Velocity",
+        EffectSetEmitterLifetime => "设置粒子生命周期 · Set Lifetime",
+        EffectEmitterBurst => "单次爆发发射 · Emit Burst",
+        EffectEmitterClearOverrides => "清除发射器蓝图覆写 · Clear Overrides",
+        EffectSetParticleSystemEnabled => "设置粒子系统开关 · Set Enabled",
+        EffectSetParticleSystemTimeScale => "设置时间倍率 · Set Time Scale",
+        EffectSetParticleSystemWind => "设置系统风场 · Set Wind",
+        EffectParticleSystemClearOverrides => "清除粒子系统蓝图覆写 · Clear Overrides",
+        EffectSetFireSimulationEnabled => "设置烟火模拟开关 · Set Enabled",
+        EffectSetFireSimulationWind => "设置烟火风场 · Set Wind",
+        EffectSetFireSimulationBuoyancy => "设置热浮力 · Set Buoyancy",
+        EffectSetFireSimulationVorticity => "设置涡度扰动 · Set Vorticity",
+        EffectSetFireSimulationDissipation => "设置烟雾消散 · Set Dissipation",
+        EffectSetFireSimulationIntensity => "设置火焰强度 · Set Intensity",
+        EffectFireSimulationReset => "重置烟火模拟 · Reset Simulation",
+        EffectFireSimulationClearOverrides => "清除烟火模拟蓝图覆写 · Clear Overrides",
+        EffectSetFireEmitterEnabled => "设置烟火发射器开关 · Set Enabled",
+        EffectSetFireEmitterTemperature => "设置火焰温度 · Set Temperature",
+        EffectSetFireEmitterFuelRate => "设置燃料注入速率 · Set Fuel Rate",
+        EffectSetFireEmitterSmokeRate => "设置烟雾注入速率 · Set Smoke Rate",
+        EffectSetFireEmitterVelocity => "设置喷射速度 · Set Velocity",
+        EffectFireEmitterIgnite => "点火 · Ignite",
+        EffectFireEmitterExtinguish => "熄灭 · Extinguish",
+        EffectFireEmitterBurstFuel => "燃料爆发 · Burst Fuel",
+        EffectFireEmitterClearOverrides => "清除烟火发射器蓝图覆写 · Clear Overrides",
+        UiSetText => "设置文本 · Set Text",
+        UiGetText => "获取文本 · Get Text",
+        UiSetValue => "设置数值 · Set Value",
+        UiGetValue => "获取数值 · Get Value",
+        UiSetVisible => "设置可见性 · Set Visible",
+        UiSetEnabled => "设置可用性 · Set Enabled",
+        UiFocus => "聚焦控件 · Focus",
+        SceneGetTransform => "获取变换 · Get Transform",
+        SceneSetTransform => "设置变换 · Set Transform",
+        SceneSetActive => "设置激活状态 · Set Active",
+        AnimatorPlay => "播放动画 · Play",
+        AnimatorPause => "暂停动画 · Pause",
+        AnimatorResume => "继续动画 · Resume",
+        AnimatorStop => "停止动画 · Stop",
+        AnimatorSeek => "跳转时间 · Seek",
+        AnimatorSetSpeed => "设置倍速 · Set Speed",
+        AnimatorSetLoop => "设置循环 · Set Loop",
+        AnimatorGetPhase => "获取动画进度 · Get Phase",
+        AudioPlay => "播放音频 · Play",
+        AudioPlayOneShot => "单次播放音频 · Play OneShot",
+        AudioPause => "暂停音频 · Pause",
+        AudioResume => "继续音频 · Resume",
+        AudioStop => "停止音频 · Stop",
+        AudioSeek => "跳转进度 · Seek",
+        AudioSetVolume => "设置音量 · Set Volume",
+        AudioSetPitch => "设置音调 · Set Pitch",
+        AudioFade => "淡入淡出 · Fade",
+        AudioIsPlaying => "是否播放中 · Is Playing",
+        AudioGetPosition => "获取播放位置 · Get Position",
+        _ => op.identifier(),
+    }
 }
 
 impl Candidate {
@@ -27,6 +130,7 @@ impl Candidate {
         match self {
             Self::Variable(index) => Some(search.variables.get(index)?.data_type),
             Self::Pin(..) => Some(self.pin()?.data_type),
+            Self::HostCall(_) => Some(PinType::Object),
             Self::Template(template) => match search.wire {
                 Some(wire) => (wire.promotion() == Some(template)).then_some(wire.ty),
                 None => crate::blueprint_palette::template_result_type(template),
@@ -50,6 +154,13 @@ impl Candidate {
                         || pin.id.as_ref() == word
                 })
             }
+            Self::HostCall(op) => {
+                let label = host_operation_label(op).to_lowercase();
+                let ident = op.identifier().to_lowercase();
+                query.split_whitespace().all(|word| {
+                    label.contains(word) || ident.contains(word)
+                })
+            }
             Self::Variable(_) => false,
             Self::InputEvent => {
                 const ALIASES: &str = "输入事件 按键事件 按键 事件 输入 键盘 鼠标 按下 释放 松开 inputevent keyevent key event input keyboard mouse enter pressed released";
@@ -68,6 +179,7 @@ impl Candidate {
                     format!("{label} · {}", template.title())
                 }
             }
+            Self::HostCall(op) => host_operation_label(op).to_owned(),
             Self::Variable(_) => unreachable!("caption is scoped to the result list"),
             Self::InputEvent => "InputEvent · 输入事件".into(),
         }
@@ -76,7 +188,9 @@ impl Candidate {
     pub(super) fn edit(self, position: Vec2) -> BlueprintEditKind {
         match self {
             Self::Template(template) => BlueprintEditKind::Create { template, position },
-            Self::Pin(..) | Self::Variable(_) => unreachable!("contextual result without lease"),
+            Self::Pin(..) | Self::HostCall(_) | Self::Variable(_) => {
+                unreachable!("contextual result without lease")
+            }
             Self::InputEvent => BlueprintEditKind::CreateInputEvent {
                 input: BlueprintInput::Keyboard(BlueprintKey::Enter),
                 position,
@@ -161,6 +275,7 @@ struct WireSource {
     endpoint: PinEndpoint,
     direction: PinDirection,
     ty: PinType,
+    object_kind: Option<blueprint::ObjectKind>,
 }
 
 impl WireSource {
@@ -218,6 +333,13 @@ impl WireSource {
     }
 
     fn offset(self, candidate: Candidate, state: &State) -> Option<Vec2> {
+        if let Candidate::HostCall(op) = candidate {
+            let y = match op.kind() {
+                blueprint::HostOperationKind::Query => 40.,
+                blueprint::HostOperationKind::Command | blueprint::HostOperationKind::Task => 62.,
+            };
+            return Some(Vec2::new(0., y));
+        }
         let Candidate::Pin(template, _) = candidate else {
             return self
                 .promotion()
@@ -345,13 +467,50 @@ impl NodeSearch {
             self.close();
             return;
         };
+        let object_kind = if pin.direction == PinDirection::Output && pin.data_type == PinType::Object {
+            let state = self.state.borrow();
+            match &node.property {
+                blueprint_editor::NodeProperty::Binding(Some(binding_id)) => {
+                    if state.widget_refs.binding_object_kinds_context == state.author.context {
+                        state.widget_refs.binding_object_kinds.get(binding_id).copied()
+                    } else {
+                        None
+                    }
+                }
+                blueprint_editor::NodeProperty::HostCall(call) => {
+                    call.operation.and_then(|op| {
+                        state
+                            .qualified_inspector_metadata()
+                            .and_then(|m| {
+                                m.host_specs
+                                    .iter()
+                                    .find(|s| s.operation == op && s.version == call.version)
+                                    .and_then(|s| {
+                                        s.outputs
+                                            .iter()
+                                            .find(|p| p.name == pin.id.as_ref())
+                                            .and_then(|p| p.object_kind)
+                                    })
+                            })
+                    })
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         self.wire = Some(WireSource {
             endpoint: (node.id, id),
             direction: pin.direction,
             ty: pin.data_type,
+            object_kind,
         });
-        self.search
-            .set_placeholder(format!("{} · 搜索可连接节点…", pin.data_type.label()));
+        let placeholder = if let Some(kind) = object_kind {
+            format!("{} · 搜索可用方法与属性…", object_kind_label(kind))
+        } else {
+            format!("{} · 搜索可连接节点…", pin.data_type.label())
+        };
+        self.search.set_placeholder(placeholder);
         self.rebuild();
     }
     pub fn close(&mut self) {
@@ -414,12 +573,31 @@ impl NodeSearch {
                         && "提升为实例变量 promote variable".contains(&self.query))
             })
             .collect();
-        if self.wire.is_some() {
-            self.candidates.sort_by_key(|candidate| {
-                !matches!(
-                    candidate,
-                    Candidate::Template(NodeTemplate::GetVariable | NodeTemplate::SetVariable)
-                )
+        if let Some(wire) = self.wire {
+            if let Some(kind) = wire.object_kind {
+                let state = self.state.borrow();
+                let specs: Vec<blueprint::HostOperationSpec> = state
+                    .qualified_inspector_metadata()
+                    .filter(|m| !m.host_specs.is_empty())
+                    .map(|m| m.host_specs.clone())
+                    .unwrap_or_else(blueprint::builtin_operation_specs);
+                let host_candidates: Vec<Candidate> = specs
+                    .iter()
+                    .filter(|spec| {
+                        spec.inputs
+                            .first()
+                            .is_some_and(|p| p.object_kind == Some(kind))
+                    })
+                    .map(|spec| Candidate::HostCall(spec.operation))
+                    .filter(|candidate| candidate.matches(&self.query))
+                    .collect();
+                drop(state);
+                self.candidates.splice(0..0, host_candidates);
+            }
+            self.candidates.sort_by_key(|candidate| match candidate {
+                Candidate::HostCall(_) => 0u8,
+                Candidate::Template(NodeTemplate::GetVariable | NodeTemplate::SetVariable) => 1u8,
+                _ => 2u8,
             });
         }
         self.variables =
@@ -468,6 +646,7 @@ impl NodeSearch {
                                     NodeTemplate::BeginPlay | NodeTemplate::EventParameter
                                 ))
                     }
+                    Candidate::HostCall(_) => self.admission.template && self.admission.connected,
                     Candidate::Variable(_) => self.admission.template,
                     Candidate::InputEvent => self.admission.input_event,
                 };
@@ -498,7 +677,7 @@ impl NodeSearch {
                 }
                 let mut b = Button::new(caption);
                 b.set_icon_ref(match candidate {
-                    Candidate::Variable(_) => None,
+                    Candidate::Variable(_) | Candidate::HostCall(_) => None,
                     Candidate::InputEvent => Some(cell_icons::builtin::editor::INPUT_KEYBOARD),
                     Candidate::Template(template) | Candidate::Pin(template, _) => {
                         crate::blueprint_paint::flow_control_icon(*template)
@@ -638,6 +817,10 @@ impl NodeSearch {
         let kind = if let Some(wire) = self.wire {
             let (template, binding) = match candidate {
                 Candidate::Pin(t, key) => (t, ConnectedBinding::Pin(key.to_owned())),
+                Candidate::HostCall(op) => (
+                    host_operation_template(op),
+                    ConnectedBinding::HostOperation(op),
+                ),
                 Candidate::Variable(_) => {
                     let choice = choice.expect("validated variable result");
                     (
@@ -1314,6 +1497,7 @@ mod tests {
             endpoint: (node.id, node.pin_id(0).unwrap()),
             direction: PinDirection::Output,
             ty: PinType::Number,
+            object_kind: None,
         };
         for (query, expected) in [
             ("加法", NodeTemplate::Add),
@@ -2214,5 +2398,81 @@ mod tests {
                 .any(|g| g.min.y >= band.min.y && g.max.y <= band.max.y)
         );
         assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn object_pin_drop_suggests_typed_effect_host_operations_and_emits_create_connected() {
+        let (views, _scene) = fixture();
+        let binding_id = blueprint_editor::BindingId::from_bytes([91u8; 16]).unwrap();
+        let node = {
+            let mut state = views.state.borrow_mut();
+            let doc = std::sync::Arc::make_mut(state.author.document.as_mut().unwrap());
+            let mut data = doc.to_graph_data().unwrap();
+            let mut raw = blueprint_editor::NodeData::new(
+                cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator),
+                NodeTemplate::GetBinding,
+            );
+            raw.property = blueprint_editor::NodeProperty::Binding(Some(binding_id));
+            raw.dynamic_pins = vec![blueprint_editor::PinDefinition::new(
+                "value",
+                "emitter_1",
+                PinType::Object,
+                PinDirection::Output,
+            )];
+            raw.pins = vec![cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator)];
+            let id = raw.id;
+            data.nodes.push(raw);
+            *doc = BlueprintEditor::from_graph_data(&data).unwrap();
+            doc.node(id).unwrap().clone()
+        };
+        let context = views.operation_owner_context();
+        views.set_binding_object_kinds(
+            context,
+            std::collections::BTreeMap::from([(
+                binding_id,
+                blueprint::ObjectKind::EffectEmitter,
+            )]),
+        );
+        let mut popup = NodeSearch::new(views.state.clone());
+        popup.open(views.canvas_geometry().unwrap(), Vec2::new(260., 160.));
+        popup.restrict_to_pin(&node, 0);
+
+        assert!(
+            popup
+                .candidates
+                .contains(&Candidate::HostCall(blueprint::HostOperation::EffectSetEmitterRate))
+        );
+        assert!(
+            popup
+                .candidates
+                .contains(&Candidate::HostCall(blueprint::HostOperation::EffectEmitterBurst))
+        );
+        assert!(
+            !popup
+                .candidates
+                .contains(&Candidate::HostCall(blueprint::HostOperation::EffectFireEmitterIgnite))
+        );
+
+        let (first_idx, first_op) = popup
+            .candidates
+            .iter()
+            .enumerate()
+            .find_map(|(i, c)| match *c {
+                Candidate::HostCall(op) => Some((i, op)),
+                _ => None,
+            })
+            .expect("expected typed EffectEmitter host operation candidate");
+        assert_eq!(first_idx, 0, "typed host operations should sort to top");
+        popup.highlight = first_idx;
+        popup.choose();
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert!(matches!(
+            &actions[0].kind,
+            BlueprintEditKind::CreateConnected {
+                binding: blueprint_editor::author_commands::ConnectedBinding::HostOperation(op),
+                ..
+            } if *op == first_op
+        ));
     }
 }

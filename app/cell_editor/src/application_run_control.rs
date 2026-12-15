@@ -247,10 +247,17 @@ impl ApplicationRunUi {
                         && live.scene_presentation.needs_frame())
                     || (live.authorized
                         && live.surface_visible
-                        && live.run.observe().state == cell_runtime::RunState::Running
-                        && live.effect_presentation.as_ref().is_some_and(|view| !view.failed())
-                        && live.host.effect_host.playback_state(live.run.root_owner())
-                            .is_some_and(|state| state.playing && !state.paused))
+                        && live.effect_presentation.as_ref().is_some_and(|view| {
+                            !view.failed()
+                                && (view.needs_redraw()
+                                    || (live.run.observe().state
+                                        == cell_runtime::RunState::Running
+                                        && live
+                                            .host
+                                            .effect_host
+                                            .playback_state(live.run.root_owner())
+                                            .is_some_and(|state| state.playing && !state.paused)))
+                        }))
             })
     }
     pub fn running(&self) -> bool {

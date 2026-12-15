@@ -1144,6 +1144,15 @@ pub fn host_operation_inventory(
                                         blueprint::ObjectKind::EffectInstance => "effect_instance",
                                         blueprint::ObjectKind::EffectAnchor => "effect_anchor",
                                         blueprint::ObjectKind::EffectEmitter => "effect_emitter",
+                                        blueprint::ObjectKind::EffectParticleSystem => {
+                                            "effect_particle_system"
+                                        }
+                                        blueprint::ObjectKind::EffectFireSimulation => {
+                                            "effect_fire_simulation"
+                                        }
+                                        blueprint::ObjectKind::EffectFireEmitter => {
+                                            "effect_fire_emitter"
+                                        }
                                     };
                                     fields.insert(
                                         name("blueprint.object_kind"),

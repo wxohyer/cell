@@ -194,6 +194,9 @@ pub struct ParticleInspector {
     unknown: bool,
     dirty: bool,
     message: Option<String>,
+    blueprint_override_note: Option<String>,
+    blueprint_jump_row: WidgetId,
+    blueprint_jump: WidgetId,
     source_error: Option<String>,
     preview_generation: u64,
     preview_authorized: bool,
@@ -217,6 +220,14 @@ impl ParticleInspector {
         status_row.set_spacing(0.);
         let status = status_row.push(inspector_note_label("正在读取特效作者状态…"));
         push_stretch(&mut root, Box::new(status_row));
+
+        let mut jump_row = eui::HBox::new();
+        jump_row.set_padding(Vec2::new(12., 2.));
+        jump_row.set_spacing(4.);
+        let mut jump_btn = eui::Button::new("⚡ 蓝图控制中 · 定位节点");
+        jump_btn.set_kind(eui::ButtonKind::Secondary);
+        let blueprint_jump = jump_row.push(jump_btn);
+        let blueprint_jump_row = push_vis(&mut root, Box::new(jump_row), false);
 
         let mut numbers = Vec::new();
 
@@ -691,6 +702,9 @@ impl ParticleInspector {
                 unknown: false,
                 dirty: false,
                 message: None,
+                blueprint_override_note: None,
+                blueprint_jump_row,
+                blueprint_jump,
                 source_error: None,
                 preview_generation: 0,
                 preview_authorized: false,
@@ -880,6 +894,38 @@ impl ParticleInspector {
 
     pub fn selected(&self) -> &ParticleSelection {
         &self.selected
+    }
+
+    pub fn is_blueprint_jump_action(&self, action: &UiAction) -> bool {
+        action.source == self.blueprint_jump && action.kind == UiActionKind::Activated
+    }
+
+    pub fn set_blueprint_override_note(&mut self, scene: &mut eui::UiScene, note: Option<String>) {
+        if self.blueprint_override_note == note {
+            return;
+        }
+        let has_override = note.is_some();
+        self.blueprint_override_note = note;
+        set_vis(scene, self.blueprint_jump_row, has_override);
+        let validation_err = self
+            .draft
+            .as_ref()
+            .and_then(|d| d.validate().err())
+            .map(|e| e.to_string());
+        let message = self
+            .message
+            .as_deref()
+            .or(validation_err.as_deref())
+            .or(self.source_error.as_deref())
+            .or(self.blueprint_override_note.as_deref())
+            .unwrap_or(if self.baseline.is_none() {
+                "正在读取特效作者状态…"
+            } else if self.dirty {
+                "本地草稿预览中（尚未应用）"
+            } else {
+                "当前特效作者参数 · 已同步"
+            });
+        set_label(scene, self.status, message);
     }
 
     pub fn set_selected(&mut self, ui: &mut DeclarativeUi, selection: ParticleSelection) {
@@ -2763,6 +2809,7 @@ impl ParticleInspector {
             .as_deref()
             .or(validation_err.as_deref())
             .or(self.source_error.as_deref())
+            .or(self.blueprint_override_note.as_deref())
             .unwrap_or(if self.baseline.is_none() {
                 "正在读取特效作者状态…"
             } else if self.dirty {

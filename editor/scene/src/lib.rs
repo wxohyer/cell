@@ -96,7 +96,7 @@ pub use effect_adapter::{
     EffectAdapter, effect_asset_kind, effect_import_candidate, effect_root_ref,
 };
 mod effect_behavior;
-pub use effect_behavior::{effect_anchor_ref, effect_emitter_ref, effect_library_binding_context};
+pub use effect_behavior::{effect_anchor_ref, effect_emitter_ref, effect_fire_emitter_ref, effect_fire_simulation_ref, effect_library_binding_context, effect_particle_system_ref};
 pub type EffectResourceSnapshot = AssetResourceSnapshot;
 
 mod effect_bindings;

@@ -12,6 +12,7 @@ pub const INPUT_EVENT_CREATE_ACTION: &str = "blueprint.input_event_create";
 pub const KEY_EVENT_SET_MODIFIERS_ACTION: &str = "blueprint.key_event_set_modifiers";
 pub(crate) const NODE_CREATE_INTERFACE_ARGUMENT: &str = "blueprint.interface";
 pub(crate) const NODE_CREATE_VARIABLE_ARGUMENT: &str = "blueprint.variable";
+pub(crate) const NODE_CREATE_HOST_OPERATION_ARGUMENT: &str = "blueprint.host_operation";
 pub(crate) const KEY_EVENT_MODIFIER_ARGUMENTS: [&str; 4] = [
     "blueprint.input_command",
     "blueprint.input_control",
@@ -26,6 +27,9 @@ pub(crate) fn has_creation_binding(request: &cell_semantics::SemanticActionReque
         || request
             .arguments
             .contains_key(NODE_CREATE_INTERFACE_ARGUMENT)
+        || request
+            .arguments
+            .contains_key(NODE_CREATE_HOST_OPERATION_ARGUMENT)
 }
 
 /// The new endpoint or data required by a connected node creation.
@@ -35,6 +39,7 @@ pub enum ConnectedBinding {
     Pin(String),
     Literal(String),
     Variable(SemanticRef),
+    HostOperation(blueprint::HostOperation),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -390,6 +395,12 @@ impl BlueprintAuthorPlan {
                             arguments.insert(
                                 name(NODE_CREATE_VARIABLE_ARGUMENT),
                                 SemanticValue::Reference(Box::new(variable)),
+                            );
+                        }
+                        ConnectedBinding::HostOperation(operation) => {
+                            arguments.insert(
+                                name(NODE_CREATE_HOST_OPERATION_ARGUMENT),
+                                SemanticValue::Text(operation.identifier().into()),
                             );
                         }
                     }

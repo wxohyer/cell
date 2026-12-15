@@ -156,6 +156,9 @@ impl<R> LibraryRequirements<R> {
                             ObjectKind::EffectInstance
                                 | ObjectKind::EffectAnchor
                                 | ObjectKind::EffectEmitter
+                                | ObjectKind::EffectParticleSystem
+                                | ObjectKind::EffectFireSimulation
+                                | ObjectKind::EffectFireEmitter
                         ),
                     };
                     if !valid {

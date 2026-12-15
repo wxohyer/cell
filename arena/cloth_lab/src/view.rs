@@ -20,6 +20,10 @@ use winit::{dpi::PhysicalSize, window::Window};
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 const SUN_RES: u32 = 1024;
+const QUALITY_SAMPLES: u32 = 4;
+// Prevent four-sample color/depth from quietly multiplying a large HiDPI
+// viewport's attachment budget. High-DPI coverage stays native resolution.
+const MAX_QUALITY_PIXELS: u64 = 2_200_000;
 const LIVE_LANES: u32 = 64;
 const LIVE_FRAME_TICKS: u32 = 4;
 const BACKDROP: wgpu::Color = wgpu::Color {
@@ -562,6 +566,16 @@ fn attachment(
     format: wgpu::TextureFormat,
     extra: wgpu::TextureUsages,
 ) -> wgpu::Texture {
+    attachment_samples(device, size, format, extra, 1)
+}
+
+fn attachment_samples(
+    device: &wgpu::Device,
+    size: Size,
+    format: wgpu::TextureFormat,
+    extra: wgpu::TextureUsages,
+    samples: u32,
+) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("cloth lab attachment"),
         size: wgpu::Extent3d {
@@ -570,7 +584,7 @@ fn attachment(
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
-        sample_count: 1,
+        sample_count: samples,
         dimension: wgpu::TextureDimension::D2,
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | extra,
@@ -593,6 +607,7 @@ impl Pass {
         shader: &wgpu::ShaderModule,
         frame: &wgpu::Buffer,
         color: Option<(wgpu::TextureFormat, &wgpu::TextureView)>,
+        samples: u32,
     ) -> Self {
         let targets = [color.map(|(format, _)| wgpu::ColorTargetState {
             format,
@@ -620,7 +635,7 @@ impl Pass {
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
-            multisample: Default::default(),
+            multisample: wgpu::MultisampleState { count:samples, ..Default::default() },
             fragment: color.map(|_| wgpu::FragmentState {
                 module: shader, entry_point: Some("shade"), compilation_options: Default::default(),
                 targets: &targets,
@@ -671,13 +686,28 @@ impl Pass {
         depth: &wgpu::TextureView,
         color: Option<&wgpu::TextureView>,
     ) {
+        self.encode_target(encoder, mesh, depth, color, None);
+    }
+
+    fn encode_target(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        mesh: &DrawMesh,
+        depth: &wgpu::TextureView,
+        color: Option<&wgpu::TextureView>,
+        resolve: Option<&wgpu::TextureView>,
+    ) {
         let target = [color.map(|view| wgpu::RenderPassColorAttachment {
             view,
             depth_slice: None,
-            resolve_target: None,
+            resolve_target: resolve,
             ops: wgpu::Operations {
                 load: wgpu::LoadOp::Clear(BACKDROP),
-                store: wgpu::StoreOp::Store,
+                store: if resolve.is_some() {
+                    wgpu::StoreOp::Discard
+                } else {
+                    wgpu::StoreOp::Store
+                },
             },
         })];
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -853,9 +883,39 @@ enum ShadowContents {
     Live,
 }
 
+struct QualityTarget {
+    size: Size,
+    color: wgpu::TextureView,
+    depth: wgpu::TextureView,
+}
+
+impl QualityTarget {
+    fn new(device: &wgpu::Device, size: Size, format: wgpu::TextureFormat) -> Self {
+        let make = |format| {
+            attachment_samples(
+                device,
+                size,
+                format,
+                wgpu::TextureUsages::empty(),
+                QUALITY_SAMPLES,
+            )
+            .create_view(&Default::default())
+        };
+        Self {
+            size,
+            color: make(format),
+            depth: make(DEPTH),
+        }
+    }
+}
+
 struct Studio {
     shadow: Pass,
     material: Pass,
+    software_raster: bool,
+    quality_format: Option<wgpu::TextureFormat>,
+    quality_material: Option<Pass>,
+    quality_target: Option<QualityTarget>,
     mesh: Option<Mesh>,
     stress: Option<StressGrid>,
     live: Option<LiveGpu>,
@@ -932,11 +992,21 @@ impl Studio {
         )
         .create_view(&Default::default());
         let depth = depth_target(&device, size);
-        let shadow = Pass::new(&device, &shader, &frame, None);
-        let material = Pass::new(&device, &shader, &frame, Some((format, &light_depth)));
+        let shadow = Pass::new(&device, &shader, &frame, None, 1);
+        let material = Pass::new(&device, &shader, &frame, Some((format, &light_depth)), 1);
+        let color_caps = adapter.get_texture_format_features(format).flags;
+        let depth_caps = adapter.get_texture_format_features(DEPTH).flags;
+        let quality_format = (color_caps.sample_count_supported(QUALITY_SAMPLES)
+            && color_caps.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
+            && depth_caps.sample_count_supported(QUALITY_SAMPLES))
+        .then_some(format);
         Ok(Self {
             shadow,
             material,
+            software_raster: info.device_type == wgpu::DeviceType::Cpu,
+            quality_format,
+            quality_material: None,
+            quality_target: None,
             mesh: None,
             stress: None,
             live: None,
@@ -953,12 +1023,64 @@ impl Studio {
         })
     }
 
+    fn prepare_quality(&mut self, requested: bool) {
+        let pixels = u64::from(self.size.width) * u64::from(self.size.height);
+        let Some(format) = self
+            .quality_format
+            .filter(|_| requested && pixels <= MAX_QUALITY_PIXELS)
+        else {
+            self.quality_target = None;
+            return;
+        };
+        self.quality_material.get_or_insert_with(|| {
+            let shader = self
+                .device
+                .create_shader_module(wgpu::include_wgsl!("shaders/studio.wgsl"));
+            Pass::new(
+                &self.device,
+                &shader,
+                &self.frame,
+                Some((format, &self.light_depth)),
+                QUALITY_SAMPLES,
+            )
+        });
+        if self
+            .quality_target
+            .as_ref()
+            .is_none_or(|t| t.size != self.size)
+        {
+            self.quality_target = Some(QualityTarget::new(&self.device, self.size, format));
+        }
+    }
+
+    fn encode_color(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        mesh: &DrawMesh,
+        output: &wgpu::TextureView,
+    ) {
+        if let (Some(pass), Some(target)) = (&self.quality_material, &self.quality_target) {
+            pass.encode_target(
+                encoder,
+                mesh,
+                &target.depth,
+                Some(&target.color),
+                Some(output),
+            );
+        } else {
+            self.material
+                .encode(encoder, mesh, &self.depth, Some(output));
+        }
+    }
+
     fn encode(
         &mut self,
         sim: &Simulation,
         camera: Camera,
         color: &wgpu::TextureView,
+        export: bool,
     ) -> wgpu::CommandEncoder {
+        self.prepare_quality(sim.preset() == Preset::Sewn && (export || !self.software_raster));
         if self.mesh.as_ref().is_some_and(|m| m.preset != sim.preset()) {
             self.mesh = None;
         }
@@ -978,8 +1100,8 @@ impl Studio {
             self.shadow_contents = ShadowContents::Cpu;
             self.shadow_capsule = capsule;
         }
-        self.material
-            .encode(&mut encoder, &mesh.draw, &self.depth, Some(color));
+        let draw = &self.mesh.as_ref().expect("uploaded CPU mesh").draw;
+        self.encode_color(&mut encoder, draw, color);
         encoder
     }
 
@@ -987,7 +1109,11 @@ impl Studio {
         &mut self,
         stress: &StressComparison,
         color: &wgpu::TextureView,
+        export: bool,
     ) -> wgpu::CommandEncoder {
+        // The 32-tile live workload must not also carry four-sample color
+        // and depth everywhere. Export can pay once for coverage quality.
+        self.prepare_quality(export);
         if self
             .stress
             .as_ref()
@@ -1003,8 +1129,8 @@ impl Studio {
         self.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        self.material
-            .encode(&mut encoder, &grid.mesh, &self.depth, Some(color));
+        let draw = &self.stress.as_ref().expect("uploaded stress grid").mesh;
+        self.encode_color(&mut encoder, draw, color);
         encoder
     }
 
@@ -1015,6 +1141,7 @@ impl Studio {
 
     fn begin_live(&mut self, sim: &Simulation) -> Result<(), String> {
         self.clear_live();
+        self.quality_target = None;
         self.live = Some(LiveGpu::new(self, sim)?);
         Ok(())
     }
@@ -1217,7 +1344,7 @@ impl View {
             return Ok(());
         };
         let view = output.texture.create_view(&Default::default());
-        let encoder = self.studio.encode(sim, self.camera, &view);
+        let encoder = self.studio.encode(sim, self.camera, &view, false);
         self.studio.queue.submit([encoder.finish()]);
         self.present(output, reconfigure);
         Ok(())
@@ -1229,7 +1356,7 @@ impl View {
             return Ok(false);
         };
         let color = output.texture.create_view(&Default::default());
-        let encoder = self.studio.encode_stress(stress, &color);
+        let encoder = self.studio.encode_stress(stress, &color, false);
         self.studio.queue.submit([encoder.finish()]);
         self.present(output, reconfigure);
         Ok(true)
@@ -1253,7 +1380,7 @@ pub async fn capture_stress(
 ) -> Result<Vec<u8>, String> {
     let (mut studio, image) = capture_target(width, height).await?;
     let color = image.create_view(&Default::default());
-    let encoder = studio.encode_stress(stress, &color);
+    let encoder = studio.encode_stress(stress, &color, true);
     finish_capture(&studio, &image, encoder, width, height)
 }
 
@@ -1298,7 +1425,7 @@ async fn capture_impl(
         }
         studio.encode_live(sim, left, camera, &view)?
     } else {
-        studio.encode(sim, camera, &view)
+        studio.encode(sim, camera, &view, true)
     };
     finish_capture(&studio, &image, encoder, width, height)
 }

@@ -80,11 +80,128 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
     return v * inverseSqrt(max(dot(v, v), 1e-10));
 }
 
+
+// Shared for the close Sewn view and its fixed-camera stress panels. Fine
+// yarn tone is anchored to rest UV; derivatives suppress texture shimmer.
+struct Differentials {
+    dx: vec3<f32>,
+    dy: vec3<f32>,
+    ux: vec2<f32>,
+    uy: vec2<f32>,
+}
+
+fn sewn_material(s: Surface, n: vec3<f32>, v: vec3<f32>, sun: f32, d: Differentials) -> vec3<f32> {
+    let uv = s.uv_material.xy;
+    let id = s.uv_material.z;
+    let lining = id > 5.4;
+    let cotton = (id > 5.1 && id < 5.4) || id > 5.6;
+    let teal = select(vec3(0.024,0.206,0.265), vec3(0.154,0.078,0.247), lining);
+    let oat = select(vec3(0.55,0.395,0.247), vec3(0.30,0.167,0.17), lining);
+    let dye = select(teal, oat, cotton);
+
+    let warp = safe_unit(d.dx * d.uy.y - d.dy * d.ux.y);
+    let weft = safe_unit(cross(n, warp));
+    let counts = select(vec2(108.0,132.0), vec2(112.0,137.0), cotton);
+    let p = uv * counts;
+    let footprint = (abs(d.ux) + abs(d.uy)) * counts;
+    let a = exp2(-3.6 * footprint.x * footprint.x);
+    let b = exp2(-3.6 * footprint.y * footprint.y);
+    let f = sin(6.2831853 * p.x) * a;
+    let g = sin(6.2831853 * p.y) * b;
+    let yarn = 0.44 * f + 0.40 * g + 0.16 * f * g;
+    let mottling = sin(19.0*uv.x + 2.8*sin(13.0*uv.y)) * sin(29.0*uv.y + 2.1*cos(12.0*uv.x));
+    let weave = 1.0 + select(0.076,0.16,cotton)*yarn + select(0.011,0.027,cotton)*mottling;
+
+    let ex = min(uv.x,1.0-uv.x);
+    let ey = min(uv.y,1.0-uv.y);
+    let edge = min(ex,ey);
+    let width_uv = abs(d.ux) + abs(d.uy);
+    let edge_px = max(select(width_uv.y,width_uv.x,ex < ey),0.0002);
+    let bound_edge = 1.0 - smoothstep(0.019 - edge_px*0.5, 0.023 + edge_px*0.5, edge);
+    let stitch_axis = select(uv.x,uv.y,ex < ey);
+    let stitch_px = max(select(width_uv.x,width_uv.y,ex < ey)*57.0,0.001);
+    let gap = abs(fract(stitch_axis*57.0)-0.5);
+    let dash = (1.0-smoothstep(0.24,0.24+stitch_px,gap))*exp2(-stitch_px*stitch_px);
+    let stitch = (1.0-smoothstep(0.0008,0.0019+edge_px,abs(edge-0.013))) * dash
+        * min(1.0, 0.004/edge_px);
+    let thread = select(vec3(0.53,0.61,0.53),vec3(0.69,0.55,0.37),cotton);
+    let dyed = mix(dye*weave*(1.0-0.24*bound_edge), thread, 0.74*stitch);
+
+    // Broad studio key with a cool low side fill. Only the physical direct
+    // lobe is attenuated by the real shadow in the close view.
+    let key = frame.light.xyz;
+    let fill = normalize(vec3(0.73,0.09,0.68));
+    let broad_key = clamp(0.37 + 0.63*dot(n,key),0.0,1.0);
+    let broad_fill = clamp(0.27 + 0.73*dot(n,fill),0.0,1.0);
+    let shade = 0.23 + 0.65*broad_key*mix(0.52,1.0,sun) + 0.20*broad_fill;
+    let h = safe_unit(v + key);
+    let nh = clamp(dot(n,h),0.0,1.0);
+    let nv = clamp(dot(n,v),0.0,1.0);
+    let ht = dot(h,warp);
+    let hb = dot(h,weft);
+    let broad_strip = exp2(-(4.8 * ht * ht + 16.5 * hb * hb))*pow(nh,7.0);
+    let satin = 0.19*broad_strip*mix(0.70,1.0,sun)
+              + 0.09*pow(nh,28.0)*sun + 0.075*pow(1.0-nv,2.5);
+    let soft_nap = 0.027*pow(nh,4.0) + 0.13*pow(1.0-nv,2.1);
+    return dyed*shade + select(vec3(0.59,0.83,0.91)*satin, vec3(0.82,0.71,0.53)*soft_nap,cotton);
+}
+
+fn report_material(s: Surface, side: f32, d: Differentials) -> vec3<f32> {
+    let id = s.uv_material.z;
+    let uv = s.uv_material.xy;
+    let v = vec3(0.0,0.0,1.0);
+    let n0 = safe_unit(s.normal);
+    let n = select(-n0,n0,n0.z >= 0.0);
+    if (id > 4.5 && id < 5.9) {
+        return sewn_material(s,n,v,1.0,d);
+    }
+    if (id > 8.7) {
+        // The neutral stage plate sits at the actual feet, with small soft
+        // contact hints confined to this non-colliding display prop.
+        let foot = min(abs(uv.x-0.0555),abs(uv.x-0.9445));
+        let d0 = vec2(foot/0.102,(uv.y-0.506)/0.29);
+        let d1 = d0*2.6;
+        let shadow_hint = 0.19*exp(-dot(d0,d0)) + 0.48*exp(-dot(d1,d1));
+        let outer = min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
+        let border = 1.0-smoothstep(0.008,0.033,outer);
+        return (vec3(0.083,0.099,0.114)*mix(0.82,1.03,uv.y) + 0.031*border)*(1.0-shadow_hint);
+    }
+    if (id > 7.8) {
+        let cell = uv * side;
+        let boundary = abs(fract(cell + 0.5) - 0.5);
+        let wire = 1.0-smoothstep(0.002,0.011,min(boundary.x,boundary.y));
+        let outer = min(min(uv.x,1.0-uv.x),min(uv.y,1.0-uv.y));
+        let rim = 1.0-smoothstep(0.0,0.0045,outer);
+        let panel = select(vec3(0.018,0.034,0.050),vec3(0.030,0.026,0.055),id>8.1);
+        let accent = select(vec3(0.074,0.21,0.29),vec3(0.21,0.14,0.34),id>8.1);
+        return panel * mix(0.76,1.26,uv.y) + 0.008*wire + accent*rim;
+    }
+    let l = frame.light.xyz;
+    let h = safe_unit(v+l);
+    let wrap = clamp(0.35+0.65*dot(n,l),0.0,1.0);
+    let soft = 0.17*pow(clamp(dot(n,h),0.0,1.0),16.0);
+    let bare = select(vec3(0.115,0.146,0.176),vec3(0.46,0.27,0.118),id>1.12);
+    let colors = select(bare,vec3(0.50,0.143,0.048),id>5.9);
+    return colors*(0.30+0.71*wrap) + vec3(0.67,0.80,0.92)*soft;
+}
+
+fn output_color(linear: vec3<f32>) -> vec4<f32> {
+    if (frame.eye.w > 0.5) {
+        let rgb = select(12.92*linear, 1.055*pow(max(linear,vec3(0.0)),vec3(1.0/2.4))-0.055,linear>vec3(0.0031308));
+        return vec4(rgb,1.0);
+    }
+    return vec4(linear,1.0);
+}
+
 @fragment fn shade(s: Surface) -> @location(0) vec4<f32> {
     let uv = s.uv_material.xy;
     let id = s.uv_material.z;
+    let d = Differentials(dpdx(s.world),dpdy(s.world),dpdx(uv),dpdy(uv));
     let stress_side = frame.capsule_shape.y;
-    let v = select(safe_unit(frame.eye.xyz - s.world), vec3(0.0, 0.0, 1.0), stress_side > 0.0);
+    if (stress_side > 0.0) {
+        return output_color(report_material(s,stress_side,d));
+    }
+    let v = safe_unit(frame.eye.xyz - s.world);
     let l = frame.light.xyz;
     let h = safe_unit(v + l);
     let n0 = safe_unit(s.normal);
@@ -94,11 +211,8 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
     let nh = max(dot(n, h), 0.0);
     let rim = pow(max(1.0 - nv, 0.0), 3.0);
     let reflected = reflect(-v, n);
-    let geometric_normal = safe_unit(cross(dpdx(s.world), dpdy(s.world)));
-    var sun = 1.0;
-    if (stress_side == 0.0) {
-        sun = visibility(s.world, geometric_normal, id < 0.5);
-    }
+    let geometric_normal = safe_unit(cross(d.dx,d.dy));
+    let sun = visibility(s.world,geometric_normal,id < 0.5);
     let ambient = 0.26 + 0.20 * n.y;
     let key = sun * max(nl, 0.0);
     // Evaluate derivatives in uniform flow. Both the measurement grid and
@@ -107,14 +221,14 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
     let grid_dist = abs(fract(grid_point + 0.5) - 0.5) / max(fwidth(grid_point), vec2(1e-5));
     let grid = 1.0 - smoothstep(0.0, 1.0, min(grid_dist.x, grid_dist.y));
     let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
-    let aa = max(fwidth(edge), 0.0003);
-    let stitch_aa = min(0.1, max(fwidth(uv.x), 0.002));
-    let stitch_axis = select(uv.x, uv.y, min(uv.x, 1.0 - uv.x) < min(uv.y, 1.0 - uv.y));
-    let repeated_stitch = stitch_axis * 64.0;
-    let stitch_pixel = max(fwidth(repeated_stitch), 1e-4);
+    let aa = max(fwidth(edge),0.0003);
+    let stitch_aa = min(0.1,max(fwidth(uv.x),0.002));
     let weave = uv * 160.0;
     let threads = sin(6.283185 * weave.x) * sin(6.283185 * weave.y);
     let filtering = 1.0 - smoothstep(0.12, 0.38, length(fwidth(weave)));
+    if (id > 4.5 && id < 5.9) {
+        return output_color(sewn_material(s,n,v,sun,d));
+    }
     var rgb: vec3<f32>;
     if (id < 0.5) {
         let near = exp(-0.052 * dot(s.world.xz, s.world.xz));
@@ -123,32 +237,16 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
     } else if (id < 1.5) {
         let base = select(vec3(0.185, 0.255, 0.31), vec3(0.51, 0.33, 0.12), id > 1.12);
         rgb = base * (ambient + 0.74 * key) + 0.22 * pow(nh, 36.0) * sun + 0.07 * rim;
-    } else if (id < 2.5 || (id > 4.5 && id < 5.9)) {
-        let sewn = id > 4.5;
-        let lining = id > 5.4;
+    } else if (id < 2.5) {
         // Filtered weave and two fine woven borders are carried in rest UV,
         // not screen coordinates. The soft rim is a preview sheen, not IBL.
         let hem = 1.0 - smoothstep(0.022 - aa, 0.022 + aa, edge);
         let seam_dist = min(abs(edge - 0.013), abs(edge - 0.031));
         let seam = (1.0 - smoothstep(0.0, 0.002 + aa, seam_dist)) * min(1.0, 0.003 / aa);
-        let cotton = select(id > 2.12, (id > 5.1 && id < 5.4) || (id > 5.6), sewn);
-        var dyed = select(vec3(0.025, 0.286, 0.44), vec3(0.51, 0.431, 0.302), cotton);
-        var trim = select(vec3(0.80, 0.625, 0.36), vec3(0.13, 0.097, 0.06), cotton);
-        var thread_mask = seam;
-        if (sewn) {
-            // Both sheets carry matching rest-space stitching, not a
-            // world-space stripe that would slide as the cloth moves.
-            let facing = select(vec3(0.035, 0.285, 0.425), vec3(0.075, 0.29, 0.43), cotton);
-            let backing = select(vec3(0.239, 0.116, 0.334), vec3(0.302, 0.181, 0.346), cotton);
-            dyed = select(facing, backing, lining);
-            trim = vec3(0.79, 0.67, 0.53);
-            let sewn_band = 1.0 - smoothstep(0.0012, aa + 0.0012, abs(edge - 0.015));
-            let needle_gap = abs(fract(repeated_stitch) - 0.5);
-            let dash = (1.0 - smoothstep(0.29, 0.29 + stitch_pixel, needle_gap)) *
-                (1.0 - 0.67 * smoothstep(0.2, 0.9, stitch_pixel));
-            thread_mask = sewn_band * dash;
-        }
-        let base = mix(dyed * (1.0 - 0.56 * hem), trim, thread_mask);
+        let cotton = id > 2.12;
+        let dyed = select(vec3(0.025, 0.286, 0.44), vec3(0.51, 0.431, 0.302), cotton);
+        let trim = select(vec3(0.80, 0.625, 0.36), vec3(0.13, 0.097, 0.06), cotton);
+        let base = mix(dyed * (1.0 - 0.56 * hem), trim, seam);
         let fabric = base * (1.0 + 0.095 * threads * filtering);
         let sheen = select(
             0.30 * rim * (0.38 + 0.62 * sun) + 0.155 * pow(nh, 21.0) * sun,
@@ -184,20 +282,6 @@ fn safe_unit(v: vec3<f32>) -> vec3<f32> {
         let spherical_fill = 0.22 + 0.10 * n.y + 0.96 * key;
         let lobe = 0.28 * pow(nh, 20.0) * sun + 0.065 * rim;
         rgb = metallic * spherical_fill + vec3(0.86, 0.66, 0.42) * lobe;
-    } else {
-        // Two spatially separated report panels; their tints are not
-        // physics diagnostics and do not affect the identical scene lighting.
-        let grid_cell = uv * stress_side;
-        let boundary = abs(fract(grid_cell + 0.5) - 0.5);
-        let wire = 1.0 - smoothstep(0.001, 0.009, min(boundary.x, boundary.y));
-        let outer = 1.0 - smoothstep(0.0, 0.006, edge);
-        let panel = select(vec3(0.027,0.044,0.065), vec3(0.035,0.032,0.067), id > 8.1);
-        let accent = select(vec3(0.14,0.30,0.43), vec3(0.29,0.23,0.47), id > 8.1);
-        rgb = panel + 0.015 * wire + accent * outer;
     }
-    // Most surfaces are sRGB attachments; non-sRGB swapchains need encoding.
-    if (frame.eye.w > 0.5) {
-        rgb = select(12.92 * rgb, 1.055 * pow(max(rgb, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, rgb > vec3(0.0031308));
-    }
-    return vec4(rgb, 1.0);
+    return output_color(rgb);
 }

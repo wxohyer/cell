@@ -54,7 +54,7 @@ impl StressGrid {
         let (stage, props_indices) = stage(Preset::Sewn);
         let first_capsule = stage.iter().position(|v| v.uv_material[2] == 6.0).unwrap();
         let capsule_source = stage[first_capsule..].to_vec();
-        let mut vertices = Vec::with_capacity(2 * count * (stage.len() + 450) + 8);
+        let mut vertices = Vec::with_capacity(2 * count * (stage.len() + 450 + 4) + 8);
         let mut indices = Vec::new();
         let mut tiles = Vec::with_capacity(2 * count);
         let mut max_nodes = 0;
@@ -77,6 +77,18 @@ impl StressGrid {
             indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
             for (i, sim) in stress.sims(lane).enumerate() {
                 let center = tile_center(lane, i, side);
+                // A small backdrop plate under each rail, not collision
+                // geometry. Its UV aligns the two contact hints with the feet.
+                let slab = vertices.len() as u32;
+                for (u, v) in [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)] {
+                    let p = Vec3::new((2.0 * u - 1.0) * 1.55, FLOOR_Y - 0.004, -0.44 + v * 0.8);
+                    vertices.push(Vertex {
+                        position: transformed(p, center, rotation),
+                        normal: (rotation * Vec3::Y).to_array(),
+                        uv_material: [u, v, 9.0],
+                    });
+                }
+                indices.extend([slab, slab + 1, slab + 2, slab, slab + 2, slab + 3]);
                 let first = vertices.len();
                 // The tiled report uses its own flat backdrop, not each
                 // fixture's 80 m floor. The small support stage stays.

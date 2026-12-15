@@ -265,3 +265,18 @@ cargo run --release --locked --manifest-path arena/cloth_lab/Cargo.toml -- \
 ```
 
 日志显示压板底高、果冻包围盒高度和最小有符号四面体体积比；标题显示压缩过程的实时诊断。实验使用现有局部体积约束，保持总量不是每个单元不会变形的保证。
+
+
+## 07 · 四向揉布
+
+窗口按 `7`。从一块 3.1 m × 3.1 m 的布开始，两对侧向压力面错峰收拢并轻微转动，布边先被抬起，褶皱向中心叠合，再由带弧度的上压面揉成团。橙色 / 蓝色鞋标出两组侧向力，悬空虚线标出上压面；它们是压力面的观察标记，不是用可见小鞋当有限宽度碰撞器。
+
+- `R` 重演，空格暂停，暂停时 `N` 单步，右键拖动和滚轮看细节。`M` 切换缎面 / 棉布后重演。该演示不开放拖拽，方便复现同一段外力。
+- 同一张 19×19 布网格由 CPU XPBD 推进；沿用局部布层自碰撞。运动不是预制网格动画，压头是预设轨迹，不模拟机器-布双向受力，不等同于完整 CCD，也不保证所有极端参数下零穿插。
+- 终态仍由压力面保持，不代表撤掉外力后会永久保持布团。
+
+```bash
+cargo run --release --manifest-path arena/cloth_lab/Cargo.toml -- --preset crumple
+cargo run --release --manifest-path arena/cloth_lab/Cargo.toml -- \
+  --preset crumple --steps 310 --capture crumple.png
+```

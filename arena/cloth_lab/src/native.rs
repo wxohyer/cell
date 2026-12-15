@@ -22,7 +22,7 @@ use winit::{
 fn supports_fabric(preset: Preset) -> bool {
     matches!(
         preset,
-        Preset::Drape | Preset::Fold | Preset::Coupled | Preset::Sewn
+        Preset::Drape | Preset::Fold | Preset::Coupled | Preset::Sewn | Preset::Crumple
     )
 }
 
@@ -149,6 +149,7 @@ impl Lab {
                 Preset::Coupled => "05 果冻落布 / 双向接触关",
                 Preset::Sewn if self.sim.collider_enabled() => "06 缝合布帘 / 胶囊接触开",
                 Preset::Sewn => "06 缝合布帘 / 胶囊接触关",
+                Preset::Crumple => "07 揉布 / 四向挤压",
             };
             let mode = if self.paused { "暂停" } else { "运行" };
             let mut extra = self
@@ -170,6 +171,9 @@ impl Lab {
             if let Some(target) = self.sim.pressure_target() {
                 extra.push_str(&format!(" · 充气目标 {:.0}%", target * 100.0));
             }
+            if let Some(phase) = self.sim.crumple_phase() {
+                extra.push_str(&format!(" · {phase}"));
+            }
             if self.sim.preset() == Preset::Sewn {
                 extra.push_str(if self.sim.self_contact_enabled() {
                     " · 层间接触开"
@@ -187,6 +191,8 @@ impl Lab {
             let preset = self.sim.preset();
             let pointer = if self.gpu_active {
                 "右拖视角"
+            } else if preset == Preset::Crumple {
+                "右拖视角 · 滚轮缩放"
             } else {
                 "左拖抓取 / 右拖视角"
             };
@@ -204,14 +210,14 @@ impl Lab {
                 _ => "",
             };
             window.set_title(&format!(
-                "Cell · Cloth Lab | {name} | {pointer} · Space 暂停 · N 暂停时单步{fabric}{scene_keys} | {mode} · {backend} · t={:.2}s{extra} · 1–6 场景 · R 重置",
+                "Cell · Cloth Lab | {name} | {pointer} · Space 暂停 · N 暂停时单步{fabric}{scene_keys} | {mode} · {backend} · t={:.2}s{extra} · 1–7 场景 · R 重置",
                 self.ticks as f64 / 60.0
             ));
         }
     }
 
     fn begin_grab(&mut self) {
-        if self.gpu_active {
+        if self.gpu_active || self.sim.preset() == Preset::Crumple {
             return;
         }
         let (Some(cursor), Some(view)) = (self.cursor, &self.view) else {
@@ -259,6 +265,7 @@ impl Lab {
             KeyCode::Digit4 => self.switch_scene(Preset::Airbag),
             KeyCode::Digit5 => self.switch_scene(Preset::Coupled),
             KeyCode::Digit6 => self.switch_scene(Preset::Sewn),
+            KeyCode::Digit7 => self.switch_scene(Preset::Crumple),
             KeyCode::KeyV if self.sim.preset() == Preset::Jelly => {
                 self.end_drag();
                 self.sim

@@ -2,13 +2,14 @@
 //! streamed into one persistent indexed mesh shared by the two GPU passes.
 //! The optional live GPU path shares those passes but fills the same geometry
 //! layout in compute directly from the solver's resident particles.
+mod crumple_rig;
 mod stress_grid;
 use self::stress_grid::StressGrid;
 use crate::gpu_solver::{GpuCloth, PARTICLE_STRIDE};
 use crate::sim::{
-    COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, CapsulePose, FLOOR_Y, Fabric, JELLY_PLATEN_HALF_EXTENT,
-    JELLY_PLATEN_THICKNESS, Preset, SEWN_HALF_WIDTH, SEWN_RAIL_Y, SEWN_SIDE, SPHERE_CENTER,
-    SPHERE_RADIUS, Simulation,
+    COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, CapsulePose, CrumpleJaw, FLOOR_Y, Fabric,
+    JELLY_PLATEN_HALF_EXTENT, JELLY_PLATEN_THICKNESS, Preset, SEWN_HALF_WIDTH, SEWN_RAIL_Y,
+    SEWN_SIDE, SPHERE_CENTER, SPHERE_RADIUS, Simulation,
 };
 use crate::stress::StressComparison;
 use glam::{
@@ -79,6 +80,12 @@ impl Camera {
                 elevation: 0.22,
                 distance: 5.93,
                 target: Vec3::new(0.0, 1.34, -0.10),
+            },
+            Preset::Crumple => Self {
+                azimuth: 0.62,
+                elevation: 0.57,
+                distance: 6.13,
+                target: Vec3::new(0.0, 0.34, 0.0),
             },
             _ => Self::default(),
         }
@@ -570,6 +577,12 @@ impl DrawMesh {
         let first = vertices.len() as u32;
         vertices.extend_from_slice(dynamic);
         indices.extend(sim.triangles.iter().flatten().map(|&i| first + i));
+        if let Some((jaws, roof)) = sim.crumple_jaws().zip(sim.crumple_cap_y()) {
+            let (rig, rig_indices) = crumple_rig::geometry(jaws, roof);
+            let offset = vertices.len() as u32;
+            vertices.extend_from_slice(&rig);
+            indices.extend(rig_indices.iter().map(|i| offset + i));
+        }
         Self {
             vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("cloth lab vertex stream"),
@@ -593,6 +606,7 @@ struct Mesh {
     draw: DrawMesh,
     dynamic: Vec<Vertex>,
     normals: Vec<Vec3>,
+    rig_pose: Option<([CrumpleJaw; 4], f32)>,
     uploaded: bool,
 }
 impl Mesh {
@@ -606,14 +620,17 @@ impl Mesh {
             draw,
             dynamic,
             normals: vec![Vec3::ZERO; sim.positions.len()],
+            rig_pose: sim.crumple_jaws().zip(sim.crumple_cap_y()),
             uploaded: false,
         }
     }
     fn upload(&mut self, queue: &wgpu::Queue, sim: &Simulation) -> bool {
         let first_material = display_material(sim, 0);
+        let rig_pose = sim.crumple_jaws().zip(sim.crumple_cap_y());
         // A camera-only redraw reuses the world-space lighting pass. A
         // fabric switch is still a change, even before the first solver tick.
         if self.uploaded
+            && self.rig_pose == rig_pose
             && self
                 .dynamic
                 .first()
@@ -643,6 +660,18 @@ impl Mesh {
             u64::from(self.draw.first) * size_of::<Vertex>() as u64,
             bytemuck::cast_slice(&self.dynamic),
         );
+        if self.rig_pose != rig_pose
+            && let Some((jaws, roof)) = rig_pose
+        {
+            let (rig, _) = crumple_rig::geometry(jaws, roof);
+            let offset = u64::from(self.draw.first) + self.dynamic.len() as u64;
+            queue.write_buffer(
+                &self.draw.vertices,
+                offset * size_of::<Vertex>() as u64,
+                bytemuck::cast_slice(&rig),
+            );
+        }
+        self.rig_pose = rig_pose;
         self.uploaded = true;
         true
     }
@@ -1168,7 +1197,10 @@ impl Studio {
         color: &wgpu::TextureView,
         export: bool,
     ) -> wgpu::CommandEncoder {
-        self.prepare_quality(sim.preset() == Preset::Sewn && (export || !self.software_raster));
+        self.prepare_quality(
+            matches!(sim.preset(), Preset::Sewn | Preset::Crumple)
+                && (export || !self.software_raster),
+        );
         if self
             .mesh
             .as_ref()
@@ -1181,6 +1213,9 @@ impl Studio {
             .get_or_insert_with(|| Mesh::new(&self.device, sim));
         let changed = mesh.upload(&self.queue, sim);
         let mut frame = Frame::new(camera, self.size, self.srgb, sim.capsule_pose());
+        if sim.preset() == Preset::Crumple {
+            frame.capsule_shape[2] = 2.0;
+        }
         if let Some(y) = sim.jelly_platen_y() {
             // A platen and capsule are mutually exclusive. Reuse the
             // already tracked Y uniform, including the shadow cache key.

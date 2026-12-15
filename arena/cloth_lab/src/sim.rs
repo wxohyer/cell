@@ -4,9 +4,11 @@ use glam::Vec3;
 
 mod airbag;
 mod coupled;
+mod crumple;
 mod jelly_press;
 mod sewn;
 pub use coupled::{COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, COUPLED_SIDE};
+pub use crumple::{CRUMPLE_SIDE, CrumpleJaw};
 pub use jelly_press::{JELLY_PLATEN_HALF_EXTENT, JELLY_PLATEN_THICKNESS};
 pub use sewn::{
     CapsulePose, SEWN_CAPSULE_HALF_SEGMENT, SEWN_CAPSULE_RADIUS, SEWN_HALF_WIDTH, SEWN_RAIL_Y,
@@ -30,6 +32,7 @@ pub enum Preset {
     Airbag,
     Coupled,
     Sewn,
+    Crumple,
 }
 
 impl Preset {
@@ -39,6 +42,7 @@ impl Preset {
             Self::Fold => Some(FOLD_SIDE),
             Self::Coupled => Some(COUPLED_SIDE),
             Self::Sewn => Some(SEWN_SIDE),
+            Self::Crumple => Some(CRUMPLE_SIDE),
             Self::Jelly | Self::Airbag => None,
         }
     }
@@ -209,6 +213,7 @@ impl Simulation {
             Preset::Airbag => sim.airbag(),
             Preset::Coupled => sim.coupled(enable_contact),
             Preset::Sewn => sim.sewn(enable_contact),
+            Preset::Crumple => sim.crumple(enable_contact),
             Preset::Fold => {
                 sim.sheet(FOLD_SIDE);
                 if enable_contact {
@@ -245,7 +250,8 @@ impl Simulation {
     }
 
     pub fn self_contact_enabled(&self) -> bool {
-        matches!(self.preset, Preset::Fold | Preset::Sewn) && self.self_contact.is_some()
+        matches!(self.preset, Preset::Fold | Preset::Sewn | Preset::Crumple)
+            && self.self_contact.is_some()
     }
 
     pub fn capsule_pose(&self) -> Option<CapsulePose> {
@@ -407,6 +413,8 @@ impl Simulation {
             .collider_enabled()
             .then(|| (sewn::capsule_pose_at(next), sewn::capsule_pose_at(at)));
         let sphere = self.preset == Preset::Drape;
+        let jaws = (self.preset == Preset::Crumple)
+            .then(|| (crumple::jaws_at(next), crumple::pad_y_at(next)));
         let platen = self
             .jelly_press_enabled
             .then(|| jelly_press::platen_y(next));
@@ -484,6 +492,9 @@ impl Simulation {
                 if let Some(y) = platen {
                     jelly_press::project_platen(p, old, y);
                 }
+                if let Some((jaws, pad_y)) = &jaws {
+                    crumple::project_jaws(p, old, jaws, *pad_y);
+                }
                 let depth = FLOOR_Y + if cloth_vertex(i) { SHELL } else { 0.0 } - p.y;
                 if depth > 0.0 {
                     contact(p, old, Vec3::Y, depth, 0.32);
@@ -511,6 +522,9 @@ impl Simulation {
                 }
                 if let Some((pose, prev)) = capsule {
                     sewn::project_capsule(p, old, pose, prev);
+                }
+                if let Some((jaws, pad_y)) = &jaws {
+                    crumple::project_jaws(p, old, jaws, *pad_y);
                 }
                 let depth = FLOOR_Y + if cloth_vertex(i) { SHELL } else { 0.0 } - p.y;
                 if depth > 0.0 {

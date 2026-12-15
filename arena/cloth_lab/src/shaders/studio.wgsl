@@ -300,7 +300,8 @@ fn output_color(linear: vec3<f32>) -> vec4<f32> {
     let rim = pow(max(1.0 - nv, 0.0), 3.0);
     let reflected = reflect(-v, n);
     let geometric_normal = safe_unit(cross(d.dx,d.dy));
-    let showroom = frame.capsule_shape.z > 0.5;
+    let crumple = frame.capsule_shape.z > 1.5;
+    let showroom = frame.capsule_shape.z > 0.5 && !crumple;
     let deck = showroom && id > 9.45;
     // Lift the planar receiver a few millimeters for comparison only. The
     // unchanged deck geometry still casts onto the floor.
@@ -335,18 +336,34 @@ fn output_color(linear: vec3<f32>) -> vec4<f32> {
         let card = studio_card(reflected,l,vec2(0.35,0.48));
         return output_color(base*(0.32+0.68*sun)+vec3(0.67,0.79,0.94)*(0.14*card+0.06*rim));
     }
+    if (crumple && id > 9.99) {
+        let steel = vec3(0.155,0.185,0.222) * (0.32+0.68*sun) + 0.07 * rim;
+        if (id < 10.25) {
+            return output_color(steel * select(1.0,0.58,id > 10.1));
+        }
+        let amber = vec3(1.0,0.39,0.086);
+        let cyan = vec3(0.27,0.73,0.93);
+        return output_color(select(amber,cyan,id > 10.45)*select(0.83,0.42,id > 10.7));
+    }
     var rgb: vec3<f32>;
     if (id < 0.5) {
         let near = exp(-0.052 * dot(s.world.xz, s.world.xz));
         let ground = vec3(0.15, 0.189, 0.235) + 0.022 * grid;
         rgb = mix(vec3(0.027, 0.040, 0.063), ground * (0.36 + 0.64 * sun), near);
-        if (showroom) {
+        if (showroom || crumple) {
             let pool = exp(-0.16 * dot(s.world.xz * vec2(0.78,1.0),s.world.xz * vec2(0.78,1.0)));
             let horizon = smoothstep(0.02,0.31,abs(v.y));
             let studio_floor = vec3(0.016,0.022,0.033) + horizon*vec3(0.010,0.013,0.020)
                 + pool*vec3(0.102,0.116,0.137)*(0.23+0.77*sun);
             let range = dot(s.world.xz,s.world.xz);
             rgb = mix(vec3(0.027,0.040,0.063),studio_floor,exp(-0.0065*range));
+            if (crumple) {
+                let radial = sqrt(range);
+                let ring = 1.0-smoothstep(0.005,0.016,abs(radial-1.89));
+                let halo = exp(-1.4*range);
+                rgb += vec3(0.055,0.081,0.12)*ring*(0.38+0.62*sun);
+                rgb += vec3(0.018,0.024,0.032)*halo*sun;
+            }
         }
     } else if (id < 1.5) {
         let base = select(vec3(0.185, 0.255, 0.31), vec3(0.51, 0.33, 0.12), id > 1.12);

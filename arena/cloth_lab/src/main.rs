@@ -127,6 +127,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<Mode>, Strin
                     Some("airbag") => Preset::Airbag,
                     Some("coupled") => Preset::Coupled,
                     Some("sewn") => Preset::Sewn,
+                    Some("crumple") => Preset::Crumple,
                     _ => {
                         return Err(
                             "preset must be drape, jelly, fold, airbag, coupled, or sewn".into(),
@@ -412,7 +413,7 @@ fn run() -> Result<(), String> {
     match options(std::env::args().skip(1))? {
         None => {
             println!(
-                "cloth_lab [--preset drape|jelly|fold|airbag|coupled|sewn] [--fabric satin|cotton] [--backend cpu|gpu|compare | --live-gpu] [--steps N] [--capture output.png] [--no-self-contact | --no-coupling | --no-layer-contact] [--no-collider] [--pressure-ratio 0.60..1.45 | --jelly-press] [--window-frames N]"
+                "cloth_lab [--preset drape|jelly|fold|airbag|coupled|sewn|crumple] [--fabric satin|cotton] [--backend cpu|gpu|compare | --live-gpu] [--steps N] [--capture output.png] [--no-self-contact | --no-coupling | --no-layer-contact] [--no-collider] [--pressure-ratio 0.60..1.45 | --jelly-press] [--window-frames N]"
             );
             println!(
                 "1–6 preset • H contact on/off • J sewn collider • Up/Down airbag target • Space pause • N single step • R reset • M fabric • G drape backend • C camera"
@@ -607,6 +608,33 @@ mod tests {
         assert!(parse("--backend gpu --steps 241").is_err());
         assert!(parse("--no-self-contact").is_err());
         assert!(parse("--preset fold --no-self-contact").is_ok());
+    }
+
+    #[test]
+    fn crumple_preset_opens_in_window_and_cpu_capture_keeps_contacts() {
+        assert!(matches!(
+            parse("--preset crumple"),
+            Ok(Some(Mode::Window(
+                Scene {
+                    preset: Preset::Crumple,
+                    ..
+                },
+                None,
+                false
+            )))
+        ));
+        let Ok(Some(Mode::Headless {
+            scene,
+            backend: Backend::Cpu,
+            steps: 310,
+            image: Some(_),
+        })) = parse("--preset crumple --steps 310 --capture crumple.png")
+        else {
+            panic!("invalid crumple capture options")
+        };
+        assert!(scene.simulation().self_contact_enabled());
+        assert!(parse("--preset crumple --backend gpu").is_err());
+        assert!(parse("--preset crumple --no-self-contact").is_err());
     }
 
     #[test]

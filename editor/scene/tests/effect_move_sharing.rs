@@ -119,6 +119,7 @@ fn verify_moves(
         frozen_bytes
     );
     assert!(ProjectDocumentPageSplice::between(&initial_pages, pages).is_empty());
+    verify_structural_sharing(ids, adapter, asset, &kind, initial_pages, &target);
     clones
 }
 
@@ -184,4 +185,125 @@ fn spatial_document(
         slot: BehaviorSlot::default(),
     });
     (scene, root, target)
+}
+
+// Share the isolated process with the move probe. A process-wide capture must
+// not overlap a sibling test materializing a reference document.
+fn verify_structural_sharing(
+    ids: &mut SequenceIdGenerator,
+    adapter: &dyn ProjectDomainAdapter,
+    asset: AssetId,
+    kind: &AssetKind,
+    mut pages: ProjectDocumentPages,
+    first: &SemanticRef,
+) {
+    use blueprint_definition::{NodeData, NodeTemplate};
+    use blueprint_editor::{graph_semantic_ref, parse_node_target, pin_semantic_ref};
+    use cell_semantics::{SemanticActionRequest, SemanticChange};
+    use std::collections::BTreeMap;
+
+    adapter.prepare_environment(&mut FixtureBudget).unwrap();
+    let frozen = adapter.open_document_pages(asset, kind, &pages).unwrap();
+    let initial = frozen.encode();
+    let mut root = frozen.clone();
+    let (_, scope, first_id) = parse_node_target(first).unwrap();
+    let graph = graph_semantic_ref(asset.into_raw(), scope);
+    let number = NodeData::new(first_id, NodeTemplate::Float);
+    let output = pin_semantic_ref(asset.into_raw(), scope, first_id, number.pins[0]);
+    let project = ids.generate();
+    let session = ids.generate();
+    let capture = DefinitionWorkCapture::start();
+    let mut step = 0;
+    let mut apply = |operation, target, arguments| {
+        let request = SemanticActionRequest {
+            request_id: ids.generate(),
+            target,
+            operation: n(operation),
+            expected_revision: Some(step),
+            dry_run: false,
+            arguments,
+        };
+        let context = ProjectDomainPrepareContext::new(
+            project,
+            asset,
+            ids.generate(),
+            ProjectEditCursor {
+                session,
+                seq: step + 1,
+            },
+        );
+        let change = adapter
+            .prepare_document_page_changes(asset, step, &root, &pages, &request, &context)
+            .unwrap();
+        assert!(!change.splices.is_empty(), "{kind:?} {operation}");
+        assert!(!change.result.reverse_diff.changes.is_empty());
+        apply_splices_to_pages(&mut pages, change.splices);
+        root = change.candidate;
+        step += 1;
+        change.result.diff
+    };
+    for _ in 0..4 {
+        let created = apply(
+            "blueprint.node_create",
+            graph.clone(),
+            BTreeMap::from([
+                (
+                    n("blueprint.node_kind"),
+                    SemanticValue::Text("blueprint.math.add".into()),
+                ),
+                (n("blueprint.position_x"), SemanticValue::Number(1.0)),
+                (n("blueprint.position_y"), SemanticValue::Number(2.0)),
+            ]),
+        );
+        let new_ref = created
+            .changes
+            .iter()
+            .find_map(|change| match change {
+                SemanticChange::NodeAdded { node }
+                    if parse_node_target(&node.reference).is_some() =>
+                {
+                    Some(node.reference.clone())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let (_, _, id) = parse_node_target(&new_ref).unwrap();
+        let input = pin_semantic_ref(
+            asset.into_raw(),
+            scope,
+            id,
+            NodeData::new(id, NodeTemplate::Add).pins[0],
+        );
+        let connect = || {
+            BTreeMap::from([(
+                n("blueprint.target_pin"),
+                SemanticValue::Reference(Box::new(input.clone())),
+            )])
+        };
+        apply("blueprint.pin_connect", output.clone(), connect());
+        apply("blueprint.pin_disconnect", input.clone(), BTreeMap::new());
+        apply("blueprint.pin_connect", output.clone(), connect());
+        apply(
+            "blueprint.nodes_delete",
+            graph.clone(),
+            BTreeMap::from([(
+                n("blueprint.nodes"),
+                SemanticValue::List(vec![SemanticValue::Reference(Box::new(new_ref))]),
+            )]),
+        );
+    }
+    capture.stop();
+    let work = capture.snapshot();
+    println!("{kind:?}: {step} structural commands, {work:?}");
+    assert_eq!((work.full_clone_calls, work.full_validate_calls), (0, 0));
+    assert_eq!(root.encoded_size_upper_bound(), initial.len());
+    assert!(root.encode() == initial);
+    assert!(frozen.encode() == initial);
+    assert!(
+        adapter
+            .open_document_pages(asset, kind, &pages)
+            .unwrap()
+            .encode()
+            == initial
+    );
 }

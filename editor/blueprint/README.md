@@ -41,7 +41,8 @@ Shared 图在实际 Library 来源编辑。编辑器状态不能单独充当作�
 以单图为组，大图拓扑修改可能写入该组的多个页。
 
 独立 Program 与 Scene、Prefab、Effect 的内嵌图共用[节点页更新器](src/document_pages/graph_updates.rs)。
-独立 Program 提供领域命令已确定的变更，内嵌图从验证后的前后记录提取变更。按稳定身份归并
+独立 Program 提供领域命令已确定的变更。已建索引的内嵌图通过[内联编辑](src/document_pages/inline.rs)
+从同一候选根取得正反 Diff 与变更记录键，其他路径比较已验证的前后记录。按稳定身份归并
 同页多个图的修改，保留原节点顺序号的空位，只拆分改动后的超限组。字段比较由
 [作者定义](../../blueprint_definition/src/data/author_equality.rs)提供，包含浮点正负零和复合值。
 页更新器不按节点模板或外部库身份选择算法。

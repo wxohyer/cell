@@ -1,14 +1,6 @@
 use super::*;
 use blueprint_definition::{BlueprintDefinition, ConnectionData};
 
-struct FixtureBudget;
-
-impl ProjectDomainPreparationBudget for FixtureBudget {
-    fn reserve(&mut self, _: u64, _: u64, _: u64) -> Result<(), ProjectCommandError> {
-        Ok(())
-    }
-}
-
 #[test]
 fn paging_effect_structure_preserves_unaffected_node_pages() {
     let mut ids = SequenceIdGenerator::new(990_000);
@@ -248,7 +240,7 @@ fn exercise_structure<R: Clone, L: Clone>(
         }
         let expected = encode(attachment.clone());
         assert!(candidate == expected, "{kind:?} step {step} working bytes");
-        assert!(changes.candidate.encoded_size_upper_bound() >= expected.len());
+        assert_eq!(changes.candidate.encoded_size_upper_bound(), expected.len());
         let before_snapshot = adapter
             .query_snapshot_with_project(project, asset, &before, revision)
             .unwrap();
@@ -271,6 +263,7 @@ fn exercise_structure<R: Clone, L: Clone>(
                                 | "scene.attachment"
                                 | "prefab.attachment"
                                 | "effect.document"
+                                | "behavior.node_order"
                         ),
                         "{kind:?} step {step} {action} reverse={backward}: full record {property}"
                     );
@@ -302,12 +295,89 @@ fn exercise_structure<R: Clone, L: Clone>(
                 !matches!(change, SemanticChange::PropertyChanged { property, .. } if matches!(
                     property.as_str(),
                     "behavior.omitted_large_values" | "behavior.graph_record_bytes"
-                    | "effect.document"
+                    | "effect.document" | "behavior.node_order"
                 ))
             }) {
+                if let SemanticChange::NodeAdded { node } = expected_change {
+                    let mut expected_node = node.clone();
+                    expected_node.relations.retain(|relation| {
+                        if relation.kind.as_str() == "blueprint.connected_to" {
+                            assert!(actual.changes.contains(&SemanticChange::RelationAdded {
+                                relation: relation.clone(),
+                            }));
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    let actual_node = actual
+                        .changes
+                        .iter()
+                        .find_map(|change| match change {
+                            SemanticChange::NodeAdded { node }
+                                if node.reference == expected_node.reference =>
+                            {
+                                Some(node)
+                            }
+                            _ => None,
+                        })
+                        .expect("missing node or pin row");
+                    let mut actual_node = actual_node.clone();
+                    // Prefab query rows expose operation IDs as display labels.
+                    for node in [&mut actual_node, &mut expected_node] {
+                        for affordance in &mut node.affordances {
+                            assert!(!affordance.label.is_empty());
+                            affordance.label = affordance.operation.as_str().to_owned();
+                            for parameter in &mut affordance.parameters {
+                                assert!(!parameter.label.is_empty());
+                                parameter.label = parameter.name.as_str().to_owned();
+                            }
+                        }
+                    }
+                    assert_eq!(
+                        actual_node, expected_node,
+                        "{kind:?} step {step} {action} reverse={backward}"
+                    );
+                    continue;
+                }
                 assert!(
                     actual.changes.contains(expected_change),
                     "{kind:?} step {step} {action} reverse={backward}: missing {expected_change:?}"
+                );
+            }
+            if action != "move" {
+                let (rows, affected, removed) = if action == "delete" {
+                    (
+                        &inline(&mut before_attachment).graphs[0].data.nodes,
+                        node,
+                        true,
+                    )
+                } else {
+                    (
+                        &inline(&mut attachment).graphs[0].data.nodes,
+                        created.unwrap(),
+                        false,
+                    )
+                };
+                let index = rows.iter().position(|row| row.id == affected).unwrap();
+                let previous = index.checked_sub(1).map(|i| rows[i].id);
+                let next = rows.get(index + 1).map(|row| row.id);
+                let anchor = Some(SemanticValue::Text(
+                    serde_json::json!({"previous": previous, "next": next}).to_string(),
+                ));
+                let (before, after) = if removed != backward {
+                    (anchor, None)
+                } else {
+                    (None, anchor)
+                };
+                assert!(
+                    actual.changes.contains(&SemanticChange::PropertyChanged {
+                        target: node_semantic_ref(asset.into_raw(), scope, affected),
+                        property: n("behavior.node_order_anchor"),
+                        before,
+                        after,
+                    }),
+                    "{kind:?} step {step} reverse={backward}: missing exact order anchor"
                 );
             }
             if action == "move" {

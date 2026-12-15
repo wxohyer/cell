@@ -516,7 +516,7 @@ mod working_prepare_and_state;
 mod working_projection;
 
 use open_state::{capture_definition_candidate, open, open_root};
-use working_moves::requested_move_rows;
+pub(crate) use working_moves::requested_move_rows;
 use working_prepare_and_state::plan_node_resize;
 
 #[cfg(test)]

@@ -158,7 +158,11 @@ fn decode_effect_shell_group(
         EFFECT_PAGE_VERSION,
         MAX_DESCRIPTOR_BYTES,
     )?;
-    serde_json::from_slice(&payload).map_err(invalid)
+    let effect = serde_json::from_slice(&payload).map_err(invalid)?;
+    if serde_json::to_vec(&effect).map_err(invalid)? != payload.as_ref() {
+        return Err(invalid("Effect shell page is not canonical"));
+    }
+    Ok(effect)
 }
 
 fn encode_effect_pages(
@@ -180,14 +184,17 @@ fn encode_effect_pages(
     Ok(pages)
 }
 
-fn estimated_canonical_upper(pages: &ProjectDocumentPages) -> usize {
-    let raw: usize = pages
-        .groups
-        .iter()
-        .flat_map(|g| g.chunks.iter())
-        .map(Vec::len)
-        .sum();
-    raw.saturating_mul(3).clamp(raw, MAX_DESCRIPTOR_BYTES)
+fn canonical_len(document: &AssetDocument) -> Result<usize, ProjectCommandError> {
+    document
+        .encode()
+        .map(|bytes| bytes.len())
+        .map_err(|error| match error {
+            cell_3d::asset::AssetError::Budget => ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "canonical Effect exceeds body limit",
+            ),
+            error => invalid(error),
+        })
 }
 
 fn update_effect_attachment_pages(
@@ -229,7 +236,10 @@ fn update_effect_shell_pages(
     after: &EffectAsset,
     pages: &ProjectDocumentPages,
 ) -> Result<ProjectDocumentPages, ProjectCommandError> {
-    if before.attachment == after.attachment {
+    // PartialEq treats +0 and -0 as equal, but their persisted records differ.
+    if serde_json::to_vec(&before.attachment).map_err(invalid)?
+        == serde_json::to_vec(&after.attachment).map_err(invalid)?
+    {
         let mut updated = pages.clone();
         updated.groups[0] = encode_effect_shell_group(asset, after)?;
         updated.validate_payload_extent(MAX_DESCRIPTOR_BYTES)?;
@@ -590,6 +600,8 @@ fn try_fast_node_move(
         asset,
         revision,
         before_def,
+        source_state.encoded_upper,
+        MAX_DESCRIPTOR_BYTES,
         request,
     )?
     else {
@@ -620,11 +632,19 @@ fn try_fast_node_move(
         .iter_mut()
         .find(|g| g.id == fast.graph_id)
         .expect("verified move graph");
-    for (node_id, pres) in fast.updates {
-        graph.data.presentation.nodes.insert(node_id, pres);
+    for (node_id, pres) in &fast.updates {
+        graph.data.presentation.nodes.insert(*node_id, pres.clone());
     }
-    let updated = update_effect_attachment_pages(asset, after_effect, pages)?;
-    let encoded_upper = estimated_canonical_upper(&updated);
+    let updated = match crate::embedded_blueprint_pages::update_move_pages(
+        asset,
+        EFFECT_EMBEDDED_LAYOUT,
+        pages,
+        &fast,
+    )? {
+        Some(updated) => updated,
+        None => update_effect_attachment_pages(asset, after_effect, pages)?,
+    };
+    let encoded_upper = fast.encoded_len;
     let splices = ProjectDocumentPageSplice::between(pages, updated);
     Ok(Some(ProjectDocumentPageChanges {
         candidate: Arc::new(EffectWorking {
@@ -664,6 +684,7 @@ impl ProjectDomainAdapter for EffectAdapter {
         let AssetData::Effect(effect) = &document.data else {
             unreachable!()
         };
+        canonical_len(&document)?;
         encode_effect_pages(asset, effect, &[])
     }
 
@@ -693,9 +714,8 @@ impl ProjectDomainAdapter for EffectAdapter {
         effect.validate_committed().map_err(invalid)?;
         effect_behavior::validate_host(Some(asset), &effect)?;
         let document = AssetDocument::new(AssetData::Effect(effect));
-        document.validate().map_err(invalid)?;
+        let encoded_upper = canonical_len(&document)?;
         let references = effect_references(&document);
-        let encoded_upper = estimated_canonical_upper(pages);
         Ok(Arc::new(EffectWorking {
             owner: asset,
             document,
@@ -723,6 +743,13 @@ impl ProjectDomainAdapter for EffectAdapter {
         );
         let changes =
             self.prepare_document_page_changes(asset, revision, source, pages, request, &context)?;
+        if changes.splices.is_empty() {
+            return Ok(ProjectDocumentPageEdit {
+                candidate: changes.candidate,
+                result: changes.result,
+                replacement: None,
+            });
+        }
         if changes.splices.len() == 1
             && changes.splices[0].remove == 1
             && changes.splices[0].insert.len() == 1
@@ -819,14 +846,7 @@ impl ProjectDomainAdapter for EffectAdapter {
                     });
                 }
                 let references = effect_references(&after_doc);
-                let mut next_pages = pages.clone();
-                for splice in splices.iter().rev() {
-                    next_pages.groups.splice(
-                        splice.start..splice.start + splice.remove,
-                        splice.insert.clone(),
-                    );
-                }
-                let encoded_upper = estimated_canonical_upper(&next_pages);
+                let encoded_upper = canonical_len(&after_doc)?;
                 return Ok(ProjectDocumentPageChanges {
                     candidate: Arc::new(EffectWorking {
                         owner: asset,
@@ -865,7 +885,10 @@ impl ProjectDomainAdapter for EffectAdapter {
             let AssetData::Effect(after_effect) = &after_doc.data else {
                 unreachable!()
             };
-            if before_effect == after_effect {
+            if before_effect == after_effect
+                && source_state.document.encode().map_err(invalid)?
+                    == after_doc.encode().map_err(invalid)?
+            {
                 return Err(invalid("Effect definition unchanged"));
             }
             effect_behavior::validate_host(Some(asset), after_effect)?;
@@ -880,7 +903,7 @@ impl ProjectDomainAdapter for EffectAdapter {
             let reverse_diff =
                 diff_complete_snapshots(&after_snapshot, &before_snapshot).map_err(invalid)?;
             let updated = update_effect_shell_pages(asset, before_effect, after_effect, pages)?;
-            let encoded_upper = estimated_canonical_upper(&updated);
+            let encoded_upper = canonical_len(&after_doc)?;
             let splices = ProjectDocumentPageSplice::between(pages, updated);
             let references = effect_references(&after_doc);
             Ok(ProjectDocumentPageChanges {

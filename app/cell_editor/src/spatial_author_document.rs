@@ -617,6 +617,10 @@ impl SpatialAuthorView {
         effect: bool,
         open_hint: Option<&str>,
     ) {
+        // The cache describes the installed form, including its operation presets.
+        let Some(local_form) = self.local_form else {
+            return;
+        };
         let changed = self.local_context != context || self.effect != effect;
         self.effect = effect;
         self.local_context = context;
@@ -689,9 +693,6 @@ impl SpatialAuthorView {
                 "获取实体"
             });
             form.sync_controls(effect, writable && context.is_some());
-        };
-        let Some(local_form) = self.local_form else {
-            return;
         };
         if changed {
             ui.runtime_mut()

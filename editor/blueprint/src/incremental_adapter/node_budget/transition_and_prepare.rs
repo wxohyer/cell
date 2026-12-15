@@ -821,16 +821,40 @@ pub(crate) fn resource_create_upper(
     if request.operation.as_str() != "blueprint.library_call_create" {
         return Ok(None);
     }
+    let request = common_field_cost::request_native(request)?
+        .ok_or_else(|| invalid("resource creation requires flat bounded request"))?;
+    complete_upper(source, request, wire, false).map(Some)
+}
+
+/// Group presentation and extraction may change topology, declarations and multiple
+/// graphs. Only quote the complete image after the incremental producer declined.
+pub(crate) fn complete_graph_upper(
+    source: &dyn ProjectDomainWorkingState,
+    request: &SemanticActionRequest,
+    wire: u64,
+) -> Result<cell_project::ProjectDomainFullActionUpperBound, ProjectCommandError> {
+    complete_upper(
+        source,
+        native(request, true)?,
+        wire,
+        request.operation.as_str() == "behavior.function_extract",
+    )
+}
+
+fn complete_upper(
+    source: &dyn ProjectDomainWorkingState,
+    request: u64,
+    wire: u64,
+    extract: bool,
+) -> Result<cell_project::ProjectDomainFullActionUpperBound, ProjectCommandError> {
     let state = source
         .as_any()
         .and_then(|v| v.downcast_ref::<Working>())
-        .ok_or_else(|| invalid("resource creation owning root missing"))?;
+        .ok_or_else(|| invalid("complete Program owning root missing"))?;
     let mul = |a: u64, b: u64| {
         a.checked_mul(b)
-            .ok_or_else(|| invalid("resource creation bound overflow"))
+            .ok_or_else(|| invalid("complete Program bound overflow"))
     };
-    let request = common_field_cost::request_native(request)?
-        .ok_or_else(|| invalid("resource creation requires flat bounded request"))?;
     let output = sum(&[state.encoded_upper_bound as u64, mul(wire, 24)?, 4096])?;
     let (node_row, pin_row) = state
         .base
@@ -844,9 +868,21 @@ pub(crate) fn resource_create_upper(
         mul(pin_row, state.indexes().live_pin_count() as u64)?,
         mul(state.encoded_upper_bound as u64, 16)?,
     ])?;
+    // Extraction may introduce a parameter node and corresponding call/entry
+    // pins for each boundary pin. Include those rows in addition to source rows.
+    let generated = if extract {
+        let pins = state.indexes().live_pin_count() as u64;
+        sum(&[
+            mul(node_row, sum(&[pins, 3])?)?,
+            mul(pin_row, mul(pins, 4)?)?,
+        ])?
+    } else {
+        0
+    };
+    let output = sum(&[output, generated])?;
     // A new callable's text, Pin lists and metadata all occur in the full
     // request; its owning JSON layout is charged separately from wire text.
-    let candidate_rows = sum(&[current_rows, mul(request, 8)?, mul(wire, 32)?])?;
+    let candidate_rows = sum(&[current_rows, generated, mul(request, 8)?, mul(wire, 32)?])?;
     let paired = sum(&[mul(candidate_rows, 2)?, mul(output, 8)?])?;
     // Full authoring decodes/clones the domain DTO, not the entire Working
     // owner with shared catalog, schema, signature/index and path caches.
@@ -866,7 +902,7 @@ pub(crate) fn resource_create_upper(
         mul(candidate_rows, 8)?,
         mul(output, 12)?,
     ])?;
-    Ok(Some(cell_project::ProjectDomainFullActionUpperBound {
+    Ok(cell_project::ProjectDomainFullActionUpperBound {
         admission_work_units: sum(&[wire, request])?,
         admission_staged_bytes: sum(&[request, 4096])?,
         admission_resident_bytes: 4096,
@@ -875,7 +911,7 @@ pub(crate) fn resource_create_upper(
         work_units: sum(&[mul(stage, 4)?, mul(wire, 64)?])?,
         staged_bytes: stage,
         resident_bytes: stage,
-    }))
+    })
 }
 
 pub(crate) fn prepare_for_source(
@@ -981,7 +1017,9 @@ pub(crate) fn validate_program_action_source(
     }
     if !matches!(
         request.operation.as_str(),
-        "blueprint.node_create"
+        "blueprint.organize"
+            | "behavior.function_extract"
+            | "blueprint.node_create"
             | INPUT_EVENT_CREATE_ACTION
             | "blueprint.key_event_create"
             | "blueprint.key_event_set_input"

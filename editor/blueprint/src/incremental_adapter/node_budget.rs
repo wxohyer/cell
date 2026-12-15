@@ -118,7 +118,7 @@ pub(super) use transition_and_prepare::{
     transition_upper, variable_native, witness_created_node_shape,
 };
 pub(crate) use transition_and_prepare::{
-    prepare_for_source, resource_create_upper, validate_program_action_source,
+    complete_graph_upper, prepare_for_source, resource_create_upper, validate_program_action_source,
 };
 pub(super) use working_metrics::{
     sequence_nominal_comparison, sequence_shape_native, symbolic_pin_reference_metrics,

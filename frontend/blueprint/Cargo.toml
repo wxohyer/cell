@@ -26,6 +26,7 @@ web-time = { workspace = true }
 wgpu = { workspace = true }
 
 [dev-dependencies]
+cell_project = { workspace = true, features = ["memory-first-authoring"] }
 cell_id = { workspace = true, features = ["system-generator"] }
 input = { path = "../../input" }
 pollster = { workspace = true }

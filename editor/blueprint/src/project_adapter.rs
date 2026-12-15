@@ -483,6 +483,32 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         )
         .map(Some)
     }
+    fn supports_full_action(&self, request: &SemanticActionRequest) -> bool {
+        matches!(
+            request.operation.as_str(),
+            "blueprint.organize" | "behavior.function_extract"
+        )
+    }
+
+    fn full_action_upper_bound(
+        &self,
+        _asset: AssetId,
+        source: &dyn cell_project::ProjectDomainWorkingState,
+        _revision: u64,
+        request: &SemanticActionRequest,
+        request_bytes: u64,
+    ) -> Result<Option<cell_project::ProjectDomainFullActionUpperBound>, ProjectCommandError> {
+        if !self.supports_full_action(request) {
+            return Ok(None);
+        }
+        crate::program_adapter::incremental::node_budget::complete_graph_upper(
+            source,
+            request,
+            request_bytes,
+        )
+        .map(Some)
+    }
+
     fn supports_resource_action(&self, request: &SemanticActionRequest) -> bool {
         request.operation.as_str() == "blueprint.library_call_create"
     }
@@ -608,6 +634,8 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             working_schema: crate::program_adapter::incremental::PROGRAM_SCHEMA,
             delta_version: 1,
             operations: &[
+                "blueprint.organize",
+                "behavior.function_extract",
                 "blueprint.node_create",
                 INPUT_EVENT_CREATE_ACTION,
                 "blueprint.key_event_create",

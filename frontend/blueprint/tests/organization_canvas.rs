@@ -22,8 +22,8 @@ mod formal_context {
     use super::*;
     use blueprint_editor::{NodeProperty, author_commands::BlueprintAuthorPlan};
     use cell_project::{
-        DesktopProjectStoreProvider, ProjectAuthorDocumentRequest, ProjectCommand,
-        ProjectCommandStatus, ProjectEntryRef, ProjectRevision, ProjectStoreProvider,
+        DesktopProjectStoreProvider, ProjectCommand, ProjectEntryRef, ProjectRevision,
+        ProjectSessionEditStatus, ProjectStoreProvider,
     };
     use cell_semantics::SemanticActionRequest;
 
@@ -31,6 +31,7 @@ mod formal_context {
     struct Project {
         source: cell_project::ProjectSessionHandle,
         asset: db::AssetId,
+        directory: std::path::PathBuf,
     }
     impl Project {
         fn new() -> Self {
@@ -54,7 +55,8 @@ mod formal_context {
                 .unwrap();
             let revision =
                 ProjectRevision::new(source.current_explorer_snapshot().unwrap().generation);
-            let created = pollster::block_on(source.execute_command_at_revision(
+            let created = pollster::block_on(source.accept_session_edit(
+                cell_id::SystemIdGenerator.generate(),
                 ProjectCommand::CreateAsset {
                     parent: ProjectEntryRef::Project {
                         id: source.manifest().project_id,
@@ -64,9 +66,10 @@ mod formal_context {
                 },
                 "Create formal test graph".into(),
                 revision,
+                source.edit_cursor().unwrap(),
             ))
             .unwrap();
-            assert_eq!(created.status, ProjectCommandStatus::Applied);
+            assert_eq!(created.status, ProjectSessionEditStatus::AcceptedInSession);
             let catalog = pollster::block_on(source.query_assets(
                 cell_project::ProjectAssetQuery::new(source.manifest().project_id),
             ))
@@ -74,7 +77,51 @@ mod formal_context {
             Self {
                 source,
                 asset: catalog.assets[0].asset,
+                directory,
             }
+        }
+        fn save_and_reopen(self) -> blueprint_editor::BlueprintProgramDocument {
+            let cursor = self.source.edit_cursor().unwrap();
+            let saved = pollster::block_on(self.source.save_all_session_edits(
+                cell_id::SystemIdGenerator.generate(),
+                "Publish extracted function".into(),
+                self.source.current_project_revision().unwrap(),
+                cursor,
+            ))
+            .unwrap();
+            assert_eq!(
+                saved.command.status,
+                cell_project::ProjectCommandStatus::Applied,
+                "{saved:?}"
+            );
+            assert_eq!(saved.saved_through, cursor);
+            let project = self.source.manifest().project_id;
+            drop(self.source);
+            let provider =
+                DesktopProjectStoreProvider::with_user_state_root(self.directory.join("state"));
+            provider
+                .register_domain_adapters(vec![Arc::new(
+                    blueprint_editor::BlueprintProjectAdapter::new(),
+                )])
+                .unwrap();
+            let reopened = pollster::block_on(provider.open_project(
+                cell_project::ProjectLocator::DesktopPath(self.directory.join("context.cell")),
+                cell_project::ProjectAccessMode::ReadOnly,
+            ))
+            .unwrap();
+            let author = pollster::block_on(reopened.read_author_document(
+                cell_project::ProjectAuthorDocumentRequest {
+                    project,
+                    asset: self.asset,
+                    expected_project_revision: reopened.current_project_revision().unwrap(),
+                    max_bytes: 32 * 1024 * 1024,
+                },
+                Default::default(),
+            ))
+            .unwrap();
+            drop(reopened);
+            std::fs::remove_dir_all(self.directory).unwrap();
+            blueprint_editor::decode_program(&author.document.bytes).unwrap()
         }
         fn read(
             &self,
@@ -83,19 +130,20 @@ mod formal_context {
             BlueprintEditor,
             blueprint_editor::BlueprintProgramDocument,
         ) {
-            let author = pollster::block_on(self.source.read_author_document(
-                ProjectAuthorDocumentRequest {
-                    project: self.source.manifest().project_id,
-                    asset: self.asset,
-                    expected_project_revision: ProjectRevision::new(
-                        self.source.current_explorer_snapshot().unwrap().generation,
-                    ),
-                    max_bytes: 32 * 1024 * 1024,
-                },
-                Default::default(),
-            ))
+            let author = self
+                .source
+                .session_author_image(
+                    self.source.manifest().project_id,
+                    self.asset,
+                    self.source.current_project_revision().unwrap(),
+                    self.source.edit_cursor().unwrap(),
+                    32 * 1024 * 1024,
+                )
+                .unwrap();
+            let program = blueprint_editor::decode_program(
+                author.document.bytes.materialize(32 * 1024 * 1024).unwrap(),
+            )
             .unwrap();
-            let program = blueprint_editor::decode_program(&author.document.bytes).unwrap();
             let definition = program.attachment.inline_definition().unwrap();
             let context = BlueprintEditContext {
                 project: author.project,
@@ -104,7 +152,7 @@ mod formal_context {
                     definition: definition.id,
                     graph: program.main_graph,
                 },
-                project_revision: author.project_revision,
+                project_revision: author.published_revision,
                 document_revision: author.document.revision,
             };
             (
@@ -133,7 +181,8 @@ mod formal_context {
                 action.context.document_revision,
                 action.context.project_revision.value()
             );
-            let prepared = pollster::block_on(self.source.prepare_command(
+            let prepared = pollster::block_on(self.source.prepare_session_edit(
+                cell_id::SystemIdGenerator.generate(),
                 ProjectCommand::ApplySemanticAction {
                     asset: self.asset,
                     request: SemanticActionRequest {
@@ -147,11 +196,17 @@ mod formal_context {
                 },
                 "GUI organization intent".into(),
                 action.context.project_revision,
+                self.source.edit_cursor().unwrap(),
             ))
             .unwrap();
             assert_eq!(self.source.history_state().unwrap(), history);
-            let result = pollster::block_on(self.source.apply_prepared(prepared)).unwrap();
-            assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+            let result =
+                pollster::block_on(self.source.apply_prepared_session_edit(prepared)).unwrap();
+            assert_eq!(
+                result.status,
+                ProjectSessionEditStatus::AcceptedInSession,
+                "{result:?}"
+            );
             assert_eq!(result.history.undo_len, history.undo_len + 1);
         }
         fn kind(&self, kind: BlueprintEditKind) {
@@ -184,7 +239,8 @@ mod formal_context {
             let before = self.source.history_state().unwrap();
             let revision =
                 ProjectRevision::new(self.source.current_explorer_snapshot().unwrap().generation);
-            let result = pollster::block_on(self.source.execute_command_at_revision(
+            let result = pollster::block_on(self.source.accept_session_edit(
+                cell_id::SystemIdGenerator.generate(),
                 if redo {
                     ProjectCommand::Redo
                 } else {
@@ -192,9 +248,10 @@ mod formal_context {
                 },
                 "Formal history".into(),
                 revision,
+                self.source.edit_cursor().unwrap(),
             ))
             .unwrap();
-            assert_eq!(result.status, ProjectCommandStatus::Applied);
+            assert_eq!(result.status, ProjectSessionEditStatus::AcceptedInSession);
             assert_eq!(
                 result.history.undo_len,
                 if redo {
@@ -305,7 +362,8 @@ mod formal_context {
         project.history(false);
         assert_eq!(project.read().1.to_graph_data().unwrap(), before_layout);
         project.history(true);
-        let (context, graph, _) = project.read();
+        let (context, graph, before_extract) = project.read();
+        assert_eq!(graph.to_graph_data().unwrap(), after_layout);
         views.sync_author_snapshot(Arc::new(graph), context, None, "accepted layout".into());
         views.set_edit_context(Some(context), false, false);
         assert!(views.leave_organization_group(context));
@@ -340,9 +398,10 @@ mod formal_context {
                 .any(|node| matches!(node.property, NodeProperty::Float(_)))
         );
         project.history(false);
-        assert!(project.read().1.node(a).is_some());
+        assert_eq!(project.read().2, before_extract);
         project.history(true);
-        assert!(project.read().1.node(a).is_none());
+        assert_eq!(project.read().2, program);
+        assert_eq!(project.save_and_reopen(), program);
     }
 }
 fn context() -> BlueprintEditContext {

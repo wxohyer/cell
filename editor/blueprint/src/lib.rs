@@ -6,13 +6,12 @@
 
 pub mod attachment_working;
 pub mod author_commands;
-pub use blueprint_definition::{DefinitionWorkCapture, DefinitionWorkSnapshot};
 pub use blueprint_definition::{
     DEFAULT_BACK_OVERSHOOT, DEFAULT_TIMELINE, MAX_TIMELINE_KEYS, MAX_TIMELINE_TRACKS,
-    TimelineDefinition, TimelineEasingType, TimelineEventKey, TimelineFloatKey,
-    TimelineHandleType, TimelineInterpMode, TimelineTrack, TimelineTrackKind, recalculate_handles,
-    sample_float_keys,
+    TimelineDefinition, TimelineEasingType, TimelineEventKey, TimelineFloatKey, TimelineHandleType,
+    TimelineInterpMode, TimelineTrack, TimelineTrackKind, recalculate_handles, sample_float_keys,
 };
+pub use blueprint_definition::{DefinitionWorkCapture, DefinitionWorkSnapshot};
 mod codec_work_observation;
 mod creation_template;
 mod property_pin_birth;
@@ -113,8 +112,8 @@ pub use blueprint_definition::{
 pub use standalone_host::{NoLocalTarget, StandaloneBehaviorHost};
 
 pub use blueprint_definition::{
-    BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers, BlueprintInputPhase,
-    BlueprintGesture, BlueprintKey, BlueprintMouseButton,
+    BlueprintGesture, BlueprintInput, BlueprintInputEvent, BlueprintInputModifiers,
+    BlueprintInputPhase, BlueprintKey, BlueprintMouseButton,
 };
 pub use blueprint_definition::{
     CompareMode, HostCallProperty, HostOperation, HostOperationKind, HostSignature, node_signature,
@@ -174,7 +173,7 @@ pub use program_document::{BlueprintProgramDocument, decode_program, encode_prog
 mod document_pages;
 mod program_adapter;
 pub use document_pages::{
-    InlineGraphEdit, decode_definition_graph_pages, encode_definition_graph_pages,
+    InlineGraphEdit, InlineGraphSize, decode_definition_graph_pages, encode_definition_graph_pages,
     update_definition_graph_pages, update_definition_node_page,
 };
 

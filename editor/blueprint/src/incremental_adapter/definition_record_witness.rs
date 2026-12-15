@@ -780,6 +780,8 @@ impl BlueprintWorkingDefinition {
             graph.groups_iter().len(),
             graph.group_pins().len(),
             graph.routes_iter().len(),
+            self.events().len(),
+            self.handlers().len(),
         ]
         .into_iter()
         .filter(|count| *count != 0)

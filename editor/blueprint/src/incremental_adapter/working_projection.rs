@@ -666,3 +666,68 @@ pub fn project_incremental_targets(
     }
     (semantic && !targets.is_empty()).then(|| targets.into_iter().collect())
 }
+
+impl BlueprintWorkingGraph {
+    /// Use the two accepted roots, including neighbours whose order links were
+    /// repaired by the wire kernel. A semantic query can omit those records.
+    pub(crate) fn changed_topology_keys(
+        &self,
+        next: &Self,
+    ) -> Result<Vec<BlueprintDefinitionRecordKey>, ProjectCommandError> {
+        use BlueprintDefinitionRecordKey as K;
+        let g = self.graph;
+        let mut keys = Vec::new();
+        let before = self
+            .state
+            .wires
+            .as_ref()
+            .ok_or_else(|| invalid("missing wire index"))?
+            .graph(g);
+        let after = next
+            .state
+            .wires
+            .as_ref()
+            .ok_or_else(|| invalid("missing wire index"))?
+            .graph(g);
+        before.edges.visit_changed_keys(&after.edges, |e| {
+            keys.push(K::Wire(g, e.from_node, e.from_pin, e.to_node, e.to_pin));
+        });
+        before
+            .routes
+            .visit_changed_keys(&after.routes, |id| keys.push(K::Route(g, *id)));
+        self.state
+            .graph_groups(g)
+            .visit_changed_keys(next.state.graph_groups(g), |id| keys.push(K::Group(g, *id)));
+        let a = &self.state.current_members;
+        let b = &next.state.current_members;
+        a.comments(g)
+            .visit_changed_keys(b.comments(g), |id| keys.push(K::Comment(g, *id)));
+        a.group_pins(g)
+            .visit_changed_keys(b.group_pins(g), |id| keys.push(K::GroupPins(g, *id)));
+        Ok(keys)
+    }
+
+    pub(crate) fn wire_predecessor(&self, edge: &ConnectionData) -> Option<Option<ConnectionData>> {
+        let link = self
+            .state
+            .wires
+            .as_ref()?
+            .graph(self.graph)
+            .edges
+            .get(&wire_state::EdgeKey::from(edge))?;
+        Some(link.previous.map(|p| ConnectionData {
+            from_node: p.from_node,
+            from_pin: p.from_pin,
+            to_node: p.to_node,
+            to_pin: p.to_pin,
+        }))
+    }
+
+    pub(crate) fn comment_row(&self, id: PresentationId) -> Option<&CommentBox> {
+        self.state.current_members.comments(self.graph).get(&id)
+    }
+
+    pub(crate) fn group_pin_row(&self, id: PresentationId) -> Option<&Vec<GroupPin>> {
+        self.state.current_members.group_pins(self.graph).get(&id)
+    }
+}

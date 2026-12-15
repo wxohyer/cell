@@ -246,6 +246,40 @@ impl<K, V> PersistentAuthorMap<K, V> {
     }
 }
 impl<K: Ord, V> PersistentAuthorMap<K, V> {
+    /// Visit each key whose payload allocation differs, including removals.
+    /// A path copy can rotate a subtree. Look up its root by key before pruning,
+    /// so an unchanged subtree is skipped even at a different depth. Replacing a
+    /// value with an equal allocation is a candidate; the caller decides equality.
+    pub fn visit_changed_keys(&self, next: &Self, mut visit: impl FnMut(&K)) {
+        fn walk<K: Ord, V>(
+            tree: &PersistentAuthorMap<K, V>,
+            other: &PersistentAuthorMap<K, V>,
+            include_replacements: bool,
+            visit: &mut impl FnMut(&K),
+        ) {
+            let Some(row) = &tree.0 else { return };
+            let mut found = other.0.as_ref();
+            while let Some(node) = found {
+                if Arc::ptr_eq(row, node) {
+                    return;
+                }
+                found = match row.key.cmp(&node.key) {
+                    Ordering::Less => node.left.0.as_ref(),
+                    Ordering::Greater => node.right.0.as_ref(),
+                    Ordering::Equal => break,
+                };
+            }
+            if found.is_none_or(|old| include_replacements && !Arc::ptr_eq(&old.value, &row.value))
+            {
+                visit(&row.key);
+            }
+            walk(&row.left, other, include_replacements, visit);
+            walk(&row.right, other, include_replacements, visit);
+        }
+        walk(self, next, true, &mut visit);
+        walk(next, self, false, &mut visit);
+    }
+
     /// Exact existing-key replacement does not alter heights or rotate. The
     /// presence check is mandatory; missing keys must use insertion's upper.
     pub fn replace_value_upper(

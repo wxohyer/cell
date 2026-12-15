@@ -132,12 +132,8 @@ pub(crate) fn update_attachment_groups<R: Serialize + Clone, T: Serialize + Clon
         return Ok(vec![]);
     };
     let split = after.inline_definition().filter(|definition| {
-        definition
-            .graphs
-            .iter()
-            .map(|g| g.data.nodes.len())
-            .sum::<usize>()
-            > EMBEDDED_BLUEPRINT_PAGE_NODE_THRESHOLD
+        !blueprint_editor::InlineGraphSize::measure(definition)
+            .compact(EMBEDDED_BLUEPRINT_PAGE_NODE_THRESHOLD)
     });
     let Some(definition) = split else {
         return Ok(vec![encode_unkeyed(

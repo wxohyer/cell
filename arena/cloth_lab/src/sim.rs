@@ -7,7 +7,7 @@ mod coupled;
 mod jelly_press;
 mod sewn;
 pub use coupled::{COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, COUPLED_SIDE};
-pub use jelly_press::JELLY_PLATEN_HALF_EXTENT;
+pub use jelly_press::{JELLY_PLATEN_HALF_EXTENT, JELLY_PLATEN_THICKNESS};
 pub use sewn::{
     CapsulePose, SEWN_CAPSULE_HALF_SEGMENT, SEWN_CAPSULE_RADIUS, SEWN_HALF_WIDTH, SEWN_RAIL_Y,
     SEWN_SHEET_HEIGHT, SEWN_SIDE, SewnSeamMetrics,

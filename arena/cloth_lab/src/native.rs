@@ -1,7 +1,9 @@
+mod picking;
+
 use super::Scene;
 use cloth_lab::{
     clock::{Clock, STEP, STEP_SECONDS},
-    sim::{AIRBAG_MAX_TARGET, AIRBAG_MIN_TARGET, CapsulePose, Fabric, Preset, Simulation},
+    sim::{AIRBAG_MAX_TARGET, AIRBAG_MIN_TARGET, Fabric, Preset, Simulation},
     view::View,
 };
 use glam::{Vec2, Vec3};
@@ -16,6 +18,13 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
     window::{Window, WindowId},
 };
+
+fn supports_fabric(preset: Preset) -> bool {
+    matches!(
+        preset,
+        Preset::Drape | Preset::Fold | Preset::Coupled | Preset::Sewn
+    )
+}
 
 struct Grab {
     vertex: usize,
@@ -175,8 +184,27 @@ impl Lab {
             } else {
                 "CPU XPBD"
             };
+            let preset = self.sim.preset();
+            let pointer = if self.gpu_active {
+                "右拖视角"
+            } else {
+                "左拖抓取 / 右拖视角"
+            };
+            let scene_keys = match preset {
+                Preset::Drape => " · G GPU",
+                Preset::Fold | Preset::Coupled => " · H 接触",
+                Preset::Sewn => " · H 层间 / J 胶囊",
+                Preset::Jelly => " · V 压板",
+                _ => "",
+            };
+            let fabric = match (preset, self.sim.fabric()) {
+                (Preset::Drape, _) => " · M 换材质重开",
+                (p, Fabric::Satin) if supports_fabric(p) => " · M 换材质重开〔缎面〕",
+                (p, Fabric::Cotton) if supports_fabric(p) => " · M 换材质重开〔棉布〕",
+                _ => "",
+            };
             window.set_title(&format!(
-                "Cell · Cloth Lab | {name} · {mode} · {backend} · t={:.2}s{extra} | 1–6 场景 · Space 暂停 · N 单步 · R 重置 · H 接触 · J 胶囊 · G GPU · V 压板",
+                "Cell · Cloth Lab | {name} | {pointer} · Space 暂停 · N 暂停时单步{fabric}{scene_keys} | {mode} · {backend} · t={:.2}s{extra} · 1–6 场景 · R 重置",
                 self.ticks as f64 / 60.0
             ));
         }
@@ -190,7 +218,7 @@ impl Lab {
             return;
         };
         let (origin, direction) = view.screen_ray(cursor.x, cursor.y);
-        if let Some((vertex, hit)) = closest_vertex(&self.sim, origin, direction) {
+        if let Some((vertex, hit)) = picking::closest_vertex(&self.sim, origin, direction) {
             let point = self.sim.positions[vertex];
             self.grab = Some(Grab {
                 vertex,
@@ -278,6 +306,7 @@ impl Lab {
             }
             KeyCode::Space => {
                 self.paused = !self.paused;
+                self.single_step = false;
                 self.clock.clear_fraction();
                 self.last_frame = Instant::now();
             }
@@ -287,12 +316,7 @@ impl Lab {
                 self.sim.reset();
                 self.sim_clock_reset();
             }
-            KeyCode::KeyM
-                if matches!(
-                    self.sim.preset(),
-                    Preset::Drape | Preset::Fold | Preset::Coupled | Preset::Sewn
-                ) =>
-            {
+            KeyCode::KeyM if supports_fabric(self.sim.preset()) => {
                 self.end_drag();
                 let collider = self.sim.collider_enabled();
                 self.sim = Simulation::with_self_contact(
@@ -307,6 +331,7 @@ impl Lab {
                 self.sim_clock_reset();
             }
             KeyCode::KeyC => {
+                self.end_drag();
                 if let Some(view) = self.view.as_mut() {
                     view.reset_camera(self.sim.preset());
                 }
@@ -317,103 +342,6 @@ impl Lab {
         self.update_title(Instant::now());
         self.needs_redraw = true;
     }
-}
-
-fn closest_vertex(sim: &Simulation, origin: Vec3, dir: Vec3) -> Option<(usize, Vec3)> {
-    let mut best_t = f32::INFINITY;
-    let mut best = None;
-    for [a, b, c] in sim.triangles.iter().copied() {
-        let ids = [a as usize, b as usize, c as usize];
-        let [a, b, c] = ids.map(|i| sim.positions[i]);
-        if let Some(t) = ray_triangle(origin, dir, a, b, c)
-            && t < best_t
-        {
-            let hit = origin + dir * t;
-            let vertex = ids
-                .into_iter()
-                .filter(|&v| !sim.is_pinned(v))
-                .min_by(|&i, &j| {
-                    sim.positions[i]
-                        .distance_squared(hit)
-                        .total_cmp(&sim.positions[j].distance_squared(hit))
-                });
-            best_t = t;
-            best = vertex.map(|index| (index, hit));
-        }
-    }
-    // Do not select geometry behind the visible floor or the backdrop sphere.
-    if sim.preset() == Preset::Drape {
-        let oc = origin - cloth_lab::sim::SPHERE_CENTER;
-        let b = oc.dot(dir);
-        let q = b * b - (oc.length_squared() - cloth_lab::sim::SPHERE_RADIUS.powi(2));
-        if q >= 0.0 {
-            let t = -b - q.sqrt();
-            if t > 0.0 && t < best_t {
-                return None;
-            }
-        }
-    }
-    if let Some(pose) = sim.capsule_pose()
-        && ray_capsule(origin, dir, pose).is_some_and(|t| t < best_t)
-    {
-        return None;
-    }
-    if dir.y.abs() > 1e-5 {
-        let t = (cloth_lab::sim::FLOOR_Y - origin.y) / dir.y;
-        if t > 0.0 && t < best_t {
-            return None;
-        }
-    }
-    best
-}
-
-// The visible capsule occludes picking even while its physics is disabled.
-fn ray_capsule(origin: Vec3, dir: Vec3, pose: CapsulePose) -> Option<f32> {
-    let o = origin - pose.center;
-    let r2 = pose.radius * pose.radius;
-    let a = dir.x * dir.x + dir.z * dir.z;
-    let b = o.x * dir.x + o.z * dir.z;
-    let c = o.x * o.x + o.z * o.z - r2;
-    let disc = b * b - a * c;
-    let mut nearest = f32::INFINITY;
-    if a > 1e-10 && disc >= 0.0 {
-        let root = disc.sqrt();
-        for t in [(-b - root) / a, (-b + root) / a] {
-            if t > 1e-5 && (o.y + t * dir.y).abs() <= pose.half_segment {
-                nearest = nearest.min(t);
-            }
-        }
-    }
-    for y in [-pose.half_segment, pose.half_segment] {
-        let cap = o - Vec3::Y * y;
-        let b = cap.dot(dir);
-        let q = b * b - cap.length_squared() + r2;
-        if q >= 0.0 {
-            let root = q.sqrt();
-            for t in [-b - root, -b + root] {
-                if t > 1e-5 && (o.y + t * dir.y - y) * y >= 0.0 {
-                    nearest = nearest.min(t);
-                }
-            }
-        }
-    }
-    nearest.is_finite().then_some(nearest)
-}
-
-fn ray_triangle(origin: Vec3, dir: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
-    let ab = b - a;
-    let ac = c - a;
-    let p = dir.cross(ac);
-    let det = ab.dot(p);
-    if det.abs() < 1e-7 {
-        return None;
-    }
-    let q = origin - a;
-    let u = q.dot(p) / det;
-    let r = q.cross(ab);
-    let v = dir.dot(r) / det;
-    let t = ac.dot(r) / det;
-    (t > 1e-5 && u >= 0.0 && v >= 0.0 && u + v <= 1.0).then_some(t)
 }
 
 impl ApplicationHandler for Lab {
@@ -469,7 +397,10 @@ impl ApplicationHandler for Lab {
         }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Focused(false) => self.end_drag(),
+            WindowEvent::Focused(false) | WindowEvent::CursorLeft { .. } => {
+                self.cursor = None;
+                self.end_drag();
+            }
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;
                 self.clock.clear_fraction();
@@ -481,6 +412,8 @@ impl ApplicationHandler for Lab {
                 }
             }
             WindowEvent::Resized(size) => {
+                self.cursor = None;
+                self.end_drag();
                 if let Some(view) = self.view.as_mut() {
                     view.resize(size);
                 }
@@ -509,7 +442,7 @@ impl ApplicationHandler for Lab {
                 (MouseButton::Right, ElementState::Released) => self.orbiting = false,
                 _ => {}
             },
-            WindowEvent::MouseWheel { delta, .. } => {
+            WindowEvent::MouseWheel { delta, .. } if self.grab.is_none() => {
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 50.0,
@@ -622,31 +555,4 @@ pub(super) fn run(scene: Scene, max_frames: Option<usize>, prefer_gpu: bool) -> 
     let mut lab = Lab::new(scene, max_frames, prefer_gpu);
     loop_.run_app(&mut lab).map_err(|error| error.to_string())?;
     lab.failure.map_or(Ok(()), Err)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ray_capsule_checks_visible_cylinder_and_cap() {
-        let p = CapsulePose {
-            center: Vec3::ZERO,
-            radius: 0.5,
-            half_segment: 1.0,
-        };
-        assert_eq!(ray_capsule(Vec3::Z * 2.0, Vec3::NEG_Z, p), Some(1.5));
-        assert_eq!(ray_capsule(Vec3::Y * 3.0, Vec3::NEG_Y, p), Some(1.5));
-        assert_eq!(ray_capsule(Vec3::new(0.6, 0.0, 3.0), Vec3::NEG_Z, p), None);
-    }
-
-    #[test]
-    fn ray_picks_either_face_but_rejects_misses_and_behind() {
-        let [a, b, c] = [Vec3::ZERO, Vec3::X, Vec3::Y];
-        let p = Vec3::new(0.2, 0.25, 1.0);
-        assert_eq!(ray_triangle(p, Vec3::NEG_Z, a, b, c), Some(1.0));
-        assert_eq!(ray_triangle(p, Vec3::NEG_Z, a, c, b), Some(1.0));
-        assert!(ray_triangle(p, Vec3::Z, a, b, c).is_none());
-        assert!(ray_triangle(p + Vec3::X, Vec3::NEG_Z, a, b, c).is_none());
-    }
 }

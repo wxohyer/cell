@@ -7,7 +7,8 @@ use self::stress_grid::StressGrid;
 use crate::gpu_solver::{GpuCloth, PARTICLE_STRIDE};
 use crate::sim::{
     COUPLED_HALF_EXTENT, COUPLED_RAIL_Y, CapsulePose, FLOOR_Y, Fabric, JELLY_PLATEN_HALF_EXTENT,
-    Preset, SEWN_HALF_WIDTH, SEWN_RAIL_Y, SEWN_SIDE, SPHERE_CENTER, SPHERE_RADIUS, Simulation,
+    JELLY_PLATEN_THICKNESS, Preset, SEWN_HALF_WIDTH, SEWN_RAIL_Y, SEWN_SIDE, SPHERE_CENTER,
+    SPHERE_RADIUS, Simulation,
 };
 use crate::stress::StressComparison;
 use glam::{
@@ -486,8 +487,8 @@ impl DrawMesh {
             fixture_box(
                 &mut vertices,
                 &mut indices,
-                Vec3::new(0.0, 0.042, 0.0),
-                Vec3::new(plate_extent, 0.042, plate_extent),
+                Vec3::new(0.0, JELLY_PLATEN_THICKNESS * 0.5, 0.0),
+                Vec3::new(plate_extent, JELLY_PLATEN_THICKNESS * 0.5, plate_extent),
                 7.45,
             );
             for x in [-plate_extent - 0.06, plate_extent + 0.06] {

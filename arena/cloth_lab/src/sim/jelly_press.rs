@@ -3,6 +3,7 @@ use super::{Preset, Simulation, contact, volume};
 use glam::Vec3;
 
 pub const JELLY_PLATEN_HALF_EXTENT: f32 = 0.95;
+pub const JELLY_PLATEN_THICKNESS: f32 = 0.084;
 const TOP: f32 = 2.16;
 const BOTTOM: f32 = 0.86;
 const PERIOD: f64 = 5.0;

@@ -58,6 +58,25 @@ fn prepare_context(ids: &mut SequenceIdGenerator, asset: AssetId) -> ProjectDoma
     )
 }
 
+fn replace_request(
+    ids: &mut SequenceIdGenerator,
+    asset: AssetId,
+    revision: u64,
+    expected: &[u8],
+) -> SemanticActionRequest {
+    SemanticActionRequest {
+        request_id: ids.generate(),
+        target: effect_root_ref(asset),
+        operation: n("effect.replace_document"),
+        expected_revision: Some(revision),
+        dry_run: false,
+        arguments: BTreeMap::from([(
+            n("effect.document"),
+            SemanticValue::Text(String::from_utf8(expected.to_vec()).unwrap()),
+        )]),
+    }
+}
+
 #[test]
 fn paging_effect_replacement_preserves_exact_attachment_bytes() {
     let mut ids = SequenceIdGenerator::new(920_000);
@@ -84,17 +103,7 @@ fn paging_effect_replacement_preserves_exact_attachment_bytes() {
             .unwrap()
             .position[0] = -0.0;
         let expected = doc.encode().unwrap();
-        let request = SemanticActionRequest {
-            request_id: ids.generate(),
-            target: effect_root_ref(asset),
-            operation: n("effect.replace_document"),
-            expected_revision: Some(0),
-            dry_run: false,
-            arguments: BTreeMap::from([(
-                n("effect.document"),
-                SemanticValue::Text(String::from_utf8(expected.clone()).unwrap()),
-            )]),
-        };
+        let request = replace_request(&mut ids, asset, 0, &expected);
         let changes = adapter
             .prepare_document_page_changes(
                 asset,
@@ -324,4 +333,131 @@ fn paging_effect_distinguishes_import_content_from_unframed_author_pages() {
             .open_document_pages(asset, &kind, &unframed)
             .is_err()
     );
+}
+
+#[test]
+fn paging_effect_splits_and_merges_at_the_inline_threshold() {
+    let mut ids = SequenceIdGenerator::new(970_000);
+    let asset = ids.generate();
+    let adapter = EffectAdapter::new();
+    let kind = effect_asset_kind();
+    let (bytes, _) = build_effect_with_embedded_blueprint(&mut ids, asset, 32);
+    let mut pages = adapter.encode_document_pages(asset, &kind, &bytes).unwrap();
+    let mut source = adapter.open_document_pages(asset, &kind, &pages).unwrap();
+    let mut doc = AssetDocument::decode(&bytes).unwrap();
+    assert_eq!(pages.groups.len(), 2);
+    for revision in 0..4 {
+        let AssetData::Effect(effect) = &mut doc.data else {
+            unreachable!()
+        };
+        let BehaviorSource::Inline { definition } = &mut effect.attachment.as_mut().unwrap().source
+        else {
+            unreachable!()
+        };
+        let data = &mut definition.graphs[0].data;
+        let split = revision % 2 == 0;
+        if split {
+            data.push_node(
+                NodeData::new(ids.generate(), NodeTemplate::Float),
+                [-0.0, 2.0],
+            );
+        } else {
+            let removed = data.nodes.pop().unwrap();
+            data.presentation.nodes.remove(&removed.id);
+        }
+        let expected = doc.encode().unwrap();
+        let request = replace_request(&mut ids, asset, revision, &expected);
+        let changes = adapter
+            .prepare_document_page_changes(
+                asset,
+                revision,
+                &source,
+                &pages,
+                &request,
+                &prepare_context(&mut ids, asset),
+            )
+            .unwrap();
+        assert!(changes.candidate.encode() == expected);
+        apply_splices_to_pages(&mut pages, changes.splices);
+        assert_eq!(pages.groups.len() > 2, split);
+        source = adapter.open_document_pages(asset, &kind, &pages).unwrap();
+        assert!(source.encode() == expected);
+    }
+}
+
+#[test]
+fn paging_shared_node_page_preserves_graph_ownership_and_missing_presentation() {
+    let mut ids = SequenceIdGenerator::new(980_000);
+    let asset = ids.generate();
+    let adapter = EffectAdapter::new();
+    let kind = effect_asset_kind();
+    let (initial, first_target) = build_effect_with_embedded_blueprint(&mut ids, asset, 8);
+    let (mut extra, _) = build_inline_definition(&mut ids, asset, 25);
+    let mut doc = AssetDocument::decode(&initial).unwrap();
+    let AssetData::Effect(effect) = &mut doc.data else {
+        unreachable!()
+    };
+    let BehaviorSource::Inline { definition } = &mut effect.attachment.as_mut().unwrap().source
+    else {
+        unreachable!()
+    };
+    let first = &mut definition.graphs[0].data;
+    let first_id = first.nodes[0].id;
+    first.presentation.nodes.remove(&first_id);
+    let second = extra.graphs.remove(0);
+    let second_id = second.data.nodes[0].id;
+    let second_target = node_semantic_ref(
+        asset.into_raw(),
+        GraphTarget::Definition {
+            definition: definition.id,
+            graph: second.id,
+        },
+        second_id,
+    );
+    definition.graphs.push(second);
+    let mut pages = adapter
+        .encode_document_pages(asset, &kind, &doc.encode().unwrap())
+        .unwrap();
+    assert!(pages.groups.iter().any(|page| page.role == 5
+        && page.first <= first_id.to_bytes()
+        && second_id.to_bytes() <= page.last));
+    let mut source = adapter.open_document_pages(asset, &kind, &pages).unwrap();
+    // Insert the missing record, then replace each graph's record in the same group.
+    for (step, target) in [&first_target, &second_target, &first_target]
+        .into_iter()
+        .enumerate()
+    {
+        let request = move_request(&mut ids, target, step as u64, step);
+        let changes = adapter
+            .prepare_document_page_changes(
+                asset,
+                step as u64,
+                &source,
+                &pages,
+                &request,
+                &prepare_context(&mut ids, asset),
+            )
+            .unwrap();
+        let AssetData::Effect(effect) = &mut doc.data else {
+            unreachable!()
+        };
+        let BehaviorSource::Inline { definition } = &mut effect.attachment.as_mut().unwrap().source
+        else {
+            unreachable!()
+        };
+        let data = &mut definition.graphs[step % 2].data;
+        let node = &data.nodes[0];
+        let position = [100.0 + step as f32 * 4.0, 200.0 + step as f32 * 2.0];
+        data.presentation.nodes.insert(
+            node.id,
+            blueprint_definition::NodePresentation::for_node(node, position),
+        );
+        let expected = doc.encode().unwrap();
+        assert!(changes.candidate.encode() == expected);
+        assert_eq!(changes.splices.len(), 1);
+        apply_splices_to_pages(&mut pages, changes.splices);
+        source = adapter.open_document_pages(asset, &kind, &pages).unwrap();
+        assert!(source.encode() == expected);
+        assert_eq!(source.encoded_size_upper_bound(), expected.len());
+    }
 }

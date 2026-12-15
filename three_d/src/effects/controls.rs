@@ -14,12 +14,56 @@ use std::{
 const ONE: u64 = 1 << 16;
 const PERIOD: u64 = TICK_RATE as u64 * ONE;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DynamicBurst {
+    pub tick: i64,
+    pub count: u32,
+    pub base_index: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParticleSystemControl {
+    pub enabled: Option<bool>,
+    pub time_scale: Option<f64>,
+    pub wind: Option<EffectWind>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EmitterOverrideFlags {
+    pub enabled_or_rate: bool,
+    pub size_multiplier: bool,
+    pub size_value: bool,
+    pub tint: bool,
+    pub speed: bool,
+    pub velocity: bool,
+    pub lifetime: bool,
+}
+
+impl EmitterOverrideFlags {
+    pub fn any(self) -> bool {
+        self.enabled_or_rate
+            || self.size_multiplier
+            || self.size_value
+            || self.tint
+            || self.speed
+            || self.velocity
+            || self.lifetime
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EffectControls {
     pub stopped: bool,
     anchors: BTreeMap<LocalId, EffectTransform>,
     pub(super) sizes: BTreeMap<LocalId, f64>,
+    pub(super) size_overrides: BTreeMap<LocalId, f64>,
     pub(super) tints: BTreeMap<LocalId, [f32; 4]>,
+    pub(super) speeds: BTreeMap<LocalId, f64>,
+    pub(super) velocities: BTreeMap<LocalId, [f64; 3]>,
+    pub(super) lifetimes: BTreeMap<LocalId, u32>,
+    pub(super) dynamic_bursts: BTreeMap<LocalId, Vec<DynamicBurst>>,
+    burst_seq: u32,
+    pub(super) particle_systems: BTreeMap<LocalId, ParticleSystemControl>,
     pub(super) emitters: BTreeMap<LocalId, Arc<EmissionHistory>>,
 }
 
@@ -52,6 +96,266 @@ impl EffectControls {
         transform.validate()?;
         self.anchors.insert(id.clone(), transform);
         Ok(())
+    }
+
+    /// Override only the anchor's translation while preserving rotation/scale.
+    pub fn set_anchor_position(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        position: [f64; 3],
+    ) -> AssetResult<()> {
+        let authored = asset
+            .anchors
+            .iter()
+            .find(|a| &a.id == id)
+            .ok_or(AssetError::Invalid("unknown effect anchor"))?;
+        require(
+            position.iter().all(|v| v.is_finite() && v.abs() <= 1e6),
+            "effect anchor position",
+        )?;
+        let mut transform = self
+            .anchors
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| authored.preview_transform.clone());
+        transform.translation = position;
+        transform.validate()?;
+        self.anchors.insert(id.clone(), transform);
+        Ok(())
+    }
+
+    pub fn clear_anchor_overrides(&mut self, asset: &EffectAsset, id: &LocalId) -> AssetResult<()> {
+        require(
+            asset.anchors.iter().any(|a| &a.id == id),
+            "unknown effect anchor",
+        )?;
+        self.anchors.remove(id);
+        Ok(())
+    }
+
+    pub fn set_emitter_size_value(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        require(
+            asset.emitters().any(|e| &e.id == id) && value.is_finite() && (0.0..=100.0).contains(&value),
+            "effect emitter size override",
+        )?;
+        self.size_overrides.insert(id.clone(), value);
+        Ok(())
+    }
+
+    pub fn set_emitter_speed(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        speed: f64,
+    ) -> AssetResult<()> {
+        require(
+            asset.emitters().any(|e| &e.id == id) && speed.is_finite() && (0.0..=1000.0).contains(&speed),
+            "effect emitter speed override",
+        )?;
+        self.speeds.insert(id.clone(), speed);
+        Ok(())
+    }
+
+    pub fn set_emitter_velocity(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        velocity: [f64; 3],
+    ) -> AssetResult<()> {
+        require(
+            asset.emitters().any(|e| &e.id == id)
+                && velocity.iter().all(|v| v.is_finite() && v.abs() <= 1000.0),
+            "effect emitter velocity override",
+        )?;
+        self.velocities.insert(id.clone(), velocity);
+        Ok(())
+    }
+
+    pub fn set_emitter_lifetime(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        seconds: f64,
+    ) -> AssetResult<()> {
+        require(
+            asset.emitters().any(|e| &e.id == id) && seconds.is_finite() && (0.0..=60.0).contains(&seconds),
+            "effect emitter lifetime override",
+        )?;
+        let ticks = ((seconds * f64::from(TICK_RATE)).round() as u32).clamp(1, 60 * TICK_RATE);
+        self.lifetimes.insert(id.clone(), ticks);
+        Ok(())
+    }
+
+    pub fn emitter_burst(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        time: TimeSample,
+        count: u32,
+    ) -> AssetResult<()> {
+        require(
+            (0.0..=1e12).contains(&time.ticks()),
+            "effect control time",
+        )?;
+        let emitter = asset
+            .emitters()
+            .find(|e| &e.id == id)
+            .ok_or(AssetError::Invalid("unknown effect emitter"))?;
+        require(
+            (1..=1024).contains(&count),
+            "effect emitter burst count",
+        )?;
+        let tick = time.ticks().ceil() as i64;
+        let max_life = i64::from(
+            self.lifetimes
+                .get(id)
+                .copied()
+                .unwrap_or(emitter.lifetime_ticks[1])
+                .max(emitter.lifetime_ticks[1]),
+        );
+        let bursts = self.dynamic_bursts.entry(id.clone()).or_default();
+        bursts.retain(|b| tick - b.tick < max_life);
+        let active_count: u32 = bursts.iter().map(|b| b.count).sum();
+        if active_count.saturating_add(count) > MAX_PARTICLES as u32 {
+            return Err(AssetError::Budget);
+        }
+        let base_index = self.burst_seq;
+        self.burst_seq = self.burst_seq.wrapping_add(count);
+        bursts.push(DynamicBurst {
+            tick,
+            count,
+            base_index,
+        });
+        Ok(())
+    }
+
+    pub fn clear_emitter_overrides(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        time: TimeSample,
+    ) -> AssetResult<()> {
+        let emitter = asset
+            .emitters()
+            .find(|e| &e.id == id)
+            .ok_or(AssetError::Invalid("unknown effect emitter"))?;
+        self.sizes.remove(id);
+        self.size_overrides.remove(id);
+        self.tints.remove(id);
+        self.speeds.remove(id);
+        self.velocities.remove(id);
+        self.lifetimes.remove(id);
+        self.dynamic_bursts.remove(id);
+        if self.emitters.contains_key(id) {
+            self.set_emission(asset, id, time, true, f64::from(emitter.rate_per_second))?;
+        }
+        Ok(())
+    }
+
+    pub fn set_particle_system_enabled(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        enabled: bool,
+    ) -> AssetResult<()> {
+        require(
+            asset
+                .systems
+                .iter()
+                .any(|s| &s.id == id && s.particles().is_some()),
+            "unknown particle system",
+        )?;
+        self.particle_systems.entry(id.clone()).or_default().enabled = Some(enabled);
+        Ok(())
+    }
+
+    pub fn set_particle_system_time_scale(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        scale: f64,
+    ) -> AssetResult<()> {
+        require(
+            asset
+                .systems
+                .iter()
+                .any(|s| &s.id == id && s.particles().is_some())
+                && scale.is_finite()
+                && (0.0..=16.0).contains(&scale),
+            "particle system time scale",
+        )?;
+        self.particle_systems
+            .entry(id.clone())
+            .or_default()
+            .time_scale = Some(scale);
+        Ok(())
+    }
+
+    pub fn set_particle_system_wind(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        wind: [f64; 3],
+    ) -> AssetResult<()> {
+        require(
+            asset
+                .systems
+                .iter()
+                .any(|s| &s.id == id && s.particles().is_some())
+                && wind.iter().all(|v| v.is_finite() && v.abs() <= 100.0),
+            "particle system wind",
+        )?;
+        let effect_wind = EffectWind([wind[0] as f32, wind[1] as f32, wind[2] as f32]);
+        self.particle_systems.entry(id.clone()).or_default().wind = Some(effect_wind);
+        Ok(())
+    }
+
+    pub fn clear_particle_system_overrides(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+    ) -> AssetResult<()> {
+        require(
+            asset
+                .systems
+                .iter()
+                .any(|s| &s.id == id && s.particles().is_some()),
+            "unknown particle system",
+        )?;
+        self.particle_systems.remove(id);
+        Ok(())
+    }
+
+    pub fn is_anchor_overridden(&self, id: &LocalId) -> bool {
+        self.anchors.contains_key(id)
+    }
+
+    pub fn is_particle_system_overridden(&self, id: &LocalId) -> bool {
+        self.particle_systems
+            .get(id)
+            .is_some_and(|c| c.enabled.is_some() || c.time_scale.is_some() || c.wind.is_some())
+    }
+
+    pub fn emitter_override_flags(&self, id: &LocalId) -> EmitterOverrideFlags {
+        EmitterOverrideFlags {
+            enabled_or_rate: self.emitters.contains_key(id),
+            size_multiplier: self.sizes.contains_key(id),
+            size_value: self.size_overrides.contains_key(id),
+            tint: self.tints.contains_key(id),
+            speed: self.speeds.contains_key(id),
+            velocity: self.velocities.contains_key(id),
+            lifetime: self.lifetimes.contains_key(id),
+        }
+    }
+
+    pub fn is_emitter_overridden(&self, id: &LocalId) -> bool {
+        self.emitter_override_flags(id).any() || self.dynamic_bursts.contains_key(id)
     }
 
     /// Post-multiply lifetime curves for all current and future particles.
@@ -417,5 +721,54 @@ mod tests {
         let frame = p.evaluate_controlled(sample(5.), &instance, &c).unwrap();
         assert!((frame.particles[0].position[0] - base.particles[0].position[0] - 7.).abs() < 1e-8);
         assert_eq!(p.evaluate(sample(5.), &instance).unwrap(), base);
+    }
+
+    #[test]
+    fn blueprint_overrides_take_priority_over_particle_asset_and_clear_restores() {
+        let a = periodic();
+        let p = a.compile().unwrap();
+        let ps_id = a.systems[0].id.clone();
+        let e = a.emitter(0).unwrap();
+        let e_id = e.id.clone();
+        let anchor_id = e.anchor.clone();
+        let instance = EffectInstance::default();
+        let base = p.evaluate(sample(20.), &instance).unwrap();
+        assert!(!base.particles.is_empty());
+
+        let mut c = EffectControls::default();
+        // Size absolute override takes priority over size_over_life curve
+        c.set_emitter_size_value(&a, &e_id, 2.5).unwrap();
+        let sized = p.evaluate_controlled(sample(20.), &instance, &c).unwrap();
+        assert!(sized.particles.iter().all(|pt| (pt.size - 2.5).abs() < 1e-6));
+
+        // Velocity override takes priority over speed & authored ballistic cone
+        c.set_emitter_speed(&a, &e_id, 1.0).unwrap();
+        c.set_emitter_velocity(&a, &e_id, [10.0, 0.0, 0.0]).unwrap();
+        let vel_frame = p.evaluate_controlled(sample(20.), &instance, &c).unwrap();
+        assert_ne!(vel_frame.particles[0].position, base.particles[0].position);
+
+        // Dynamic burst spawns extra particles at the exact tick
+        c.emitter_burst(&a, &e_id, sample(20.), 5).unwrap();
+        let burst_frame = p.evaluate_controlled(sample(20.), &instance, &c).unwrap();
+        assert_eq!(burst_frame.particles.len(), base.particles.len() + 5);
+
+        // ParticleSystem enabled=false suppresses all emitters in that system
+        c.set_particle_system_enabled(&a, &ps_id, false).unwrap();
+        assert!(p.evaluate_controlled(sample(20.), &instance, &c).unwrap().particles.is_empty());
+        c.set_particle_system_enabled(&a, &ps_id, true).unwrap();
+
+        // Anchor position override shifts particles without touching rotation/scale
+        c.set_anchor_position(&a, &anchor_id, [0.0, 5.0, 0.0]).unwrap();
+        assert!(c.is_anchor_overridden(&anchor_id));
+        assert!(c.is_emitter_overridden(&e_id));
+        assert!(c.is_particle_system_overridden(&ps_id));
+
+        // Clear overrides restores authored baseline
+        c.clear_emitter_overrides(&a, &e_id, sample(20.)).unwrap();
+        c.clear_particle_system_overrides(&a, &ps_id).unwrap();
+        c.clear_anchor_overrides(&a, &anchor_id).unwrap();
+        assert!(!c.is_anchor_overridden(&anchor_id));
+        assert!(!c.is_particle_system_overridden(&ps_id));
+        assert_eq!(p.evaluate_controlled(sample(20.), &instance, &c).unwrap(), base);
     }
 }

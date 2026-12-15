@@ -3,8 +3,8 @@
 //! Submit `plan.candidate()` through the owning Project Command as one replacement,
 //! retaining its preparation revision. `plan.into_candidate(current)` additionally
 //! rejects a stale definition. Undo belongs to the Project transaction.
+use crate::behavior::author_identity::fresh;
 use blueprint_definition::*;
-use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -269,7 +269,7 @@ fn configure(
     n.pins = n
         .dynamic_pins
         .iter()
-        .map(|_| SystemIdGenerator.generate())
+        .map(|_| fresh("extract/pin"))
         .collect();
     Ok(())
 }
@@ -807,14 +807,14 @@ pub fn extract_selection(
             );
         }
     }
-    let extracted_graph = SystemIdGenerator.generate();
-    let export = SystemIdGenerator.generate();
+    let extracted_graph = fresh("extract/graph");
+    let export = fresh("extract/export");
     let ports = |sources: &BTreeSet<Endpoint>, prefix: &str| -> Vec<PortDeclaration> {
         sources
             .iter()
             .enumerate()
             .map(|(i, source)| PortDeclaration {
-                id: SystemIdGenerator.generate(),
+                id: fresh("extract/port"),
                 name: format!("{prefix}{}", i + 1),
                 data_type: pin(data, *source).data_type,
             })
@@ -850,7 +850,7 @@ pub fn extract_selection(
         data: GraphData::default(),
     });
     let mut caller = NodeData::new(
-        SystemIdGenerator.generate(),
+        fresh("extract/call"),
         if mode == ExtractionMode::Task {
             NodeTemplate::CallTask
         } else {
@@ -860,11 +860,11 @@ pub fn extract_selection(
     caller.title = name.into();
     caller.property = NodeProperty::Export(Some(export));
     configure(&candidate, graph, &mut caller, &host)?;
-    let mut returned = NodeData::new(SystemIdGenerator.generate(), NodeTemplate::Return);
+    let mut returned = NodeData::new(fresh("extract/return"), NodeTemplate::Return);
     returned.property = NodeProperty::Export(Some(export));
     configure(&candidate, extracted_graph, &mut returned, &host)?;
     let mut begin = NodeData::new(
-        SystemIdGenerator.generate(),
+        fresh("extract/entry"),
         if mode == ExtractionMode::Task {
             NodeTemplate::BeginPlay
         } else {
@@ -930,8 +930,7 @@ pub fn extract_selection(
             });
             continue;
         }
-        let mut parameter =
-            NodeData::new(SystemIdGenerator.generate(), NodeTemplate::EventParameter);
+        let mut parameter = NodeData::new(fresh("extract/parameter"), NodeTemplate::EventParameter);
         parameter.property = NodeProperty::Parameter(Some(port.id));
         configure(&candidate, extracted_graph, &mut parameter, &host)?;
         let internal = (parameter.id, named_pin(&parameter, "out"));

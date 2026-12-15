@@ -30,6 +30,8 @@ use std::{
 };
 
 mod graph_updates;
+mod inline;
+pub use inline::InlineGraphEdit;
 pub use graph_updates::update_definition_graph_pages;
 
 type Result<T> = std::result::Result<T, ProjectCommandError>;

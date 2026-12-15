@@ -124,23 +124,32 @@ fn insertion_order(
     // The author vector contains no ordinals. Read only the group containing
     // its last row, even when the candidate deletes that row in this edit.
     let tail = before.data.nodes.last().expect("retained a node");
-    let page = pages
-        .get(node_page_index(pages, tail.id))
-        .ok_or_else(|| invalid("inline graph tail page missing"))?;
-    let rows = decode_nodes(asset, page)?;
-    let last = rows
-        .iter()
-        .find(|r| r.graph == before.id && r.node.id == tail.id)
-        .ok_or_else(|| invalid("inline graph tail missing from page"))?;
-    if last
-        .ordinal
+    let ordinal = tail_ordinal(asset, pages, before.id, tail.id)?;
+    if ordinal
         .checked_add((after.data.nodes.len() - retained) as u32 + 1)
         .is_none()
     {
         // Cold open needs one representable ordinal beyond the last row.
         return Ok((0, 0));
     }
-    Ok((retained, last.ordinal + 1))
+    Ok((retained, ordinal + 1))
+}
+
+pub(super) fn tail_ordinal(
+    asset: AssetId,
+    pages: &[ProjectDocumentPageGroup],
+    graph: GraphId,
+    tail: NodeId,
+) -> Result<u32> {
+    let page = pages
+        .get(node_page_index(pages, tail))
+        .ok_or_else(|| invalid("inline graph tail page missing"))?;
+    let rows = decode_nodes(asset, page)?;
+    let last = rows
+        .iter()
+        .find(|r| r.graph == graph && r.node.id == tail)
+        .ok_or_else(|| invalid("inline graph tail missing from page"))?;
+    Ok(last.ordinal)
 }
 
 #[derive(Clone, Copy)]

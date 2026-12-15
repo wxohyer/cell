@@ -347,6 +347,9 @@ impl BlueprintWorkingGraph {
         added.reverse();
         Ok(added)
     }
+    pub(crate) fn tail_node(&self) -> Option<NodeId> {
+        self.node_members().tail()
+    }
     pub fn node_count(&self) -> usize {
         self.node_members().len()
     }

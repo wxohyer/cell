@@ -1,5 +1,5 @@
-//! A frozen document plus a path-copied map of presentation replacements.
-//! A root never retains its predecessor. Structural edits start a fresh base.
+//! Frozen host shell plus an indexed inline definition. Small attachments and
+//! unprepared adapter calls retain the lightweight presentation overlay.
 use super::*;
 use blueprint_definition::author_collections::PersistentAuthorMap;
 use cell_3d::{
@@ -60,6 +60,7 @@ impl Host for AssetDocument {
 pub(crate) struct Document<T> {
     pub(crate) base: Arc<T>,
     positions: Positions,
+    indexed: Option<(blueprint_editor::BlueprintWorkingDefinition, usize)>,
     // Only the borrowed component API requires a projection tied to this root.
     component: OnceLock<T>,
 }
@@ -82,9 +83,29 @@ fn apply_positions(definition: &mut BlueprintDefinition, positions: &Positions) 
 }
 
 impl<T: Host> Document<T> {
-    pub(crate) fn new(base: T) -> Self {
+    pub(crate) fn new(
+        asset: AssetId,
+        mut base: T,
+        environment: &blueprint_editor::BlueprintDefinitionEnvironment,
+    ) -> Self {
+        // Direct codec callers need not own a Project preparation budget. Only
+        // install an index after the owning adapter has prepared its environment.
+        // Hosts may also admit a larger document than the component codec.
+        let indexed = base.definition_mut().and_then(|definition| {
+            let count = definition.graphs.iter().map(|graph| graph.data.nodes.len()).sum();
+            if count <= EMBEDDED_BLUEPRINT_PAGE_NODE_THRESHOLD || environment.semantic_registry().is_err() {
+                return None;
+            }
+            let bytes = serde_json::to_vec_pretty(definition).ok()?;
+            let root = environment.open(asset, &bytes).ok()?;
+            // The typed index owns the graph bodies, including authored order.
+            // Keep only the host and declaration shell for binding checks.
+            definition.graphs = Vec::new();
+            Some((root, count))
+        });
         Self {
             base: Arc::new(base),
+            indexed,
             positions: Positions::default(),
             component: OnceLock::new(),
         }
@@ -95,12 +116,16 @@ impl<T: Host> Document<T> {
         let definition = current
             .definition_mut()
             .expect("presentation changes require an inline definition");
-        apply_positions(definition, &self.positions);
+        if let Some((indexed, _)) = &self.indexed {
+            *definition = indexed.materialize();
+        } else {
+            apply_positions(definition, &self.positions);
+        }
         current
     }
 
     pub(crate) fn component(&self) -> &T {
-        if self.positions.is_empty() {
+        if self.indexed.is_none() && self.positions.is_empty() {
             return &self.base;
         }
         self.component.get_or_init(|| self.materialize())
@@ -108,7 +133,7 @@ impl<T: Host> Document<T> {
 
     // Encoding and ordinary reducers must not leave a full projection behind in history.
     pub(crate) fn current(&self) -> Cow<'_, T> {
-        if self.positions.is_empty() {
+        if self.indexed.is_none() && self.positions.is_empty() {
             Cow::Borrowed(&self.base)
         } else if let Some(current) = self.component.get() {
             Cow::Borrowed(current)
@@ -118,7 +143,7 @@ impl<T: Host> Document<T> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare_move(
+    pub(crate) fn prepare_edit(
         &self,
         asset: AssetId,
         layout: EmbeddedPageLayout,
@@ -127,6 +152,8 @@ impl<T: Host> Document<T> {
         pages: &ProjectDocumentPages,
         request: &SemanticActionRequest,
         source: &Arc<dyn ProjectDomainWorkingState>,
+        extra_indent: usize,
+        host: &impl blueprint_editor::behavior::BehaviorHost<T::Resource, T::Local>,
         install: impl FnOnce(Self, usize) -> Arc<dyn ProjectDomainWorkingState>,
     ) -> Result<Option<ProjectDocumentPageChanges>, ProjectCommandError> {
         let Some(attachment) = self.base.attachment() else {
@@ -135,6 +162,62 @@ impl<T: Host> Document<T> {
         let Some(definition) = attachment.inline_definition() else {
             return Ok(None);
         };
+        if let Some((indexed, count)) = &self.indexed {
+            let Some(context) = blueprint_editor::behavior::author_identity::current_context() else {
+                return Ok(None);
+            };
+            let start = pages.groups.partition_point(|page| page.role <= layout.inventory_role);
+            if start == 0 || pages.groups[start - 1].role != layout.inventory_role {
+                return Err(invalid("missing inline graph inventory"));
+            }
+            let native = ProjectDocumentPages {
+                groups: native_graph_pages(layout, &pages.groups[start..])?,
+            };
+            let Some(mut edit) = indexed.prepare_inline_graph_pages(
+                revision, request, &context, &native, definition, &attachment.slot,
+                host, encoded_len, extra_indent, *count,
+            )? else {
+                return Ok(None);
+            };
+            if edit.node_count <= EMBEDDED_BLUEPRINT_PAGE_NODE_THRESHOLD {
+                return Ok(None);
+            }
+            if edit.encoded_len > layout.max_body {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::BudgetExceeded, "canonical host exceeds body limit",
+                ));
+            }
+            let candidate = if edit.splices.is_empty() {
+                source.clone()
+            } else {
+                // Retain original splice offsets; validate the aggregate host
+                // extent with shared page handles, never decoded page bodies.
+                let mut updated = pages.clone();
+                for splice in edit.splices.iter_mut().rev() {
+                    splice.start += start;
+                    for group in &mut splice.insert {
+                        group.role += layout.graph_role_offset;
+                    }
+                    updated.groups.splice(
+                        splice.start..splice.start + splice.remove,
+                        splice.insert.iter().cloned(),
+                    );
+                }
+                updated.validate_payload_extent(layout.max_body)?;
+                install(Self {
+                    base: self.base.clone(),
+                    positions: Positions::default(),
+                    indexed: Some((edit.definition, edit.node_count)),
+                    component: OnceLock::new(),
+                }, edit.encoded_len)
+            };
+            return Ok(Some(ProjectDocumentPageChanges {
+                candidate, splices: edit.splices, result: edit.result,
+            }));
+        }
+        if !matches!(request.operation.as_str(), "blueprint.node_move" | "blueprint.nodes_move") {
+            return Ok(None);
+        }
         let Some(movement) = try_fast_definition_move(
             asset,
             revision,
@@ -184,6 +267,7 @@ impl<T: Host> Document<T> {
             let next = Self {
                 base: self.base.clone(),
                 positions,
+                indexed: None,
                 component: OnceLock::new(),
             };
             (

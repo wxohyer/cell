@@ -1,6 +1,14 @@
 use super::*;
 use blueprint_definition::{BlueprintDefinition, ConnectionData};
 
+struct FixtureBudget;
+
+impl ProjectDomainPreparationBudget for FixtureBudget {
+    fn reserve(&mut self, _: u64, _: u64, _: u64) -> Result<(), ProjectCommandError> {
+        Ok(())
+    }
+}
+
 #[test]
 fn paging_effect_structure_preserves_unaffected_node_pages() {
     let mut ids = SequenceIdGenerator::new(990_000);
@@ -114,6 +122,7 @@ fn exercise_structure<R: Clone, L: Clone>(
     encode: impl Fn(BehaviorAttachment<R, L>) -> Vec<u8>,
     decode: impl Fn(&[u8]) -> BehaviorAttachment<R, L>,
 ) {
+    adapter.prepare_environment(&mut FixtureBudget).unwrap();
     let definition = inline(&mut attachment);
     let graph = &mut definition.graphs[0];
     let scope = GraphTarget::Definition {
@@ -123,7 +132,6 @@ fn exercise_structure<R: Clone, L: Clone>(
     let data = &mut graph.data;
     let deleted = data.nodes[0].id;
     let last = data.nodes.last().unwrap().id;
-    let target = node_semantic_ref(asset.into_raw(), scope, deleted);
     let add_id = data.nodes[2].id;
     data.nodes[2] = NodeData::new(add_id, NodeTemplate::Add);
     for from_node in &data.nodes[..2] {
@@ -150,117 +158,202 @@ fn exercise_structure<R: Clone, L: Clone>(
         .cloned()
         .collect();
     assert!(unaffected.len() >= 2);
-    let context = ProjectDomainPrepareContext::new(
-        ids.generate(),
-        asset,
-        ids.generate(),
-        ProjectEditCursor {
-            session: ids.generate(),
-            seq: 1,
-        },
-    );
-    let mut request = SemanticActionRequest {
-        request_id: ids.generate(),
-        target,
-        operation: n("blueprint.node_delete"),
-        expected_revision: Some(0),
-        dry_run: false,
-        arguments: BTreeMap::new(),
-    };
-    let changes = adapter
-        .prepare_document_page_changes(asset, 0, &source, &pages, &request, &context)
-        .unwrap();
-    let data = &mut inline(&mut attachment).graphs[0].data;
-    data.nodes.remove(0);
-    data.presentation.nodes.remove(&deleted);
-    data.connections.remove(0);
-    let expected = encode(attachment.clone());
-    assert!(changes.candidate.encode() == expected);
-    assert!(changes.candidate.encoded_size_upper_bound() >= expected.len());
-    apply_splices_to_pages(&mut pages, changes.splices);
-    let stable = unaffected
-        .iter()
-        .filter(|old| {
-            pages.groups.iter().any(|page| {
-                page.role == old.role
-                    && page.first == old.first
-                    && page.last == old.last
-                    && page.chunks == old.chunks
-            })
-        })
-        .count();
-
-    request.request_id = ids.generate();
-    request.expected_revision = Some(1);
-    let source = changes.candidate;
-    assert!(
-        adapter
-            .prepare_document_page_changes(asset, 1, &source, &pages, &request, &context,)
-            .is_err()
-    );
-    assert!(source.encode() == expected);
-    assert!(
-        adapter
-            .open_document_pages(asset, &kind, &pages)
-            .unwrap()
-            .encode()
-            == expected
-    );
-
-    request.request_id = ids.generate();
-    request.target = blueprint_editor::graph_semantic_ref(asset.into_raw(), scope);
-    request.operation = n("blueprint.node_create");
-    request.arguments = BTreeMap::from([
-        (
-            n("blueprint.node_kind"),
-            SemanticValue::Text("blueprint.data.float".into()),
-        ),
-        (n("blueprint.position_x"), SemanticValue::Number(151.0)),
-        (n("blueprint.position_y"), SemanticValue::Number(275.0)),
-    ]);
-    let changes = adapter
-        .prepare_document_page_changes(asset, 1, &source, &pages, &request, &context)
-        .unwrap();
-    let mut decoded = decode(&changes.candidate.encode());
-    let appended = inline(&mut decoded).graphs[0].data.nodes.last().unwrap().id;
-    assert_ne!(appended, deleted);
-    assert_ne!(appended, last);
-    inline(&mut attachment).graphs[0]
-        .data
-        .push_node(NodeData::new(appended, NodeTemplate::Float), [151.0, 275.0]);
-    let expected = encode(attachment.clone());
-    assert!(changes.candidate.encode() == expected);
-    apply_splices_to_pages(&mut pages, changes.splices);
-
-    let source = adapter.open_document_pages(asset, &kind, &pages).unwrap();
-    assert!(source.encode() == expected);
-    let target = node_semantic_ref(asset.into_raw(), scope, appended);
-    let request = move_request(ids, &target, 2, 0);
-    let changes = adapter
-        .prepare_document_page_changes(asset, 2, &source, &pages, &request, &context)
-        .unwrap();
-    inline(&mut attachment).graphs[0]
-        .data
-        .presentation
-        .nodes
-        .get_mut(&appended)
-        .unwrap()
-        .position = [100.0, 200.0];
-    let expected = encode(attachment);
-    assert!(changes.candidate.encode() == expected);
-    assert!(changes.candidate.encoded_size_upper_bound() >= expected.len());
-    apply_splices_to_pages(&mut pages, changes.splices);
-    assert!(
-        adapter
-            .open_document_pages(asset, &kind, &pages)
-            .unwrap()
-            .encode()
-            == expected
-    );
-
-    assert_eq!(
-        stable,
-        unaffected.len(),
-        "deleting an early node rewrote later node pages"
-    );
+    let project = ids.generate();
+    let authority = ids.generate();
+    let session = ids.generate();
+    let mut source = source;
+    let mut created = None;
+    let mut created_ids = Vec::new();
+    for (step, action) in [
+        "delete", "move", "create", "move", "delete", "create", "move", "delete",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let revision = step as u64;
+        let context = ProjectDomainPrepareContext::new(
+            project,
+            asset,
+            authority,
+            ProjectEditCursor {
+                session,
+                seq: revision + 1,
+            },
+        );
+        let mut before_attachment = attachment.clone();
+        let removed_edge = (step == 0)
+            .then(|| inline(&mut before_attachment).graphs[0].data.connections[0].clone());
+        let before = encode(attachment.clone());
+        let node = match (action, created) {
+            ("delete", _) if step == 0 => deleted,
+            ("delete" | "move", Some(id)) => id,
+            _ => last,
+        };
+        let node_ref = node_semantic_ref(asset.into_raw(), scope, node);
+        let request = match action {
+            "move" => move_request(ids, &node_ref, revision, step),
+            "delete" => SemanticActionRequest {
+                request_id: ids.generate(),
+                target: node_ref,
+                operation: n("blueprint.node_delete"),
+                expected_revision: Some(revision),
+                dry_run: false,
+                arguments: BTreeMap::new(),
+            },
+            "create" => SemanticActionRequest {
+                request_id: ids.generate(),
+                target: blueprint_editor::graph_semantic_ref(asset.into_raw(), scope),
+                operation: n("blueprint.node_create"),
+                expected_revision: Some(revision),
+                dry_run: false,
+                arguments: BTreeMap::from([
+                    (
+                        n("blueprint.node_kind"),
+                        SemanticValue::Text("blueprint.data.float".into()),
+                    ),
+                    (n("blueprint.position_x"), SemanticValue::Number(151.0)),
+                    (n("blueprint.position_y"), SemanticValue::Number(275.0)),
+                ]),
+            },
+            _ => unreachable!(),
+        };
+        let changes = adapter
+            .prepare_document_page_changes(asset, revision, &source, &pages, &request, &context)
+            .unwrap();
+        let candidate = changes.candidate.encode();
+        let data = &mut inline(&mut attachment).graphs[0].data;
+        match action {
+            "delete" => {
+                data.nodes.retain(|record| record.id != node);
+                data.presentation.nodes.remove(&node).unwrap();
+                data.connections
+                    .retain(|edge| edge.from_node != node && edge.to_node != node);
+                created = None;
+            }
+            "move" => {
+                data.presentation.nodes.get_mut(&node).unwrap().position =
+                    [100.0 + step as f32 * 4.0, 200.0 + step as f32 * 2.0];
+            }
+            "create" => {
+                let mut decoded = decode(&candidate);
+                let id = inline(&mut decoded).graphs[0].data.nodes.last().unwrap().id;
+                assert_ne!(id, deleted);
+                assert!(!data.nodes.iter().any(|record| record.id == id));
+                data.push_node(NodeData::new(id, NodeTemplate::Float), [151.0, 275.0]);
+                assert!(!created_ids.contains(&id));
+                created_ids.push(id);
+                created = Some(id);
+            }
+            _ => unreachable!(),
+        }
+        let expected = encode(attachment.clone());
+        assert!(candidate == expected, "{kind:?} step {step} working bytes");
+        assert!(changes.candidate.encoded_size_upper_bound() >= expected.len());
+        let before_snapshot = adapter
+            .query_snapshot_with_project(project, asset, &before, revision)
+            .unwrap();
+        let after_snapshot = adapter
+            .query_snapshot_with_project(project, asset, &expected, revision + 1)
+            .unwrap();
+        let forward = diff_complete_snapshots(&before_snapshot, &after_snapshot).unwrap();
+        let reverse = diff_complete_snapshots(&after_snapshot, &before_snapshot).unwrap();
+        for (actual, oracle, backward) in [
+            (&changes.result.diff, forward, false),
+            (&changes.result.reverse_diff, reverse, true),
+        ] {
+            for change in &actual.changes {
+                if let SemanticChange::PropertyChanged { property, .. } = change {
+                    assert!(
+                        !matches!(
+                            property.as_str(),
+                            "behavior.attachment_record"
+                                | "behavior.graph_record"
+                                | "scene.attachment"
+                                | "prefab.attachment"
+                                | "effect.document"
+                        ),
+                        "{kind:?} step {step} {action} reverse={backward}: full record {property}"
+                    );
+                }
+            }
+            if let Some(edge) = &removed_edge {
+                let record = Some(SemanticValue::Text(serde_json::to_string(edge).unwrap()));
+                let (before, after) = if backward {
+                    (None, record)
+                } else {
+                    (record, None)
+                };
+                let target = blueprint_editor::graph_address::connection_record_semantic_ref(
+                    asset.into_raw(),
+                    scope,
+                    edge,
+                );
+                assert!(
+                    actual.changes.contains(&SemanticChange::PropertyChanged {
+                        target,
+                        property: n("behavior.connection_record"),
+                        before,
+                        after,
+                    }),
+                    "{kind:?} step {step} reverse={backward}: missing exact connection record"
+                );
+            }
+            for expected_change in oracle.changes.iter().filter(|change| {
+                !matches!(change, SemanticChange::PropertyChanged { property, .. } if matches!(
+                    property.as_str(),
+                    "behavior.omitted_large_values" | "behavior.graph_record_bytes"
+                    | "effect.document"
+                ))
+            }) {
+                assert!(
+                    actual.changes.contains(expected_change),
+                    "{kind:?} step {step} {action} reverse={backward}: missing {expected_change:?}"
+                );
+            }
+            if action == "move" {
+                let old = &inline(&mut before_attachment).graphs[0]
+                    .data
+                    .presentation
+                    .nodes[&node];
+                let new = &inline(&mut attachment).graphs[0].data.presentation.nodes[&node];
+                let (from, to) = if backward { (new, old) } else { (old, new) };
+                assert!(actual.changes.contains(&SemanticChange::PropertyChanged {
+                    target: node_semantic_ref(asset.into_raw(), scope, node),
+                    property: n("behavior.node_presentation"),
+                    before: Some(SemanticValue::Text(serde_json::to_string(from).unwrap())),
+                    after: Some(SemanticValue::Text(serde_json::to_string(to).unwrap())),
+                }));
+            }
+        }
+        apply_splices_to_pages(&mut pages, changes.splices);
+        assert!(
+            adapter
+                .open_document_pages(asset, &kind, &pages)
+                .unwrap()
+                .encode()
+                == expected,
+            "{kind:?} step {step} reopened bytes"
+        );
+        source = changes.candidate;
+        if step == 0 {
+            assert!(
+                unaffected.iter().all(|old| pages.groups.iter().any(|page| {
+                    page.role == old.role
+                        && page.first == old.first
+                        && page.last == old.last
+                        && page.chunks == old.chunks
+                })),
+                "deleting an early node rewrote later node pages"
+            );
+            let mut retry = request;
+            retry.request_id = ids.generate();
+            retry.expected_revision = Some(1);
+            assert!(
+                adapter
+                    .prepare_document_page_changes(asset, 1, &source, &pages, &retry, &context)
+                    .is_err()
+            );
+            assert!(source.encode() == expected);
+        }
+    }
 }

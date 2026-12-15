@@ -736,3 +736,46 @@ impl BlueprintWorkingDefinition {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "definition_record_witness/tests.rs"]
 mod tests;
+
+// The component measures pretty JSON at attachment.source.definition. Hosts
+// nesting it deeper pay extra indentation once per line. Count only changed
+// rows and the affected containers' closing lines (empty arrays/maps have none).
+#[derive(Default)]
+struct Lines(i64);
+
+impl std::io::Write for Lines {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.iter().filter(|&&b| b == b'\n').count() as i64;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl RowSink for Lines {
+    fn row<T: ?Sized + Serialize>(value: &T) -> Result<Self, ProjectCommandError> {
+        let mut lines = Self(1); // the row's leading newline
+        serde_json::to_writer_pretty(&mut lines, value).map_err(|e| invalid(e.to_string()))?;
+        Ok(lines)
+    }
+}
+
+impl BlueprintWorkingDefinition {
+    pub(crate) fn graph_edit_lines(
+        &self,
+        graph: &BlueprintWorkingGraph,
+        keys: &BTreeSet<Key>,
+    ) -> Result<i64, ProjectCommandError> {
+        let presentations = self.state.indexes().presentation_count(graph.graph)
+            .ok_or_else(|| invalid("missing graph presentation count"))?;
+        let closing = [
+            graph.node_count(), presentations, graph.connection_count(),
+            graph.comments().len(), graph.groups_iter().len(),
+            graph.group_pins().len(), graph.routes_iter().len(),
+        ].into_iter().filter(|count| *count != 0).count() as i64;
+        keys.iter().try_fold(closing, |sum, &key| {
+            Ok(sum + project_row::<Lines>(&self.state, key)?.unwrap_or_default().0)
+        })
+    }
+}

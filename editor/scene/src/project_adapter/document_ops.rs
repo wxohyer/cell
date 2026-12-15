@@ -261,7 +261,7 @@ impl SceneProjectAdapter {
 
     /// Current baseline author adapter.
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 
     pub fn encode(&self, scene: &SceneDocument) -> Result<Vec<u8>, ProjectCommandError> {

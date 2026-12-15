@@ -560,8 +560,11 @@ M6D4 显式 Capture Business 仅对独立同步声明错误profile开放，普�
 `blueprint.organize` 中不涉及折叠组的自动排版、对齐和等距分布，在共享领域 Adapter
 验证完整 presentation 后复用 `nodes_move` typed delta；GUI 和 CLI 保留同一个操作入口。
 历史完整记录实际节点坐标和 presentation 的前后值，不再重复内嵌整张图或附件正文。
-包含折叠组、注释、路由或其他 presentation 字段修改的操作继续走完整回退，
-不会为节省历史而省略实际作品变化。Undo/Redo 和恢复仍由 ProjectSession 统一维护。
+在 Program 资产会话中，涉及折叠组、注释或路由的组织操作，以及跨图的
+`behavior.function_extract`，经过预算准入后以完整事务记录正文和双向语义差异。
+抽取时按连接数预留边界参数与引脚的空间，并用 Project 分配的事务身份派生新图、
+接口、节点和引脚的 ID，保证冷重放与首次确认一致。增量处理报错或预算不足时直接拒绝，
+不绕过校验。撤销、重做和恢复由 ProjectSession 统一维护。此处不扩展分页文档的操作范围。
 
 ## 关闭项目 delta 准入与精确字段比较
 

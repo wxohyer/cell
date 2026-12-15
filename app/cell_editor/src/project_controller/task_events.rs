@@ -673,6 +673,7 @@ impl ProjectController {
                             self.invalidate_scene_snapshot();
                         }
                         if self.try_apply_document_blueprint_result(&result) {
+                            self.record_verified_author_edit(&result);
                             explorer_updated = self.update_blueprint_explorer_after_edit(&result);
                         } else {
                             #[cfg(feature = "memory-authoring-test")]

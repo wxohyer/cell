@@ -187,14 +187,14 @@ impl ProjectController {
         )
     }
 
-    pub(super) fn import_document_svg_files(
+    pub(super) fn import_document_image_files(
         &mut self,
         destination: ProjectEntryRef,
         files: Vec<cell_project::ProjectImportFile>,
         label: &str,
     ) -> ProjectControllerOutcome {
         use cell_id::IdGeneratorExt;
-        const OP: &str = "导入 SVG";
+        const OP: &str = "导入图片";
         if !self.can_modify_project() {
             return outcome("当前项目不可导入图片");
         }
@@ -227,7 +227,12 @@ impl ProjectController {
             .collect::<Result<Vec<_>, _>>();
         let resources = match resources {
             Ok(resources) => resources,
-            Err(error) => return outcome(format!("无法导入 SVG 图片批次：{error}")),
+            Err(error) => {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::InvalidRequest,
+                    format!("无法导入图片批次：{error}"),
+                );
+            }
         };
         let command = ProjectCommand::ImportDocumentResources { resources };
         let generation = self.session_binding_generation;

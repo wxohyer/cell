@@ -23,6 +23,20 @@ struct SourcePolicy {
     max_batch_bytes: u64,
 }
 
+impl SourcePolicy {
+    fn accepts_name(self, name: &str) -> bool {
+        name.rsplit_once('.').is_some_and(|(_, extension)| {
+            self.extensions
+                .iter()
+                .any(|supported| supported.eq_ignore_ascii_case(extension))
+        })
+    }
+}
+
+pub(crate) fn is_image_source(name: &str) -> bool {
+    IMAGES.accepts_name(name)
+}
+
 const IMAGES: SourcePolicy = SourcePolicy {
     title: "导入图片 · 最多 32 张",
     label: "图片与纹理来源",
@@ -159,13 +173,7 @@ fn validate_sources<'a>(
                 policy.max_files
             ));
         }
-        let extension = name.rsplit_once('.').map(|(_, value)| value);
-        if !extension.is_some_and(|extension| {
-            policy
-                .extensions
-                .iter()
-                .any(|supported| supported.eq_ignore_ascii_case(extension))
-        }) {
+        if !policy.accepts_name(name) {
             return Err(format!(
                 "不支持所选文件“{name}”；支持的来源格式：{}",
                 policy.extensions.join("、")

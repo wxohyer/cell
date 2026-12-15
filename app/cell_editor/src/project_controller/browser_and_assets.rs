@@ -705,9 +705,9 @@ impl ProjectController {
                     .is_some_and(|s| s.document_session().is_some())
                     && files
                         .iter()
-                        .any(|f| cell_graphics::svg::has_svg_extension(&f.name)) =>
+                        .any(|f| crate::image_file_picker::is_image_source(&f.name)) =>
             {
-                return self.import_document_svg_files(destination, files, label);
+                return self.import_document_image_files(destination, files, label);
             }
             command => command,
         };

@@ -26,7 +26,15 @@ impl ProjectController {
         } else {
             return;
         };
-        if result.status != ProjectCommandStatus::Applied
+        // Only an installed document edit advances an in-memory project
+        // revision. A legacy session cursor alone cannot establish this edge.
+        let installed_document_edit = result.status == ProjectCommandStatus::AcceptedInSession
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|source| source.document_session().is_some())
+            && result.diff.isolated_author_edit().is_some();
+        if (!installed_document_edit && result.status != ProjectCommandStatus::Applied)
             || result.diff.to_revision != result.revision
         {
             return;

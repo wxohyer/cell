@@ -441,6 +441,9 @@ fn hierarchy_menus_are_independent_and_old_project_tab_actions_are_rejected() {
         );
     }
     let old_key = headers(&fixture.app)[0].0.clone();
+    // Resource creation leaves accepted changes that must be saved before switching projects.
+    let saved = fixture.app.project_controller.save_project();
+    settle(&mut fixture.app, Some(saved));
     let outcome = fixture
         .app
         .project_controller
@@ -702,19 +705,30 @@ fn scene_split_preserves_distinct_viewports_documents_and_content_identity() {
 }
 #[test]
 fn ui_split_retains_independent_author_state_across_activation() {
+    fn open_ui(app: &mut CellEditor, asset: db::AssetId) -> String {
+        let key = open_asset(app, asset);
+        // The fullscreen preview acquires geometry on its first non-empty layout slot.
+        let frame = app.update(&Default::default(), SIZE);
+        app.process_frame(frame, SIZE);
+        settle(app, None);
+        key
+    }
+
     let mut fixture = Fixture::new();
     let first = fixture.document(EditorKind::Ui).0;
-    let first_key = open_asset(&mut fixture.app, first);
-    let first_root = content_id(&fixture.app, &first_key);
-    let first_views = fixture.app.editor_documents.active_ui_views().unwrap();
-    let first_generation = first_views.geometry_generation().unwrap();
+    // Asset creation changes the catalog. Complete setup before measuring
+    // whether switching between two unchanged documents reuses their views.
     let second = second_asset(
         &mut fixture.app,
         ProjectAssetTemplate::Ui,
         first,
         EditorKind::Ui,
     );
-    let second_key = open_asset(&mut fixture.app, second);
+    let first_key = open_ui(&mut fixture.app, first);
+    let first_root = content_id(&fixture.app, &first_key);
+    let first_views = fixture.app.editor_documents.active_ui_views().unwrap();
+    let first_generation = first_views.geometry_generation().unwrap();
+    let second_key = open_ui(&mut fixture.app, second);
     let second_root = content_id(&fixture.app, &second_key);
     let second_views = fixture.app.editor_documents.active_ui_views().unwrap();
     assert_ne!(first_root, second_root);
@@ -1395,6 +1409,8 @@ fn image_single_click_replaces_preview_double_click_pins_and_tabs_keep_independe
         catalog_before
     );
 
+    let saved = fixture.app.project_controller.save_project();
+    settle(&mut fixture.app, Some(saved));
     let next_project = fixture
         .app
         .project_controller

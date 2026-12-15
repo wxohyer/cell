@@ -105,7 +105,10 @@ impl super::ProjectController {
             "external catalog actor".into(),
         ))
         .unwrap();
-        assert_eq!(result.status, cell_project::ProjectCommandStatus::Applied);
+        assert_eq!(
+            result.status,
+            cell_project::ProjectCommandStatus::AcceptedInSession
+        );
     }
 
     #[cfg(test)]

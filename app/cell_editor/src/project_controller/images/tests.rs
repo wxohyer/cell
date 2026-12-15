@@ -232,6 +232,9 @@ struct GatedReadPort {
     gate: Arc<ReadGate>,
 }
 impl ProjectSessionQueryPort for GatedReadPort {
+    fn document_session(&self) -> Option<&dyn cell_project::ProjectDocumentSessionPort> {
+        self.inner.document_session()
+    }
     fn access_mode(&self) -> Result<ProjectAccessMode, ProjectSessionPortError> {
         self.inner.access_mode()
     }
@@ -412,6 +415,16 @@ fn author_views_preempt_background_images_and_drain_cancelled_receipts() {
             .unwrap();
         controller.close_document(asset);
         let image = import(&mut controller, &["background.png"])[0];
+        // Keep the document resident but its author view closed. A cold
+        // document open has its own task, independent of the author read.
+        let documents = controller
+            .session
+            .as_ref()
+            .unwrap()
+            .document_session()
+            .unwrap();
+        pollster::block_on(documents.open_document(asset)).unwrap();
+        assert_ne!(controller.active_document(), Some((asset, kind)));
         let before = controller.image_authority_for_test();
         let (_inner, gate) = block_first_read(&mut controller, image);
         let token = controller.images.read.token().unwrap();
@@ -603,7 +616,10 @@ fn a_late_read_from_an_older_project_revision_is_not_cached_and_retries_current_
     ));
     // Release even when an assertion fails, so the worker never hangs the test suite.
     gate.release.store(true, Ordering::Release);
-    assert_eq!(changed.unwrap().status, ProjectCommandStatus::Applied);
+    assert_eq!(
+        changed.unwrap().status,
+        ProjectCommandStatus::AcceptedInSession
+    );
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let mut model_change_reported = false;
     while controller.image_preview(asset).is_none() {
@@ -813,13 +829,25 @@ fn warm_image_interest_retires_an_unobserved_external_revision_before_reuse() {
         "External frontend".into(),
     ))
     .unwrap();
-    assert_eq!(changed.status, ProjectCommandStatus::Applied);
+    assert_eq!(changed.status, ProjectCommandStatus::AcceptedInSession);
     controller.set_visible_images(&[]);
     assert!(
         controller.image_preview(asset).is_none(),
         "old warm pixels retire before any asynchronous receipt"
     );
     controller.set_visible_images(&[asset]);
+    // A stale scope is unavailable until the queued metadata refresh runs.
+    // Other host events may be polled before that refresh.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while controller.images.retry_pending && controller.images.scope_error.is_some() {
+        assert!(controller.image_preview(asset).is_none());
+        assert!(
+            std::time::Instant::now() < deadline,
+            "image revalidation stalled"
+        );
+        controller.poll_async();
+        std::thread::yield_now();
+    }
     wait_image(&mut controller, asset);
     assert!(!Arc::ptr_eq(
         &old,
@@ -958,7 +986,7 @@ fn warm_material_interest_retires_unobserved_external_revision_and_remains_sched
         "External frontend".into(),
     ))
     .unwrap();
-    assert_eq!(changed.status, ProjectCommandStatus::Applied);
+    assert_eq!(changed.status, ProjectCommandStatus::AcceptedInSession);
     controller.set_visible_asset_thumbnails(&[]);
     assert!(controller.asset_thumbnail_previews().is_empty());
     controller.set_visible_asset_thumbnails(&[asset]);

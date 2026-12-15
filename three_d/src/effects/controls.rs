@@ -28,6 +28,28 @@ pub struct ParticleSystemControl {
     pub wind: Option<EffectWind>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FireSimulationControl {
+    pub enabled: Option<bool>,
+    pub wind: Option<EffectWind>,
+    pub buoyancy: Option<f32>,
+    pub vorticity: Option<f32>,
+    pub dissipation: Option<f32>,
+    pub intensity: Option<f32>,
+    pub reset_generation: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FireEmitterControl {
+    pub enabled: Option<bool>,
+    pub temperature: Option<f32>,
+    pub fuel_rate: Option<f32>,
+    pub smoke_rate: Option<f32>,
+    pub velocity: Option<[f32; 3]>,
+    pub burst_generation: u64,
+    pub last_burst_amount: f32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EmitterOverrideFlags {
     pub enabled_or_rate: bool,
@@ -64,6 +86,8 @@ pub struct EffectControls {
     pub(super) dynamic_bursts: BTreeMap<LocalId, Vec<DynamicBurst>>,
     burst_seq: u32,
     pub(super) particle_systems: BTreeMap<LocalId, ParticleSystemControl>,
+    pub(super) fire_simulations: BTreeMap<LocalId, FireSimulationControl>,
+    pub(super) fire_emitters: BTreeMap<(LocalId, LocalId), FireEmitterControl>,
     pub(super) emitters: BTreeMap<LocalId, Arc<EmissionHistory>>,
 }
 
@@ -356,6 +380,295 @@ impl EffectControls {
 
     pub fn is_emitter_overridden(&self, id: &LocalId) -> bool {
         self.emitter_override_flags(id).any() || self.dynamic_bursts.contains_key(id)
+    }
+
+    fn require_fire_sim(asset: &EffectAsset, id: &LocalId) -> AssetResult<()> {
+        require(
+            asset.systems.iter().any(|s| &s.id == id && s.fire().is_some()),
+            "unknown fire simulation",
+        )
+    }
+
+    fn require_fire_emitter(
+        asset: &EffectAsset,
+        system: &LocalId,
+        object: &LocalId,
+    ) -> AssetResult<()> {
+        let exists = asset.systems.iter().any(|s| {
+            &s.id == system
+                && s.fire().is_some_and(|fire| {
+                    fire.objects
+                        .iter()
+                        .any(|obj| &obj.id == object && matches!(obj.kind, FireObjectKind::Emitter(_)))
+                })
+        });
+        require(exists, "unknown fire emitter")
+    }
+
+    pub fn set_fire_simulation_enabled(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        enabled: bool,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        self.fire_simulations.entry(id.clone()).or_default().enabled = Some(enabled);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_wind(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        wind: [f64; 3],
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require(
+            wind.iter().all(|v| v.is_finite() && v.abs() <= 50.0),
+            "fire simulation wind",
+        )?;
+        self.fire_simulations.entry(id.clone()).or_default().wind =
+            Some(EffectWind([wind[0] as f32, wind[1] as f32, wind[2] as f32]));
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_buoyancy(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require(
+            value.is_finite() && (0.0..=50.0).contains(&value),
+            "fire simulation buoyancy",
+        )?;
+        self.fire_simulations.entry(id.clone()).or_default().buoyancy = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_vorticity(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require(
+            value.is_finite() && (0.0..=20.0).contains(&value),
+            "fire simulation vorticity",
+        )?;
+        self.fire_simulations.entry(id.clone()).or_default().vorticity = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_dissipation(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require(
+            value.is_finite() && (0.0..=10.0).contains(&value),
+            "fire simulation dissipation",
+        )?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .dissipation = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_intensity(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require(
+            value.is_finite() && (0.0..=32.0).contains(&value),
+            "fire simulation intensity",
+        )?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .intensity = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn reset_fire_simulation(&mut self, asset: &EffectAsset, id: &LocalId) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        let entry = self.fire_simulations.entry(id.clone()).or_default();
+        entry.reset_generation = entry.reset_generation.wrapping_add(1);
+        Ok(())
+    }
+
+    pub fn set_fire_emitter_enabled(
+        &mut self,
+        asset: &EffectAsset,
+        system: &LocalId,
+        object: &LocalId,
+        enabled: bool,
+    ) -> AssetResult<()> {
+        Self::require_fire_emitter(asset, system, object)?;
+        self.fire_emitters
+            .entry((system.clone(), object.clone()))
+            .or_default()
+            .enabled = Some(enabled);
+        Ok(())
+    }
+
+    pub fn set_fire_emitter_temperature(
+        &mut self,
+        asset: &EffectAsset,
+        system: &LocalId,
+        object: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_emitter(asset, system, object)?;
+        require(
+            value.is_finite() && (0.0..=50.0).contains(&value),
+            "fire emitter temperature",
+        )?;
+        self.fire_emitters
+            .entry((system.clone(), object.clone()))
+            .or_default()
+            .temperature = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_emitter_fuel_rate(
+        &mut self,
+        asset: &EffectAsset,
+        system: &LocalId,
+        object: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_emitter(asset, system, object)?;
+        require(
+            value.is_finite() && (0.0..=50.0).contains(&value),
+            "fire emitter fuel rate",
+        )?;
+        self.fire_emitters
+            .entry((system.clone(), object.clone()))
+            .or_default()
+            .fuel_rate = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_emitter_smoke_rate(
+        &mut self,
+        asset: &EffectAsset,
+        system: &LocalId,
+        object: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_emitter(asset, system, object)?;
+        require(
+            value.is_finite() && (0.0..=50.0).contains(&value),
+            "fire emitter smoke rate",
+        )?;
+        self.fire_emitters
+            .entry((system.clone(), object.clone()))
+            .or_default()
+            .smoke_rate = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_emitter_velocity(
+        &mut self,
+        asset: &EffectAsset,
+        system: &LocalId,
+        object: &LocalId,
+        velocity: [f64; 3],
+    ) -> AssetResult<()> {
+        Self::require_fire_emitter(asset, system, object)?;
+        require(
+            velocity.iter().all(|v| v.is_finite() && v.abs() <= 100.0),
+            "fire emitter velocity",
+        )?;
+        self.fire_emitters
+            .entry((system.clone(), object.clone()))
+            .or_default()
+            .velocity = Some([velocity[0] as f32, velocity[1] as f32, velocity[2] as f32]);
+        Ok(())
+    }
+
+    pub fn ignite_fire_emitter(
+        &mut self,
+        asset: &EffectAsset,
+        system: &LocalId,
+        object: &LocalId,
+    ) -> AssetResult<()> {
+        Self::require_fire_emitter(asset, system, object)?;
+        let entry = self
+            .fire_emitters
+            .entry((system.clone(), object.clone()))
+            .or_default();
+        entry.enabled = Some(true);
+        Ok(())
+    }
+
+    pub fn extinguish_fire_emitter(
+        &mut self,
+        asset: &EffectAsset,
+        system: &LocalId,
+        object: &LocalId,
+    ) -> AssetResult<()> {
+        Self::require_fire_emitter(asset, system, object)?;
+        let entry = self
+            .fire_emitters
+            .entry((system.clone(), object.clone()))
+            .or_default();
+        entry.enabled = Some(false);
+        Ok(())
+    }
+
+    pub fn burst_fire_emitter_fuel(
+        &mut self,
+        asset: &EffectAsset,
+        system: &LocalId,
+        object: &LocalId,
+        amount: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_emitter(asset, system, object)?;
+        require(
+            amount.is_finite() && (0.01..=100.0).contains(&amount),
+            "fire emitter burst fuel amount",
+        )?;
+        let entry = self
+            .fire_emitters
+            .entry((system.clone(), object.clone()))
+            .or_default();
+        entry.burst_generation = entry.burst_generation.wrapping_add(1);
+        entry.last_burst_amount = amount as f32;
+        Ok(())
+    }
+
+    pub fn is_fire_simulation_overridden(&self, id: &LocalId) -> bool {
+        self.fire_simulations.get(id).is_some_and(|c| {
+            c.enabled.is_some()
+                || c.wind.is_some()
+                || c.buoyancy.is_some()
+                || c.vorticity.is_some()
+                || c.dissipation.is_some()
+                || c.intensity.is_some()
+        })
+    }
+
+    pub fn is_fire_emitter_overridden(&self, system: &LocalId, object: &LocalId) -> bool {
+        self.fire_emitters
+            .get(&(system.clone(), object.clone()))
+            .is_some_and(|c| {
+                c.enabled.is_some()
+                    || c.temperature.is_some()
+                    || c.fuel_rate.is_some()
+                    || c.smoke_rate.is_some()
+                    || c.velocity.is_some()
+                    || c.burst_generation > 0
+            })
     }
 
     /// Post-multiply lifetime curves for all current and future particles.
@@ -770,5 +1083,70 @@ mod tests {
         assert!(!c.is_anchor_overridden(&anchor_id));
         assert!(!c.is_particle_system_overridden(&ps_id));
         assert_eq!(p.evaluate_controlled(sample(20.), &instance, &c).unwrap(), base);
+    }
+
+    #[test]
+    fn fire_simulation_and_emitter_overrides_update_fire_draw_without_mutating_grid() {
+        use crate::effects::ops::{SystemTemplate, add_system};
+        let mut a = periodic();
+        let fire_idx = add_system(&mut a, SystemTemplate::FireSimulation).unwrap();
+        let fire_id = a.systems[fire_idx].id.clone();
+        let emitter_id = a.systems[fire_idx].fire().unwrap().objects[0].id.clone();
+        let p = a.compile().unwrap();
+        let instance = EffectInstance::default();
+
+        let base = p.evaluate(sample(10.), &instance).unwrap();
+        assert_eq!(base.fire.len(), 1);
+        let base_grid = base.fire[0].definition.grid;
+
+        let mut c = EffectControls::default();
+        c.set_fire_simulation_buoyancy(&a, &fire_id, 9.5).unwrap();
+        c.set_fire_simulation_vorticity(&a, &fire_id, 4.2).unwrap();
+        c.set_fire_simulation_dissipation(&a, &fire_id, 0.8).unwrap();
+        c.set_fire_simulation_intensity(&a, &fire_id, 3.0).unwrap();
+        c.set_fire_simulation_wind(&a, &fire_id, [4.0, 0.0, -2.0]).unwrap();
+        c.set_fire_emitter_temperature(&a, &fire_id, &emitter_id, 12.0).unwrap();
+        c.set_fire_emitter_fuel_rate(&a, &fire_id, &emitter_id, 6.5).unwrap();
+        c.set_fire_emitter_smoke_rate(&a, &fire_id, &emitter_id, 2.25).unwrap();
+        c.set_fire_emitter_velocity(&a, &fire_id, &emitter_id, [0.0, 8.0, 0.0]).unwrap();
+        c.burst_fire_emitter_fuel(&a, &fire_id, &emitter_id, 5.0).unwrap();
+        assert!(c.is_fire_simulation_overridden(&fire_id));
+        assert!(c.is_fire_emitter_overridden(&fire_id, &emitter_id));
+
+        let live = p.evaluate_controlled(sample(10.), &instance, &c).unwrap();
+        assert_eq!(live.fire.len(), 1);
+        let draw = &live.fire[0];
+        assert_eq!(draw.definition.grid, base_grid);
+        assert!((draw.definition.motion.buoyancy - 9.5).abs() < 1e-5);
+        assert!((draw.definition.motion.vorticity - 4.2).abs() < 1e-5);
+        assert!((draw.definition.smoke.dissipation - 0.8).abs() < 1e-5);
+        assert!((draw.definition.flame.brightness - 3.0).abs() < 1e-5);
+        assert_ne!(draw.local_wind, base.fire[0].local_wind);
+        let FireObjectKind::Emitter(em) = &draw.definition.objects[0].kind else {
+            panic!("expected fire emitter");
+        };
+        assert!((em.emission.heat - 12.0).abs() < 1e-5);
+        assert!((em.emission.fuel - 11.5).abs() < 1e-5); // 6.5 + 5.0 burst
+        assert!((em.emission.smoke - 2.25).abs() < 1e-5);
+        assert!(em.velocity.is_some());
+
+        // Extinguish disables the fire emitter while keeping the simulation alive
+        c.extinguish_fire_emitter(&a, &fire_id, &emitter_id).unwrap();
+        let extinguished = p.evaluate_controlled(sample(10.), &instance, &c).unwrap();
+        assert!(!extinguished.fire[0].definition.objects[0].enabled);
+
+        // Ignite re-enables the fire emitter
+        c.ignite_fire_emitter(&a, &fire_id, &emitter_id).unwrap();
+        let ignited = p.evaluate_controlled(sample(10.), &instance, &c).unwrap();
+        assert!(ignited.fire[0].definition.objects[0].enabled);
+
+        // Reset bumps request_generation
+        c.reset_fire_simulation(&a, &fire_id).unwrap();
+        let reset = p.evaluate_controlled(sample(10.), &instance, &c).unwrap();
+        assert_eq!(reset.fire[0].request_generation, base.fire[0].request_generation.wrapping_add(1));
+
+        // Disabling simulation suppresses FireDraw completely
+        c.set_fire_simulation_enabled(&a, &fire_id, false).unwrap();
+        assert!(p.evaluate_controlled(sample(10.), &instance, &c).unwrap().fire.is_empty());
     }
 }

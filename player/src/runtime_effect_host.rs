@@ -531,6 +531,21 @@ impl RuntimeEffectHost {
                 | HostOperation::EffectParticleSystemClearOverrides
                 | HostOperation::EffectSetAnchorPosition
                 | HostOperation::EffectAnchorClearOverrides
+                | HostOperation::EffectSetFireSimulationEnabled
+                | HostOperation::EffectSetFireSimulationWind
+                | HostOperation::EffectSetFireSimulationBuoyancy
+                | HostOperation::EffectSetFireSimulationVorticity
+                | HostOperation::EffectSetFireSimulationDissipation
+                | HostOperation::EffectSetFireSimulationIntensity
+                | HostOperation::EffectFireSimulationReset
+                | HostOperation::EffectSetFireEmitterEnabled
+                | HostOperation::EffectSetFireEmitterTemperature
+                | HostOperation::EffectSetFireEmitterFuelRate
+                | HostOperation::EffectSetFireEmitterSmokeRate
+                | HostOperation::EffectSetFireEmitterVelocity
+                | HostOperation::EffectFireEmitterIgnite
+                | HostOperation::EffectFireEmitterExtinguish
+                | HostOperation::EffectFireEmitterBurstFuel
         )
         .then(|| {
             builtin_operation_specs()
@@ -994,6 +1009,203 @@ impl RuntimeEffectHost {
                     )
                     .map_err(|e| e.to_string())?;
                 record.playback.anchor_transforms.remove(&anchor_id);
+            }
+            HostOperation::EffectSetFireSimulationEnabled => {
+                let id = record
+                    .fire_simulations
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火模拟")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                let Some(Value::Bool(value)) = arguments.get("value") else {
+                    return Err("effect.set_fire_simulation_enabled 需要布尔参数 value".into());
+                };
+                record
+                    .controls
+                    .set_fire_simulation_enabled(asset, id, *value)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectSetFireSimulationWind => {
+                let id = record
+                    .fire_simulations
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火模拟")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                let wind = expect_vec3(&arguments, "wind")?;
+                record
+                    .controls
+                    .set_fire_simulation_wind(asset, id, wind)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectSetFireSimulationBuoyancy => {
+                let id = record
+                    .fire_simulations
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火模拟")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                let Some(Value::Float(value)) = arguments.get("value") else {
+                    return Err("effect.set_fire_simulation_buoyancy 需要浮点参数 value".into());
+                };
+                record
+                    .controls
+                    .set_fire_simulation_buoyancy(asset, id, *value)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectSetFireSimulationVorticity => {
+                let id = record
+                    .fire_simulations
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火模拟")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                let Some(Value::Float(value)) = arguments.get("value") else {
+                    return Err("effect.set_fire_simulation_vorticity 需要浮点参数 value".into());
+                };
+                record
+                    .controls
+                    .set_fire_simulation_vorticity(asset, id, *value)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectSetFireSimulationDissipation => {
+                let id = record
+                    .fire_simulations
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火模拟")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                let Some(Value::Float(value)) = arguments.get("value") else {
+                    return Err("effect.set_fire_simulation_dissipation 需要浮点参数 value".into());
+                };
+                record
+                    .controls
+                    .set_fire_simulation_dissipation(asset, id, *value)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectSetFireSimulationIntensity => {
+                let id = record
+                    .fire_simulations
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火模拟")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                let Some(Value::Float(value)) = arguments.get("value") else {
+                    return Err("effect.set_fire_simulation_intensity 需要浮点参数 value".into());
+                };
+                record
+                    .controls
+                    .set_fire_simulation_intensity(asset, id, *value)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectFireSimulationReset => {
+                let id = record
+                    .fire_simulations
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火模拟")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                record
+                    .controls
+                    .reset_fire_simulation(asset, id)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectSetFireEmitterEnabled => {
+                let (sys_id, obj_id) = record
+                    .fire_emitters
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火发射器")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                let Some(Value::Bool(value)) = arguments.get("value") else {
+                    return Err("effect.set_fire_emitter_enabled 需要布尔参数 value".into());
+                };
+                record
+                    .controls
+                    .set_fire_emitter_enabled(asset, sys_id, obj_id, *value)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectSetFireEmitterTemperature => {
+                let (sys_id, obj_id) = record
+                    .fire_emitters
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火发射器")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                let Some(Value::Float(value)) = arguments.get("value") else {
+                    return Err("effect.set_fire_emitter_temperature 需要浮点参数 value".into());
+                };
+                record
+                    .controls
+                    .set_fire_emitter_temperature(asset, sys_id, obj_id, *value)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectSetFireEmitterFuelRate => {
+                let (sys_id, obj_id) = record
+                    .fire_emitters
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火发射器")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                let Some(Value::Float(value)) = arguments.get("value") else {
+                    return Err("effect.set_fire_emitter_fuel_rate 需要浮点参数 value".into());
+                };
+                record
+                    .controls
+                    .set_fire_emitter_fuel_rate(asset, sys_id, obj_id, *value)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectSetFireEmitterSmokeRate => {
+                let (sys_id, obj_id) = record
+                    .fire_emitters
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火发射器")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                let Some(Value::Float(value)) = arguments.get("value") else {
+                    return Err("effect.set_fire_emitter_smoke_rate 需要浮点参数 value".into());
+                };
+                record
+                    .controls
+                    .set_fire_emitter_smoke_rate(asset, sys_id, obj_id, *value)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectSetFireEmitterVelocity => {
+                let (sys_id, obj_id) = record
+                    .fire_emitters
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火发射器")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                let velocity = expect_vec3(&arguments, "velocity")?;
+                record
+                    .controls
+                    .set_fire_emitter_velocity(asset, sys_id, obj_id, velocity)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectFireEmitterIgnite => {
+                let (sys_id, obj_id) = record
+                    .fire_emitters
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火发射器")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                record
+                    .controls
+                    .ignite_fire_emitter(asset, sys_id, obj_id)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectFireEmitterExtinguish => {
+                let (sys_id, obj_id) = record
+                    .fire_emitters
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火发射器")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                record
+                    .controls
+                    .extinguish_fire_emitter(asset, sys_id, obj_id)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectFireEmitterBurstFuel => {
+                let (sys_id, obj_id) = record
+                    .fire_emitters
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火发射器")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                let Some(Value::Float(amount)) = arguments.get("amount") else {
+                    return Err("effect.fire_emitter_burst_fuel 需要浮点参数 amount".into());
+                };
+                record
+                    .controls
+                    .burst_fire_emitter_fuel(asset, sys_id, obj_id, *amount)
+                    .map_err(|e| e.to_string())?;
             }
             _ => return Err("不支持的特效宿主操作".into()),
         }

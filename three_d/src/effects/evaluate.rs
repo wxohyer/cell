@@ -94,7 +94,7 @@ impl Default for EffectInstance {
 pub struct EffectProgram {
     asset: EffectAsset,
     paths: BTreeMap<LocalId, Arc<CompiledPath>>,
-    fire: Vec<(LocalId, Arc<FireSimulationDefinition>)>,
+    fire: Vec<(LocalId, bool, Arc<FireSimulationDefinition>)>,
     fluid: Vec<(LocalId, Arc<FluidSystemDefinition>)>,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -124,10 +124,9 @@ impl EffectAsset {
             fire: self
                 .systems
                 .iter()
-                .filter(|s| s.enabled)
                 .filter_map(|s| {
                     s.fire()
-                        .map(|definition| (s.id.clone(), Arc::new(definition.clone())))
+                        .map(|definition| (s.id.clone(), s.enabled, Arc::new(definition.clone())))
                 })
                 .collect(),
             fluid: self
@@ -250,17 +249,97 @@ impl EffectProgram {
                 cycle,
             });
         }
-        for (system, definition) in &self.fire {
-            let local_to_world = self.anchor(&definition.anchor, instance);
+        for (system, authored_enabled, definition) in &self.fire {
+            let fire_ctrl = controls.and_then(|c| c.fire_simulations.get(system));
+            if !fire_ctrl.and_then(|c| c.enabled).unwrap_or(*authored_enabled) {
+                continue;
+            }
+            let has_emitter_overrides = controls.is_some_and(|c| {
+                c.fire_emitters
+                    .keys()
+                    .any(|(sys_id, _)| sys_id == system)
+            });
+            let has_sim_overrides = fire_ctrl.is_some_and(|c| {
+                c.buoyancy.is_some()
+                    || c.vorticity.is_some()
+                    || c.dissipation.is_some()
+                    || c.intensity.is_some()
+            });
+            let effective_def = if has_sim_overrides || has_emitter_overrides {
+                let mut cloned = (**definition).clone();
+                if let Some(fc) = fire_ctrl {
+                    if let Some(b) = fc.buoyancy {
+                        cloned.motion.buoyancy = b;
+                    }
+                    if let Some(v) = fc.vorticity {
+                        cloned.motion.vorticity = v;
+                    }
+                    if let Some(d) = fc.dissipation {
+                        cloned.smoke.dissipation = d;
+                    }
+                    if let Some(i) = fc.intensity {
+                        cloned.flame.brightness = i;
+                        cloned.lighting.intensity = i;
+                    }
+                }
+                if let Some(c) = controls {
+                    for obj in &mut cloned.objects {
+                        if let Some(ec) = c.fire_emitters.get(&(system.clone(), obj.id.clone())) {
+                            if let Some(en) = ec.enabled {
+                                obj.enabled = en;
+                            }
+                            if let FireObjectKind::Emitter(em) = &mut obj.kind {
+                                if let Some(temp) = ec.temperature {
+                                    em.emission.heat = temp;
+                                }
+                                if let Some(fuel) = ec.fuel_rate {
+                                    em.emission.fuel = fuel;
+                                }
+                                if let Some(smoke) = ec.smoke_rate {
+                                    em.emission.smoke = smoke;
+                                }
+                                if let Some(vel) = ec.velocity {
+                                    let speed =
+                                        (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
+                                    em.velocity = if speed > 1e-6 {
+                                        Some(FireVelocity {
+                                            direction: [
+                                                vel[0] / speed,
+                                                vel[1] / speed,
+                                                vel[2] / speed,
+                                            ],
+                                            speed,
+                                        })
+                                    } else {
+                                        None
+                                    };
+                                }
+                                if ec.burst_generation > 0 && ec.last_burst_amount > 0.0 {
+                                    em.emission.fuel += ec.last_burst_amount;
+                                }
+                            }
+                        }
+                    }
+                }
+                Arc::new(cloned)
+            } else {
+                definition.clone()
+            };
+            let local_to_world = self.anchor(&effective_def.anchor, instance);
+            let effective_wind = fire_ctrl
+                .and_then(|c| c.wind)
+                .unwrap_or(self.asset.wind)
+                .in_local_space(local_to_world)?;
+            let reset_gen = fire_ctrl.map_or(0, |c| c.reset_generation);
             frame.fire.push(FireDraw {
                 system: system.clone(),
-                definition: definition.clone(),
+                definition: effective_def,
                 local_to_world,
-                local_wind: self.asset.wind.in_local_space(local_to_world)?,
+                local_wind: effective_wind,
                 seed,
                 tint,
                 particle_tracks: Arc::default(),
-                request_generation: time.request_generation,
+                request_generation: time.request_generation.wrapping_add(reset_gen),
                 duration_ticks: self.asset.duration_ticks,
                 phase_ticks: phase,
                 cycle,

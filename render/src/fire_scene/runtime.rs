@@ -91,17 +91,11 @@ impl FireRayBudget {
     }
 }
 
-/// Editing lighting must not rewind a burning volume. Keep the conservative
-/// full comparison for all other changes to the simulation definition.
+/// Dynamic simulation/emitter parameter changes hot-update the live field in place
+/// without rebuilding the sparse voxel grid. Only grid topology or seed changes rebuild.
 fn same_field(a: &FireDraw, b: &FireDraw) -> bool {
-    if std::sync::Arc::ptr_eq(&a.definition, &b.definition) {
-        return true;
-    }
-    let mut adjusted = (*a.definition).clone();
-    adjusted.lighting = b.definition.lighting;
-    adjusted.smoke.shadow_density = b.definition.smoke.shadow_density;
-    adjusted.smoke.scattering = b.definition.smoke.scattering;
-    adjusted == *b.definition
+    std::sync::Arc::ptr_eq(&a.definition, &b.definition)
+        || a.definition.grid == b.definition.grid
 }
 
 /// Per-field fixed-step origin. Only a presentation receipt can rebase an
@@ -351,7 +345,9 @@ impl SceneFireRenderer {
                         run: None,
                     }
                 };
-                if draw.local_wind != layer.draw.local_wind {
+                if draw.local_wind != layer.draw.local_wind
+                    || layer.draw.definition.objects != draw.definition.objects
+                {
                     let updated = build_scene_with_ignition(
                         &draw.definition,
                         draw.seed,
@@ -364,9 +360,10 @@ impl SceneFireRenderer {
                         .map_err(|e| e.to_string())?;
                 }
                 if layer.draw.definition.lighting != draw.definition.lighting
-                    || layer.draw.definition.smoke.scattering != draw.definition.smoke.scattering
-                    || layer.draw.definition.smoke.shadow_density
-                        != draw.definition.smoke.shadow_density
+                    || layer.draw.definition.smoke != draw.definition.smoke
+                    || layer.draw.definition.motion != draw.definition.motion
+                    || layer.draw.definition.flame != draw.definition.flame
+                    || layer.draw.definition.fuel != draw.definition.fuel
                 {
                     layer
                         .scene

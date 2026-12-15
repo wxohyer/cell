@@ -1,5 +1,6 @@
 //! Addressable rows of a selected Scene. The ProjectSession owns all page
 //! locations, dependency authorization and installation of a prepared root.
+use crate::embedded_blueprint_pages::Document;
 use crate::{PrefabProjectAdapter, SceneProjectAdapter};
 use cell_3d::document::{
     PrefabDocument, SCENE_DOCUMENT_SCHEMA_VERSION, SceneBehaviorAttachment, SceneComponent,
@@ -102,9 +103,9 @@ struct Shell {
 
 pub(crate) struct Working {
     asset: AssetId,
-    scene: SceneDocument,
+    scene: Document<SceneDocument>,
     prefab: bool,
-    references: Vec<ProjectDomainAssetReference>,
+    references: Arc<[ProjectDomainAssetReference]>,
     encoded_upper: usize,
 }
 
@@ -122,7 +123,7 @@ impl ProjectDomainWorkingState for Working {
     }
 
     fn component(&self, schema: &str) -> Option<&dyn std::any::Any> {
-        (schema == self.schema()).then_some(&self.scene)
+        (schema == self.schema()).then(|| self.scene.component() as &dyn std::any::Any)
     }
 
     fn encoded_size_upper_bound(&self) -> usize {
@@ -132,10 +133,13 @@ impl ProjectDomainWorkingState for Working {
     fn encode(&self) -> Vec<u8> {
         if self.prefab {
             return PrefabProjectAdapter::new()
-                .encode(&prefab_from_scene(self.scene.clone()).expect("validated Prefab root"))
+                .encode(
+                    &prefab_from_scene(self.scene.current().into_owned())
+                        .expect("validated Prefab root"),
+                )
                 .expect("validated Prefab document");
         }
-        serde_json::to_vec_pretty(&self.scene).expect("validated Scene document")
+        serde_json::to_vec_pretty(self.scene.current().as_ref()).expect("validated Scene document")
     }
 
     fn prepare_action(
@@ -173,6 +177,7 @@ pub(crate) fn schema(adapter: &SceneProjectAdapter) -> Result<ProjectDomainSchem
 pub(crate) fn can_query(asset: AssetId, root: &dyn ProjectDomainWorkingState) -> bool {
     working(asset, root).is_ok_and(|root| {
         root.scene
+            .base
             .attachment
             .as_ref()
             .is_none_or(|a| a.inline_definition().is_some())
@@ -204,7 +209,7 @@ pub(crate) fn query(
         SceneProjectAdapter::new().current_authoring_snapshot(
             project,
             asset,
-            &root.scene,
+            &root.scene.current(),
             revision,
             false,
         )?
@@ -239,14 +244,15 @@ pub(crate) fn encode(
     if bytes.len() > MAX_BODY {
         return Err(budget("Scene document exceeds body limit"));
     }
-    encode_scene(asset, &adapter.decode(bytes)?, &[])
+    encode_scene(asset, &adapter.decode(bytes)?, None)
 }
 
 fn encode_scene(
     asset: AssetId,
     scene: &SceneDocument,
-    previous: &[ProjectDocumentPageGroup],
+    prior: Option<(&SceneDocument, &ProjectDocumentPages)>,
 ) -> Result<ProjectDocumentPages> {
+    let previous = prior.map_or(&[][..], |(_, pages)| pages.groups.as_slice());
     let shell = Shell {
         name: scene.name.clone(),
         roots: scene.roots.clone(),
@@ -270,18 +276,17 @@ fn encode_scene(
         previous,
         &mut groups,
     )?;
-    if let Some(attachment) = scene.attachment.clone() {
-        let node_role = SCENE_EMBEDDED_LAYOUT.host_node_role();
-        let previous_ends: Vec<[u8; 16]> = previous
-            .iter()
-            .filter(|g| g.role == node_role)
-            .map(|g| g.last)
-            .collect();
-        groups.extend(crate::embedded_blueprint_pages::encode_attachment_groups(
+    let host_end = previous.partition_point(|page| page.role < ATTACHMENT);
+    let prior_attachment = prior.and_then(|(before, _)| before.attachment.as_ref());
+    if prior_attachment == scene.attachment.as_ref() {
+        groups.extend_from_slice(&previous[host_end..]);
+    } else {
+        groups.extend(crate::embedded_blueprint_pages::update_attachment_groups(
             asset,
             SCENE_EMBEDDED_LAYOUT,
-            attachment,
-            &previous_ends,
+            prior_attachment,
+            scene.attachment.as_ref(),
+            &previous[host_end..],
         )?);
     }
     let pages = ProjectDocumentPages { groups };
@@ -291,72 +296,22 @@ fn encode_scene(
 
 fn update_scene_attachment_pages(
     asset: AssetId,
-    scene: &SceneDocument,
-    pages: &ProjectDocumentPages,
-) -> Result<ProjectDocumentPages> {
-    let node_role = SCENE_EMBEDDED_LAYOUT.host_node_role();
-    let previous_ends: Vec<[u8; 16]> = pages
-        .groups
-        .iter()
-        .filter(|g| g.role == node_role)
-        .map(|g| g.last)
-        .collect();
-    let host_end = pages
-        .groups
-        .partition_point(|g| g.role < ATTACHMENT);
-    let mut groups = pages.groups[..host_end].to_vec();
-    if let Some(attachment) = scene.attachment.clone() {
-        groups.extend(crate::embedded_blueprint_pages::encode_attachment_groups(
-            asset,
-            SCENE_EMBEDDED_LAYOUT,
-            attachment,
-            &previous_ends,
-        )?);
-    }
-    let updated = ProjectDocumentPages { groups };
-    updated.validate_payload_extent(MAX_BODY)?;
-    Ok(updated)
-}
-
-fn encode_scene_host_only_or_full(
-    asset: AssetId,
     before: &SceneDocument,
     after: &SceneDocument,
     pages: &ProjectDocumentPages,
 ) -> Result<ProjectDocumentPages> {
-    if before.attachment == after.attachment {
-        let host_end = pages
-            .groups
-            .partition_point(|g| g.role < ATTACHMENT);
-        let shell = Shell {
-            name: after.name.clone(),
-            roots: after.roots.clone(),
-            main_camera: after.main_camera,
-            main_audio_listener: after.main_audio_listener,
-        };
-        let mut groups = vec![group(asset, SHELL, UNKEYED, UNKEYED, &shell)?];
-        update_rows(
-            asset,
-            ENTITIES,
-            after.entities.values().collect(),
-            |row| row.id.to_bytes(),
-            &pages.groups[..host_end],
-            &mut groups,
-        )?;
-        update_rows(
-            asset,
-            COMPONENTS,
-            after.components.values().collect(),
-            |row| row.id.to_bytes(),
-            &pages.groups[..host_end],
-            &mut groups,
-        )?;
-        groups.extend_from_slice(&pages.groups[host_end..]);
-        let updated = ProjectDocumentPages { groups };
-        updated.validate_payload_extent(MAX_BODY)?;
-        return Ok(updated);
-    }
-    encode_scene(asset, after, &pages.groups)
+    let host_end = pages.groups.partition_point(|g| g.role < ATTACHMENT);
+    let mut groups = pages.groups[..host_end].to_vec();
+    groups.extend(crate::embedded_blueprint_pages::update_attachment_groups(
+        asset,
+        SCENE_EMBEDDED_LAYOUT,
+        before.attachment.as_ref(),
+        after.attachment.as_ref(),
+        &pages.groups[host_end..],
+    )?);
+    let updated = ProjectDocumentPages { groups };
+    updated.validate_payload_extent(MAX_BODY)?;
+    Ok(updated)
 }
 
 fn try_fast_spatial_move(
@@ -367,76 +322,24 @@ fn try_fast_spatial_move(
     pages: &ProjectDocumentPages,
     request: &SemanticActionRequest,
 ) -> Result<Option<ProjectDocumentPageChanges>> {
-    let Some(before_def) = root
-        .scene
-        .attachment
-        .as_ref()
-        .and_then(|a| a.inline_definition())
-    else {
-        return Ok(None);
-    };
-    let Some(fast) = crate::embedded_blueprint_pages::try_fast_definition_move(
-        asset,
-        revision,
-        before_def,
-        root.encoded_upper,
-        MAX_BODY,
-        request,
-    )?
-    else {
-        return Ok(None);
-    };
-    if fast.diff.changes.is_empty() {
-        return Ok(Some(ProjectDocumentPageChanges {
-            candidate: source.clone(),
-            result: ProjectDomainDeltaResult {
-                delta: serde_json::Value::Null,
-                diff: fast.diff,
-                reverse_diff: fast.reverse_diff,
-            },
-            splices: Vec::new(),
-        }));
-    }
-    let mut scene = root.scene.clone();
-    let Some(blueprint_definition::BehaviorSource::Inline { definition }) =
-        scene.attachment.as_mut().map(|a| &mut a.source)
-    else {
-        unreachable!()
-    };
-    let graph = definition
-        .graphs
-        .iter_mut()
-        .find(|g| g.id == fast.graph_id)
-        .expect("verified move graph");
-    for (node_id, pres) in &fast.updates {
-        graph.data.presentation.nodes.insert(*node_id, pres.clone());
-    }
-    let updated = match crate::embedded_blueprint_pages::update_move_pages(
+    root.scene.prepare_move(
         asset,
         SCENE_EMBEDDED_LAYOUT,
+        revision,
+        root.encoded_upper,
         pages,
-        &fast,
-    )? {
-        Some(updated) => updated,
-        None => update_scene_attachment_pages(asset, &scene, pages)?,
-    };
-    let encoded_upper = fast.encoded_len;
-    let splices = ProjectDocumentPageSplice::between(pages, updated);
-    Ok(Some(ProjectDocumentPageChanges {
-        candidate: Arc::new(Working {
-            asset,
-            scene,
-            prefab: root.prefab,
-            references: root.references.clone(),
-            encoded_upper,
-        }),
-        result: ProjectDomainDeltaResult {
-            delta: serde_json::Value::Null,
-            diff: fast.diff,
-            reverse_diff: fast.reverse_diff,
+        request,
+        source,
+        |scene, encoded_upper| {
+            Arc::new(Working {
+                asset,
+                scene,
+                prefab: root.prefab,
+                references: root.references.clone(),
+                encoded_upper,
+            })
         },
-        splices,
-    }))
+    )
 }
 
 pub(crate) fn open(
@@ -509,9 +412,9 @@ fn open_spatial(
     let references = crate::discovery::referenced_assets(&scene);
     Ok(Arc::new(Working {
         asset,
-        scene,
+        scene: Document::new(scene),
         prefab,
-        references,
+        references: references.into(),
         encoded_upper,
     }))
 }
@@ -539,7 +442,7 @@ pub(crate) fn encode_prefab(
     if *kind != AssetKind::Prefab || bytes.len() > MAX_BODY {
         return Err(invalid("invalid Prefab document kind or extent"));
     }
-    encode_scene(asset, &adapter.decode(bytes)?.scene, &[])
+    encode_scene(asset, &adapter.decode(bytes)?.scene, None)
 }
 
 pub(crate) fn open_prefab(
@@ -590,13 +493,13 @@ pub(crate) fn prepare_prefab(
     {
         return Ok(fast);
     }
-    let before_prefab = prefab_from_scene(root.scene.clone())?;
+    let before_prefab = prefab_from_scene(root.scene.current().into_owned())?;
     let (prefab, diff, reverse_diff) =
         adapter.apply_action_to_prefab(asset, &before_prefab, revision, request)?;
     let edited = if op.starts_with("blueprint.") || op.starts_with("behavior.") {
-        update_scene_attachment_pages(asset, &prefab.scene, pages)?
+        update_scene_attachment_pages(asset, &before_prefab.scene, &prefab.scene, pages)?
     } else {
-        encode_scene_host_only_or_full(asset, &root.scene, &prefab.scene, pages)?
+        encode_scene(asset, &prefab.scene, Some((&before_prefab.scene, pages)))?
     };
     let encoded_upper = adapter.encode(&prefab)?.len();
     let splices = ProjectDocumentPageSplice::between(pages, edited);
@@ -637,7 +540,8 @@ pub(crate) fn prepare(
     {
         return Ok(fast);
     }
-    let mut scene = root.scene.clone();
+    let before_scene = root.scene.current();
+    let mut scene = (*before_scene).clone();
     adapter.edit_document_for_owner_with_sources(
         asset,
         &mut scene,
@@ -668,9 +572,9 @@ pub(crate) fn prepare(
         ));
     }
     let edited = if op.starts_with("blueprint.") || op.starts_with("behavior.") {
-        update_scene_attachment_pages(asset, &scene, pages)?
+        update_scene_attachment_pages(asset, &before_scene, &scene, pages)?
     } else {
-        encode_scene_host_only_or_full(asset, &root.scene, &scene, pages)?
+        encode_scene(asset, &scene, Some((&before_scene, pages)))?
     };
     let encoded_upper = adapter.encode(&scene)?.len();
     if encoded_upper > MAX_BODY {
@@ -678,7 +582,7 @@ pub(crate) fn prepare(
     }
     let splices = ProjectDocumentPageSplice::between(pages, edited);
     let before =
-        adapter.snapshot_for_owner_with_source(asset, revision, &root.scene, false, None)?;
+        adapter.snapshot_for_owner_with_source(asset, revision, &before_scene, false, None)?;
     let unchanged = splices.is_empty();
     let next_revision = if unchanged {
         revision
@@ -711,9 +615,9 @@ pub(crate) fn prepare(
     Ok(ProjectDocumentPageChanges {
         candidate: Arc::new(Working {
             asset,
-            scene,
+            scene: Document::new(scene),
             prefab: false,
-            references,
+            references: references.into(),
             encoded_upper,
         }),
         result,

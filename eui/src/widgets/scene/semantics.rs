@@ -101,11 +101,12 @@ impl UiScene {
         request: &SemanticsActionRequest,
         node: &SemanticsNode,
         path: &[WidgetId],
-        bounded_slots: Option<&[usize]>,
+        bounded_route: Option<super::bounded_semantics::BoundedRoute<'_>>,
         frame: &mut UiFrame,
         scratch: &mut FrameRoutingScratch,
         announced_focus: &mut Option<WidgetId>,
     ) -> bool {
+        let bounded_slots = bounded_route.as_ref().map(|route| route.slots);
         // 嵌入场景可暴露虚拟后代，其实际滚动拥有者位于内部场景。
         // 先把相同语义动作交给保留拥有者；不处理该动作的普通虚拟行
         // 继续使用原来的外层祖先滚动行为。
@@ -129,8 +130,8 @@ impl UiScene {
                 | SemanticsAction::Activate
                 | SemanticsAction::ShowContextMenu
         ) {
-            if let Some(slots) = bounded_slots {
-                self.scroll_bounded_semantics_into_view(slots, frame, scratch);
+            if let Some(route) = &bounded_route {
+                self.scroll_bounded_semantics_into_view(route, scratch);
             } else {
                 self.scroll_semantics_into_view(request.target, path, frame, scratch);
             }

@@ -282,6 +282,13 @@ fn fixture_call() -> (tempfile::TempDir, CellEditor, blueprint_editor::NodeId) {
         app.project_controller.active_document(),
         Some((asset, EditorKind::Ui))
     );
+    // The bridge can observe only a mounted Inspector. The Logic surface
+    // may still have the member list selected after the setup publication.
+    app.inspector_owner = InspectorOwner::Editor;
+    app.show_blueprint_sidebar_view("properties");
+    app.select_inspector_tab();
+    frame(&mut app);
+    assert!(app.tool_view_visible("properties"));
     app.automation = Some(Automation::start(Arc::new(|| {})).unwrap());
     (directory, app, node)
 }
@@ -893,6 +900,8 @@ fn embedded_ui_pending_blueprint_command_finishes_into_current_layout() {
     let context = app.project_controller.blueprint_edit_context().unwrap();
     let before = authority(&app);
     let old = observe(&mut app);
+    // Keep the original command in flight until the destination view is active.
+    let release = app.project_controller.pause_writer_for_test();
     app.apply_blueprint_action(BlueprintEditAction {
         context,
         kind: BlueprintEditKind::SetProperty {
@@ -907,6 +916,8 @@ fn embedded_ui_pending_blueprint_command_finishes_into_current_layout() {
     );
     app.set_ui_author_surface(ui_editor_frontend::author_view::UiAuthorSurface::Layout)
         .unwrap();
+    assert_eq!(authority(&app), before);
+    release.send(()).unwrap();
     settle(&mut app, None);
     let after = authority(&app);
     assert_eq!(after.0.document.revision, before.0.document.revision + 1);

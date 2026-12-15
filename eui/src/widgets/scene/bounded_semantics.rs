@@ -297,6 +297,47 @@ fn snapshot_rejection(error: Error) -> crate::SemanticsRejection {
         Error::RootUnavailable | Error::InvalidGeometry => R::TargetUnavailable,
     }
 }
+
+/// 预检和实际分发共用槽路径与滚动视口。视口按由外至内的顺序保存自身坐标下的裁剪。
+pub(super) struct BoundedRoute<'a> {
+    pub(super) slots: &'a [usize],
+    viewports: Vec<(usize, Rect)>,
+}
+
+impl<'a> BoundedRoute<'a> {
+    fn prepare(
+        mut widget: &dyn Widget,
+        slots: &'a [usize],
+        routing_depth: usize,
+        scroll: bool,
+        budget: &mut SemanticsBudget,
+    ) -> Result<Self, Error> {
+        // 当前和原焦点路径均已受 depth 上限约束。所有动作都可能产生值变更通知，
+        // 为各祖先前缀、两次拥有者访问及焦点和激活路由预留最坏工作量。
+        let depth = slots.len();
+        let work = depth * (depth + 1) / 2 + 2 * depth + routing_depth * 8;
+        let limit = budget.limits.scanned_children;
+        SemanticsBudget::reserve(&mut budget.children, work, limit)?;
+        let mut viewports = Vec::new();
+        if scroll {
+            SemanticsBudget::reserve(&mut budget.children, depth, limit)?;
+            for level in 0..=depth {
+                if let Some(clip) = widget.hit_test_children_clip() {
+                    // 每个实际视口要重新定位目标，并沿前缀访问该滚动拥有者。
+                    SemanticsBudget::reserve(&mut budget.children, depth + level, limit)?;
+                    viewports.push((level, clip));
+                }
+                if let Some(&slot) = slots.get(level) {
+                    widget = widget
+                        .bounded_semantics_child(slot)
+                        .ok_or(Error::RootUnavailable)?;
+                }
+            }
+        }
+        Ok(Self { slots, viewports })
+    }
+}
+
 impl UiScene {
     pub(super) fn dispatch_queued_accessibility(
         &mut self,
@@ -393,15 +434,14 @@ impl UiScene {
                     }
                 }
             }
-            // 保守计入重复索引滚动几何、祖先编辑通知、拥有者访问
-            // 以及捕获/目标/冒泡焦点路由的工作上界。
-            let work = depth
-                .checked_mul(depth + 1)
-                .and_then(|n| n.checked_mul(2))
-                .and_then(|n| n.checked_add(routing_depth * 8))
-                .ok_or(R::BudgetExceeded)?;
-            SemanticsBudget::reserve(&mut budget.children, work, guard.limits.scanned_children)
-                .map_err(snapshot_rejection)?;
+            let route = BoundedRoute::prepare(
+                self.root(),
+                slots,
+                routing_depth,
+                matches!(queued.request.action, A::Focus | A::Activate),
+                &mut budget,
+            )
+            .map_err(snapshot_rejection)?;
             scratch.bounded_semantics_edges = Some(edges);
             let node = SemanticsNode {
                 id: target.id,
@@ -417,7 +457,7 @@ impl UiScene {
                 &queued.request,
                 &node,
                 &path,
-                Some(slots),
+                Some(route),
                 frame,
                 scratch,
                 announced_focus,
@@ -467,17 +507,14 @@ impl UiScene {
 
     pub(super) fn scroll_bounded_semantics_into_view(
         &mut self,
-        slots: &[usize],
-        _frame: &mut UiFrame,
+        route: &BoundedRoute<'_>,
         scratch: &mut FrameRoutingScratch,
     ) {
-        for depth in (0..=slots.len()).rev() {
-            let Some((target, parent_clip)) = bounded_scroll_geometry(self.root(), slots, depth)
+        let slots = route.slots;
+        for &(depth, viewport) in route.viewports.iter().rev() {
+            let Some((target, clip)) = bounded_scroll_geometry(self.root(), slots, depth, viewport)
             else {
                 return;
-            };
-            let Some(clip) = parent_clip else {
-                continue;
             };
             let axis = |min: f32, max: f32, clip_min: f32, clip_max: f32| {
                 if min < clip_min {
@@ -505,7 +542,8 @@ fn bounded_scroll_geometry(
     mut widget: &dyn Widget,
     slots: &[usize],
     parent_depth: usize,
-) -> Option<(Rect, Option<Rect>)> {
+    parent_clip: Rect,
+) -> Option<(Rect, Rect)> {
     let mut inherited = Inherited {
         enabled: true,
         translation: Vec2::ZERO,
@@ -515,17 +553,13 @@ fn bounded_scroll_geometry(
     for depth in 0..=slots.len() {
         if depth == parent_depth {
             // 只有控件自身视口能请求滚动；外层正文裁剪不是新的滚动容器。
-            viewport = widget
-                .hit_test_children_clip()
-                .map(|clip| shifted(clip, inherited.translation))
-                .transpose()
-                .ok()?;
+            viewport = Some(shifted(parent_clip, inherited.translation).ok()?);
             inherited.clip = None;
         }
         if depth == slots.len() {
             let bounds = shifted(widget.bounds(), inherited.translation).ok()?;
             let target = clipped(inherited.clip, bounds);
-            return (target.width() > 0. && target.height() > 0.).then_some((target, viewport));
+            return (target.width() > 0. && target.height() > 0.).then_some((target, viewport?));
         }
         let slot = slots[depth];
         let mut next = descend(widget, slot, inherited).ok()?;

@@ -46,6 +46,61 @@ fn button_runtime() -> (UiRuntime, WidgetId, WidgetId) {
     empty(&mut runtime);
     (runtime, root_id, button)
 }
+
+#[cfg(feature = "retainer")]
+#[test]
+fn retainer_bounded_inspection_and_dispatch_follow_the_live_child() {
+    for clip in [true, false] {
+        let button = Button::new("Confirm");
+        let target = button.id();
+        let mut panel = crate::RetainerPanel::new(Box::new(button));
+        panel.set_clip_content(clip);
+        let root = panel.id();
+        let mut runtime = UiRuntime::new(UiScene::new(panel));
+        empty(&mut runtime);
+        empty(&mut runtime);
+        let scene = runtime.scene();
+        let tree = scene
+            .semantics_subtree_bounded(root, SemanticsLimits::default())
+            .unwrap();
+        let leaf = scene
+            .semantics_subtree_bounded(target, SemanticsLimits::default())
+            .unwrap();
+        assert_eq!(tree.nodes.len(), 2);
+        assert_eq!(tree.nodes[1].id, target);
+        assert_eq!(tree.nodes[1].clip, clip.then_some(tree.nodes[0].bounds));
+        assert_eq!(leaf.nodes[0].clip, tree.nodes[1].clip);
+        assert_eq!(
+            scene.semantics_subtree_bounded(
+                target,
+                SemanticsLimits {
+                    scanned_children: 0,
+                    ..Default::default()
+                }
+            ),
+            Err(Error::BudgetExceeded)
+        );
+        let ticket = queue(
+            &mut runtime,
+            target,
+            target,
+            SemanticsAction::Activate,
+            Box::new(|_| Ok(())),
+        );
+        let frame = empty(&mut runtime);
+        assert!(frame.contains_semantics_dispatch(&ticket));
+        assert!(matches!(ticket.status(), Status::Dispatched { .. }));
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter(|action| action.source == target && action.kind == UiActionKind::Activated)
+                .count(),
+            1
+        );
+    }
+}
+
 #[test]
 fn bounded_select_uses_real_keys_and_shared_action_route_once() {
     let mut root = crate::VBox::new();
@@ -712,6 +767,81 @@ fn bounded_select_invalid_duplicate_and_disabled_keys_never_dispatch() {
         assert_eq!(ticket.status(), Status::Rejected(Reject::Unhandled));
         assert!(frame.actions.is_empty());
     }
+}
+
+#[test]
+fn bounded_deep_focus_charges_only_real_viewports_before_any_effect() {
+    let mut column = crate::VBox::new();
+    let mut spacer = crate::SizeBox::new();
+    spacer.set_height(Some(500.));
+    column.push(spacer);
+    let target = column.push(Button::new("Confirm"));
+    let scroll = crate::widgets::ScrollView::with_content(Box::new(column));
+    let viewport = scroll.id();
+    let mut root: crate::WidgetRef = Box::new(scroll);
+    for _ in 0..18 {
+        let mut wrapper = crate::SizeBox::new();
+        wrapper.set_padding(Vec2::ZERO);
+        wrapper.set_child(root);
+        root = Box::new(wrapper);
+    }
+    let mut runtime = UiRuntime::new(UiScene::from_boxed(root));
+    empty(&mut runtime);
+    let offset = |runtime: &UiRuntime| {
+        runtime
+            .scene()
+            .with_widget(viewport, |w| {
+                w.as_any()
+                    .downcast_ref::<crate::widgets::ScrollView>()
+                    .unwrap()
+                    .scroll_offset()
+            })
+            .unwrap()
+    };
+    // 深度 20：快照扫描 21，路由和通知预留 410，视口查找 20。
+    // 仅剩 1，不足以为深度 18 的唯一视口预留定位及可变访问。
+    let limits = SemanticsLimits {
+        scanned_children: 452,
+        ..Default::default()
+    };
+    let expected_snapshot = runtime
+        .scene()
+        .semantics_subtree_bounded(target, limits)
+        .unwrap();
+    assert_eq!(expected_snapshot.paths[0].len(), 20);
+    let before_focus = runtime.scene().focused_widget();
+    let ticket = runtime
+        .perform_guarded_semantics_action_after_input(
+            SemanticsActionRequest {
+                target,
+                action: SemanticsAction::Focus,
+            },
+            0,
+            GuardedSemanticsAction {
+                root: target,
+                expected_snapshot,
+                limits,
+                validate: Box::new(|_| Ok(())),
+            },
+        )
+        .unwrap();
+    let frame = empty(&mut runtime);
+    assert_eq!(ticket.status(), Status::Rejected(Reject::BudgetExceeded));
+    assert!(frame.actions.is_empty());
+    assert_eq!(offset(&runtime), Vec2::ZERO);
+    assert_eq!(runtime.scene().focused_widget(), before_focus);
+
+    let ticket = queue(
+        &mut runtime,
+        target,
+        target,
+        SemanticsAction::Focus,
+        Box::new(|_| Ok(())),
+    );
+    assert!(empty(&mut runtime).actions.is_empty());
+    assert!(matches!(ticket.status(), Status::Dispatched { .. }));
+    assert_eq!(runtime.scene().focused_widget(), Some(target));
+    assert!(offset(&runtime).y > 0.);
 }
 
 #[test]

@@ -64,7 +64,9 @@ fn assert_main_is_unset(app: &CellEditor) {
     );
 }
 pub(super) fn author(app: &CellEditor, ui: db::AssetId) -> cell_project::ProjectAuthorDocument {
-    let session = session(app);
+    // Observe the last accepted document even while a writer is queued.
+    // Installing a run is deliberately blocked during that interval.
+    let session = app.project_controller.automation_session().unwrap();
     let snapshot = session.current_explorer_snapshot().unwrap();
     pollster::block_on(session.read_author_document(
         ProjectAuthorDocumentRequest {
@@ -795,7 +797,7 @@ fn current_ui_test_without_main_or_event_selection_keeps_events_alive_across_aut
         "test the current confirmed unsaved UI contents"
     );
     let revision = session.current_explorer_snapshot().unwrap().generation;
-    let history = session.history_state().unwrap();
+    let history = app.project_controller.document_history_for_test();
     let cursor = session.author_cursor().unwrap();
     // Start directly from the embedded Logic page, with both event entries unselected.
     start_current_ui(&mut app);
@@ -848,9 +850,16 @@ fn current_ui_test_without_main_or_event_selection_keeps_events_alive_across_aut
             expected,
             "page transition {index} to {surface:?} must not generate a control event"
         );
-        // UI Hierarchy remains the host-widget reference source in both surfaces.
-        let expected_sidebar = "ui-hierarchy-view";
-        assert_eq!(app.structure_editor, Some(EditorKind::Ui));
+        // The sidebar follows the author surface while the UI owns both pages.
+        let (editor, expected_sidebar) = match surface {
+            UiAuthorSurface::Layout => (EditorKind::Ui, "ui-hierarchy-view"),
+            UiAuthorSurface::Logic => (EditorKind::Blueprint, "blueprint-hierarchy-view"),
+        };
+        assert_eq!(
+            app.project_controller.active_document(),
+            Some((ui, EditorKind::Ui))
+        );
+        assert_eq!(app.structure_editor, Some(editor));
         let active_sidebar = app
             .declarative
             .runtime()
@@ -906,7 +915,7 @@ fn current_ui_test_without_main_or_event_selection_keeps_events_alive_across_aut
         session.current_explorer_snapshot().unwrap().generation,
         revision
     );
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(app.project_controller.document_history_for_test(), history);
     assert_eq!(session.author_cursor().unwrap(), cursor);
     assert_eq!(
         author(&app, ui),

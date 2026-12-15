@@ -18,13 +18,10 @@ use input::{InputEvent, InputManager};
 use std::time::{Duration, Instant};
 use winit::{event::ElementState, keyboard::KeyCode};
 
-const ARTIFACT_ROOT: &str = "/Volumes/App/codex/cell-blueprint-debugging-20261011";
-
 fn fixture() -> (tempfile::TempDir, CellEditor, NodeId) {
-    std::fs::create_dir_all(ARTIFACT_ROOT).unwrap();
     let temporary = tempfile::Builder::new()
         .prefix("p3-app-breakpoint-")
-        .tempdir_in(ARTIFACT_ROOT)
+        .tempdir()
         .unwrap();
     let mut app =
         CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
@@ -86,8 +83,6 @@ fn fixture() -> (tempfile::TempDir, CellEditor, NodeId) {
         },
     });
     settle(&mut app, None);
-    let outcome = app.project_controller.blueprint_select_node(Some(node));
-    settle(&mut app, Some(outcome));
     let outcome = app
         .project_controller
         .set_selected_main_entrypoint(&[ProjectBrowserEntryRef {
@@ -167,7 +162,7 @@ fn personal_only(app: &mut CellEditor, operation: impl FnOnce(&mut CellEditor)) 
     let before = app.project_controller.blueprint_snapshot().unwrap().clone();
     let session = app.project_controller.application_run_source().unwrap().0;
     let document = author(&session, before.asset);
-    let history = session.history_state().unwrap();
+    let history = app.project_controller.document_history_for_test();
     let cursor = session.author_cursor().unwrap();
     assert!(app.application_run_ui.shared.borrow().is_none());
     operation(app);
@@ -178,7 +173,7 @@ fn personal_only(app: &mut CellEditor, operation: impl FnOnce(&mut CellEditor)) 
     assert_eq!(after.document_revision, before.document_revision);
     assert_eq!(after.project_revision, before.project_revision);
     assert_eq!(session.author_cursor().unwrap(), cursor);
-    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(app.project_controller.document_history_for_test(), history);
     assert_eq!(author(&session, before.asset), document);
     assert!(!app.project_controller.has_pending_author_operation());
     assert!(app.application_run_ui.preparing.is_none());
@@ -383,6 +378,11 @@ fn stale_canvas_configuration_generation_cannot_undo_a_newer_breakpoint_action()
 #[test]
 fn actual_f9_binding_toggles_the_focused_canvas_once_per_key_press() {
     let (_temporary, mut app, node) = fixture();
+    // Publishing the main entry can remount the graph. F9 targets the
+    // current selection on the visible canvas.
+    let selected = app.project_controller.blueprint_select_node(Some(node));
+    settle(&mut app, Some(selected));
+    assert_eq!(app.project_controller.blueprint_selected_node(), Some(node));
     let canvas = app.blueprint_views.canvas_geometry().unwrap().widget;
     app.declarative
         .runtime_mut()

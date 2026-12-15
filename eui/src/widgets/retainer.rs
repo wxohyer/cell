@@ -7,7 +7,9 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::renderer::Renderer;
-use crate::widgets::widget::{Widget, WidgetId, WidgetInvalidation, WidgetRef, tree_invalidation};
+use crate::widgets::widget::{
+    BoundedSemanticsWidget, Widget, WidgetId, WidgetInvalidation, WidgetRef, tree_invalidation,
+};
 
 /// 子树绘制网格的刷新策略；缓存保存 CPU 绘制描述，不是离屏 GPU 纹理。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -296,6 +298,14 @@ impl Widget for RetainerPanel {
         visitor(self.content.as_mut());
     }
 
+    fn as_bounded_semantics(&self) -> Option<&dyn BoundedSemanticsWidget> {
+        Some(self)
+    }
+
+    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn BoundedSemanticsWidget> {
+        Some(self)
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -308,6 +318,33 @@ impl Widget for RetainerPanel {
             needs_frame: !matches!(self.update_mode, RetainerUpdateMode::WhenDirty),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
+    }
+}
+
+// 与 visit_children 共用唯一的活动子树。观察和路由不读取缓存网格，
+// 也不经会无条件触发布局失效的 content_mut。
+impl BoundedSemanticsWidget for RetainerPanel {
+    fn bounded_semantics(
+        &self,
+        _budget: &mut crate::SemanticsBudget,
+    ) -> Result<crate::WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(crate::WidgetSemantics::default())
+    }
+
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(1)
+    }
+
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        (index == 0).then_some(self.content.as_ref())
+    }
+
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        (index == 0).then_some(self.content.as_mut())
+    }
+
+    fn bounded_semantics_child_clip(&self, index: usize) -> Option<Rect> {
+        (index == 0 && self.clip_content).then_some(self.bounds)
     }
 }
 

@@ -419,6 +419,8 @@ SDF atlas 条目通过 `UiTextureAtlas::insert_sdf_rgba8` 保存 distance range�
 `Retainer`（Rust 类型为 `RetainerPanel`）缓存一个复杂子树生成的 UI mesh。声明式节点
 必须包含且仅包含一个子控件；默认仅在自身或内容变脏时刷新，`clip-content` 控制是否
 把内容裁剪到 Retainer 边界。它适合不随外围状态一起变化的预览或静态面板。
+有界语义观察和受保护的输入分发直接访问当前子控件。即使复用网格，观察仍按一个
+子槽计入扫描预算，并根据 `clip-content` 继承与绘制相同的裁剪范围。
 
 ## DockPanel splitter
 

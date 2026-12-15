@@ -1553,26 +1553,26 @@ struct SceneFixture {
     prefab: db::AssetId,
 }
 fn scene_lifecycle_fixture() -> SceneFixture {
-    let Fixture {
-        directory, mut app, ..
-    } = fixture(FixtureKind::Function);
-    let seed = create_asset(&mut app, ProjectAssetTemplate::Prefab);
-    let prefab_adapter = scene_editor::PrefabProjectAdapter::new();
-    let mut prefab = prefab_adapter
-        .decode(&author(&app, seed).document.bytes)
-        .unwrap();
-    prefab.scene.name = "P6 lifecycle Prefab".into();
+    let directory = tempfile::tempdir().unwrap();
+    let mut app = super::blueprint_tests::app(&directory);
+    let created = app
+        .project_controller
+        .create_project(ProjectSelection::NativePath(
+            directory
+                .path()
+                .join("p6-scene.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle(&mut app, Some(created));
+    let prefab_asset = SystemIdGenerator.generate();
+    let mut prefab = cell_3d::document::PrefabDocument::new(prefab_asset, "P6 lifecycle Prefab");
     prefab.scene.attachment = Some(lifecycle_attachment(
         "prefab.ready",
         "prefab.closed",
         prefab.root,
         "P6_PREFAB",
     ));
-    let prefab_asset = import_bytes(
-        &mut app,
-        "P6Lifecycle.prefab",
-        prefab_adapter.encode(&prefab).unwrap(),
-    );
     let mut scene = cell_3d::document::SceneDocument::new("P6 Scene with real Prefab lifecycle");
     let camera_entity = scene
         .create_entity(&mut SystemIdGenerator, None, "P6 explicit main camera")
@@ -1602,13 +1602,59 @@ fn scene_lifecycle_fixture() -> SceneFixture {
         entity,
         "P6_SCENE",
     ));
-    let scene_asset = import_bytes(
-        &mut app,
-        "P6Lifecycle.scene",
-        scene_editor::SceneProjectAdapter::new()
-            .encode(&scene)
-            .unwrap(),
+    let scene_asset = SystemIdGenerator.generate();
+    let resource = |id, kind, path: &str, bytes| cell_project::ProjectDocumentResourceImport {
+        asset: db::AssetImport {
+            id,
+            kind,
+            path: db::AssetPath::new(path).unwrap(),
+            display_name: path.to_owned(),
+            tags: Default::default(),
+            message: "P6 lifecycle".into(),
+            bytes,
+        },
+        revision: SystemIdGenerator.generate(),
+        blobs: Vec::new(),
+    };
+    let command = cell_project::ProjectCommand::ImportDocumentResources {
+        resources: vec![
+            resource(
+                prefab_asset,
+                db::AssetKind::Prefab,
+                "P6Lifecycle.prefab",
+                scene_editor::PrefabProjectAdapter::new()
+                    .encode(&prefab)
+                    .unwrap(),
+            ),
+            resource(
+                scene_asset,
+                db::AssetKind::Scene,
+                "P6Lifecycle.scene",
+                scene_editor::SceneProjectAdapter::new()
+                    .encode(&scene)
+                    .unwrap(),
+            ),
+        ],
+    };
+    let source = app.project_controller.automation_session().unwrap();
+    let session = source.document_session().unwrap();
+    let receipt = pollster::block_on(session.execute_project_command(
+        session.current_revision().unwrap(),
+        SystemIdGenerator.generate(),
+        command,
+    ))
+    .unwrap();
+    assert_eq!(
+        receipt.status,
+        cell_project::ProjectCommandStatus::Applied,
+        "{receipt:?}"
     );
+    let imported = app.project_controller.consume_automation_result(
+        source.manifest().project_id,
+        app.project_controller.automation_generation(),
+        receipt,
+    );
+    settle(&mut app, Some(imported));
     let outcome = app
         .project_controller
         .set_selected_main_entrypoint(&[ProjectBrowserEntryRef {
@@ -1634,8 +1680,9 @@ fn p6_scene_prefab_ready_host_transform_closed_and_stop_leave_author_bytes_uncha
         scene,
         prefab,
     } = scene_lifecycle_fixture();
+    open(&mut app, scene);
     let before = [author(&app, scene), author(&app, prefab)];
-    let history = app.project_controller.history_state_for_test();
+    let history = app.project_controller.document_history_for_test();
     prepare_main(&mut app);
     for _ in 0..64 {
         tick(&mut app, Duration::ZERO);
@@ -1703,7 +1750,7 @@ fn p6_scene_prefab_ready_host_transform_closed_and_stop_leave_author_bytes_uncha
     }
     assert!(app.application_run_ui.shared.borrow().is_none());
     assert_eq!([author(&app, scene), author(&app, prefab)], before);
-    assert_eq!(app.project_controller.history_state_for_test(), history);
+    assert_eq!(app.project_controller.document_history_for_test(), history);
 }
 fn shared_fixture() -> SharedFixture {
     let Fixture {
@@ -2364,7 +2411,7 @@ fn p6_scene_gui_draft_commit_cancel_and_formal_command_share_one_authority() {
     frame(&mut app, 0.);
     settle(&mut app, None);
     let before = author(&app, scene);
-    let history = app.project_controller.history_state_for_test();
+    let history = app.project_controller.document_history_for_test();
     let revision = app
         .project_controller
         .scene_snapshot()
@@ -2380,7 +2427,7 @@ fn p6_scene_gui_draft_commit_cancel_and_formal_command_share_one_authority() {
             before,
             "continuous Draft must not rewrite accepted author bytes"
         );
-        assert_eq!(app.project_controller.history_state_for_test(), history);
+        assert_eq!(app.project_controller.document_history_for_test(), history);
         assert_eq!(
             app.project_controller
                 .scene_snapshot()
@@ -2410,7 +2457,7 @@ fn p6_scene_gui_draft_commit_cancel_and_formal_command_share_one_authority() {
         revision + 1
     );
     assert_eq!(
-        app.project_controller.history_state_for_test().undo_len,
+        app.project_controller.document_history_for_test().undo_len,
         history.undo_len + 1
     );
     let gui = *app
@@ -2425,7 +2472,7 @@ fn p6_scene_gui_draft_commit_cancel_and_formal_command_share_one_authority() {
         .project_controller
         .handle("project", ProjectExplorerAction::Undo);
     settle(&mut app, Some(outcome));
-    let undo_len = app.project_controller.history_state_for_test().undo_len;
+    let undo_len = app.project_controller.document_history_for_test().undo_len;
     let outcome = app.project_controller.scene_set_translation([7., 0., 0.]);
     settle(&mut app, Some(outcome));
     assert_eq!(
@@ -2438,13 +2485,13 @@ fn p6_scene_gui_draft_commit_cancel_and_formal_command_share_one_authority() {
         &gui
     );
     assert_eq!(
-        app.project_controller.history_state_for_test().undo_len,
+        app.project_controller.document_history_for_test().undo_len,
         undo_len + 1
     );
     let outcome = app.project_controller.save_project();
     settle(&mut app, Some(outcome));
     let accepted = author(&app, scene);
-    let accepted_history = app.project_controller.history_state_for_test();
+    let accepted_history = app.project_controller.document_history_for_test();
     let begin = scene_x_lifecycle(&app, eui::UiActionKind::EditStarted, 7.);
     let action = scene_x(&app, 99.);
     author_scene_frame(&mut app, &Default::default(), vec![begin, action]);
@@ -2454,7 +2501,7 @@ fn p6_scene_gui_draft_commit_cancel_and_formal_command_share_one_authority() {
     settle(&mut app, None);
     assert_eq!(author(&app, scene), accepted);
     assert_eq!(
-        app.project_controller.history_state_for_test(),
+        app.project_controller.document_history_for_test(),
         accepted_history
     );
 }
@@ -2462,39 +2509,63 @@ fn p6_scene_gui_draft_commit_cancel_and_formal_command_share_one_authority() {
 #[test]
 fn p6_stale_blueprint_command_rejects_conflict_without_losing_accepted_edit() {
     use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
-    let Fixture {
-        directory: _directory,
-        mut app,
-        ids,
-    } = fixture(FixtureKind::Function);
+    let (_directory, mut app, asset) = super::blueprint_tests::fixture();
+    let node = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .find(|node| node.template == NodeTemplate::BeginPlay)
+        .unwrap()
+        .id;
+    let before = app.project_controller.document_history_for_test();
     let stale = app.project_controller.blueprint_edit_context().unwrap();
     app.apply_blueprint_action(BlueprintEditAction {
         context: stale,
         kind: BlueprintEditKind::SetProperty {
-            node: ids.print,
+            node,
             name: "blueprint.title".into(),
             value: cell_semantics::SemanticValue::Text("P6 accepted title".into()),
         },
     });
     settle(&mut app, None);
-    let accepted = author(&app, ids.caller);
-    let history = app.project_controller.history_state_for_test();
+    let accepted = author(&app, asset);
+    let history = app.project_controller.document_history_for_test();
+    assert_eq!(history.undo_len, before.undo_len + 1);
+    assert_eq!(accepted.document.revision, stale.document_revision + 1);
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .title,
+        "P6 accepted title"
+    );
     let outcome = app
         .project_controller
         .apply_blueprint_edit(BlueprintEditAction {
             context: stale,
             kind: BlueprintEditKind::SetProperty {
-                node: ids.print,
+                node,
                 name: "blueprint.title".into(),
                 value: cell_semantics::SemanticValue::Text("P6 stale overwrite must fail".into()),
             },
         });
-    assert!(
-        outcome.error_code.is_some(),
-        "a stale formal author command must not be silently rebased"
+    assert_eq!(
+        outcome.error_code,
+        Some(
+            crate::project_controller::ProjectControllerErrorCode::Session(
+                cell_project::ProjectSessionErrorCode::RevisionConflict
+            )
+        ),
+        "{outcome:?}"
     );
-    assert_eq!(author(&app, ids.caller), accepted);
-    assert_eq!(app.project_controller.history_state_for_test(), history);
+    assert_eq!(author(&app, asset), accepted);
+    assert_eq!(app.project_controller.document_history_for_test(), history);
 }
 
 fn source_file_hashes(root: &std::path::Path) -> std::collections::BTreeMap<String, String> {
@@ -2704,7 +2775,7 @@ fn p6_keep_scene_prefab_qa_when_requested() {
     retain_qa(
         directory,
         app,
-        "p6-function.cell",
+        "p6-scene.cell",
         "scene-prefab-lifecycle-and-host-transform",
         &[scene, prefab],
         None,

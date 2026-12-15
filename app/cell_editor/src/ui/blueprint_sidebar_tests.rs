@@ -1,6 +1,4 @@
 //! Sidebar initialization exercises real pointer actions and the production menu route.
-#[cfg(feature = "memory-first-authoring")]
-use super::blueprint_tests::session_fixture;
 use super::blueprint_tests::{fixture, settle};
 use super::*;
 use blueprint_editor_frontend::author_members::DeclarationContext;

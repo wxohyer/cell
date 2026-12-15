@@ -269,22 +269,28 @@ impl Workbench {
     }
 
     pub fn exclusive_region_visible(&self, region: WorkbenchRegion) -> bool {
-        self.visible_exclusive_regions().any(|visible| visible == region)
+        self.visible_exclusive_regions()
+            .any(|visible| visible == region)
     }
 
     fn visible_exclusive_regions(&self) -> impl Iterator<Item = WorkbenchRegion> + use<> {
         let primary = WorkbenchRegion::PrimarySideBar;
         let pinned = self.exclusive_primary_sidebar.then_some(primary);
-        let tool = self.exclusive_auxiliary_region.filter(|region| Some(*region) != pinned);
+        let tool = self
+            .exclusive_auxiliary_region
+            .filter(|region| Some(*region) != pinned);
         let state = &self.layout_state;
-        [pinned, tool].map(|region| {
-            region.filter(|region| match region {
-                WorkbenchRegion::PrimarySideBar => state.primary_side_bar_visible,
-                WorkbenchRegion::SecondarySideBar => state.secondary_side_bar_visible,
-                WorkbenchRegion::Panel => state.panel_visible,
-                _ => false,
+        [pinned, tool]
+            .map(|region| {
+                region.filter(|region| match region {
+                    WorkbenchRegion::PrimarySideBar => state.primary_side_bar_visible,
+                    WorkbenchRegion::SecondarySideBar => state.secondary_side_bar_visible,
+                    WorkbenchRegion::Panel => state.panel_visible,
+                    _ => false,
+                })
             })
-        }).into_iter().flatten()
+            .into_iter()
+            .flatten()
     }
 
     fn exclusive_auxiliary_widget(&self, region: WorkbenchRegion) -> &dyn Widget {

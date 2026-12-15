@@ -997,8 +997,16 @@ impl Widget for ApplicationRunSurface {
     }
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
-            accepts_middle_pointer: self.shared.borrow().as_ref().is_some_and(|live| live.effect_presentation.is_some()),
-            focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
+            accepts_middle_pointer: self
+                .shared
+                .borrow()
+                .as_ref()
+                .is_some_and(|live| live.effect_presentation.is_some()),
+            focus_policy: if true {
+                eui::FocusPolicy::Strong
+            } else {
+                eui::FocusPolicy::None
+            },
             layout_participation: {
 
         // The host allocates this viewport; preferred content dimensions must not

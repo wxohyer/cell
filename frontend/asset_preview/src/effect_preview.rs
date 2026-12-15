@@ -125,9 +125,7 @@ impl EffectPreview {
     /// path never advances time or reads the author's currently open document.
     pub fn set_frozen_builtin_effect(&mut self, asset: &EffectAsset) -> Result<(), String> {
         if asset.has_fluid() || !Self::uses_builtin_resources(asset) {
-            return Err(
-                "当前独立蓝图试跑只支持内置粒子资源；资产引用与浅水请使用作者预览".into(),
-            );
+            return Err("当前独立蓝图试跑只支持内置粒子资源；资产引用与浅水请使用作者预览".into());
         }
         self.install_builtin_program(asset)?;
         // Frozen samples already contain the host's controlled FireDraws.
@@ -144,7 +142,9 @@ impl EffectPreview {
     }
 
     pub fn frozen_frame_pending(&self) -> bool {
-        self.gpu.as_ref().is_some_and(|gpu| gpu.runtime_fire.pending())
+        self.gpu
+            .as_ref()
+            .is_some_and(|gpu| gpu.runtime_fire.pending())
     }
 
     /// Present an already evaluated runtime sample without resampling defaults.
@@ -753,7 +753,10 @@ impl EffectPreview {
                 gpu.scene.consumer(),
                 render::fire_scene::FireViewOptions::interactive(),
                 None,
-                self.frame.fire.first().map_or(0, |draw| draw.request_generation),
+                self.frame
+                    .fire
+                    .first()
+                    .map_or(0, |draw| draw.request_generation),
             );
             gpu.runtime_fire.prepare(
                 frame.context,

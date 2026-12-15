@@ -2303,3 +2303,87 @@ fn particle_hierarchy_opens_from_activity_and_view_menu_in_effect_blueprint() {
     assert!(editor.tool_view_owner(VIEW).is_none());
     assert!(!editor.execute_command_id("view.particle-hierarchy"));
 }
+
+#[test]
+fn fresh_effect_bindings_follow_tree_and_canvas_before_save() {
+    use asset_preview::particle_editor::ParticleSelection;
+    let (_temporary, mut editor) = open_effect_blueprint();
+    assert!(editor.execute_command_id("view.particle-hierarchy"));
+    settle(&mut editor, None);
+    for (prefix, y) in [("发射器 · ", 60.), ("锚点 · ", 160.)] {
+        let context = editor.project_controller.blueprint_edit_context().unwrap();
+        let choice = editor
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .spatial_local_choices
+            .iter()
+            .find(|choice| choice.label.starts_with(prefix))
+            .unwrap();
+        let result = editor.project_controller.create_spatial_local_reference_at(
+            context,
+            choice.label.clone(),
+            choice.reference.clone(),
+            Vec2::new(80., y),
+        );
+        settle(&mut editor, Some(result));
+    }
+    let snapshot = editor.project_controller.blueprint_snapshot().unwrap();
+    let revision = snapshot.document_revision;
+    assert_eq!(snapshot.effect_targets.len(), 2);
+    let binding_node = |anchor: bool| {
+        let (id, _) = snapshot
+            .effect_targets
+            .iter()
+            .find(|(_, target)| {
+                matches!(
+                    target,
+                    cell_3d::effects::EffectBehaviorTarget::Anchor { .. }
+                ) == anchor
+            })
+            .unwrap();
+        let node = snapshot
+            .document
+            .nodes
+            .iter()
+            .find(|node| node.property == blueprint_editor::NodeProperty::Binding(Some(*id)))
+            .unwrap();
+        (*id, node.id)
+    };
+    let (emitter, _) = binding_node(false);
+    let (anchor, node) = binding_node(true);
+    let select = |editor: &mut CellEditor, key: &str| {
+        let action = UiAction::new(
+            editor.particle_workbench.hierarchy_tree_id_for_test(),
+            UiActionKind::SelectionChanged,
+        )
+        .with_value(UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::Text(key.into())),
+        });
+        assert!(editor.handle_particle_workbench_action(&action));
+        settle(editor, None);
+    };
+    select(&mut editor, "emitter:emitter_1");
+    assert_eq!(editor.blueprint_views.selected_binding_id(), Some(emitter));
+    assert!(editor.tool_view_visible("particle-inspector"));
+    editor.select_blueprint_nodes_from_ui(vec![node], Some(node));
+    settle(&mut editor, None);
+    assert_eq!(editor.blueprint_views.selected_binding_id(), Some(anchor));
+    assert_eq!(
+        editor.particle_workbench.selection_for_test(),
+        &ParticleSelection::Anchor(0)
+    );
+    assert!(editor.tool_view_visible("particle-inspector"));
+    select(&mut editor, "global");
+    assert_eq!(editor.blueprint_views.selected_binding_id(), None);
+    assert_eq!(editor.project_controller.blueprint_selected_node(), None);
+    assert_eq!(
+        editor
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document_revision,
+        revision
+    );
+}

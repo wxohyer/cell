@@ -388,8 +388,16 @@ fn f10_steps_the_current_debug_pause() {
     assert!(activate(&mut app, debug));
     wait_graph_trial(&mut app);
     let pause_generation = |app: &CellEditor| {
-        app.application_run_ui.shared.borrow().as_ref().unwrap()
-            .run.session().debug_selection().unwrap().pause_generation
+        app.application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .run
+            .session()
+            .debug_selection()
+            .unwrap()
+            .pause_generation
     };
     let before = pause_generation(&app);
     let mut input = input::InputManager::new();

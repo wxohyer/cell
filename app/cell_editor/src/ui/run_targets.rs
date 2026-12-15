@@ -24,11 +24,14 @@ impl CellEditor {
             let root = &input.frozen.assets[&input.frozen.root];
             let cell_3d::asset::AssetData::Effect(effect) =
                 cell_3d::asset::AssetDocument::decode(&root.bytes)
-                    .map_err(|error| error.to_string())?.data
+                    .map_err(|error| error.to_string())?
+                    .data
             else {
                 return Err("冻结来源不是特效".into());
             };
-            effect.attachment.map(|attachment| std::sync::Arc::new(attachment.slot.targets))
+            effect
+                .attachment
+                .map(|attachment| std::sync::Arc::new(attachment.slot.targets))
         } else {
             None
         };

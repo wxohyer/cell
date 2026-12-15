@@ -169,9 +169,8 @@ pub(super) fn decode_owner_graph(
             });
             let mut projection = project_definition(definition, requested)?;
             projection.attachment_slot = document.attachment.as_ref().map(|a| a.slot_id);
-            projection.library_bindings = Some(
-                scene_editor::effect_library_binding_context(&document).map_err(invalid)?,
-            );
+            projection.library_bindings =
+                Some(scene_editor::effect_library_binding_context(&document).map_err(invalid)?);
             if let Some(attachment) = document.attachment {
                 projection.effect_targets = Arc::new(attachment.slot.targets);
             }

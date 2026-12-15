@@ -1012,7 +1012,10 @@ impl CellEditor {
             // An effect's runtime viewport is also a debugging surface. Keep it
             // visible so that stepping immediately shows the new sample.
             let watching_effect = !self.application_run_ui.graph_trial_canvas_visible()
-                && self.application_run_ui.graph_trial_canvas.as_ref()
+                && self
+                    .application_run_ui
+                    .graph_trial_canvas
+                    .as_ref()
                     .is_some_and(|trial| trial.effect_targets.is_some());
             if !watching_effect {
                 self.show_runtime_debugger_panel();

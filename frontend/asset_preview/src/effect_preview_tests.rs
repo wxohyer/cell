@@ -738,8 +738,15 @@ fn frozen_effect_preview_keeps_the_sample_supplied_by_the_host() {
     assert!(preview.frame.particles.is_empty());
     let mixed = mixed_effect();
     preview.set_frozen_builtin_effect(&mixed).unwrap();
-    assert!(!preview.fire.is_active(), "only the runtime may advance a frozen field");
-    let sample = mixed.compile().unwrap().evaluate(time, &EffectInstance::default()).unwrap();
+    assert!(
+        !preview.fire.is_active(),
+        "only the runtime may advance a frozen field"
+    );
+    let sample = mixed
+        .compile()
+        .unwrap()
+        .evaluate(time, &EffectInstance::default())
+        .unwrap();
     assert_eq!(sample.fire.len(), 2);
     assert!(preview.set_frozen_effect_frame(sample.clone()));
     assert_eq!(preview.frame, sample);

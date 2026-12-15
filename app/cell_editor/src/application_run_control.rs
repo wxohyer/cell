@@ -37,9 +37,14 @@ pub(crate) struct LiveApplicationUi {
 pub(crate) type SharedApplicationRun = Rc<RefCell<Option<LiveApplicationUi>>>;
 
 pub(crate) struct GraphTrialCanvas {
-    pub effect_targets: Option<std::sync::Arc<std::collections::BTreeMap<
-        blueprint_editor::BindingId, cell_3d::effects::EffectBehaviorTarget,
-    >>>,
+    pub effect_targets: Option<
+        std::sync::Arc<
+            std::collections::BTreeMap<
+                blueprint_editor::BindingId,
+                cell_3d::effects::EffectBehaviorTarget,
+            >,
+        >,
+    >,
     pub views: blueprint_editor_frontend::blueprint_surface::BlueprintViews,
     pub source: blueprint::DefinitionSourceKey,
     pub graph: blueprint_editor::GraphId,

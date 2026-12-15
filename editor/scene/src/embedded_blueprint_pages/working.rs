@@ -92,8 +92,14 @@ impl<T: Host> Document<T> {
         // install an index after the owning adapter has prepared its environment.
         // Hosts may also admit a larger document than the component codec.
         let indexed = base.definition_mut().and_then(|definition| {
-            let count = definition.graphs.iter().map(|graph| graph.data.nodes.len()).sum();
-            if count <= EMBEDDED_BLUEPRINT_PAGE_NODE_THRESHOLD || environment.semantic_registry().is_err() {
+            let count = definition
+                .graphs
+                .iter()
+                .map(|graph| graph.data.nodes.len())
+                .sum();
+            if count <= EMBEDDED_BLUEPRINT_PAGE_NODE_THRESHOLD
+                || environment.semantic_registry().is_err()
+            {
                 return None;
             }
             let bytes = serde_json::to_vec_pretty(definition).ok()?;
@@ -163,10 +169,13 @@ impl<T: Host> Document<T> {
             return Ok(None);
         };
         if let Some((indexed, count)) = &self.indexed {
-            let Some(context) = blueprint_editor::behavior::author_identity::current_context() else {
+            let Some(context) = blueprint_editor::behavior::author_identity::current_context()
+            else {
                 return Ok(None);
             };
-            let start = pages.groups.partition_point(|page| page.role <= layout.inventory_role);
+            let start = pages
+                .groups
+                .partition_point(|page| page.role <= layout.inventory_role);
             if start == 0 || pages.groups[start - 1].role != layout.inventory_role {
                 return Err(invalid("missing inline graph inventory"));
             }
@@ -174,9 +183,18 @@ impl<T: Host> Document<T> {
                 groups: native_graph_pages(layout, &pages.groups[start..])?,
             };
             let Some(mut edit) = indexed.prepare_inline_graph_pages(
-                revision, request, &context, &native, definition, &attachment.slot,
-                host, encoded_len, extra_indent, *count,
-            )? else {
+                revision,
+                request,
+                &context,
+                &native,
+                definition,
+                &attachment.slot,
+                host,
+                encoded_len,
+                extra_indent,
+                *count,
+            )?
+            else {
                 return Ok(None);
             };
             if edit.node_count <= EMBEDDED_BLUEPRINT_PAGE_NODE_THRESHOLD {
@@ -184,7 +202,8 @@ impl<T: Host> Document<T> {
             }
             if edit.encoded_len > layout.max_body {
                 return Err(ProjectCommandError::new(
-                    ProjectErrorCode::BudgetExceeded, "canonical host exceeds body limit",
+                    ProjectErrorCode::BudgetExceeded,
+                    "canonical host exceeds body limit",
                 ));
             }
             let candidate = if edit.splices.is_empty() {
@@ -204,18 +223,26 @@ impl<T: Host> Document<T> {
                     );
                 }
                 updated.validate_payload_extent(layout.max_body)?;
-                install(Self {
-                    base: self.base.clone(),
-                    positions: Positions::default(),
-                    indexed: Some((edit.definition, edit.node_count)),
-                    component: OnceLock::new(),
-                }, edit.encoded_len)
+                install(
+                    Self {
+                        base: self.base.clone(),
+                        positions: Positions::default(),
+                        indexed: Some((edit.definition, edit.node_count)),
+                        component: OnceLock::new(),
+                    },
+                    edit.encoded_len,
+                )
             };
             return Ok(Some(ProjectDocumentPageChanges {
-                candidate, splices: edit.splices, result: edit.result,
+                candidate,
+                splices: edit.splices,
+                result: edit.result,
             }));
         }
-        if !matches!(request.operation.as_str(), "blueprint.node_move" | "blueprint.nodes_move") {
+        if !matches!(
+            request.operation.as_str(),
+            "blueprint.node_move" | "blueprint.nodes_move"
+        ) {
             return Ok(None);
         }
         let Some(movement) = try_fast_definition_move(

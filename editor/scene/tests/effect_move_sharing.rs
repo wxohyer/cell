@@ -222,15 +222,25 @@ fn verify_structural_sharing(
     let mut step = 0;
     let mut apply = |operation, target, arguments| {
         let request = SemanticActionRequest {
-            request_id: ids.generate(), target, operation: n(operation),
-            expected_revision: Some(step), dry_run: false, arguments,
+            request_id: ids.generate(),
+            target,
+            operation: n(operation),
+            expected_revision: Some(step),
+            dry_run: false,
+            arguments,
         };
         let context = ProjectDomainPrepareContext::new(
-            project, asset, ids.generate(), ProjectEditCursor {session, seq: step + 1},
+            project,
+            asset,
+            ids.generate(),
+            ProjectEditCursor {
+                session,
+                seq: step + 1,
+            },
         );
-        let change = adapter.prepare_document_page_changes(
-            asset, step, &root, &pages, &request, &context,
-        ).unwrap();
+        let change = adapter
+            .prepare_document_page_changes(asset, step, &root, &pages, &request, &context)
+            .unwrap();
         assert!(!change.splices.is_empty(), "{kind:?} {operation}");
         assert!(!change.result.reverse_diff.changes.is_empty());
         apply_splices_to_pages(&mut pages, change.splices);
@@ -239,31 +249,67 @@ fn verify_structural_sharing(
         change.result.diff
     };
     for _ in 0..4 {
-        let created = apply("blueprint.node_create", graph.clone(), BTreeMap::from([
-            (n("blueprint.node_kind"), SemanticValue::Text("blueprint.math.add".into())),
-            (n("blueprint.position_x"), SemanticValue::Number(1.0)),
-            (n("blueprint.position_y"), SemanticValue::Number(2.0)),
-        ]));
-        let new_ref = created.changes.iter().find_map(|change| match change {
-            SemanticChange::NodeAdded { node } if parse_node_target(&node.reference).is_some() => Some(node.reference.clone()),
-            _ => None,
-        }).unwrap();
+        let created = apply(
+            "blueprint.node_create",
+            graph.clone(),
+            BTreeMap::from([
+                (
+                    n("blueprint.node_kind"),
+                    SemanticValue::Text("blueprint.math.add".into()),
+                ),
+                (n("blueprint.position_x"), SemanticValue::Number(1.0)),
+                (n("blueprint.position_y"), SemanticValue::Number(2.0)),
+            ]),
+        );
+        let new_ref = created
+            .changes
+            .iter()
+            .find_map(|change| match change {
+                SemanticChange::NodeAdded { node }
+                    if parse_node_target(&node.reference).is_some() =>
+                {
+                    Some(node.reference.clone())
+                }
+                _ => None,
+            })
+            .unwrap();
         let (_, _, id) = parse_node_target(&new_ref).unwrap();
-        let input = pin_semantic_ref(asset.into_raw(), scope, id, NodeData::new(id, NodeTemplate::Add).pins[0]);
-        let connect = || BTreeMap::from([(n("blueprint.target_pin"), SemanticValue::Reference(Box::new(input.clone())))]);
+        let input = pin_semantic_ref(
+            asset.into_raw(),
+            scope,
+            id,
+            NodeData::new(id, NodeTemplate::Add).pins[0],
+        );
+        let connect = || {
+            BTreeMap::from([(
+                n("blueprint.target_pin"),
+                SemanticValue::Reference(Box::new(input.clone())),
+            )])
+        };
         apply("blueprint.pin_connect", output.clone(), connect());
         apply("blueprint.pin_disconnect", input.clone(), BTreeMap::new());
         apply("blueprint.pin_connect", output.clone(), connect());
-        apply("blueprint.nodes_delete", graph.clone(), BTreeMap::from([(
-            n("blueprint.nodes"), SemanticValue::List(vec![SemanticValue::Reference(Box::new(new_ref))])
-        )]));
+        apply(
+            "blueprint.nodes_delete",
+            graph.clone(),
+            BTreeMap::from([(
+                n("blueprint.nodes"),
+                SemanticValue::List(vec![SemanticValue::Reference(Box::new(new_ref))]),
+            )]),
+        );
     }
     capture.stop();
     let work = capture.snapshot();
     println!("{kind:?}: {step} structural commands, {work:?}");
-    assert_eq!((work.full_clone_calls, work.full_validate_calls), (0,0));
+    assert_eq!((work.full_clone_calls, work.full_validate_calls), (0, 0));
     assert_eq!(root.encoded_size_upper_bound(), initial.len());
     assert!(root.encode() == initial);
     assert!(frozen.encode() == initial);
-    assert!(adapter.open_document_pages(asset, kind, &pages).unwrap().encode() == initial);
+    assert!(
+        adapter
+            .open_document_pages(asset, kind, &pages)
+            .unwrap()
+            .encode()
+            == initial
+    );
 }

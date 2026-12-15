@@ -118,7 +118,13 @@ impl Frame {
     }
 
     fn continue_with(&mut self, item: Continuation, budget: &RunBudget) -> Result<(), String> {
-        budget.retain(std::mem::size_of::<Continuation>() * 2)?;
+        if let Continuation::TimelineEvents { pins, .. } = &item {
+            budget.retain(crate::run_support::private_rows_bytes::<String>(
+                pins.len(),
+                pins.iter().map(String::len).sum(),
+            )?)?;
+        }
+        Self::reserve_push(&mut self.continuations, budget)?;
         self.continuations.push(item);
         Ok(())
     }
@@ -135,7 +141,13 @@ impl Frame {
         let deadline = start
             .checked_add(duration)
             .ok_or("flow delay time overflow")?;
-        budget.retain(2 * std::mem::size_of::<DelayedPath>() + node.id.len())?;
+        budget.retain(node.id.len())?;
+        if self.delayed_paths.len() == self.delayed_paths.capacity() {
+            let growth = Self::reserve_growth::<DelayedPath>(self.delayed_paths.len(), budget)?;
+            self.delayed_paths
+                .try_reserve_exact(growth)
+                .map_err(|_| "delay queue allocation failed")?;
+        }
         self.delayed_paths.push(Reverse(DelayedPath {
             deadline,
             ordinal,

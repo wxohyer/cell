@@ -234,6 +234,25 @@ impl Frame {
         })
     }
 
+    // Charge the full new allocation before growing a reusable frame buffer.
+    // Popping never refunds the budget. Payload copies are charged separately.
+    fn reserve_growth<T>(len: usize, budget: &RunBudget) -> Result<usize, String> {
+        let growth = len.max(4);
+        let capacity = len.saturating_add(growth);
+        budget.retain(capacity.saturating_mul(std::mem::size_of::<T>()))?;
+        Ok(growth)
+    }
+
+    fn reserve_push<T>(stack: &mut Vec<T>, budget: &RunBudget) -> Result<(), String> {
+        if stack.len() == stack.capacity() {
+            let growth = Self::reserve_growth::<T>(stack.len(), budget)?;
+            stack
+                .try_reserve_exact(growth)
+                .map_err(|_| "execution stack allocation failed")?;
+        }
+        Ok(())
+    }
+
     #[inline]
     fn push_eval(&mut self, evaluation: Evaluation) {
         if let Some(slot) = self.eval_active.get_mut(evaluation.node_idx) {

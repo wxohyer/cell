@@ -492,6 +492,7 @@ impl ProgramInvocation {
                     .ok_or("prepared node layout is missing")?;
                 let layout = &indexed.layout;
                 self.budget.retain(layout.retained_bytes)?;
+                Frame::reserve_push(&mut frame.eval, &self.budget)?;
                 let keys = layout.keys.clone();
                 let node = Arc::clone(&indexed.node);
                 frame.ordinal = frame
@@ -645,6 +646,7 @@ impl ProgramInvocation {
                 frame.layout.get(&source).ok_or("input source is missing")?;
             let layout = &indexed.layout;
             self.budget.retain(layout.retained_bytes)?;
+            Frame::reserve_push(&mut frame.eval, &self.budget)?;
             let keys = layout.keys.clone();
             let upstream = Arc::clone(&indexed.node);
             if upstream.kind.is_effect() {

@@ -377,3 +377,147 @@ fn random_multigate_visits_each_output_once_per_cycle() {
         assert_eq!(cycle.iter().collect::<std::collections::BTreeSet<_>>().len(), 8);
     }
 }
+
+#[test]
+fn looping_timeline_dispatches_four_emitter_commands_for_thirty_seconds() {
+    use HostOperation::*;
+    use blueprint_definition::{
+        TimelineDefinition, TimelineFloatKey, TimelineTrack, TimelineTrackKind,
+    };
+
+    let keys = || {
+        vec![
+            TimelineFloatKey::linear(0.0, 0.1),
+            TimelineFloatKey::linear(2.0, 1.0),
+        ]
+    };
+    let tracks = [
+        (
+            EffectSetEmitterSize,
+            TimelineTrackKind::Float { keys: keys() },
+        ),
+        (
+            EffectSetEmitterTint,
+            TimelineTrackKind::Color {
+                r: keys(),
+                g: keys(),
+                b: keys(),
+                a: keys(),
+            },
+        ),
+        (
+            EffectSetEmitterVelocity,
+            TimelineTrackKind::Vector {
+                x: keys(),
+                y: keys(),
+                z: keys(),
+            },
+        ),
+        (
+            EffectSetEmitterRate,
+            TimelineTrackKind::Float { keys: keys() },
+        ),
+    ];
+    let mut graph = Graph::new();
+    let mut ids = cell_id::SystemIdGenerator;
+    let mut node_id = || ids.generate::<blueprint_definition::NodeId>().to_string();
+    let timeline = node_id();
+    let emitter = node_id();
+    graph.add_node(Node::new("entry", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        &emitter,
+        NodeKind::GetBinding {
+            binding: cell_id::SystemIdGenerator.generate(),
+            ty: ValueType::Handle,
+        },
+    ));
+    graph.add_node(Node::new(
+        &timeline,
+        NodeKind::Timeline(Arc::new(TimelineDefinition {
+            length: 2.0,
+            looping: true,
+            tracks: tracks
+                .iter()
+                .enumerate()
+                .map(|(i, (_, kind))| TimelineTrack {
+                    name: format!("Track {i}"),
+                    id: format!("track_{i}"),
+                    kind: kind.clone(),
+                })
+                .collect(),
+            ..Default::default()
+        })),
+    ));
+    graph
+        .connect_execution_pin("entry", "then", &timeline, "play_from_start")
+        .unwrap();
+    let catalog = builtin_operation_specs();
+    let mut specs = Vec::new();
+    let mut previous = timeline.clone();
+    for (i, (operation, _)) in tracks.into_iter().enumerate() {
+        let spec = catalog.iter().find(|s| s.operation == operation).unwrap();
+        let command = node_id();
+        graph.add_node(Node::new(
+            &command,
+            NodeKind::HostCommand {
+                operation,
+                inputs: spec
+                    .inputs
+                    .iter()
+                    .map(|p| (p.name.clone(), p.ty.clone()))
+                    .collect(),
+                outputs: BTreeMap::new(),
+            },
+        ));
+        graph.connect(&emitter, "out", &command, "target").unwrap();
+        graph
+            .connect(
+                &timeline,
+                &format!("track_{i}"),
+                &command,
+                &spec.inputs[1].name,
+            )
+            .unwrap();
+        graph
+            .connect_execution(&previous, if i == 0 { "update" } else { "then" }, &command)
+            .unwrap();
+        previous = command;
+        specs.push(spec.clone());
+    }
+    let (mut program, key) = program(graph, "entry", vec![]);
+    program.required_specs = specs.clone();
+    let mut host = FakeHost {
+        specs,
+        ..Default::default()
+    };
+    let mut vm = ProgramInvocation::new(
+        Arc::new(program),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    vm.set_debug_capture_policy(crate::DebugCapturePolicy::editor())
+        .unwrap();
+    for sample in 0..=1800 {
+        let state = complete(&mut vm, &mut host, 64);
+        assert!(
+            matches!(state, InvocationState::Suspended(Suspension::Delay(_))),
+            "sample {sample}: {state:?}"
+        );
+        // Each wrap additionally publishes the next loop's initial sample.
+        assert_eq!(host.commands, 4 * (sample + 1 + sample / 120));
+        if sample < 1800 {
+            vm.resume(ResumePayload::DelayElapsed).unwrap();
+        }
+    }
+    // The same invocation still consumes the original finite budget.
+    vm.budget.retain(vm.budget.remaining_bytes()).unwrap();
+    vm.resume(ResumePayload::DelayElapsed).unwrap();
+    assert_eq!(
+        complete(&mut vm, &mut host, 64),
+        InvocationState::Faulted("execution retained data budget exhausted".into())
+    );
+    assert_eq!(host.commands, 7264);
+}

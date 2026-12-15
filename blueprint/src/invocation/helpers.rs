@@ -2,6 +2,8 @@
 
 use super::*;
 
+// A visit shares the prepared Arc<Node> and input order. Its private
+// evaluation stack is reserved by Frame, independent of the node size.
 pub(crate) fn node_bytes(node: &Node) -> usize {
     node.id
         .len()
@@ -21,7 +23,7 @@ pub(crate) fn node_bytes(node: &Node) -> usize {
         )
         .saturating_add(match &node.kind {
             NodeKind::Const { value } => value_bytes(value),
-            _ => std::mem::size_of::<Node>(),
+            _ => 0,
         })
 }
 pub(super) fn event_target(
@@ -214,13 +216,29 @@ where
     };
     let cost = crate::estimate_canonical_cost(table, inputs.clone(), limits, true)?;
     let roots = inputs.clone().count();
-    let projection = crate::run_support::private_rows_bytes::<(&ValueType, &Value)>(roots, 0)?;
+    // An already canonical batch without payload copies only needs the
+    // output Vec (included in temporary_bytes). The immutable inputs were
+    // fully checked above, so no type/reference arrays or recipes are needed.
+    let direct = cost.rebuild_nodes == 0 && cost.copy_bytes == 0;
+    let projection = if direct {
+        0
+    } else {
+        crate::run_support::private_rows_bytes::<(&ValueType, &Value)>(roots, 0)?
+    };
     reserve_canonical_cost(
         budget,
         cost,
         inputs.clone().map(|(_, value)| value_bytes(value)).sum(),
         projection,
     )?;
+    if direct {
+        let mut output = Vec::new();
+        output
+            .try_reserve_exact(roots)
+            .map_err(|_| "canonical output allocation failed")?;
+        output.extend(inputs.map(|(_, value)| value.clone()));
+        return Ok(output);
+    }
     let mut expected = Vec::new();
     expected
         .try_reserve_exact(roots)

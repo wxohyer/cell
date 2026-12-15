@@ -105,6 +105,18 @@ impl Host for FakeHost {
     fn state_epoch(&self, _: &InvocationScope) -> u64 {
         self.epoch
     }
+    fn binding_get(
+        &mut self,
+        scope: &InvocationScope,
+        _: blueprint_definition::BindingId,
+    ) -> Result<Value, String> {
+        Ok(Value::Handle(RuntimeHandle::Object(RuntimeObjectHandle {
+            owner: scope.owner,
+            kind: ObjectKind::EffectEmitter,
+            object: scope.instance.instance.into_raw(),
+            generation: 1,
+        })))
+    }
     fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
         self.specs
             .iter()
@@ -129,7 +141,7 @@ impl Host for FakeHost {
         &mut self,
         scope: &InvocationScope,
         call: &EffectCallId,
-        _: HostOperation,
+        operation: HostOperation,
         _: HostValues,
     ) -> Result<HostValues, String> {
         self.commands += 1;
@@ -143,6 +155,13 @@ impl Host for FakeHost {
         }
         self.epoch += 1;
         self.calls.push(call.clone());
+        if self
+            .specs
+            .iter()
+            .any(|spec| spec.operation == operation && spec.outputs.is_empty())
+        {
+            return Ok(HostValues::new());
+        }
         Ok(BTreeMap::from([
             ("left".into(), Value::Int(1)),
             ("right".into(), Value::Int(2)),

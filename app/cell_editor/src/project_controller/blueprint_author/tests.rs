@@ -354,3 +354,102 @@ fn unknown_node_cannot_become_active_selection_without_loaded_document() {
     controller.blueprint_select_node(Some(node));
     assert_eq!(controller.blueprint_author.selected, None);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn blueprint_edit_queues_and_coalesces_while_disposable_read_drains() {
+    fn settle(controller: &mut ProjectController, initial: ProjectControllerOutcome) {
+        assert!(initial.error_code.is_none(), "{initial:?}");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while controller.has_pending_operation()
+            || controller.has_pending_publication()
+            || controller.author_read_requested()
+            || controller.background_read_in_flight()
+            || controller.document_recovery.needs_poll()
+            || controller.document_directory.needs_poll()
+        {
+            if let Some(result) = controller.poll_async() {
+                assert!(result.error_code.is_none(), "{result:?}");
+            }
+            assert!(
+                Instant::now() < deadline,
+                "project operation did not settle"
+            );
+            std::thread::yield_now();
+        }
+    }
+    let (_temp, mut controller) =
+        super::super::tests::controller_fixture("BlueprintQueuedDisposableRead");
+    let created = controller.create_asset(None, ProjectAssetTemplate::Blueprint);
+    settle(&mut controller, created);
+    let asset = controller
+        .document_catalog()
+        .unwrap()
+        .into_iter()
+        .find(|(_, _, kind)| *kind == EditorKind::Blueprint)
+        .expect("created Blueprint")
+        .0;
+    let opened = controller.open_document(controller.current_project_id().unwrap(), asset);
+    settle(&mut controller, opened);
+    let context = controller.blueprint_edit_context().expect("open graph");
+    let node = controller.blueprint_snapshot().unwrap().document.nodes[0].clone();
+    let first_pos = node.position + math::Vec2::new(16., 0.);
+    let second_pos = node.position + math::Vec2::new(48., 12.);
+
+    // Simulate an in-flight disposable read occupying the shared task slot.
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let key = SceneRequestKey {
+        project: context.project,
+        scene: context.asset,
+        generation: context.project_revision.value(),
+    };
+    let mut read = ReadTaskControl::default();
+    read.begin(cell_storage::OperationPriority::High);
+    controller.scene.pending_read = Some((key, read));
+    controller.scene.pending_payload = true;
+    let dispatched = controller.dispatch_task(
+        move || async move {
+            let _ = rx.recv();
+            ProjectTaskEvent::SceneSnapshotLoaded {
+                key,
+                result: Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Cancelled,
+                    "scene_read",
+                    "cancelled disposable read",
+                )),
+            }
+        },
+        "disposable read".into(),
+    );
+    assert!(dispatched.error_code.is_none(), "{dispatched:?}");
+
+    // First edit queues cleanly instead of failing with Busy.
+    let queued1 = controller.apply_blueprint_edit(BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::Move {
+            node: node.id,
+            position: first_pos,
+        },
+    });
+    assert!(queued1.error_code.is_none(), "{queued1:?}");
+    assert!(controller.blueprint_author_queued());
+
+    // Second edit on the same node coalesces into the single slot.
+    let queued2 = controller.apply_blueprint_edit(BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::Move {
+            node: node.id,
+            position: second_pos,
+        },
+    });
+    assert!(queued2.error_code.is_none(), "{queued2:?}");
+    assert!(controller.blueprint_author_queued());
+
+    // Release the disposable read; the coalesced edit must drain and apply cleanly.
+    let _ = tx.send(());
+    settle(&mut controller, ProjectControllerOutcome::default());
+    assert!(!controller.blueprint_author_queued());
+    let after = controller.blueprint_snapshot().unwrap();
+    assert_eq!(after.document.node(node.id).unwrap().position, second_pos);
+    assert_eq!(after.document_revision, context.document_revision + 1);
+}

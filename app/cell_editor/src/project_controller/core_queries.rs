@@ -503,6 +503,7 @@ impl ProjectController {
             || self.material_author_queued()
             || self.render_recipe_author_queued()
             || self.effect_author_queued()
+            || self.blueprint_author_queued()
             || self.scene.queued_edit.is_some()
             || (self.tasks.is_pending() && !self.scene.pending_payload)
     }
@@ -553,6 +554,7 @@ impl ProjectController {
             || self.material_author_queued()
             || self.render_recipe_author_queued()
             || self.effect_author_queued()
+            || self.blueprint_author_queued()
             || recovery_pending
             || self.scene.queued_edit.is_some()
             || self.images.is_pending()

@@ -154,6 +154,7 @@ impl ProjectController {
         if self.tasks.is_pending()
             || self.external_command_pending
             || self.scene.queued_edit.is_some()
+            || self.blueprint_author_queued()
             || self.scene.refresh_requested
             || self.ui_author.refresh_requested
             || self.blueprint_refresh_needed()

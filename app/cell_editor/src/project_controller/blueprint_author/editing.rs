@@ -17,11 +17,143 @@ impl ProjectController {
             || self.import_unknown.is_some()
             || self.tasks.is_pending()
             || self.blueprint_author.pending_edit
+            || self.blueprint_author.queued_edit.is_some()
             || self.blueprint_refresh_needed()
             || self.scene.queued_edit.is_some()
             || self.material_author_queued()
             || self.render_recipe_author_queued()
             || self.effect_author_queued()
+    }
+
+    pub(in crate::project_controller) fn blueprint_author_queued(&self) -> bool {
+        self.blueprint_author.queued_edit.is_some()
+    }
+
+    fn blueprint_disposable_read_in_flight(&self) -> bool {
+        self.scene.pending_payload
+            || self.effect_author.reading
+            || self.material_author.reading
+            || self.render_recipe_author.reading
+    }
+
+    fn blueprint_blocking_operation(&self) -> bool {
+        #[cfg(feature = "memory-authoring-test")]
+        if self.scene.authoring_error.is_some() || self.scene.deferred_snapshot.is_some() {
+            return true;
+        }
+        self.external_command_pending
+            || self.recovery_pending
+            || self.package_import_cleanup.is_some()
+            || self.import_unknown.is_some()
+            || (self.tasks.is_pending() && !self.blueprint_disposable_read_in_flight())
+            || self.blueprint_author.pending_edit
+            || self.blueprint_refresh_needed()
+            || self.scene.queued_edit.is_some()
+            || self.material_author_queued()
+            || self.render_recipe_author_queued()
+            || self.effect_author_queued()
+    }
+
+    fn can_coalesce_blueprint_edit(
+        existing: &BlueprintEditAction,
+        next: &BlueprintEditAction,
+    ) -> bool {
+        if existing.context != next.context {
+            return false;
+        }
+        match (&existing.kind, &next.kind) {
+            (
+                BlueprintEditKind::SetProperty {
+                    node: a_node,
+                    name: a_name,
+                    ..
+                },
+                BlueprintEditKind::SetProperty {
+                    node: b_node,
+                    name: b_name,
+                    ..
+                },
+            ) => a_node == b_node && a_name == b_name,
+            (BlueprintEditKind::Move { node: a, .. }, BlueprintEditKind::Move { node: b, .. }) => {
+                a == b
+            }
+            _ => false,
+        }
+    }
+
+    fn try_queue_blueprint_edit_for_disposable_read(
+        &mut self,
+        action: BlueprintEditAction,
+    ) -> Result<ProjectControllerOutcome, BlueprintEditAction> {
+        if self.blueprint_blocking_operation()
+            || !(self.tasks.is_pending() || self.background_read_in_flight())
+        {
+            return Err(action);
+        }
+        if !self.project_write_access_for_presentation()
+            || self.blueprint_snapshot().is_none()
+            || self.blueprint_edit_context() != Some(action.context)
+        {
+            return Err(action);
+        }
+        if let Some(existing) = self.blueprint_author.queued_edit.as_ref()
+            && !Self::can_coalesce_blueprint_edit(&existing.action, &action)
+        {
+            return Err(action);
+        }
+        self.cancel_background_reads();
+        if let Some((_, read)) = self.scene.pending_read.as_ref() {
+            read.cancel();
+        }
+        let request_id = cell_id::SystemIdGenerator.generate();
+        let generation = self.blueprint_author.generation.load(Ordering::Acquire);
+        self.blueprint_author.feedback_submission = Some((
+            request_id,
+            action.context,
+            generation,
+            self.session_binding_generation,
+        ));
+        self.blueprint_author.queued_edit = Some(QueuedBlueprintEdit { action, request_id });
+        Ok(outcome("正在结束后台读取，随后应用蓝图修改…"))
+    }
+
+    pub(in crate::project_controller) fn start_queued_blueprint_edit(
+        &mut self,
+    ) -> Option<ProjectControllerOutcome> {
+        if self.tasks.is_pending() || self.background_read_in_flight() {
+            return None;
+        }
+        let queued = self.blueprint_author.queued_edit.take()?;
+        let context = queued.action.context;
+        let binding_generation = self.session_binding_generation;
+        if self.blueprint_edit_context() != Some(context) {
+            let view_generation = self.blueprint_author.generation.load(Ordering::Acquire);
+            return Some(ProjectControllerOutcome {
+                blueprint_submission: Some(Box::new(BlueprintSubmissionReceipt {
+                    request: queued.request_id,
+                    binding_generation,
+                    view_generation,
+                    result: BlueprintSubmissionResult::Rejected,
+                })),
+                blueprint_failure: Some(super::BlueprintFailurePresentation {
+                    context,
+                    binding_generation,
+                }),
+                ..scene_controller_error(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "等待期间蓝图上下文已改变，未提交旧输入",
+                )
+            });
+        }
+        let mut result =
+            self.apply_blueprint_edit_inner(queued.action, Some(queued.request_id));
+        if result.error_code.is_some() {
+            result.blueprint_failure = Some(super::BlueprintFailurePresentation {
+                context,
+                binding_generation,
+            });
+        }
+        Some(result)
     }
 
     /// Original semantic command identity plus the existing controller view/session generations.
@@ -721,7 +853,7 @@ impl ProjectController {
     ) -> ProjectControllerOutcome {
         let context = action.context;
         let binding_generation = self.session_binding_generation;
-        let mut result = self.apply_blueprint_edit_inner(action);
+        let mut result = self.apply_blueprint_edit_inner(action, None);
         if result.error_code.is_some() {
             result.blueprint_failure = Some(super::BlueprintFailurePresentation {
                 context,
@@ -733,7 +865,12 @@ impl ProjectController {
     pub(super) fn apply_blueprint_edit_inner(
         &mut self,
         action: BlueprintEditAction,
+        request_id: Option<cell_semantics::SemanticRequestId>,
     ) -> ProjectControllerOutcome {
+        let action = match self.try_queue_blueprint_edit_for_disposable_read(action) {
+            Ok(queued) => return queued,
+            Err(action) => action,
+        };
         let snapshot = match self.current_blueprint_author() {
             Ok(s) => s,
             Err(e) => return e,
@@ -791,7 +928,7 @@ impl ProjectController {
             ProjectCommand::ApplySemanticAction {
                 asset,
                 request: SemanticActionRequest {
-                    request_id: cell_id::SystemIdGenerator.generate(),
+                    request_id: request_id.unwrap_or_else(|| cell_id::SystemIdGenerator.generate()),
                     target: plan.target,
                     operation: blueprint_name(plan.operation),
                     arguments: plan.arguments,
@@ -808,6 +945,7 @@ impl ProjectController {
     }
     pub(in crate::project_controller) fn invalidate_blueprint_work(&mut self) {
         self.invalidate_blueprint_operation_availability();
+        self.blueprint_author.queued_edit = None;
         self.blueprint_author.feedback_submission = None;
         self.clear_blueprint_snapshot_qualification();
         self.blueprint_author.applied_receipt = None;
@@ -822,6 +960,7 @@ impl ProjectController {
         self.blueprint_author.error = None;
     }
     pub(in crate::project_controller) fn blueprint_task_failed(&mut self) {
+        self.blueprint_author.queued_edit = None;
         if self.blueprint_author.pending_edit {
             self.blueprint_author.pending_edit = false;
             self.invalidate_blueprint_work();
@@ -880,13 +1019,9 @@ impl ProjectController {
             Ok(s) => s,
             Err(e) => return e,
         };
-        // Embedded graph edits may change host projections as well. Read the complete
-        // owning document and invalidate its UI/Scene cache after Applied.
-        let baseline = self
-            .active_document()
-            .is_some_and(|(_, kind)| kind == EditorKind::Blueprint)
-            .then(|| self.blueprint_author.snapshot.as_ref().cloned())
-            .flatten();
+        // Local move/property projection verifies exact graph_attachment_receipt proofs for
+        // embedded blueprints as well, falling back to full document reload if anything else changed.
+        let baseline = self.blueprint_author.snapshot.as_ref().cloned();
         let key = (
             snapshot.project,
             snapshot.asset,

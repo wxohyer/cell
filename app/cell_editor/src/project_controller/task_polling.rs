@@ -245,6 +245,8 @@ impl ProjectController {
             };
             if let Some(queued) = self.start_queued_scene_edit(&result) {
                 result = queued;
+            } else if let Some(queued) = self.start_queued_blueprint_edit() {
+                result = queued;
             }
             #[cfg(feature = "memory-authoring-test")]
             let original_blueprint_receipt = result
@@ -281,6 +283,9 @@ impl ProjectController {
             return self.browser_state_warnings.pop_front();
         }
         if let Some(result) = self.start_queued_scene_edit(&ProjectControllerOutcome::default()) {
+            return Some(result);
+        }
+        if let Some(result) = self.start_queued_blueprint_edit() {
             return Some(result);
         }
         if let Some(result) = self.start_queued_effect_author() {

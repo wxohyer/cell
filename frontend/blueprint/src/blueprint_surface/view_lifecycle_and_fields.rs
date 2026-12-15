@@ -730,6 +730,13 @@ impl View {
             return false;
         }
         let result = if let Some(pin) = self.inline_editor.literal_pin {
+            if self.inline_editor.field_input.text().trim().is_empty() {
+                self.cancel_field();
+                self.inline_editor.field_error = None;
+                self.inline_editor.field_input.clear_error();
+                self.dirty = true;
+                return true;
+            }
             self.literal_edit(field, pin, self.inline_editor.field_input.text()).map(|kind| (kind, false))
         } else {
             let s = self.state.borrow();

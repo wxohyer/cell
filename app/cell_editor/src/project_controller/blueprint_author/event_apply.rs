@@ -971,6 +971,16 @@ impl ProjectController {
                             self.model.generation = applied.revision.value();
                             self.model.can_undo = applied.history.can_undo;
                             self.model.can_redo = applied.history.can_redo;
+                            if self
+                                .active_document()
+                                .is_some_and(|(asset, kind)| {
+                                    asset == key.1 && kind != EditorKind::Blueprint
+                                })
+                            {
+                                self.invalidate_scene_snapshot();
+                                self.invalidate_effect_author_projection();
+                                self.ui_author.refresh_requested = true;
+                            }
                             if let Some(item) = self
                                 .model
                                 .items

@@ -109,6 +109,7 @@ pub(in crate::project_controller) struct BlueprintControllerState {
     pub(super) error: Option<String>,
     pub(super) generation: Arc<AtomicU64>,
     pub(super) pending_edit: bool,
+    pub(super) queued_edit: Option<QueuedBlueprintEdit>,
     // 一个作者槽位的展示租约；迟到错误不得借当前图重建来源。
     pub(super) feedback_submission: Option<(
         cell_semantics::SemanticRequestId,
@@ -147,6 +148,13 @@ pub(in crate::project_controller) struct BlueprintControllerState {
     #[cfg(feature = "memory-authoring-test")]
     pub(super) spatial_pending: Option<cell_project::ProjectCommandId>,
 }
+/// Single-slot confirmed Blueprint edit waiting for a disposable read to drain.
+#[derive(Clone)]
+pub(super) struct QueuedBlueprintEdit {
+    pub(super) action: BlueprintEditAction,
+    pub(super) request_id: cell_semantics::SemanticRequestId,
+}
+
 /// One original accepted command's display continuity across the existing reader.
 /// This holds no body, work queue or author baseline for a subsequent write.
 #[cfg(feature = "memory-authoring-test")]

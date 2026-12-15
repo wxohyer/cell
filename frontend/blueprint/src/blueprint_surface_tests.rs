@@ -3611,6 +3611,25 @@ mod tests {
     }
 
     #[test]
+    fn numeric_pin_empty_commit_cancels_without_error_or_edit() {
+        let (views, mut scene, graph, _first, add) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let node = graph.node(add).unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let chip = view.input_chip(&graph, node, 1, geometry.origin, geometry.scale).unwrap();
+        let point = (chip.min + chip.max) * 0.5;
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        key_event(&mut scene, eui::UiKey::Enter);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert!(view.inline_editor.field.is_none());
+        assert!(view.inline_editor.literal_pin.is_none());
+        assert!(view.inline_editor.field_error.is_none());
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
     fn expanded_duration_uses_existing_property_without_creating_a_node() {
         let mut graph = BlueprintEditor::new();
         let id = graph.add_node(blueprint_editor::NodeTemplate::PrintString, Vec2::new(40., 150.));

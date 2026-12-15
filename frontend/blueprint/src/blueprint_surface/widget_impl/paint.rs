@@ -62,6 +62,36 @@ impl View {
                         },
                     );
                     self.paint_return_to_nodes_pill(r, document);
+                    if let Some(rect) = self.start_hint_rect(document) {
+                        let palette = self.colors().palette;
+                        r.draw_rounded_rect(
+                            rect,
+                            6.,
+                            Some(palette.surface),
+                            Some(stroke(palette.border, 1.)),
+                        );
+                        r.draw_text(
+                            rect.min + Vec2::new(12., 7.),
+                            "从执行引脚拖出添加节点，或右键空白处搜索",
+                            palette.text,
+                            13.,
+                            None,
+                        );
+                        r.draw_text(
+                            rect.min + Vec2::new(12., 28.),
+                            "单按 F 聚焦　·　按住 F 点击空白处创建 ForEach",
+                            palette.muted,
+                            12.,
+                            None,
+                        );
+                        r.draw_text(
+                            rect.min + Vec2::new(rect.width() - 34., 7.),
+                            "关闭",
+                            palette.accent,
+                            12.,
+                            None,
+                        );
+                    }
                 } else {
                     r.draw_external_image(s.viewport.grid.image, self.bounds, Color32::white());
                 }
@@ -186,6 +216,35 @@ impl View {
             None,
             Some(stroke(self.colors().palette.accent.with_alpha(alpha), 2.0)),
         );
+    }
+
+    pub(crate) fn start_hint_rect(&self, document: &BlueprintEditor) -> Option<Rect> {
+        let [entry] = document.nodes.as_slice() else {
+            return None;
+        };
+        let state = self.state.borrow();
+        if entry.template != blueprint_editor::NodeTemplate::BeginPlay
+            || !matches!(self.kind, Kind::Canvas)
+            || self.camera.dismissed_start_hint
+            || self.bounds.width() < 388.
+            || self.bounds.height() < 184.
+            || self.interaction.gesture.is_some()
+            || self.node_search.visible()
+            || state.debug_surface.graph_trial
+            || state.org.organization_layout.is_some()
+            || !self.editable(state.author.context?)
+        {
+            return None;
+        }
+        let (origin, scale) = self.transform(document);
+        let card = self.node_rect(entry, origin, scale);
+        let min = self.bounds.min
+            + Vec2::new(
+                (self.bounds.width() - 360.) * 0.5,
+                self.bounds.height() - 70.,
+            );
+        let hint = Rect::from_min_max(min, min + Vec2::new(360., 54.));
+        (rects_overlap(card, self.bounds) && card.max.y + 16. < hint.min.y).then_some(hint)
     }
 
     fn paint_return_to_nodes_pill(&self, r: &mut Renderer, d: &BlueprintEditor) {

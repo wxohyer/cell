@@ -589,6 +589,7 @@ struct ViewCameraState {
     focus_pulse: Option<(NodeId, f32)>,
     drag_velocity_sample: Option<(Instant, Vec2)>,
     hovered_return_pill: bool,
+    dismissed_start_hint: bool,
     graph_view_key: Option<crate::blueprint_actions::BlueprintGraphViewKey>,
     graph_navigation:
         std::collections::BTreeMap<crate::blueprint_actions::BlueprintGraphViewKey, (Vec2, f32)>,

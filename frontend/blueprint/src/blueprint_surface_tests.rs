@@ -925,6 +925,34 @@ mod tests {
         assert!(views.take_edit_actions().is_empty());
     }
 
+    #[test]
+    fn first_graph_hint_dismisses_without_creating_a_node() {
+        let mut graph = BlueprintEditor::new();
+        graph.add_node(
+            blueprint_editor::NodeTemplate::BeginPlay,
+            Vec2::new(40., 40.),
+        );
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), None, String::new());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        let hint = |scene: &eui::UiScene| {
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .start_hint_rect(&graph)
+        };
+        let close = hint(&scene).unwrap().max - Vec2::new(22., 38.);
+        pointer_event(&mut scene, close, PointerEventKind::Down, false);
+        pointer_event(&mut scene, close, PointerEventKind::Up, false);
+        assert!(hint(&scene).is_none());
+        assert!(views.take_edit_actions().is_empty());
+    }
+
     fn pointer_event(scene: &mut eui::UiScene, position: Vec2, kind: PointerEventKind, alt: bool) {
         scene.update_with_event(
             Vec2::new(800., 600.),

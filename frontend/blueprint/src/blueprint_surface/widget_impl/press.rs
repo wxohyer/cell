@@ -32,6 +32,17 @@ impl View {
         }
         match self.kind {
             Kind::Canvas => {
+                if let Some(hint) = self.start_hint_rect(document)
+                    && contains(hint, point)
+                {
+                    if point.x >= hint.max.x - 46. {
+                        self.camera.dismissed_start_hint = true;
+                        ctx.request_paint();
+                    }
+                    ctx.request_focus();
+                    ctx.stop_propagation();
+                    return;
+                }
                 if self.return_pill_visible(document)
                     && contains(camera_motion::return_to_nodes_pill_rect(self.bounds), point)
                 {

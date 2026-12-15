@@ -129,6 +129,7 @@ fn paging_move_rejects_extra_arguments_and_exhausted_revision() {
     let mut ids = SequenceIdGenerator::new(921_000);
     let asset = ids.generate();
     let adapter = EffectAdapter::new();
+    adapter.prepare_environment(&mut FixtureBudget).unwrap();
     let kind = effect_asset_kind();
     let (bytes, target) = build_effect_with_embedded_blueprint(&mut ids, asset, 33);
     let pages = adapter.encode_document_pages(asset, &kind, &bytes).unwrap();
@@ -205,6 +206,7 @@ fn paging_batch_moves_only_touched_ranges_and_rejects_foreign_rows() {
     let asset = ids.generate();
     let kind = effect_asset_kind();
     let adapter = EffectAdapter::new();
+    adapter.prepare_environment(&mut FixtureBudget).unwrap();
     let (bytes, first) = build_effect_with_embedded_blueprint(&mut ids, asset, 96);
     let mut pages = adapter.encode_document_pages(asset, &kind, &bytes).unwrap();
     let source = adapter.open_document_pages(asset, &kind, &pages).unwrap();
@@ -340,6 +342,7 @@ fn paging_effect_splits_and_merges_at_the_inline_threshold() {
     let mut ids = SequenceIdGenerator::new(970_000);
     let asset = ids.generate();
     let adapter = EffectAdapter::new();
+    adapter.prepare_environment(&mut FixtureBudget).unwrap();
     let kind = effect_asset_kind();
     let (bytes, _) = build_effect_with_embedded_blueprint(&mut ids, asset, 32);
     let mut pages = adapter.encode_document_pages(asset, &kind, &bytes).unwrap();
@@ -390,6 +393,7 @@ fn paging_shared_node_page_preserves_graph_ownership_and_missing_presentation() 
     let mut ids = SequenceIdGenerator::new(980_000);
     let asset = ids.generate();
     let adapter = EffectAdapter::new();
+    adapter.prepare_environment(&mut FixtureBudget).unwrap();
     let kind = effect_asset_kind();
     let (initial, first_target) = build_effect_with_embedded_blueprint(&mut ids, asset, 8);
     let (mut extra, _) = build_inline_definition(&mut ids, asset, 25);

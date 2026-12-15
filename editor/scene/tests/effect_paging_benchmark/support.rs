@@ -10,6 +10,14 @@ use cell_semantics::*;
 use db::*;
 use std::collections::BTreeMap;
 
+pub(super) struct FixtureBudget;
+
+impl ProjectDomainPreparationBudget for FixtureBudget {
+    fn reserve(&mut self, _: u64, _: u64, _: u64) -> Result<(), ProjectCommandError> {
+        Ok(())
+    }
+}
+
 pub(super) const CAMPFIRE: &[u8] =
     include_bytes!("../../../../three_d/src/effects/fixtures/campfire.fx");
 

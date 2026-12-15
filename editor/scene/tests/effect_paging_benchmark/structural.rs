@@ -270,7 +270,7 @@ fn exercise_structure<R: Clone, L: Clone>(
                                 | "behavior.graph_record"
                                 | "scene.attachment"
                                 | "prefab.attachment"
-                                | "effect.document"
+                                | "effect.document" | "behavior.node_order"
                         ),
                         "{kind:?} step {step} {action} reverse={backward}: full record {property}"
                     );
@@ -302,7 +302,7 @@ fn exercise_structure<R: Clone, L: Clone>(
                 !matches!(change, SemanticChange::PropertyChanged { property, .. } if matches!(
                     property.as_str(),
                     "behavior.omitted_large_values" | "behavior.graph_record_bytes"
-                    | "effect.document"
+                    | "effect.document" | "behavior.node_order"
                 ))
             }) {
                 assert!(

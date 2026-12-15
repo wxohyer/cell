@@ -1,6 +1,6 @@
 // The same positions feed the sun and camera passes, including both sides of
 // the thin cloth. IDs: floor 0, proxy 1, brass 1.25, cloth 2–2.25, gel 3,
-// nylon 4, sewn facing/lining 5–5.7, capsule 6.
+// nylon 4, sewn facing/lining 5–5.7, capsule 6, sewn studio plinth 9.15–9.55.
 struct Frame {
     camera_vp: mat4x4<f32>,
     light_vp: mat4x4<f32>,
@@ -55,11 +55,12 @@ fn visibility(p: vec3<f32>, geometric_normal: vec3<f32>, floor_hit: bool) -> f32
     let texel = 1.0 / vec2<f32>(textureDimensions(shadow));
     if (floor_hit) {
         // The ground only receives shadows, so a wider 5x5 tent has no self bias.
+        let footprint = select(1.6,3.05,frame.capsule_shape.z > 0.5);
         var sum = 0.0;
         for (var y = -2; y <= 2; y++) {
             for (var x = -2; x <= 2; x++) {
                 let weight = f32((3 - abs(x)) * (3 - abs(y)));
-                let tap = uv + vec2<f32>(f32(x), f32(y)) * 1.6 * texel;
+                let tap = uv + vec2<f32>(f32(x), f32(y)) * footprint * texel;
                 sum += weight * textureSampleCompareLevel(shadow, shadow_cmp, tap, q.z - 0.00005);
             }
         }
@@ -71,6 +72,19 @@ fn visibility(p: vec3<f32>, geometric_normal: vec3<f32>, floor_hit: bool) -> f32
     let cosine = clamp(abs(dot(geometric_normal, frame.light.xyz)), 0.16, 1.0);
     let slope = sqrt(max(1.0 - cosine * cosine, 0.0)) / cosine;
     let depth = q.z - (0.00006 + 2.65 * texel.x * slope * frame.light.w);
+    if (frame.capsule_shape.z > 0.5) {
+        // Wider fixture light, still a depth-map shadow in both passes.
+        let biased = q.z - (0.00009+3.30*texel.x*slope*frame.light.w);
+        var soft = 0.0;
+        for (var y = -1; y <= 1; y++) {
+            for (var x = -1; x <= 1; x++) {
+                let offset = vec2<f32>(f32(x),f32(y))*2.45*texel;
+                let weight = f32((2-abs(x))*(2-abs(y)));
+                soft += weight*textureSampleCompareLevel(shadow,shadow_cmp,uv+offset,biased);
+            }
+        }
+        return soft*0.0625;
+    }
     let t = 0.83 * texel;
     return 0.25 * (
         textureSampleCompareLevel(shadow, shadow_cmp, uv + vec2( t.x,  t.y), depth)
@@ -149,6 +163,77 @@ fn sewn_material(s: Surface, n: vec3<f32>, v: vec3<f32>, sun: f32, d: Differenti
     return dyed*shade + select(vec3(0.59,0.83,0.91)*satin, vec3(0.82,0.71,0.53)*soft_nap,cotton);
 }
 
+// A pair of broad analytic studio cards. These are approximated light
+// reflections, not a measured HDR environment and not metallic cloth.
+fn studio_card(r: vec3<f32>, axis: vec3<f32>, extent: vec2<f32>) -> f32 {
+    let up = safe_unit(vec3(0.0,1.0,0.0) - axis * axis.y);
+    let side = cross(axis,up);
+    let facing = dot(r,axis);
+    let q = abs(vec2(dot(r,side),dot(r,up))) / max(0.2,facing);
+    let rectangle = vec2(1.0) - smoothstep(extent,extent+vec2(0.18,0.22),q);
+    return smoothstep(0.15,0.65,facing) * rectangle.x * rectangle.y;
+}
+
+fn velvet(s: Surface, n: vec3<f32>, v: vec3<f32>, sun: f32, d: Differentials) -> vec3<f32> {
+    let uv = s.uv_material.xy;
+    let lining = s.uv_material.z > 5.4;
+    let l = frame.light.xyz;
+    let fill = safe_unit(vec3(0.86,0.18,-0.47));
+    let rimlight = safe_unit(vec3(0.47,0.24,0.85));
+    let nv = max(0.0,dot(n,v));
+    let nl = dot(n,l);
+    let h = safe_unit(l+v);
+    let nh = clamp(dot(n,h),0.0,1.0);
+    let yarn_axis = safe_unit(d.dx*d.uy.x-d.dy*d.ux.x);
+    let anisotropy = dot(h,yarn_axis);
+    let nap = pow(max(0.0,1.0-nh*nh),0.78) * exp2(-7.0*anisotropy*anisotropy);
+    let edge_scatter = pow(1.0-nv,3.4) * (0.22+0.78*abs(dot(n,rimlight)));
+    let base = select(vec3(0.36,0.018,0.043),vec3(0.272,0.014,0.041),lining);
+    let reflected = reflect(-v,n);
+    let soft_key = studio_card(reflected,l,vec2(0.21,0.54));
+    let soft_fill = studio_card(reflected,fill,vec2(0.24,0.44));
+    let key = clamp(0.29+0.71*nl,0.0,1.0) * mix(0.51,1.0,sun);
+    let bounce = clamp(0.25+0.75*dot(n,fill),0.0,1.0);
+
+    let texels = uv*vec2(154.0,133.0);
+    let footprint = (abs(d.ux)+abs(d.uy))*vec2(154.0,133.0);
+    let grain = dot(sin(6.2831853*texels)*exp2(-4.2*footprint*footprint),vec2(0.017,0.010));
+    let ex = min(uv.x,1.0-uv.x);
+    let ey = min(uv.y,1.0-uv.y);
+    let edge = min(ex,ey);
+    let fw = abs(d.ux)+abs(d.uy);
+    let edge_aa = max(select(fw.y,fw.x,ex<ey),0.0002);
+    let stitch_uv = select(uv.x,uv.y,ex<ey)*60.0;
+    let touch = max(select(fw.x,fw.y,ex<ey)*60.0,0.001);
+    let dash = 1.0-smoothstep(0.24,0.24+touch,abs(fract(stitch_uv)-0.5));
+    let thread = (1.0-smoothstep(0.0006,0.0015+edge_aa,abs(edge-0.0115)))
+            * dash * exp2(-touch*touch)*min(1.0,0.003/edge_aa);
+    let seam = 1.0-smoothstep(0.013-edge_aa,0.019+edge_aa,edge);
+    let dyed = mix(base*(1.0+grain)*(1.0-0.17*seam),vec3(0.36,0.095,0.115),0.62*thread);
+    let lighting = 0.16 + 0.83*key + 0.24*bounce;
+    let grazing = (0.044*nap + 0.22*edge_scatter) * mix(0.56,1.0,sun);
+    let gloss = (0.11*soft_key + 0.045*soft_fill) * exp2(-4.0*anisotropy*anisotropy);
+    return dyed*lighting + vec3(0.91,0.245,0.32)*(grazing+gloss);
+}
+
+fn steel_probe(n: vec3<f32>, v: vec3<f32>, sun: f32) -> vec3<f32> {
+    let r = reflect(-v,n);
+    let warm = studio_card(r,frame.light.xyz,vec2(0.21,0.48));
+    let cool = studio_card(r,safe_unit(vec3(0.75,0.52,-0.41)),vec2(0.14,0.33));
+    let rim = studio_card(r,safe_unit(vec3(0.18,0.37,0.92)),vec2(0.18,0.62));
+    let strip = studio_card(r,safe_unit(vec3(-0.47,0.10,-0.88)),vec2(0.08,0.64));
+    let bounce = 1.0-smoothstep(-0.76,-0.09,r.y);
+    let ceiling = smoothstep(0.47,0.95,r.y);
+    let fresnel = pow(1.0-max(0.0,dot(n,v)),4.0);
+    let lateral = smoothstep(-0.68,0.51,r.x);
+    let environment = vec3(0.044,0.054,0.072) + 0.070*bounce + 0.16*ceiling + 0.069*lateral;
+    let cards = 0.74*warm*vec3(1.0,0.86,0.74) + 0.58*cool*vec3(0.66,0.81,1.0)
+        + 0.26*rim*vec3(0.55,0.69,1.0) + 0.26*strip*vec3(0.76,0.87,1.0);
+    let pointed = smoothstep(-0.14,0.36,dot(n,frame.light.xyz))*sun;
+    let light = environment*(0.63+0.28*pointed+0.19*fresnel) + cards;
+    return light/(1.0+0.26*light);
+}
+
 fn report_material(s: Surface, side: f32, d: Differentials) -> vec3<f32> {
     let id = s.uv_material.z;
     let uv = s.uv_material.xy;
@@ -215,7 +300,12 @@ fn output_color(linear: vec3<f32>) -> vec4<f32> {
     let rim = pow(max(1.0 - nv, 0.0), 3.0);
     let reflected = reflect(-v, n);
     let geometric_normal = safe_unit(cross(d.dx,d.dy));
-    let sun = visibility(s.world,geometric_normal,id < 0.5);
+    let showroom = frame.capsule_shape.z > 0.5;
+    let deck = showroom && id > 9.45;
+    // Lift the planar receiver a few millimeters for comparison only. The
+    // unchanged deck geometry still casts onto the floor.
+    let shadow_p = s.world + vec3(0.0,select(0.0,0.008,deck),0.0);
+    let sun = visibility(shadow_p,geometric_normal,id < 0.5 || deck);
     let ambient = 0.26 + 0.20 * n.y;
     let key = sun * max(nl, 0.0);
     // Evaluate derivatives in uniform flow. Both the measurement grid and
@@ -230,13 +320,34 @@ fn output_color(linear: vec3<f32>) -> vec4<f32> {
     let threads = sin(6.283185 * weave.x) * sin(6.283185 * weave.y);
     let filtering = 1.0 - smoothstep(0.12, 0.38, length(fwidth(weave)));
     if (id > 4.5 && id < 5.9) {
+        let satin = id < 5.1 || (id > 5.4 && id < 5.6);
+        if (showroom && satin) {
+            return output_color(velvet(s,n,v,sun,d));
+        }
         return output_color(sewn_material(s,n,v,sun,d));
+    }
+    if (showroom && id > 5.9 && id < 6.1) {
+        return output_color(steel_probe(n,v,sun));
+    }
+    if (showroom && id > 9.0) {
+        let top = smoothstep(9.16,9.54,id);
+        let base = mix(vec3(0.027,0.037,0.052),vec3(0.185,0.217,0.25),top);
+        let card = studio_card(reflected,l,vec2(0.35,0.48));
+        return output_color(base*(0.32+0.68*sun)+vec3(0.67,0.79,0.94)*(0.14*card+0.06*rim));
     }
     var rgb: vec3<f32>;
     if (id < 0.5) {
         let near = exp(-0.052 * dot(s.world.xz, s.world.xz));
         let ground = vec3(0.15, 0.189, 0.235) + 0.022 * grid;
         rgb = mix(vec3(0.027, 0.040, 0.063), ground * (0.36 + 0.64 * sun), near);
+        if (showroom) {
+            let pool = exp(-0.16 * dot(s.world.xz * vec2(0.78,1.0),s.world.xz * vec2(0.78,1.0)));
+            let horizon = smoothstep(0.02,0.31,abs(v.y));
+            let studio_floor = vec3(0.016,0.022,0.033) + horizon*vec3(0.010,0.013,0.020)
+                + pool*vec3(0.102,0.116,0.137)*(0.23+0.77*sun);
+            let range = dot(s.world.xz,s.world.xz);
+            rgb = mix(vec3(0.027,0.040,0.063),studio_floor,exp(-0.0065*range));
+        }
     } else if (id < 1.5) {
         let base = select(vec3(0.185, 0.255, 0.31), vec3(0.51, 0.33, 0.12), id > 1.12);
         rgb = base * (ambient + 0.74 * key) + 0.22 * pow(nh, 36.0) * sun + 0.07 * rim;

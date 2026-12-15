@@ -74,10 +74,11 @@ impl Camera {
                 target: Vec3::new(0.0, 1.13, 0.0),
             },
             Preset::Sewn => Self {
-                azimuth: 0.91,
-                elevation: 0.14,
-                distance: 6.05,
-                target: Vec3::new(0.0, 1.42, -0.14),
+                // View from the probe side so material and cause are both visible.
+                azimuth: 2.52,
+                elevation: 0.22,
+                distance: 5.93,
+                target: Vec3::new(0.0, 1.34, -0.10),
             },
             _ => Self::default(),
         }
@@ -118,21 +119,25 @@ struct Frame {
 impl Frame {
     fn new(camera: Camera, size: Size, srgb: bool, capsule: Option<CapsulePose>) -> Self {
         let (eye, camera_vp) = camera.matrices(size);
-        let light = Vec3::new(-0.64, 1.0, 0.38).normalize();
-        let target = Vec3::Y * 0.8;
-        let light_vp = directx::orthographic(-3.7, 3.7, -3.7, 3.7, 0.1, 15.0)
+        let (light, target, half) = if capsule.is_some() {
+            (Vec3::new(-0.77, 0.98, -0.64), Vec3::Y * 0.95, 3.15)
+        } else {
+            (Vec3::new(-0.64, 1.0, 0.38), Vec3::Y * 0.8, 3.7)
+        };
+        let light = light.normalize();
+        let light_vp = directx::orthographic(-half, half, -half, half, 0.1, 15.0)
             * look_at_mat4(target + light * 7.5, target, Vec3::Y);
         let (capsule, capsule_shape) = capsule.map_or(([0.0; 4], [0.0; 4]), |pose| {
             (
                 pose.center.extend(pose.radius).to_array(),
-                [pose.half_segment, 0.0, 0.0, 0.0],
+                [pose.half_segment, 0.0, 1.0, 0.0],
             )
         });
         Self {
             camera_vp: camera_vp.to_cols_array_2d(),
             light_vp: light_vp.to_cols_array_2d(),
             eye: eye.extend(if srgb { 0.0 } else { 1.0 }).to_array(),
-            light: light.extend(7.4 / 14.9).to_array(),
+            light: light.extend(2.0 * half / 14.9).to_array(),
             capsule,
             capsule_shape,
         }
@@ -271,6 +276,57 @@ fn stage(preset: Preset) -> (Vec<Vertex>, Vec<u32>) {
         capsule_mesh(&mut vertices, &mut indices);
     }
     (vertices, indices)
+}
+
+/// Rounded, fixed studio plinth. It exists only in the single view, not in
+/// the tiled performance comparison or simulation collision geometry.
+fn sewn_plinth(v: &mut Vec<Vertex>, indices: &mut Vec<u32>) {
+    const PER_CORNER: u32 = 7;
+    const RING: u32 = 4 * PER_CORNER;
+    let start = v.len() as u32;
+    let top = FLOOR_Y + 0.062;
+    for (y, inset, vertical, material) in [
+        (FLOOR_Y + 0.003, 0.018, -0.55, 9.15),
+        (FLOOR_Y + 0.018, 0.0, 0.0, 9.18),
+        (FLOOR_Y + 0.043, 0.0, 0.0, 9.22),
+        (top, 0.019, 0.90, 9.55),
+        (top, 0.019, 1.0, 9.55),
+    ] {
+        for c in 0..4 {
+            let angle = std::f32::consts::FRAC_PI_2 * c as f32;
+            let (cz, cx) = (angle + std::f32::consts::FRAC_PI_4).sin_cos();
+            let center = Vec3::new(cx.signum() * 1.53, y, cz.signum() * 0.55 - 0.07);
+            for sample in 0..PER_CORNER {
+                let a =
+                    angle + std::f32::consts::FRAC_PI_2 * sample as f32 / (PER_CORNER - 1) as f32;
+                let (z, x) = a.sin_cos();
+                let radial = Vec3::new(x, 0.0, z);
+                let n = (radial * (1.0_f32 - vertical * vertical).sqrt() + Vec3::Y * vertical)
+                    .to_array();
+                v.push(Vertex {
+                    position: (center + radial * (0.12 - inset)).to_array(),
+                    normal: n,
+                    uv_material: [0.0, 0.0, material],
+                });
+            }
+        }
+    }
+    for row in 0..3 {
+        for u in 0..RING {
+            let a = start + row * RING + u;
+            let b = start + row * RING + (u + 1) % RING;
+            indices.extend([a, b, b + RING, a, b + RING, a + RING]);
+        }
+    }
+    let cap = v.len() as u32;
+    v.push(Vertex {
+        position: [0.0, top, -0.07],
+        normal: Vec3::Y.to_array(),
+        uv_material: [0.0, 0.0, 9.55],
+    });
+    for u in 0..RING {
+        indices.extend([cap, start + 4 * RING + (u + 1) % RING, start + 4 * RING + u]);
+    }
 }
 
 /// Capsule vertices encode the hemisphere normal and endpoint sign. Both
@@ -482,6 +538,9 @@ impl DrawMesh {
         update: wgpu::BufferUsages,
     ) -> Self {
         let (mut vertices, mut indices) = stage(sim.preset());
+        if sim.preset() == Preset::Sewn {
+            sewn_plinth(&mut vertices, &mut indices);
+        }
         if sim.jelly_platen_y().is_some() {
             let plate_extent = JELLY_PLATEN_HALF_EXTENT;
             fixture_box(

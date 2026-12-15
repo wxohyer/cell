@@ -15,7 +15,7 @@ use eui::{
     UiActionKind, UiActionValue, UiScene, UiSelectionKey, Widget, WidgetId, WidgetRef,
 };
 use math::Vec2;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 /// 粒子编辑器当前选中的结构节点。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -352,14 +352,14 @@ struct EffectHierarchyDragHost {
     scroll: ScrollView,
     drop_bounds: Option<math::Rect>,
     drag: Option<EffectDragState>,
-    pending_drops: std::rc::Rc<std::cell::RefCell<Vec<(String, Vec2)>>>,
+    pending_drops: std::rc::Rc<std::cell::RefCell<VecDeque<(String, Vec2)>>>,
     dirty: bool,
 }
 
 impl EffectHierarchyDragHost {
     fn new(
         scroll: ScrollView,
-        pending_drops: std::rc::Rc<std::cell::RefCell<Vec<(String, Vec2)>>>,
+        pending_drops: std::rc::Rc<std::cell::RefCell<VecDeque<(String, Vec2)>>>,
     ) -> Self {
         Self {
             id: WidgetId::new_v4(),
@@ -387,6 +387,7 @@ impl EffectHierarchyDragHost {
             || key.starts_with("emitter:")
             || key.starts_with("object:")
             || key.starts_with("anchor:")
+            || key.starts_with("resource:")
     }
 
     fn tree(&self) -> Option<&TreeView> {
@@ -447,7 +448,12 @@ impl Widget for EffectHierarchyDragHost {
         let Some(drop_bounds) = self.drop_bounds else {
             return;
         };
-        if ctx.phase() != eui::UiEventPhase::Capture {
+        // TreeView owns the initial press. After crossing the drag threshold the
+        // host owns capture, so subsequent events arrive directly at Target.
+        if !matches!(
+            ctx.phase(),
+            eui::UiEventPhase::Capture | eui::UiEventPhase::Target
+        ) {
             return;
         }
         let eui::UiEventKind::Pointer(pointer) = &event.kind else {
@@ -501,7 +507,7 @@ impl Widget for EffectHierarchyDragHost {
                 if let Some(drag) = self.drag.take() {
                     if drag.active {
                         if rect_contains(drop_bounds, point) {
-                            self.pending_drops.borrow_mut().push((drag.key, point));
+                            self.pending_drops.borrow_mut().push_back((drag.key, point));
                             ctx.emit_action(UiActionKind::Custom);
                         }
                         if let Some(tree) = self.tree_mut() {
@@ -584,7 +590,7 @@ struct TreeSystem {
 pub struct ParticleHierarchyPanel {
     tree: WidgetId,
     drag_host: WidgetId,
-    pending_drops: std::rc::Rc<std::cell::RefCell<Vec<(String, Vec2)>>>,
+    pending_drops: std::rc::Rc<std::cell::RefCell<VecDeque<(String, Vec2)>>>,
     search: WidgetId,
     solo: WidgetId,
     show_all: WidgetId,
@@ -817,7 +823,7 @@ impl ParticleHierarchyPanel {
             },
         )
         .expect("particle hierarchy footer");
-        let pending_drops = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let pending_drops = std::rc::Rc::new(std::cell::RefCell::new(VecDeque::new()));
         let drag_host = EffectHierarchyDragHost::new(scroll, pending_drops.clone());
         let drag_host_id = drag_host.id();
         dock.set_center(drag_host);
@@ -1195,7 +1201,7 @@ impl ParticleHierarchyPanel {
         }
         if action.source == self.drag_host && action.kind == UiActionKind::Custom {
             let mut drops = self.pending_drops.borrow_mut();
-            if let Some((key, point)) = drops.pop() {
+            if let Some((key, point)) = drops.pop_front() {
                 return Some(ParticleHierarchyAction::BlueprintReference { key, point });
             }
             return Some(ParticleHierarchyAction::Handled);
@@ -1586,6 +1592,69 @@ fn group_node(
 mod layout_tests {
     use super::*;
     use eui::UiInput;
+
+    #[test]
+    fn hierarchy_drag_releases_on_captured_host_once_and_cancels_outside() {
+        let mut tree = TreeView::new();
+        let tree_id = tree.id();
+        let keys = ["emitter:emitter_1", "resource:soft_particle"];
+        tree.set_roots(keys.map(|key| TreeNode::new(key).with_key(key)).into());
+        let pending = Default::default();
+        let mut host =
+            EffectHierarchyDragHost::new(ScrollView::with_content(Box::new(tree)), pending);
+        let drops = host.pending_drops.clone();
+        let host_id = host.id();
+        host.set_drop_bounds(Some(math::Rect::from_min_max(
+            Vec2::new(320., 0.),
+            Vec2::new(680., 300.),
+        )));
+        let size = Vec2::new(260., 200.);
+        let mut scene = UiScene::new(host);
+        scene.update(size, UiInput::default());
+        for key in keys {
+            let label = scene
+                .with_widget(tree_id, |w| {
+                    w.as_any()
+                        .downcast_ref::<TreeView>()
+                        .unwrap()
+                        .label_bounds_for_key(key)
+                        .unwrap()
+                })
+                .unwrap();
+            let start = (label.min + label.max) * 0.5;
+            let mut pointer = |position, down, released| {
+                scene
+                    .update(
+                        size,
+                        UiInput {
+                            pointer: Some(eui::PointerState {
+                                position,
+                                pressed: !released,
+                                released,
+                            }),
+                            pointer_pressed: down,
+                            ..Default::default()
+                        },
+                    )
+                    .actions
+                    .into_iter()
+                    .filter(|a| a.source == host_id && a.kind == UiActionKind::Custom)
+                    .count()
+            };
+            for end in [Vec2::new(280., 100.), Vec2::new(480., 100.)] {
+                assert_eq!(pointer(start, true, false), 0);
+                assert_eq!(pointer(start + Vec2::new(8., 0.), false, false), 0);
+                assert_eq!(pointer(end, false, false), 0);
+                assert!(drops.borrow().is_empty());
+                let expected = end.x > 320.;
+                assert_eq!(pointer(end, false, true), usize::from(expected));
+                assert_eq!(
+                    drops.borrow_mut().pop_front(),
+                    expected.then(|| (key.to_owned(), end))
+                );
+            }
+        }
+    }
 
     #[test]
     fn system_rows_use_type_icons_after_filtering() {

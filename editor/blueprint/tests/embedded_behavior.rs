@@ -36,6 +36,9 @@ struct Host {
     live: BTreeSet<u64>,
 }
 impl BehaviorHost<ProjectDomainAssetReference, u64> for Host {
+    fn share_local_reference(&self, existing: &u64, incoming: &u64) -> bool {
+        existing == incoming
+    }
     fn local_from_reference(&self, reference: &SemanticRef) -> Result<u64, ProjectCommandError> {
         let SemanticIdentity::DocumentPath { document, path } = &reference.identity else {
             return Err(ProjectCommandError::new(
@@ -966,6 +969,21 @@ fn local_reference_create_one_candidate_contains_binding_slot_and_exact_graph_no
     assert_eq!(node.pin(0).unwrap().data_type, PinType::Handle);
     assert!(!result.diff.changes.is_empty());
     assert!(body.definition.bindings.is_empty());
+    let mut repeat = request.clone();
+    repeat.request_id = ids.generate();
+    repeat.expected_revision = Some(1);
+    repeat
+        .arguments
+        .insert(name("behavior.name"), SemanticValue::Text("Renamed".into()));
+    let result = apply_behavior_request(host.owner, 1, Some(next), &repeat, &host).unwrap();
+    let repeated = result.behavior.unwrap();
+    assert_eq!(repeated.definition.bindings, next.definition.bindings);
+    assert_eq!(repeated.slot.targets, next.slot.targets);
+    let nodes = &repeated.definition.graphs[0].data.nodes;
+    assert_eq!(nodes.len(), 2);
+    assert_ne!(nodes[0].id, nodes[1].id);
+    assert_eq!(nodes[0].property, nodes[1].property);
+    assert_eq!(nodes[1].title, "Renamed");
     let mut bad = request.clone();
     bad.arguments.insert(
         name("behavior.target"),

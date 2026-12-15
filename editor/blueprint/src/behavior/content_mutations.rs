@@ -309,20 +309,33 @@ pub(super) fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 Ok(value as f32)
             };
             let label = required_text(request, "behavior.name")?.to_owned();
-            let binding = author_identity::fresh("behavior");
-            let node = author_identity::fresh("behavior");
             let node_position = [
                 position("blueprint.position_x")?,
                 position("blueprint.position_y")?,
             ];
-            let mut data = NodeData::new(node, NodeTemplate::GetBinding);
-            data.title = label.clone();
-            behavior.definition.bindings.push(BindingDeclaration {
-                id: binding,
-                name: label,
-                kind: BindingKind::LocalTarget,
+            let existing = behavior.definition.bindings.iter().find(|decl| {
+                decl.kind == BindingKind::LocalTarget
+                    && behavior
+                        .slot
+                        .targets
+                        .get(&decl.id)
+                        .is_some_and(|target| host.share_local_reference(target, &local))
             });
-            behavior.slot.targets.insert(binding, local);
+            let binding = if let Some(decl) = existing {
+                decl.id
+            } else {
+                let id = author_identity::fresh("behavior");
+                behavior.definition.bindings.push(BindingDeclaration {
+                    id,
+                    name: label.clone(),
+                    kind: BindingKind::LocalTarget,
+                });
+                behavior.slot.targets.insert(id, local);
+                id
+            };
+            let node = author_identity::fresh("behavior");
+            let mut data = NodeData::new(node, NodeTemplate::GetBinding);
+            data.title = label;
             behavior
                 .definition
                 .graphs

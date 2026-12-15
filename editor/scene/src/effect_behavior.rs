@@ -164,6 +164,14 @@ impl BehaviorHost<EffectBehaviorResource, EffectBehaviorTarget> for EffectBehavi
         local_kind(self.effect, target)
     }
 
+    fn share_local_reference(
+        &self,
+        existing: &EffectBehaviorTarget,
+        incoming: &EffectBehaviorTarget,
+    ) -> bool {
+        existing == incoming
+    }
+
     fn local_from_reference(
         &self,
         reference: &SemanticRef,

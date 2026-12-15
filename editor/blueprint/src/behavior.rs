@@ -50,6 +50,11 @@ pub trait BehaviorHost<R, L> {
     }
 
     fn local_from_reference(&self, reference: &SemanticRef) -> Result<L, ProjectCommandError>;
+    /// Whether two validated local references should share a declaration.
+    /// Hosts which allow independent rebinding keep independent slots.
+    fn share_local_reference(&self, _existing: &L, _incoming: &L) -> bool {
+        false
+    }
     fn local_matches_reference(
         &self,
         _local: &L,

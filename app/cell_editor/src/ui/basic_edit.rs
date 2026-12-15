@@ -17,6 +17,10 @@ const MAX_CLIPBOARD_BYTES: usize = 16 * 1024 * 1024;
 #[path = "blueprint_property_projection_p6_tests.rs"]
 mod property_projection_p6_tests;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "blueprint_copy_tests.rs"]
+mod blueprint_copy_tests;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AuthorTarget {
     kind: HierarchyKind,
@@ -44,7 +48,13 @@ struct Offer {
     snapshot: ClipboardSnapshot,
 }
 
+enum PasteDestination {
+    HierarchyParent(String),
+    BlueprintPoint(Vec2),
+}
+
 struct QueuedEdit {
+    paste_destination: Option<PasteDestination>,
     target: AuthorTarget,
     command: Option<CellEditorCommand>,
     delivered_text: Option<String>,
@@ -56,10 +66,12 @@ struct QueuedEdit {
 #[derive(Default)]
 pub(super) struct BasicEditState {
     client: ClipboardClient,
+    // Native menu accelerators arrive between input batches, without their own sample.
+    menu_pointer: Option<Vec2>,
     generation: u64,
     offer: Option<Offer>,
     commands: Vec<QueuedEdit>,
-    pending: HashMap<ClipboardRequestId, (AuthorTarget, Option<String>)>,
+    pending: HashMap<ClipboardRequestId, (AuthorTarget, Option<PasteDestination>)>,
     requests: Vec<ClipboardRequest>,
     completions: Vec<ClipboardCompletion>,
     reports: Vec<eui::ClipboardReport>,
@@ -67,6 +79,7 @@ pub(super) struct BasicEditState {
 
 impl BasicEditState {
     pub(super) fn retire_view_offers(&mut self) {
+        self.menu_pointer = None;
         self.offer = None;
         self.generation = self.generation.wrapping_add(1);
         self.pending.clear();
@@ -354,7 +367,34 @@ impl CellEditor {
         self.basic_command_disabled_reason(command).is_none()
     }
 
+    fn blueprint_paste_destination(
+        &self,
+        target: &AuthorTarget,
+        point: Vec2,
+    ) -> Option<PasteDestination> {
+        let geometry = self.blueprint_views.canvas_hit(point)?;
+        if target.kind != HierarchyKind::Blueprint
+            || blueprint_context(target.context)? != geometry.context
+            || !self
+                .editor_documents
+                .canvas_point_available(&self.declarative, point)
+            || self
+                .declarative
+                .runtime()
+                .scene()
+                .overlay_manager()
+                .topmost_blocking(point)
+                .is_some()
+        {
+            return None;
+        }
+        geometry
+            .screen_to_document(point)
+            .map(PasteDestination::BlueprintPoint)
+    }
+
     pub(super) fn queue_basic_input(&mut self, input: &InputFrame) {
+        self.basic_edits.menu_pointer = input.ui().pointer_position();
         if self.blueprint_views.node_search_open() {
             return;
         }
@@ -364,14 +404,20 @@ impl CellEditor {
         if self.author_interaction_active(target.kind) {
             return;
         }
-        for (command, delivered_text) in crate::editor_input::editing_commands(input) {
+        for edit in crate::editor_input::editing_commands(input) {
+            let command = edit.command;
             if let Some(reason) = self.basic_command_disabled_reason(command) {
                 self.basic_status(format!("{}不可用：{reason}", command.title()));
             } else if self.basic_edits.commands.len() < 64 {
+                let paste_destination = edit
+                    .position
+                    .filter(|_| command == CellEditorCommand::Paste)
+                    .and_then(|point| self.blueprint_paste_destination(&target, point));
                 self.basic_edits.commands.push(QueuedEdit {
                     target: target.clone(),
                     command: Some(command),
-                    delivered_text,
+                    delivered_text: edit.delivered_text,
+                    paste_destination,
                     restore_activation_generation: None,
                 });
             }
@@ -383,6 +429,7 @@ impl CellEditor {
             self.basic_edits.commands.push(QueuedEdit {
                 target,
                 command: None,
+                paste_destination: None,
                 delivered_text: None,
                 restore_activation_generation: None,
             });
@@ -403,6 +450,11 @@ impl CellEditor {
         let scene = self.declarative.runtime().scene();
         let restore_activation_generation =
             (!scene.is_window_focused()).then(|| scene.focus_generation().wrapping_add(1));
+        let paste_destination = self
+            .basic_edits
+            .menu_pointer
+            .filter(|_| command == CellEditorCommand::Paste && scene.is_window_focused())
+            .and_then(|point| self.blueprint_paste_destination(&target, point));
         self.declarative
             .runtime_mut()
             .scene_mut()
@@ -410,6 +462,7 @@ impl CellEditor {
         self.basic_edits.commands.push(QueuedEdit {
             target,
             command: Some(command),
+            paste_destination,
             delivered_text: None,
             restore_activation_generation,
         });
@@ -578,7 +631,7 @@ impl CellEditor {
         target: &AuthorTarget,
         operation: ClipboardOperation,
         delivered: Option<String>,
-        paste_parent: Option<String>,
+        paste_destination: Option<PasteDestination>,
     ) {
         self.sync_basic_clipboard_offer();
         if self
@@ -633,7 +686,7 @@ impl CellEditor {
             .request(offer.lease, operation, text);
         self.basic_edits
             .pending
-            .insert(request.id, (target.clone(), paste_parent));
+            .insert(request.id, (target.clone(), paste_destination));
         if operation == ClipboardOperation::Paste && delivered.is_some() {
             self.basic_edits
                 .completions
@@ -690,7 +743,17 @@ impl CellEditor {
         }
     }
 
-    fn paste_author_target(&mut self, target: &AuthorTarget, text: &str, parent: Option<&str>) {
+    fn paste_author_target(
+        &mut self,
+        target: &AuthorTarget,
+        text: &str,
+        destination: Option<PasteDestination>,
+    ) {
+        let (parent, anchor) = match destination {
+            Some(PasteDestination::HierarchyParent(key)) => (Some(key), None),
+            Some(PasteDestination::BlueprintPoint(point)) => (None, Some(point)),
+            None => (None, None),
+        };
         let payload = match self.decode_author_fragment(target, text) {
             Ok(payload) => payload,
             Err(message) => {
@@ -718,6 +781,7 @@ impl CellEditor {
                     &snapshot.document,
                     &fragment,
                     None,
+                    anchor,
                 ) else {
                     self.basic_status("剪贴板中没有可粘贴的节点");
                     return;
@@ -766,7 +830,7 @@ impl CellEditor {
         target: &AuthorTarget,
         command: CellEditorCommand,
         delivered: Option<String>,
-        paste_parent: Option<String>,
+        paste_destination: Option<PasteDestination>,
     ) {
         if target.kind == HierarchyKind::Blueprint
             && let Some(reason) = self.blueprint_fragment_denial(target, command)
@@ -785,7 +849,7 @@ impl CellEditor {
                 target,
                 ClipboardOperation::Paste,
                 delivered,
-                paste_parent,
+                paste_destination,
             ),
             CellEditorCommand::Delete => self.delete_author_target(target),
             CellEditorCommand::Duplicate => {
@@ -810,6 +874,7 @@ impl CellEditor {
                             &snapshot.document,
                             &snapshot.document,
                             Some(&nodes),
+                            None,
                         ) else {
                             self.basic_status("请选择要生成副本的节点");
                             return;
@@ -1033,7 +1098,7 @@ impl CellEditor {
             let captured = self.basic_edits.pending.remove(&completion.id);
             let current = self.basic_edits.offer.as_ref().map(|offer| offer.lease);
             let result = self.basic_edits.client.complete(completion, current);
-            if let (Some(edit), Some((target, paste_parent))) = (result.edit, captured) {
+            if let (Some(edit), Some((target, paste_destination))) = (result.edit, captured) {
                 if self.author_target().as_ref() == Some(&target)
                     && self.project_controller.can_modify_project()
                     && !self.project_controller.has_pending_operation()
@@ -1043,7 +1108,7 @@ impl CellEditor {
                         ClipboardOperation::Cut => self.delete_author_target(&target),
                         ClipboardOperation::Paste => {
                             if let Some(text) = edit.text {
-                                self.paste_author_target(&target, &text, paste_parent.as_deref());
+                                self.paste_author_target(&target, &text, paste_destination);
                             }
                         }
                         ClipboardOperation::Copy => {}
@@ -1104,7 +1169,7 @@ impl CellEditor {
                     current.as_ref().expect("validated author target"),
                     command,
                     queued.delivered_text,
-                    None,
+                    queued.paste_destination,
                 );
             } else if !self.author_interaction_active(queued.target.kind) {
                 self.select_author_keys(queued.target.kind, Vec::new(), None);
@@ -1175,7 +1240,8 @@ impl CellEditor {
                 &target,
                 command,
                 None,
-                (command == CellEditorCommand::Paste).then(|| key.to_owned()),
+                (command == CellEditorCommand::Paste)
+                    .then(|| PasteDestination::HierarchyParent(key.to_owned())),
             );
         }
     }

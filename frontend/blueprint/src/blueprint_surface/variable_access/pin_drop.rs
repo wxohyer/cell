@@ -19,14 +19,6 @@ impl View {
         if !self.state.borrow().can_create_connected() || !self.editable(drop.context) {
             return Some(Err("当前画布无法创建并连接变量节点"));
         }
-        if get
-            && document
-                .connections
-                .iter()
-                .any(|e| e.to_node == id && e.to_pin == index)
-        {
-            return Some(Err("此输入已有连线。请先断开原连线，再拖入变量"));
-        }
         if matches!(
             (drop.mode, get),
             (BlueprintVariableDropMode::Get, false) | (BlueprintVariableDropMode::Set, true)

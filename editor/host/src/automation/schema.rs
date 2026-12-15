@@ -609,6 +609,9 @@ fn program_inventory() -> Value {
             K::EffectInstance => "effect_instance",
             K::EffectAnchor => "effect_anchor",
             K::EffectEmitter => "effect_emitter",
+            K::EffectParticleSystem => "effect_particle_system",
+            K::EffectFireSimulation => "effect_fire_simulation",
+            K::EffectFireEmitter => "effect_fire_emitter",
         });
         let nominal = match &p.ty {
             T::Typed(key) => Some(match key.source.definition() {

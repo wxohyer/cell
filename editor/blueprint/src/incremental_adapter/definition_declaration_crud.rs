@@ -3,7 +3,7 @@ use super::*;
 use crate::attachment_working::{AttachmentWorking, SlotEdit, SlotEffect};
 use serde_json::Value;
 impl Builder<'_> {
-    fn remove(&mut self, k: DeclKey) -> Result<(), ProjectCommandError> {
+    pub(super) fn remove(&mut self, k: DeclKey) -> Result<(), ProjectCommandError> {
         let e = self.working.replace_decl(k, None)?;
         self.push(e)
     }

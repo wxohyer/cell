@@ -301,7 +301,8 @@ impl View {
             state.viewport.painted_canvas.is_some_and(|painted| {
                 painted.widget == frozen.widget
                     && painted.bounds == frozen.bounds
-                    && painted.origin == frozen.origin
+                    && (painted.origin == frozen.origin
+                        || self.interaction.previous_edge_origin.get() == Some(painted.origin))
                     && painted.scale == frozen.scale
                     && painted
                         .context

@@ -1399,6 +1399,131 @@ fn connected_creation_and_promotion_are_atomic_and_survive_reopen() {
         let new_node = final_graph.nodes.last().unwrap();
         assert_eq!(new_node.property, NodeProperty::Variable(Some(variable)));
         assert_eq!(final_graph.connections.last().unwrap().to_node, new_node.id);
+        // Replacing an occupied input with a bound variable creates one node,
+        // removes exactly the displaced edge, and keeps the same declaration.
+        let bound = BlueprintEditKind::CreateConnected {
+            template: NodeTemplate::GetVariable,
+            node: add.id,
+            pin: add.pins[0],
+            position: math::Vec2::new(-230., -120.),
+            binding: ConnectedBinding::Variable(behavior::member_ref(
+                asset.into_raw(),
+                after.id,
+                "variables",
+                variable,
+            )),
+        };
+        let receipt = accept(&session, &wired, command(&wired, bound), 7, 0).await;
+        let wire_counts = |receipt: &ProjectDocumentCommandReceipt| {
+            let changes = semantic_changes(receipt, asset);
+            (changes.iter().filter(|c|matches!(c,SemanticChange::RelationRemoved {relation} if relation.kind.as_str()=="blueprint.connected_to")).count(),
+             changes.iter().filter(|c|matches!(c,SemanticChange::RelationAdded {relation} if relation.kind.as_str()=="blueprint.connected_to")).count())
+        };
+        assert_eq!(wire_counts(&receipt), (1, 1));
+        let replaced = session.current_open_document(asset).unwrap();
+        let doc = decode_program(&replaced.working.encode()).unwrap();
+        let graph_data = doc
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .graph(graph)
+            .unwrap();
+        assert_eq!(graph_data.connections.len(), final_graph.connections.len());
+        let getter = graph_data.nodes.last().unwrap();
+        assert_eq!(getter.property, NodeProperty::Variable(Some(variable)));
+        accept(&session, &replaced, ProjectCommand::Undo, 6, 1).await;
+        let undone = session.current_open_document(asset).unwrap();
+        assert_eq!(undone.working.encode(), wired.working.encode());
+        accept(&session, &undone, ProjectCommand::Redo, 7, 0).await;
+        let wired = session.current_open_document(asset).unwrap();
+        assert_eq!(wired.working.encode(), replaced.working.encode());
+
+        use blueprint_editor::author_commands::WireChange;
+        let transfer = |index: usize| BlueprintEditKind::Rewire {
+            from: (getter.id, getter.pins[0]),
+            to: (add.id, add.pins[index]),
+            change: WireChange::Transfer {
+                previous: (add.id, add.pins[0]),
+            },
+        };
+        // The second step fails after candidate disconnection. Nothing is published.
+        assert!(
+            session
+                .execute_document_command(wired.baseline, command(&wired, transfer(2)))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            session
+                .current_open_document(asset)
+                .unwrap()
+                .working
+                .encode(),
+            wired.working.encode()
+        );
+        let receipt = accept(&session, &wired, command(&wired, transfer(1)), 8, 0).await;
+        assert_eq!(wire_counts(&receipt), (2, 1));
+        let moved = session.current_open_document(asset).unwrap();
+        accept(&session, &moved, ProjectCommand::Undo, 7, 1).await;
+        let undone = session.current_open_document(asset).unwrap();
+        assert_eq!(undone.working.encode(), wired.working.encode());
+        accept(&session, &undone, ProjectCommand::Redo, 8, 0).await;
+        let wired = session.current_open_document(asset).unwrap();
+        assert_eq!(wired.working.encode(), moved.working.encode());
+        let insert = command(
+            &wired,
+            BlueprintEditKind::Create {
+                template: NodeTemplate::Add,
+                position: math::Vec2::new(0., 300.),
+            },
+        );
+        accept(&session, &wired, insert, 9, 0).await;
+        let wired = session.current_open_document(asset).unwrap();
+        let doc = decode_program(&wired.working.encode()).unwrap();
+        let data = doc
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .graph(graph)
+            .unwrap();
+        let inserted = data.nodes.last().unwrap();
+        let split = BlueprintEditKind::Rewire {
+            from: (getter.id, getter.pins[0]),
+            to: (add.id, add.pins[1]),
+            change: WireChange::Insert {
+                node: inserted.id,
+                input: inserted.pins[0],
+                output: inserted.pins[2],
+                position: math::Vec2::new(-120., 65.),
+            },
+        };
+        let receipt = accept(&session, &wired, command(&wired, split), 10, 0).await;
+        assert_eq!(wire_counts(&receipt), (1, 2));
+        let split = session.current_open_document(asset).unwrap();
+        let doc = decode_program(&split.working.encode()).unwrap();
+        let data = doc
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .graph(graph)
+            .unwrap();
+        assert!(
+            data.connections
+                .iter()
+                .any(|e| e.from_node == getter.id && e.to_node == inserted.id)
+        );
+        assert!(
+            data.connections
+                .iter()
+                .any(|e| e.from_node == inserted.id && e.to_node == add.id)
+        );
+        assert_eq!(data.presentation.nodes[&inserted.id].position, [-120., 65.]);
+        accept(&session, &split, ProjectCommand::Undo, 9, 1).await;
+        let undone = session.current_open_document(asset).unwrap();
+        assert_eq!(undone.working.encode(), wired.working.encode());
+        accept(&session, &undone, ProjectCommand::Redo, 10, 0).await;
+        let wired = session.current_open_document(asset).unwrap();
+        assert_eq!(wired.working.encode(), split.working.encode());
         session
             .save_document_project(wired.baseline, SystemIdGenerator.generate())
             .await

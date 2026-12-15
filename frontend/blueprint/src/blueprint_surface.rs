@@ -102,7 +102,10 @@ mod camera_motion;
 #[path = "blueprint_surface/pin_effects_preview.rs"]
 mod pin_effects_preview;
 mod dissolve;
+mod drag_navigation;
+mod navigation;
 mod placement;
+mod wire_gestures;
 use pin_effects_preview::{WireVisualPointer, WireVisualTarget};
 
 const MIN_CANVAS_ZOOM: f32 = crate::blueprint_theme::BlueprintCanvasTheme::DEFAULT.min_canvas_zoom;
@@ -241,11 +244,14 @@ struct WidgetReferenceState {
     widget_reference_labels: std::collections::BTreeMap<NodeId, (String, bool)>,
     widget_reference_label_context: Option<BlueprintEditContext>,
     widget_getter_requests: Vec<WidgetGetterRequest>,
+    binding_object_kinds_context: Option<BlueprintEditContext>,
+    binding_object_kinds: std::collections::BTreeMap<blueprint_editor::BindingId, blueprint::ObjectKind>,
 }
 
 /// 蓝图各视图共用的展示协调状态，包含只读图投影、选择、草稿和意图队列；作品权威仍归 ProjectSession。
 #[derive(Default)]
 struct State {
+    variable_declaration: Option<(BlueprintEditContext, NodeId)>,
     sequence_advisory: RefCell<sequence_advisory::CachedAdvisory>,
     debug_surface: DebugSurfaceState,
     pin_effects: PinEffectsSurfaceState,
@@ -577,6 +583,7 @@ struct ViewOrganizationState {
 /// 画布视图的相机平移、惯性、缩放与分图导航记忆。
 #[derive(Default)]
 struct ViewCameraState {
+    navigation: navigation::ViewHistory,
     scroll: f32,
     pan: Vec2,
     pan_inertia: math::PanInertia,
@@ -636,6 +643,8 @@ impl DebugWirePulse {
 /// 画布视图的指针手势、拖拽排队、框选与连线释放融合状态。
 #[derive(Default)]
 struct ViewInteractionState {
+    edge_pointer: Option<Vec2>,
+    previous_edge_origin: Cell<Option<Vec2>>,
     drag: Option<Vec2>,
     gesture: Option<Gesture>,
     pin_effects_drag: Option<PinEffectsDrag>,

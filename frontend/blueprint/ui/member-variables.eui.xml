@@ -20,6 +20,9 @@
       <TextInput id="member-search" placeholder="搜索变量名称或类型" height="28" font-size="12"/>
     </Visibility>
     <MemberVariablesGrid id="member-grid" slot-grow="1" slot-min-height="0px" slot-cross-align="stretch"/>
+    <Visibility id="member-references-visible" state="collapsed" slot-cross-align="stretch">
+      <Button id="member-references" text="查找引用 · 当前图" size="small" height="26" semantics-label="定位当前图中的下一处变量引用"/>
+    </Visibility>
     <Visibility id="member-panel-status-visible" slot-cross-align="stretch">
       <Label id="member-panel-status" text="打开蓝图后查看变量" font-size="12" color="token(color.muted)" padding="6"/>
     </Visibility>

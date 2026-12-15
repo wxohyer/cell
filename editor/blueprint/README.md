@@ -65,8 +65,15 @@ Shared 图在实际 Library 来源编辑。编辑器状态不能单独充当作�
 Slot 初值。已有节点或公开接口仍引用目标时，提交校验会拒绝删除。成员面板和无窗口调用
 使用同一入口，撤销与重做以整条命令为单位。
 
+独立 Program 在 `behavior.graph_actions` 下支持迁移连线和在线上插入节点。
+以同图完整引用为目标，`behavior.actions` 的每项都提供 `behavior.operation`、
+`behavior.target` 和 `behavior.arguments`，不使用别名。迁移先 `blueprint.pin_disconnect`
+断开单条连线，再 `blueprint.pin_connect` 连接同一固定端到新引脚。插入先
+`blueprint.nodes_move` 移动单个节点，再用两次 `blueprint.pin_connect` 分割原线，
+先接替被占用的数据输入或执行输出。准备过程只更新候选，失败丢弃整组，确认后同一步撤销位置、路由和连线。
+
 独立 Program 的 `blueprint.node_create` 可携带 `blueprint.connect_pin`，指定同图内现有引脚的完整引用。
-可选参数 `blueprint.new_pin` 用新节点签名中的引脚键选择具体端口。未指定时按顺序连接首个兼容引脚。键不存在、方向或类型不符、输入已被占用时整体拒绝。连接输入时可用
+可选参数 `blueprint.new_pin` 用新节点签名中的引脚键选择具体端口。未指定时按顺序连接首个兼容引脚。键不存在、方向或类型不符时整体拒绝。已有变量的 Get 可以替换占用的数据输入，旧连线及其路由与新节点、连线一次撤销。其它创建仍要求输入空闲。连接输入时可用
 `blueprint.initial_value` 提供数字、布尔或字符串常量的文本初值。未提供变量引用的 GetVariable
 或 SetVariable 可将输入或输出提升为新实例变量。声明、节点和连线在同一条历史记录中生效。
 输出提升仅连接数据，Set 的执行路径由作者安排。

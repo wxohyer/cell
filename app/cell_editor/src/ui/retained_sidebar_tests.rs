@@ -436,3 +436,101 @@ fn inline_member_creation_cancel_and_confirm_use_real_history_once() {
         assert_eq!(undone.definition, before.definition);
     }
 }
+
+#[test]
+fn variable_navigation_round_trip_keeps_sidebar_and_author_state() {
+    use blueprint_editor::{NodeTemplate, behavior::member_ref};
+    let (_temporary, mut app, asset) = fixture();
+    open_from_menu(&mut app, VARIABLES);
+    for (key, value) in [("member-name", "Counter"), ("member-initial", "42")] {
+        declaration_action(
+            &mut app,
+            VARIABLES,
+            key,
+            UiActionKind::ValueChanged,
+            UiActionValue::Text(value.into()),
+        );
+    }
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-apply",
+        UiActionKind::Activated,
+        UiActionValue::None,
+    );
+    await_accepted_declaration(&mut app);
+    let definition = author_state(&app).definition.unwrap();
+    let id = definition
+        .variables
+        .iter()
+        .find(|v| v.name == "Counter")
+        .unwrap()
+        .id;
+    let variable = member_ref(asset.into_raw(), definition.id, "variables", id);
+    for (template, x) in [
+        (NodeTemplate::GetVariable, 200.),
+        (NodeTemplate::SetVariable, 440.),
+    ] {
+        app.apply_blueprint_action(BlueprintEditAction {
+            context: app.project_controller.blueprint_edit_context().unwrap(),
+            kind: BlueprintEditKind::CreateVariableAccess {
+                template,
+                variable: variable.clone(),
+                position: Vec2::new(x, 250.),
+            },
+        });
+        settle(&mut app, None);
+    }
+    let before = author_state(&app);
+    let document = &app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document;
+    let get = document
+        .nodes
+        .iter()
+        .find(|n| n.template == NodeTemplate::GetVariable)
+        .unwrap();
+    let set = document
+        .nodes
+        .iter()
+        .find(|n| n.template == NodeTemplate::SetVariable)
+        .unwrap()
+        .id;
+    let geometry = app.blueprint_views.canvas_geometry().unwrap();
+    let point =
+        geometry.origin + (get.position + Vec2::new(get.size.x - 40., 14.)) * geometry.scale;
+    let get = get.id;
+    assert!(app.blueprint_views.canvas_hit(point).is_some());
+    let mut input = UiInputCollector::default();
+    input.pointer_moved(point);
+    for pressed in [true, false, true, false] {
+        if pressed {
+            input.primary_pressed();
+        } else {
+            input.primary_released();
+        }
+        let frame = app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+        app.process_frame(frame, SIZE);
+    }
+    settle(&mut app, None);
+    assert_eq!(app.project_controller.blueprint_selected_node(), Some(get));
+    assert_eq!(active_key(&app), MEMBERS);
+    for expected in [set, get] {
+        let references = variable_control(&mut app, "member-references");
+        let bounds = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(references, |w| w.bounds())
+            .unwrap();
+        click(&mut app, bounds);
+        assert_eq!(
+            app.project_controller.blueprint_selected_node(),
+            Some(expected)
+        );
+        assert_eq!(active_key(&app), MEMBERS);
+        assert_eq!(author_state(&app), before);
+    }
+}

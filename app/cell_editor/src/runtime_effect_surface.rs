@@ -3,7 +3,8 @@
 use asset_preview::effect_preview::EffectPreview;
 use cell_3d::effects::{EffectAsset, EffectFrame};
 use cell_graphics::paint_image::ExternalImageId;
-use math::Rect;
+use eui::{PointerButton, PointerEventKind, UiEvent, UiEventKind};
+use math::{Rect, Vec2};
 
 pub(crate) struct RuntimeEffectPresentation {
     image: ExternalImageId,
@@ -12,6 +13,8 @@ pub(crate) struct RuntimeEffectPresentation {
     failed: bool,
     bounds_and_scale: Option<(Rect, f32)>,
     generation: u64,
+    camera_dirty: bool,
+    dragging: Option<(PointerButton, Vec2)>,
 }
 
 impl RuntimeEffectPresentation {
@@ -25,7 +28,70 @@ impl RuntimeEffectPresentation {
             failed: false,
             bounds_and_scale: None,
             generation: 0,
+            camera_dirty: false,
+            dragging: None,
         })
+    }
+
+    pub(crate) fn mark_dirty(&mut self) {
+        self.camera_dirty = true;
+    }
+
+    pub(crate) fn needs_redraw(&self) -> bool {
+        self.camera_dirty
+    }
+
+    /// Keep 3D camera orbit/pan/zoom interactive even while simulation is frozen at a breakpoint.
+    pub(crate) fn handle_camera_event(&mut self, event: &UiEvent, bounds: Rect) -> bool {
+        if self.failed || bounds.width() <= 0. || bounds.height() <= 0. {
+            return false;
+        }
+        match &event.kind {
+            UiEventKind::Pointer(pointer) => match pointer.kind {
+                PointerEventKind::Down
+                    if (pointer.position.x >= bounds.min.x && pointer.position.x <= bounds.max.x && pointer.position.y >= bounds.min.y && pointer.position.y <= bounds.max.y)
+                        && matches!(
+                            pointer.button,
+                            PointerButton::Primary
+                                | PointerButton::Secondary
+                                | PointerButton::Middle
+                        ) =>
+                {
+                    self.dragging = Some((pointer.button, pointer.position));
+                    true
+                }
+                PointerEventKind::Move => {
+                    let Some((button, last)) = self.dragging else {
+                        return false;
+                    };
+                    let delta = pointer.position - last;
+                    self.dragging = Some((button, pointer.position));
+                    if delta == Vec2::ZERO {
+                        return true;
+                    }
+                    let changed = if button == PointerButton::Middle || pointer.modifiers.shift {
+                        self.preview.orbit.pan(delta, bounds.size()).is_ok()
+                    } else {
+                        self.preview.orbit.rotate(delta).is_ok()
+                    };
+                    if changed {
+                        self.camera_dirty = true;
+                    }
+                    true
+                }
+                PointerEventKind::Up | PointerEventKind::Cancel => self.dragging.take().is_some(),
+                _ => false,
+            },
+            UiEventKind::Wheel(wheel) if (wheel.position.x >= bounds.min.x && wheel.position.x <= bounds.max.x && wheel.position.y >= bounds.min.y && wheel.position.y <= bounds.max.y) => {
+                if self.preview.orbit.zoom(wheel.delta.y * 40.0).is_ok() {
+                    self.camera_dirty = true;
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
     }
 
     pub(crate) fn image(&self) -> ExternalImageId {
@@ -78,6 +144,7 @@ impl RuntimeEffectPresentation {
         let demand = self.demand();
         if self.ready
             && !changed
+            && !self.camera_dirty
             && self.bounds_and_scale == Some(geometry)
             && !demand.cpu_preparation_pending
             && !demand.budget_deferred
@@ -93,6 +160,7 @@ impl RuntimeEffectPresentation {
             return Ok(false);
         }
         self.bounds_and_scale = Some(geometry);
+        self.camera_dirty = false;
         self.generation = self.generation.wrapping_add(1);
         self.ready = true;
         Ok(true)

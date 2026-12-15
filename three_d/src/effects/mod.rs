@@ -2,7 +2,7 @@
 pub mod behavior;
 mod builtin_textures;
 mod controls;
-pub use controls::EffectControls;
+pub use controls::{EffectControls, EmitterOverrideFlags, FireEmitterControl, FireSimulationControl, ParticleSystemControl};
 mod evaluate;
 pub mod fields;
 pub mod fire_object_ops;

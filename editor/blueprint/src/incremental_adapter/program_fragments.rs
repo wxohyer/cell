@@ -47,11 +47,14 @@ impl BlueprintWorkingDefinition {
             },
         )?;
         let GraphTarget::Definition { graph, .. } = target;
+        let declarations = plan.edits.len();
+        if connected {
+            self.stage_variable_replacement(request, target, &mut plan)?;
+        }
         let edit_count = data.nodes.len().saturating_add(data.connections.len());
         if edit_count + plan.edits.len() > MAX_DECLARATION_EDITS {
             return Err(fragment_budget());
         }
-        let declarations = plan.edits.len();
         plan.edits.reserve(edit_count);
         for node in data.nodes {
             let presentation = data.presentation.nodes.remove(&node.id);
@@ -263,6 +266,7 @@ impl BlueprintWorkingDefinition {
                 .ok_or_else(|| invalid("author revision exhausted"))?,
         );
         let mut edges = BTreeSet::new();
+        let mut routes = Vec::new();
         let mut row_bytes = 0;
         for edit in edits {
             match &edit.after {
@@ -292,6 +296,20 @@ impl BlueprintWorkingDefinition {
                 Some(DeclValue::Wire(edge)) => {
                     edges.insert(wire_state::EdgeKey::from(edge));
                 }
+                None => match &edit.before {
+                    Some(DeclValue::Wire(edge)) => {
+                        let key = wire_state::EdgeKey::from(edge);
+                        let link = old_wires
+                            .edges
+                            .get(&key)
+                            .ok_or_else(|| invalid("replaced wire absent"))?;
+                        edges.insert(key);
+                        edges.extend(link.previous);
+                        edges.extend(link.next);
+                    }
+                    Some(DeclValue::Route(route)) => routes.push(route.clone()),
+                    _ => return Err(invalid("unexpected fragment removal")),
+                },
                 _ => return Err(invalid("unexpected fragment record")),
             }
         }
@@ -356,7 +374,7 @@ impl BlueprintWorkingDefinition {
                         self.asset(),
                         target,
                         &edges,
-                        &[],
+                        &routes,
                         old_wires,
                         new_wires,
                         back,

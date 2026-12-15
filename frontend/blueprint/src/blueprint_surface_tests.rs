@@ -1656,6 +1656,53 @@ mod tests {
     }
 
     #[test]
+    fn alt_drag_duplicate_keeps_sources_still_and_commits_only_on_release() {
+        for (multi, cancel) in [(false, false), (true, true), (true, false)] {
+            let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+            let mut selected = vec![first];
+            if multi {
+                selected.push(second);
+                views.set_selections(&selected, Some(first));
+            }
+            let geometry = views.canvas_geometry().unwrap();
+            let start = geometry.origin
+                + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+            pointer_event(&mut scene, start, PointerEventKind::Down, true);
+            // 抬起修饰键后仍然拖动副本，且结束事件携带最终位移。
+            for distance in [20., 40., 60.] {
+                pointer_event(
+                    &mut scene,
+                    start + Vec2::new(distance, distance),
+                    PointerEventKind::Move,
+                    false,
+                );
+                assert!(views.take_edit_actions().is_empty());
+                for &id in &selected {
+                    assert_presented_position(&scene, &graph, id, graph.node(id).unwrap().position);
+                }
+            }
+            if cancel {
+                key_event(&mut scene, eui::UiKey::Escape);
+            }
+            let delta = Vec2::new(110., 120.);
+            pointer_event(&mut scene, start + delta, PointerEventKind::Up, false);
+            let actions = views.take_edit_actions();
+            assert!(views.state.borrow().pending.pending_move.is_none());
+            if cancel {
+                assert!(actions.is_empty());
+            } else {
+                assert_eq!(actions.len(), 1);
+                assert_eq!(actions[0].context, geometry.context);
+                assert!(matches!(
+                    &actions[0].kind,
+                    BlueprintEditKind::DuplicateMany { nodes, offset }
+                        if nodes == &selected && (*offset - delta / geometry.scale).length() < 0.01
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn node_drag_emits_only_at_release_and_cancel_restores_snapshot() {
         let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
         let geometry = views.canvas_geometry().unwrap();
@@ -1719,6 +1766,39 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_foreach_outlines_follow_node_order_even_after_cache_warmup() {
+        let mut graph = BlueprintEditor::new();
+        let back = graph.add_node(blueprint_editor::NodeTemplate::ForEach, Vec2::new(40., 130.));
+        let front = graph.add_node(blueprint_editor::NodeTemplate::ForEach, Vec2::new(140., 60.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), None, String::new());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut view = View::new(Kind::Canvas, views.state.clone());
+        view.layout(Vec2::ZERO, Vec2::new(800., 600.));
+        let mut font = eui::FontAtlas::default();
+        let mut paint = |view: &View| {
+            let mut renderer = Renderer::new(&mut font, None);
+            view.render(&mut renderer);
+            view.render_caches.cache_presented.get()
+        };
+        assert!(paint(&view));
+        let builds = view.render_caches.pan_cache.borrow().rebuilds;
+        views.set_selections(&[back], Some(back));
+        assert!(!paint(&view), "后方选框必须先于前景节点绘制");
+        views.set_selections(&[back, front], Some(front));
+        assert!(!paint(&view));
+        views.set_selections(&[front], Some(front));
+        assert!(paint(&view), "仅前景被选中时仍可使用底图");
+        view.hover.hovered_node = Some(back);
+        assert!(!paint(&view), "后方悬停框同样需要遮挡");
+        view.hover.hovered_node = None;
+        assert!(paint(&view));
+        assert_eq!(view.render_caches.pan_cache.borrow().rebuilds, builds);
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
     fn selection_and_wire_drag_keep_pan_cache_without_rebuilds() {
         let mut graph = BlueprintEditor::new();
         let a = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 60.));
@@ -1768,6 +1848,7 @@ mod tests {
         scene.with_widget_mut(geometry.widget, |widget| {
             let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
             view.interaction.gesture = Some(Gesture::Wire {
+                transfer: None,
                 context: geometry.context,
                 node: a,
                 pin: 0,
@@ -1820,6 +1901,7 @@ mod tests {
         scene.with_widget_mut(geometry.widget, |widget| {
             let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
             view.interaction.gesture = Some(Gesture::Node {
+                duplicate: false,
                 context: geometry.context,
                 node: a,
                 start: graph.node(a).unwrap().position,
@@ -2121,6 +2203,7 @@ mod tests {
         scene.with_widget_mut(geometry.widget, |widget| {
             let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
             view.interaction.gesture = Some(Gesture::Node {
+                duplicate: false,
                 context: geometry.context,
                 node: first,
                 start: graph.node(first).unwrap().position,

@@ -787,13 +787,27 @@ impl Widget for ApplicationRunSurface {
         };
         live.scene_presentation
             .set_controller_mode(live.host.scene_host.camera_controller_kind());
-        let camera_consumed = live.run.observe().state == RunState::Running
+        let camera_state_ok = matches!(
+            live.run.observe().state,
+            RunState::Running | RunState::Paused
+        );
+        let scene_camera_consumed = camera_state_ok
             && live.host.scene_host.active_scene().is_some()
             && live.scene_presentation.handle_event(
                 ctx,
                 event,
                 world_hit.is_some() || hud_hit || self.capture.is_some(),
             );
+        let effect_camera_consumed = !scene_camera_consumed
+            && camera_state_ok
+            && live.host.scene_host.active_scene().is_none()
+            && !hud_hit
+            && self.capture.is_none()
+            && live
+                .effect_presentation
+                .as_mut()
+                .is_some_and(|effect| effect.handle_camera_event(event, self.bounds));
+        let camera_consumed = scene_camera_consumed || effect_camera_consumed;
         let navigation = live.scene_presentation.take_navigation();
         if let Err(error) = live.host.scene_host.camera_navigation(navigation) {
             self.navigation_warning = Some(error.to_string());

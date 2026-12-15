@@ -815,6 +815,7 @@ impl CellEditor {
             self.select_blueprint_nodes_from_ui(nodes, primary);
             changed = true;
         }
+        changed |= self.process_variable_declaration_navigation();
         let mut ui_inspector_changed = false;
         for action in &frame.actions {
             if self.handle_graph_trial_layout_control(action) {

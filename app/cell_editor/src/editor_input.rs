@@ -7,11 +7,16 @@ pub fn canvas_scroll_zoom_factor(delta: f32) -> f32 {
     (delta * 0.003).clamp(-4., 4.).exp()
 }
 
+pub struct EditingCommand {
+    pub command: crate::command::CellEditorCommand,
+    pub delivered_text: Option<String>,
+    /// Pointer sample from the command itself, before later events in this batch.
+    pub position: Option<math::Vec2>,
+}
+
 /// Device-independent commands in input order, including browser clipboard events.
 /// Configured bindings fill in commands not emitted by the generic text-input adapter.
-pub fn editing_commands(
-    input: &input::InputFrame,
-) -> Vec<(crate::command::CellEditorCommand, Option<String>)> {
+pub fn editing_commands(input: &input::InputFrame) -> Vec<EditingCommand> {
     use crate::command::CellEditorCommand as Command;
     use input::UiInputCommand;
     let mut commands = Vec::new();
@@ -26,7 +31,11 @@ pub fn editing_commands(
                 UiInputCommand::SelectAll => Command::SelectAll,
                 _ => continue,
             };
-            commands.push((command, text.clone()));
+            commands.push(EditingCommand {
+                command,
+                delivered_text: text.clone(),
+                position: event.pointer_position,
+            });
         }
     }
     for (action, command) in [
@@ -38,8 +47,12 @@ pub fn editing_commands(
         ("edit.cut", Command::Cut),
         ("edit.paste", Command::Paste),
     ] {
-        if input.just_triggered(action) && !commands.iter().any(|(value, _)| *value == command) {
-            commands.push((command, None));
+        if input.just_triggered(action) && !commands.iter().any(|edit| edit.command == command) {
+            commands.push(EditingCommand {
+                command,
+                delivered_text: None,
+                position: input.pointer_position(),
+            });
         }
     }
     commands

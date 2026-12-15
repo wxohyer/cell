@@ -2,6 +2,8 @@
 //! formal producer/descriptor switches together in B3.
 use super::*;
 use wire_state::{EdgeKey, GraphWireState};
+#[path = "paged_wiring.rs"]
+mod paged_wiring;
 
 #[cfg(test)]
 std::thread_local! { static PLAN_ENUMERATED_EDGES:std::cell::Cell<usize> = const {std::cell::Cell::new(0)}; }

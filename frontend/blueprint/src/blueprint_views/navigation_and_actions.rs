@@ -33,7 +33,7 @@ impl BlueprintViews {
             scene.with_widget_mut_preserving_structure(id, |widget| {
                 let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
                 let document = view.state.borrow().author.document.clone();
-                let mut moved = false;
+                let mut moved = view.tick_edge_pan(delta_seconds);
                 if view.camera.zoom_target.is_some() || view.camera.pan_target.is_some() {
                     if let Some(target_zoom) = view.camera.zoom_target {
                         let (z_moved, z_settled) = camera_motion::step_zoom_to_target(
@@ -392,6 +392,10 @@ impl BlueprintViews {
                     && matches!(view.kind, Kind::Canvas)
                 {
                     view.cancel_pointer_intents(false);
+                    let document = view.state.borrow().author.document.clone();
+                    if let Some(document) = document {
+                        view.remember_view(&document);
+                    }
                     view.camera.pan = Vec2::ZERO;
                     view.camera.zoom = 1.;
                     view.camera.fitted.set(None);
@@ -409,6 +413,28 @@ impl BlueprintViews {
     }
     /// 仅移动本文档临时相机，使已有节点可见。
     pub fn focus_node(&self, scene: &mut eui::UiScene, node: NodeId) -> bool {
+        self.focus_node_impl(scene, node, true)
+    }
+
+    /// 声明侧栏已负责同步选择，不能再发一次画布点选动作将其切回属性页。
+    pub fn focus_variable_reference(
+        &self,
+        scene: &mut eui::UiScene,
+        context: BlueprintEditContext,
+        node: NodeId,
+    ) -> bool {
+        let canvas = self.canvas_geometry().filter(|g| g.context == context);
+        let current = self.state.borrow().author.context;
+        if current != Some(context) || !self.focus_node_impl(scene, node, false) {
+            return false;
+        }
+        if let Some(canvas) = canvas {
+            scene.request_focus(canvas.widget);
+        }
+        true
+    }
+
+    fn focus_node_impl(&self, scene: &mut eui::UiScene, node: NodeId, notify: bool) -> bool {
         let (document, ids) = {
             let s = self.state.borrow();
             (s.author.document.clone(), s.view_ids.clone())
@@ -433,6 +459,7 @@ impl BlueprintViews {
                 {
                     return;
                 }
+                view.remember_view(&document);
                 view.cancel_pointer_intents(false);
                 view.camera.cancel_animations();
                 view.camera.focus_pulse = None;
@@ -454,7 +481,13 @@ impl BlueprintViews {
                 view.sync_organization_controls();
                 let (origin, scale) = view.transform(&document);
                 let visible_center = (view.bounds.min + view.bounds.max) * 0.5;
-                view.camera.pan += visible_center - (origin + center * scale);
+                let node_center = if BlueprintPaint::is_get(target) {
+                    let rect = view.node_rect(target, origin, scale);
+                    (rect.min + rect.max) * 0.5
+                } else {
+                    origin + center * scale
+                };
+                view.camera.pan += visible_center - node_center;
                 view.dirty = true;
                 focused = true;
             });
@@ -467,11 +500,91 @@ impl BlueprintViews {
             s.selection.selected = Some(node);
             s.selection.selected_nodes = vec![node];
             s.selection.selection_actions.clear();
-            s.selection.actions.push(Some(node));
+            if notify {
+                s.selection.actions.push(Some(node));
+            }
             s.viewport.geometry = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
         focused
+    }
+
+    /// Highlight/select all `GetBinding` nodes bound to `binding` (for Hierarchy -> Blueprint sync).
+    /// Returns the primary selected `NodeId` if at least one matching node exists.
+    pub fn select_nodes_for_binding(
+        &self,
+        scene: &mut eui::UiScene,
+        binding: blueprint_editor::BindingId,
+    ) -> Option<NodeId> {
+        let (nodes, ids) = {
+            let s = self.state.borrow();
+            let document = s.author.document.as_ref()?;
+            let matched = document
+                .nodes
+                .iter()
+                .filter(|n| {
+                    n.template == blueprint_editor::NodeTemplate::GetBinding
+                        && n.property == blueprint_editor::NodeProperty::Binding(Some(binding))
+                })
+                .map(|n| n.id)
+                .collect::<Vec<_>>();
+            (matched, s.view_ids.clone())
+        };
+        let primary = *nodes.first()?;
+        {
+            let mut s = self.state.borrow_mut();
+            if s.selection.selected_nodes == nodes && s.selection.selected == Some(primary) {
+                return Some(primary);
+            }
+            s.cancel_unsubmitted_move();
+            s.selection.selected = Some(primary);
+            s.selection.selected_nodes = nodes;
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+        for id in ids {
+            scene.with_widget_mut(id, |widget| {
+                if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
+                    view.dirty = true;
+                }
+            });
+        }
+        Some(primary)
+    }
+
+    /// Clear canvas node selection (e.g., when selecting a hierarchy item with no blueprint binding).
+    pub fn clear_selection(&self, scene: &mut eui::UiScene) {
+        let ids = {
+            let mut s = self.state.borrow_mut();
+            if s.selection.selected.is_none() && s.selection.selected_nodes.is_empty() {
+                return;
+            }
+            s.cancel_unsubmitted_move();
+            s.selection.selected = None;
+            s.selection.selected_nodes.clear();
+            s.epoch = s.epoch.wrapping_add(1);
+            s.view_ids.clone()
+        };
+        for id in ids {
+            scene.with_widget_mut(id, |widget| {
+                if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
+                    view.dirty = true;
+                }
+            });
+        }
+    }
+
+    /// Return the `BindingId` if the primary selected node on the canvas is a `GetBinding` node.
+    pub fn selected_binding_id(&self) -> Option<blueprint_editor::BindingId> {
+        let s = self.state.borrow();
+        let selected = s.selection.selected?;
+        let node = s.author.document.as_ref()?.node(selected)?;
+        if node.template == blueprint_editor::NodeTemplate::GetBinding
+            && let blueprint_editor::NodeProperty::Binding(Some(binding)) = node.property
+        {
+            Some(binding)
+        } else {
+            None
+        }
     }
     /// 若节点当前不在画布视口内（或位于其他分组作用域），启动平滑缓动将其移至视口中心；已在视口内则保持静止。
     pub fn focus_node_if_outside_viewport(&self, scene: &mut eui::UiScene, node: NodeId) -> bool {
@@ -701,6 +814,20 @@ impl BlueprintViews {
     }
     pub fn has_pending_widget_getter_requests(&self) -> bool {
         !self.state.borrow().widget_refs.widget_getter_requests.is_empty()
+    }
+    pub fn set_binding_object_kinds(
+        &self,
+        context: Option<BlueprintEditContext>,
+        kinds: std::collections::BTreeMap<blueprint_editor::BindingId, blueprint::ObjectKind>,
+    ) {
+        let mut state = self.state.borrow_mut();
+        if state.widget_refs.binding_object_kinds_context != context
+            || state.widget_refs.binding_object_kinds != kinds
+        {
+            state.widget_refs.binding_object_kinds_context = context;
+            state.widget_refs.binding_object_kinds = kinds;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
     }
     pub fn set_widget_reference_capabilities(
         &self,

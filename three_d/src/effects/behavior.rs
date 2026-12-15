@@ -17,6 +17,9 @@ pub struct EffectBehaviorResource {
 pub enum EffectBehaviorTarget {
     Anchor { id: LocalId },
     Emitter { id: LocalId },
+    ParticleSystem { id: LocalId },
+    FireSimulation { id: LocalId },
+    FireEmitter { system: LocalId, object: LocalId },
 }
 
 pub fn effect_anchor_object_id(owner: cell_id::CellId, id: &LocalId) -> cell_id::CellId {
@@ -28,11 +31,39 @@ pub fn effect_emitter_object_id(owner: cell_id::CellId, id: &LocalId) -> cell_id
         .derive_raw(format!("effect/emitter/{}", id.as_str()))
 }
 
+pub fn effect_particle_system_object_id(owner: cell_id::CellId, id: &LocalId) -> cell_id::CellId {
+    cell_id::NamespacedIdGenerator::new(owner)
+        .derive_raw(format!("effect/particle_system/{}", id.as_str()))
+}
+
+pub fn effect_fire_simulation_object_id(owner: cell_id::CellId, id: &LocalId) -> cell_id::CellId {
+    cell_id::NamespacedIdGenerator::new(owner)
+        .derive_raw(format!("effect/fire_simulation/{}", id.as_str()))
+}
+
+pub fn effect_fire_emitter_object_id(
+    owner: cell_id::CellId,
+    system: &LocalId,
+    object: &LocalId,
+) -> cell_id::CellId {
+    cell_id::NamespacedIdGenerator::new(owner).derive_raw(format!(
+        "effect/fire_emitter/{}:{}:{}",
+        system.as_str().len(),
+        system.as_str(),
+        object.as_str()
+    ))
+}
+
 impl EffectBehaviorTarget {
     pub fn runtime_object_id(&self, owner: cell_id::CellId) -> cell_id::CellId {
         match self {
             Self::Anchor { id } => effect_anchor_object_id(owner, id),
             Self::Emitter { id } => effect_emitter_object_id(owner, id),
+            Self::ParticleSystem { id } => effect_particle_system_object_id(owner, id),
+            Self::FireSimulation { id } => effect_fire_simulation_object_id(owner, id),
+            Self::FireEmitter { system, object } => {
+                effect_fire_emitter_object_id(owner, system, object)
+            }
         }
     }
 }
@@ -94,6 +125,44 @@ impl EffectAsset {
                 if !self.emitters().any(|emitter| &emitter.id == id) {
                     return Err(AssetError::Invalid(
                         "effect behavior target emitter is absent",
+                    ));
+                }
+            }
+            EffectBehaviorTarget::ParticleSystem { id } => {
+                if !self
+                    .systems
+                    .iter()
+                    .any(|system| &system.id == id && system.particles().is_some())
+                {
+                    return Err(AssetError::Invalid(
+                        "effect behavior target particle system is absent",
+                    ));
+                }
+            }
+            EffectBehaviorTarget::FireSimulation { id } => {
+                if !self
+                    .systems
+                    .iter()
+                    .any(|system| &system.id == id && system.fire().is_some())
+                {
+                    return Err(AssetError::Invalid(
+                        "effect behavior target fire simulation is absent",
+                    ));
+                }
+            }
+            EffectBehaviorTarget::FireEmitter { system, object } => {
+                let exists = self.systems.iter().any(|s| {
+                    &s.id == system
+                        && s.fire().is_some_and(|fire| {
+                            fire.objects.iter().any(|obj| {
+                                &obj.id == object
+                                    && matches!(obj.kind, super::FireObjectKind::Emitter(_))
+                            })
+                        })
+                });
+                if !exists {
+                    return Err(AssetError::Invalid(
+                        "effect behavior target fire emitter is absent",
                     ));
                 }
             }
@@ -226,5 +295,78 @@ mod tests {
             .unwrap();
         let refs = doc.references();
         assert!(refs.iter().any(|(r, _)| r.asset == lib_new));
+    }
+
+    #[test]
+    fn effect_behavior_supports_particle_system_fire_sim_and_fire_emitter_targets() {
+        let mut ids = SequenceIdGenerator::new(84_000_000);
+        let mut effect = ParticlePreset::Fountain.build("Multi Target FX");
+        let ps_id = effect.systems[0].id.clone();
+        let fire_sys_id = LocalId::new("fire_sim_1").unwrap();
+        let mut fire_def = crate::effects::FirePreset::Campfire.build(); fire_def.anchor = effect.anchors[0].id.clone();
+        let fire_emit_id = fire_def.objects[0].id.clone();
+        effect.systems.push(crate::effects::EffectSystem {
+            id: fire_sys_id.clone(),
+            name: "FireSimulation".into(),
+            enabled: true,
+            kind: crate::effects::EffectSystemKind::FireSimulation(fire_def),
+        });
+
+        let b_ps = ids.generate();
+        let b_fs = ids.generate();
+        let b_fe = ids.generate();
+        let mut definition = BlueprintDefinition::new(ids.generate());
+        for (id, name) in [
+            (b_ps, "ps_ref"),
+            (b_fs, "fire_sim_ref"),
+            (b_fe, "fire_emitter_ref"),
+        ] {
+            definition.bindings.push(BindingDeclaration {
+                id,
+                name: name.into(),
+                kind: BindingKind::LocalTarget,
+            });
+        }
+        let mut attachment = BehaviorAttachment::from_inline(
+            ids.generate(),
+            EmbeddedBehavior {
+                definition,
+                slot: Default::default(),
+            },
+        );
+        attachment.slot.targets.insert(
+            b_ps,
+            EffectBehaviorTarget::ParticleSystem { id: ps_id.clone() },
+        );
+        attachment.slot.targets.insert(
+            b_fs,
+            EffectBehaviorTarget::FireSimulation {
+                id: fire_sys_id.clone(),
+            },
+        );
+        attachment.slot.targets.insert(
+            b_fe,
+            EffectBehaviorTarget::FireEmitter {
+                system: fire_sys_id.clone(),
+                object: fire_emit_id.clone(),
+            },
+        );
+        effect.attachment = Some(attachment);
+        effect.validate().expect("all new effect targets must validate");
+
+        let root = cell_id::CellId::from_bytes([84u8; 16]).unwrap();
+        let id_ps = EffectBehaviorTarget::ParticleSystem { id: ps_id }.runtime_object_id(root);
+        let id_fs = EffectBehaviorTarget::FireSimulation {
+            id: fire_sys_id.clone(),
+        }
+        .runtime_object_id(root);
+        let id_fe = EffectBehaviorTarget::FireEmitter {
+            system: fire_sys_id,
+            object: fire_emit_id,
+        }
+        .runtime_object_id(root);
+        assert_ne!(id_ps, id_fs);
+        assert_ne!(id_fs, id_fe);
+        assert_ne!(id_ps, id_fe);
     }
 }

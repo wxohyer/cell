@@ -1,9 +1,55 @@
-//! A connected create is a single append batch. Existing endpoints are never replaced.
+//! Connected creation stages the node and any replacement in one declaration batch.
 use super::*;
 use crate::author_commands::NODE_CREATE_VARIABLE_ARGUMENT;
 use crate::program_adapter::incremental::node_insert::NodeCreateBirth;
 
 impl BlueprintWorkingDefinition {
+    // Bound reads replace one occupied data input. Execution inputs can have
+    // several incoming wires, and promotion and literal entry require vacancy.
+    pub(super) fn stage_variable_replacement(
+        &self,
+        request: &SemanticActionRequest,
+        target: GraphTarget,
+        plan: &mut Builder<'_>,
+    ) -> Result<(), ProjectCommandError> {
+        if !request
+            .arguments
+            .contains_key(NODE_CREATE_VARIABLE_ARGUMENT)
+        {
+            return Ok(());
+        }
+        let SemanticValue::Reference(reference) = argument(request, "blueprint.connect_pin")?
+        else {
+            return Err(invalid("complete source pin reference required"));
+        };
+        let (node, pin, source) = self.state.resolve_wire_pin(reference, target)?;
+        if source.direction != PinDirection::Input || source.data_type == PinType::Flow {
+            return Ok(());
+        }
+        let GraphTarget::Definition { graph, .. } = target;
+        let wires = self
+            .state
+            .wires
+            .as_ref()
+            .expect("indexed wires")
+            .graph(graph);
+        if let Some(old) = wires.incoming.get(&(node, pin)) {
+            for (edge, _) in old.edges.iter() {
+                if let Some(id) = wires.edge_route.get(edge) {
+                    plan.remove(DeclKey::Route(graph, *id))?;
+                }
+                plan.remove(DeclKey::Wire(
+                    graph,
+                    edge.from_node,
+                    edge.from_pin,
+                    edge.to_node,
+                    edge.to_pin,
+                ))?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn connected_candidate(
         &self,
         request: &SemanticActionRequest,

@@ -127,6 +127,12 @@ pub enum BlueprintEditKind {
         payload: String,
         offset: Vec2,
     },
+    /// Move a single endpoint or split a wire with one node in a single graph transaction.
+    Rewire {
+        from: (NodeId, BlueprintPinId),
+        to: (NodeId, BlueprintPinId),
+        change: WireChange,
+    },
     Connect {
         from_node: NodeId,
         from_pin: BlueprintPinId,
@@ -143,6 +149,19 @@ pub enum BlueprintEditKind {
         value: SemanticValue,
     },
     Save,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum WireChange {
+    Transfer {
+        previous: (NodeId, BlueprintPinId),
+    },
+    Insert {
+        node: NodeId,
+        position: Vec2,
+        input: BlueprintPinId,
+        output: BlueprintPinId,
+    },
 }
 
 pub struct BlueprintAuthorPlan {
@@ -593,6 +612,76 @@ impl BlueprintAuthorPlan {
                     SemanticValue::Number(offset.y as f64),
                 );
                 (graph_ref(), "blueprint.fragment_paste", "粘贴蓝图节点")
+            }
+            BlueprintEditKind::Rewire { from, to, change } => {
+                let connect =
+                    |(from_node, from_pin), (to_node, to_pin)| BlueprintEditKind::Connect {
+                        from_node,
+                        from_pin,
+                        to_node,
+                        to_pin,
+                    };
+                let mut steps = Vec::with_capacity(3);
+                let label = match change {
+                    WireChange::Transfer {
+                        previous: (node, pin),
+                    } => {
+                        steps.push(BlueprintEditKind::Disconnect { node, pin });
+                        steps.push(connect(from, to));
+                        "迁移蓝图连线"
+                    }
+                    WireChange::Insert {
+                        node,
+                        position,
+                        input,
+                        output,
+                    } => {
+                        steps.push(BlueprintEditKind::Move { node, position });
+                        // Replace the occupied endpoint before adding the other leg.
+                        let first = connect(from, (node, input));
+                        let second = connect((node, output), to);
+                        let source = document
+                            .node(from.0)
+                            .ok_or_else(|| invalid("连线起点已失效"))?;
+                        let index = source
+                            .pin_index(from.1)
+                            .ok_or_else(|| invalid("连线起点已失效"))?;
+                        if source
+                            .pin(index)
+                            .is_some_and(|p| p.data_type == crate::PinType::Flow)
+                        {
+                            steps.extend([first, second]);
+                        } else {
+                            steps.extend([second, first]);
+                        }
+                        "插入蓝图节点"
+                    }
+                };
+                let mut rows = Vec::with_capacity(steps.len());
+                for step in steps {
+                    let plan = Self::from_kind_for_graph(asset, graph, document, step)?
+                        .ok_or_else(|| invalid("连线操作已失效"))?;
+                    rows.push(SemanticValue::Object(BTreeMap::from([
+                        (
+                            name("behavior.target"),
+                            SemanticValue::Reference(Box::new(plan.target)),
+                        ),
+                        (
+                            name("behavior.operation"),
+                            SemanticValue::Text(plan.operation.into()),
+                        ),
+                        (
+                            name("behavior.arguments"),
+                            SemanticValue::Object(plan.arguments),
+                        ),
+                    ])));
+                }
+                arguments.insert(name("behavior.actions"), SemanticValue::List(rows));
+                (
+                    graph_ref(),
+                    crate::behavior::graph_actions::OPERATION,
+                    label,
+                )
             }
             BlueprintEditKind::Connect {
                 from_node,

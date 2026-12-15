@@ -43,6 +43,7 @@ const ROWS_PER_GROUP: usize = 32;
 const TARGET_PAYLOAD: usize = 48 << 10;
 
 const OPERATIONS: &[&str] = &[
+    crate::behavior::graph_actions::OPERATION,
     "behavior.function_create",
     "behavior.task_create",
     "behavior.interface_set",
@@ -124,6 +125,13 @@ pub(crate) fn scope_function_edit(
 
 pub(crate) fn describe_graph_action(action: &mut SemanticActionDescriptor) {
     let description = match action.operation.as_str() {
+        crate::behavior::graph_actions::OPERATION => {
+            action
+                .parameters
+                .retain(|p| p.name.as_str() == "behavior.actions");
+            action.label = "调整蓝图连线".into();
+            "Transfer a wire (pin_disconnect, pin_connect) or insert a node (nodes_move, pin_connect, pin_connect). Use complete references in one graph, without aliases."
+        }
         "blueprint.organize" => {
             "Auto-arrange, align or distribute nodes on a graph without collapsed groups."
         }
@@ -143,7 +151,7 @@ fn describe_node_creation(action: &mut SemanticActionDescriptor) {
         action.parameters.push(SemanticParameter {
             name: "blueprint.connect_pin".parse().expect("static parameter"),
             label: "自动接线".into(),
-            description: Some("Connect the first compatible pin to this exact graph pin. Unbound GetVariable/SetVariable promotes a data pin to an instance variable.".into()),
+            description: Some("Connect the first compatible pin to this exact graph pin. A bound variable Get replaces an occupied data input. Unbound GetVariable/SetVariable promotes a data pin to an instance variable.".into()),
             schema: SemanticValueSchema::of_kind(SemanticValueKind::Reference),
         });
         action.parameters.push(SemanticParameter {
@@ -751,11 +759,19 @@ pub(crate) fn prepare(
     {
         return Err(invalid("an input literal or new pin requires a connection"));
     }
-    let (result, attachment) = if connected
+    let wiring = request.operation.as_str() == crate::behavior::graph_actions::OPERATION;
+    let (result, attachment) = if wiring {
+        let (result, next) = current.prepare_paged_wiring(revision, request, context)?;
+        if result.diff.changes.is_empty() && result.reverse_diff.changes.is_empty() {
+            return Ok(noop(source, result));
+        }
+        (result, root.attachment.with_definition(next)?)
+    } else if connected
         || matches!(
             request.operation.as_str(),
             "blueprint.node_clone" | "blueprint.nodes_duplicate" | "blueprint.fragment_paste"
-        ) {
+        )
+    {
         current.prepare_paged_fragment(&root.attachment, revision, request, context)?
     } else if member_edit {
         let (result, attachment) =

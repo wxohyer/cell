@@ -390,6 +390,7 @@ fn variable_drop_uses_pin_direction_and_rejects_conflicts_without_fallback() {
         expected
     };
     for (slot, template) in [
+        (0, NodeTemplate::GetVariable),
         (1, NodeTemplate::GetVariable),
         (2, NodeTemplate::SetVariable),
     ] {
@@ -415,11 +416,10 @@ fn variable_drop_uses_pin_direction_and_rejects_conflicts_without_fallback() {
         assert_eq!(Some(*pin), graph.node(add).unwrap().pin_id(slot));
         assert_eq!(*reference, expected);
         assert_eq!(*t, template);
-        assert_eq!(position.x < graph.node(add).unwrap().position.x, slot == 1);
+        assert_eq!(position.x < graph.node(add).unwrap().position.x, slot != 2);
         views.take_ui_feedback();
     }
     for (node, slot, mode) in [
-        (add, 0, BlueprintVariableDropMode::Choose),
         (add, 1, BlueprintVariableDropMode::Set),
         (add, 2, BlueprintVariableDropMode::Get),
         (branch, 0, BlueprintVariableDropMode::Choose),

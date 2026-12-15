@@ -213,7 +213,8 @@ impl View {
             let target_direction = document.node(c.node)?.pin(c.pin)?.direction;
             let strength = if c.compatible {
                 // 在融合半径之外已过渡到 0.45，进入融合半径后平滑爬升至 1.0，避免边界跳变。
-                let fusion_strength = WireFusion::at_with_config(c.distance, scale, fusion).strength;
+                let fusion_strength =
+                    WireFusion::at_with_config(c.distance, scale, fusion).strength;
                 (0.45 + 0.55 * fusion_strength).clamp(0.0, 1.0)
             } else {
                 let rep_range = (tuning.repulsion.range * scale).max(1.0);
@@ -271,19 +272,27 @@ impl View {
         };
         let expand = 140.0 * scale;
         let screen_query = Rect::from_min_max(
-            Vec2::new(fixed.x.min(visual_tip.x) - expand, fixed.y.min(visual_tip.y) - expand),
-            Vec2::new(fixed.x.max(visual_tip.x) + expand, fixed.y.max(visual_tip.y) + expand),
+            Vec2::new(
+                fixed.x.min(visual_tip.x) - expand,
+                fixed.y.min(visual_tip.y) - expand,
+            ),
+            Vec2::new(
+                fixed.x.max(visual_tip.x) + expand,
+                fixed.y.max(visual_tip.y) + expand,
+            ),
         );
         let sides = self.render_caches.drag_wire_sides.borrow();
         let hidden = state.pin_effects.dissolve.preview();
         let scope = state.org.group_scope;
         let mut obstacles = Vec::new();
         if self.ensure_node_spatial_cache(document, scale) {
-            let local_query = Rect::from_min_max(
-                screen_query.min - origin,
-                screen_query.max - origin,
-            );
-            let candidates = self.render_caches.node_spatial.borrow().query_rect(local_query);
+            let local_query =
+                Rect::from_min_max(screen_query.min - origin, screen_query.max - origin);
+            let candidates = self
+                .render_caches
+                .node_spatial
+                .borrow()
+                .query_rect(local_query);
             for idx in candidates {
                 let Some(node) = document.nodes.get(idx) else {
                     continue;
@@ -508,6 +517,7 @@ mod tests {
         let mut atlas = eui::FontAtlas::default();
         let mut hint = |pointer, editing: bool| {
             view.interaction.gesture = editing.then_some(Gesture::Wire {
+                transfer: None,
                 context,
                 node,
                 pin: 0,

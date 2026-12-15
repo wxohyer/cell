@@ -232,7 +232,8 @@ fn deliver(f: &mut Fixture, graph: BlueprintEditor) {
         .views
         .state
         .borrow()
-        .pending.pending_wire
+        .pending
+        .pending_wire
         .as_ref()
         .unwrap()
         .context;
@@ -254,7 +255,10 @@ fn visible(f: &Fixture) -> Vec<blueprint_editor::BlueprintConnection> {
 fn assert_single_body(f: &Fixture, font: &mut eui::FontAtlas) {
     let v = view(f);
     let (origin, scale) = v.transform(&f.graph);
-    let release = v.interaction.released_fusion.filter(|e| v.released_fusion_valid(*e));
+    let release = v
+        .interaction
+        .released_fusion
+        .filter(|e| v.released_fusion_valid(*e));
     let mut actual = Renderer::new(font, None);
     v.draw_connections(
         &mut actual,
@@ -836,4 +840,117 @@ fn fused_data_pin_skips_marker_in_overlay_and_hover_pass() {
         }
     });
     assert!(graph.connections.is_empty());
+}
+
+#[test]
+fn transfer_draft_cancels_returns_or_moves_only_the_picked_input() {
+    use blueprint_editor::author_commands::WireChange;
+    let mut f = fixture(true);
+    let (_, a) = endpoints(&f);
+    let (origin, scale) = view(&f).transform(&f.graph);
+    let b = view(&f).pin_position(f.graph.node(f.to).unwrap(), 1, origin, scale);
+    let press = |f: &mut Fixture| {
+        f.scene.update_with_event(
+            SIZE,
+            Default::default(),
+            UiEventKind::Pointer(eui::PointerEvent {
+                kind: PointerEventKind::Down,
+                button: eui::PointerButton::Primary,
+                position: a,
+                pressed: true,
+                modifiers: eui::UiModifiers {
+                    control: true,
+                    ..Default::default()
+                },
+            }),
+        );
+    };
+    for (end, kind) in [(a, PointerEventKind::Up), (b, PointerEventKind::Cancel)] {
+        press(&mut f);
+        pointer(&mut f, b, PointerEventKind::Move, false);
+        assert!(visible(&f).is_empty());
+        assert!(f.views.take_edit_actions().is_empty());
+        pointer(&mut f, end, kind, false);
+        assert!(f.views.take_edit_actions().is_empty());
+        assert_eq!(visible(&f), f.graph.connections);
+    }
+    press(&mut f);
+    pointer(&mut f, b, PointerEventKind::Up, false);
+    let commands = f.views.take_edit_actions();
+    let [
+        BlueprintEditAction {
+            kind:
+                BlueprintEditKind::Rewire {
+                    from,
+                    to,
+                    change: WireChange::Transfer { previous },
+                },
+            ..
+        },
+    ] = commands.as_slice()
+    else {
+        panic!("{commands:?}")
+    };
+    assert_eq!(
+        *from,
+        (f.from, f.graph.node(f.from).unwrap().pin_id(0).unwrap())
+    );
+    assert_eq!(*to, (f.to, f.graph.node(f.to).unwrap().pin_id(1).unwrap()));
+    assert_eq!(
+        *previous,
+        (f.to, f.graph.node(f.to).unwrap().pin_id(0).unwrap())
+    );
+    assert_eq!(f.graph.connections.len(), 1);
+}
+
+#[test]
+fn isolated_compatible_node_drops_onto_a_wire_as_one_edit() {
+    use blueprint_editor::{NodeTemplate, author_commands::WireChange};
+    for (source, destination, card) in [
+        (NodeTemplate::Float, NodeTemplate::Add, NodeTemplate::Add),
+        (
+            NodeTemplate::BeginPlay,
+            NodeTemplate::Delay,
+            NodeTemplate::PrintString,
+        ),
+    ] {
+        let mut f = fixture(false);
+        let mut doc = BlueprintEditor::new();
+        f.from = doc.add_node(source, Vec2::new(40., 40.));
+        f.to = doc.add_node(destination, Vec2::new(470., 80.));
+        doc.connect(f.from, 0, f.to, 0).unwrap();
+        let insert = doc.add_node(card, Vec2::new(230., 300.));
+        let c = f.views.state.borrow().author.context.unwrap();
+        let context = BlueprintEditContext {
+            document_revision: c.document_revision + 1,
+            ..c
+        };
+        f.graph = Arc::new(doc);
+        f.views
+            .sync_author_snapshot(f.graph.clone(), context, None, "insertion".into());
+        f.views.set_edit_context(Some(context), false, false);
+        f.scene.update(SIZE, Default::default());
+        view(&f).publish_geometry();
+        let (origin, scale) = view(&f).transform(&f.graph);
+        let node = f.graph.node(insert).unwrap();
+        let position = node.position;
+        let rect = view(&f).node_rect(node, origin, scale);
+        let start = (rect.min + rect.max) * 0.5;
+        let end = wire_point(&f);
+        pointer(&mut f, start, PointerEventKind::Down, false);
+        pointer(&mut f, end, PointerEventKind::Move, false);
+        assert!(f.views.take_edit_actions().is_empty());
+        assert!(
+            view(&f)
+                .insert_on_wire(&f.graph, insert, position + (end - start) / scale, end)
+                .is_some()
+        );
+        pointer(&mut f, end, PointerEventKind::Up, false);
+        let commands = f.views.take_edit_actions();
+        assert!(
+            matches!(commands.as_slice(),[BlueprintEditAction{kind:BlueprintEditKind::Rewire{change:WireChange::Insert{node,..},..},..}] if *node==insert),
+            "{commands:?}"
+        );
+        assert_eq!(f.graph.connections.len(), 1);
+    }
 }

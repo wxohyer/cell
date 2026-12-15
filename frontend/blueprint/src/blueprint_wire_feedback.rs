@@ -129,13 +129,15 @@ impl State {
             && !self.read_only
             && !self.busy
             && self
-                .author.document
+                .author
+                .document
                 .as_ref()
                 .and_then(|d| {
                     WirePreview::resolve(
                         d,
                         kind,
-                        self.inspector.inspector_metadata
+                        self.inspector
+                            .inspector_metadata
                             .as_ref()
                             .map(|metadata| metadata.definition.as_ref()),
                     )
@@ -156,7 +158,8 @@ impl State {
             self.stage_wire(action.context, &action.kind);
         }
         if self
-            .pending.pending_wire
+            .pending
+            .pending_wire
             .as_ref()
             .is_some_and(|p| p.matches(action))
         {
@@ -177,14 +180,24 @@ impl View {
                 document,
                 &pending.kind,
                 state
-                    .inspector.inspector_metadata
+                    .inspector
+                    .inspector_metadata
                     .as_ref()
                     .map(|metadata| metadata.definition.as_ref()),
             );
         }
         // 按下反馈可逆，不能发布作者编辑；既有捕获手势仍核验所属来源、选择、几何及释放目标。
         match self.interaction.gesture.as_ref()? {
-            Gesture::Disconnect { node, pin, .. } | Gesture::DisconnectWire { node, pin, .. }
+            Gesture::Wire {
+                transfer:
+                    Some(wire_gestures::Transfer {
+                        endpoint: (node, pin),
+                        ..
+                    }),
+                ..
+            }
+            | Gesture::Disconnect { node, pin, .. }
+            | Gesture::DisconnectWire { node, pin, .. }
                 if self.gesture_at_presented_bounds() =>
             {
                 Some(WirePreview::Disconnect {

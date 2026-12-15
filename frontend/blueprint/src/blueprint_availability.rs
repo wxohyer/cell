@@ -110,6 +110,7 @@ pub(crate) fn operation_for_edit(
         Delete { .. } => "blueprint.node_delete",
         DeleteMany { .. } => "blueprint.nodes_delete",
         Paste { .. } => "blueprint.fragment_paste",
+        Rewire { .. } => blueprint_editor::behavior::graph_actions::OPERATION,
         Connect { .. } => "blueprint.pin_connect",
         Disconnect { .. } => "blueprint.pin_disconnect",
         SetProperty { .. } => PROPERTY_SET,

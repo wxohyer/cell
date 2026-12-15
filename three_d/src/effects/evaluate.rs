@@ -293,6 +293,9 @@ impl EffectProgram {
                                     em.emission.heat = temp;
                                 }
                                 if let Some(fuel) = ec.fuel_rate {
+                                    // The default campfire has combustion disabled. Activate the
+                                    // solver only on this evaluated copy for positive fuel input.
+                                    cloned.fuel.enabled |= fuel > 0.0;
                                     em.emission.fuel = fuel;
                                 }
                                 if let Some(smoke) = ec.smoke_rate {
@@ -321,6 +324,7 @@ impl EffectProgram {
                                     let age = t - burst_tick;
                                     if (0.0..FIRE_BURST_PULSE_TICKS).contains(&age) {
                                         let decay = (1.0 - age / FIRE_BURST_PULSE_TICKS) as f32;
+                                        cloned.fuel.enabled = true;
                                         em.emission.fuel += ec.last_burst_amount * decay;
                                     }
                                 }

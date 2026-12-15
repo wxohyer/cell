@@ -179,3 +179,7 @@ Scene/Prefab 和 Effect JSON 共用有界流式预检：在 DTO 构造前限制�
 本 crate 不拥有项目授权、作者历史、运行窗口或 GPU 设备。当前源码接入不等于完整 P4
 平台验收：Native/Web 实际运行、独立可执行文件分发和启动/体积/性能结果按
 [实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md)分别核验。
+
+## 特效运行时覆写
+
+发射速率改变后，出生记录按实际寿命和时间倍率筛选。清除覆写会立即释放蓝图接管状态，已出生的粒子保留出生历史。烟火发射器的正燃料速率或燃料脉冲会在求值副本中启用所在模拟的燃料求解。脉冲持续 18 tick（0.15 秒），结束后恢复基础供给。所有正燃料覆写结束后，燃料开关回到资产值。运行时控制不改写作者资产。

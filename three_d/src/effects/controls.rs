@@ -1156,6 +1156,38 @@ mod tests {
     }
 
     #[test]
+    fn fuel_controls_activate_default_campfire_only_while_supplying_fuel() {
+        use crate::effects::ops::{SystemTemplate, add_system};
+        let mut a = periodic();
+        let i = add_system(&mut a, SystemTemplate::FireSimulation).unwrap();
+        let system = &a.systems[i].id;
+        let fire = a.systems[i].fire().unwrap();
+        let emitter = &fire.objects[0].id;
+        let p = a.compile().unwrap();
+        let active = |c: &EffectControls, t| {
+            p.evaluate_controlled(sample(t), &EffectInstance::default(), c)
+                .unwrap()
+                .fire[0]
+                .definition
+                .fuel
+                .enabled
+        };
+        let mut c = EffectControls::default();
+        assert!(!active(&c, 0.));
+        c.burst_fire_emitter_fuel(&a, system, emitter, sample(10.), 5.)
+            .unwrap();
+        assert!(active(&c, 10.));
+        assert!(active(&c, 27.));
+        assert!(!active(&c, 28.));
+        c.set_fire_emitter_fuel_rate(&a, system, emitter, 2.)
+            .unwrap();
+        assert!(active(&c, 30.));
+        c.clear_fire_emitter_overrides(&a, system, emitter).unwrap();
+        assert!(!active(&c, 30.));
+        assert!(!fire.fuel.enabled);
+    }
+
+    #[test]
     fn fire_simulation_and_emitter_overrides_update_fire_draw_without_mutating_grid() {
         use crate::effects::ops::{SystemTemplate, add_system};
         let mut a = periodic();

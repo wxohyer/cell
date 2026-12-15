@@ -68,6 +68,7 @@ pub(crate) enum PrimaryAction {
     GraphTrialStepOver,
     GraphTrialStepInto,
     GraphTrialStepOut,
+    EffectStepFrame,
     GraphTrialReset,
     GraphTrialShowCanvas,
     GraphTrialShowRuntime,

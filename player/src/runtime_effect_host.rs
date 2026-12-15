@@ -538,6 +538,7 @@ impl RuntimeEffectHost {
                 | HostOperation::EffectSetFireSimulationDissipation
                 | HostOperation::EffectSetFireSimulationIntensity
                 | HostOperation::EffectFireSimulationReset
+                | HostOperation::EffectFireSimulationClearOverrides
                 | HostOperation::EffectSetFireEmitterEnabled
                 | HostOperation::EffectSetFireEmitterTemperature
                 | HostOperation::EffectSetFireEmitterFuelRate
@@ -546,6 +547,7 @@ impl RuntimeEffectHost {
                 | HostOperation::EffectFireEmitterIgnite
                 | HostOperation::EffectFireEmitterExtinguish
                 | HostOperation::EffectFireEmitterBurstFuel
+                | HostOperation::EffectFireEmitterClearOverrides
         )
         .then(|| {
             builtin_operation_specs()
@@ -1120,6 +1122,17 @@ impl RuntimeEffectHost {
                     .reset_fire_simulation(asset, id)
                     .map_err(|e| e.to_string())?;
             }
+            HostOperation::EffectFireSimulationClearOverrides => {
+                let id = record
+                    .fire_simulations
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火模拟")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                record
+                    .controls
+                    .clear_fire_simulation_overrides(asset, id)
+                    .map_err(|e| e.to_string())?;
+            }
             HostOperation::EffectSetFireEmitterEnabled => {
                 let (sys_id, obj_id) = record
                     .fire_emitters
@@ -1214,14 +1227,27 @@ impl RuntimeEffectHost {
                 let (sys_id, obj_id) = record
                     .fire_emitters
                     .get(&target)
+                    .cloned()
                     .ok_or("目标句柄不是有效的烟火发射器")?;
-                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
                 let Some(Value::Float(amount)) = arguments.get("amount") else {
                     return Err("effect.fire_emitter_burst_fuel 需要浮点参数 amount".into());
                 };
+                let time = record.time()?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
                 record
                     .controls
-                    .burst_fire_emitter_fuel(asset, sys_id, obj_id, *amount)
+                    .burst_fire_emitter_fuel(asset, &sys_id, &obj_id, time, *amount)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectFireEmitterClearOverrides => {
+                let (sys_id, obj_id) = record
+                    .fire_emitters
+                    .get(&target)
+                    .ok_or("目标句柄不是有效的烟火发射器")?;
+                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
+                record
+                    .controls
+                    .clear_fire_emitter_overrides(asset, sys_id, obj_id)
                     .map_err(|e| e.to_string())?;
             }
             _ => return Err("不支持的特效宿主操作".into()),

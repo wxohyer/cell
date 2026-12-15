@@ -890,6 +890,92 @@ impl CellEditor {
                 }))
     }
 
+    fn binding_for_particle_selection(
+        &self,
+        sel: &asset_preview::particle_editor::ParticleSelection,
+    ) -> Option<blueprint_editor::BindingId> {
+        let effect_asset = self
+            .particle_workbench
+            .inspector
+            .draft()
+            .or_else(|| {
+                self.editor_documents
+                    .active_effect()
+                    .and_then(|effect| effect.particle_preview_asset())
+            })?;
+        let target = match sel {
+            asset_preview::particle_editor::ParticleSelection::Anchor(i) => {
+                effect_asset.anchors.get(*i).map(|a| {
+                    cell_3d::effects::EffectBehaviorTarget::Anchor { id: a.id.clone() }
+                })
+            }
+            asset_preview::particle_editor::ParticleSelection::Emitter(i) => {
+                effect_asset.emitter(*i).map(|e| {
+                    cell_3d::effects::EffectBehaviorTarget::Emitter { id: e.id.clone() }
+                })
+            }
+            asset_preview::particle_editor::ParticleSelection::System(i) => {
+                effect_asset.systems.get(*i).and_then(|sys| {
+                    if sys.particles().is_some() {
+                        Some(cell_3d::effects::EffectBehaviorTarget::ParticleSystem {
+                            id: sys.id.clone(),
+                        })
+                    } else if sys.fire().is_some() {
+                        Some(cell_3d::effects::EffectBehaviorTarget::FireSimulation {
+                            id: sys.id.clone(),
+                        })
+                    } else {
+                        None
+                    }
+                })
+            }
+            asset_preview::particle_editor::ParticleSelection::FireObject(i, j) => {
+                effect_asset.systems.get(*i).and_then(|sys| {
+                    let obj = sys.fire()?.objects.get(*j)?;
+                    Some(cell_3d::effects::EffectBehaviorTarget::FireEmitter {
+                        system: sys.id.clone(),
+                        object: obj.id.clone(),
+                    })
+                })
+            }
+            _ => None,
+        }?;
+        effect_asset
+            .attachment
+            .as_ref()?
+            .slot
+            .targets
+            .iter()
+            .find_map(|(bid, t)| (t == &target).then_some(*bid))
+    }
+
+    fn jump_to_selected_effect_blueprint_node(&mut self) {
+        let sel = self.particle_workbench.inspector.selected().clone();
+        let Some(binding_id) = self.binding_for_particle_selection(&sel) else {
+            self.show_project_message(
+                "editor-operation",
+                "当前对象尚未在蓝图画布中建立绑定节点",
+                eui::MessageKind::Info,
+                false,
+            );
+            return;
+        };
+        if !self.author_surface_is_blueprint() {
+            let _ = self.set_spatial_author_surface(
+                crate::spatial_author_document::SceneAuthorSurface::Logic,
+            );
+        }
+        self.particle_workbench.last_synced_blueprint_binding = Some(binding_id);
+        let scene = self.declarative.runtime_mut().scene_mut();
+        if let Some(node_id) = self
+            .blueprint_views
+            .select_nodes_for_binding(scene, binding_id)
+        {
+            self.blueprint_views
+                .focus_node_if_outside_viewport(scene, node_id);
+        }
+    }
+
     fn apply_effect_blueprint_reference(
         &mut self,
         asset: db::AssetId,
@@ -1059,6 +1145,10 @@ impl CellEditor {
         {
             return false;
         }
+        if self.particle_workbench.inspector.is_blueprint_jump_action(action) {
+            self.jump_to_selected_effect_blueprint_node();
+            return true;
+        }
         let visual = self.particle_workbench.attached && !self.author_surface_is_blueprint();
         if visual && self.handle_particle_viewport_action(asset, action) {
             return true;
@@ -1162,6 +1252,10 @@ impl CellEditor {
                         let scene = self.declarative.runtime_mut().scene_mut();
                         self.blueprint_views
                             .select_nodes_for_binding(scene, binding_id);
+                    } else {
+                        self.particle_workbench.last_synced_blueprint_binding = None;
+                        let scene = self.declarative.runtime_mut().scene_mut();
+                        self.blueprint_views.clear_selection(scene);
                     }
                 }
                 ParticleHierarchyAction::ToggleVisibility(key) => {

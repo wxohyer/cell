@@ -314,8 +314,15 @@ impl EffectProgram {
                                         None
                                     };
                                 }
-                                if ec.burst_generation > 0 && ec.last_burst_amount > 0.0 {
-                                    em.emission.fuel += ec.last_burst_amount;
+                                const FIRE_BURST_PULSE_TICKS: f64 = 18.0;
+                                if let Some(burst_tick) = ec.last_burst_tick
+                                    && ec.last_burst_amount > 0.0
+                                {
+                                    let age = t - burst_tick;
+                                    if (0.0..FIRE_BURST_PULSE_TICKS).contains(&age) {
+                                        let decay = (1.0 - age / FIRE_BURST_PULSE_TICKS) as f32;
+                                        em.emission.fuel += ec.last_burst_amount * decay;
+                                    }
                                 }
                             }
                         }
@@ -400,32 +407,41 @@ impl EffectProgram {
                     history.births(e, cycle_start, local_t, |index, age| {
                         self.particle(e, &track, birth_cycle, 0, index, age, instance, &mut frame);
                     })?;
-                } else if rate > 0 {
-                    let total =
-                        ((e.window[1] - e.window[0]) as u64 * rate as u64).div_ceil(120) as u32;
-                    let lo = ((((local_t - e.lifetime_ticks[1] as f64 - e.window[0] as f64)
-                        * rate as f64
-                        / 120.)
+                } else if rate > 0 && effective_time_scale > 0.0 {
+                    let scaled_rate = (rate as f64 * effective_time_scale).clamp(1.0, 4096.0);
+                    let life_window = effective_lifetime[1] as f64 / effective_time_scale;
+                    let total = if (effective_time_scale - 1.0).abs() <= f64::EPSILON {
+                        ((e.window[1] - e.window[0]) as u64 * rate as u64).div_ceil(120) as u32
+                    } else {
+                        ((e.window[1] - e.window[0]) as f64 * scaled_rate / 120.).ceil() as u32
+                    };
+                    let lo = ((((local_t - life_window - e.window[0] as f64) * scaled_rate / 120.)
                         .floor()
                         + 1.)
                         .max(0.) as u32)
                         .min(total);
-                    let hi = (((local_t - e.window[0] as f64) * rate as f64 / 120.)
+                    let hi = (((local_t - e.window[0] as f64) * scaled_rate / 120.)
                         .floor()
                         .max(-1.) as i64
                         + 1)
                     .max(0)
                     .min(total as i64) as u32;
                     for k in lo..hi {
+                        let age = if (effective_time_scale - 1.0).abs() <= f64::EPSILON {
+                            (local_t * rate as f64
+                                - (e.window[0] as u64 * rate as u64 + k as u64 * 120) as f64)
+                                / rate as f64
+                        } else {
+                            (local_t * scaled_rate - (e.window[0] as f64 * scaled_rate + k as f64 * 120.))
+                                / scaled_rate
+                        };
                         self.particle(
                             e,
                             &track,
                             birth_cycle,
                             0,
                             k,
-                            (local_t * rate as f64
-                                - (e.window[0] as u64 * rate as u64 + k as u64 * 120) as f64)
-                                / rate as f64,
+                            age,
                             instance,
                             &mut frame,
                         );
@@ -433,9 +449,10 @@ impl EffectProgram {
                 }
                 let mut index = 0;
                 for b in &e.bursts {
+                    let burst_age = local_t - b.tick as f64;
                     if history.is_none_or(|h| h.enabled_at(e, cycle_start + i64::from(b.tick)))
-                        && local_t >= b.tick as f64
-                        && local_t - (b.tick as f64) < (e.lifetime_ticks[1] as f64)
+                        && burst_age >= 0.0
+                        && burst_age * effective_time_scale < (effective_lifetime[1] as f64)
                     {
                         for k in 0..b.count {
                             self.particle(
@@ -444,7 +461,7 @@ impl EffectProgram {
                                 birth_cycle,
                                 1,
                                 index + k,
-                                local_t - b.tick as f64,
+                                burst_age,
                                 instance,
                                 &mut frame,
                             );
@@ -458,12 +475,12 @@ impl EffectProgram {
                     let max_life = f64::from(effective_lifetime[1]);
                     for b in bursts {
                         let age = t - b.tick as f64;
-                        if age >= 0.0 && age < max_life {
+                        if age >= 0.0 && age * effective_time_scale < max_life {
                             for k in 0..b.count {
                                 self.particle(
                                     e,
                                     &track,
-                                    cycle,
+                                    b.cycle,
                                     2,
                                     b.base_index.wrapping_add(k),
                                     age,
@@ -564,15 +581,16 @@ impl EffectProgram {
         frame: &mut EffectFrame,
     ) {
         let lifetime = track.lifetime(kind, index);
-        if age < 0. || age >= lifetime as f64 {
+        let effective_age = age * track.time_scale;
+        if effective_age < 0. || effective_age >= lifetime as f64 {
             return;
         }
-        let u = age / lifetime as f64;
+        let u = effective_age / lifetime as f64;
         let matrix = track.matrix;
         let scale = (0..3)
             .map(|i| matrix[i][0].hypot(matrix[i][1]).hypot(matrix[i][2]))
             .fold(0., f64::max);
-        let position = track.sample(kind, index, age, u);
+        let position = track.sample(kind, index, effective_age, u);
         frame.particles.push(ParticleDraw {
             id: ParticleId {
                 emitter: e.id.clone(),
@@ -583,7 +601,7 @@ impl EffectProgram {
             position,
             size: sample_scalar(&e.size_over_life, u) * scale,
             color: color(sample_array(&e.color_over_life, u), instance.tint),
-            output: output(&e.output, age / 120., u, instance.intensity),
+            output: output(&e.output, effective_age / 120., u, instance.intensity),
         });
     }
 }
@@ -610,7 +628,7 @@ impl ParticleTrack {
     }
 
     pub fn position_at(&self, id: &ParticleId, seconds: f64) -> Option<[f64; 3]> {
-        let age = seconds * f64::from(TICK_RATE);
+        let age = seconds * f64::from(TICK_RATE) * self.time_scale;
         let lifetime = f64::from(self.lifetime(id.kind, id.index));
         if id.emitter != self.emitter || !(0.0..lifetime).contains(&age) {
             return None;
@@ -619,11 +637,9 @@ impl ParticleTrack {
     }
 
     fn sample(&self, kind: u8, index: u32, age: f64, u: f64) -> [f64; 3] {
-        let scaled_age = age * self.time_scale;
-        let scaled_u = (u * self.time_scale).clamp(0.0, 1.0);
         let random = |c| random_unit(self.seed, &self.emitter, kind, index, c);
         let local = if let Some(vel) = self.velocity_override {
-            let sec = scaled_age / 120.;
+            let sec = age / 120.;
             let acc = match &self.motion {
                 Motion::Ballistic { acceleration, .. } => *acceleration,
                 Motion::Path { .. } => [0.0; 3],
@@ -632,7 +648,7 @@ impl ParticleTrack {
         } else {
             match &self.motion {
                 Motion::Path { radius, .. } => self.path.as_ref().expect("compiled path").sample(
-                    scaled_u,
+                    u,
                     radius * random(1).sqrt(),
                     random(2) * std::f64::consts::TAU,
                 ),
@@ -645,7 +661,7 @@ impl ParticleTrack {
                     let sin = (1. - cos * cos).max(0.).sqrt();
                     let phi = random(2) * std::f64::consts::TAU;
                     let v = speed[0] + random(3) * (speed[1] - speed[0]);
-                    let sec = scaled_age / 120.;
+                    let sec = age / 120.;
                     let dir = [sin * phi.cos(), sin * phi.sin(), cos];
                     std::array::from_fn(|i| dir[i] * v * sec + 0.5 * acceleration[i] * sec * sec)
                 }
@@ -655,7 +671,7 @@ impl ParticleTrack {
         if (self.velocity_override.is_some() || matches!(self.motion, Motion::Ballistic { .. }))
             && !self.wind.is_calm()
         {
-            let seconds = scaled_age / f64::from(TICK_RATE);
+            let seconds = age / f64::from(TICK_RATE);
             fields::FieldSample::from(self.wind).apply_uniform_acceleration(&mut position, seconds);
         }
         position

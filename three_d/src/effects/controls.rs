@@ -17,6 +17,7 @@ const PERIOD: u64 = TICK_RATE as u64 * ONE;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct DynamicBurst {
     pub tick: i64,
+    pub cycle: i64,
     pub count: u32,
     pub base_index: u32,
 }
@@ -48,6 +49,7 @@ pub struct FireEmitterControl {
     pub velocity: Option<[f32; 3]>,
     pub burst_generation: u64,
     pub last_burst_amount: f32,
+    pub last_burst_tick: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -249,10 +251,16 @@ impl EffectControls {
         if active_count.saturating_add(count) > MAX_PARTICLES as u32 {
             return Err(AssetError::Budget);
         }
+        let cycle = if asset.play_mode == PlayMode::Periodic {
+            time.cycle(asset.duration_ticks)
+        } else {
+            0
+        };
         let base_index = self.burst_seq;
         self.burst_seq = self.burst_seq.wrapping_add(count);
         bursts.push(DynamicBurst {
             tick,
+            cycle,
             count,
             base_index,
         });
@@ -505,6 +513,16 @@ impl EffectControls {
         Ok(())
     }
 
+    pub fn clear_fire_simulation_overrides(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        self.fire_simulations.remove(id);
+        Ok(())
+    }
+
     pub fn set_fire_emitter_enabled(
         &mut self,
         asset: &EffectAsset,
@@ -631,9 +649,14 @@ impl EffectControls {
         asset: &EffectAsset,
         system: &LocalId,
         object: &LocalId,
+        time: TimeSample,
         amount: f64,
     ) -> AssetResult<()> {
         Self::require_fire_emitter(asset, system, object)?;
+        require(
+            (0.0..=1e12).contains(&time.ticks()),
+            "effect control time",
+        )?;
         require(
             amount.is_finite() && (0.01..=100.0).contains(&amount),
             "fire emitter burst fuel amount",
@@ -644,6 +667,18 @@ impl EffectControls {
             .or_default();
         entry.burst_generation = entry.burst_generation.wrapping_add(1);
         entry.last_burst_amount = amount as f32;
+        entry.last_burst_tick = Some(time.ticks());
+        Ok(())
+    }
+
+    pub fn clear_fire_emitter_overrides(
+        &mut self,
+        asset: &EffectAsset,
+        system: &LocalId,
+        object: &LocalId,
+    ) -> AssetResult<()> {
+        Self::require_fire_emitter(asset, system, object)?;
+        self.fire_emitters.remove(&(system.clone(), object.clone()));
         Ok(())
     }
 
@@ -1109,7 +1144,7 @@ mod tests {
         c.set_fire_emitter_fuel_rate(&a, &fire_id, &emitter_id, 6.5).unwrap();
         c.set_fire_emitter_smoke_rate(&a, &fire_id, &emitter_id, 2.25).unwrap();
         c.set_fire_emitter_velocity(&a, &fire_id, &emitter_id, [0.0, 8.0, 0.0]).unwrap();
-        c.burst_fire_emitter_fuel(&a, &fire_id, &emitter_id, 5.0).unwrap();
+        c.burst_fire_emitter_fuel(&a, &fire_id, &emitter_id, sample(10.), 5.0).unwrap();
         assert!(c.is_fire_simulation_overridden(&fire_id));
         assert!(c.is_fire_emitter_overridden(&fire_id, &emitter_id));
 
@@ -1145,8 +1180,60 @@ mod tests {
         let reset = p.evaluate_controlled(sample(10.), &instance, &c).unwrap();
         assert_eq!(reset.fire[0].request_generation, base.fire[0].request_generation.wrapping_add(1));
 
+        // BurstFuel decays smoothly over 18 ticks and returns to base fuel_rate after the pulse window
+        let mid_pulse = p.evaluate_controlled(sample(19.), &instance, &c).unwrap();
+        let FireObjectKind::Emitter(em_mid) = &mid_pulse.fire[0].definition.objects[0].kind else {
+            panic!("expected fire emitter");
+        };
+        assert!((em_mid.emission.fuel - 9.0).abs() < 1e-4); // 6.5 + 5.0 * 0.5
+        let after_pulse = p.evaluate_controlled(sample(30.), &instance, &c).unwrap();
+        let FireObjectKind::Emitter(em_after) = &after_pulse.fire[0].definition.objects[0].kind else {
+            panic!("expected fire emitter");
+        };
+        assert!((em_after.emission.fuel - 6.5).abs() < 1e-5);
+
         // Disabling simulation suppresses FireDraw completely
         c.set_fire_simulation_enabled(&a, &fire_id, false).unwrap();
         assert!(p.evaluate_controlled(sample(10.), &instance, &c).unwrap().fire.is_empty());
+
+        // Clear overrides restores FireSimulation and FireEmitter to authored defaults
+        c.clear_fire_simulation_overrides(&a, &fire_id).unwrap();
+        c.clear_fire_emitter_overrides(&a, &fire_id, &emitter_id).unwrap();
+        assert!(!c.is_fire_simulation_overridden(&fire_id));
+        assert!(!c.is_fire_emitter_overridden(&fire_id, &emitter_id));
+        let restored = p.evaluate_controlled(sample(10.), &instance, &c).unwrap();
+        assert_eq!(restored.fire.len(), 1);
+        assert_eq!(restored.fire[0].definition, base.fire[0].definition);
+    }
+
+    #[test]
+    fn particle_time_scale_scales_lifetime_and_dynamic_burst_preserves_cycle_across_loop_seam() {
+        let a = periodic();
+        let p = a.compile().unwrap();
+        let ps_id = a.systems[0].id.clone();
+        let e_id = a.emitter(0).unwrap().id.clone();
+        let instance = EffectInstance::default();
+        let d = f64::from(a.duration_ticks);
+
+        // Burst near the end of cycle 0 and verify it stays alive with stable ParticleId.cycle in cycle 1
+        let mut c = EffectControls::default();
+        c.set_emitter_lifetime(&a, &e_id, 0.5).unwrap(); // 60 ticks
+        let burst_tick = d - 5.0;
+        c.emitter_burst(&a, &e_id, sample(burst_tick), 4).unwrap();
+        let before_seam = p.evaluate_controlled(sample(burst_tick + 2.0), &instance, &c).unwrap();
+        let after_seam = p.evaluate_controlled(sample(d + 10.0), &instance, &c).unwrap();
+        let burst_before: Vec<_> = before_seam.particles.iter().filter(|pt| pt.id.kind == 2).collect();
+        let burst_after: Vec<_> = after_seam.particles.iter().filter(|pt| pt.id.kind == 2).collect();
+        assert_eq!(burst_before.len(), 4);
+        assert_eq!(burst_after.len(), 4);
+        assert!(burst_before.iter().all(|pt| pt.id.cycle == 0));
+        assert!(burst_after.iter().all(|pt| pt.id.cycle == 0));
+
+        // With time_scale = 2.0, 60-tick lifetime finishes in 30 wall ticks (alive at +20, dead at +35)
+        c.set_particle_system_time_scale(&a, &ps_id, 2.0).unwrap();
+        let fast_alive = p.evaluate_controlled(sample(burst_tick + 20.0), &instance, &c).unwrap();
+        let fast_dead = p.evaluate_controlled(sample(burst_tick + 35.0), &instance, &c).unwrap();
+        assert_eq!(fast_alive.particles.iter().filter(|pt| pt.id.kind == 2).count(), 4);
+        assert_eq!(fast_dead.particles.iter().filter(|pt| pt.id.kind == 2).count(), 0);
     }
 }

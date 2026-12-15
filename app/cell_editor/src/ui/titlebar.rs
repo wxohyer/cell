@@ -168,6 +168,20 @@ impl CellEditor {
                     can_step,
                 ),
             ];
+            let has_effect_run = self
+                .application_run_ui
+                .shared
+                .borrow()
+                .as_ref()
+                .is_some_and(|live| live.effect_presentation.is_some());
+            if has_effect_run {
+                actions.push(runtime_button(
+                    PrimaryAction::EffectStepFrame,
+                    "推进 1 帧",
+                    "cell/actions/step-over",
+                    paused,
+                ));
+            }
             if graph_trial {
                 actions.push(runtime_button(
                     PrimaryAction::GraphTrialReset,
@@ -1189,6 +1203,7 @@ impl CellEditor {
             PrimaryAction::GraphTrialStepOut => {
                 self.execute_titlebar_debugger_intent(DebuggerIntent::Out)
             }
+            PrimaryAction::EffectStepFrame => self.step_effect_frame().map(|_| ()),
             PrimaryAction::GraphTrialReset => self.reset_graph_trial(),
             PrimaryAction::GraphTrialShowCanvas => self.set_graph_trial_canvas_visible(true),
             PrimaryAction::GraphTrialShowRuntime => self.set_graph_trial_canvas_visible(false),
@@ -1386,6 +1401,7 @@ impl CellEditor {
                     | PrimaryAction::GraphTrialStepOver
                     | PrimaryAction::GraphTrialStepInto
                     | PrimaryAction::GraphTrialStepOut
+                    | PrimaryAction::EffectStepFrame
                     | PrimaryAction::GraphTrialReset
                     | PrimaryAction::SceneRun
                     | PrimaryAction::ScenePause

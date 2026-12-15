@@ -474,16 +474,15 @@ impl BlueprintViews {
     }
 
     /// Highlight/select all `GetBinding` nodes bound to `binding` (for Hierarchy -> Blueprint sync).
+    /// Returns the primary selected `NodeId` if at least one matching node exists.
     pub fn select_nodes_for_binding(
         &self,
         scene: &mut eui::UiScene,
         binding: blueprint_editor::BindingId,
-    ) -> usize {
+    ) -> Option<NodeId> {
         let (nodes, ids) = {
             let s = self.state.borrow();
-            let Some(document) = s.author.document.as_ref() else {
-                return 0;
-            };
+            let document = s.author.document.as_ref()?;
             let matched = document
                 .nodes
                 .iter()
@@ -495,15 +494,11 @@ impl BlueprintViews {
                 .collect::<Vec<_>>();
             (matched, s.view_ids.clone())
         };
-        if nodes.is_empty() {
-            return 0;
-        }
-        let primary = nodes[0];
-        let count = nodes.len();
+        let primary = *nodes.first()?;
         {
             let mut s = self.state.borrow_mut();
             if s.selection.selected_nodes == nodes && s.selection.selected == Some(primary) {
-                return count;
+                return Some(primary);
             }
             s.cancel_unsubmitted_move();
             s.selection.selected = Some(primary);
@@ -517,7 +512,29 @@ impl BlueprintViews {
                 }
             });
         }
-        count
+        Some(primary)
+    }
+
+    /// Clear canvas node selection (e.g., when selecting a hierarchy item with no blueprint binding).
+    pub fn clear_selection(&self, scene: &mut eui::UiScene) {
+        let ids = {
+            let mut s = self.state.borrow_mut();
+            if s.selection.selected.is_none() && s.selection.selected_nodes.is_empty() {
+                return;
+            }
+            s.cancel_unsubmitted_move();
+            s.selection.selected = None;
+            s.selection.selected_nodes.clear();
+            s.epoch = s.epoch.wrapping_add(1);
+            s.view_ids.clone()
+        };
+        for id in ids {
+            scene.with_widget_mut(id, |widget| {
+                if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
+                    view.dirty = true;
+                }
+            });
+        }
     }
 
     /// Return the `BindingId` if the primary selected node on the canvas is a `GetBinding` node.

@@ -504,6 +504,7 @@ fn operation_view(
             &[],
         ),
         EffectFireSimulationReset => (&[effect_fire_simulation()], &[]),
+        EffectFireSimulationClearOverrides => (&[effect_fire_simulation()], &[]),
         EffectSetFireEmitterEnabled => (
             &[
                 effect_fire_emitter(),
@@ -527,7 +528,9 @@ fn operation_view(
             ],
             &[],
         ),
-        EffectFireEmitterIgnite | EffectFireEmitterExtinguish => (&[effect_fire_emitter()], &[]),
+        EffectFireEmitterIgnite
+        | EffectFireEmitterExtinguish
+        | EffectFireEmitterClearOverrides => (&[effect_fire_emitter()], &[]),
         EffectFireEmitterBurstFuel => (
             &[
                 effect_fire_emitter(),

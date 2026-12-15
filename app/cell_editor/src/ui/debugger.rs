@@ -1307,7 +1307,6 @@ impl CellEditor {
     }
 
     /// Advance the frozen 120Hz EffectClock by 1 frame (1/60s = 2 ticks) while paused at a breakpoint.
-    #[allow(dead_code)]
     pub(crate) fn step_effect_frame(&mut self) -> Result<bool, String> {
         let advanced = {
             let mut shared = self.application_run_ui.shared.borrow_mut();

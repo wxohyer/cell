@@ -85,6 +85,7 @@ pub enum HostOperation {
     EffectSetFireSimulationDissipation,
     EffectSetFireSimulationIntensity,
     EffectFireSimulationReset,
+    EffectFireSimulationClearOverrides,
     EffectSetFireEmitterEnabled,
     EffectSetFireEmitterTemperature,
     EffectSetFireEmitterFuelRate,
@@ -93,6 +94,7 @@ pub enum HostOperation {
     EffectFireEmitterIgnite,
     EffectFireEmitterExtinguish,
     EffectFireEmitterBurstFuel,
+    EffectFireEmitterClearOverrides,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -142,7 +144,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 90] = [
+    pub const ALL: [Self; 92] = [
         Self::BlueprintCreate,
         Self::BlueprintStart,
         Self::BlueprintClose,
@@ -225,6 +227,7 @@ impl HostOperation {
         Self::EffectSetFireSimulationDissipation,
         Self::EffectSetFireSimulationIntensity,
         Self::EffectFireSimulationReset,
+        Self::EffectFireSimulationClearOverrides,
         Self::EffectSetFireEmitterEnabled,
         Self::EffectSetFireEmitterTemperature,
         Self::EffectSetFireEmitterFuelRate,
@@ -233,6 +236,7 @@ impl HostOperation {
         Self::EffectFireEmitterIgnite,
         Self::EffectFireEmitterExtinguish,
         Self::EffectFireEmitterBurstFuel,
+        Self::EffectFireEmitterClearOverrides,
     ];
     pub const fn is_plot(self) -> bool {
         matches!(
@@ -334,6 +338,7 @@ impl HostOperation {
             Self::EffectSetFireSimulationDissipation => "effect.set_fire_simulation_dissipation",
             Self::EffectSetFireSimulationIntensity => "effect.set_fire_simulation_intensity",
             Self::EffectFireSimulationReset => "effect.fire_simulation_reset",
+            Self::EffectFireSimulationClearOverrides => "effect.fire_simulation_clear_overrides",
             Self::EffectSetFireEmitterEnabled => "effect.set_fire_emitter_enabled",
             Self::EffectSetFireEmitterTemperature => "effect.set_fire_emitter_temperature",
             Self::EffectSetFireEmitterFuelRate => "effect.set_fire_emitter_fuel_rate",
@@ -342,6 +347,7 @@ impl HostOperation {
             Self::EffectFireEmitterIgnite => "effect.fire_emitter_ignite",
             Self::EffectFireEmitterExtinguish => "effect.fire_emitter_extinguish",
             Self::EffectFireEmitterBurstFuel => "effect.fire_emitter_burst_fuel",
+            Self::EffectFireEmitterClearOverrides => "effect.fire_emitter_clear_overrides",
         }
     }
 }

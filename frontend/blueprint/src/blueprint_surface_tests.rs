@@ -3325,6 +3325,103 @@ mod tests {
     }
 
     #[test]
+    fn math_expression_single_click_previews_rejects_errors_and_commits_once() {
+        use blueprint_editor::NodeTemplate;
+        let mut graph = BlueprintEditor::new();
+        let id = graph.add_node(NodeTemplate::MathExpression, Vec2::new(300., 80.));
+        let value = graph.add_node(NodeTemplate::Float, Vec2::new(10., 80.));
+        graph.connect(value, 0, id, 1).unwrap();
+        let graph = Arc::new(graph);
+        let baseline = graph.node(id).unwrap().property.clone();
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), None, String::new());
+        let context = edit_context();
+        views.set_edit_context(Some(context), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        let size = Vec2::new(800., 600.);
+        scene.update(size, Default::default());
+        fn canvas(scene: &eui::UiScene) -> &View {
+            scene.root().as_any().downcast_ref::<View>().unwrap()
+        }
+        canvas(&scene).publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        let node = graph.node(id).unwrap();
+        let area = BlueprintPaint::value_rect(node, node.position, geometry.origin, geometry.scale)
+            .unwrap();
+        let edit = |scene: &mut eui::UiScene, source: &str| {
+            let point = (area.min + area.max) * 0.5;
+            pointer_event(scene, point, PointerEventKind::Down, false);
+            pointer_event(scene, point, PointerEventKind::Up, false);
+            scene.update(size, Default::default());
+            let input = &canvas(scene).inline_editor.field_input;
+            assert_eq!(scene.focused_widget(), Some(input.id()));
+            assert_eq!(input.text(), baseline.display_value());
+            assert!(
+                input.bounds().min.y >= area.min.y && input.bounds().max.y <= area.max.y + 0.01
+            );
+            scene.update_with_event(
+                size,
+                Default::default(),
+                UiEventKind::Text(eui::UiTextEvent {
+                    text: source.into(),
+                }),
+            );
+            assert!(views.take_edit_actions().is_empty());
+            assert_eq!(graph.node(id).unwrap().property, baseline);
+            assert_eq!(graph.connections.len(), 1);
+        };
+        edit(&mut scene, "y=");
+        assert!(canvas(&scene).inline_editor.field_error.is_some());
+        key_event(&mut scene, eui::UiKey::Enter);
+        assert!(canvas(&scene).inline_editor.field.is_some());
+        let frame = scene.update_with_event(
+            size,
+            Default::default(),
+            UiEventKind::Command(eui::UiCommandEvent {
+                command: eui::UiCommand::Paste,
+                text: None,
+            }),
+        );
+        let request = frame.clipboard_requests.into_iter().next().unwrap();
+        scene.complete_clipboard(request.completion(Ok(Some("x^2".into()))));
+        scene.update(size, Default::default());
+        assert_eq!(
+            canvas(&scene)
+                .inline_editor
+                .formula
+                .as_ref()
+                .unwrap()
+                .source,
+            "y=x^2"
+        );
+        assert!(canvas(&scene).inline_editor.field_error.is_none());
+        key_event(&mut scene, eui::UiKey::Escape);
+        assert!(views.take_edit_actions().is_empty());
+        edit(&mut scene, "y=a(x-h)^2+k");
+        let draft = canvas(&scene).inline_editor.formula.as_ref().unwrap();
+        assert_eq!(draft.source, "y=a(x-h)^2+k");
+        assert_eq!(draft.warning.as_deref(), Some("确认将断开 1 条连线"));
+        key_event(&mut scene, eui::UiKey::Escape);
+        assert!(canvas(&scene).inline_editor.formula.is_none());
+        assert!(views.take_edit_actions().is_empty());
+        edit(&mut scene, "y=a(x-x_1)(x-x_2)");
+        scene.request_focus(geometry.widget);
+        scene.update(size, Default::default());
+        assert!(views.take_edit_actions().is_empty());
+        edit(&mut scene, "y=ax^2+bx+c");
+        let draft = canvas(&scene).inline_editor.formula.as_ref().unwrap();
+        assert!(draft.warning.is_none());
+        key_event(&mut scene, eui::UiKey::Enter);
+        scene.update(size, Default::default());
+        assert!(matches!(views.take_edit_actions().as_slice(),
+            [BlueprintEditAction { context: lease, kind: BlueprintEditKind::SetProperty {
+                node: target, name, value: cell_semantics::SemanticValue::Text(value)
+            }}] if *target == id && name == "blueprint.math_expression"
+                && value == "y=ax^2+bx+c" && *lease == context));
+        assert_eq!(graph.node(id).unwrap().property, baseline);
+    }
+
+    #[test]
     fn inline_value_editor_keeps_screen_size_filters_types_and_commits_on_focus_loss() {
         assert_eq!(
             sanitize_field_text(FieldEditorKind::Integer, "-12.3abc"),
@@ -3751,6 +3848,48 @@ mod tests {
             }, .. }] if *target == add && Some(*pin) == node.pin_id(1) && value == "-2.5"));
         assert!(graph.connections.is_empty());
         assert_eq!(graph.nodes.len(), 2);
+    }
+
+    #[test]
+    fn math_expression_number_chip_skips_wired_pins_and_connects_the_selected_input() {
+        use blueprint_editor::NodeTemplate;
+        let mut graph = BlueprintEditor::new();
+        let id = graph.add_node(NodeTemplate::MathExpression, Vec2::new(280., 100.));
+        let value = graph.add_node(NodeTemplate::Float, Vec2::ZERO);
+        graph.connect(value, 0, id, 0).unwrap();
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(id), String::new());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        let size = Vec2::new(800., 600.);
+        scene.update(size, Default::default());
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        view.publish_geometry();
+        let node = graph.node(id).unwrap();
+        let (origin, scale) = view.transform(&graph);
+        assert!(view.input_chip(&graph, node, 0, origin, scale).is_none());
+        assert!(view.input_chip(&graph, node, 2, origin, scale).is_none());
+        let chip = view.input_chip(&graph, node, 1, origin, scale).unwrap();
+        let formula = BlueprintPaint::value_rect(node, node.position, origin, scale).unwrap();
+        assert!(chip.max.y < formula.min.y);
+        assert!(chip.min.x >= formula.min.x + 32. * scale);
+        let point = (chip.min + chip.max) * 0.5;
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        scene.update(size, Default::default());
+        scene.update_with_event(
+            size,
+            Default::default(),
+            UiEventKind::Text(eui::UiTextEvent { text: "3.5".into() }),
+        );
+        assert!(views.take_edit_actions().is_empty());
+        key_event(&mut scene, eui::UiKey::Enter);
+        assert!(matches!(views.take_edit_actions().as_slice(),
+            [BlueprintEditAction { kind: BlueprintEditKind::CreateConnected {
+                template: NodeTemplate::Float, node: target, pin,
+                binding: blueprint_editor::author_commands::ConnectedBinding::Literal(value), ..
+            }, .. }] if *target == id && Some(*pin) == node.pin_id(1) && value == "3.5"));
     }
 
     #[test]

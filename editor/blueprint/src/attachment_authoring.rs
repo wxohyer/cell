@@ -85,6 +85,39 @@ fn attachment_schema_ref() -> &'static ProjectDomainSchema {
     crate::schema_environment::schema(crate::action_schema_source::ActionSchemaFlavor::Attachment)
 }
 
+/// Parse a paged inline move using the same schema and scoped references as
+/// ordinary authoring. The caller still checks membership against its own graph.
+pub fn attachment_move_rows(
+    asset: db::AssetId,
+    revision: u64,
+    request: &SemanticActionRequest,
+) -> Result<(GraphTarget, impl Iterator<Item = (SemanticRef, [f64; 2])>), ProjectCommandError> {
+    if request.dry_run
+        || !matches!(
+            request.operation.as_str(),
+            "blueprint.node_move" | "blueprint.nodes_move"
+        )
+    {
+        return Err(fail("expected a confirmed attachment move"));
+    }
+    cell_project::validate_domain_request(attachment_schema_ref(), request)?;
+    if request.expected_revision != Some(revision) {
+        return Err(ProjectCommandError::new(
+            ProjectErrorCode::RevisionConflict,
+            "owner author revision changed",
+        ));
+    }
+    revision.checked_add(1).ok_or_else(|| {
+        ProjectCommandError::new(
+            ProjectErrorCode::RevisionOverflow,
+            "owner revision exhausted",
+        )
+    })?;
+    let (_, graph, targets, points) =
+        crate::program_adapter::incremental::requested_move_rows(asset, request)?;
+    Ok((graph, targets.into_iter().zip(points)))
+}
+
 fn node(reference: SemanticRef, label: String, operations: &[&str]) -> SemanticNode {
     let schema = attachment_schema_ref();
     SemanticNode {

@@ -68,6 +68,13 @@ impl BlueprintNodeInspector {
             .filter(|(field, _)| *field == spec.field)
             .map(|(_, value)| value.as_str());
         self.draft_leases.remove(&key);
+        if let Some(hint) = self
+            .rows
+            .row(&key)
+            .and_then(|row| row.id("blueprint-formula-hint"))
+        {
+            presentation::Updates::new(false).label(ui, hint, FORMULA_HINT, &key.field);
+        }
         if pending.is_none() && self.submitted.as_ref() == Some(&key) {
             self.submitted = None;
         }
@@ -430,7 +437,24 @@ impl BlueprintNodeInspector {
             .row(&key)
             .and_then(|row| row.id("blueprint-row-text"));
         let text_event = action.kind == UiActionKind::Submitted;
+        let hint = self
+            .rows
+            .row(&key)
+            .and_then(|row| row.id("blueprint-formula-hint"));
         let mut show_error = |error: Option<String>| {
+            if let Some(id) = hint {
+                let draft = match (&action.kind, &action.value) {
+                    (UiActionKind::ValueChanged, UiActionValue::Text(text)) => {
+                        views.formula_hint(snapshot.context, snapshot.node, text)
+                    }
+                    _ => None,
+                };
+                let message = error
+                    .as_ref()
+                    .or(draft.as_ref())
+                    .map_or(FORMULA_HINT, String::as_str);
+                presentation::Updates::new(false).label(ui, id, message, &spec.field.key());
+            }
             if let Some(id) = input {
                 let scene = ui.runtime_mut().scene_mut();
                 scene.with_widget_mut_preserving_structure(id, |widget| {

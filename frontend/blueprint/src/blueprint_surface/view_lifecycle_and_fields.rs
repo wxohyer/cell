@@ -58,6 +58,7 @@ impl View {
             },
             interaction: ViewInteractionState::default(),
             inline_editor: ViewInlineEditorState {
+                formula: None,
                 field_input,
                 field_select,
                 event_once_menu,
@@ -245,6 +246,7 @@ impl View {
         {
             self.state.borrow_mut().pending.field_select = None;
         }
+        self.inline_editor.formula = None;
         self.inline_editor.field = None;
         self.inline_editor.field_inline = None;
         self.inline_editor.literal_pin = None;
@@ -624,7 +626,13 @@ impl View {
     }
 
     pub(super) fn arrange_field(&mut self) {
-        if let (Some(anchor), Some(field)) = (self.inline_editor.field_inline, self.inline_editor.field) {
+        if let (Some(anchor), Some(field)) =
+            (self.inline_editor.field_inline, self.inline_editor.field)
+        {
+            if field.field == Field::MathExpression {
+                self.arrange_formula(field, anchor);
+                return;
+            }
             let constant = self.inline_constant(field);
             let in_place = field.field == Field::PrintText || constant;
             let width = if constant {
@@ -733,6 +741,12 @@ impl View {
             self.inline_editor.field_input.select_all();
             self.inline_editor.field_input.set_enabled(true);
         }
+        if lease.field == Field::MathExpression {
+            self.inline_editor
+                .field_input
+                .set_placeholder("y = ax^2 + bx + c");
+            self.update_formula(lease);
+        }
         self.arrange_field();
         if self.field_uses_select(lease) {
             self.inline_editor.field_select.id()
@@ -811,6 +825,10 @@ impl View {
         let Some(field) = self.inline_editor.field else {
             return;
         };
+        if field.field == Field::MathExpression {
+            self.update_formula(field);
+            return;
+        }
         let Some(kind) = self.field_kind(field) else {
             return;
         };
@@ -861,9 +879,15 @@ impl View {
     }
 
     pub(super) fn render_inline_field(&self, renderer: &mut Renderer) {
-        let Some(field) = self.inline_editor.field.filter(|_| self.inline_editor.field_inline.is_some()) else {
+        let (Some(field), Some(anchor)) =
+            (self.inline_editor.field, self.inline_editor.field_inline)
+        else {
             return;
         };
+        if field.field == Field::MathExpression {
+            self.render_formula(renderer, anchor);
+            return;
+        }
         if field.field == Field::PrintText || self.inline_constant(field) {
             renderer.render_widget(&self.inline_editor.field_input);
             return;

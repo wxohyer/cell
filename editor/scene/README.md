@@ -73,6 +73,21 @@ Prefab 使用同一空间页组保存单根层级和组件，内嵌蓝图保存�
 编辑器可以从逻辑页建立 `prefab.ready`、编辑图节点，并按 Prefab 文档撤销、保存与重开。
 新增外部引用和 Shared Behavior 需要跨资产的授权来源。
 
+### 内嵌蓝图分页
+
+Scene、Prefab 和 Effect 共用内嵌蓝图分页。内联图合计超过 32 个节点时，附件拆成清单、
+图拓扑和按节点身份排序的页组。小图与共享来源保留单个附件组。读取所选文档时重组并校验
+整个文档，包含场景层级、节点归属和规范正文大小。特效正文上限为 1 MiB，场景和预构建为
+64 MiB。页头、紧凑载荷、两空格缩进的作者正文分别计量。
+
+移动已有显示记录的普通节点时按稳定键定位并替换命中的节点组，正反变更保留坐标和
+精确显示记录。分组联动和缺少显示记录时走完整领域处理。工作态仍持有整份所选文档，
+结构编辑可能重新编码整个附件。页组增量不代表打开或编辑时的内存成本只与单页有关。
+
+工程内 Effect 主体使用带资产身份的 CFXD 壳页。外部 `.fx` 仍按领域 JSON 导入。
+先前直接将 JSON 分块放在角色 1 的工程内作者页不能由 CFXD 解码，当前没有自动迁移。
+见[分页与保存重开测试](tests/effect_paging_benchmark.rs)及[边界回归](tests/effect_paging_benchmark/regressions.rs)。
+
 Scene 和 Prefab 可引用同一份包含 `ParticleSystem`、`FireSimulation` 与 `FluidSystem` 的 `.fx`。
 `scene.effect_instantiate` 和 `prefab.effect_instantiate` 在一个命令中创建实体与组件，
 将资源声明的锚点绑定到新实体的 Transform。已有实体使用对应域的 `effect_add`，

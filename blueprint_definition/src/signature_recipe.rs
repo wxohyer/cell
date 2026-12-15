@@ -901,7 +901,7 @@ impl<'a> SignatureRecipe<'a> {
                     }
                     push(recipe_pin(
                         MATH_EXPRESSION_OUTPUT_PIN_ID,
-                        MATH_EXPRESSION_OUTPUT_PIN_LABEL,
+                        parsed.output_label(),
                         parsed.output_type().pin_type(),
                         PinDirection::Output,
                         None,

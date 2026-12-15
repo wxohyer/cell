@@ -289,16 +289,6 @@ fn encode_scene(
     Ok(pages)
 }
 
-fn estimated_canonical_upper(pages: &ProjectDocumentPages) -> usize {
-    let raw: usize = pages
-        .groups
-        .iter()
-        .flat_map(|g| g.chunks.iter())
-        .map(Vec::len)
-        .sum();
-    raw.saturating_mul(3).clamp(raw, MAX_BODY)
-}
-
 fn update_scene_attachment_pages(
     asset: AssetId,
     scene: &SceneDocument,
@@ -389,6 +379,8 @@ fn try_fast_spatial_move(
         asset,
         revision,
         before_def,
+        root.encoded_upper,
+        MAX_BODY,
         request,
     )?
     else {
@@ -416,11 +408,19 @@ fn try_fast_spatial_move(
         .iter_mut()
         .find(|g| g.id == fast.graph_id)
         .expect("verified move graph");
-    for (node_id, pres) in fast.updates {
-        graph.data.presentation.nodes.insert(node_id, pres);
+    for (node_id, pres) in &fast.updates {
+        graph.data.presentation.nodes.insert(*node_id, pres.clone());
     }
-    let updated = update_scene_attachment_pages(asset, &scene, pages)?;
-    let encoded_upper = estimated_canonical_upper(&updated);
+    let updated = match crate::embedded_blueprint_pages::update_move_pages(
+        asset,
+        SCENE_EMBEDDED_LAYOUT,
+        pages,
+        &fast,
+    )? {
+        Some(updated) => updated,
+        None => update_scene_attachment_pages(asset, &scene, pages)?,
+    };
+    let encoded_upper = fast.encoded_len;
     let splices = ProjectDocumentPageSplice::between(pages, updated);
     Ok(Some(ProjectDocumentPageChanges {
         candidate: Arc::new(Working {
@@ -440,14 +440,14 @@ fn try_fast_spatial_move(
 }
 
 pub(crate) fn open(
-    _adapter: &SceneProjectAdapter,
+    adapter: &SceneProjectAdapter,
     asset: AssetId,
     kind: &AssetKind,
     pages: &ProjectDocumentPages,
 ) -> Result<Arc<dyn ProjectDomainWorkingState>> {
     require_scene(kind)?;
     let scene = decode_scene(asset, pages)?;
-    let encoded_upper = estimated_canonical_upper(pages);
+    let encoded_upper = adapter.encode(&scene)?.len();
     open_spatial(asset, scene, false, encoded_upper)
 }
 
@@ -543,7 +543,7 @@ pub(crate) fn encode_prefab(
 }
 
 pub(crate) fn open_prefab(
-    _adapter: &PrefabProjectAdapter,
+    adapter: &PrefabProjectAdapter,
     asset: AssetId,
     kind: &AssetKind,
     pages: &ProjectDocumentPages,
@@ -552,7 +552,7 @@ pub(crate) fn open_prefab(
         return Err(invalid("selected document is not a Prefab"));
     }
     let prefab = prefab_from_scene(decode_scene(asset, pages)?)?;
-    let len = estimated_canonical_upper(pages);
+    let len = adapter.encode(&prefab)?.len();
     open_spatial(asset, prefab.scene, true, len)
 }
 
@@ -598,7 +598,7 @@ pub(crate) fn prepare_prefab(
     } else {
         encode_scene_host_only_or_full(asset, &root.scene, &prefab.scene, pages)?
     };
-    let encoded_upper = estimated_canonical_upper(&edited);
+    let encoded_upper = adapter.encode(&prefab)?.len();
     let splices = ProjectDocumentPageSplice::between(pages, edited);
     let result = ProjectDomainDeltaResult {
         delta: serde_json::Value::Null,
@@ -672,7 +672,7 @@ pub(crate) fn prepare(
     } else {
         encode_scene_host_only_or_full(asset, &root.scene, &scene, pages)?
     };
-    let encoded_upper = estimated_canonical_upper(&edited);
+    let encoded_upper = adapter.encode(&scene)?.len();
     if encoded_upper > MAX_BODY {
         return Err(budget("canonical Scene document exceeds body limit"));
     }

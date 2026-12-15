@@ -841,36 +841,37 @@ fn timeline_curve_survives_runtime_package_roundtrip() {
 
 #[test]
 fn math_expression_survives_runtime_package_roundtrip_and_executes() {
-    let mut program = fixture();
-    let graph = Arc::make_mut(program.graphs.values_mut().next().unwrap());
-    let expr = def::MathExpression::parse("(1 + x) * 2 + y").unwrap();
-    graph.add_node(Node::new(
-        "math",
-        NodeKind::MathExpression(Arc::new(expr.clone())),
-    ));
-    graph.add_node(Node::new(
-        "x_val",
-        NodeKind::Const {
-            value: Value::Float(3.0),
-        },
-    ));
-    graph.add_node(Node::new(
-        "y_val",
-        NodeKind::Const {
-            value: Value::Float(4.5),
-        },
-    ));
-    graph.connect("x_val", "out", "math", "x").unwrap();
-    graph.connect("y_val", "out", "math", "y").unwrap();
-    graph.connect("math", "result", "print", "in").unwrap();
-    let decoded = roundtrip(&program);
-    let restored_graph = decoded.graphs.values().next().unwrap();
-    let NodeKind::MathExpression(restored) = &restored_graph.nodes["math"].kind else {
-        panic!("MathExpression package kind lost");
-    };
-    assert_eq!(restored.as_ref(), &expr);
-    assert_eq!(run(&program), run(&decoded));
-    assert_eq!(run(&decoded), ["12.5"]);
+    for (source, inputs, expected) in [
+        ("(1 + x) * 2 + y", [("x", 3.0), ("y", 4.5)], "12.5"),
+        ("y=2(x-x_1)(x+1)", [("x", 3.0), ("x_1", 1.0)], "16"),
+    ] {
+        let mut program = fixture();
+        let graph = Arc::make_mut(program.graphs.values_mut().next().unwrap());
+        let expr = def::MathExpression::parse(source).unwrap();
+        graph.add_node(Node::new(
+            "math",
+            NodeKind::MathExpression(Arc::new(expr.clone())),
+        ));
+        for (name, value) in inputs {
+            let node = format!("{name}_val");
+            graph.add_node(Node::new(
+                &node,
+                NodeKind::Const {
+                    value: Value::Float(value),
+                },
+            ));
+            graph.connect(&node, "out", "math", name).unwrap();
+        }
+        graph.connect("math", "result", "print", "in").unwrap();
+        let decoded = roundtrip(&program);
+        let restored_graph = decoded.graphs.values().next().unwrap();
+        let NodeKind::MathExpression(restored) = &restored_graph.nodes["math"].kind else {
+            panic!("MathExpression package kind lost");
+        };
+        assert_eq!(restored.as_ref(), &expr);
+        assert_eq!(run(&program), run(&decoded));
+        assert_eq!(run(&decoded), [expected]);
+    }
 }
 
 #[test]

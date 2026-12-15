@@ -35,6 +35,8 @@ pub use program_adapter::incremental::{
     project_working_graph,
 };
 pub mod author_signature;
+pub use author_signature::math_expression_disconnected_wires;
+pub use blueprint_definition::MathExpression;
 pub mod behavior;
 mod fragment;
 pub mod function_layout;
@@ -171,7 +173,9 @@ pub use program_document::{BlueprintProgramDocument, decode_program, encode_prog
 
 mod document_pages;
 mod program_adapter;
-pub use document_pages::{decode_definition_graph_pages, encode_definition_graph_pages};
+pub use document_pages::{
+    decode_definition_graph_pages, encode_definition_graph_pages, update_definition_node_page,
+};
 
 pub mod type_authoring;
 

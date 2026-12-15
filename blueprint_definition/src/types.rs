@@ -124,7 +124,7 @@ static MATH_PINS: [PinDefinition; 3] = [
 static MATH_EXPRESSION_PINS: [PinDefinition; 3] = [
     PinDefinition::new("a", "a", PinType::Number, PinDirection::Input),
     PinDefinition::new("b", "b", PinType::Number, PinDirection::Input),
-    PinDefinition::new("result", "结果", PinType::Number, PinDirection::Output),
+    PinDefinition::new("result", "y", PinType::Number, PinDirection::Output),
 ];
 static PRINT_PINS: [PinDefinition; 8] = [
     PinDefinition::new("exec", "", PinType::Flow, PinDirection::Input),
@@ -579,7 +579,7 @@ impl NodeTemplate {
             Self::Delay => "等待指定秒数后继续执行",
             Self::FormatText => "使用 {0}、{1}… 格式化文本",
             Self::Timeline => "UE 风格时间轴：支持多轨道曲线与事件，双击节点在底部面板打开时间轴编辑器",
-            Self::MathExpression => "按数学表达式自动生成输入引脚并求值；双击节点编辑公式",
+            Self::MathExpression => "输入 y=ax^2+bx+c 等公式，左侧为输出，右侧变量自动生成输入引脚",
             Self::Append => "串接两个字符串",
             Self::GetVariable => "读取变量；引用声明与注册的类型签名",
             Self::ArrayMake => "受控命名类型与稳定成员；从声明选择，不使用任意脚本",
@@ -715,7 +715,7 @@ impl NodeTemplate {
             Self::Delay => [210.0, 142.0],
             Self::FormatText => [230.0, 170.0],
             Self::Timeline => [260.0, 256.0],
-            Self::MathExpression => [250.0, 136.0],
+            Self::MathExpression => [284.0, 180.0],
             Self::Append => [210.0, 142.0],
             _ => [240.0, 152.0],
         }

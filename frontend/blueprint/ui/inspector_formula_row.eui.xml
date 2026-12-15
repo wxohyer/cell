@@ -1,0 +1,7 @@
+<VBox padding="0" spacing="0">
+  <InspectorRow slot-cross-align="stretch">
+    <Label id="blueprint-row-label" class="inspector-label"/>
+    <TextInput id="blueprint-row-text" class="inspector-text" submit-on-blur="true"/>
+  </InspectorRow>
+  <Label id="blueprint-formula-hint" class="inspector-note blueprint-inspector-note" slot-cross-align="stretch"/>
+</VBox>

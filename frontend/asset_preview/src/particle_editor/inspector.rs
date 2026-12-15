@@ -906,6 +906,9 @@ impl ParticleInspector {
         }
         let has_override = note.is_some();
         self.blueprint_override_note = note;
+        if !self.is_mounted(scene) {
+            return;
+        }
         set_vis(scene, self.blueprint_jump_row, has_override);
         let validation_err = self
             .draft
@@ -1247,6 +1250,9 @@ impl ParticleInspector {
         self.editing = None;
         self.pre_edit_draft = None;
         self.option_generation = self.option_generation.wrapping_add(1);
+        if !self.is_mounted(ui.runtime().scene()) {
+            return;
+        }
         ui.runtime_mut()
             .scene_mut()
             .retire_widget_edit_session(self.systems.name, true);
@@ -2440,8 +2446,16 @@ impl ParticleInspector {
         }
     }
 
-    fn refresh(&self, ui: &mut DeclarativeUi) {
+    fn is_mounted(&self, scene: &eui::UiScene) -> bool {
+        scene.with_widget(self.section_title, |_| ()).is_some()
+    }
+
+    /// Reproject the current selection and access state when the host remounts this panel.
+    pub fn refresh(&self, ui: &mut DeclarativeUi) {
         let scene = ui.runtime_mut().scene_mut();
+        if !self.is_mounted(scene) {
+            return;
+        }
         let enabled = self.is_writable();
         let opt_gen = self.option_generation;
 
@@ -2454,6 +2468,10 @@ impl ParticleInspector {
         let is_info = matches!(self.selected, ParticleSelection::Resource(_));
 
         for (id, visible) in [
+            (
+                self.blueprint_jump_row,
+                self.blueprint_override_note.is_some(),
+            ),
             (self.global_section, is_global),
             (self.emitter_section, is_emitter),
             (self.path_section, is_path),

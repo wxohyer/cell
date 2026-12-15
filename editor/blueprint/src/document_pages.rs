@@ -1569,6 +1569,33 @@ fn node_group(asset: AssetId, rows: &[BorrowedNodeRow<'_>]) -> Result<ProjectDoc
     group(asset, NODE, first, last, &rows)
 }
 
+/// Replace presentations in one previously validated node group. Rows retain
+/// their graph and ordinal, including when the group contains several graphs.
+pub fn update_definition_node_page(
+    asset: AssetId,
+    page: &ProjectDocumentPageGroup,
+    graph: GraphId,
+    updates: &BTreeMap<NodeId, NodePresentation>,
+) -> Result<ProjectDocumentPageGroup> {
+    if page.role != NODE || updates.is_empty() {
+        return Err(invalid("expected a node page and presentation updates"));
+    }
+    let mut rows = decode_nodes(asset, page)?;
+    for (id, presentation) in updates {
+        if !presentation.validate() {
+            return Err(invalid("invalid node presentation"));
+        }
+        let index = rows
+            .binary_search_by_key(id, |row| row.node.id)
+            .map_err(|_| invalid("moved node missing from its page"))?;
+        if rows[index].graph != graph {
+            return Err(invalid("moved node graph differs from its page"));
+        }
+        rows[index].presentation = Some(presentation.clone());
+    }
+    node_group(asset, &rows.iter().map(borrow).collect::<Vec<_>>())
+}
+
 fn decode_nodes(asset: AssetId, page: &ProjectDocumentPageGroup) -> Result<Vec<OwnedNodeRow>> {
     let rows: Vec<OwnedNodeRow> = decode_group(asset, page)?;
     if rows.is_empty()

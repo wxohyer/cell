@@ -38,44 +38,12 @@ impl Fixture {
         settle(&mut app, Some(opened));
         let first_scene = create_scene(&mut app);
         let second_scene = create_scene(&mut app);
-        let first_prefab = import_prefab(&mut app, "first.glb", "A.prefab");
-        let second_prefab = import_prefab(&mut app, "second.glb", "B.prefab");
 
-        let created = app.project_controller.handle(
-            "project",
-            ProjectExplorerAction::CreateFolder {
-                parent_key: app
-                    .project_controller
-                    .current_project_id()
-                    .unwrap()
-                    .to_string(),
-            },
-        );
-        settle(&mut app, Some(created));
-        let directory = ProjectBrowserLocation {
-            source_id: "project".into(),
-            entry_key: app
-                .project_controller
-                .model()
-                .items
-                .iter()
-                .find(|item| {
-                    item.kind == eui_components::ProjectExplorerItemKind::Folder
-                        && item.label == "New Folder"
-                })
-                .unwrap()
-                .key
-                .clone(),
-        };
-        let moved = app.project_controller.handle(
-            "project",
-            ProjectExplorerAction::DropEntries {
-                keys: vec![first_prefab.to_string(), second_prefab.to_string()],
-                destination_key: directory.entry_key.clone(),
-                copy: false,
-            },
-        );
-        settle(&mut app, Some(moved));
+        // Each document import owns a folder. Use the actual browser locations
+        // instead of depending on unrelated asset rename and move commands.
+        let first_prefab = import_prefab(&mut app, "first.glb");
+        let second_prefab = import_prefab(&mut app, "second.glb");
+        let directory = prefab_directory(&app, second_prefab);
         // The input tests compare one stable published baseline. Finish all setup
         // edits through the real SaveAll path before idle autosave can retire it.
         let saved = app.project_controller.save_project();
@@ -111,6 +79,13 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
         assert!(outcome.error_code.is_none(), "{outcome:?}");
         app.apply_project_outcome(outcome);
     }
+    // Mount and command receipts can still leave a paged catalog read or
+    // recovery flush pending when the next setup step needs the directory.
+    let settled = |app: &CellEditor| {
+        !app.project_controller.has_pending_operation()
+            && !app.project_controller.has_pending_publication()
+            && !app.project_controller.document_work_pending_for_test()
+    };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         if let Some(outcome) = app.project_controller.poll_async() {
@@ -125,13 +100,9 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
             app.project_controller.has_pending_publication(),
             app.project_controller.production_authoring_mode(),
         );
-        if !app.project_controller.has_pending_operation()
-            && !app.project_controller.has_pending_publication()
-        {
+        if settled(app) {
             present(app, &eui::UiInputFrame::default());
-            if !app.project_controller.has_pending_operation()
-                && !app.project_controller.has_pending_publication()
-            {
+            if settled(app) {
                 return;
             }
         }
@@ -145,6 +116,7 @@ fn settle_drop_source(app: &mut CellEditor) -> String {
     let ready = |app: &CellEditor| {
         !app.project_controller.has_pending_operation()
             && !app.project_controller.has_pending_publication()
+            && !app.project_controller.document_work_pending_for_test()
             && !app.project_controller.has_pending_author_operation()
             && !app.project_controller.background_read_in_flight_for_test()
             && !app.project_controller.scene_residency_loading()
@@ -202,21 +174,23 @@ fn create_scene(app: &mut CellEditor) -> db::AssetId {
     scene
 }
 
-fn import_prefab(app: &mut CellEditor, source: &str, name: &str) -> db::AssetId {
+fn import_prefab(app: &mut CellEditor, source: &str) -> db::AssetId {
     let imported = app
         .project_controller
         .scene_import_glb(CUBE_GLB.to_vec(), source.into());
     settle(app, Some(imported));
-    let prefab = app.project_controller.scene_selected_prefab().unwrap();
-    let renamed = app.project_controller.handle(
-        "project",
-        ProjectExplorerAction::CommitRename {
-            key: prefab.to_string(),
-            name: name.into(),
-        },
-    );
-    settle(app, Some(renamed));
-    prefab
+    app.project_controller.scene_selected_prefab().unwrap()
+}
+
+fn prefab_directory(app: &CellEditor, prefab: db::AssetId) -> ProjectBrowserLocation {
+    let paths = resource_paths(app);
+    let (parent, _) = paths[&prefab].as_str().rsplit_once('/').unwrap();
+    ProjectBrowserLocation {
+        source_id: "project".into(),
+        entry_key: eui_project::entry_key(&cell_project::ProjectEntryRef::Folder {
+            path: db::AssetPath::new(parent).unwrap(),
+        }),
+    }
 }
 
 fn open_scene(app: &mut CellEditor, scene: db::AssetId) {
@@ -309,21 +283,20 @@ fn revision(app: &CellEditor) -> u64 {
 struct AuthorMark {
     published: u64,
     document: u64,
-    cursor: Option<cell_project::ProjectEditCursor>,
+    cursor: cell_project::ProjectEditCursor,
     history: cell_project::ProjectHistoryState,
 }
 
 fn author_mark(app: &CellEditor) -> AuthorMark {
     let snapshot = app.project_controller.scene_snapshot().unwrap();
-    #[cfg(feature = "memory-first-authoring")]
-    let cursor = {
-        let (session, _) = app.project_controller.project_settings_source().unwrap();
-        Some(session.edit_cursor().unwrap())
-    };
-    #[cfg(not(feature = "memory-first-authoring"))]
-    let cursor = None;
+    let (session, _) = app.project_controller.project_settings_source().unwrap();
+    let cursor = session.author_cursor().unwrap().unwrap();
+    assert_eq!(cursor.seq, snapshot.project_revision.value());
     AuthorMark {
-        published: snapshot.project_revision.value(),
+        published: app
+            .project_controller
+            .document_state_for_test()
+            .saved_through,
         document: snapshot.author_revision,
         cursor,
         history: app.project_controller.document_history_for_test(),
@@ -331,21 +304,12 @@ fn author_mark(app: &CellEditor) -> AuthorMark {
 }
 
 fn assert_author_advance(app: &CellEditor, before: &AuthorMark, edits: u64) {
-    assert_author_transition(app, before, before.document + edits, edits);
-}
-
-fn assert_author_transition(app: &CellEditor, before: &AuthorMark, document: u64, edits: u64) {
+    // Undo/Redo restore the scene contents under a new document revision.
     let after = author_mark(app);
-    assert_eq!(after.document, document);
-    match (before.cursor, after.cursor) {
-        (Some(before_cursor), Some(after_cursor)) => {
-            assert_eq!(after_cursor.session, before_cursor.session);
-            assert_eq!(after_cursor.seq, before_cursor.seq + edits);
-            assert_eq!(after.published, before.published);
-        }
-        (None, None) => assert_eq!(after.published, before.published + edits),
-        _ => panic!("author cursor availability changed during the gesture"),
-    }
+    assert_eq!(after.document, before.document + edits);
+    assert_eq!(after.cursor.session, before.cursor.session);
+    assert_eq!(after.cursor.seq, before.cursor.seq + edits);
+    assert_eq!(after.published, before.published);
 }
 
 fn drop_diagnostics(app: &CellEditor) -> String {
@@ -375,20 +339,9 @@ fn drop_diagnostics(app: &CellEditor) -> String {
 }
 
 fn assert_fully_published(app: &CellEditor) {
-    #[cfg(feature = "memory-first-authoring")]
-    {
-        let (session, _) = app.project_controller.project_settings_source().unwrap();
-        assert!(
-            session
-                .session_is_fully_published(
-                    session.manifest().project_id,
-                    session.edit_cursor().unwrap(),
-                )
-                .unwrap()
-        );
-    }
-    #[cfg(not(feature = "memory-first-authoring"))]
-    assert!(!app.project_controller.has_pending_publication());
+    let state = app.project_controller.document_state_for_test();
+    assert_eq!(state.saved_through, state.author);
+    assert!(!state.dirty && !state.save_in_flight && !state.publication_uncertain);
 }
 
 fn center(bounds: math::Rect) -> Vec2 {
@@ -538,6 +491,8 @@ fn assert_success(mode: ProjectBrowserViewMode) {
         .app
         .project_controller
         .hold_background_publication_for_test(true);
+    let first_directory = prefab_directory(&fixture.app, fixture.first_prefab);
+    show_directory(&mut fixture.app, &first_directory, mode);
     let settled_target = settle_drop_source(&mut fixture.app);
     let before = author_mark(&fixture.app);
     let paths = resource_paths(&fixture.app);
@@ -568,6 +523,7 @@ fn assert_success(mode: ProjectBrowserViewMode) {
         Some(&settled_target),
         "view-only Browser selection must preserve the settled Scene target"
     );
+    show_directory(&mut fixture.app, &fixture.directory, mode);
     let dropped = queued_drop(&mut fixture.app, fixture.second_prefab);
     let signal = dropped
         .actions
@@ -608,6 +564,7 @@ fn assert_success(mode: ProjectBrowserViewMode) {
     );
     // Restore A after interpretation, not by retaining an uninterpreted Widget event across
     // unrelated frames. The completed semantic intent still owns B's immutable entry.
+    show_directory(&mut fixture.app, &first_directory, mode);
     let selected = fixture.app.project_controller.handle(
         "project",
         ProjectExplorerAction::Select {
@@ -638,8 +595,7 @@ fn assert_success(mode: ProjectBrowserViewMode) {
     );
     assert!(!fixture.app.project_controller.has_pending_operation());
     assert!(!fixture.app.project_controller.has_pending_publication());
-    // Dispatch the original immutable B intent before unrelated complete frames
-    // can retire its lease. The original post-drop settle remains below.
+    // Dispatch B after navigating back to A, keeping the original target lease.
     fixture.app.handle_browser_action(intent);
     settle(&mut fixture.app, None);
     let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
@@ -698,7 +654,7 @@ fn assert_success(mode: ProjectBrowserViewMode) {
     let undone_history = fixture.app.project_controller.document_history_for_test();
     assert_eq!(undone_history.undo_len + 1, placed_history.undo_len);
     assert_eq!(undone_history.redo_len, placed_history.redo_len + 1);
-    assert_author_transition(&fixture.app, &placed_author, before.document, 1);
+    assert_author_advance(&fixture.app, &placed_author, 1);
     let undone_author = author_mark(&fixture.app);
 
     assert!(
@@ -721,7 +677,7 @@ fn assert_success(mode: ProjectBrowserViewMode) {
         .project_controller
         .handle("project", ProjectExplorerAction::Redo);
     settle(&mut fixture.app, Some(redone));
-    assert_author_transition(&fixture.app, &undone_author, placed_author.document, 1);
+    assert_author_advance(&fixture.app, &undone_author, 1);
     assert_eq!(
         fixture.app.project_controller.document_history_for_test(),
         placed_history

@@ -194,10 +194,7 @@ impl View {
         if let Some(gesture) = &mut self.interaction.gesture {
             match gesture {
                 Gesture::Node {
-                    start,
-                    position,
                     pointer: down,
-                    scale,
                     dragging,
                     value_click,
                     ..
@@ -207,7 +204,6 @@ impl View {
                         // 移动优先于点击/编辑，即使指针回到原处。
                         *value_click = None;
                         self.inline_editor.last_value_click = None;
-                        *position = *start + (point - *down) / *scale;
                     }
                 }
                 Gesture::Wire {
@@ -233,6 +229,7 @@ impl View {
                 }
                 Gesture::Disconnect { .. } | Gesture::DisconnectWire { .. } => {}
             }
+            self.update_node_drag_position(document, point);
             self.dirty = true;
             ctx.request_paint();
             ctx.stop_propagation();

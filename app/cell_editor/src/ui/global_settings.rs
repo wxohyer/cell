@@ -14,6 +14,7 @@ enum Category {
     Editor,
     Status,
     Accessibility,
+    Interaction,
     Render,
     Mcp,
 }
@@ -26,6 +27,7 @@ impl Category {
             "editor" => Some(Self::Editor),
             "status" => Some(Self::Status),
             "accessibility" => Some(Self::Accessibility),
+            "interaction" => Some(Self::Interaction),
             "render" => Some(Self::Render),
             "mcp" => Some(Self::Mcp),
             _ => None,
@@ -39,6 +41,7 @@ impl Category {
             Self::Editor => "editor",
             Self::Status => "status",
             Self::Accessibility => "accessibility",
+            Self::Interaction => "interaction",
             Self::Render => "render",
             Self::Mcp => "mcp",
         }
@@ -51,6 +54,7 @@ impl Category {
             Self::Editor => "编辑器",
             Self::Status => "状态栏",
             Self::Accessibility => "辅助功能",
+            Self::Interaction => "交互设置",
             Self::Render => "渲染",
             Self::Mcp => "MCP 自动化",
         }
@@ -59,7 +63,11 @@ impl Category {
     fn includes(self, category: Self) -> bool {
         self == Self::All
             || self == category
-            || (self == Self::Editor && matches!(category, Self::Status | Self::Accessibility))
+            || (self == Self::Editor
+                && matches!(
+                    category,
+                    Self::Status | Self::Accessibility | Self::Interaction
+                ))
     }
 }
 
@@ -83,6 +91,8 @@ fn render_quality_matches_query(query: &str) -> bool {
 enum Preference {
     Fps,
     Accessibility,
+    BlueprintNodeGuides,
+    BlueprintNodeSnapping,
     UiRealtime,
     SceneRealtime,
     UiOffscreen,
@@ -96,6 +106,8 @@ impl Preference {
         match self {
             Self::Fps => preferences.show_status_fps,
             Self::Accessibility => preferences.native_accessibility,
+            Self::BlueprintNodeGuides => preferences.blueprint_node_guides,
+            Self::BlueprintNodeSnapping => preferences.blueprint_node_snapping,
             Self::UiRealtime => preferences.ui_realtime_rendering,
             Self::SceneRealtime => preferences.scene_realtime_rendering,
             Self::UiOffscreen => preferences.ui_offscreen_rendering,
@@ -109,6 +121,8 @@ impl Preference {
         *match self {
             Self::Fps => &mut preferences.show_status_fps,
             Self::Accessibility => &mut preferences.native_accessibility,
+            Self::BlueprintNodeGuides => &mut preferences.blueprint_node_guides,
+            Self::BlueprintNodeSnapping => &mut preferences.blueprint_node_snapping,
             Self::UiRealtime => &mut preferences.ui_realtime_rendering,
             Self::SceneRealtime => &mut preferences.scene_realtime_rendering,
             Self::UiOffscreen => &mut preferences.ui_offscreen_rendering,
@@ -167,7 +181,7 @@ impl Setting {
     }
 }
 
-const SETTINGS: [Setting; 8] = [
+const SETTINGS: [Setting; 10] = [
     Setting {
         preference: Preference::Fps,
         key: "fps",
@@ -184,6 +198,24 @@ const SETTINGS: [Setting; 8] = [
         title: "启用原生无障碍",
         description: "允许屏幕阅读器读取编辑器的界面结构与控件状态。",
         aliases: "voiceover screen reader accessibility macOS 重启",
+        mode: None,
+    },
+    Setting {
+        preference: Preference::BlueprintNodeGuides,
+        key: "blueprint-node-guides",
+        category: Category::Interaction,
+        title: "蓝图节点参考线",
+        description: "拖动蓝图节点时，显示与其他节点对齐的参考线。",
+        aliases: "blueprint node drag alignment guides 辅助线 对齐线 拖拽",
+        mode: None,
+    },
+    Setting {
+        preference: Preference::BlueprintNodeSnapping,
+        key: "blueprint-node-snapping",
+        category: Category::Interaction,
+        title: "蓝图节点吸附",
+        description: "拖动蓝图节点接近对齐位置时，自动吸附到该位置。",
+        aliases: "blueprint node drag alignment snap snapping 自动对齐 拖拽",
         mode: None,
     },
     Setting {
@@ -344,6 +376,8 @@ impl GlobalSettingsIds {
             sixth,
             seventh,
             eighth,
+            ninth,
+            tenth,
         ] = &SETTINGS;
         Ok(Self {
             modal: id("modal")?,
@@ -386,6 +420,8 @@ impl GlobalSettingsIds {
                 row(sixth)?,
                 row(seventh)?,
                 row(eighth)?,
+                row(ninth)?,
+                row(tenth)?,
             ],
             mcp_info: McpInfoIds {
                 visibility: id("mcp-info-visible")?,
@@ -742,9 +778,22 @@ impl CellEditor {
         }
     }
 
+    pub(super) fn sync_blueprint_interaction_preferences(&self) {
+        let preferences = &self.global_settings.preferences;
+        self.blueprint_views.set_node_alignment(
+            preferences.blueprint_node_guides,
+            preferences.blueprint_node_snapping,
+        );
+    }
+
+    pub(super) fn install_global_preferences(&mut self, preferences: GlobalPreferences) {
+        self.global_settings.preferences = preferences;
+        self.sync_blueprint_interaction_preferences();
+    }
+
     fn present_global_settings(&mut self, preferences: GlobalPreferences) {
+        self.install_global_preferences(preferences);
         let state = &mut self.global_settings;
-        state.preferences = preferences;
         state.category = Category::All;
         state.modified_only = false;
         state.query.clear();
@@ -901,7 +950,7 @@ impl CellEditor {
         match result {
             Ok(preferences) => {
                 self.apply_global_appearance_preference(preferences.appearance);
-                self.global_settings.preferences = preferences;
+                self.install_global_preferences(preferences);
                 self.global_settings.notice = if self.global_settings.restart_pending() {
                     "已保存 · 有更改将在重启后生效"
                 } else if restored_card.is_some() {
@@ -946,7 +995,7 @@ impl CellEditor {
         match result {
             Ok(preferences) => {
                 self.apply_global_rendering_preferences(&preferences);
-                self.global_settings.preferences = preferences;
+                self.install_global_preferences(preferences);
                 self.global_settings.notice = if self.global_settings.restart_pending() {
                     "已保存 · 有更改将在重启后生效"
                 } else if restored_control.is_some() {
@@ -994,7 +1043,7 @@ impl CellEditor {
                 self.set_status_fps_visible(preferences.show_status_fps);
                 self.apply_global_rendering_preferences(&preferences);
                 self.apply_global_mcp_preferences(&preferences);
-                self.global_settings.preferences = preferences;
+                self.install_global_preferences(preferences);
                 self.global_settings.notice = if self.global_settings.restart_pending() {
                     "已保存 · 有更改将在重启后生效"
                 } else if restored_switch.is_some() {
@@ -1155,7 +1204,7 @@ mod tests {
         });
         let ids = app.ids.global_settings;
         app.runtime_mut().render(Vec2::new(1440.0, 900.0));
-        assert_eq!(visible_settings(&app).len(), 8);
+        assert_eq!(visible_settings(&app).len(), SETTINGS.len());
 
         let search = |query: &str| {
             UiAction::new(ids.search, UiActionKind::ValueChanged)
@@ -1191,6 +1240,67 @@ mod tests {
             scene.with_widget(ids.modal, |widget| widget.visibility()),
             Some(eui::WidgetVisibility::Collapsed)
         );
+    }
+
+    #[test]
+    fn global_settings_interaction_switches_filter_and_restore_independently() {
+        let mut app = CellEditor::new();
+        let ids = app.ids.global_settings;
+        let mut preferences = GlobalPreferences::default();
+        let guides = "blueprint-node-guides";
+        let snapping = "blueprint-node-snapping";
+        let interaction = UiAction::new(ids.navigation, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::Text("interaction".into())),
+            },
+        );
+        let modified = UiAction::new(ids.filter, UiActionKind::ValueChanged)
+            .with_value(UiActionValue::Bool(true));
+        for (show, snap) in [(true, false), (true, true), (false, true), (false, false)] {
+            Preference::BlueprintNodeGuides.set(&mut preferences, show);
+            Preference::BlueprintNodeSnapping.set(&mut preferences, snap);
+            app.present_global_settings(preferences.clone());
+            assert!(app.handle_global_settings_action(&interaction));
+            assert_eq!(visible_settings(&app), [guides, snapping]);
+            let scene = app.declarative.runtime().scene();
+            let mut changed = Vec::new();
+            for (key, checked, is_modified) in [(guides, show, !show), (snapping, snap, snap)] {
+                let index = SETTINGS.iter().position(|s| s.key == key).unwrap();
+                let row = ids.rows[index];
+                assert_eq!(
+                    scene.with_widget(row.switch, |w| w
+                        .as_any()
+                        .downcast_ref::<Switch>()
+                        .unwrap()
+                        .checked()),
+                    Some(checked)
+                );
+                assert_eq!(
+                    scene.with_widget(row.restore_visibility, |w| w.visibility()),
+                    Some(if is_modified {
+                        eui::WidgetVisibility::Visible
+                    } else {
+                        eui::WidgetVisibility::Collapsed
+                    })
+                );
+                if is_modified {
+                    changed.push(key);
+                }
+            }
+            assert!(app.handle_global_settings_action(&modified));
+            assert_eq!(visible_settings(&app), changed);
+        }
+        app.present_global_settings(GlobalPreferences::default());
+        for (query, expected) in [("编辑器 参考线", guides), ("交互 吸附", snapping)] {
+            assert!(
+                app.handle_global_settings_action(
+                    &UiAction::new(ids.search, UiActionKind::ValueChanged)
+                        .with_value(UiActionValue::Text(query.into()))
+                )
+            );
+            assert_eq!(visible_settings(&app), [expected]);
+        }
     }
 
     #[test]

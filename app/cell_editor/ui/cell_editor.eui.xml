@@ -249,6 +249,7 @@
                 <TreeNode key="editor" label="编辑器" expanded="true">
                   <TreeNode key="status" label="状态栏"/>
                   <TreeNode key="accessibility" label="辅助功能"/>
+                  <TreeNode key="interaction" label="交互设置"/>
                 </TreeNode>
                 <TreeNode key="render" label="渲染" icon-ref="cell/editor/view-trace"/>
                 <TreeNode key="mcp" label="MCP 自动化" icon-ref="cell/editor/mcp"/>
@@ -340,6 +341,52 @@
                             <Tooltip title="恢复默认" placement="top"><Button id="global-settings-accessibility-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
                           </Visibility>
                           <Switch slot-cross-align="center" id="global-settings-accessibility" class="ce-global-switch"/>
+                        </HBox>
+                      </HBox>
+                    </VBox>
+                  </Visibility>
+                  <Visibility id="global-settings-blueprint-node-guides-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="12 8 12 0" spacing="8" slot-cross-align="stretch">
+                        <Visibility id="global-settings-blueprint-node-guides-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-blueprint-node-guides-category-visible"><Label id="global-settings-blueprint-node-guides-category" class="ce-global-category"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-blueprint-node-guides-title" class="ce-global-row-title"/>
+                          </HBox>
+                          <Typography id="global-settings-blueprint-node-guides-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch"/>
+                        </VBox>
+                        <HBox padding="0" spacing="7">
+                          <Visibility id="global-settings-blueprint-node-guides-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-blueprint-node-guides-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <Switch slot-cross-align="center" id="global-settings-blueprint-node-guides" class="ce-global-switch"/>
+                        </HBox>
+                      </HBox>
+                    </VBox>
+                  </Visibility>
+                  <Visibility id="global-settings-blueprint-node-snapping-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="12 8 12 0" spacing="8" slot-cross-align="stretch">
+                        <Visibility id="global-settings-blueprint-node-snapping-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-blueprint-node-snapping-category-visible"><Label id="global-settings-blueprint-node-snapping-category" class="ce-global-category"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-blueprint-node-snapping-title" class="ce-global-row-title"/>
+                          </HBox>
+                          <Typography id="global-settings-blueprint-node-snapping-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch"/>
+                        </VBox>
+                        <HBox padding="0" spacing="7">
+                          <Visibility id="global-settings-blueprint-node-snapping-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-blueprint-node-snapping-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <Switch slot-cross-align="center" id="global-settings-blueprint-node-snapping" class="ce-global-switch"/>
                         </HBox>
                       </HBox>
                     </VBox>

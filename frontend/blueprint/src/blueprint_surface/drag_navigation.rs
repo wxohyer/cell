@@ -1,6 +1,36 @@
 //! 画布拖动期间的视野跟随和对齐参考。只更新手势草稿及相机。
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct NodeAlignment {
+    guides: bool,
+    pub(super) snapping: bool,
+}
+
+impl Default for NodeAlignment {
+    fn default() -> Self {
+        Self {
+            guides: true,
+            snapping: false,
+        }
+    }
+}
+
+impl BlueprintViews {
+    /// 设置节点拖动时的参考线和吸附，仅作用于视图。
+    pub fn set_node_alignment(&self, guides: bool, snapping: bool) {
+        self.state.borrow_mut().node_alignment = NodeAlignment { guides, snapping };
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Guide {
+    correction: f32,
+    at: f32,
+    lo: f32,
+    hi: f32,
+}
+
 fn speed(at: f32, min: f32, max: f32) -> f32 {
     let zone = ((max - min) * 0.15).min(36.);
     if !at.is_finite() || zone <= 0. || at < min - zone || at > max + zone {
@@ -78,36 +108,74 @@ impl View {
             }
         }
         self.camera.pan += delta;
+        if self.state.borrow().node_alignment.snapping {
+            let document = self.state.borrow().author.document.clone();
+            if let (Some(d), Some(point)) = (document, self.interaction.edge_pointer) {
+                self.update_node_drag_position(&d, point);
+            }
+        }
         true
     }
 
-    pub(super) fn paint_alignment_guides(
+    // 每次从原始指针位移重算，避免吸附误差随移动或边缘滚动累积。
+    pub(super) fn update_node_drag_position(&mut self, d: &BlueprintEditor, point: Vec2) {
+        let Some(Gesture::Node {
+            start,
+            pointer,
+            origin,
+            scale,
+            position,
+            dragging,
+            ..
+        }) = &mut self.interaction.gesture
+        else {
+            return;
+        };
+        let delta = point - *pointer;
+        if !*dragging && delta.length_squared() < 16. {
+            return;
+        }
+        let (origin, scale) = (*origin, *scale);
+        *position = *start + delta / scale;
+        if delta == Vec2::ZERO || !self.state.borrow().node_alignment.snapping {
+            return;
+        }
+        let guides = self.alignment_guides(d, origin, scale);
+        if let Some(Gesture::Node { position, .. }) = &mut self.interaction.gesture {
+            for (axis, guide) in guides.into_iter().enumerate() {
+                if let Some(g) = guide {
+                    position[axis] += g.correction / scale;
+                }
+            }
+        }
+    }
+
+    fn alignment_guides(
         &self,
-        r: &mut Renderer,
         d: &BlueprintEditor,
         origin: Vec2,
         scale: f32,
-    ) {
+    ) -> [Option<Guide>; 2] {
+        let mut best: [Option<Guide>; 2] = [None; 2];
         let Some(Gesture::Node {
             node,
             others,
             start,
             position,
             duplicate,
-            dragging: true,
             ..
         }) = &self.interaction.gesture
         else {
-            return;
+            return best;
         };
-        let Some(n) = d.node(*node) else { return };
+        let Some(n) = d.node(*node) else { return best };
         let offset = if *duplicate {
             (*position - *start) * scale
         } else {
             Vec2::ZERO
         };
         let moving = self.node_rect(n, origin + offset, scale);
-        let mut best = [None; 2];
+
         for other in &d.nodes {
             if !*duplicate && (other.id == *node || others.contains_key(&other.id)) {
                 continue;
@@ -130,11 +198,16 @@ impl View {
                     for target in anchors(fixed, axis) {
                         let distance = (at - target).abs();
                         if distance <= 3.
-                            && best[axis].is_none_or(|(old, _, a, b)| {
-                                (distance, span.1 - span.0) < (old, b - a)
+                            && best[axis].is_none_or(|g| {
+                                (distance, span.1 - span.0) < (g.correction.abs(), g.hi - g.lo)
                             })
                         {
-                            best[axis] = Some((distance, target, span.0, span.1));
+                            best[axis] = Some(Guide {
+                                correction: target - at,
+                                at: target,
+                                lo: span.0,
+                                hi: span.1,
+                            });
                         }
                     }
                 }
@@ -162,14 +235,38 @@ impl View {
                 let distance = (a.y - b.y).abs();
                 if distance <= 3.
                     && contains(self.bounds, b)
-                    && best[1].is_none_or(|(old, ..)| distance <= old)
+                    && best[1].is_none_or(|g| distance <= g.correction.abs())
                 {
-                    best[1] = Some((distance, b.y, a.x.min(b.x), a.x.max(b.x)));
+                    best[1] = Some(Guide {
+                        correction: b.y - a.y,
+                        at: b.y,
+                        lo: a.x.min(b.x),
+                        hi: a.x.max(b.x),
+                    });
                 }
             }
         }
+        best
+    }
+
+    pub(super) fn paint_alignment_guides(
+        &self,
+        r: &mut Renderer,
+        d: &BlueprintEditor,
+        origin: Vec2,
+        scale: f32,
+    ) {
+        if !self.state.borrow().node_alignment.guides
+            || !matches!(
+                self.interaction.gesture,
+                Some(Gesture::Node { dragging: true, .. })
+            )
+        {
+            return;
+        }
+        let best = self.alignment_guides(d, origin, scale);
         for (axis, guide) in best.into_iter().enumerate() {
-            let Some((_, at, lo, hi)) = guide else {
+            let Some(Guide { at, lo, hi, .. }) = guide else {
                 continue;
             };
             let point = |u, v| {

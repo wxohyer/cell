@@ -252,6 +252,7 @@ struct WidgetReferenceState {
 /// 蓝图各视图共用的展示协调状态，包含只读图投影、选择、草稿和意图队列；作品权威仍归 ProjectSession。
 #[derive(Default)]
 struct State {
+    node_alignment: drag_navigation::NodeAlignment,
     variable_declaration: Option<(BlueprintEditContext, NodeId)>,
     sequence_advisory: RefCell<sequence_advisory::CachedAdvisory>,
     debug_surface: DebugSurfaceState,

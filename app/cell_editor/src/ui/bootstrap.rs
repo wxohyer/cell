@@ -477,6 +477,7 @@ impl CellEditor {
         app.set_status_fps_visible(preferences.show_status_fps);
         app.apply_global_rendering_preferences(&preferences);
         app.global_settings.record_startup_preferences(&preferences);
+        app.install_global_preferences(preferences);
         app.restore_project_panel(restored_browser_state.as_ref());
         app.declarative.runtime_mut().scene_mut().with_widget_mut(
             app.ids.primary_side_bar,

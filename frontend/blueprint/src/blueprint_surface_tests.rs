@@ -1703,6 +1703,45 @@ mod tests {
     }
 
     #[test]
+    fn node_drag_snapping_is_independent_of_guides_and_uses_release_point() {
+        for guides in [false, true] {
+            for snap in [false, true] {
+                let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+                views.set_node_alignment(guides, snap);
+                let g = views.canvas_geometry().unwrap();
+                let p = graph.node(first).unwrap().position;
+                // 用对方底边对齐移动节点顶边，避免异高节点的中线或底边也进入阈值。
+                let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+                let peer = graph.node(second).unwrap();
+                let target = peer.position.y + view.node_size(peer).y;
+                let start = g.origin + (p + Vec2::new(30., 14.)) * g.scale;
+                let at = |dy| start + Vec2::new(50., (target - p.y) * g.scale + dy);
+                pointer_event(&mut scene, start, PointerEventKind::Down, false);
+                for dy in [2., 6., -2.] {
+                    pointer_event(&mut scene, at(dy), PointerEventKind::Move, false);
+                    let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+                    let y = view.node_position(graph.node(first).unwrap()).y;
+                    let expected = if snap && dy.abs() <= 3. { 0. } else { dy };
+                    assert!(
+                        ((y - target) * g.scale - expected).abs() < 0.01,
+                        "guides={guides} snap={snap} dy={dy} y={y} target={target} scale={}",
+                        g.scale
+                    );
+                    assert!(views.take_edit_actions().is_empty());
+                }
+                pointer_event(&mut scene, at(1.), PointerEventKind::Up, false);
+                let actions = views.take_edit_actions();
+                assert_eq!(actions.len(), 1);
+                let BlueprintEditKind::Move { position, .. } = actions[0].kind else {
+                    panic!("expected node move");
+                };
+                let expected = if snap { 0. } else { 1. };
+                assert!(((position.y - target) * g.scale - expected).abs() < 0.01);
+            }
+        }
+    }
+
+    #[test]
     fn node_drag_emits_only_at_release_and_cancel_restores_snapshot() {
         let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
         let geometry = views.canvas_geometry().unwrap();

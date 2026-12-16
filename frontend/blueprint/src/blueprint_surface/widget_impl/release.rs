@@ -33,6 +33,7 @@ impl View {
             ctx.stop_propagation();
             return;
         }
+        self.update_node_drag_position(document, point);
         if let Some(gesture) = self.interaction.gesture.take() {
             self.vfx.end_node_grab();
             ctx.set_cursor_icon(eui::CursorIcon::Default);
@@ -108,13 +109,18 @@ impl View {
                 start,
                 others,
                 pointer: down,
+                position,
                 scale,
                 dragging,
                 value_click,
                 ..
             } => {
                 let delta = point - down;
-                let position = start + delta / scale;
+                let offset = if self.state.borrow().node_alignment.snapping {
+                    position - start
+                } else {
+                    delta / scale
+                };
                 if dragging || delta.length_squared() >= 16. {
                     self.inline_editor.last_value_click = None;
                     (position != start && position.x.is_finite() && position.y.is_finite()).then(
@@ -124,7 +130,7 @@ impl View {
                                     nodes: std::iter::once(node)
                                         .chain(others.into_keys())
                                         .collect(),
-                                    offset: delta / scale,
+                                    offset,
                                 };
                             }
                             if others.is_empty()
@@ -136,10 +142,7 @@ impl View {
                             node_move_kind(
                                 node,
                                 position,
-                                others
-                                    .into_iter()
-                                    .map(|(id, p)| (id, p + delta / scale))
-                                    .collect(),
+                                others.into_iter().map(|(id, p)| (id, p + offset)).collect(),
                             )
                         },
                     )

@@ -191,6 +191,8 @@ impl CellEditor {
                 &mut self.blueprint_views,
             )
             .expect("Blueprint Inspector rows must reconcile");
+        // 切换文档或打开资源内的蓝图时，检查器会重新绑定当前画布。
+        self.sync_blueprint_interaction_preferences();
         drop(inspector_observation);
         self.authoring_observations
             .after_refresh(&self.project_controller, &self.editor_documents);

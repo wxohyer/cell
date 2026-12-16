@@ -166,6 +166,8 @@ pub(crate) struct GlobalPreferences {
     pub appearance: Appearance,
     pub native_accessibility: bool,
     pub show_status_fps: bool,
+    pub blueprint_node_guides: bool,
+    pub blueprint_node_snapping: bool,
     pub render_quality: RenderQuality,
     pub ui_realtime_rendering: bool,
     pub scene_realtime_rendering: bool,
@@ -181,6 +183,8 @@ impl Default for GlobalPreferences {
             appearance: Appearance::Default,
             native_accessibility: true,
             show_status_fps: false,
+            blueprint_node_guides: true,
+            blueprint_node_snapping: false,
             render_quality: RenderQuality::High,
             ui_realtime_rendering: false,
             scene_realtime_rendering: false,
@@ -352,6 +356,31 @@ mod tests {
                 assert_eq!(saved.native_accessibility, native_accessibility);
                 assert_eq!(saved.show_status_fps, show_status_fps);
             }
+        }
+    }
+
+    #[test]
+    fn blueprint_node_alignment_overrides_round_trip_independently() {
+        let store = cell_storage::MemoryStorage::default();
+        let path = GlobalPreferences::path();
+        let ctx = OperationContext::default();
+        store
+            .write_atomic(&path, br#"{"show_status_fps":true}"#, &ctx)
+            .unwrap();
+        let mut preferences = GlobalPreferences::read(&store).unwrap();
+        assert!(preferences.blueprint_node_guides);
+        assert!(!preferences.blueprint_node_snapping);
+
+        for (guides, snapping) in [(false, false), (false, true), (true, true), (true, false)] {
+            preferences.blueprint_node_guides = guides;
+            preferences.blueprint_node_snapping = snapping;
+            preferences.write(&store).unwrap();
+            assert_eq!(GlobalPreferences::read(&store).unwrap(), preferences);
+            let saved: serde_json::Value =
+                serde_json::from_slice(&store.read(&path, &ctx).unwrap()).unwrap();
+            assert_eq!(saved.get("blueprint_node_guides").is_some(), !guides);
+            assert_eq!(saved.get("blueprint_node_snapping").is_some(), snapping);
+            assert_eq!(saved["show_status_fps"], true);
         }
     }
 

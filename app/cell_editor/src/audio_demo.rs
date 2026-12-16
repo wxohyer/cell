@@ -39,7 +39,7 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const SAMPLE_RATE: u32 = 48_000;
+use crate::audio_preview::synthesis::{SAMPLE_RATE, wav};
 
 /// Generate, save and reopen `projects/Audio_Source_Demo.cell` in a chosen output
 /// directory. Existing projects are rejected. A failed new project is left intact
@@ -804,30 +804,6 @@ fn verify_demo(
     Ok(())
 }
 
-fn wav(channels: u16, seconds: f64, sample: impl Fn(usize, u16) -> f64) -> Vec<u8> {
-    let frames = (seconds * SAMPLE_RATE as f64) as usize;
-    let data_bytes = (frames * channels as usize * 2) as u32;
-    let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
-    bytes.extend_from_slice(b"RIFF");
-    bytes.extend_from_slice(&(36 + data_bytes).to_le_bytes());
-    bytes.extend_from_slice(b"WAVEfmt ");
-    bytes.extend_from_slice(&16u32.to_le_bytes());
-    bytes.extend_from_slice(&1u16.to_le_bytes());
-    bytes.extend_from_slice(&channels.to_le_bytes());
-    bytes.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
-    bytes.extend_from_slice(&(SAMPLE_RATE * channels as u32 * 2).to_le_bytes());
-    bytes.extend_from_slice(&(channels * 2).to_le_bytes());
-    bytes.extend_from_slice(&16u16.to_le_bytes());
-    bytes.extend_from_slice(b"data");
-    bytes.extend_from_slice(&data_bytes.to_le_bytes());
-    for frame in 0..frames {
-        for channel in 0..channels {
-            let value = (sample(frame, channel).clamp(-1., 1.) * i16::MAX as f64).round() as i16;
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-    bytes
-}
 fn bell_wav() -> Vec<u8> {
     wav(1, 0.65, |frame, _| {
         let t = frame as f64 / SAMPLE_RATE as f64;

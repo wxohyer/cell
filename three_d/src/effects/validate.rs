@@ -129,6 +129,14 @@ impl EffectAsset {
             if let Some(fire) = system.fire() {
                 self.anchor(&fire.anchor)?;
                 fire.validate()?;
+                if let Some(cue) = &fire.cue {
+                    require(
+                        cue.tick
+                            .checked_add(cue.duration_ticks)
+                            .is_some_and(|end| end <= self.duration_ticks),
+                        "fire cue exceeds duration",
+                    )?;
+                }
                 if let Some(ramp) = fire.color_ramp {
                     self.window(ramp.window)?;
                 }

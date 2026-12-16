@@ -424,6 +424,7 @@ impl CellEditor {
             audio_picker: crate::image_file_picker::ImagePicker::audio(),
             audio_device: crate::audio_device::AudioDevice::shared(),
             audio_preview: Default::default(),
+            effect_cue_label: None,
             audio_inspector: Default::default(),
             #[cfg(target_arch = "wasm32")]
             project_import_picker: Default::default(),

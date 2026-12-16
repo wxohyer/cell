@@ -137,3 +137,7 @@ cargo test --locked -p asset_preview --lib mixed_preview_renders -- --include-ig
 
 重点检查连续 Draft/一次 Apply、取消、基线与权限退休、Unknown 核实和资源闭包保持。
 领域正反 Diff 与无变化由 `scene_editor` 测试覆盖；CPU 测试不代替 GUI/GPU 验收。
+
+### 烟火预览提示与受光
+
+工作台按特效时钟读取烟火系统的可选 cue。tick 是提示起点，duration_ticks 是持续时间，label 是提示文字，volume 控制电弧声响度（0 到 1）。正常播放越过起点时触发一次声音，暂停和拖动时间轴不重播音效。提示和声音由编辑器预览提供。开启「照亮场景」的可见烟火系统可以照亮视口中的参考模型。

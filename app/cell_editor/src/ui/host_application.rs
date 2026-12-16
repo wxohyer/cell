@@ -655,8 +655,25 @@ impl EuiApplication for CellEditor {
             _ => {}
         }
         if self.editor_area_visible() {
-            self.editor_documents
-                .gpu_frame_presented(self.declarative.runtime().scene().is_window_focused());
+            use crate::audio_preview::cue;
+            let focused = self.declarative.runtime().scene().is_window_focused();
+            let before = self
+                .editor_documents
+                .active_effect()
+                .filter(|effect| {
+                    focused && !self.application_run_ui.running() && effect.live_fire_playing()
+                })
+                .and_then(cue::tick);
+            self.editor_documents.gpu_frame_presented(focused);
+            if let Some(before) = before
+                && let Some(effect) = self.editor_documents.active_effect()
+                && let Some(volume) = cue::volume(effect, before)
+                && let Err(error) =
+                    self.audio_preview
+                        .play_arc(&self.audio_device, effect.viewport, volume)
+            {
+                self.set_status_left(format!("特效提示音播放失败：{error}"));
+            }
         }
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             if let Some(effect) = &mut live.effect_presentation {

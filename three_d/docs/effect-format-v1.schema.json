@@ -2413,6 +2413,17 @@
     "fireSimulation": {
       "type": "object",
       "properties": {
+        "cue": {
+          "type": "object",
+          "properties": {
+            "tick": { "type": "integer", "minimum": 0, "maximum": 7199 },
+            "duration_ticks": { "type": "integer", "minimum": 1, "maximum": 7200 },
+            "label": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "volume": { "type": "number", "minimum": 0, "maximum": 1 }
+          },
+          "required": ["tick", "duration_ticks", "label", "volume"],
+          "additionalProperties": false
+        },
         "color_ramp": {
           "type": "object",
           "properties": {

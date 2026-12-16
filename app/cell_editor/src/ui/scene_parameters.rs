@@ -173,6 +173,9 @@ impl CellEditor {
             (!self.application_run_ui.running())
                 .then(|| self.audio_asset_version())
                 .flatten(),
+            self.editor_documents
+                .active_effect()
+                .map(|view| view.viewport),
             listener,
         ) {
             Ok(true) => self.set_status_left("声音试听已结束".into()),

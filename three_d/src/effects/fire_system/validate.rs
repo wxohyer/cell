@@ -19,6 +19,14 @@ fn pose(position: [f32; 3], rotation: [f32; 3]) -> AssetResult<()> {
 
 impl FireSimulationDefinition {
     pub fn validate(&self) -> AssetResult<()> {
+        if let Some(cue) = &self.cue {
+            require(
+                cue.duration_ticks > 0
+                    && text_valid(&cue.label, 128)
+                    && (0.0..=1.).contains(&cue.volume),
+                "invalid fire cue",
+            )?;
+        }
         if let Some(ramp) = self.color_ramp {
             require(
                 ramp.window[0] < ramp.window[1]

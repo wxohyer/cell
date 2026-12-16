@@ -9,6 +9,7 @@
 | 启动或打包应用 | [快速开始](../README.md#快速开始) · [桌面与 Web](development/desktop-and-web.md) |
 | 编辑、运行或用命令操作作品 | [Cell Editor](../app/cell_editor/README.md) · [CLI](../app/cell_editor_cli/README.md) · [Cell 运行器](../app/cell/README.md) |
 | 使用控制流或 Timeline | [蓝图工作流](../app/cell_editor/docs/workbench-workflows.md#蓝图) · [Timeline 取样和编辑](architecture/blueprint-timeline.md) |
+| 规划特效编辑器 | [资源树、路径动画与四冲程演示实施计划](product/effect-editor-implementation-plan.md) |
 | 使用特效蓝图 | [首版验收](architecture/fx-blueprint-first-pass.md) · [特效蓝图设计](architecture/fx-blueprint-design.md) |
 | 接入 Blueprint 函数库 | [导入与使用](../app/cell_editor/docs/blueprint-function-library-quickstart.md) · [SDK](../blueprint_function/README.md) |
 | 验证修改 | [构建与验证](development/build-and-test.md) · [调试与性能](development/debugging-and-performance.md) |

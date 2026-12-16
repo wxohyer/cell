@@ -27,7 +27,7 @@ impl ProjectDocumentResourceImport {
     }
 
     /// Resolve a preview source through the same extension registry as ImportFiles.
-    /// Only image and Gaussian payloads can be published without a domain conversion.
+    /// Image, audio and Gaussian payloads can be published without a domain conversion.
     pub fn raw_preview_source(
         file: crate::ProjectImportFile,
         destination: &crate::ProjectEntryRef,
@@ -38,6 +38,7 @@ impl ProjectDocumentResourceImport {
         let kind = crate::transaction::imported_kind(&file.name);
         let message = match &kind {
             AssetKind::Image => "Import image source",
+            AssetKind::Audio => "Import audio source",
             AssetKind::Custom(name) if name == "gaussian-splat" => "Import Gaussian source",
             _ => return Err(unsupported("unsupported raw preview source extension")),
         };

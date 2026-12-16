@@ -173,44 +173,17 @@ impl ProjectController {
         let Some(session) = self.session.clone() else {
             return outcome("未打开项目");
         };
+        if session.document_session().is_some() {
+            return self.import_document_preview_files_checked(
+                destination,
+                selected.files,
+                "导入声音",
+                validate_audio_files,
+            );
+        }
         self.dispatch_task(
             move || async move {
-                let validate = (|| -> Result<(), String> {
-                    let mut decoded = 0u64;
-                    let mut encoded = 0u64;
-                    for file in &selected.files {
-                        encoded = match encoded.checked_add(file.bytes.len() as u64) {
-                            Some(n) => n,
-                            None => return Err("声音输入预算溢出".into()),
-                        };
-                        if encoded > 128 * 1024 * 1024 {
-                            return Err("声音输入批次超过 128 MiB".into());
-                        }
-                        let extension = file
-                            .name
-                            .rsplit('.')
-                            .next()
-                            .unwrap_or("")
-                            .to_ascii_lowercase();
-                        if !matches!(extension.as_str(), "wav" | "mp3" | "ogg") {
-                            return Err("请选择 WAV、MP3 或 OGG 声音".into());
-                        }
-                        match cell_audio::decode_clip(Arc::from(file.bytes.as_slice())) {
-                            Ok(clip) => {
-                                decoded =
-                                    match decoded.checked_add(clip.metadata.decoded_bytes as u64) {
-                                        Some(n) => n,
-                                        None => return Err("声音解码预算溢出".into()),
-                                    };
-                                if decoded > 256 * 1024 * 1024 {
-                                    return Err("声音批次解码后超过 256 MiB".into());
-                                }
-                            }
-                            Err(error) => return Err(format!("声音 {} 无效：{error}", file.name)),
-                        }
-                    }
-                    Ok(())
-                })();
+                let validate = validate_audio_files(&selected.files);
                 if let Err(error) = validate {
                     return ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(error));
                 }
@@ -235,4 +208,40 @@ impl ProjectController {
             "正在验证并导入声音…".into(),
         )
     }
+}
+
+fn validate_audio_files(files: &[cell_project::ProjectImportFile]) -> Result<(), String> {
+    let mut decoded = 0u64;
+    let mut encoded = 0u64;
+    for file in files {
+        encoded = match encoded.checked_add(file.bytes.len() as u64) {
+            Some(n) => n,
+            None => return Err("声音输入预算溢出".into()),
+        };
+        if encoded > 128 * 1024 * 1024 {
+            return Err("声音输入批次超过 128 MiB".into());
+        }
+        let extension = file
+            .name
+            .rsplit('.')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !matches!(extension.as_str(), "wav" | "mp3" | "ogg") {
+            return Err("请选择 WAV、MP3 或 OGG 声音".into());
+        }
+        match cell_audio::decode_clip(Arc::from(file.bytes.as_slice())) {
+            Ok(clip) => {
+                decoded = match decoded.checked_add(clip.metadata.decoded_bytes as u64) {
+                    Some(n) => n,
+                    None => return Err("声音解码预算溢出".into()),
+                };
+                if decoded > 256 * 1024 * 1024 {
+                    return Err("声音批次解码后超过 256 MiB".into());
+                }
+            }
+            Err(error) => return Err(format!("声音 {} 无效：{error}", file.name)),
+        }
+    }
+    Ok(())
 }

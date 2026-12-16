@@ -1028,7 +1028,7 @@ fn intake_effect_project_roundtrip() {
         let f=|k:&str,v:f32|std::env::var(k).ok().and_then(|s|s.parse::<f32>().ok()).unwrap_or(v);
         use eui_components::{ViewportDirection,ViewportNavigationAction,ImageViewportAction};
         let vp=view.viewport;
-        for a in [ViewportNavigationAction::LookFrom(ViewportDirection::Front).to_ui(vp),
+        for a in [ViewportNavigationAction::LookFrom(ViewportDirection::Right).to_ui(vp),
             ImageViewportAction::Pan(math::Vec2::new(f("FX_X",55.),f("FX_Y",72.))).to_ui(vp),
             ImageViewportAction::Wheel(math::Vec2::new(0.,-f("FX_Z",395.))).to_ui(vp)] {
             view.action(&mut app.declarative,&mut app.project_controller,effect,&a).unwrap();

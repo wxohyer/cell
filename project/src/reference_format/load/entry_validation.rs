@@ -560,22 +560,10 @@ impl<S: AsyncStorage> Images<'_, S> {
                         .await?;
                 db::validate_catalog(&original_catalog).map_err(io)?;
                 verify_settings_catalog_source(&original_catalog, &self.state.catalog)?;
-                let (old, _) = read_folders(
-                    self.storage,
-                    self.project,
-                    Some(before),
-                    &original_catalog,
-                    b,
-                )
-                .await?;
-                let (new, _) = read_folders(
-                    self.storage,
-                    self.project,
-                    Some(after),
-                    &original_catalog,
-                    b,
-                )
-                .await?;
+                let old =
+                    read_folders(self.storage, self.project, before, &original_catalog, b).await?;
+                let new =
+                    read_folders(self.storage, self.project, after, &original_catalog, b).await?;
                 crate::history::reference_settings::reserve_decoded_catalog_native(
                     &original_catalog,
                     b,
@@ -680,14 +668,9 @@ impl<S: AsyncStorage> Images<'_, S> {
                         || before_folders != after_folders,
                     "joint resource path nonempty effect",
                 )?;
-                let (directories, _) = read_folders(
-                    self.storage,
-                    self.project,
-                    Some(before_folders),
-                    &old_catalog,
-                    b,
-                )
-                .await?;
+                let directories =
+                    read_folders(self.storage, self.project, before_folders, &old_catalog, b)
+                        .await?;
                 crate::history::reference_settings::reserve_decoded_catalog_native(
                     &old_catalog,
                     b,
@@ -705,14 +688,9 @@ impl<S: AsyncStorage> Images<'_, S> {
                     b,
                 )
                 .await?;
-                let (target_directories, _) = read_folders(
-                    self.storage,
-                    self.project,
-                    Some(after_folders),
-                    &new_catalog,
-                    b,
-                )
-                .await?;
+                let target_directories =
+                    read_folders(self.storage, self.project, after_folders, &new_catalog, b)
+                        .await?;
                 let source = ProjectResourceState {
                     catalog: old_catalog,
                     folders: directories.folders,
@@ -819,14 +797,9 @@ impl<S: AsyncStorage> Images<'_, S> {
                 verify_settings_catalog_source(&old_catalog, &self.state.catalog)?;
                 crate::history::reference_settings::require_fields(&old, &new)?;
                 // 历史source目录由原effect证明，不能使用后来的当前目录猜测。
-                let (original_directories, _) = read_folders(
-                    self.storage,
-                    self.project,
-                    Some(before_folders),
-                    &old_catalog,
-                    b,
-                )
-                .await?;
+                let original_directories =
+                    read_folders(self.storage, self.project, before_folders, &old_catalog, b)
+                        .await?;
                 let (_, tombstones) = boxed_cold_state_future(b, |b| {
                     self.hydrate_archive(before_archive, &old_catalog, b)
                 })?

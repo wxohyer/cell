@@ -232,7 +232,7 @@ fn actual_native_entry_future_separates_domain_full_state() {
         _: impl FnOnce(
             &'a S,
             db::ProjectId,
-            Option<&'a super::ObjectRef>,
+            &'a super::ObjectRef,
             &'a db::ResourceCatalog,
             &'a mut Budget,
         ) -> F,

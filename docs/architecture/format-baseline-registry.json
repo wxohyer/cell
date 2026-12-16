@@ -8201,7 +8201,7 @@
       "count": 1,
       "review": "nested_dto_or_third_party",
       "families": [],
-      "purpose": "Bounded read-only original ProjectFoldersSourceView from Author/SelectedSaved/Published under exact context and head guard. Preserves explicit_root, legacy seed Catalog token and folders_only coverage; does not infer full Saved Explorer or synthesize logical Saved from author. archive_token binds the separate general ResourceArchive; deleted_subtrees are metadata-only original archive facts with current policy checks."
+      "purpose": "Bounded read-only original ProjectFoldersSourceView from Author/SelectedSaved/Published under exact context and head guard. Preserves the explicit folder root token and folders_only coverage; does not infer full Saved Explorer or synthesize logical Saved from author. archive_token binds the separate general ResourceArchive; deleted_subtrees are metadata-only original archive facts with current policy checks."
     },
     {
       "owner": "app/cell_editor_cli/src/local.rs",

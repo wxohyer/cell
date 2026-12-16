@@ -300,12 +300,6 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                 || current.root.selected_settings.is_some(),
             "checkpoint cannot erase explicit Settings selection established by Save",
         )?;
-        require(
-            (proof_state.root.folders.is_none() || current.root.folders.is_some())
-                && (proof_state.root.selected_folders.is_none()
-                    || current.root.selected_folders.is_some()),
-            "checkpoint cannot erase explicit Folders roots established by Save",
-        )?;
         // Ordinary checkpointing changes representation, never an already
         // accepted operation fact. Snapshot expiry does not retire this CID /
         // terminal commitment; a future detail-retirement relation must prove
@@ -541,10 +535,14 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         .map(|id| ("main".into(), id))
         .into_iter()
         .collect();
-    let (physical_folders, _) = read_folders(
+    let published_folders = published
+        .folders
+        .as_ref()
+        .ok_or_else(|| invalid("Published Folders missing"))?;
+    let physical_folders = read_folders(
         storage,
         project,
-        published.folders.as_ref(),
+        published_folders,
         &physical_catalog,
         &mut b,
     )
@@ -652,10 +650,8 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             &published.catalog,
             &published.settings,
             &published.archive,
-        ]
-        .into_iter()
-        .chain(published.folders.iter())
-        {
+            published_folders,
+        ] {
             physical_refs.record_verified(reference, b)?;
         }
         physical_owners.collect_verified_refs(&mut physical_refs, b)?;
@@ -822,10 +818,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         settings_value: Arc::new(current.settings.clone()),
         selected_settings_value: current.selected_settings_value,
         physical_archive: published.archive.clone(),
-        physical_folders: published
-            .folders
-            .clone()
-            .ok_or_else(|| invalid("Published Folders missing"))?,
+        physical_folders: published_folders.clone(),
         physical_settings: published.settings.clone(),
         folders: current.root.folders.clone(),
         selected_folders: current.root.selected_folders.clone(),

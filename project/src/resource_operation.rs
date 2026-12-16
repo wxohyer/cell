@@ -55,8 +55,8 @@ pub struct ProjectWorkingCopy {
     pub dirty: bool,
 }
 
-/// 原初始化目录规则；reference旧None seed复用，不读取物理文件夹。
-pub(crate) fn seed_folder_paths(
+/// 仅在初始化时补齐标准目录和资产的父目录。
+fn seed_folder_paths(
     catalog: &ResourceCatalog,
 ) -> Result<BTreeSet<AssetPath>, ProjectResourceOperationError> {
     let mut folders = STANDARD_FOLDERS

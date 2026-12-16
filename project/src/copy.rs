@@ -5,7 +5,7 @@ use crate::{
     ProjectResourceState, ProjectWorkingCopy,
 };
 use cell_id::NamespacedIdGenerator;
-use cell_storage::{AsyncStorage, OperationContext, StorageScheme, VirtualPath};
+use cell_storage::{AsyncStorage, OperationContext};
 use chrono::{DateTime, Utc};
 use db::{AssetId, AssetKind, AssetRevisionId, BlobId};
 use std::{
@@ -65,6 +65,7 @@ pub(crate) async fn prepare_copy_recorded<S: AsyncStorage>(
     else {
         return Err(invalid("copy command required"));
     };
+    let project = state.catalog.project_id;
     let selected: BTreeSet<_> = assets.iter().copied().collect();
     if selected.is_empty() || selected.len() != assets.len() || selected.len() > 4096 {
         return Err(invalid("copy requires 1..4096 distinct assets"));
@@ -166,7 +167,7 @@ pub(crate) async fn prepare_copy_recorded<S: AsyncStorage>(
             };
             for blob in &auxiliary {
                 input_budget = checked_budget(input_budget, blob.len)?;
-                let bytes = read_copy_content(storage, blob, &mut reference).await?;
+                let bytes = read_copy_content(storage, project, blob, &mut reference).await?;
                 if let Some(context) = reference.as_mut() {
                     charge(context.budget, blob.len, 1, blob.len)?;
                     verified_bytes
@@ -255,7 +256,7 @@ pub(crate) async fn prepare_copy_recorded<S: AsyncStorage>(
             Vec::new()
         };
         input_budget = checked_budget(input_budget, primary.len)?;
-        let bytes = read_copy_content(storage, primary, &mut reference).await?;
+        let bytes = read_copy_content(storage, project, primary, &mut reference).await?;
         source_contents.push(CopyContentEvidence {
             owner: source,
             revision: Some(old_revision),
@@ -275,7 +276,7 @@ pub(crate) async fn prepare_copy_recorded<S: AsyncStorage>(
         }
         for blob in &auxiliary {
             input_budget = checked_budget(input_budget, blob.len)?;
-            let data = read_copy_content(storage, blob, &mut reference).await?;
+            let data = read_copy_content(storage, project, blob, &mut reference).await?;
             if let Some(context) = reference.as_mut() {
                 charge(context.budget, blob.len, 1, blob.len)?;
                 verified_bytes
@@ -875,58 +876,43 @@ fn content_evidence(
     }
 }
 
-/// 和旧copy共用CAS地址、确切hash/len；pending是实际原批次字节，不能用cache存在性充当证明。
+/// Reference 的正文与辅助块只从原作业 pending 或 HEAD 指定的 pack 读取。
 async fn read_copy_content<S: AsyncStorage>(
     storage: &S,
+    project: db::ProjectId,
     content: &db::BlobReference,
     reference: &mut Option<ReferenceCopyContext<'_>>,
 ) -> Result<Vec<u8>, ProjectCommandError> {
-    let hash = content.blob.hex();
-    let path = VirtualPath::new(
-        StorageScheme::Project,
-        format!(".cell/objects/{}/{}", &hash[..2], hash),
-    )
-    .map_err(invalid)?;
-    let bytes = if let Some(context) = reference {
+    if let Some(context) = reference {
+        let raw = refs::ObjectRef {
+            role: refs::Role::RawBody,
+            version: refs::VERSION,
+            project,
+            digest: content.blob,
+            length: content.len,
+        };
         let capacity = content
             .len
             .checked_mul(2)
             .and_then(|n| n.checked_add(128))
             .ok_or_else(|| refs::budget("copy CAS capacity"))?;
-        // 预收read/hash与成功返回缓冲容量；storage/native内部临时堆不是RSS沙箱。
-        context.budget.visit()?;
-        charge(context.budget, content.len, 3, capacity)?;
-        let bytes = if let Some(bytes) = context.pending.objects.get(&content.blob) {
-            refs::require(
-                bytes.len() as u64 == content.len,
-                "copy pending source length",
-            )?;
-            bytes.to_vec()
-        } else {
-            context.budget.io(content.len)?;
-            let metadata = storage.metadata_async(&path).await.map_err(refs::io)?;
-            refs::require(
-                !metadata.is_directory && metadata.len == content.len,
-                "copy CAS exact source length",
-            )?;
-            storage
-                .read_async(&path, &OperationContext::default().with_budget(content.len))
-                .await
-                .map_err(refs::io)?
-        };
+        // 共用读取器已按逻辑长度计费并校验摘要，另预收复制余下的工作量和缓冲容量。
+        charge(context.budget, content.len, 2, capacity - content.len)?;
+        let bytes =
+            refs::read_mixed_raw(storage, context.pending, &raw, project, context.budget).await?;
         if bytes.capacity() as u64 > capacity {
             return Err(refs::budget("copy CAS returned excess capacity"));
         }
-        bytes
-    } else {
-        storage
-            .read_async(
-                &path,
-                &OperationContext::default().with_budget(64 * 1024 * 1024),
-            )
-            .await
-            .map_err(invalid)?
-    };
+        return Ok(bytes);
+    }
+    let path = crate::publication::resource_object_path(content.blob).map_err(invalid)?;
+    let bytes = storage
+        .read_async(
+            &path,
+            &OperationContext::default().with_budget(64 * 1024 * 1024),
+        )
+        .await
+        .map_err(invalid)?;
     if BlobId::for_bytes(&bytes) != content.blob || bytes.len() as u64 != content.len {
         return Err(invalid("copy source object failed integrity validation"));
     }

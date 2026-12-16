@@ -288,12 +288,8 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
         "logical Selected Settings main inventory",
     )?;
     required.record_verified(selected_settings(&root), b)?;
-    for reference in [&root.folders, &root.selected_folders]
-        .into_iter()
-        .flatten()
-    {
-        required.record_verified(reference, b)?;
-    }
+    required.record_verified(&folders, b)?;
+    required.record_verified(&selected_folders, b)?;
     // 同列完整tree ObjectRef和count都相同，才共享本次已验证的不可变索引。
     let author = if let Some((before, _)) =
         prior.filter(|(before, _)| same_index(&before.root.author, &root.author))
@@ -610,27 +606,22 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
         &mut author_state.catalog,
         &physical_catalog,
     )?;
+    let published_folders = publication_record
+        .folders
+        .as_ref()
+        .ok_or_else(|| invalid("Published Folders missing"))?;
     let checked_author_folders =
-        publication_record.catalog == root.catalog && publication_record.folders == root.folders;
+        publication_record.catalog == root.catalog && *published_folders == folders;
     let checked_selected_folders = publication_record.catalog == selected_resource_catalog_ref
-        && publication_record.folders == root.selected_folders;
+        && *published_folders == selected_folders;
     if !checked_author_folders && !checked_selected_folders {
-        read_folders(
-            storage,
-            project,
-            publication_record.folders.as_ref(),
-            &physical_catalog,
-            b,
-        )
-        .await?;
+        read_folders(storage, project, published_folders, &physical_catalog, b).await?;
     }
     images
         .hydrate_archive(&publication_record.archive, &physical_catalog, b)
         .await?;
     required.record_verified(&publication_record.archive, b)?;
-    if let Some(reference) = &publication_record.folders {
-        required.record_verified(reference, b)?;
-    }
+    required.record_verified(published_folders, b)?;
     if publication_record.settings != root.settings
         && &publication_record.settings != selected_settings(&root)
     {
@@ -810,19 +801,14 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
             .snapshot_selected_archive
             .check(project, Role::ResourceArchive)?;
 
-        require(
-            terminal.snapshot_folders.is_some() == terminal.snapshot_selected_folders.is_some()
-                && (terminal.snapshot_folders.is_none() || root.folders.is_some()),
-            "settled fact Folders explicit shape/continuity",
-        )?;
         for reference in [
             &terminal.snapshot_folders,
             &terminal.snapshot_selected_folders,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            reference.check(project, Role::Folders)?;
+        ] {
+            reference
+                .as_ref()
+                .ok_or_else(|| invalid("settled fact Folders roots required"))?
+                .check(project, Role::Folders)?;
         }
         require(
             terminal.snapshot_owners.len() <= MAX_ACTIVE_AUTHORS

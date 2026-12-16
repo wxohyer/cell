@@ -253,7 +253,6 @@ struct ValidatedState {
     selected_settings_value: Arc<db::ProjectSettings>,
     state: ProjectResourceState,
     settings: db::ProjectSettings,
-    // effective 地址包含旧 seed 的计算身份；只有原始 Some ref 可记为 CAS 已验证叶子。
     folders: ObjectRef,
     selected_folders: ObjectRef,
     author: Index,

@@ -396,14 +396,11 @@ impl<S: AsyncStorage> Images<'_, S> {
             &target_owners,
             &tables.saved,
         )?;
-        let (target_directories, _) = read_folders(
-            self.storage,
-            self.project,
-            Some(&after.folders),
-            &after_catalog,
-            b,
-        )
-        .await?;
+        // Keep the verified endpoints for Undo/Redo after a cold open.
+        let after_folders: Folders =
+            codec::read(self.storage, &after.folders, self.project, Role::Folders, b).await?;
+        let target_directories =
+            crate::history::reference_folders::validate_state(&after_folders, &after_catalog, b)?;
         require(
             candidate.folders == target_directories.folders
                 && candidate.tombstones == target_tombstones
@@ -466,6 +463,8 @@ impl<S: AsyncStorage> Images<'_, S> {
         let Origin::Single { request } = &entry.origin else {
             return Err(invalid("topology original Request missing"));
         };
+        let before_folder_cache = (before.folders.clone(), Arc::new(tables.folders));
+        let after_folder_cache = (after.folders.clone(), Arc::new(after_folders));
         change = change.with_reference_entry(history::StoredEntry {
             reference: reference.clone(),
             effect,
@@ -473,6 +472,7 @@ impl<S: AsyncStorage> Images<'_, S> {
         });
         change = change.with_asset_path_catalogs(before_catalog_cache, after_catalog_cache, b)?;
         change = change.with_resource_archives(before_archive_cache, after_archive_cache, b)?;
+        change = change.with_resource_folders(before_folder_cache, after_folder_cache, b)?;
         Ok(change)
     }
 

@@ -1298,11 +1298,14 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
     codec::expected_reference(project, Role::Catalog, catalog, &header.catalog, b)
         .map_err(|error| exact_context(error, "cold load.rs original L520: "))?;
     warm_images.matches_source(project, source, &header.images)?;
-    let (folders, _) = read_folders_with_pending(
+    let folders = read_folders_with_pending(
         storage,
         Some(pending),
         project,
-        header.folders.as_ref(),
+        header
+            .folders
+            .as_ref()
+            .ok_or_else(|| invalid("author Folders root required"))?,
         catalog,
         b,
     )

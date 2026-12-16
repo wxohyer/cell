@@ -80,8 +80,6 @@ async fn assert_cold(f: &Fixture) {
         assert_eq!(actual.source_token, expected.source_token);
         assert_eq!(actual.folders_token, expected.folders_token);
         assert_eq!(actual.archive_token, expected.archive_token);
-        assert_eq!(actual.explicit_root, expected.explicit_root);
-        assert_eq!(actual.seed_catalog_token, expected.seed_catalog_token);
         assert_eq!(
             actual.author_dirty_vs_selected,
             expected.author_dirty_vs_selected
@@ -535,9 +533,16 @@ fn trash_checkpoint_actual_bundle_and_diff_missing_corrupt_restore_cold() {
         assert_eq!(refs[3].role, crate::reference_format::Role::ResourceArchive);
         for (material, r) in refs.into_iter().enumerate() {
             assert_eq!(r.project, f.session.state.catalog.project_id);
-            let hex = r.digest.hex();
-            let path = f.root.join(".cell/objects").join(&hex[..2]).join(&hex);
-            let bytes = std::fs::read(&path).unwrap();
+            let bytes = crate::reference_format::read_packed_resource(
+                &storage,
+                r.project,
+                r.digest,
+                r.length,
+                &mut crate::reference_format::Budget::cold(),
+                &OperationContext::default(),
+            )
+            .await
+            .unwrap();
             assert_eq!(bytes.len() as u64, r.length);
             assert_eq!(BlobId::for_bytes(&bytes), r.digest);
             match r.role {
@@ -646,16 +651,10 @@ fn trash_checkpoint_actual_bundle_and_diff_missing_corrupt_restore_cold() {
                 other => panic!("unexpected folder effect material role {other:?}"),
             }
             for corrupt in [false, true] {
-                if corrupt {
-                    let mut bad = bytes.clone();
-                    let last = bad.len() - 1;
-                    bad[last] ^= 1;
-                    std::fs::write(&path, bad).unwrap();
-                } else {
-                    std::fs::remove_file(&path).unwrap();
-                }
+                let reader = FaultFs::new(&f.root);
+                *reader.packed_record_fault.lock().unwrap() = Some((r.digest, r.length, corrupt));
                 let failed = ProjectResourceSession::open_with_domains(
-                    FaultFs::new(&f.root),
+                    reader.clone(),
                     ProjectAccessMode::ReadOnly,
                     SystemIdGenerator,
                     db::HistoryLimits::default(),
@@ -663,7 +662,10 @@ fn trash_checkpoint_actual_bundle_and_diff_missing_corrupt_restore_cold() {
                     None,
                 )
                 .await;
-                std::fs::write(&path, &bytes).unwrap();
+                assert!(
+                    reader.packed_record_fault.lock().unwrap().is_none(),
+                    "cold open must read the targeted record"
+                );
                 assert!(
                     failed.is_err(),
                     "role={:?} corrupt={corrupt} must fail cold",

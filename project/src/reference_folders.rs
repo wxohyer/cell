@@ -1,4 +1,4 @@
-//! 有界完整目录集合；作品值仍只在原ProjectResourceState，旧seed计算不授存储信用。
+//! 有界完整目录集合；作品值由 ProjectResourceState 持有。
 use super::*;
 use crate::ProjectEntryRef;
 use crate::reference_format as refs;
@@ -55,9 +55,6 @@ pub struct ProjectFoldersSourceView {
     pub source_token: db::BlobId,
     pub folders_token: db::BlobId,
     pub archive_token: db::BlobId,
-    /// Some root可以仍在pending；此字段不宣称耐久。
-    pub explicit_root: bool,
-    pub seed_catalog_token: Option<db::BlobId>,
     /// path映射原ProjectEntryRef::Folder，没有新的FolderId。
     pub folders: Vec<AssetPath>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -290,53 +287,8 @@ fn validate_active(
     Ok(set)
 }
 
-pub(crate) fn seed(
-    catalog: &db::ResourceCatalog,
-    b: &mut refs::Budget,
-) -> Result<refs::Folders, ProjectCommandError> {
-    refs::require(
-        catalog.assets.len() <= refs::MAX_ACTIVE_AUTHORS,
-        "legacy folder seed owner profile",
-    )?;
-    // 在原seed helper分配前按实际父前缀上界预留；重复路径也保守收费。
-    let mut count = crate::resource_operation::STANDARD_FOLDERS.len() as u64;
-    let mut bytes = crate::resource_operation::STANDARD_FOLDERS
-        .iter()
-        .map(|s| s.len() as u64)
-        .sum::<u64>();
-    for asset in catalog.assets.values() {
-        b.work(asset.path.as_str().len() as u64)?;
-        for (length, _) in asset.path.as_str().match_indices('/') {
-            count = count
-                .checked_add(1)
-                .ok_or_else(|| refs::budget("seed folder count"))?;
-            bytes = bytes
-                .checked_add(length as u64)
-                .ok_or_else(|| refs::budget("seed folder bytes"))?;
-        }
-    }
-    let upper = bytes
-        .checked_add(
-            count
-                .checked_mul(256)
-                .ok_or_else(|| refs::budget("seed nodes"))?,
-        )
-        .and_then(|n| n.checked_mul(2))
-        .ok_or_else(|| refs::budget("seed clone upper"))?;
-    b.work(upper)?;
-    b.stage(upper)?;
-    b.resident(upper)?;
-    let paths = crate::resource_operation::seed_folder_paths(catalog)
-        .map_err(operation_error)?
-        .into_iter()
-        .collect();
-    let value = refs::Folders { paths };
-    validate(&value, catalog, b)?;
-    Ok(value)
-}
-
 /// 只计算typed canonical地址，绝不表示该对象已经存在于CAS。
-pub(crate) fn computed_ref(
+fn computed_ref(
     project: db::ProjectId,
     value: &refs::Folders,
     b: &mut refs::Budget,
@@ -347,37 +299,24 @@ pub(crate) fn computed_ref(
 pub(crate) struct ResolvedFolders {
     pub value: refs::Folders,
     pub reference: refs::ObjectRef,
-    pub explicit_root: bool,
-    pub seed_catalog_token: Option<db::BlobId>,
 }
 pub(crate) async fn resolve_folders<S: AsyncStorage>(
     storage: &S,
     pending: &refs::ObjectBatch,
     project: db::ProjectId,
     reference: Option<&refs::ObjectRef>,
-    catalog_reference: &refs::ObjectRef,
     catalog: &db::ResourceCatalog,
     b: &mut refs::Budget,
 ) -> Result<ResolvedFolders, ProjectCommandError> {
-    let (value, explicit_root, seed_catalog_token) = if let Some(reference) = reference {
-        (
-            refs::read_mixed(storage, pending, reference, project, refs::Role::Folders, b).await?,
-            true,
-            None,
-        )
-    } else {
-        (seed(catalog, b)?, false, Some(catalog_reference.digest))
-    };
+    let reference = reference.ok_or_else(|| refs::invalid("explicit Folders root required"))?;
+    let value =
+        refs::read_mixed(storage, pending, reference, project, refs::Role::Folders, b).await?;
     validate(&value, catalog, b)?;
     let actual = computed_ref(project, &value, b)?;
-    if let Some(reference) = reference {
-        refs::require(*reference == actual, "folder exact canonical source")?;
-    }
+    refs::require(*reference == actual, "folder exact canonical source")?;
     Ok(ResolvedFolders {
         value,
         reference: actual,
-        explicit_root,
-        seed_catalog_token,
     })
 }
 
@@ -624,18 +563,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let before = from_state(&self.state, b)?;
         validate(&before, &self.state.catalog, b)?;
         let mut objects = refs::ObjectBatch::default();
-        let before_ref = computed_ref(runtime.project, &before, b)?;
+        let before_ref = objects.put(runtime.project, refs::Role::Folders, &before, b)?;
         refs::require(
-            before_ref == runtime.folders_ref,
-            "folder author source mismatch",
+            before_ref == runtime.folders_ref
+                && runtime.folders.as_ref() == Some(&before_ref)
+                && runtime.selected_folders.as_ref() == Some(&runtime.selected_folders_ref),
+            "folder author or selected source mismatch",
         )?;
-        if runtime.folders.is_none() {
-            let expected = seed(runtime.catalog_value.as_ref(), b)?;
-            refs::require(
-                expected == before && runtime.selected_folders.is_none(),
-                "legacy folder seed changed",
-            )?;
-        }
         let mut change = change(
             &self.state,
             &request.command.command,
@@ -653,16 +587,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 change,
                 folders: runtime.folders_ref.clone(),
                 selected_folders: runtime.selected_folders_ref.clone(),
-                objects,
+                objects: refs::ObjectBatch::default(),
                 noop: true,
             });
         }
-        // 首次旧None实际演化须携真实seed bytes；no-op不改变None形状。
-        let stored_before = objects.put(runtime.project, refs::Role::Folders, &before, b)?;
-        refs::require(
-            stored_before == before_ref,
-            "Folders materialized original source",
-        )?;
         use db::ReversibleOperation;
         let mut candidate = self.state.clone();
         let mut apply = change.clone();
@@ -778,11 +706,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         runtime.selected_folders.as_ref()
                     },
                     if query.source == ProjectFoldersSource::Author {
-                        &runtime.catalog
-                    } else {
-                        &runtime.selected_resource_catalog
-                    },
-                    if query.source == ProjectFoldersSource::Author {
                         runtime.catalog_value.as_ref()
                     } else {
                         runtime.selected_resource_catalog_value.as_ref()
@@ -815,7 +738,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     &runtime.pending,
                     runtime.project,
                     published.folders.as_ref(),
-                    &published.catalog,
                     &catalog,
                     &mut b,
                 )
@@ -875,8 +797,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             source_token: db::BlobId::for_bytes(&projection),
             folders_token: resolved.reference.digest,
             archive_token: archive_ref.digest,
-            explicit_root: resolved.explicit_root,
-            seed_catalog_token: resolved.seed_catalog_token,
             folders: resolved.value.paths,
             deleted_subtrees,
             coverage: ProjectFoldersCoverage::FoldersOnly,

@@ -61,6 +61,11 @@ fn save_and_idle_drain_respect_reader_and_retry_on_writable_reopen() {
 }
 
 #[test]
+fn writable_reopen_waits_for_local_collector_mount_release() {
+    run_in_child("mount-handoff");
+}
+
+#[test]
 fn save_drains_after_readers_close_and_keeps_newer_recovery_wal() {
     run_in_child("newer-wal");
 }
@@ -134,6 +139,34 @@ fn scheduled_worker(root: &Path) -> Arc<Worker> {
     workers().lock().unwrap().get(root).unwrap().clone()
 }
 
+// Replay the exclusive phase with the real mount and writer held until the
+// opener observes contention. No sleeps or assumptions about GC duration.
+fn reopen_during_collection(root: &Path, worker: &Arc<Worker>) -> DesktopProjectSession {
+    let request = worker.state.lock().unwrap().latest.clone();
+    let access = exclusive_access(root, &request, worker).unwrap().unwrap();
+    assert!(
+        workers()
+            .lock()
+            .unwrap()
+            .insert(root.to_owned(), worker.clone())
+            .is_none()
+    );
+    let path = root.to_owned();
+    let opener = thread::spawn(move || open(&path, ProjectAccessMode::Writable));
+    // Only the fixture and registry own this retired worker until open_mount
+    // pins it to wait for the handoff.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Arc::strong_count(worker) < 3 {
+        assert!(!opener.is_finished(), "open returned before mount release");
+        assert!(Instant::now() < deadline, "open did not reach the handoff");
+        thread::yield_now();
+    }
+    drop(access);
+    let session = opener.join().unwrap();
+    workers().lock().unwrap().remove(root);
+    session
+}
+
 #[test]
 #[ignore = "run by the isolated post-save collection tests"]
 fn run_scheduler_case() {
@@ -203,14 +236,18 @@ fn run_scheduler_case() {
     );
 
     let has_newer_wal = match case.as_str() {
-        "busy-reopen" => {
+        "busy-reopen" | "mount-handoff" => {
             drop(writer);
             finish_idle_project_object_collection();
             assert!(orphan.is_file());
             assert!(!workers().lock().unwrap().contains_key(&root));
             drop(reader);
 
-            let reopened = open(&root, ProjectAccessMode::Writable);
+            let reopened = if case == "mount-handoff" {
+                reopen_during_collection(&root, &worker)
+            } else {
+                open(&root, ProjectAccessMode::Writable)
+            };
             assert!(!workers().lock().unwrap().contains_key(&root));
             assert!(folder(
                 &reopened,

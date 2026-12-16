@@ -235,7 +235,7 @@ impl AudioPreview {
         }
         let soundtrack = matches!(self.target, Some((Version::Effect(_), _, _)));
         if soundtrack && (finished || start_error.is_some()) {
-            self.timeline.finished(start_error.is_some());
+            self.timeline.finished();
         }
         if finished || start_error.is_some() {
             self.retire(device);

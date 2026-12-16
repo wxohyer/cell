@@ -154,7 +154,7 @@ impl FireLayer {
     }
 
     // 只有已提交的帧能切换求解器，快照与活动场从不共享可写纹理。
-    fn advance_to(&mut self, clock: &PlaybackGroup) -> Result<(u32, bool), String> {
+    fn advance_to(&mut self, clock: &PlaybackGroup, realtime: bool) -> Result<(u32, bool), String> {
         let (target, run) = self.playback(clock);
         let warm = self.warmup_steps();
         let (_, gpu) = self.gpu.as_mut().ok_or("烟火 GPU 尚未就绪")?;
@@ -203,6 +203,12 @@ impl FireLayer {
             self.tick = tick;
             self.step_ms = None;
             changed = true;
+        }
+        // During continuous soundtrack playback, sample the latest source
+        // and collider poses within the existing two-step GPU budget. Manual
+        // seeks and prewarming still replay every step.
+        if realtime && self.tick >= warm && self.caught_up {
+            self.tick = self.tick.max(target.saturating_sub(2));
         }
         let count = (target - self.tick).min(2) as u32;
         if count > 0 {
@@ -711,6 +717,7 @@ impl FireEffectPreview {
         now: Instant,
         foreground: bool,
         clock: &PlaybackGroup,
+        realtime: bool,
     ) -> Result<bool, String> {
         if !self.is_active() {
             return Ok(false);
@@ -718,7 +725,7 @@ impl FireEffectPreview {
         let mut changed = false;
         let mut steps = 0;
         for layer in self.layers.iter_mut().filter(|l| l.visible) {
-            let (count, replaced) = layer.advance_to(clock)?;
+            let (count, replaced) = layer.advance_to(clock, realtime)?;
             changed |= replaced;
             steps = steps.max(count);
         }

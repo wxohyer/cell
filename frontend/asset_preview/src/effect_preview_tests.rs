@@ -1666,3 +1666,22 @@ fn reference_clip_repaints_and_rewinds_at_fixed_simulation_time() {
     );
     assert!(start == draw(0.));
 }
+
+#[test]
+fn soundtrack_clock_tracks_slow_frames_without_resetting_simulation() {
+    let mut preview = EffectPreview::default();
+    let mut clock = cell_3d::runtime::PlaybackGroup::new(8.).unwrap();
+    clock.playing = true;
+    let generation = clock.sample().request_generation;
+    for seconds in [0., 0.156, 3.91, 4.1, 4.1, 7.98, 0.03, 0.42] {
+        preview.soundtrack_cursor = Some(seconds);
+        preview.playback.encoded = true;
+        preview.presented(true, &mut clock).unwrap();
+        assert!((clock.phase_seconds() - seconds).abs() < 1e-6);
+        assert_eq!(clock.sample().request_generation, generation);
+        assert!(!preview.presented(true, &mut clock).unwrap());
+    }
+    assert!((clock.time_seconds() - 8.42).abs() < 1e-6);
+    preview.suspend_presentation();
+    assert!(preview.soundtrack_cursor.is_none());
+}

@@ -265,6 +265,18 @@ impl EffectDocument {
         self.particle_transform_feedback = Some(message);
     }
 
+    pub fn simulation_pending(&self) -> bool {
+        self.preview.fluid_pending()
+            || self
+                .clock
+                .as_ref()
+                .is_some_and(|clock| self.preview.fire.needs_present(clock))
+    }
+
+    pub fn set_soundtrack_cursor(&mut self, seconds: Option<f64>) {
+        self.preview.soundtrack_cursor = seconds.filter(|t| t.is_finite() && *t >= 0.);
+    }
+
     pub fn particle_phase(&self) -> f64 {
         let Some(c) = &self.clock else {
             return 0.;
@@ -813,7 +825,11 @@ impl EffectDocument {
             return;
         }
         if let Some(c) = &mut self.clock
-            && let Err(e) = c.advance(f64::from(dt.max(0.)))
+            && let Err(e) = c.advance(
+                self.preview
+                    .soundtrack_delta(c)
+                    .unwrap_or(f64::from(dt.max(0.))),
+            )
         {
             c.playing = false;
             self.error = Some(e.to_string());
@@ -986,14 +1002,7 @@ impl EffectDocument {
     }
 
     pub fn feedback_pending(&self) -> bool {
-        self.feedback
-            || (self.active
-                && self.error.is_none()
-                && (self.preview.fluid_pending()
-                    || self
-                        .clock
-                        .as_ref()
-                        .is_some_and(|clock| self.preview.fire.needs_present(clock))))
+        self.feedback || (self.active && self.error.is_none() && self.simulation_pending())
     }
 
     pub fn flush_feedback(&mut self, _ui: &mut DeclarativeUi) {

@@ -88,6 +88,7 @@ pub struct EffectPreview {
     visibility: ParticleVisibilityFilter,
     selected: ParticleSelection,
     playback: SimulationPlayback,
+    pub(super) soundtrack_cursor: Option<f64>,
     pub(super) fire: FireEffectPreview,
     frozen: bool,
     #[cfg(test)]
@@ -163,6 +164,7 @@ impl Default for EffectPreview {
             visibility: ParticleVisibilityFilter::default(),
             selected: ParticleSelection::Global,
             playback: Default::default(),
+            soundtrack_cursor: None,
             fire: FireEffectPreview::default(),
             frozen: false,
             #[cfg(test)]
@@ -834,7 +836,18 @@ impl EffectPreview {
         self.gpu.as_ref()?.fluid.warning()
     }
 
+    // Consume mixer time without calling seek: seek would invalidate the
+    // simulation generation and reset continuous emitters on every frame.
+    pub(super) fn soundtrack_delta(&self, clock: &cell_3d::runtime::PlaybackGroup) -> Option<f64> {
+        let mut delta = self.soundtrack_cursor? - clock.phase_seconds();
+        if clock.looping && delta < -clock.duration_seconds() * 0.5 {
+            delta += clock.duration_seconds();
+        }
+        Some(delta.max(0.) / clock.speed)
+    }
+
     pub(super) fn suspend_presentation(&mut self) {
+        self.soundtrack_cursor = None;
         self.playback = Default::default();
         self.fire.suspend();
         if let Some(gpu) = &mut self.gpu {
@@ -856,13 +869,18 @@ impl EffectPreview {
             return Ok(false);
         }
         let now = Instant::now();
-        let running = foreground && clock.playing && !replaying && !self.fire.needs_present(clock);
-        let advance = self.playback.step_due(now, running);
-        if advance {
-            clock.advance(1. / 60.).map_err(|e| e.to_string())?;
+        let playing = foreground && clock.playing;
+        let audio = self.soundtrack_delta(clock).filter(|_| playing);
+        let running = playing && audio.is_none() && !replaying && !self.fire.needs_present(clock);
+        let step = self.playback.step_due(now, running);
+        let elapsed = audio.unwrap_or(if step { 1. / 60. } else { 0. });
+        if elapsed > 0. {
+            clock.advance(elapsed).map_err(|e| e.to_string())?;
         }
-        let fire_changed = self.fire.presented(now, foreground, clock)?;
-        Ok(advance || fire_changed || replaying)
+        let fire_changed = self
+            .fire
+            .presented(now, foreground, clock, audio.is_some())?;
+        Ok(elapsed > 0. || fire_changed || replaying)
     }
 
     pub fn suspend_gpu_preparation(&mut self) {

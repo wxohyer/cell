@@ -150,6 +150,7 @@ fn host_operation_label(op: blueprint::HostOperation) -> &'static str {
         EffectSetFireEmitterRotation => "设置发射器旋转角度 · Set Rotation",
         EffectSetFireEmitterRadius => "设置发射器半径 · Set Radius",
         EffectSetFireEmitterSize => "设置发射器尺寸 · Set Size",
+        EffectSetFireEmitterPathProgress => "设置发射器路径进度 · Set Path Progress",
         EffectSetFireEmitterFlameRate => "设置火焰注入率 · Set Flame Rate",
         EffectGetFireSimulationState => "获取烟火模拟名称、开关、风场与覆写状态 · Get State",
         EffectGetFireSimulationFlame => {
@@ -2559,6 +2560,8 @@ mod tests {
             &[
                 ("获取发射器形状", EffectGetFireEmitterShape),
                 ("设置发射器半径", EffectSetFireEmitterRadius),
+                ("路径进度", EffectSetFireEmitterPathProgress),
+                ("path progress", EffectSetFireEmitterPathProgress),
             ],
         );
         check_effect_binding_drag(

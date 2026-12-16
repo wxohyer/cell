@@ -9,7 +9,7 @@ impl HostCatalogSource for BuiltinHostCatalog {
     fn identity(&self) -> HostCatalogIdentity<'_> {
         HostCatalogIdentity {
             namespace: "cell.host.builtin",
-            generation: 4,
+            generation: 5,
             schema: 1,
             rules: 1,
         }
@@ -698,7 +698,9 @@ fn operation_view(
             ],
             &[],
         ),
-        EffectSetFireEmitterRadius | EffectSetFireEmitterFlameRate => (
+        EffectSetFireEmitterRadius
+        | EffectSetFireEmitterFlameRate
+        | EffectSetFireEmitterPathProgress => (
             &[
                 effect_fire_emitter(),
                 param("value", Existing(&ValueType::Float), None),

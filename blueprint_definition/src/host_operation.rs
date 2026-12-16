@@ -161,6 +161,7 @@ pub enum HostOperation {
     EffectSetFireEmitterRadius,
     EffectSetFireEmitterSize,
     EffectSetFireEmitterFlameRate,
+    EffectSetFireEmitterPathProgress,
     EffectGetFireSimulationState,
     EffectGetFireSimulationFlame,
     EffectGetFireSimulationSmoke,
@@ -265,7 +266,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 170] = [
+    pub const ALL: [Self; 171] = [
         Self::BlueprintCreate,
         Self::BlueprintStart,
         Self::BlueprintClose,
@@ -424,6 +425,7 @@ impl HostOperation {
         Self::EffectSetFireEmitterRadius,
         Self::EffectSetFireEmitterSize,
         Self::EffectSetFireEmitterFlameRate,
+        Self::EffectSetFireEmitterPathProgress,
         Self::EffectGetFireSimulationState,
         Self::EffectGetFireSimulationFlame,
         Self::EffectGetFireSimulationSmoke,
@@ -618,6 +620,7 @@ impl HostOperation {
             Self::EffectSetFireEmitterRotation => "effect.set_fire_emitter_rotation",
             Self::EffectSetFireEmitterRadius => "effect.set_fire_emitter_radius",
             Self::EffectSetFireEmitterSize => "effect.set_fire_emitter_size",
+            Self::EffectSetFireEmitterPathProgress => "effect.set_fire_emitter_path_progress",
             Self::EffectSetFireEmitterFlameRate => "effect.set_fire_emitter_flame_rate",
             Self::EffectGetFireSimulationState => "effect.get_fire_simulation_state",
             Self::EffectGetFireSimulationFlame => "effect.get_fire_simulation_flame",

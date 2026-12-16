@@ -307,3 +307,26 @@ fn effect_appearance_operations_are_typed_and_emitter_scoped() {
         assert!(spec.validate().is_ok());
     }
 }
+
+#[test]
+fn fire_emitter_path_progress_is_a_typed_command() {
+    let operation = HostOperation::EffectSetFireEmitterPathProgress;
+    let id = "effect.set_fire_emitter_path_progress";
+    assert_eq!(operation.identifier(), id);
+    assert_eq!(id.parse(), Ok(operation));
+    let spec = crate::builtin_operation_specs()
+        .into_iter()
+        .find(|spec| spec.operation == operation)
+        .unwrap();
+    assert_eq!(spec.kind, crate::HostOperationKind::Command);
+    assert_eq!(spec.inputs.len(), 2);
+    assert_eq!(spec.inputs[0].name, "target");
+    assert_eq!(
+        spec.inputs[0].object_kind,
+        Some(crate::ObjectKind::EffectFireEmitter)
+    );
+    assert_eq!(spec.inputs[1].name, "value");
+    assert_eq!(spec.inputs[1].ty, crate::ValueType::Float);
+    assert!(spec.outputs.is_empty());
+    spec.validate().unwrap();
+}

@@ -59,6 +59,18 @@ pub(super) fn command(
             EffectSetFireEmitterSize => {
                 FireEmitterProperty::Size(expect_vec3(arguments, "value")?.map(|v| v as f32))
             }
+            EffectSetFireEmitterPathProgress => {
+                let Some(Value::Float(value)) = arguments.get("value") else {
+                    return Err("发射器路径进度需要浮点参数 value".into());
+                };
+                if !(0.0..=1.0).contains(value) {
+                    return Err("发射器路径进度必须在 0 到 1 之间".into());
+                }
+                return record
+                    .controls
+                    .set_fire_emitter_path_progress(asset, id, obj, *value as f32)
+                    .map_err(|e| e.to_string());
+            }
             EffectSetFireEmitterFlameRate => FireEmitterProperty::FlameRate(float()?),
             _ => return Err("无效的烟火发射器属性".into()),
         };
@@ -385,8 +397,7 @@ mod tests {
         assert_eq!(opaque([0., 0.5, 1.]), Value::Color([0., 0.5, 1., 1.]));
     }
 
-    #[test]
-    fn fire_queries_follow_live_controls_and_match_all_declared_outputs() {
+    fn fixture() -> (EffectOwnerRecord, RuntimeObjectHandle, RuntimeObjectHandle) {
         let mut ids = SequenceIdGenerator::new(177_000_000);
         let owner = OwnerHandle {
             run: ids.generate(),
@@ -421,6 +432,58 @@ mod tests {
         record.fire_simulations.insert(simulation, id.clone());
         record.fire_emitters.insert(emitter, (id.clone(), object));
         record.effect = Some(Arc::new(asset));
+        (record, simulation, emitter)
+    }
+
+    #[test]
+    fn path_progress_requires_a_bound_emitter_and_checks_range_before_narrowing() {
+        use cell_3d::effects::{FirePathMotion, ops::add_scene_path};
+        let (mut record, simulation, emitter) = fixture();
+        let set = |record: &mut EffectOwnerRecord, target, value| {
+            command(
+                record,
+                target,
+                EffectSetFireEmitterPathProgress,
+                &HostValues::from([("value".into(), Value::Float(value))]),
+            )
+        };
+        assert!(set(&mut record, simulation, 0.5).is_err());
+        assert!(set(&mut record, emitter, 0.5).is_err());
+        let (system, object) = record.fire_emitters[&emitter].clone();
+        let asset = Arc::make_mut(record.effect.as_mut().unwrap());
+        let index = add_scene_path(asset, false).unwrap();
+        let motion = FirePathMotion {
+            path: asset.paths[index].id.clone(),
+            window: [0, asset.duration_ticks],
+            progress: Vec::new(),
+            end_scale: 1.,
+        };
+        let fire = asset
+            .systems
+            .iter_mut()
+            .find(|s| s.id == system)
+            .unwrap()
+            .fire_mut()
+            .unwrap();
+        fire.objects
+            .iter_mut()
+            .find(|o| o.id == object)
+            .unwrap()
+            .motion = Some(motion);
+        for value in [f64::NAN, f64::INFINITY, -0.01, 1. + f64::EPSILON] {
+            assert!(set(&mut record, emitter, value).is_err());
+        }
+        assert!(!record.controls.is_fire_emitter_overridden(&system, &object));
+        for value in [0., 0.5, 1.] {
+            set(&mut record, emitter, value).unwrap();
+            assert!(record.controls.is_fire_emitter_overridden(&system, &object));
+        }
+    }
+
+    #[test]
+    fn fire_queries_follow_live_controls_and_match_all_declared_outputs() {
+        let (mut record, simulation, emitter) = fixture();
+        let id = record.fire_simulations[&simulation].clone();
         let read = |record: &EffectOwnerRecord, target, op| query(record, target, op).unwrap();
         let write = |record: &mut EffectOwnerRecord, target, op, value| {
             command(

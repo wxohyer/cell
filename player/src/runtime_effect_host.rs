@@ -1300,7 +1300,8 @@ impl RuntimeEffectHost {
             | HostOperation::EffectSetFireEmitterRotation
             | HostOperation::EffectSetFireEmitterRadius
             | HostOperation::EffectSetFireEmitterSize
-            | HostOperation::EffectSetFireEmitterFlameRate => {
+            | HostOperation::EffectSetFireEmitterFlameRate
+            | HostOperation::EffectSetFireEmitterPathProgress => {
                 fire_properties::command(record, target, operation, &arguments)?
             }
             HostOperation::EffectSetEmitterPosition

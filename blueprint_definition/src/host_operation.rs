@@ -84,6 +84,14 @@ pub enum HostOperation {
     EffectSetFireSimulationVorticity,
     EffectSetFireSimulationDissipation,
     EffectSetFireSimulationIntensity,
+    EffectSetFireSimulationFlameColor,
+    EffectSetFireSimulationSmokeColor,
+    EffectSetFireSimulationBrightness,
+    EffectSetFireSimulationLifespan,
+    EffectSetFireSimulationCooling,
+    EffectSetFireSimulationExpansionRate,
+    EffectSetFireSimulationSmokeRate,
+    EffectSetFireSimulationSmokeDensity,
     EffectFireSimulationReset,
     EffectFireSimulationClearOverrides,
     EffectSetFireEmitterEnabled,
@@ -144,7 +152,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 92] = [
+    pub const ALL: [Self; 100] = [
         Self::BlueprintCreate,
         Self::BlueprintStart,
         Self::BlueprintClose,
@@ -226,6 +234,14 @@ impl HostOperation {
         Self::EffectSetFireSimulationVorticity,
         Self::EffectSetFireSimulationDissipation,
         Self::EffectSetFireSimulationIntensity,
+        Self::EffectSetFireSimulationFlameColor,
+        Self::EffectSetFireSimulationSmokeColor,
+        Self::EffectSetFireSimulationBrightness,
+        Self::EffectSetFireSimulationLifespan,
+        Self::EffectSetFireSimulationCooling,
+        Self::EffectSetFireSimulationExpansionRate,
+        Self::EffectSetFireSimulationSmokeRate,
+        Self::EffectSetFireSimulationSmokeDensity,
         Self::EffectFireSimulationReset,
         Self::EffectFireSimulationClearOverrides,
         Self::EffectSetFireEmitterEnabled,
@@ -337,6 +353,16 @@ impl HostOperation {
             Self::EffectSetFireSimulationVorticity => "effect.set_fire_simulation_vorticity",
             Self::EffectSetFireSimulationDissipation => "effect.set_fire_simulation_dissipation",
             Self::EffectSetFireSimulationIntensity => "effect.set_fire_simulation_intensity",
+            Self::EffectSetFireSimulationFlameColor => "effect.set_fire_simulation_flame_color",
+            Self::EffectSetFireSimulationSmokeColor => "effect.set_fire_simulation_smoke_color",
+            Self::EffectSetFireSimulationBrightness => "effect.set_fire_simulation_brightness",
+            Self::EffectSetFireSimulationLifespan => "effect.set_fire_simulation_lifespan",
+            Self::EffectSetFireSimulationCooling => "effect.set_fire_simulation_cooling",
+            Self::EffectSetFireSimulationExpansionRate => {
+                "effect.set_fire_simulation_expansion_rate"
+            }
+            Self::EffectSetFireSimulationSmokeRate => "effect.set_fire_simulation_smoke_rate",
+            Self::EffectSetFireSimulationSmokeDensity => "effect.set_fire_simulation_smoke_density",
             Self::EffectFireSimulationReset => "effect.fire_simulation_reset",
             Self::EffectFireSimulationClearOverrides => "effect.fire_simulation_clear_overrides",
             Self::EffectSetFireEmitterEnabled => "effect.set_fire_emitter_enabled",

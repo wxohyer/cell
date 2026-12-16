@@ -542,6 +542,14 @@ impl RuntimeEffectHost {
                 | HostOperation::EffectSetFireSimulationVorticity
                 | HostOperation::EffectSetFireSimulationDissipation
                 | HostOperation::EffectSetFireSimulationIntensity
+                | HostOperation::EffectSetFireSimulationFlameColor
+                | HostOperation::EffectSetFireSimulationSmokeColor
+                | HostOperation::EffectSetFireSimulationBrightness
+                | HostOperation::EffectSetFireSimulationLifespan
+                | HostOperation::EffectSetFireSimulationCooling
+                | HostOperation::EffectSetFireSimulationExpansionRate
+                | HostOperation::EffectSetFireSimulationSmokeRate
+                | HostOperation::EffectSetFireSimulationSmokeDensity
                 | HostOperation::EffectFireSimulationReset
                 | HostOperation::EffectFireSimulationClearOverrides
                 | HostOperation::EffectSetFireEmitterEnabled
@@ -1064,61 +1072,78 @@ impl RuntimeEffectHost {
                     .set_fire_simulation_wind(asset, id, wind)
                     .map_err(|e| e.to_string())?;
             }
-            HostOperation::EffectSetFireSimulationBuoyancy => {
+            HostOperation::EffectSetFireSimulationFlameColor
+            | HostOperation::EffectSetFireSimulationSmokeColor => {
                 let id = record
                     .fire_simulations
                     .get(&target)
                     .ok_or("目标句柄不是有效的烟火模拟")?;
                 let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
-                let Some(Value::Float(value)) = arguments.get("value") else {
-                    return Err("effect.set_fire_simulation_buoyancy 需要浮点参数 value".into());
-                };
-                record
-                    .controls
-                    .set_fire_simulation_buoyancy(asset, id, *value)
-                    .map_err(|e| e.to_string())?;
+                let color = expect_vec3(&arguments, "value")?;
+                if operation == HostOperation::EffectSetFireSimulationFlameColor {
+                    record
+                        .controls
+                        .set_fire_simulation_flame_color(asset, id, color)
+                } else {
+                    record
+                        .controls
+                        .set_fire_simulation_smoke_color(asset, id, color)
+                }
+                .map_err(|e| e.to_string())?;
             }
-            HostOperation::EffectSetFireSimulationVorticity => {
+            HostOperation::EffectSetFireSimulationBuoyancy
+            | HostOperation::EffectSetFireSimulationVorticity
+            | HostOperation::EffectSetFireSimulationDissipation
+            | HostOperation::EffectSetFireSimulationIntensity
+            | HostOperation::EffectSetFireSimulationBrightness
+            | HostOperation::EffectSetFireSimulationLifespan
+            | HostOperation::EffectSetFireSimulationCooling
+            | HostOperation::EffectSetFireSimulationExpansionRate
+            | HostOperation::EffectSetFireSimulationSmokeRate
+            | HostOperation::EffectSetFireSimulationSmokeDensity => {
                 let id = record
                     .fire_simulations
                     .get(&target)
                     .ok_or("目标句柄不是有效的烟火模拟")?;
                 let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
                 let Some(Value::Float(value)) = arguments.get("value") else {
-                    return Err("effect.set_fire_simulation_vorticity 需要浮点参数 value".into());
+                    return Err(format!("{} 需要浮点参数 value", operation.identifier()));
                 };
-                record
-                    .controls
-                    .set_fire_simulation_vorticity(asset, id, *value)
-                    .map_err(|e| e.to_string())?;
-            }
-            HostOperation::EffectSetFireSimulationDissipation => {
-                let id = record
-                    .fire_simulations
-                    .get(&target)
-                    .ok_or("目标句柄不是有效的烟火模拟")?;
-                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
-                let Some(Value::Float(value)) = arguments.get("value") else {
-                    return Err("effect.set_fire_simulation_dissipation 需要浮点参数 value".into());
-                };
-                record
-                    .controls
-                    .set_fire_simulation_dissipation(asset, id, *value)
-                    .map_err(|e| e.to_string())?;
-            }
-            HostOperation::EffectSetFireSimulationIntensity => {
-                let id = record
-                    .fire_simulations
-                    .get(&target)
-                    .ok_or("目标句柄不是有效的烟火模拟")?;
-                let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
-                let Some(Value::Float(value)) = arguments.get("value") else {
-                    return Err("effect.set_fire_simulation_intensity 需要浮点参数 value".into());
-                };
-                record
-                    .controls
-                    .set_fire_simulation_intensity(asset, id, *value)
-                    .map_err(|e| e.to_string())?;
+                let controls = &mut record.controls;
+                match operation {
+                    HostOperation::EffectSetFireSimulationBuoyancy => {
+                        controls.set_fire_simulation_buoyancy(asset, id, *value)
+                    }
+                    HostOperation::EffectSetFireSimulationVorticity => {
+                        controls.set_fire_simulation_vorticity(asset, id, *value)
+                    }
+                    HostOperation::EffectSetFireSimulationDissipation => {
+                        controls.set_fire_simulation_dissipation(asset, id, *value)
+                    }
+                    HostOperation::EffectSetFireSimulationIntensity => {
+                        controls.set_fire_simulation_intensity(asset, id, *value)
+                    }
+                    HostOperation::EffectSetFireSimulationBrightness => {
+                        controls.set_fire_simulation_brightness(asset, id, *value)
+                    }
+                    HostOperation::EffectSetFireSimulationLifespan => {
+                        controls.set_fire_simulation_lifespan(asset, id, *value)
+                    }
+                    HostOperation::EffectSetFireSimulationCooling => {
+                        controls.set_fire_simulation_cooling(asset, id, *value)
+                    }
+                    HostOperation::EffectSetFireSimulationExpansionRate => {
+                        controls.set_fire_simulation_expansion_rate(asset, id, *value)
+                    }
+                    HostOperation::EffectSetFireSimulationSmokeRate => {
+                        controls.set_fire_simulation_smoke_rate(asset, id, *value)
+                    }
+                    HostOperation::EffectSetFireSimulationSmokeDensity => {
+                        controls.set_fire_simulation_smoke_density(asset, id, *value)
+                    }
+                    _ => unreachable!(),
+                }
+                .map_err(|e| e.to_string())?;
             }
             HostOperation::EffectFireSimulationReset => {
                 let id = record

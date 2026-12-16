@@ -35,9 +35,34 @@ pub struct FireSimulationControl {
     pub wind: Option<EffectWind>,
     pub buoyancy: Option<f32>,
     pub vorticity: Option<f32>,
+    pub flame_color: Option<[f32; 3]>,
+    pub smoke_color: Option<[f32; 3]>,
+    pub brightness: Option<f32>,
+    pub lifespan: Option<f32>,
+    pub cooling: Option<f32>,
+    pub expansion_rate: Option<f32>,
+    pub smoke_rate: Option<f32>,
+    pub smoke_density: Option<f32>,
     pub dissipation: Option<f32>,
     pub intensity: Option<f32>,
     pub reset_generation: u64,
+}
+
+impl FireSimulationControl {
+    pub(super) fn has_definition_overrides(&self) -> bool {
+        self.buoyancy.is_some()
+            || self.vorticity.is_some()
+            || self.dissipation.is_some()
+            || self.intensity.is_some()
+            || self.flame_color.is_some()
+            || self.smoke_color.is_some()
+            || self.brightness.is_some()
+            || self.lifespan.is_some()
+            || self.cooling.is_some()
+            || self.expansion_rate.is_some()
+            || self.smoke_rate.is_some()
+            || self.smoke_density.is_some()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -471,7 +496,139 @@ impl EffectControls {
             value.is_finite() && (0.0..=20.0).contains(&value),
             "fire simulation vorticity",
         )?;
-        self.fire_simulations.entry(id.clone()).or_default().vorticity = Some(value as f32);
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .vorticity = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_flame_color(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: [f64; 3],
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require(
+            value.iter().all(|v| (0.0..=1.0).contains(v)),
+            "fire simulation flame color",
+        )?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .flame_color = Some(value.map(|v| v as f32));
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_smoke_color(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: [f64; 3],
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require(
+            value.iter().all(|v| (0.0..=1.0).contains(v)),
+            "fire simulation smoke color",
+        )?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .smoke_color = Some(value.map(|v| v as f32));
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_brightness(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require((0.0..=20.0).contains(&value), "fire simulation brightness")?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .brightness = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_lifespan(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require((0.01..=5.0).contains(&value), "fire simulation lifespan")?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .lifespan = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_cooling(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require((0.0..=20.0).contains(&value), "fire simulation cooling")?;
+        self.fire_simulations.entry(id.clone()).or_default().cooling = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_expansion_rate(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require(
+            (0.0..=20.0).contains(&value),
+            "fire simulation expansion rate",
+        )?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .expansion_rate = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_smoke_rate(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require((0.0..=20.0).contains(&value), "fire simulation smoke rate")?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .smoke_rate = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_smoke_density(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require(
+            (0.0..=20.0).contains(&value),
+            "fire simulation smoke density",
+        )?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .smoke_density = Some(value as f32);
         Ok(())
     }
 
@@ -689,12 +846,7 @@ impl EffectControls {
 
     pub fn is_fire_simulation_overridden(&self, id: &LocalId) -> bool {
         self.fire_simulations.get(id).is_some_and(|c| {
-            c.enabled.is_some()
-                || c.wind.is_some()
-                || c.buoyancy.is_some()
-                || c.vorticity.is_some()
-                || c.dissipation.is_some()
-                || c.intensity.is_some()
+            c.enabled.is_some() || c.wind.is_some() || c.has_definition_overrides()
         })
     }
 
@@ -1194,6 +1346,67 @@ mod tests {
         c.clear_fire_emitter_overrides(&a, system, emitter).unwrap();
         assert!(!active(&c, 30.));
         assert!(!fire.fuel.enabled);
+    }
+
+    #[test]
+    fn fire_shading_and_motion_controls_are_independent_and_reversible() {
+        use crate::effects::ops::{SystemTemplate, add_system};
+        let mut asset = periodic();
+        let index = add_system(&mut asset, SystemTemplate::FireSimulation).unwrap();
+        let id = &asset.systems[index].id;
+        let program = asset.compile().unwrap();
+        let instance = EffectInstance::default();
+        let evaluate = |controls: &EffectControls| {
+            program
+                .evaluate_controlled(sample(10.), &instance, controls)
+                .unwrap()
+                .fire[0]
+                .definition
+                .clone()
+        };
+        let mut c = EffectControls::default();
+        let base = evaluate(&c);
+        assert!(
+            c.set_fire_simulation_flame_color(&asset, id, [0., f64::NAN, 0.])
+                .is_err()
+        );
+        assert!(
+            c.set_fire_simulation_smoke_color(&asset, id, [0., 1.01, 0.])
+                .is_err()
+        );
+        assert!(c.set_fire_simulation_lifespan(&asset, id, 0.).is_err());
+        assert!(
+            c.set_fire_simulation_smoke_density(&asset, id, 20.01)
+                .is_err()
+        );
+        assert!(!c.is_fire_simulation_overridden(id));
+
+        c.set_fire_simulation_flame_color(&asset, id, [0., 0.5, 1.])
+            .unwrap();
+        assert!(c.is_fire_simulation_overridden(id));
+        assert_eq!(evaluate(&c).flame.color, [0., 0.5, 1.]);
+        c.set_fire_simulation_smoke_color(&asset, id, [1., 0., 0.5])
+            .unwrap();
+        c.set_fire_simulation_brightness(&asset, id, 7.).unwrap();
+        c.set_fire_simulation_intensity(&asset, id, 3.).unwrap();
+        c.set_fire_simulation_cooling(&asset, id, 4.).unwrap();
+        c.set_fire_simulation_lifespan(&asset, id, 5.).unwrap();
+        c.set_fire_simulation_smoke_density(&asset, id, 20.)
+            .unwrap();
+        c.set_fire_simulation_expansion_rate(&asset, id, 2.)
+            .unwrap();
+        c.set_fire_simulation_smoke_rate(&asset, id, 6.).unwrap();
+        let live = evaluate(&c);
+        assert_eq!(live.smoke.color, [1., 0., 0.5]);
+        assert_eq!(live.flame.brightness, 7.);
+        assert_eq!(live.lighting.intensity, 3.);
+        assert_eq!(live.flame.cooling, 4.);
+        assert_eq!(live.flame.lifespan, 5.);
+        assert_eq!(live.smoke.density, 20.);
+        assert_eq!(live.flame.expansion_rate, 2.);
+        assert_eq!(live.flame.smoke_rate, 6.);
+        c.clear_fire_simulation_overrides(&asset, id).unwrap();
+        assert_eq!(evaluate(&c), base);
     }
 
     #[test]

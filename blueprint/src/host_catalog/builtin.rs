@@ -9,7 +9,7 @@ impl HostCatalogSource for BuiltinHostCatalog {
     fn identity(&self) -> HostCatalogIdentity<'_> {
         HostCatalogIdentity {
             namespace: "cell.host.builtin",
-            generation: 2,
+            generation: 3,
             schema: 1,
             rules: 1,
         }
@@ -493,7 +493,20 @@ fn operation_view(
             ],
             &[],
         ),
+        EffectSetFireSimulationFlameColor | EffectSetFireSimulationSmokeColor => (
+            &[
+                effect_fire_simulation(),
+                param("value", Existing(&ValueType::Vector), None),
+            ],
+            &[],
+        ),
         EffectSetFireSimulationBuoyancy
+        | EffectSetFireSimulationBrightness
+        | EffectSetFireSimulationLifespan
+        | EffectSetFireSimulationCooling
+        | EffectSetFireSimulationExpansionRate
+        | EffectSetFireSimulationSmokeRate
+        | EffectSetFireSimulationSmokeDensity
         | EffectSetFireSimulationVorticity
         | EffectSetFireSimulationDissipation
         | EffectSetFireSimulationIntensity => (

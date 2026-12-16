@@ -73,7 +73,15 @@ fn host_operation_label(op: blueprint::HostOperation) -> &'static str {
         EffectSetFireSimulationBuoyancy => "设置热浮力 · Set Buoyancy",
         EffectSetFireSimulationVorticity => "设置涡度扰动 · Set Vorticity",
         EffectSetFireSimulationDissipation => "设置烟雾消散 · Set Dissipation",
-        EffectSetFireSimulationIntensity => "设置火焰强度 · Set Intensity",
+        EffectSetFireSimulationIntensity => "设置火焰光照强度 · Set Intensity",
+        EffectSetFireSimulationFlameColor => "设置火焰颜色 · Set Flame Color",
+        EffectSetFireSimulationSmokeColor => "设置烟雾颜色 · Set Smoke Color",
+        EffectSetFireSimulationBrightness => "设置火焰亮度 · Set Brightness",
+        EffectSetFireSimulationLifespan => "设置火焰寿命 · Set Lifespan",
+        EffectSetFireSimulationCooling => "设置火焰冷却率 · Set Cooling",
+        EffectSetFireSimulationExpansionRate => "设置火焰膨胀率 · Set Expansion Rate",
+        EffectSetFireSimulationSmokeRate => "设置烟雾生成速率 · Set Smoke Rate",
+        EffectSetFireSimulationSmokeDensity => "设置烟雾密度 · Set Smoke Density",
         EffectFireSimulationReset => "重置烟火模拟 · Reset Simulation",
         EffectFireSimulationClearOverrides => "清除烟火模拟蓝图覆写 · Clear Overrides",
         EffectSetFireEmitterEnabled => "设置烟火发射器开关 · Set Enabled",
@@ -2439,8 +2447,38 @@ mod tests {
 
     #[test]
     fn effect_binding_drag_searches_and_connects_without_standalone_creation() {
-        use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
         use blueprint::HostOperation::EffectSetEmitterRate;
+        check_effect_binding_drag(
+            blueprint::ObjectKind::EffectEmitter,
+            &[("速率", EffectSetEmitterRate), ("rate", EffectSetEmitterRate)],
+        );
+    }
+
+    #[test]
+    fn fire_simulation_binding_drag_connects_shading_and_solver_commands() {
+        use blueprint::HostOperation::*;
+        check_effect_binding_drag(
+            blueprint::ObjectKind::EffectFireSimulation,
+            &[
+                ("火焰颜色", EffectSetFireSimulationFlameColor),
+                ("smoke color", EffectSetFireSimulationSmokeColor),
+                ("亮度", EffectSetFireSimulationBrightness),
+                ("lifespan", EffectSetFireSimulationLifespan),
+                ("冷却", EffectSetFireSimulationCooling),
+                ("膨胀", EffectSetFireSimulationExpansionRate),
+                ("smoke rate", EffectSetFireSimulationSmokeRate),
+                ("烟雾密度", EffectSetFireSimulationSmokeDensity),
+                ("消散", EffectSetFireSimulationDissipation),
+                ("光照强度", EffectSetFireSimulationIntensity),
+            ],
+        );
+    }
+
+    fn check_effect_binding_drag(
+        kind: blueprint::ObjectKind,
+        cases: &[(&str, blueprint::HostOperation)],
+    ) {
+        use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
         use cell_id::IdGeneratorExt;
         let (views, mut scene) = fixture();
         let binding_id = cell_id::SystemIdGenerator.generate();
@@ -2466,10 +2504,7 @@ mod tests {
             doc.node(id).unwrap().clone()
         };
         let context = views.operation_owner_context();
-        views.set_binding_object_kinds(
-            context,
-            [(binding_id, blueprint::ObjectKind::EffectEmitter)].into(),
-        );
+        views.set_binding_object_kinds(context, [(binding_id, kind)].into());
         views.set_operation_availability(BlueprintAvailability {
             context,
             connected_create: false,
@@ -2492,7 +2527,7 @@ mod tests {
             .collect(),
             ..Default::default()
         });
-        for text in ["速率", "rate"] {
+        for &(text, expected) in cases {
             scene.update(SIZE, Default::default());
             let geometry = views.canvas_geometry().unwrap();
             let start = scene
@@ -2516,11 +2551,7 @@ mod tests {
                 .downcast_ref::<View>()
                 .unwrap()
                 .node_search;
-            assert!(
-                popup
-                    .candidates
-                    .contains(&Candidate::HostCall(EffectSetEmitterRate))
-            );
+            assert!(popup.candidates.contains(&Candidate::HostCall(expected)));
             assert!(!popup.candidates.contains(&Candidate::HostCall(
                 blueprint::HostOperation::EffectFireEmitterIgnite
             )));
@@ -2534,10 +2565,10 @@ mod tests {
                     kind: BlueprintEditKind::CreateConnected {
                         node: id,
                         pin,
-                        binding: ConnectedBinding::HostTarget(EffectSetEmitterRate),
+                        binding: ConnectedBinding::HostTarget(operation),
                         ..
                     }, ..
-                }] if *id == node.id && Some(*pin) == node.pin_id(0)
+                }] if *operation == expected && *id == node.id && Some(*pin) == node.pin_id(0)
             ));
         }
     }

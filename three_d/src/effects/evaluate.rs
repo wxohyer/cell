@@ -280,12 +280,7 @@ impl EffectProgram {
             }
             let has_emitter_overrides = controls
                 .is_some_and(|c| c.fire_emitters.keys().any(|(sys_id, _)| sys_id == system));
-            let has_sim_overrides = fire_ctrl.is_some_and(|c| {
-                c.buoyancy.is_some()
-                    || c.vorticity.is_some()
-                    || c.dissipation.is_some()
-                    || c.intensity.is_some()
-            });
+            let has_sim_overrides = fire_ctrl.is_some_and(|c| c.has_definition_overrides());
             let effective_def = if has_sim_overrides || has_emitter_overrides {
                 let mut cloned = (**definition).clone();
                 if let Some(fc) = fire_ctrl {
@@ -299,8 +294,32 @@ impl EffectProgram {
                         cloned.smoke.dissipation = d;
                     }
                     if let Some(i) = fc.intensity {
-                        cloned.flame.brightness = i;
                         cloned.lighting.intensity = i;
+                    }
+                    if let Some(value) = fc.flame_color {
+                        cloned.flame.color = value;
+                    }
+                    if let Some(value) = fc.smoke_color {
+                        cloned.smoke.color = value;
+                    }
+                    // Legacy intensity drives both channels until brightness is set explicitly.
+                    if let Some(value) = fc.brightness.or(fc.intensity) {
+                        cloned.flame.brightness = value;
+                    }
+                    if let Some(value) = fc.lifespan {
+                        cloned.flame.lifespan = value;
+                    }
+                    if let Some(value) = fc.cooling {
+                        cloned.flame.cooling = value;
+                    }
+                    if let Some(value) = fc.expansion_rate {
+                        cloned.flame.expansion_rate = value;
+                    }
+                    if let Some(value) = fc.smoke_rate {
+                        cloned.flame.smoke_rate = value;
+                    }
+                    if let Some(value) = fc.smoke_density {
+                        cloned.smoke.density = value;
                     }
                 }
                 if let Some(c) = controls {

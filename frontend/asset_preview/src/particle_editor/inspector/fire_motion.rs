@@ -216,3 +216,29 @@ impl FirePathField {
         Ok(true)
     }
 }
+
+pub(super) fn parse_progress(text: &str, emitter: bool) -> Result<Vec<f32>, &'static str> {
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut values = Vec::new();
+    for token in text.split([',', '，']) {
+        if values.len() == 1024 {
+            return Err("进度采样最多 1024 项。");
+        }
+        let value = token
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|n| (0.0..=1.0).contains(n))
+            .ok_or("请用逗号分隔 0 到 1 之间的数值。")?;
+        values.push(value);
+    }
+    if values.len() < 2 || values[0] != 0. {
+        return Err("进度采样须从 0 开始，至少两项。");
+    }
+    if emitter && (values.last() != Some(&1.) || values.windows(2).any(|w| w[0] > w[1])) {
+        return Err("发射器进度不能倒退，末项须为 1。");
+    }
+    Ok(values)
+}

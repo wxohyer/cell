@@ -1448,9 +1448,15 @@ impl ParticleInspector {
         if !self.is_mounted(ui.runtime().scene()) {
             return;
         }
-        ui.runtime_mut()
-            .scene_mut()
-            .retire_widget_edit_session(self.systems.name, true);
+        for id in [
+            self.systems.name,
+            self.systems.emitter_progress,
+            self.systems.collider_progress,
+        ] {
+            ui.runtime_mut()
+                .scene_mut()
+                .retire_widget_edit_session(id, true);
+        }
         for (_, id) in &self.numbers {
             ui.runtime_mut()
                 .scene_mut()

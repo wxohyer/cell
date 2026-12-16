@@ -272,3 +272,114 @@ fn static_box_emission_window_clears_on_burst_and_path_binding() {
         assert!(panel.undo(&mut ui));
     }
 }
+
+fn submit_progress(
+    ui: &mut DeclarativeUi,
+    panel: &mut ParticleInspector,
+    id: WidgetId,
+    text: &str,
+) {
+    let before = panel.draft().unwrap().clone();
+    let event = |kind| UiAction::new(id, kind).with_value(UiActionValue::Text(text.into()));
+    panel.action(ui, &event(UiActionKind::ValueChanged));
+    assert_eq!(panel.draft(), Some(&before));
+    panel.action(ui, &event(UiActionKind::Submitted));
+}
+
+#[test]
+fn progress_samples_validate_and_preserve_both_bindings_on_apply() {
+    let (mut ui, mut panel) = setup();
+    select(&mut ui, &mut panel, Control::EmitterPath, 1);
+    let emitter = panel.systems.emitter_progress;
+    let initial = panel.draft().unwrap().clone();
+    for invalid in [
+        "0",
+        "0, 1, 0",
+        "0,0.5",
+        "0, NaN, 1",
+        "0,,1",
+        "0,1.1,1",
+        "0.5,1",
+    ] {
+        submit_progress(&mut ui, &mut panel, emitter, invalid);
+        assert_eq!(panel.draft(), Some(&initial));
+        assert!(panel.message.is_some());
+    }
+    submit_progress(&mut ui, &mut panel, emitter, "0，0.125, 0.125, 1");
+    let bound = panel.draft().unwrap().clone();
+    assert_eq!(
+        source(&bound).motion.as_ref().unwrap().progress,
+        [0., 0.125, 0.125, 1.]
+    );
+    submit_progress(&mut ui, &mut panel, emitter, "");
+    assert_eq!(panel.draft(), Some(&initial));
+    assert!(panel.undo(&mut ui));
+    assert_eq!(panel.draft(), Some(&bound));
+    select(&mut ui, &mut panel, Control::EmitterPath, 2);
+    assert!(panel.create_collider(&mut ui, ops::ColliderPrimitive::Box));
+    panel.set_selected(&mut ui, ParticleSelection::Collider(0));
+    select(&mut ui, &mut panel, Control::ColliderPath, 1);
+    let collider = panel.systems.collider_progress;
+    submit_progress(&mut ui, &mut panel, collider, "0, 1, 0");
+    panel.set_selected(&mut ui, ParticleSelection::FireObject(1, 0));
+    let displayed = ui
+        .runtime()
+        .scene()
+        .with_widget(emitter, |w| {
+            w.as_any()
+                .downcast_ref::<eui::TextInput>()
+                .unwrap()
+                .text()
+                .to_string()
+        })
+        .unwrap();
+    assert_eq!(displayed, "0, 0.125, 0.125, 1");
+    let Some(EffectAuthorDecision::Apply(request)) = panel.apply(&mut ui) else {
+        panic!("apply")
+    };
+    assert_eq!(
+        source(&request.definition)
+            .motion
+            .as_ref()
+            .unwrap()
+            .progress,
+        [0., 0.125, 0.125, 1.]
+    );
+    assert_eq!(
+        request.definition.colliders[0]
+            .motion
+            .as_ref()
+            .unwrap()
+            .progress,
+        [0., 1., 0.]
+    );
+    request.definition.validate_committed().unwrap();
+    assert!(
+        request
+            .semantic_request(SystemIdGenerator.generate())
+            .is_ok()
+    );
+    assert!(panel.apply(&mut ui).is_none());
+}
+
+#[test]
+fn progress_sample_limit_and_stale_submission() {
+    let samples = "0,".repeat(1023) + "1";
+    assert_eq!(
+        super::super::fire_motion::parse_progress(&samples, true)
+            .unwrap()
+            .len(),
+        1024
+    );
+    assert!(super::super::fire_motion::parse_progress(&(samples + ",1"), true).is_err());
+    let (mut ui, mut panel) = setup();
+    select(&mut ui, &mut panel, Control::EmitterPath, 1);
+    let before = panel.draft().unwrap().clone();
+    let id = panel.systems.emitter_progress;
+    let event = |kind| UiAction::new(id, kind).with_value(UiActionValue::Text("0, 0.4, 1".into()));
+    panel.action(&mut ui, &event(UiActionKind::ValueChanged));
+    panel.set_selected(&mut ui, ParticleSelection::System(1));
+    panel.set_selected(&mut ui, ParticleSelection::FireObject(1, 0));
+    panel.action(&mut ui, &event(UiActionKind::Submitted));
+    assert_eq!(panel.draft(), Some(&before));
+}

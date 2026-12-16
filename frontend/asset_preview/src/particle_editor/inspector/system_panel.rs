@@ -46,6 +46,8 @@ pub(super) struct SystemPanel {
     pub(super) up: WidgetId,
     down: WidgetId,
     pub(super) name: WidgetId,
+    pub(super) emitter_progress: WidgetId,
+    pub(super) collider_progress: WidgetId,
     pub(super) enabled: WidgetId,
     pub(super) duplicate: WidgetId,
     pub(super) delete: WidgetId,
@@ -241,12 +243,14 @@ impl Builder<'_> {
         (preset, add)
     }
 
-    fn emitter(&mut self, root: &mut eui::VBox) {
+    fn emitter(&mut self, root: &mut eui::VBox) -> WidgetId {
         use FireField::*;
         let mut body = inspector_vbox();
         self.select(&mut body, "发射模式", Control::Mode);
         self.select(&mut body, "绑定曲线", Control::EmitterPath);
-        let motion = fire_motion::fields(self.numbers);
+        let mut motion = fire_motion::fields(self.numbers);
+        let progress = text_row(&mut motion, "进度采样");
+        add_note_row(&mut motion, "等时采样，如 0, 0.25, 1。留空匀速。");
         self.group(&mut body, Group::PathMotion, motion);
         let mut timing = inspector_vbox();
         self.check(&mut timing, "定时发射", Control::TimedEmission);
@@ -293,6 +297,7 @@ impl Builder<'_> {
         let mut panel = inspector_collapse();
         section(&mut panel, "emitter", "烟火发射器", body, true);
         self.group(root, Group::Emitter, panel);
+        progress
     }
 
     fn charge(&mut self, body: &mut eui::VBox, [flame, heat, smoke, fuel]: [FireField; 4]) {
@@ -343,7 +348,7 @@ impl Builder<'_> {
         self.group(root, Group::Force, panel);
     }
 
-    fn collider(&mut self, root: &mut eui::VBox) {
+    fn collider(&mut self, root: &mut eui::VBox) -> WidgetId {
         use FireField::*;
         let mut body = inspector_vbox();
         self.select(&mut body, "碰撞形状", Control::ColliderShape);
@@ -386,11 +391,14 @@ impl Builder<'_> {
             ),
         );
         add_note_row(&mut timing, "每秒 120 tick，按曲线相对起点的位移移动。");
+        let progress = text_row(&mut timing, "进度采样");
+        add_note_row(&mut timing, "等时采样，如 0, 1, 0 往返。留空匀速。");
         self.group(&mut path, Group::ColliderMotion, timing);
         self.group(&mut body, Group::ColliderPath, path);
         let mut panel = inspector_collapse();
         section(&mut panel, "collider", "碰撞体", body, true);
         self.group(root, Group::Collider, panel);
+        progress
     }
 }
 
@@ -407,17 +415,22 @@ pub(super) fn section(
     let _ = panel.set_expanded(key, open);
 }
 
+fn text_row(body: &mut eui::VBox, label: &str) -> WidgetId {
+    let mut input = eui::TextInput::new();
+    input.set_submit_on_blur(true);
+    input.set_theme_style(|_, style| {
+        style.font_size = 12.;
+        style.min_size = Vec2::new(0., 24.);
+    });
+    let id = input.id();
+    push_inspector_row(body, label, Box::new(input));
+    id
+}
+
 impl SystemPanel {
     pub(super) fn new(root: &mut eui::VBox, numbers: &mut Vec<(FieldSpec, WidgetId)>) -> Self {
         let mut header = inspector_vbox();
-        let mut input = eui::TextInput::new();
-        input.set_submit_on_blur(true);
-        input.set_theme_style(|_, style| {
-            style.font_size = 12.;
-            style.min_size = Vec2::new(0., 24.);
-        });
-        let name = input.id();
-        push_inspector_row(&mut header, "名称", Box::new(input));
+        let name = text_row(&mut header, "名称");
         let enabled = add_checkbox_row(&mut header, "启用");
         let [duplicate, delete] = add_action_row(&mut header, ["复制", "删除"]);
         let common = push_vis(root, Box::new(header), false);
@@ -434,9 +447,9 @@ impl SystemPanel {
         add_note_row(&mut particles, "在层级中选择发射器以编辑粒子参数。");
         b.group(root, Group::Particles, particles);
         let (preset, add_preset) = b.simulation(root);
-        b.emitter(root);
+        let emitter_progress = b.emitter(root);
         b.force(root);
-        b.collider(root);
+        let collider_progress = b.collider(root);
         Self {
             common,
             bindings: force_bindings::BindingList::new(
@@ -454,6 +467,8 @@ impl SystemPanel {
             up,
             down,
             name,
+            emitter_progress,
+            collider_progress,
             enabled,
             duplicate,
             delete,
@@ -468,6 +483,8 @@ impl SystemPanel {
     pub(super) fn owns(&self, source: WidgetId) -> bool {
         [
             self.name,
+            self.emitter_progress,
+            self.collider_progress,
             self.up,
             self.down,
             self.enabled,
@@ -571,17 +588,34 @@ impl SystemPanel {
         };
         let writable = inspector.is_writable();
         set_vis(scene, self.common, true);
-        scene.with_widget_mut_preserving_structure(self.name, |widget| {
-            let input = widget
-                .as_any_mut()
-                .downcast_mut::<eui::TextInput>()
-                .unwrap();
-            let editing = inspector.editing.is_some_and(|(id, ..)| id == self.name);
-            if !editing && input.text() != name {
-                input.set_text_silent(name);
-            }
-            input.set_enabled(writable);
-        });
+        let mut sync_text = |id, value: &str| {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let input = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::TextInput>()
+                    .unwrap();
+                let editing = inspector.editing.is_some_and(|(active, ..)| active == id);
+                if !editing && input.text() != value {
+                    input.set_text_silent(value);
+                }
+                input.set_enabled(writable);
+            });
+        };
+        sync_text(self.name, name);
+        if let Some(motion) = item.and_then(|o| o.motion.as_ref()) {
+            let id = if system.is_some() {
+                self.emitter_progress
+            } else {
+                self.collider_progress
+            };
+            let text = motion
+                .progress
+                .iter()
+                .map(f32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            sync_text(id, &text);
+        }
         checkbox(scene, self.enabled, enabled, writable);
         set_btn_enabled(scene, self.duplicate, writable && can_duplicate);
         set_btn_enabled(scene, self.delete, writable);
@@ -1254,7 +1288,9 @@ impl ParticleInspector {
             return;
         }
 
-        if source == self.systems.name {
+        let progress =
+            source == self.systems.emitter_progress || source == self.systems.collider_progress;
+        if source == self.systems.name || progress {
             let Some(base) = &self.baseline else { return };
             let key = (source, base.version, base.lease);
             match action.kind {
@@ -1274,7 +1310,35 @@ impl ParticleInspector {
         let Some(asset) = self.draft.as_mut() else {
             return;
         };
-        if source == self.systems.name || source == self.systems.enabled {
+        if progress {
+            let UiActionValue::Text(text) = &action.value else {
+                return;
+            };
+            let item = match self.selected {
+                ParticleSelection::Collider(i) if source == self.systems.collider_progress => {
+                    asset.colliders.get_mut(i)
+                }
+                ParticleSelection::FireObject(i, j) if source == self.systems.emitter_progress => {
+                    asset
+                        .systems
+                        .get_mut(i)
+                        .and_then(|s| s.fire_mut()?.objects.get_mut(j))
+                        .filter(|o| matches!(o.kind, FireObjectKind::Emitter(_)))
+                }
+                _ => None,
+            };
+            let Some(motion) = item.and_then(|o| o.motion.as_mut()) else {
+                return;
+            };
+            match fire_motion::parse_progress(text, source == self.systems.emitter_progress) {
+                Ok(values) if motion.progress != values => {
+                    motion.progress = values;
+                    self.mark_dirty();
+                }
+                Ok(_) => self.message = None,
+                Err(msg) => self.message = Some(msg.into()),
+            }
+        } else if source == self.systems.name || source == self.systems.enabled {
             let (name, enabled) = if let Some(index) = collider {
                 let Some(item) = asset.colliders.get_mut(index) else {
                     return;

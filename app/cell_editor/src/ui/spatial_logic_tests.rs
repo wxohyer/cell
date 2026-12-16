@@ -1237,7 +1237,13 @@ fn effect_system_hierarchy_drafts_cancel_and_apply_as_one_command() {
     };
     let undo = undo_len();
     activate(&mut app, "+ 烟火模拟");
-    activate(&mut app, "+力场");
+    // Independent fields now live in the resource context menu. The
+    // hierarchy shortcut next to fire emitters creates a native curve.
+    activate(&mut app, "+曲线");
+    assert!(matches!(
+        app.particle_workbench.selection_for_test(),
+        asset_preview::particle_editor::ParticleSelection::Path(_)
+    ));
     activate(&mut app, "+ 流体系统");
     assert!(app.particle_workbench.has_open_draft());
     assert_eq!(author(&app, asset), before);

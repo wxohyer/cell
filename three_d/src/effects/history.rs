@@ -17,6 +17,7 @@ struct HistoryEntry {
 pub struct EffectAssetDiff {
     pub global_changed: bool,
     pub systems_changed: bool,
+    pub forces_changed: bool,
     pub emitters_added: Vec<String>,
     pub emitters_removed: Vec<String>,
     pub emitters_modified: Vec<String>,
@@ -37,6 +38,7 @@ impl EffectAssetDiff {
     pub fn is_empty(&self) -> bool {
         !self.global_changed
             && !self.systems_changed
+            && !self.forces_changed
             && self.emitters_added.is_empty()
             && self.emitters_removed.is_empty()
             && self.emitters_modified.is_empty()
@@ -59,6 +61,9 @@ impl EffectAssetDiff {
             return "无变更".into();
         }
         let mut parts = Vec::new();
+        if self.forces_changed {
+            parts.push("力场".to_owned());
+        }
         if self.systems_changed {
             parts.push("系统".to_owned());
         }
@@ -177,6 +182,7 @@ pub fn diff_effect_assets(before: &EffectAsset, after: &EffectAsset) -> EffectAs
         global_changed,
         // Emitter edits have their own summary. Compare the parent and order of
         // surviving emitters so a move cannot disappear from the structural diff.
+        forces_changed: before.force_fields != after.force_fields,
         systems_changed: before.systems.len() != after.systems.len()
             || before.systems.iter().zip(&after.systems).any(|(a, b)| {
                 a.id != b.id

@@ -22,7 +22,7 @@ mod tests {
     use super::inspector::NumField;
     use super::*;
     use crate::effect_author_inspector::{
-        EffectAuthorDecision, EffectAuthorFrame, EffectViewLease,
+        EffectAuthorDecision, EffectAuthorFrame, EffectSubmissionResult, EffectViewLease,
     };
     use cell_3d::asset::{AssetData, AssetDocument, AssetRef};
     use cell_3d::effects::{EffectAsset, EffectResourceSource};
@@ -32,7 +32,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
-    fn sample_particle_asset() -> EffectAsset {
+    pub(super) fn sample_particle_asset() -> EffectAsset {
         let mut ids = SystemIdGenerator;
         let tex_ref = AssetRef {
             asset: ids.generate(),
@@ -209,6 +209,14 @@ mod tests {
                 .is_err()
         );
         assert_eq!(inspector.draft(), Some(&baseline));
+        assert_eq!(inspector.preview_candidate().unwrap().2, &candidate);
+        inspector.complete(
+            &mut ui,
+            version,
+            lease,
+            EffectSubmissionResult::Rejected("冲突".into()),
+        );
+        assert_eq!(inspector.preview_candidate().unwrap().2, &baseline);
     }
 
     #[test]
@@ -284,10 +292,7 @@ mod tests {
             req.definition.emitter(0).unwrap().motion,
             cell_3d::effects::Motion::Ballistic { cone_degrees, .. } if (cone_degrees - 55.).abs() < 1e-6
         ));
-        assert!(
-            req.semantic_request(SystemIdGenerator.generate())
-                .is_ok()
-        );
+        assert!(req.semantic_request(SystemIdGenerator.generate()).is_ok());
     }
 
     #[test]
@@ -583,6 +588,7 @@ mod tests {
         // Add a new path and append a 2nd C0-continuous Bezier segment
         assert!(inspector.add_path(&mut ui));
         assert_eq!(inspector.selected(), &ParticleSelection::Path(0));
+        assert!(inspector.toggle_path_edit_mode(&mut ui));
         let seg_add = inspector.path_seg_add_button();
         inspector.action(&mut ui, &UiAction::new(seg_add, UiActionKind::Activated));
         assert_eq!(inspector.draft().unwrap().paths[0].segments.len(), 2);
@@ -670,7 +676,9 @@ mod tests {
                 error: None,
             }),
         );
-        let sync_curves = |ui: &mut DeclarativeUi, inspector: &ParticleInspector, curve_panel: &mut ParticleCurvePanel| {
+        let sync_curves = |ui: &mut DeclarativeUi,
+                           inspector: &ParticleInspector,
+                           curve_panel: &mut ParticleCurvePanel| {
             curve_panel.sync(
                 ui.runtime_mut().scene_mut(),
                 inspector.draft(),
@@ -848,8 +856,12 @@ mod tests {
         let size_curve_id = curve_panel.size_curve_preview_widget();
         let act = curve_panel
             .action(
-                &UiAction::new(size_curve_id, UiActionKind::SelectionChanged)
-                    .with_value(UiActionValue::Selection { index: 1, key: None }),
+                &UiAction::new(size_curve_id, UiActionKind::SelectionChanged).with_value(
+                    UiActionValue::Selection {
+                        index: 1,
+                        key: None,
+                    },
+                ),
             )
             .unwrap();
         inspector.apply_curve_action(&mut ui, act);
@@ -866,7 +878,10 @@ mod tests {
             .runtime()
             .scene()
             .with_widget(size_val_id, |w| {
-                w.as_any().downcast_ref::<eui::InputNumber>().unwrap().value()
+                w.as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .unwrap()
+                    .value()
             })
             .unwrap();
         assert!((size_val - 0.05).abs() < 1e-6);
@@ -875,8 +890,12 @@ mod tests {
         let color_ramp_id = curve_panel.color_ramp_preview_widget();
         let act = curve_panel
             .action(
-                &UiAction::new(color_ramp_id, UiActionKind::SelectionChanged)
-                    .with_value(UiActionValue::Selection { index: 1, key: None }),
+                &UiAction::new(color_ramp_id, UiActionKind::SelectionChanged).with_value(
+                    UiActionValue::Selection {
+                        index: 1,
+                        key: None,
+                    },
+                ),
             )
             .unwrap();
         inspector.apply_curve_action(&mut ui, act);
@@ -893,7 +912,10 @@ mod tests {
             .runtime()
             .scene()
             .with_widget(color_r_id, |w| {
-                w.as_any().downcast_ref::<eui::InputNumber>().unwrap().value()
+                w.as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .unwrap()
+                    .value()
             })
             .unwrap();
         assert!((color_r - 0.5).abs() < 1e-6);
@@ -908,8 +930,8 @@ mod tests {
         widget.sync_state(Some(&asset), &ParticleSelection::Emitter(0), &vis, 0.25);
 
         // Scrub action
-        let scrub_ui = UiAction::new(wid, UiActionKind::ValueChanged)
-            .with_value(UiActionValue::Number(0.625));
+        let scrub_ui =
+            UiAction::new(wid, UiActionKind::ValueChanged).with_value(UiActionValue::Number(0.625));
         assert!(matches!(
             ParticleTimelineWidget::parse_action(wid, Some(&asset), &scrub_ui),
             Some(ParticleTimelineAction::Scrub(p)) if (p - 0.625).abs() < 1e-9
@@ -924,7 +946,9 @@ mod tests {
         );
         assert_eq!(
             ParticleTimelineWidget::parse_action(wid, Some(&asset), &select_ui),
-            Some(ParticleTimelineAction::Select(ParticleSelection::Emitter(0)))
+            Some(ParticleTimelineAction::Select(ParticleSelection::Emitter(
+                0
+            )))
         );
     }
 
@@ -1075,7 +1099,10 @@ mod tests {
                 .rate_per_second,
             300
         );
-        inspector.action(&mut ui, &UiAction::new(rate_id, UiActionKind::EditCancelled));
+        inspector.action(
+            &mut ui,
+            &UiAction::new(rate_id, UiActionKind::EditCancelled),
+        );
         assert_eq!(
             inspector
                 .preview_candidate()

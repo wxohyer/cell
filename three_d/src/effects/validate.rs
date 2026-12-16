@@ -97,6 +97,7 @@ impl EffectAsset {
             "effect wind",
         )?;
         ids(self.systems.iter().map(|s| &s.id))?;
+        self.validate_forces()?;
         for system in &self.systems {
             require(
                 crate::asset::text_valid(&system.name, 128),
@@ -114,6 +115,9 @@ impl EffectAsset {
             if let Some(fire) = system.fire() {
                 self.anchor(&fire.anchor)?;
                 fire.validate()?;
+                if let Some(projected) = self.fire_with_forces(&system.id, fire) {
+                    projected.validate()?;
+                }
             }
         }
         ids(self.resources.iter().map(|v| &v.id))?;
@@ -151,6 +155,20 @@ impl EffectAsset {
         }
         let mut points = 0;
         for p in &self.paths {
+            p.transform.validate()?;
+            if let Some(curve) = &p.curve {
+                let cached = ops::scene_path_segments(curve)
+                    .map_err(|_| AssetError::Invalid("invalid native effect curve"))?;
+                require(
+                    cached.len() == p.segments.len()
+                        && cached
+                            .iter()
+                            .flatten()
+                            .zip(p.segments.iter().flatten())
+                            .all(|(a, b)| super::evaluate::distance(*a, *b) <= 1e-9),
+                    "stale effect path cache",
+                )?;
+            }
             require((1..=16).contains(&p.segments.len()), "effect path segments")?;
             if let Some(render) = &p.render {
                 self.resource(&render.texture, ResourceKind::Texture)?;

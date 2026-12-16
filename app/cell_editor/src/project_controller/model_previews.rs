@@ -500,6 +500,20 @@ async fn load_preview_with_context(
     load_preview_with_cache(session, key, context, None).await
 }
 
+// Publication can switch HEAD during a read of the current author graph.
+// The interest queue retries only this disposable read, with bounded backoff
+// and a fresh key check. A pinned revision must still fail closed.
+fn effect_snapshot_error(
+    current: bool,
+    error: cell_project::ProjectSessionPortError,
+) -> PreviewReadError {
+    if current && error.code() == cell_project::ProjectSessionErrorCode::RevisionConflict {
+        PreviewReadError::Busy(error.provider_message().to_owned())
+    } else {
+        error.into()
+    }
+}
+
 async fn load_preview_with_cache(
     session: ProjectSessionHandle,
     key: PreviewKey,
@@ -624,7 +638,8 @@ async fn load_preview_with_cache(
                 },
                 request.context.clone(),
             )
-            .await?;
+            .await
+            .map_err(|error| effect_snapshot_error(key.model.revision.is_none(), error))?;
             if input.project != key.project
                 || input.project_revision != key.project_revision
                 || input.root.asset != key.model.asset
@@ -929,6 +944,25 @@ mod tests {
         controller.poll_model_preview();
         assert!(controller.model_previews.interest.key().is_some());
         wait_preview(&mut controller, asset);
+    }
+
+    #[test]
+    fn effect_snapshot_retries_only_current_read_conflicts() {
+        let error = || {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::RevisionConflict,
+                "read snapshot",
+                "publication advanced",
+            )
+        };
+        assert!(matches!(
+            effect_snapshot_error(true, error()),
+            PreviewReadError::Busy(_)
+        ));
+        assert!(matches!(
+            effect_snapshot_error(false, error()),
+            PreviewReadError::Failed(_)
+        ));
     }
 
     #[test]

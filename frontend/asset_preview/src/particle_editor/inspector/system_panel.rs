@@ -4,9 +4,10 @@ use super::fire_fields::fire_mut;
 use super::fluid_fields::FluidPanel;
 use super::*;
 use cell_3d::effects::{
-    FireBrickSize, FireColliderShape, FireForceField, FireGridDivisor, FireObject, FireObjectKind,
-    FirePreset, FireReconstructionFilter, FireShape, FireSimulationDefinition, MAX_EFFECT_EMITTERS,
-    MAX_EFFECT_SYSTEMS, MAX_FIRE_OBJECTS, MAX_FIRE_SYSTEMS, MAX_FLUID_SYSTEMS, fire_object_ops,
+    EffectForce, FireBrickSize, FireColliderShape, FireForce, FireForceField, FireGridDivisor,
+    FireObject, FireObjectKind, FirePreset, FireReconstructionFilter, FireShape,
+    FireSimulationDefinition, MAX_EFFECT_EMITTERS, MAX_EFFECT_FORCES, MAX_EFFECT_SYSTEMS,
+    MAX_FIRE_OBJECTS, MAX_FIRE_SYSTEMS, MAX_FLUID_SYSTEMS, fire_object_ops,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +34,7 @@ pub(super) enum Control {
 
 pub(super) struct SystemPanel {
     common: WidgetId,
+    pub(super) bindings: force_bindings::ForceBindings,
     pub(super) fluid: FluidPanel,
     order: WidgetId,
     pub(super) up: WidgetId,
@@ -59,6 +61,7 @@ enum Group {
     BoxSize,
     Burst,
     Force,
+    PrivateScope,
     Scoped,
     Wind,
     Turbulence,
@@ -235,7 +238,9 @@ impl Builder<'_> {
         use FireField::*;
         let mut body = inspector_vbox();
         self.select(&mut body, "力场类型", Control::ForceKind);
-        self.select(&mut body, "作用范围", Control::Scope);
+        let mut private = inspector_vbox();
+        self.select(&mut private, "作用范围", Control::Scope);
+        self.group(&mut body, Group::PrivateScope, private);
         let mut scope = inspector_vbox();
         self.select(&mut scope, "关联发射器", Control::Target);
         self.group(&mut body, Group::Scoped, scope);
@@ -333,6 +338,7 @@ impl SystemPanel {
         b.collider(root);
         Self {
             common,
+            bindings: force_bindings::ForceBindings::new(root),
             fluid,
             order,
             up,
@@ -361,6 +367,7 @@ impl SystemPanel {
             self.add_preset,
         ]
         .contains(&source)
+            || self.bindings.index(source).is_some()
             || self.fluid.owns(source)
             || self.controls.iter().any(|&(_, id)| id == source)
     }
@@ -371,6 +378,7 @@ impl SystemPanel {
         inspector: &ParticleInspector,
     ) -> String {
         self.fluid.refresh(scene, inspector);
+        self.bindings.refresh(scene, inspector);
         set_vis(
             scene,
             self.order,
@@ -388,11 +396,16 @@ impl SystemPanel {
                         .is_some_and(|a| i + 1 < a.systems.len()),
             );
         }
-        let target = inspector.selected.fire_indices().and_then(|(i, object)| {
-            let asset = inspector.draft.as_ref()?;
-            Some((asset, asset.systems.get(i)?, object))
+        let target = inspector.draft.as_ref().and_then(|asset| {
+            if let ParticleSelection::Force(index) = inspector.selected {
+                return Some((asset, None, Some(&asset.force_fields.get(index)?.object)));
+            }
+            let (i, object) = inspector.selected.fire_indices()?;
+            let system = asset.systems.get(i)?;
+            let item = object.and_then(|j| system.fire()?.objects.get(j));
+            Some((asset, Some(system), item))
         });
-        let Some((asset, system, object)) = target else {
+        let Some((asset, system, item)) = target else {
             set_vis(scene, self.common, false);
             for &(group, id) in &self.groups {
                 if group.root() {
@@ -401,8 +414,7 @@ impl SystemPanel {
             }
             return "特效属性".into();
         };
-        let sim = system.fire();
-        let item = object.and_then(|j| sim?.objects.get(j));
+        let sim = system.and_then(|s| s.fire());
         let kind = item.map(|o| &o.kind);
         let (title, name, enabled, can_duplicate) = if let Some(o) = item {
             let title = match o.kind {
@@ -414,9 +426,14 @@ impl SystemPanel {
                 title,
                 &o.name,
                 o.enabled,
-                sim.is_some_and(|s| s.objects.len() < MAX_FIRE_OBJECTS),
+                sim.map_or(asset.force_fields.len() < MAX_EFFECT_FORCES, |s| {
+                    s.objects.len() < MAX_FIRE_OBJECTS
+                }),
             )
         } else {
+            let Some(system) = system else {
+                return "特效属性".into();
+            };
             let title = if sim.is_some() {
                 "烟火模拟"
             } else if system.fluid().is_some() {
@@ -452,7 +469,28 @@ impl SystemPanel {
             set_vis(
                 scene,
                 id,
-                system.fluid().is_none() && group.visible(sim, kind),
+                system.is_none_or(|s| s.fluid().is_none()) && group.visible(sim, kind),
+            );
+        }
+        if system.is_none()
+            && let Some(FireObjectKind::Force(force)) = kind
+            && let Some(&(_, id)) = self
+                .controls
+                .iter()
+                .find(|(key, _)| *key == Control::ForceKind)
+        {
+            let generation = inspector.option_generation;
+            let options = FORCE_KINDS
+                .iter()
+                .enumerate()
+                .map(|(i, label)| eui::SelectOption::new(format!("{generation}:{i}"), *label))
+                .collect();
+            set_select(
+                scene,
+                id,
+                options,
+                Some(&format!("{generation}:{}", force_index(force.field))),
+                writable,
             );
         }
         if let Some(s) = sim {
@@ -587,6 +625,7 @@ impl Group {
             (Self::Burst, Some(Emitter(e))) => e.burst_mode,
             (Self::BoxSize, Some(Emitter(e))) => e.shape == FireShape::Box,
             (Self::SphereRadius, Some(Emitter(e))) => e.shape != FireShape::Box,
+            (Self::PrivateScope, Some(Force(_))) => sim.is_some(),
             (Self::Scoped, Some(Force(f))) => f.targets.is_some(),
             (Self::Wind, Some(Force(f))) => matches!(f.field, FireForceField::Wind { .. }),
             (Self::Turbulence, Some(Force(f))) => {
@@ -677,15 +716,7 @@ impl Control {
                 &["盒体", "球体"],
                 usize::from(matches!(c.shape, FireColliderShape::Sphere { .. })),
             ),
-            (Self::ForceKind, Some(Force(f))) => (
-                &["风", "湍流", "涡旋", "径向"],
-                match f.field {
-                    FireForceField::Wind { .. } => 0,
-                    FireForceField::Turbulence { .. } => 1,
-                    FireForceField::Vortex { .. } => 2,
-                    FireForceField::Radial { .. } => 3,
-                },
-            ),
+            (Self::ForceKind, Some(Force(f))) => (&FORCE_KINDS, force_index(f.field)),
             (Self::Scope, Some(Force(f))) => {
                 (&["全场", "指定发射区"], usize::from(f.targets.is_some()))
             }
@@ -735,10 +766,6 @@ impl Control {
         }
         let flag = next == 1;
         if let Some(i) = object {
-            if self == Self::Mode {
-                fire_object_ops::set_burst_mode(sim, i, flag)?;
-                return Ok(true);
-            }
             let Some(item) = sim.objects.get_mut(i) else {
                 return Ok(false);
             };
@@ -788,6 +815,16 @@ impl Control {
     }
 }
 
+const FORCE_KINDS: [&str; 4] = ["风", "湍流", "涡旋", "径向"];
+fn force_index(field: FireForceField) -> usize {
+    match field {
+        FireForceField::Wind { .. } => 0,
+        FireForceField::Turbulence { .. } => 1,
+        FireForceField::Vortex { .. } => 2,
+        FireForceField::Radial { .. } => 3,
+    }
+}
+
 fn force_preset(index: usize) -> Option<FireForceField> {
     Some(match index {
         0 => FireForceField::Wind {
@@ -832,6 +869,7 @@ impl ParticleInspector {
         };
         let changed = match change(asset, &self.selected) {
             Ok(selection) => {
+                self.path_edit = false;
                 self.selected = selection;
                 self.mark_dirty();
                 true
@@ -851,41 +889,42 @@ impl ParticleInspector {
         })
     }
 
-    pub fn create_force(
-        &mut self,
-        ui: &mut DeclarativeUi,
-        target: Option<cell_3d::asset::LocalId>,
-        index: usize,
-    ) -> bool {
+    pub fn create_force(&mut self, ui: &mut DeclarativeUi, index: usize) -> bool {
         self.change_structure(ui, |asset, _| {
             let field = force_preset(index).ok_or("未知力场类型")?;
-            let mut next = asset.clone();
-            let i = match target {
-                Some(id) => next
-                    .systems
-                    .iter()
-                    .position(|s| s.id == id && s.fire().is_some())
-                    .ok_or("烟火模拟已失效")?,
-                None => ops::add_system(&mut next, ops::SystemTemplate::FireSimulation)?,
-            };
-            let sim = fire_mut(&mut next, i)?;
-            let label = ["风", "湍流", "涡旋", "径向"][index];
-            let name = (1..=MAX_FIRE_OBJECTS + 1)
-                .map(|n| format!("{label}力场 {n}"))
-                .find(|name| !sim.objects.iter().any(|o| o.name == *name))
-                .ok_or("烟火对象已达上限")?;
-            let mut kind = FireObjectKind::Force(Default::default());
-            if let FireObjectKind::Force(force) = &mut kind {
-                force.field = field;
+            if asset.force_fields.len() >= MAX_EFFECT_FORCES {
+                return Err("力场数量已达上限".into());
             }
-            let object = FireObject::new(ops::new_local_id("fire"), name, kind);
-            let j = fire_object_ops::add(sim, object)?;
-            *asset = next;
-            Ok(ParticleSelection::FireObject(i, j))
+            let label = FORCE_KINDS[index];
+            let name = (1..=MAX_EFFECT_FORCES)
+                .map(|n| format!("{label}力场 {n}"))
+                .find(|name| {
+                    !asset
+                        .force_fields
+                        .iter()
+                        .any(|force| force.object.name == *name)
+                })
+                .ok_or("力场数量已达上限")?;
+            let object = FireObject::new(
+                ops::new_local_id("force"),
+                name,
+                FireObjectKind::Force(FireForce {
+                    field,
+                    targets: None,
+                }),
+            );
+            asset.force_fields.push(EffectForce {
+                object,
+                emitters: Vec::new(),
+            });
+            Ok(ParticleSelection::Force(asset.force_fields.len() - 1))
         })
     }
 
     pub fn add_fire_object(&mut self, ui: &mut DeclarativeUi, kind: FireObjectType) -> bool {
+        if kind == FireObjectType::Force {
+            return self.create_force(ui, 0);
+        }
         self.change_structure(ui, |asset, selected| {
             let i = selected
                 .fire_indices()
@@ -895,7 +934,7 @@ impl ParticleInspector {
             let sim = fire_mut(asset, i)?;
             let (label, kind) = match kind {
                 FireObjectType::Emitter => ("发射器", FireObjectKind::Emitter(Default::default())),
-                FireObjectType::Force => ("力场", FireObjectKind::Force(Default::default())),
+                FireObjectType::Force => unreachable!(),
                 FireObjectType::Collider => {
                     ("碰撞体", FireObjectKind::Collider(Default::default()))
                 }
@@ -911,6 +950,10 @@ impl ParticleInspector {
     }
 
     pub(super) fn system_action(&mut self, ui: &mut DeclarativeUi, action: &UiAction) {
+        if let Some(index) = self.systems.bindings.index(action.source) {
+            self.toggle_force(ui, index, action);
+            return;
+        }
         if self.systems.fluid.owns(action.source) {
             self.fluid_action(ui, action);
             return;
@@ -930,11 +973,17 @@ impl ParticleInspector {
             });
             return;
         }
-        let Some((i, object)) = self.selected.fire_indices() else {
-            return;
-        };
         let source = action.source;
-        if object.is_none()
+        let target = self.selected.fire_indices();
+        let independent = if let ParticleSelection::Force(index) = self.selected {
+            Some(index)
+        } else {
+            None
+        };
+        if target.is_none() && independent.is_none() {
+            return;
+        }
+        if let Some((i, None)) = target
             && self
                 .draft
                 .as_ref()
@@ -962,13 +1011,40 @@ impl ParticleInspector {
         {
             let duplicate = source == self.systems.duplicate;
             self.change_structure(ui, |asset, _| {
-                if let Some(j) = object {
-                    let sim = fire_mut(asset, i)?;
+                if let Some(index) = independent {
+                    let mut next = asset.force_fields.get(index).ok_or("力场已失效")?.clone();
                     if duplicate {
-                        let next = fire_object_ops::duplicate(sim, j, ops::new_local_id("fire"))?;
+                        if asset.force_fields.len() >= MAX_EFFECT_FORCES {
+                            return Err("力场数量已达上限".into());
+                        }
+                        next.object.id = ops::new_local_id("force");
+                        next.object.name = (1..=MAX_EFFECT_FORCES)
+                            .map(|n| format!("力场副本 {n}"))
+                            .find(|name| {
+                                !asset
+                                    .force_fields
+                                    .iter()
+                                    .any(|force| force.object.name == *name)
+                            })
+                            .ok_or("力场数量已达上限")?;
+                        asset.force_fields.push(next);
+                        return Ok(ParticleSelection::Force(asset.force_fields.len() - 1));
+                    }
+                    asset.force_fields.remove(index);
+                    return Ok(ParticleSelection::ForceField);
+                }
+                let (i, object) = target.ok_or("系统已失效")?;
+                if let Some(j) = object {
+                    if duplicate {
+                        let next = fire_object_ops::duplicate_in_effect(
+                            asset,
+                            i,
+                            j,
+                            ops::new_local_id("fire"),
+                        )?;
                         return Ok(ParticleSelection::FireObject(i, next));
                     }
-                    fire_object_ops::delete(sim, j)?;
+                    fire_object_ops::delete_in_effect(asset, i, j)?;
                     Ok(ParticleSelection::System(i))
                 } else if duplicate {
                     ops::duplicate_system(asset, i).map(ParticleSelection::System)
@@ -1000,17 +1076,25 @@ impl ParticleInspector {
         let Some(asset) = self.draft.as_mut() else {
             return;
         };
-        let Some(system) = asset.systems.get_mut(i) else {
-            return;
-        };
         if source == self.systems.name || source == self.systems.enabled {
-            let (name, enabled) = if let Some(j) = object {
-                let Some(o) = system.fire_mut().and_then(|s| s.objects.get_mut(j)) else {
+            let (name, enabled) = if let Some(index) = independent {
+                let Some(field) = asset.force_fields.get_mut(index) else {
                     return;
                 };
-                (&mut o.name, &mut o.enabled)
+                (&mut field.object.name, &mut field.object.enabled)
             } else {
-                (&mut system.name, &mut system.enabled)
+                let Some((i, object)) = target else { return };
+                let Some(system) = asset.systems.get_mut(i) else {
+                    return;
+                };
+                if let Some(j) = object {
+                    let Some(o) = system.fire_mut().and_then(|s| s.objects.get_mut(j)) else {
+                        return;
+                    };
+                    (&mut o.name, &mut o.enabled)
+                } else {
+                    (&mut system.name, &mut system.enabled)
+                }
             };
             match (&action.kind, &action.value) {
                 (UiActionKind::Submitted, UiActionValue::Text(text))
@@ -1034,7 +1118,6 @@ impl ParticleInspector {
             }
         } else if let Some(&(control, _)) =
             self.systems.controls.iter().find(|(_, id)| *id == source)
-            && let Some(sim) = system.fire_mut()
         {
             let next = match (&action.kind, &action.value) {
                 (UiActionKind::ValueChanged, UiActionValue::Bool(value)) => usize::from(*value),
@@ -1046,15 +1129,57 @@ impl ParticleInspector {
                 }
                 _ => return,
             };
-            let change = if control == Control::Anchor {
-                let Some(anchor) = asset.anchors.get(next).filter(|_| object.is_none()) else {
+            let change = if let Some(index) = independent {
+                let Some(field) = asset.force_fields.get_mut(index) else {
                     return;
                 };
-                let changed = sim.anchor != anchor.id;
-                sim.anchor = anchor.id.clone();
-                Ok(changed)
+                let FireObjectKind::Force(force) = &mut field.object.kind else {
+                    return;
+                };
+                if control != Control::ForceKind || force_index(force.field) == next {
+                    return;
+                }
+                let Some(preset) = force_preset(next) else {
+                    return;
+                };
+                force.field = preset;
+                Ok(true)
             } else {
-                control.edit(sim, object, next)
+                let Some((i, object)) = target else { return };
+                if control == Control::Mode {
+                    let Some(j) = object else { return };
+                    if next > 1 {
+                        return;
+                    }
+                    let Some(FireObjectKind::Emitter(emitter)) = asset
+                        .systems
+                        .get(i)
+                        .and_then(|s| s.fire())
+                        .and_then(|sim| sim.objects.get(j))
+                        .map(|o| &o.kind)
+                    else {
+                        return;
+                    };
+                    if emitter.burst_mode == (next == 1) {
+                        return;
+                    }
+                    fire_object_ops::set_burst_mode_in_effect(asset, i, j, next == 1).map(|_| true)
+                } else {
+                    let Some(sim) = asset.systems.get_mut(i).and_then(|s| s.fire_mut()) else {
+                        return;
+                    };
+                    if control == Control::Anchor {
+                        let Some(anchor) = asset.anchors.get(next).filter(|_| object.is_none())
+                        else {
+                            return;
+                        };
+                        let changed = sim.anchor != anchor.id;
+                        sim.anchor = anchor.id.clone();
+                        Ok(changed)
+                    } else {
+                        control.edit(sim, object, next)
+                    }
+                }
             };
             match change {
                 Ok(true) => self.mark_dirty(),

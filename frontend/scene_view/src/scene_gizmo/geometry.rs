@@ -13,8 +13,18 @@ impl Geometry {
         // 正式 Scene 查询接受作者实体与 Prefab 放置根；
         // 展开的 Prefab 节点使用 ProjectedEntityId::Prefab，不进入此作者 ID 入口。
         let original = *snapshot.scene.transform(entity).ok_or("实体缺少变换")?;
-        original.validate().map_err(|e| e.to_string())?;
         let parent = ancestor_world(&snapshot.scene, selected.parent)?;
+        Self::from_pose(Some(entity), original, parent, camera, size)
+    }
+
+    pub(super) fn from_pose(
+        entity: Option<SceneEntityId>,
+        original: SceneTransform,
+        parent: Affine3d,
+        camera: StaticCamera,
+        size: Vec2,
+    ) -> Result<Self, String> {
+        original.validate().map_err(|e| e.to_string())?;
         let inverse_parent = inverse_linear(parent).ok_or("父变换不可逆或接近奇异")?;
         let rotation =
             Affine3d::from_scale_rotation_translation([1.; 3], original.rotation, [0.; 3]);
@@ -247,10 +257,9 @@ impl Geometry {
                         (inverse_rotation * self.inverse_parent, None)
                     }
                     Space::World => {
-                        let parent_axis = normalize(
-                            self.inverse_parent.transform_vector(WORLD_AXES[axis]),
-                        )
-                        .ok_or("世界旋转轴在父空间中退化")?;
+                        let parent_axis =
+                            normalize(self.inverse_parent.transform_vector(WORLD_AXES[axis]))
+                                .ok_or("世界旋转轴在父空间中退化")?;
                         (Affine3d::IDENTITY, Some(parent_axis))
                     }
                 };
@@ -331,6 +340,7 @@ impl Geometry {
         snapshot: &SceneResourceSnapshot,
         transform: SceneTransform,
     ) -> Result<BTreeMap<DrawIdentity, Affine3d>, String> {
+        let entity = self.entity.ok_or("没有场景实体可预览")?;
         let delta = self.translation_delta(transform)?;
         let changes_linear =
             transform.rotation != self.original.rotation || transform.scale != self.original.scale;
@@ -341,7 +351,7 @@ impl Geometry {
             }
             Some(
                 self.relative_draws
-                    .get_or_init(|| author_relative_draws(snapshot, self.entity))
+                    .get_or_init(|| author_relative_draws(snapshot, entity))
                     .as_ref()
                     .map_err(|e| e.clone())?,
             )
@@ -354,7 +364,7 @@ impl Geometry {
                 transform.rotation,
                 transform.translation,
             );
-        let selected = ProjectedEntityId::Author(self.entity);
+        let selected = ProjectedEntityId::Author(entity);
         let mut children: BTreeMap<ProjectedEntityId, Vec<ProjectedEntityId>> = BTreeMap::new();
         for entity in &snapshot.projection.entities {
             if let Some(parent) = entity.parent {
@@ -621,6 +631,8 @@ impl Geometry {
         result
     }
     pub(super) fn plane_pixels(&self, a: usize, b: usize) -> Option<[Vec2; 4]> {
+        // Free-standing poses currently expose the three axis handles only.
+        self.entity?;
         let mut result = [Vec2::ZERO; 4];
         for (i, (u, v)) in [(0.22, 0.22), (0.40, 0.22), (0.40, 0.40), (0.22, 0.40)]
             .into_iter()

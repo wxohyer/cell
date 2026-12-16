@@ -87,6 +87,90 @@ pub fn set_burst_mode(
     Ok(())
 }
 
+/// Use the complete author document for edits that can change emitter identities.
+fn edit_in_effect<T>(
+    asset: &mut EffectAsset,
+    system: usize,
+    index: usize,
+    edit: impl FnOnce(&mut FireSimulationDefinition) -> Result<T, String>,
+    remap: impl FnOnce(&mut EffectAsset, super::ForceEmitter),
+) -> Result<T, String> {
+    let mut draft = asset.clone();
+    let owner = draft.systems.get_mut(system).ok_or("烟火系统不存在")?;
+    let system = owner.id.clone();
+    let simulation = owner.fire_mut().ok_or("不是烟火模拟")?;
+    let object = simulation
+        .objects
+        .get(index)
+        .ok_or("烟火对象不存在")?
+        .id
+        .clone();
+    let value = edit(simulation)?;
+    remap(&mut draft, super::ForceEmitter::Fire { system, object });
+    draft.validate().map_err(|error| error.to_string())?;
+    *asset = draft;
+    Ok(value)
+}
+
+pub fn duplicate_in_effect(
+    asset: &mut EffectAsset,
+    system: usize,
+    index: usize,
+    id: LocalId,
+) -> Result<usize, String> {
+    let new = id.clone();
+    edit_in_effect(
+        asset,
+        system,
+        index,
+        |sim| duplicate(sim, index, id),
+        |draft, old| {
+            if let super::ForceEmitter::Fire { system, .. } = &old {
+                draft.copy_force_target(
+                    &old,
+                    super::ForceEmitter::Fire {
+                        system: system.clone(),
+                        object: new,
+                    },
+                );
+            }
+        },
+    )
+}
+
+pub fn delete_in_effect(
+    asset: &mut EffectAsset,
+    system: usize,
+    index: usize,
+) -> Result<(), String> {
+    edit_in_effect(
+        asset,
+        system,
+        index,
+        |sim| delete(sim, index),
+        |draft, old| draft.remove_force_target(&old),
+    )
+}
+
+pub fn set_burst_mode_in_effect(
+    asset: &mut EffectAsset,
+    system: usize,
+    index: usize,
+    burst: bool,
+) -> Result<(), String> {
+    edit_in_effect(
+        asset,
+        system,
+        index,
+        |sim| set_burst_mode(sim, index, burst),
+        |draft, old| {
+            if burst {
+                draft.remove_force_target(&old);
+            }
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

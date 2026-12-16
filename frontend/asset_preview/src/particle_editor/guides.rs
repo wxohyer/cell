@@ -86,7 +86,7 @@ pub(crate) fn build_particle_guides_with_palette(
     // The selected resource is visible as editing guides, even before an emitter binds it.
     if let ParticleSelection::Path(index) = selected
         && let Some(path) = asset.paths.get(*index)
-        && let Some(parent) = super::ParticleTransformTarget::path_parent(asset, &path.id)
+        && let Some(parent) = super::ParticleTransformTarget::path_world(asset, &path.id)
     {
         let line = marker(palette.axis_y, true);
         let handle = marker(palette.axis_z, true);
@@ -102,6 +102,9 @@ pub(crate) fn build_particle_guides_with_palette(
                         + t * t * t * points[3][i]
                 });
                 push_dot(p, dot_size * 1.4, line);
+            }
+            if path.curve.is_some() {
+                continue;
             }
             for [a, b] in [[0, 1], [3, 2]] {
                 for step in 1..10 {
@@ -132,6 +135,7 @@ pub(crate) fn build_particle_guides_with_palette(
             Motion::Path { path, .. } => {
                 if let Some(p) = asset.paths.iter().find(|p| p.id == *path) {
                     let color = marker(palette.axis_y, is_selected);
+                    let matrix = matrix_mul(matrix, p.transform.matrix());
                     for segment in &p.segments {
                         for k in 0..=8 {
                             let t = k as f64 / 8.;
@@ -223,6 +227,24 @@ pub(crate) fn build_particle_guides_with_palette(
                 )
             });
         }
+    }
+
+    for (index, field) in asset.force_fields.iter().enumerate() {
+        let active = *selected == ParticleSelection::Force(index);
+        if !active && (!field.object.enabled || visibility.solo) {
+            continue;
+        }
+        let rgba = marker(
+            if active {
+                palette.selection
+            } else {
+                palette.axis_z
+            },
+            active,
+        );
+        fire_outline(&field.object.kind, |p| {
+            push_dot(p, dot_size * if active { 1.5 } else { 1. }, rgba)
+        });
     }
 
     // Anchor origin markers

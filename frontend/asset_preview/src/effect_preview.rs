@@ -14,9 +14,10 @@ use effect_render_shared::{
     transformed_bounds, union,
 };
 use eui_winit::UiGpuFrame;
-use math::{Rect, Vec2};
+use math::{Rect, Vec2, core::Affine3d};
 use render::{effects::*, three_d::*};
 use scene_editor::AssetResourceSnapshot;
+use scene_view::scene_gizmo::ViewportMoveGizmo;
 use std::{sync::Arc, time::Duration};
 use web_time::Instant;
 
@@ -57,6 +58,9 @@ pub struct EffectPreview {
     pub white_background: bool,
     pub guides: bool,
     pub(super) viewport_palette: ViewportPalette,
+    pub(super) gizmo_pose: Option<(EffectTransform, Affine3d)>,
+    pub(super) curve_gizmo: Option<GizmoMesh>,
+    pub(super) drawn_gizmo: Option<ViewportMoveGizmo>,
     source: Option<Arc<AssetResourceSnapshot>>,
     references: Vec<ModelProjection>,
     reference_poses: Vec<ReferencePose>,
@@ -108,6 +112,9 @@ impl Default for EffectPreview {
             white_background: false,
             guides: false,
             viewport_palette: ViewportPalette::dark(),
+            gizmo_pose: None,
+            curve_gizmo: None,
+            drawn_gizmo: None,
             source: None,
             references: Vec::new(),
             reference_poses: Vec::new(),
@@ -377,7 +384,7 @@ impl EffectPreview {
             f64::from(asset.duration_ticks) / 120.,
             asset.play_mode == PlayMode::Periodic,
         );
-        if self.source.as_ref().map(|s| s.root) != Some(snapshot.root) {
+        if self.source.as_ref().map(|s| s.root.asset) != Some(snapshot.root.asset) {
             self.fit_requested = true;
         }
         if self
@@ -829,14 +836,35 @@ impl EffectPreview {
                 resources: &self.guide_resources,
             });
         }
-        let environment = self.ground.then(|| {
+        let gizmo = self.gizmo_pose.and_then(|(pose, parent)| {
+            let transform = cell_3d::document::SceneTransform {
+                translation: pose.translation,
+                rotation: pose.rotation,
+                scale: pose.scale,
+            };
+            ViewportMoveGizmo::new(transform, parent, camera, size).ok()
+        });
+        let move_mesh = gizmo.as_ref().map(|gizmo| gizmo.mesh(palette));
+        let transforms = std::collections::BTreeMap::new();
+        let editor = self
+            .curve_gizmo
+            .as_ref()
+            .or(move_mesh.as_ref())
+            .filter(|mesh| !mesh.vertices.is_empty())
+            .map(|mesh| StaticEditorOverlay {
+                transforms: &transforms,
+                highlights: None,
+                gizmo: Some(mesh),
+            });
+        let environment = (self.ground || editor.is_some()).then(|| {
             let mut e = StaticEnvironment::editor(size, self.orbit.distance());
             e.sky = false;
+            e.grid = self.ground;
             e
         });
         let dynamic = gpu
             .scene
-            .estimated_dynamic_upload_bytes(&gpu.view, environment.as_ref(), None)
+            .estimated_dynamic_upload_bytes(&gpu.view, environment.as_ref(), editor.as_ref())
             .map_err(|e| e.to_string())?;
         if !crate::preview_resource_frame::reserve_draw(frame, dynamic)? {
             self.deferred = true;
@@ -918,32 +946,55 @@ impl EffectPreview {
         };
         let mut overlay_error = None;
         let result = if prepared.has_volumes() || self.fire.is_active() || runtime_fire {
-            gpu.scene.encode_with_linear_depth_overlay(
+            let encode_effects = |encoder: &mut wgpu::CommandEncoder,
+                                  hdr: &wgpu::TextureView,
+                                  depth: &wgpu::TextureView| {
+                // 依系统顺序叠加烟火，随后再画粒子、表面与选中轮廓。
+                if runtime_fire
+                    && let Err(error) = gpu.runtime_fire.encode(encoder, camera, hdr, depth)
+                {
+                    overlay_error = Some(error);
+                    return;
+                }
+                if self.fire.is_active()
+                    && let Err(error) = self.fire.encode(encoder, camera, hdr, depth)
+                {
+                    overlay_error = Some(error);
+                    return;
+                }
+                if let Err(error) = gpu
+                    .effects
+                    .encode_with_depth(&prepared, encoder, hdr, depth)
+                {
+                    overlay_error = Some(error.to_string());
+                }
+            };
+            if let (Some(editor), Some(environment)) = (editor.as_ref(), environment.as_ref()) {
+                gpu.scene.encode_with_editor_and_linear_depth_overlay(
+                    &mut gpu.view,
+                    frame.encoder,
+                    scene_frame,
+                    environment,
+                    editor,
+                    encode_effects,
+                )
+            } else {
+                gpu.scene.encode_with_linear_depth_overlay(
+                    &mut gpu.view,
+                    frame.encoder,
+                    scene_frame,
+                    environment.as_ref(),
+                    encode_effects,
+                )
+            }
+        } else if let (Some(editor), Some(environment)) = (editor.as_ref(), environment.as_ref()) {
+            gpu.scene.encode_with_editor_and_linear_overlay(
                 &mut gpu.view,
                 frame.encoder,
                 scene_frame,
-                environment.as_ref(),
-                |encoder, hdr, depth| {
-                    // 依系统顺序叠加烟火，随后再画粒子、表面与选中轮廓。
-                    if runtime_fire
-                        && let Err(error) = gpu.runtime_fire.encode(encoder, camera, hdr, depth)
-                    {
-                        overlay_error = Some(error);
-                        return;
-                    }
-                    if self.fire.is_active()
-                        && let Err(error) = self.fire.encode(encoder, camera, hdr, depth)
-                    {
-                        overlay_error = Some(error);
-                        return;
-                    }
-                    if let Err(error) = gpu
-                        .effects
-                        .encode_with_depth(&prepared, encoder, hdr, depth)
-                    {
-                        overlay_error = Some(error.to_string());
-                    }
-                },
+                environment,
+                editor,
+                |pass| gpu.effects.encode(&prepared, pass),
             )
         } else {
             gpu.scene.encode_with_linear_overlay(
@@ -956,6 +1007,7 @@ impl EffectPreview {
         }
         .map_err(|e| e.to_string())
         .and_then(|()| overlay_error.map_or(Ok(()), Err));
+        self.drawn_gizmo = if result.is_ok() { gizmo } else { None };
         gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         if self.frozen {

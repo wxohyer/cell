@@ -354,13 +354,17 @@ impl CellEditor {
         if !self.project_controller.scene_editor_active() {
             return None;
         }
+        self.visible_viewport_bounds(self.scene_ui.viewport)
+    }
+
+    pub(super) fn visible_viewport_bounds(&self, viewport: WidgetId) -> Option<math::Rect> {
         let scene = self.declarative.runtime().scene();
         let editor = scene.with_widget(self.ids.workbench, |widget| {
             let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
             (!workbench.layout_state().panel_maximized)
                 .then(|| workbench.region_bounds(WorkbenchRegion::Editor))
         })??;
-        let viewport = scene.with_widget(self.scene_ui.viewport, |widget| widget.bounds())?;
+        let viewport = scene.with_widget(viewport, |widget| widget.bounds())?;
         let bounds = math::Rect::from_min_max(
             Vec2::new(
                 editor.min.x.max(viewport.min.x),
@@ -436,7 +440,7 @@ impl CellEditor {
                 .iter()
                 .filter(|item| match item.kind {
                     Kind::Model => key != "group:textures",
-                    Kind::Texture => key != "group:models",
+                    Kind::Texture => matches!(key, "group:textures" | "group:resources"),
                     _ => false,
                 })
                 .take(65_537)

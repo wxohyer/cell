@@ -47,7 +47,10 @@ fn asset() -> EffectAsset {
                 preview_transform: EffectTransform::default(),
             })
             .collect(),
+        force_fields: Vec::new(),
         paths: vec![EffectPath {
+            transform: EffectTransform::default(),
+            curve: None,
             render: None,
             id: id("duct"),
             segments: vec![[[-0.9, 1., 0.], [-0.3, 1., 0.], [0.3, 1., 0.], [0.9, 1., 0.]]],

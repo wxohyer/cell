@@ -27,6 +27,16 @@
 
 `EffectWind` 是全局加速度。弹道粒子在世界空间加上 ½at²，路径运动保持原行为。烟火经逆变换后将幅值限制在 49.999 m/s² 内，沿用 `FireDraw.local_wind`。动态场绑定中不要重复注册这份风。速度场若用于拖曳，由接收方计算速度差和响应时间。
 
+## 独立力场与路径
+
+[独立力场](../src/effects/force.rs)存为可选的 `force_fields` 数组，省略时为空，上限 16 个。每项的 `object` 必须是力场，禁止内嵌旧的 `targets`。外层 `emitters` 空列表表示未绑定。普通粒子按发射器 ID 绑定，烟火持续发射器按系统和对象 ID 共同绑定。删除、复制与切换为爆发源使用整份特效的编辑操作，避免改变其他系统内的同名对象。
+
+普通粒子在世界空间沿原始弹道或路径以两点高斯积分计算加速度引起的位移。均匀风的结果为 ½at²，径向、涡旋和湍流采用有限采样近似。回放和直接定位复用同一解析轨迹。烟火在各自模拟的局部空间应用力场。编译时只向被绑定的现有模拟投影启用的力场，并检查合计对象数和采样预算。编译产物不写回作品。
+
+路径的 `transform` 默认为单位变换，在发射器与路径点之间生效。新路径将单条 Bézier 或 NURBS 样条作为原生 `curve` 保存，保留控制点身份及权重。Bézier 直接读取手柄，NURBS 复用场景求值器，每个非空节点区间插值为最多四段三次曲线，整条路径最多 16 段。编辑后通过 [sync_scene_path](../src/effects/ops.rs) 更新局部 `segments` 缓存，重新打开时校验缓存与作者数据一致。旧路径只有 `segments` 时沿用原有编辑方式。只有显式配置含贴图和宽度的 `render` 才输出路径描边。参考模型的 `preview_transform` 仅为编辑器放置数据。
+
+场景与特效共享 `cell_3d::parametric::Curve`。在 [路径操作](../src/effects/ops.rs) 中，`scene_curve_source` 提供原生曲线和局部 `SceneTransform`，`insert_scene_curve` 接受目标父空间内的姿态，并用 Scene 的 `remap_point_ids` 分配新身份。目标必须满足特效变换和单样条预算，带场景材质的曲线会被拒绝。发射器绑定、Render 配置和项目引用由目标文档单独处理。当前只提供数据接口，尚未接入跨编辑器剪贴板。
+
 ## FluidSystem 浅水槽
 
 [浅水定义](../src/effects/fluid_system.rs) 对应 [Effect v1](effect-format-v1.schema.json) 的 `kind.type = fluid_system`。

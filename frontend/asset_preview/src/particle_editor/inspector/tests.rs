@@ -165,10 +165,18 @@ fn mixed_system_edits_preview_cancel_and_submit_once() {
 fn fire_object_fields_and_targets_round_trip_without_retargeting_stale_edits() {
     let (mut ui, mut panel) = inspector();
     assert!(panel.add_system(&mut ui, ops::SystemTemplate::FireSimulation));
-    assert!(panel.add_fire_object(&mut ui, FireObjectType::Force));
-    let ParticleSelection::FireObject(i, j) = *panel.selected() else {
-        panic!("force")
+    // Older assets can still contain simulation-local forces.
+    let ParticleSelection::System(i) = *panel.selected() else {
+        panic!("simulation")
     };
+    let object = cell_3d::effects::FireObject::new(
+        ops::new_local_id("legacy"),
+        "局部风",
+        FireObjectKind::Force(Default::default()),
+    );
+    let sim = panel.draft.as_mut().unwrap().systems[i].fire_mut().unwrap();
+    let j = cell_3d::effects::fire_object_ops::add(sim, object).unwrap();
+    panel.set_selected(&mut ui, ParticleSelection::FireObject(i, j));
     select(&mut ui, &mut panel, Control::Scope, 1);
     select(&mut ui, &mut panel, Control::Target, 0);
     select(&mut ui, &mut panel, Control::ForceKind, 2);
@@ -438,24 +446,25 @@ fn fluid_edits_share_the_draft_and_submit_once() {
 }
 
 #[test]
-fn force_menu_creates_typed_objects_on_the_chosen_system_and_rejects_stale_ids() {
+fn force_menu_creates_independent_fields_without_adding_systems() {
     let (mut ui, mut panel) = inspector();
-    assert!(panel.create_force(&mut ui, None, 0));
-    let ParticleSelection::FireObject(i, _) = *panel.selected() else {
-        panic!()
-    };
-    let target = panel.draft().unwrap().systems[i].id.clone();
+    let systems = panel.draft().unwrap().systems.clone();
+    assert!(panel.add_fire_object(&mut ui, FireObjectType::Force));
     for index in 1..4 {
-        assert!(panel.create_force(&mut ui, Some(target.clone()), index));
+        assert!(panel.create_force(&mut ui, index));
+        assert_eq!(panel.selected(), &ParticleSelection::Force(index));
     }
     let draft = panel.draft().unwrap().clone();
-    let objects = &draft.systems[i].fire().unwrap().objects;
-    let names = objects
+    assert_eq!(draft.systems, systems);
+    let names = draft
+        .force_fields
         .iter()
-        .filter_map(|object| {
-            let FireObjectKind::Force(force) = &object.kind else {
+        .filter_map(|item| {
+            let FireObjectKind::Force(force) = &item.object.kind else {
                 return None;
             };
+            assert!(force.targets.is_none());
+            assert!(item.emitters.is_empty());
             Some(match force.field {
                 FireForceField::Wind { .. } => "风",
                 FireForceField::Turbulence { .. } => "湍流",
@@ -465,11 +474,133 @@ fn force_menu_creates_typed_objects_on_the_chosen_system_and_rejects_stale_ids()
         })
         .collect::<Vec<_>>();
     assert_eq!(names, ["风", "湍流", "涡旋", "径向"]);
-    assert!(!panel.create_force(&mut ui, Some(ops::new_local_id("stale")), 0));
+    assert!(!panel.create_force(&mut ui, 4));
     assert_eq!(panel.draft(), Some(&draft));
     let document = AssetDocument::new(AssetData::Effect(draft));
     assert_eq!(
         AssetDocument::decode(&document.encode().unwrap()).unwrap(),
         document
     );
+}
+
+#[test]
+fn emitter_force_checkboxes_bind_independently_and_survive_round_trip() {
+    use cell_3d::effects::ForceEmitter;
+    let (mut ui, mut panel) = inspector();
+    assert!(panel.create_force(&mut ui, 0));
+    assert!(panel.create_force(&mut ui, 1));
+    select(&mut ui, &mut panel, Control::ForceKind, 2);
+    number(&mut ui, &mut panel, FireField::Lift, 0, -1.);
+    let asset = panel.draft().unwrap();
+    let FireObjectKind::Force(f) = &asset.force_fields[1].object.kind else {
+        panic!()
+    };
+    assert!(matches!(f.field,FireForceField::Vortex{lift,..} if lift == -1.));
+    let particle = ForceEmitter::Particle(asset.emitter(0).unwrap().id.clone());
+    panel.set_selected(&mut ui, ParticleSelection::Emitter(0));
+    let toggle = |ui: &mut DeclarativeUi, panel: &mut ParticleInspector, index, checked| {
+        let id = panel.force_checkbox(index).unwrap();
+        panel.action(
+            ui,
+            &UiAction::new(id, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(checked)),
+        );
+    };
+    toggle(&mut ui, &mut panel, 0, true);
+    toggle(&mut ui, &mut panel, 1, true);
+    toggle(&mut ui, &mut panel, 1, true);
+    assert!(
+        panel
+            .draft()
+            .unwrap()
+            .force_fields
+            .iter()
+            .all(|f| f.emitters.as_slice() == std::slice::from_ref(&particle))
+    );
+    toggle(&mut ui, &mut panel, 0, false);
+    assert!(panel.draft().unwrap().force_fields[0].emitters.is_empty());
+    assert!(panel.undo(&mut ui));
+    assert_eq!(panel.draft().unwrap().force_fields[0].emitters.len(), 1);
+    assert!(panel.redo(&mut ui));
+    assert!(panel.add_system(&mut ui, ops::SystemTemplate::FireSimulation));
+    let ParticleSelection::System(i) = *panel.selected() else {
+        panic!()
+    };
+    panel.set_selected(&mut ui, ParticleSelection::FireObject(i, 0));
+    for index in 0..2 {
+        toggle(&mut ui, &mut panel, index, true);
+    }
+    let asset = panel.draft().unwrap();
+    assert!(matches!(
+        asset.force_fields[1].emitters.as_slice(),
+        [ForceEmitter::Particle(_), ForceEmitter::Fire { .. }]
+    ));
+    let doc = AssetDocument::new(AssetData::Effect(asset.clone()));
+    assert_eq!(AssetDocument::decode(&doc.encode().unwrap()).unwrap(), doc);
+    select(&mut ui, &mut panel, Control::Mode, 1);
+    toggle(&mut ui, &mut panel, 0, true);
+    let asset = panel.draft().unwrap();
+    assert!(asset.force_fields[0].emitters.is_empty());
+    assert_eq!(asset.force_fields[1].emitters, vec![particle]);
+    let id = panel.force_checkbox(0).unwrap();
+    assert_eq!(
+        ui.runtime().scene().with_widget(id, |w| w
+            .as_any()
+            .downcast_ref::<eui::Checkbox>()
+            .unwrap()
+            .is_enabled()),
+        Some(false)
+    );
+    panel.set_selected(&mut ui, ParticleSelection::Force(1));
+    let before = panel.draft().unwrap().clone();
+    panel.action(
+        &mut ui,
+        &UiAction::new(panel.systems.delete, UiActionKind::Activated),
+    );
+    assert_eq!(panel.draft().unwrap().force_fields.len(), 1);
+    assert!(panel.undo(&mut ui));
+    assert_eq!(panel.draft(), Some(&before));
+}
+
+#[test]
+fn native_path_mode_changes_only_view_state_and_never_writes_baked_segments() {
+    use super::super::ParticleTransformTarget;
+    for is_nurbs in [false, true] {
+        let (mut ui, mut panel) = inspector();
+        assert!(panel.add_scene_path(&mut ui, is_nurbs));
+        let original = panel.draft().unwrap().clone();
+        let path = &original.paths[0];
+        assert!(path.curve.is_some());
+        assert!(path.render.is_none());
+        assert_eq!(
+            panel.transform_target(&original),
+            Some(ParticleTransformTarget::Path(path.id.clone()))
+        );
+        assert!(!panel.path_edit_mode());
+        let button = panel.path_mode;
+        panel.action(&mut ui, &UiAction::new(button, UiActionKind::Activated));
+        assert!(panel.path_edit_mode());
+        let point = if is_nurbs { 0 } else { 2 };
+        panel.select_path_point(&mut ui, 1, point);
+        assert_eq!(
+            panel.transform_target(&original),
+            Some(ParticleTransformTarget::PathPoint {
+                path: path.id.clone(),
+                segment: 1,
+                point
+            })
+        );
+        for id in [panel.path_seg_add, panel.path_seg_remove] {
+            panel.action(&mut ui, &UiAction::new(id, UiActionKind::Activated));
+        }
+        assert!(panel.read_number(NumField::PathP0X).is_none());
+        assert!(!panel.write_number(NumField::PathP0X, 2.).unwrap());
+        assert_eq!(panel.draft(), Some(&original));
+        panel.set_selected(&mut ui, ParticleSelection::Global);
+        assert!(!panel.path_edit_mode());
+        panel.set_selected(&mut ui, ParticleSelection::Path(0));
+        assert!(!panel.path_edit_mode());
+        assert!(panel.toggle_path_edit_mode(&mut ui));
+        panel.retire(&mut ui);
+        assert!(!panel.path_edit_mode());
+    }
 }

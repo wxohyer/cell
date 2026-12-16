@@ -229,12 +229,31 @@ pub fn duplicate_system(asset: &mut EffectAsset, index: usize) -> Result<usize, 
     copy.name = format!("{} 副本", copy.name.chars().take(40).collect::<String>());
     // Fire object IDs and force targets are scoped to the containing system.
     // Particle emitter IDs are also behavior targets at Effect scope.
+    let mut draft = asset.clone();
     if let Some(p) = copy.particles_mut() {
         for emitter in &mut p.emitters {
+            let old = ForceEmitter::Particle(emitter.id.clone());
             emitter.id = new_local_id("emitter");
+            draft.copy_force_target(&old, ForceEmitter::Particle(emitter.id.clone()));
+        }
+    } else if copy.fire().is_some() {
+        for field in &mut draft.force_fields {
+            let added = field
+                .emitters
+                .iter()
+                .filter_map(|target| match target {
+                    ForceEmitter::Fire { system, object } if *system == asset.systems[index].id => {
+                        Some(ForceEmitter::Fire {
+                            system: copy.id.clone(),
+                            object: object.clone(),
+                        })
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            field.emitters.extend(added);
         }
     }
-    let mut draft = asset.clone();
     draft.systems.push(copy);
     draft.validate().map_err(|e| e.to_string())?;
     *asset = draft;
@@ -256,7 +275,15 @@ pub fn delete_system(asset: &mut EffectAsset, index: usize) -> Result<(), String
         return Err("特效系统不存在".into());
     }
     let mut draft = asset.clone();
-    draft.systems.remove(index);
+    let removed = draft.systems.remove(index);
+    for field in &mut draft.force_fields {
+        field.emitters.retain(|target| match target {
+            ForceEmitter::Particle(id) => !removed
+                .particles()
+                .is_some_and(|p| p.emitters.iter().any(|e| e.id == *id)),
+            ForceEmitter::Fire { system, .. } => *system != removed.id,
+        });
+    }
     draft.validate_behavior().map_err(|e| e.to_string())?;
     *asset = draft;
     Ok(())
@@ -358,21 +385,189 @@ pub fn duplicate_emitter(asset: &mut EffectAsset, index: usize) -> Result<usize,
     let emitters = &mut asset.systems[system].particles_mut().unwrap().emitters;
     let mut cloned = emitters[local].clone();
     cloned.id = new_local_id("emitter");
+    let old = ForceEmitter::Particle(emitters[local].id.clone());
+    let new = ForceEmitter::Particle(cloned.id.clone());
+    let next = index - local + emitters.len();
     emitters.push(cloned);
-    Ok(index - local + emitters.len() - 1)
+    asset.copy_force_target(&old, new);
+    Ok(next)
 }
 
 pub fn delete_emitter(asset: &mut EffectAsset, index: usize) -> Result<(), String> {
     let (system, local) = asset.emitter_location(index).ok_or("发射器索引越界")?;
     let mut draft = asset.clone();
-    draft.systems[system]
+    let removed = draft.systems[system]
         .particles_mut()
         .unwrap()
         .emitters
         .remove(local);
+    draft.remove_force_target(&ForceEmitter::Particle(removed.id));
     draft.validate_behavior().map_err(|e| e.to_string())?;
     *asset = draft;
     Ok(())
+}
+
+/// Create an editable native Scene curve. The cached segments stay in object space.
+pub fn add_scene_path(asset: &mut EffectAsset, is_nurbs: bool) -> Result<usize, String> {
+    use crate::parametric::CurvePreset;
+    let preset = if is_nurbs {
+        CurvePreset::Path
+    } else {
+        CurvePreset::BezierCurve
+    };
+    let curve = preset.default_curve(&mut cell_id::SystemIdGenerator);
+    insert_scene_curve(asset, curve, Default::default())
+}
+
+/// Insert Scene geometry in the destination parent's local space. References
+/// (materials, render components, emitter bindings) belong to their owner.
+pub fn insert_scene_curve(
+    asset: &mut EffectAsset,
+    mut curve: crate::parametric::Curve,
+    local: crate::document::SceneTransform,
+) -> Result<usize, String> {
+    if asset.paths.len() >= 8 {
+        return Err("曲线数量已达上限".into());
+    }
+    let transform = EffectTransform {
+        translation: local.translation,
+        rotation: local.rotation,
+        scale: local.scale,
+    };
+    transform.validate().map_err(|e| e.to_string())?;
+    let is_nurbs = curve
+        .splines
+        .first()
+        .is_some_and(|s| s.spline_type == crate::parametric::SplineType::Nurbs);
+    curve.sampled_segment_count().map_err(|e| e.to_string())?;
+    curve.remap_point_ids(&mut cell_id::SystemIdGenerator);
+    let id = new_local_id(if is_nurbs { "path" } else { "bezier" });
+    let index = asset.paths.len();
+    asset.paths.push(EffectPath {
+        id,
+        transform,
+        curve: Some(curve),
+        render: None,
+        segments: Vec::new(),
+    });
+    if let Err(error) = sync_scene_path(asset, index) {
+        asset.paths.pop();
+        return Err(error);
+    }
+    Ok(index)
+}
+
+/// Return native Scene values for insertion by the Scene fragment owner, which
+/// remaps identities. Never reconstruct author data from simulation samples.
+pub fn scene_curve_source(
+    path: &EffectPath,
+) -> Option<(&crate::parametric::Curve, crate::document::SceneTransform)> {
+    let EffectTransform {
+        translation,
+        rotation,
+        scale,
+    } = path.transform;
+    Some((
+        path.curve.as_ref()?,
+        crate::document::SceneTransform {
+            translation,
+            rotation,
+            scale,
+        },
+    ))
+}
+
+pub fn sync_scene_path(asset: &mut EffectAsset, index: usize) -> Result<(), String> {
+    let path = asset.paths.get(index).ok_or("曲线不存在")?;
+    let curve = path.curve.as_ref().ok_or("当前路径没有原生曲线")?;
+    let segments = scene_path_segments(curve)?;
+    if asset
+        .paths
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != index)
+        .map(|(_, p)| p.segments.len())
+        .sum::<usize>()
+        + segments.len()
+        > 64
+    {
+        return Err("全部路径最多 256 个控制点".into());
+    }
+    for s in &segments {
+        if !s.iter().flatten().all(|x| (-10000. ..=10000.).contains(x)) {
+            return Err("曲线控制点越界".into());
+        }
+        super::evaluate::validate_segment(s).map_err(|e| e.to_string())?;
+    }
+    asset.paths[index].segments = segments;
+    Ok(())
+}
+
+/// Preserve native weights and knot conventions. Four samples per cubic determine
+/// its two handles. For higher degrees and rational weights this is a bounded
+/// piecewise approximation through the same Scene samples, never an author edit.
+pub(super) fn scene_path_segments(
+    curve: &crate::parametric::Curve,
+) -> Result<Vec<[[f64; 3]; 4]>, String> {
+    use crate::parametric::{CurveDimensions, SplineType, sample_curve};
+    let [spline] = curve.splines.as_slice() else {
+        return Err("特效路径需为单条样条".into());
+    };
+    if curve.surface.material.is_some() || spline.point_count() > 21 {
+        return Err("特效曲线不支持场景材质或超出控制点上限".into());
+    }
+    let sample_count = curve.sampled_segment_count().map_err(|e| e.to_string())?;
+    let closed = spline.use_cyclic_u;
+    if spline.spline_type == SplineType::Bezier {
+        let points = &spline.bezier_points;
+        let count = points.len() - usize::from(!closed);
+        if count > 16 {
+            return Err("曲线最多 16 段".into());
+        }
+        return Ok((0..count)
+            .map(|i| {
+                let a = &points[i];
+                let b = &points[(i + 1) % points.len()];
+                [a.co, a.handle_right, b.handle_left, b.co].map(|mut p| {
+                    if curve.dimensions == CurveDimensions::D2 {
+                        p[1] = 0.;
+                    }
+                    p
+                })
+            })
+            .collect());
+    }
+    if spline.spline_type != SplineType::Nurbs {
+        return Err("仅支持 Bézier 或 NURBS 曲线".into());
+    }
+    let mut source = curve.clone();
+    let spans = sample_count / spline.resolution_u as usize;
+    if !(1..=16).contains(&spans) {
+        return Err("路径节点跨度超出 1 到 16 段范围".into());
+    }
+    let per_span = (16 / spans).min(4);
+    source.splines[0].resolution_u = (3 * per_span) as u32;
+    let mut samples = sample_curve(&source).map_err(|e| e.to_string())?;
+    if closed {
+        samples.push(samples[0]);
+    }
+    if samples.len() != spans * per_span * 3 + 1 {
+        return Err("曲线采样点不足".into());
+    }
+    Ok(samples
+        .windows(4)
+        .step_by(3)
+        .map(|q| {
+            let mut result = [q[0], [0.; 3], [0.; 3], q[3]];
+            for axis in 0..3 {
+                let a = 27. * q[1][axis] - 8. * q[0][axis] - q[3][axis];
+                let b = 27. * q[2][axis] - q[0][axis] - 8. * q[3][axis];
+                result[1][axis] = (2. * a - b) / 18.;
+                result[2][axis] = (2. * b - a) / 18.;
+            }
+            result
+        })
+        .collect())
 }
 
 /// 新建一条单段三次贝塞尔路径，返回新路径索引。
@@ -383,18 +578,14 @@ pub fn add_default_path(asset: &mut EffectAsset) -> Result<usize, String> {
     }
     let id = next_unique_local_id("path", asset.paths.iter().map(|p| &p.id));
     asset.paths.push(EffectPath {
+        transform: EffectTransform::default(),
+        curve: None,
         render: None,
         id,
-        segments: vec![[
-            [0., 0., 0.],
-            [0.4, 0.8, 0.],
-            [0.8, 1.0, 0.],
-            [1.4, 0.4, 0.],
-        ]],
+        segments: vec![[[0., 0., 0.], [0.4, 0.8, 0.], [0.8, 1.0, 0.], [1.4, 0.4, 0.]]],
     });
     Ok(asset.paths.len() - 1)
 }
-
 
 /// Toggle an explicit sprite stroke. Reject budget overflow before changing the draft.
 pub fn toggle_path_render(asset: &mut EffectAsset, index: usize) -> Result<(), String> {
@@ -420,6 +611,9 @@ pub fn append_path_segment(asset: &mut EffectAsset, path_index: usize) -> Result
         .paths
         .get_mut(path_index)
         .ok_or_else(|| "路径索引越界".to_owned())?;
+    if p.curve.is_some() {
+        return Err("请编辑原生曲线控制点".into());
+    }
     if p.segments.len() >= 16 || total_points + 4 > 256 {
         return Err("路径段数或总控制点已达上限（单路径 ≤ 16 段 / 全局 ≤ 256 点）".into());
     }
@@ -443,6 +637,9 @@ pub fn remove_path_segment(
         .paths
         .get_mut(path_index)
         .ok_or_else(|| "路径索引越界".to_owned())?;
+    if p.curve.is_some() {
+        return Err("请编辑原生曲线控制点".into());
+    }
     if p.segments.len() <= 1 {
         return Err("路径至少需保留 1 段贝塞尔曲线".into());
     }
@@ -470,6 +667,9 @@ pub fn set_path_control_point(
         .paths
         .get_mut(path_index)
         .ok_or_else(|| "路径索引越界".to_owned())?;
+    if p.curve.is_some() {
+        return Err("请编辑原生曲线控制点".into());
+    }
     if seg_index >= p.segments.len() {
         return Err("路径段索引越界".into());
     }
@@ -543,10 +743,7 @@ pub fn delete_anchor(asset: &mut EffectAsset, anchor_index: usize) -> Result<(),
 }
 
 /// 在当前关键帧之后插入一个尺寸曲线中点关键帧，返回新关键帧索引。
-pub fn insert_size_keyframe(
-    emitter: &mut Emitter,
-    after_index: usize,
-) -> Result<usize, String> {
+pub fn insert_size_keyframe(emitter: &mut Emitter, after_index: usize) -> Result<usize, String> {
     if emitter.size_over_life.len() >= 16 || emitter.size_over_life.len() < 2 {
         return Err("尺寸曲线关键帧数量需在 2..=16 之间".into());
     }
@@ -585,10 +782,7 @@ pub fn move_size_keyframe_u(emitter: &mut Emitter, index: usize, u: f64) -> Resu
 }
 
 /// 在当前关键帧之后插入一个颜色曲线中点关键帧，返回新关键帧索引。
-pub fn insert_color_keyframe(
-    emitter: &mut Emitter,
-    after_index: usize,
-) -> Result<usize, String> {
+pub fn insert_color_keyframe(emitter: &mut Emitter, after_index: usize) -> Result<usize, String> {
     if emitter.color_over_life.len() >= 16 || emitter.color_over_life.len() < 2 {
         return Err("颜色曲线关键帧数量需在 2..=16 之间".into());
     }
@@ -638,12 +832,9 @@ pub fn add_burst(emitter: &mut Emitter, count: u32) -> Result<usize, String> {
     if emitter.bursts.len() >= 16 {
         return Err("单个发射器最多包含 16 个爆发项".into());
     }
-    let next_tick = emitter
-        .bursts
-        .last()
-        .map_or(emitter.window[0], |b| {
-            (b.tick + 1).min(emitter.window[1].saturating_sub(1))
-        });
+    let next_tick = emitter.bursts.last().map_or(emitter.window[0], |b| {
+        (b.tick + 1).min(emitter.window[1].saturating_sub(1))
+    });
     if next_tick >= emitter.window[1] || emitter.bursts.iter().any(|b| b.tick == next_tick) {
         return Err("发射窗口内已无可用爆发时刻".into());
     }
@@ -730,6 +921,7 @@ impl ParticlePreset {
                     make_tex("mist_tex", BUILTIN_SOFT_CIRCLE_TEXTURE),
                 ],
                 anchors: vec![default_anchor],
+                force_fields: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
@@ -755,13 +947,25 @@ impl ParticlePreset {
                     },
                     size_over_life: vec![
                         CurveKey { u: 0., value: 0.08 },
-                        CurveKey { u: 0.5, value: 0.14 },
+                        CurveKey {
+                            u: 0.5,
+                            value: 0.14,
+                        },
                         CurveKey { u: 1., value: 0.03 },
                     ],
                     color_over_life: vec![
-                        CurveKey { u: 0., value: [0.5, 0.85, 1.0, 0.95] },
-                        CurveKey { u: 0.7, value: [0.2, 0.65, 1.0, 0.75] },
-                        CurveKey { u: 1., value: [0.8, 0.95, 1.0, 0.0] },
+                        CurveKey {
+                            u: 0.,
+                            value: [0.5, 0.85, 1.0, 0.95],
+                        },
+                        CurveKey {
+                            u: 0.7,
+                            value: [0.2, 0.65, 1.0, 0.75],
+                        },
+                        CurveKey {
+                            u: 1.,
+                            value: [0.8, 0.95, 1.0, 0.0],
+                        },
                     ],
                 }])],
                 surfaces: vec![],
@@ -781,6 +985,7 @@ impl ParticlePreset {
                     make_tex("star_tex", BUILTIN_STAR_GLOW_TEXTURE),
                 ],
                 anchors: vec![default_anchor],
+                force_fields: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
@@ -792,7 +997,10 @@ impl ParticlePreset {
                     rate_per_second: 18,
                     bursts: vec![
                         Burst { tick: 0, count: 90 },
-                        Burst { tick: 120, count: 70 },
+                        Burst {
+                            tick: 120,
+                            count: 70,
+                        },
                     ],
                     lifetime_ticks: [36, 96],
                     motion: Motion::Ballistic {
@@ -809,13 +1017,25 @@ impl ParticlePreset {
                     },
                     size_over_life: vec![
                         CurveKey { u: 0., value: 0.16 },
-                        CurveKey { u: 0.4, value: 0.11 },
+                        CurveKey {
+                            u: 0.4,
+                            value: 0.11,
+                        },
                         CurveKey { u: 1., value: 0.01 },
                     ],
                     color_over_life: vec![
-                        CurveKey { u: 0., value: [1.0, 0.96, 0.78, 1.0] },
-                        CurveKey { u: 0.45, value: [1.0, 0.5, 0.12, 0.9] },
-                        CurveKey { u: 1., value: [0.6, 0.1, 0.02, 0.0] },
+                        CurveKey {
+                            u: 0.,
+                            value: [1.0, 0.96, 0.78, 1.0],
+                        },
+                        CurveKey {
+                            u: 0.45,
+                            value: [1.0, 0.5, 0.12, 0.9],
+                        },
+                        CurveKey {
+                            u: 1.,
+                            value: [0.6, 0.1, 0.02, 0.0],
+                        },
                     ],
                 }])],
                 surfaces: vec![],
@@ -834,12 +1054,25 @@ impl ParticlePreset {
                     seed: 303,
                     resources: vec![make_tex("star_tex", BUILTIN_STAR_GLOW_TEXTURE)],
                     anchors: vec![default_anchor],
+                    force_fields: Vec::new(),
                     paths: vec![EffectPath {
+                        transform: EffectTransform::default(),
+                        curve: None,
                         render: None,
                         id: path_id.clone(),
                         segments: vec![
-                            [[0.9, 0.0, 0.0], [0.9, 0.3, 0.9], [0.0, 0.6, 0.9], [-0.9, 0.9, 0.0]],
-                            [[-0.9, 0.9, 0.0], [-0.9, 1.2, -0.9], [0.0, 1.5, -0.9], [0.9, 1.8, 0.0]],
+                            [
+                                [0.9, 0.0, 0.0],
+                                [0.9, 0.3, 0.9],
+                                [0.0, 0.6, 0.9],
+                                [-0.9, 0.9, 0.0],
+                            ],
+                            [
+                                [-0.9, 0.9, 0.0],
+                                [-0.9, 1.2, -0.9],
+                                [0.0, 1.5, -0.9],
+                                [0.9, 1.8, 0.0],
+                            ],
                         ],
                     }],
                     wind: Default::default(),
@@ -865,14 +1098,29 @@ impl ParticlePreset {
                         },
                         size_over_life: vec![
                             CurveKey { u: 0., value: 0.05 },
-                            CurveKey { u: 0.5, value: 0.22 },
+                            CurveKey {
+                                u: 0.5,
+                                value: 0.22,
+                            },
                             CurveKey { u: 1., value: 0.02 },
                         ],
                         color_over_life: vec![
-                            CurveKey { u: 0., value: [0.35, 0.85, 1.0, 0.0] },
-                            CurveKey { u: 0.25, value: [0.45, 0.9, 1.0, 1.0] },
-                            CurveKey { u: 0.8, value: [0.75, 0.35, 1.0, 0.85] },
-                            CurveKey { u: 1., value: [0.5, 0.15, 0.9, 0.0] },
+                            CurveKey {
+                                u: 0.,
+                                value: [0.35, 0.85, 1.0, 0.0],
+                            },
+                            CurveKey {
+                                u: 0.25,
+                                value: [0.45, 0.9, 1.0, 1.0],
+                            },
+                            CurveKey {
+                                u: 0.8,
+                                value: [0.75, 0.35, 1.0, 0.85],
+                            },
+                            CurveKey {
+                                u: 1.,
+                                value: [0.5, 0.15, 0.9, 0.0],
+                            },
                         ],
                     }])],
                     surfaces: vec![],
@@ -890,6 +1138,7 @@ impl ParticlePreset {
                 seed: 404,
                 resources: vec![make_tex("smoke_tex", BUILTIN_SMOKE_PUFF_TEXTURE)],
                 anchors: vec![default_anchor],
+                force_fields: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
@@ -915,14 +1164,29 @@ impl ParticlePreset {
                     },
                     size_over_life: vec![
                         CurveKey { u: 0., value: 0.22 },
-                        CurveKey { u: 0.5, value: 0.65 },
+                        CurveKey {
+                            u: 0.5,
+                            value: 0.65,
+                        },
                         CurveKey { u: 1., value: 1.15 },
                     ],
                     color_over_life: vec![
-                        CurveKey { u: 0., value: [0.45, 0.46, 0.48, 0.0] },
-                        CurveKey { u: 0.2, value: [0.52, 0.53, 0.56, 0.48] },
-                        CurveKey { u: 0.75, value: [0.62, 0.63, 0.66, 0.26] },
-                        CurveKey { u: 1., value: [0.7, 0.72, 0.75, 0.0] },
+                        CurveKey {
+                            u: 0.,
+                            value: [0.45, 0.46, 0.48, 0.0],
+                        },
+                        CurveKey {
+                            u: 0.2,
+                            value: [0.52, 0.53, 0.56, 0.48],
+                        },
+                        CurveKey {
+                            u: 0.75,
+                            value: [0.62, 0.63, 0.66, 0.26],
+                        },
+                        CurveKey {
+                            u: 1.,
+                            value: [0.7, 0.72, 0.75, 0.0],
+                        },
                     ],
                 }])],
                 surfaces: vec![],
@@ -946,6 +1210,7 @@ impl ParticlePreset {
                         scale: [1., 1., 1.],
                     },
                 }],
+                force_fields: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
@@ -971,15 +1236,33 @@ impl ParticlePreset {
                     },
                     size_over_life: vec![
                         CurveKey { u: 0., value: 0.03 },
-                        CurveKey { u: 0.15, value: 0.09 },
-                        CurveKey { u: 0.85, value: 0.09 },
+                        CurveKey {
+                            u: 0.15,
+                            value: 0.09,
+                        },
+                        CurveKey {
+                            u: 0.85,
+                            value: 0.09,
+                        },
                         CurveKey { u: 1., value: 0.02 },
                     ],
                     color_over_life: vec![
-                        CurveKey { u: 0., value: [0.92, 0.96, 1.0, 0.0] },
-                        CurveKey { u: 0.2, value: [0.95, 0.98, 1.0, 0.88] },
-                        CurveKey { u: 0.85, value: [0.9, 0.95, 1.0, 0.82] },
-                        CurveKey { u: 1., value: [0.9, 0.95, 1.0, 0.0] },
+                        CurveKey {
+                            u: 0.,
+                            value: [0.92, 0.96, 1.0, 0.0],
+                        },
+                        CurveKey {
+                            u: 0.2,
+                            value: [0.95, 0.98, 1.0, 0.88],
+                        },
+                        CurveKey {
+                            u: 0.85,
+                            value: [0.9, 0.95, 1.0, 0.82],
+                        },
+                        CurveKey {
+                            u: 1.,
+                            value: [0.9, 0.95, 1.0, 0.0],
+                        },
                     ],
                 }])],
                 surfaces: vec![],
@@ -999,6 +1282,7 @@ impl ParticlePreset {
                     make_tex("star_tex", BUILTIN_STAR_GLOW_TEXTURE),
                 ],
                 anchors: vec![default_anchor],
+                force_fields: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![
@@ -1029,9 +1313,18 @@ impl ParticlePreset {
                             CurveKey { u: 1., value: 3.0 },
                         ],
                         color_over_life: vec![
-                            CurveKey { u: 0., value: [0.4, 0.9, 1.0, 1.0] },
-                            CurveKey { u: 0.55, value: [0.2, 0.6, 1.0, 0.7] },
-                            CurveKey { u: 1., value: [0.1, 0.3, 0.9, 0.0] },
+                            CurveKey {
+                                u: 0.,
+                                value: [0.4, 0.9, 1.0, 1.0],
+                            },
+                            CurveKey {
+                                u: 0.55,
+                                value: [0.2, 0.6, 1.0, 0.7],
+                            },
+                            CurveKey {
+                                u: 1.,
+                                value: [0.1, 0.3, 0.9, 0.0],
+                            },
                         ],
                     },
                     Emitter {
@@ -1060,8 +1353,14 @@ impl ParticlePreset {
                             CurveKey { u: 1., value: 0.02 },
                         ],
                         color_over_life: vec![
-                            CurveKey { u: 0., value: [0.8, 0.95, 1.0, 1.0] },
-                            CurveKey { u: 1., value: [0.2, 0.5, 1.0, 0.0] },
+                            CurveKey {
+                                u: 0.,
+                                value: [0.8, 0.95, 1.0, 1.0],
+                            },
+                            CurveKey {
+                                u: 1.,
+                                value: [0.2, 0.5, 1.0, 0.0],
+                            },
                         ],
                     },
                 ])],
@@ -1090,7 +1389,14 @@ mod tests {
             // Corner pixel (0, 0) must be fully transparent so billboard edges never clip hard
             assert_eq!(a.bytes()[3], 0, "corner alpha should be 0 for {name}");
             // At least one pixel must be visibly opaque
-            let max_alpha = a.bytes().iter().skip(3).step_by(4).copied().max().unwrap_or(0);
+            let max_alpha = a
+                .bytes()
+                .iter()
+                .skip(3)
+                .step_by(4)
+                .copied()
+                .max()
+                .unwrap_or(0);
             assert!(max_alpha > 120, "texture {name} appears blank");
         }
         assert!(!is_builtin_texture("nonexistent_tex"));

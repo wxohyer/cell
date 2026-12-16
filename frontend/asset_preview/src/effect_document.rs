@@ -6,12 +6,19 @@ use crate::{
     particle_editor::{ParticleSelection, ParticleVisibilityFilter},
     project_port::PreviewProjectPort,
 };
-use cell_3d::{effects::EffectAsset, projection::ResourceVersion, runtime::PlaybackGroup};
+use cell_3d::{
+    effects::{EffectAsset, EffectTransform},
+    projection::ResourceVersion,
+    runtime::PlaybackGroup,
+};
 use cell_graphics::paint_image::ExternalImageId;
 use db::AssetId;
 use eui::{DeclarativeUi, UiAction, Widget, WidgetId, WidgetRef};
-use eui_components::{ImageViewport, ImageViewportAction, ViewportNavigationAction};
-use math::{Rect, Vec2};
+use eui_components::{
+    ImageViewport, ImageViewportAction, ViewportNavigationAction, ViewportTransformAxis,
+};
+use math::{Rect, Vec2, core::Affine3d};
+use render::three_d::GizmoMesh;
 
 /// 由顶部标题栏或快捷键发往粒子预览视口的控制命令。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +147,38 @@ impl EffectDocument {
             .orbit
             .camera(size)
             .map_err(|error| error.to_string())
+    }
+
+    /// Object mode uses the scene viewport's local-axis translation handles.
+    pub fn set_particle_gizmo(
+        &mut self,
+        _ui: &mut DeclarativeUi,
+        pose: Option<(EffectTransform, Affine3d)>,
+    ) {
+        if self.preview.gizmo_pose != pose || self.preview.curve_gizmo.is_some() {
+            self.preview.gizmo_pose = pose;
+            self.preview.curve_gizmo = None;
+            self.preview.drawn_gizmo = None;
+            self.feedback = true;
+        }
+    }
+
+    /// Curve edit mode accepts the screen mesh produced by `ParameterGeometry::mesh`.
+    pub fn set_particle_curve_gizmo(&mut self, mesh: Option<GizmoMesh>) {
+        if self.preview.curve_gizmo != mesh || self.preview.gizmo_pose.is_some() {
+            self.preview.curve_gizmo = mesh;
+            self.preview.gizmo_pose = None;
+            self.preview.drawn_gizmo = None;
+            self.feedback = true;
+        }
+    }
+
+    /// Picks the gizmo last encoded for the viewport's local logical coordinates.
+    pub fn pick_particle_gizmo(&self, position: Vec2) -> Option<ViewportTransformAxis> {
+        if !self.active || !self.preview.is_ready() {
+            return None;
+        }
+        self.preview.drawn_gizmo.as_ref()?.pick_axis(position)
     }
 
     pub fn preview_particle_transform(
@@ -1164,7 +1203,7 @@ mod tests {
         let mut renderer =
             render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
         let images = renderer.external_images_mut();
-        let ui = DeclarativeUi::new_with_theme(
+        let mut ui = DeclarativeUi::new_with_theme(
             "<DockPanel/>",
             "",
             &eui::WidgetFactoryRegistry::new(),
@@ -1183,6 +1222,10 @@ mod tests {
             .unwrap();
         doc.preview
             .set_visibility_and_selection(Default::default(), ParticleSelection::Resource(0));
+        doc.set_particle_gizmo(
+            &mut ui,
+            Some((EffectTransform::default(), Affine3d::IDENTITY)),
+        );
         let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::splat(192.));
         crate::preview_resource_frame::settle(&context, images, |frame| {
             doc.encode_texture_preview(frame)?;
@@ -1192,6 +1235,13 @@ mod tests {
         });
         assert!(images.get(doc.image).is_some());
         assert!(images.get(doc.thumbnail).is_some());
+        assert!(doc.preview.drawn_gizmo.is_some());
+        assert!((0..192).any(|y| (0..192).any(|x| {
+            doc.pick_particle_gizmo(Vec2::new(x as f32, y as f32))
+                .is_some()
+        })));
+        doc.set_particle_gizmo(&mut ui, None);
+        assert!(doc.preview.drawn_gizmo.is_none());
         doc.retire_particle_preview(Some("无权读取贴图".into()));
         crate::preview_resource_frame::settle(&context, images, |frame| {
             doc.encode(&ui, frame);
@@ -1225,6 +1275,7 @@ mod tests {
             author_revision: 1,
         };
         let asset = EffectAsset {
+            force_fields: Vec::new(),
             name: "Test".into(),
             profile: "teaching_v1".into(),
             tick_rate: cell_3d::effects::TICK_RATE,

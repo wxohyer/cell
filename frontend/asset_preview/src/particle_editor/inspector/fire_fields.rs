@@ -25,27 +25,40 @@ macro_rules! fire_fields {
 
         impl FireField {
             pub(super) fn read(self, d: &EffectAsset, selection: &ParticleSelection, $a: usize) -> Option<f64> {
-                let (system, object) = selection.fire_indices()?;
-                let $sim = d.systems.get(system)?.fire()?;
                 match self {
-                    $( Self::$system => object.is_none().then(|| f64::from($value)), )*
+                    $( Self::$system => {
+                        let ParticleSelection::System(system) = *selection else {return None};
+                        let $sim = d.systems.get(system)?.fire()?;
+                        Some(f64::from($value))
+                    }, )*
                     $( Self::$object => {
-                        let $kind = &$sim.objects.get(object?)?.kind else { return None };
+                        let kind = match *selection {
+                            ParticleSelection::FireObject(system, object) => &d.systems.get(system)?.fire()?.objects.get(object)?.kind,
+                            ParticleSelection::Force(i) => &d.force_fields.get(i)?.object.kind,
+                            _ => return None,
+                        };
+                        let $kind = kind else { return None };
                         Some(f64::from($slot))
                     } )*
                 }
             }
 
             pub(super) fn write(self, d: &mut EffectAsset, selection: &ParticleSelection, $a: usize, value: f64) -> Option<()> {
-                let (system, object) = selection.fire_indices()?;
-                let $sim = d.systems.get_mut(system)?.fire_mut()?;
                 match self {
-                    $( Self::$system if object.is_none() => $value = value as _, )*
+                    $( Self::$system => {
+                        let ParticleSelection::System(system) = *selection else {return None};
+                        let $sim = d.systems.get_mut(system)?.fire_mut()?;
+                        $value = value as _;
+                    }, )*
                     $( Self::$object => {
-                        let $kind = &mut $sim.objects.get_mut(object?)?.kind else { return None };
+                        let kind = match *selection {
+                            ParticleSelection::FireObject(system, object) => &mut d.systems.get_mut(system)?.fire_mut()?.objects.get_mut(object)?.kind,
+                            ParticleSelection::Force(i) => &mut d.force_fields.get_mut(i)?.object.kind,
+                            _ => return None,
+                        };
+                        let $kind = kind else { return None };
                         $slot = value as _;
                     } )*
-                    _ => return None,
                 }
                 Some(())
             }

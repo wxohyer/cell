@@ -170,7 +170,7 @@ const MAX_SCALE_FACTOR: f64 = 1e6;
 #[derive(Clone, Debug)]
 /// 由冻结作者 TRS、父级仿射基底和相机构造的变换手柄几何，供绘制/命中/求解共用。
 pub(crate) struct Geometry {
-    entity: SceneEntityId,
+    entity: Option<SceneEntityId>,
     original: SceneTransform,
     parent: Affine3d,
     inverse_parent: Affine3d,
@@ -188,6 +188,34 @@ pub(crate) struct Geometry {
     relative_draws: Arc<OnceLock<Result<BTreeMap<DrawIdentity, Affine3d>, String>>>,
 }
 
+/// Projected move handles for a free-standing pose in an editor viewport.
+pub struct ViewportMoveGizmo(Geometry);
+
+impl ViewportMoveGizmo {
+    pub fn new(
+        transform: SceneTransform,
+        parent: Affine3d,
+        camera: StaticCamera,
+        size: Vec2,
+    ) -> Result<Self, String> {
+        Geometry::from_pose(None, transform, parent, camera, size).map(Self)
+    }
+
+    pub fn pick_axis(&self, position: Vec2) -> Option<eui_components::ViewportTransformAxis> {
+        use eui_components::ViewportTransformAxis;
+        match self.0.hit(position)? {
+            Handle::Axis(0) => Some(ViewportTransformAxis::X),
+            Handle::Axis(1) => Some(ViewportTransformAxis::Y),
+            Handle::Axis(2) => Some(ViewportTransformAxis::Z),
+            _ => None,
+        }
+    }
+
+    pub fn mesh(&self, palette: render::three_d::ViewportPalette) -> GizmoMesh {
+        self.0.mesh(None, None, &palette.into())
+    }
+}
+
 mod drag_and_math;
 mod geometry;
 mod modal;
@@ -196,7 +224,6 @@ mod multi;
 mod tests;
 
 pub(crate) use drag_and_math::TransformDrag;
-pub(crate) use multi::MultiTransformContext;
 use drag_and_math::{
     Constraint, DragOperation, Projection, add, ancestor_world, axis_label, cross, dot, finite,
     finite_pixel, handle_color, inside_triangle, inverse_linear, line, mul, norm, normalize,
@@ -206,3 +233,4 @@ use drag_and_math::{
 #[cfg(test)]
 use drag_and_math::{bounded_scale_factor, normalize_quaternion, quaternion_product};
 pub use modal::ModalTransform;
+pub(crate) use multi::MultiTransformContext;

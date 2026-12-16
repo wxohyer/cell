@@ -433,3 +433,79 @@ fn curve_render_is_opt_in_and_counts_shared_endpoints_once() {
     ops::toggle_path_render(&mut effect, i).unwrap();
     assert_eq!(draws(&effect), 0);
 }
+
+#[test]
+fn scene_path_native_controls_round_trip_and_transform_both_outputs() {
+    for nurbs in [false, true] {
+        let mut a = ops::ParticlePreset::Fountain.build("motion");
+        let index = ops::add_scene_path(&mut a, nurbs).unwrap();
+        assert!(a.paths[index].render.is_none());
+        let spline = &mut a.paths[index].curve.as_mut().unwrap().splines[0];
+        if nurbs {
+            assert_eq!(spline.points.len(), 5);
+            spline.points[2].co[1] = 1.;
+        } else {
+            spline.bezier_points[0].handle_right[2] = 0.6;
+        }
+        assert!(a.validate().is_err());
+        ops::sync_scene_path(&mut a, index).unwrap();
+        let path = a.paths[index].id.clone();
+        a.emitter_mut(0).unwrap().motion = Motion::Path { path, radius: 0. };
+        ops::toggle_path_render(&mut a, index).unwrap();
+        let before = sample(&a.compile().unwrap(), 60.);
+        a.paths[index].transform.translation = [3., 0., 0.];
+        let document = AssetDocument::new(AssetData::Effect(a.clone()));
+        let reopened = AssetDocument::decode(&document.encode().unwrap()).unwrap();
+        let AssetData::Effect(reopened) = reopened.data else {
+            panic!()
+        };
+        let after = sample(&reopened.compile().unwrap(), 60.);
+        assert!(
+            after
+                .particles
+                .iter()
+                .any(|p| p.id.kind == PATH_RENDER_KIND)
+        );
+        assert!(
+            after
+                .particles
+                .iter()
+                .any(|p| p.id.kind != PATH_RENDER_KIND)
+        );
+        for (p, q) in before.particles.iter().zip(after.particles.iter()) {
+            assert!((q.position[0] - p.position[0] - 3.).abs() < 1e-8);
+        }
+    }
+}
+
+#[test]
+fn scene_curve_exchange_keeps_shape_and_allocates_new_identities() {
+    for nurbs in [false, true] {
+        let mut source = ops::ParticlePreset::Fountain.build("source");
+        let i = ops::add_scene_path(&mut source, nurbs).unwrap();
+        source.paths[i].transform.translation = [1., 2., 3.];
+        let (curve, pose) = ops::scene_curve_source(&source.paths[i]).unwrap();
+        let mut target = ops::ParticlePreset::Fountain.build("copy");
+        let j = ops::insert_scene_curve(&mut target, curve.clone(), pose).unwrap();
+        let (copy, local) = ops::scene_curve_source(&target.paths[j]).unwrap();
+        assert_eq!(pose, local);
+        assert_ne!(target.paths[j].id, source.paths[i].id);
+        assert!(
+            copy.point_ids()
+                .iter()
+                .all(|id| !curve.point_ids().contains(id))
+        );
+        let remap = copy
+            .point_ids()
+            .into_iter()
+            .zip(curve.point_ids())
+            .collect();
+        let mut normalized = copy.clone();
+        normalized.remap_point_ids_with(&remap);
+        assert_eq!(&normalized, curve);
+        let mut invalid = pose;
+        invalid.scale[0] = -1.;
+        assert!(ops::insert_scene_curve(&mut target, curve.clone(), invalid).is_err());
+        assert_eq!(target.paths.len(), 1);
+    }
+}

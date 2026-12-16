@@ -61,6 +61,7 @@ pub(super) fn evaluate_volume(
             .iter()
             .find(|path| path.id == flow.path)
             .ok_or(AssetError::Invalid("missing volume flow path"))?;
+        let path_matrix = path.transform.matrix();
         let displacement = flow.deformation.as_ref().map(|deformation| {
             let current = point(&deformation.driver);
             std::array::from_fn::<_, 3, _>(|i| current[i] - deformation.reference[i])
@@ -72,7 +73,7 @@ pub(super) fn evaluate_volume(
             let fraction = f64::from(i) / f64::from(flow.segments);
             let v = fraction * path.segments.len() as f64;
             let index = (v.floor() as usize).min(path.segments.len() - 1);
-            let mut controls = path.segments[index];
+            let mut controls = path.segments[index].map(|p| transform_point(path_matrix, p));
             if let Some((displacement, deformation)) = displacement.zip(flow.deformation.as_ref()) {
                 for (control, weight) in controls.iter_mut().zip(deformation.weights[index]) {
                     for axis in 0..3 {

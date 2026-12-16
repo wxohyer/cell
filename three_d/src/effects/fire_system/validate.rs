@@ -188,7 +188,7 @@ impl FireCollider {
 }
 
 impl FireForceField {
-    fn validate(self) -> AssetResult<()> {
+    pub(in crate::effects) fn validate(self) -> AssetResult<()> {
         require(
             match self {
                 Self::Wind {

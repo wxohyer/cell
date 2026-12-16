@@ -1139,3 +1139,39 @@ fn viewport_resize_cancels_old_gesture_and_new_drag_still_places_prefab() {
     );
     assert_eq!(resource_paths(&fixture.app), paths);
 }
+
+pub(super) fn drag_asset_to_effect(app: &mut CellEditor, asset: db::AssetId, key: &str) {
+    // Opening an effect activates the timeline. Reveal the browser before hit testing.
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(app.ids.panel, |widget| {
+            let host = widget
+                .as_any_mut()
+                .downcast_mut::<eui_components::SideBarHost>()
+                .unwrap();
+            host.set_active_key("project");
+            assert_eq!(host.active_key(), Some("project"));
+        });
+    app.request_project_browser_focus();
+    present(app, &Default::default());
+    let directory = prefab_directory(app, asset);
+    show_directory(app, &directory, ProjectBrowserViewMode::List);
+    let size = SIZE;
+    app.refresh_scene_drop_target();
+    assert!(
+        with_browser(app, |browser| browser.entry_bounds(&entry(asset)))
+            .is_some_and(|bounds| bounds.width() > 12. && bounds.height() > 12.),
+        "asset {asset} must have a visible tile in {directory:?}"
+    );
+    let destination = center(
+        app.particle_resource_drop_rows()
+            .into_iter()
+            .find(|row| row.0 == key)
+            .expect("visible resource target")
+            .2,
+    );
+    let mut input = begin_drag_sized(app, asset, size);
+    let frame = release_frame_sized(app, &mut input, destination, size);
+    app.process_frame(frame, size);
+}

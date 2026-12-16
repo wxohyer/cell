@@ -94,6 +94,7 @@ impl Default for EffectInstance {
 pub struct EffectProgram {
     asset: EffectAsset,
     paths: BTreeMap<LocalId, Arc<CompiledPath>>,
+    forces: BTreeMap<LocalId, Arc<[FireForceField]>>,
     fire: Vec<(LocalId, bool, Arc<FireSimulationDefinition>)>,
     fluid: Vec<(LocalId, Arc<FluidSystemDefinition>)>,
 }
@@ -107,6 +108,7 @@ struct PathPoint {
 }
 #[derive(Clone, Debug, PartialEq)]
 struct CompiledPath {
+    transform: EffectTransform,
     segments: Vec<[[f64; 3]; 4]>,
     points: Vec<PathPoint>,
     length: f64,
@@ -119,14 +121,32 @@ impl EffectAsset {
             .iter()
             .map(|p| (p.id.clone(), Arc::new(CompiledPath::new(p))))
             .collect();
+        let mut bindings = BTreeMap::<LocalId, Vec<FireForceField>>::new();
+        for force in self.force_fields.iter().filter(|f| f.object.enabled) {
+            if let FireObjectKind::Force(field) = &force.object.kind {
+                for target in &force.emitters {
+                    if let ForceEmitter::Particle(id) = target {
+                        bindings.entry(id.clone()).or_default().push(field.field);
+                    }
+                }
+            }
+        }
         Ok(EffectProgram {
+            forces: bindings
+                .into_iter()
+                .map(|(id, fields)| (id, fields.into()))
+                .collect(),
             asset: self.clone(),
             fire: self
                 .systems
                 .iter()
                 .filter_map(|s| {
-                    s.fire()
-                        .map(|definition| (s.id.clone(), s.enabled, Arc::new(definition.clone())))
+                    s.fire().map(|definition| {
+                        let projected = self
+                            .fire_with_forces(&s.id, definition)
+                            .unwrap_or_else(|| definition.clone());
+                        (s.id.clone(), s.enabled, Arc::new(projected))
+                    })
                 })
                 .collect(),
             fluid: self
@@ -382,6 +402,12 @@ impl EffectProgram {
             }
             let velocity_override = controls.and_then(|c| c.velocities.get(&e.id).copied());
             let matrix = matrix_mul(self.anchor(&e.anchor, instance), e.transform.matrix());
+            let matrix = match &effective_motion {
+                Motion::Path { path, .. } if velocity_override.is_none() => {
+                    matrix_mul(matrix, self.paths[path].transform.matrix())
+                }
+                _ => matrix,
+            };
             let track = ParticleTrack {
                 system: system.clone(),
                 emitter: e.id.clone(),
@@ -389,6 +415,7 @@ impl EffectProgram {
                 lifetime_ticks: effective_lifetime,
                 matrix,
                 wind: effective_wind,
+                forces: self.forces.get(&e.id).cloned(),
                 motion: effective_motion,
                 velocity_override,
                 time_scale: effective_time_scale,
@@ -583,6 +610,7 @@ impl EffectProgram {
                     || self.anchor(&self.asset.anchors[0].id, instance),
                     |e| matrix_mul(self.anchor(&e.anchor, instance), e.transform.matrix()),
                 );
+            let matrix = matrix_mul(matrix, path.transform.matrix());
             let scale = (0..3)
                 .map(|i| matrix[i][0].hypot(matrix[i][1]).hypot(matrix[i][2]))
                 .fold(0., f64::max);
@@ -674,6 +702,7 @@ pub struct ParticleTrack {
     lifetime_ticks: [u32; 2],
     matrix: [[f64; 4]; 4],
     wind: EffectWind,
+    forces: Option<Arc<[FireForceField]>>,
     motion: Motion,
     velocity_override: Option<[f64; 3]>,
     time_scale: f64,
@@ -696,6 +725,27 @@ impl ParticleTrack {
     }
 
     fn sample(&self, kind: u8, index: u32, age: f64, u: f64) -> [f64; 3] {
+        let mut position = self.base_position(kind, index, age, u);
+        let Some(fields) = &self.forces else {
+            return position;
+        };
+        // Two-point Gauss integration of (t-s) a(x_base(s),s). The same frozen
+        // path is used for seeks, solver catch-up, and every field, independent of FPS.
+        let seconds = age / f64::from(TICK_RATE);
+        for fraction in [0.21132486540518713, 0.7886751345948129] {
+            let p = self.base_position(kind, index, age * fraction, u * fraction);
+            let weight = 0.5 * seconds * seconds * (1. - fraction);
+            for field in fields.iter() {
+                let acceleration = force_acceleration(*field, p, seconds * fraction);
+                for i in 0..3 {
+                    position[i] += weight * acceleration[i];
+                }
+            }
+        }
+        position
+    }
+
+    fn base_position(&self, kind: u8, index: u32, age: f64, u: f64) -> [f64; 3] {
         let random = |c| random_unit(self.seed, &self.emitter, kind, index, c);
         let local = if let Some(vel) = self.velocity_override {
             let sec = age / 120.;
@@ -815,6 +865,61 @@ fn random_unit(seed: u32, id: &LocalId, kind: u8, index: u32, channel: u32) -> f
 pub(crate) fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     sub(a, b).iter().map(|v| v * v).sum::<f64>().sqrt()
 }
+fn force_acceleration(field: FireForceField, p: [f64; 3], seconds: f64) -> [f64; 3] {
+    let unit = |v: [f64; 3]| {
+        if dot(v, v) > 1e-20 {
+            normalize(v)
+        } else {
+            [0.; 3]
+        }
+    };
+    match field {
+        FireForceField::Wind {
+            direction,
+            strength,
+        } => normalize(direction.map(f64::from)).map(|v| v * f64::from(strength)),
+        FireForceField::Turbulence { strength, scale } => {
+            let [x, y, z] = p.map(|v| v / f64::from(scale));
+            let t = seconds * 2.;
+            [
+                (y + t).sin() - (z - t).cos(),
+                (z + t).sin() - (x - t).cos(),
+                (x + t).sin() - (y - t).cos(),
+            ]
+            .map(|v| v * 0.5 * f64::from(strength))
+        }
+        FireForceField::Radial {
+            center,
+            radius,
+            strength,
+        } => {
+            let d = sub(p, center.map(f64::from));
+            let weight = (1. - dot(d, d).sqrt() / f64::from(radius)).max(0.);
+            unit(d).map(|v| v * weight * f64::from(strength))
+        }
+        FireForceField::Vortex {
+            center,
+            axis,
+            radius,
+            strength,
+            lift,
+            inward,
+        } => {
+            let d = sub(p, center.map(f64::from));
+            let axis = normalize(axis.map(f64::from));
+            let radial = sub(d, axis.map(|v| v * dot(d, axis)));
+            let weight = (1. - dot(radial, radial).sqrt() / f64::from(radius)).max(0.);
+            let outward = unit(radial);
+            let tangent = cross(axis, outward);
+            std::array::from_fn(|i| {
+                weight
+                    * (tangent[i] * f64::from(strength) + axis[i] * f64::from(lift)
+                        - outward[i] * f64::from(inward))
+            })
+        }
+    }
+}
+
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| a[i] - b[i])
 }
@@ -946,6 +1051,7 @@ impl CompiledPath {
             }
         }
         Self {
+            transform: path.transform,
             segments: path.segments.clone(),
             points,
             length,

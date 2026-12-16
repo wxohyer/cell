@@ -7,6 +7,8 @@ pub use controls::{
     ParticleSystemControl,
 };
 mod evaluate;
+mod force;
+pub use force::{EffectForce, ForceEmitter, MAX_EFFECT_FORCES};
 pub mod fields;
 pub mod fire_object_ops;
 mod fire_system;
@@ -50,6 +52,8 @@ pub struct EffectAsset {
     pub resources: Vec<EffectResource>,
     pub anchors: Vec<EffectAnchor>,
     pub paths: Vec<EffectPath>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub force_fields: Vec<EffectForce>,
     pub systems: Vec<EffectSystem>,
     pub surfaces: Vec<Surface>,
     /// An omitted collection means no volume layers. Explicit null is invalid.
@@ -154,6 +158,11 @@ pub struct EffectTransform {
     pub rotation: [f64; 4],
     pub scale: [f64; 3],
 }
+impl EffectTransform {
+    fn is_identity(&self) -> bool {
+        *self == Self::default()
+    }
+}
 impl Default for EffectTransform {
     fn default() -> Self {
         Self {
@@ -183,6 +192,14 @@ pub const PATH_RENDER_STEPS: usize = 48;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EffectPath {
+    #[serde(default, skip_serializing_if = "EffectTransform::is_identity")]
+    pub transform: EffectTransform,
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub curve: Option<crate::parametric::Curve>,
     #[serde(
         default,
         deserialize_with = "crate::asset::present",

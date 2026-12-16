@@ -345,12 +345,13 @@ impl FireEffectPreview {
         // 先检查所有替换，避免后面的系统无效时破坏已有场。
         let mut updates = Vec::new();
         for (index, system) in asset.systems.iter().enumerate() {
-            let EffectSystemKind::FireSimulation(settings) = &system.kind else {
-                continue;
-            };
             if !system.enabled {
                 continue;
             }
+            let Some(projected) = asset.projected_fire(index) else {
+                continue;
+            };
+            let settings = projected.as_ref();
             let local_to_world = asset
                 .anchors
                 .iter()
@@ -385,7 +386,7 @@ impl FireEffectPreview {
             updates.push((
                 index,
                 system,
-                settings,
+                projected,
                 reuse,
                 scene,
                 view,
@@ -395,7 +396,8 @@ impl FireEffectPreview {
         }
 
         let mut layers = Vec::with_capacity(updates.len());
-        for (index, system, settings, reuse, scene, view, local_to_world, wind) in updates {
+        for (index, system, projected, reuse, scene, view, local_to_world, wind) in updates {
+            let settings = projected.as_ref();
             let mut layer = if reuse {
                 let slot = self
                     .layers
@@ -437,7 +439,7 @@ impl FireEffectPreview {
                     index,
                     visible: true,
                     view,
-                    settings: settings.clone(),
+                    settings: projected.into_owned(),
                     local_to_world,
                     wind,
                     scene: scene.expect("新网格已准备好场景"),
@@ -668,6 +670,74 @@ mod tests {
         assert_eq!(preview.layers[0].target(&clock), 29);
         clock.reset();
         assert_eq!(preview.layers[0].target(&clock), 0);
+    }
+
+    #[test]
+    fn independent_force_matches_player_and_rebinds_live_fields_by_system() {
+        let mut asset = crate::effect_preview::tests::mixed_effect();
+        let target = |index: usize| ForceEmitter::Fire {
+            system: asset.systems[index].id.clone(),
+            object: asset.systems[index].fire().unwrap().objects[0].id.clone(),
+        };
+        let left = target(1);
+        let right = target(2);
+        asset.force_fields.push(EffectForce {
+            object: FireObject::new(
+                LocalId::new("wind").unwrap(),
+                "风",
+                FireObjectKind::Force(FireForce::default()),
+            ),
+            emitters: vec![left],
+        });
+        let mut preview = FireEffectPreview::default();
+        let check =
+            |preview: &mut FireEffectPreview, asset: &EffectAsset, active: Option<usize>| {
+                preview.update(asset).unwrap();
+                let frame = asset
+                    .compile()
+                    .unwrap()
+                    .evaluate(
+                        cell_3d::runtime::TimeSample::from_ticks(0., 0).unwrap(),
+                        &EffectInstance::default(),
+                    )
+                    .unwrap();
+                assert_eq!(preview.layers.len(), 2);
+                for (i, layer) in preview.layers.iter().enumerate() {
+                    let draw = frame
+                        .fire
+                        .iter()
+                        .find(|draw| draw.system == layer.id)
+                        .unwrap();
+                    assert_eq!(&layer.settings, draw.definition.as_ref());
+                    if active == Some(i) {
+                        assert_eq!(layer.scene.force_targets(2), Some([1].as_slice()));
+                    } else {
+                        assert!(layer.scene.force(2).is_none());
+                    }
+                }
+            };
+        check(&mut preview, &asset, Some(0));
+        preview.layers[0].tick = 4;
+        preview.layers[1].tick = 4;
+        asset.force_fields[0].emitters = vec![right];
+        check(&mut preview, &asset, Some(1));
+        preview.toggle_fire_ignition(2).unwrap();
+        assert_eq!(
+            preview.layers[1].scene.force_targets(2),
+            Some([1].as_slice())
+        );
+        asset.force_fields[0].object.enabled = false;
+        check(&mut preview, &asset, None);
+        asset.force_fields[0].object.enabled = true;
+        asset.force_fields[0].emitters.clear();
+        check(&mut preview, &asset, None);
+        assert!(
+            asset
+                .systems
+                .iter()
+                .filter_map(EffectSystem::fire)
+                .all(|sim| sim.objects.len() == 1)
+        );
     }
 
     #[test]

@@ -17,12 +17,15 @@ use eui::{
 use math::Vec2;
 use std::collections::{BTreeSet, VecDeque};
 
+const FORCE_ICON: &str = "cell/resources/fire-wind";
+
 /// 粒子编辑器当前选中的结构节点。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum ParticleSelection {
     #[default]
     Global,
     ForceField,
+    Force(usize),
     CurveFolder,
     System(usize),
     FireObject(usize, usize),
@@ -47,6 +50,10 @@ impl ParticleSelection {
     pub fn key(&self, asset: &EffectAsset) -> String {
         match *self {
             Self::Global => "global".into(),
+            Self::Force(i) => asset.force_fields.get(i).map_or_else(
+                || "global".into(),
+                |f| format!("force:{}", f.object.id.as_str()),
+            ),
             Self::ForceField => "field:wind".into(),
             Self::CurveFolder => "group:paths".into(),
             Self::System(i) => asset
@@ -104,6 +111,11 @@ impl ParticleSelection {
         }
         let (kind, id) = key.split_once(':')?;
         match kind {
+            "force" => asset
+                .force_fields
+                .iter()
+                .position(|f| f.object.id.as_str() == id)
+                .map(Self::Force),
             "system" => asset
                 .systems
                 .iter()
@@ -158,6 +170,7 @@ impl ParticleSelection {
     pub fn clamp(&self, asset: &EffectAsset) -> Self {
         match *self {
             Self::Global | Self::CurveFolder | Self::ForceField => self.clone(),
+            Self::Force(i) if i < asset.force_fields.len() => self.clone(),
             Self::System(i) if i < asset.systems.len() => Self::System(i),
             Self::FluidBaffle(i) if asset.systems.get(i).is_some_and(|s| s.fluid().is_some()) => {
                 Self::FluidBaffle(i)
@@ -343,7 +356,8 @@ pub enum ParticleHierarchyAction {
     ShowAll,
     AddEmitter,
     AddPath,
-    CreateForce(Option<LocalId>, usize),
+    AddNurbs,
+    CreateForce(usize),
     AddAnchor,
     SetQuery(String),
     BlueprintReference { key: String, point: Vec2 },
@@ -579,11 +593,16 @@ pub enum FireObjectType {
 struct HierarchySnapshotKey {
     name: String,
     systems: Vec<TreeSystem>,
-    paths: Vec<String>,
+    paths: Vec<(
+        String,
+        usize,
+        Option<(cell_3d::parametric::SplineType, usize)>,
+    )>,
     anchors: Vec<String>,
     surfaces: Vec<String>,
     volumes: Vec<String>,
     resources: Vec<(String, ResourceKind)>,
+    fields: Vec<(LocalId, String, bool, usize)>,
     peak: usize,
     query: String,
     visibility: ParticleVisibilityFilter,
@@ -903,23 +922,11 @@ impl ParticleHierarchyPanel {
             if key == "new-path" {
                 return Some(ParticleHierarchyAction::AddPath);
             }
-            let (index, target) = key.split_once(':')?;
-            let system = if target.is_empty() {
-                None
-            } else {
-                Some(
-                    asset
-                        .systems
-                        .iter()
-                        .find(|s| s.id.as_str() == target && s.fire().is_some())?
-                        .id
-                        .clone(),
-                )
-            };
-            return Some(ParticleHierarchyAction::CreateForce(
-                system,
-                index.parse().ok()?,
-            ));
+            if key == "new-nurbs" {
+                return Some(ParticleHierarchyAction::AddNurbs);
+            }
+            let index = key.strip_prefix("force:")?.parse().ok()?;
+            return Some(ParticleHierarchyAction::CreateForce(index));
         }
         if action.source != self.tree || action.kind != UiActionKind::ContextRequested {
             return None;
@@ -934,46 +941,44 @@ impl ParticleHierarchyPanel {
         let writable = self.last_key.as_ref()?.writable;
         let items = match key.as_str() {
             "group:paths" => {
-                let mut item = MenuItem::new("新建 Bézier 曲线").with_key("new-path");
-                item.enabled = writable
-                    && asset.paths.len() < 8
-                    && asset
-                        .paths
-                        .iter()
-                        .map(|p| p.segments.len() * 4)
-                        .sum::<usize>()
-                        < 256;
-                vec![item]
+                let used: usize = asset.paths.iter().map(|path| path.segments.len()).sum();
+                // The default Scene Path spans one NURBS knot interval sampled into four cubic segments.
+                [
+                    (
+                        "新建 Bézier 曲线",
+                        "new-path",
+                        "cell/resources/curve-bezier",
+                        1,
+                    ),
+                    (
+                        "新建 NURBS 路径",
+                        "new-nurbs",
+                        "cell/resources/curve-nurbs",
+                        4,
+                    ),
+                ]
+                .into_iter()
+                .map(|(title, key, icon, required)| {
+                    let mut item = MenuItem::new(title)
+                        .with_key(key)
+                        .with_icon_ref(IconRef::from_static(icon));
+                    item.enabled = writable && asset.paths.len() < 8 && used + required <= 64;
+                    item
+                })
+                .collect()
             }
-            "field:wind" => {
-                let choices = |target: &str, space: bool| {
-                    ["风", "湍流", "涡旋", "径向"]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, label)| {
-                            let mut item = MenuItem::new(format!("新建{label}力场"))
-                                .with_key(format!("{i}:{target}"));
-                            item.enabled = writable && space;
-                            item
-                        })
-                        .collect::<Vec<_>>()
-                };
-                let mut items = Vec::new();
-                for system in &asset.systems {
-                    if let Some(f) = system.fire() {
-                        items.push(MenuItem::group_heading(&system.name));
-                        items.extend(choices(
-                            system.id.as_str(),
-                            f.objects.len() < MAX_FIRE_OBJECTS,
-                        ));
-                    }
-                }
-                if items.is_empty() {
-                    items.push(MenuItem::group_heading("同时创建烟火模拟"));
-                    items.extend(choices("", asset.systems.len() < MAX_EFFECT_SYSTEMS));
-                }
-                items
-            }
+            "field:wind" => ["风", "湍流", "涡旋", "径向"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, label)| {
+                    let mut item = MenuItem::new(format!("新建{label}力场"))
+                        .with_icon_ref(IconRef::from_static(FORCE_ICON))
+                        .with_key(format!("force:{i}"));
+                    item.enabled =
+                        writable && asset.force_fields.len() < cell_3d::effects::MAX_EFFECT_FORCES;
+                    item
+                })
+                .collect(),
             _ => return None,
         };
         let row = self.resource_row_bounds(scene, key)?;
@@ -1129,6 +1134,18 @@ impl ParticleHierarchyPanel {
             .any(|r| r.kind == ResourceKind::Texture);
         let key = HierarchySnapshotKey {
             name: asset.name.clone(),
+            fields: asset
+                .force_fields
+                .iter()
+                .map(|f| {
+                    (
+                        f.object.id.clone(),
+                        f.object.name.clone(),
+                        f.object.enabled,
+                        f.emitters.len(),
+                    )
+                })
+                .collect(),
             systems: asset
                 .systems
                 .iter()
@@ -1158,7 +1175,16 @@ impl ParticleHierarchyPanel {
             paths: asset
                 .paths
                 .iter()
-                .map(|p| p.id.as_str().to_owned())
+                .map(|p| {
+                    (
+                        p.id.as_str().to_owned(),
+                        p.segments.len(),
+                        p.curve
+                            .as_ref()
+                            .and_then(|curve| curve.splines.first())
+                            .map(|s| (s.spline_type, s.point_count())),
+                    )
+                })
                 .collect(),
             anchors: asset
                 .anchors
@@ -1212,7 +1238,11 @@ impl ParticleHierarchyPanel {
         let emitter_space = asset.emitter_count() < MAX_EFFECT_EMITTERS;
         let objects = if let Some(f) = fire {
             let space = f.objects.len() < MAX_FIRE_OBJECTS;
-            [("+发射器", space), ("+力场", space), ("+碰撞体", space)]
+            [
+                ("+发射器", space),
+                ("+曲线", asset.paths.len() < 8 && total_path_points < 256),
+                ("+碰撞体", space),
+            ]
         } else {
             [
                 (
@@ -1335,7 +1365,6 @@ impl ParticleHierarchyPanel {
             if fire {
                 for (id, kind) in [
                     (self.add_emitter, FireObjectType::Emitter),
-                    (self.add_path, FireObjectType::Force),
                     (self.add_anchor, FireObjectType::Collider),
                 ] {
                     if action.source == id {
@@ -1442,7 +1471,29 @@ fn build_tree_nodes(
         roots.push(node);
     }
 
-    let mut fields = Vec::new();
+    let fields: Vec<_> = asset
+        .force_fields
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| {
+            matches("力场") || matches(&f.object.name) || matches(f.object.id.as_str())
+        })
+        .map(|(i, f)| {
+            let key = ParticleSelection::Force(i).key(asset);
+            let mut row = TreeNode::new(&f.object.name)
+                .with_id(eui::virtual_semantics_id(owner, &key))
+                .with_key(&key)
+                .with_icon(TreeNodeIcon::reference(IconRef::from_static(FORCE_ICON)));
+            row.secondary = Some(if !f.object.enabled {
+                "已停用".into()
+            } else if f.emitters.is_empty() {
+                "未绑定".into()
+            } else {
+                format!("{} 个发射器", f.emitters.len())
+            });
+            row
+        })
+        .collect();
     for (i, system) in asset.systems.iter().enumerate() {
         let is_fire = system.fire().is_some();
         let fluid = system.fluid();
@@ -1518,7 +1569,7 @@ fn build_tree_nodes(
                 .filter_map(|object| {
                     let (label, icon) = match &object.kind {
                         FireObjectKind::Emitter(_) => ("发射器", "cell/resources/fire-emitter"),
-                        FireObjectKind::Force(_) => ("力场", "cell/resources/force-field"),
+                        FireObjectKind::Force(_) => ("力场", FORCE_ICON),
                         FireObjectKind::Collider(c) => (
                             "碰撞体",
                             match c.shape {
@@ -1540,15 +1591,6 @@ fn build_tree_nodes(
                     } else {
                         "已停用".into()
                     });
-                    if matches!(object.kind, FireObjectKind::Force(_)) {
-                        row.secondary = Some(if object.enabled {
-                            system.name.clone()
-                        } else {
-                            "已停用".into()
-                        });
-                        fields.push(row);
-                        return None;
-                    }
                     Some(row)
                 })
                 .collect(),
@@ -1727,15 +1769,24 @@ fn build_tree_nodes(
             asset
                 .paths
                 .iter()
-                .filter(|p| all || matches(p.id.as_str()))
-                .map(|p| {
-                    let mut row = leaf(
-                        format!("path:{}", p.id.as_str()),
-                        p.id.as_str(),
-                        "cell/resources/curve-bezier",
-                    );
-                    row.secondary = Some(format!("{} 段", p.segments.len()));
-                    row
+                .filter_map(|p| {
+                    let spline = p.curve.as_ref().and_then(|curve| curve.splines.first());
+                    let (label, icon) = if spline
+                        .is_some_and(|s| s.spline_type == cell_3d::parametric::SplineType::Nurbs)
+                    {
+                        ("NURBS", "cell/resources/curve-nurbs")
+                    } else {
+                        ("Bézier", "cell/resources/curve-bezier")
+                    };
+                    if !all && !matches(p.id.as_str()) && !matches(label) {
+                        return None;
+                    }
+                    let mut row = leaf(format!("path:{}", p.id.as_str()), p.id.as_str(), icon);
+                    row.secondary = Some(spline.map_or_else(
+                        || format!("{} 段", p.segments.len()),
+                        |s| format!("{label} · {} 点", s.point_count()),
+                    ));
+                    Some(row)
                 })
                 .collect()
         };
@@ -1769,7 +1820,7 @@ fn build_tree_nodes(
                 fields.len().to_string(),
                 fields,
             )
-            .with_icon_beside_toggle(icon("cell/resources/force-field")),
+            .with_icon_beside_toggle(icon(FORCE_ICON)),
         );
     }
 
@@ -1799,9 +1850,7 @@ mod layout_tests {
 
     #[test]
     fn resource_and_force_menus_resolve_commands_without_mutating_on_open() {
-        use cell_3d::effects::ops;
-        let mut asset = ops::ParticlePreset::Fountain.build("新建特效");
-        let fire = ops::add_system(&mut asset, SystemTemplate::FireSimulation).unwrap();
+        let asset = super::super::tests::sample_particle_asset();
         for selection in [
             ParticleSelection::ForceField,
             ParticleSelection::CurveFolder,
@@ -1829,7 +1878,18 @@ mod layout_tests {
         ] {
             assert!(panel.resource_row_bounds(&scene, key).is_some(), "{key}");
         }
-        for (key, count) in [("group:paths", 1), ("field:wind", 4)] {
+        let roots = build_tree_nodes(
+            panel.tree,
+            &asset,
+            &ParticleSelection::Global,
+            &Default::default(),
+            "",
+        );
+        let fields = roots.iter().find(|node| node.key == "field:wind").unwrap();
+        assert!(
+            matches!(&fields.icon, Some(TreeNodeIcon::Ref(icon)) if icon == &IconRef::from_static("cell/resources/fire-wind"))
+        );
+        for (key, count) in [("group:paths", 2), ("field:wind", 4)] {
             let action = UiAction::new(panel.tree, UiActionKind::ContextRequested).with_value(
                 UiActionValue::Selection {
                     index: 0,
@@ -1844,6 +1904,14 @@ mod layout_tests {
                 .with_widget(panel.menu, |w| {
                     let menu = w.as_any().downcast_ref::<eui::ContextMenu>().unwrap();
                     assert!(menu.is_visible());
+                    if key == "field:wind" {
+                        for item in menu.items().iter().filter(|item| item.is_actionable()) {
+                            assert_eq!(
+                                item.icon.as_ref(),
+                                Some(&IconRef::from_static("cell/resources/fire-wind"))
+                            );
+                        }
+                    }
                     menu.items()
                         .iter()
                         .filter(|i| i.is_actionable())
@@ -1859,13 +1927,10 @@ mod layout_tests {
                         key: Some(UiSelectionKey::StableId(id)),
                     },
                 );
-                let expected = if count == 1 {
-                    ParticleHierarchyAction::AddPath
-                } else {
-                    ParticleHierarchyAction::CreateForce(
-                        Some(asset.systems[fire].id.clone()),
-                        index,
-                    )
+                let expected = match (key, index) {
+                    ("group:paths", 0) => ParticleHierarchyAction::AddPath,
+                    ("group:paths", 1) => ParticleHierarchyAction::AddNurbs,
+                    _ => ParticleHierarchyAction::CreateForce(index),
                 };
                 assert_eq!(
                     panel.context_action(&mut scene, &asset, &action),
@@ -1876,7 +1941,8 @@ mod layout_tests {
             let row = scene
                 .with_widget(panel.menu, |w| {
                     let menu = w.as_any().downcast_ref::<eui::ContextMenu>().unwrap();
-                    menu.item_bounds(if count == 1 { 0 } else { 3 }).unwrap()
+                    menu.item_bounds(if key == "group:paths" { 1 } else { 2 })
+                        .unwrap()
                 })
                 .unwrap();
             let mut commands = Vec::new();
@@ -1902,12 +1968,45 @@ mod layout_tests {
             }
             assert_eq!(
                 commands,
-                [if count == 1 {
-                    ParticleHierarchyAction::AddPath
+                [if key == "group:paths" {
+                    ParticleHierarchyAction::AddNurbs
                 } else {
-                    ParticleHierarchyAction::CreateForce(Some(asset.systems[fire].id.clone()), 2)
+                    ParticleHierarchyAction::CreateForce(2)
                 }]
             );
+        }
+    }
+
+    #[test]
+    fn scene_path_templates_show_native_points_and_distinct_icons() {
+        use cell_3d::effects::ops;
+        let mut asset = super::super::tests::sample_particle_asset();
+        for (nurbs, segments) in [(false, 1), (true, 4)] {
+            let index = ops::add_scene_path(&mut asset, nurbs).unwrap();
+            assert_eq!(asset.paths[index].segments.len(), segments);
+        }
+        let roots = build_tree_nodes(
+            WidgetId::new_v4(),
+            &asset,
+            &ParticleSelection::Global,
+            &Default::default(),
+            "",
+        );
+        let resources = roots.iter().find(|n| n.key == "group:resources").unwrap();
+        let paths = resources
+            .children
+            .iter()
+            .find(|n| n.key == "group:paths")
+            .unwrap();
+        assert_eq!(paths.children.len(), 2);
+        for (row, (icon, subtitle)) in paths.children.iter().zip([
+            ("cell/resources/curve-bezier", "Bézier · 2 点"),
+            ("cell/resources/curve-nurbs", "NURBS · 5 点"),
+        ]) {
+            assert!(
+                matches!(&row.icon, Some(TreeNodeIcon::Ref(key)) if key==&IconRef::from_static(icon))
+            );
+            assert_eq!(row.secondary.as_deref(), Some(subtitle));
         }
     }
 

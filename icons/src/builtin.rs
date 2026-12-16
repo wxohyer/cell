@@ -169,7 +169,10 @@ pub mod resources {
     pub const CURVE_NURBS: IconRef = IconRef::from_static("cell/resources/curve-nurbs");
     pub const CURVE_NURBS_CIRCLE: IconRef =
         IconRef::from_static("cell/resources/curve-nurbs-circle");
+    pub const FIRE_EMITTER: IconRef = IconRef::from_static("cell/resources/fire-emitter");
     pub const FIRE_SIMULATION: IconRef = IconRef::from_static("cell/resources/fire-simulation");
+    pub const FIRE_WIND: IconRef = IconRef::from_static("cell/resources/fire-wind");
+    pub const FORCE_FIELD: IconRef = IconRef::from_static("cell/resources/force-field");
     pub const LIGHT: IconRef = IconRef::from_static("cell/resources/light");
     pub const LIGHT_AREA: IconRef = IconRef::from_static("cell/resources/light-area");
     pub const LIGHT_POINT: IconRef = IconRef::from_static("cell/resources/light-point");
@@ -186,15 +189,13 @@ pub mod resources {
     pub const MESH_TORUS: IconRef = IconRef::from_static("cell/resources/mesh-torus");
     pub const MESH_UV_SPHERE: IconRef = IconRef::from_static("cell/resources/mesh-uv-sphere");
     pub const MODEL: IconRef = IconRef::from_static("cell/resources/model");
-    pub const PARTICLE_EMITTER: IconRef = IconRef::from_static("cell/resources/particle-emitter");
-    pub const FIRE_EMITTER: IconRef = IconRef::from_static("cell/resources/fire-emitter");
-    pub const FORCE_FIELD: IconRef = IconRef::from_static("cell/resources/force-field");
-    pub const PARTICLE_CLASSIC: IconRef = IconRef::from_static("cell/resources/particle-classic");
-    pub const PARTICLE_FIRE: IconRef = IconRef::from_static("cell/resources/particle-fire");
     pub const PARTICLE_ANCHOR: IconRef = IconRef::from_static("cell/resources/particle-anchor");
+    pub const PARTICLE_CLASSIC: IconRef = IconRef::from_static("cell/resources/particle-classic");
+    pub const PARTICLE_EFFECT: IconRef = IconRef::from_static("cell/resources/particle-effect");
+    pub const PARTICLE_EMITTER: IconRef = IconRef::from_static("cell/resources/particle-emitter");
+    pub const PARTICLE_FIRE: IconRef = IconRef::from_static("cell/resources/particle-fire");
     pub const PARTICLE_FLUID: IconRef = IconRef::from_static("cell/resources/particle-fluid");
     pub const PARTICLE_SYSTEM: IconRef = IconRef::from_static("cell/resources/particle-system");
-    pub const PARTICLE_EFFECT: IconRef = IconRef::from_static("cell/resources/particle-effect");
     pub const PREFAB: IconRef = IconRef::from_static("cell/resources/prefab");
     pub const PROJECT_BOOK: IconRef = IconRef::from_static("cell/resources/project-book");
     pub const PROJECT_IDENTITY_THUMBNAIL: IconRef =
@@ -1378,9 +1379,29 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/curve-nurbs.svg" => {
                 include_bytes!("../packs/cell/assets/resources/curve-nurbs.svg")
             }
+            // sha256: 5201c002fdfa5bf9b1950e6388935f528abb74d4efc280241675f7cd2d03c4ee
+            "assets/resources/fire-emitter-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/fire-emitter-16.svg")
+            }
+            // sha256: 23fc864a679f43bf6951f78d6dd2144fe6e0f431b436af5d15a8bdfe068b9421
+            "assets/resources/fire-emitter.svg" => {
+                include_bytes!("../packs/cell/assets/resources/fire-emitter.svg")
+            }
             // sha256: 94c34f1b371d290f5d4a506a389564d3c6078f34d93c703e7a760ad36bb1753c
             "assets/resources/fire-simulation.svg" => {
                 include_bytes!("../packs/cell/assets/resources/fire-simulation.svg")
+            }
+            // sha256: 5df791579ee6861d6f81a84d05b2349b5158e8533984fa2d1a68de4af5805504
+            "assets/resources/fire-wind.svg" => {
+                include_bytes!("../packs/cell/assets/resources/fire-wind.svg")
+            }
+            // sha256: d48c11b208b53a3919e246d773939c92e1c3ebfb1284387b22dd83af43eacac4
+            "assets/resources/force-field-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/force-field-16.svg")
+            }
+            // sha256: 3f189cf1a0cce3c13467c5fb8699ee4d07458576c4e2d00a61a88083266dc4c0
+            "assets/resources/force-field.svg" => {
+                include_bytes!("../packs/cell/assets/resources/force-field.svg")
             }
             // sha256: 3ac35ae3eb58c12ae7365edbb1e66781ee54eede5986353cc7282c2309a2067c
             "assets/resources/light-area.svg" => {
@@ -1446,57 +1467,57 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/model.svg" => {
                 include_bytes!("../packs/cell/assets/resources/model.svg")
             }
-            // sha256: 463723e4ad67292a88694905badc2fe4cf49197535e8e1f008d31f1f86cbdfaa
-            "assets/resources/particle-emitter.svg" => {
-                include_bytes!("../packs/cell/assets/resources/particle-emitter.svg")
-            }
-            "assets/resources/particle-emitter-16.svg" => {
-                include_bytes!("../packs/cell/assets/resources/particle-emitter-16.svg")
-            }
-            "assets/resources/fire-emitter.svg" => {
-                include_bytes!("../packs/cell/assets/resources/fire-emitter.svg")
-            }
-            "assets/resources/fire-emitter-16.svg" => {
-                include_bytes!("../packs/cell/assets/resources/fire-emitter-16.svg")
-            }
-            "assets/resources/force-field.svg" => {
-                include_bytes!("../packs/cell/assets/resources/force-field.svg")
-            }
-            "assets/resources/force-field-16.svg" => {
-                include_bytes!("../packs/cell/assets/resources/force-field-16.svg")
-            }
-            "assets/resources/particle-classic.svg" => {
-                include_bytes!("../packs/cell/assets/resources/particle-classic.svg")
-            }
-            "assets/resources/particle-classic-16.svg" => {
-                include_bytes!("../packs/cell/assets/resources/particle-classic-16.svg")
-            }
-            "assets/resources/particle-fire.svg" => {
-                include_bytes!("../packs/cell/assets/resources/particle-fire.svg")
-            }
-            "assets/resources/particle-fire-16.svg" => {
-                include_bytes!("../packs/cell/assets/resources/particle-fire-16.svg")
-            }
-            "assets/resources/particle-anchor.svg" => {
-                include_bytes!("../packs/cell/assets/resources/particle-anchor.svg")
-            }
+            // sha256: 301113519b55fafef2bc3caaa1ec16950fa77c8c41cb600a4b7ecfecc998f6ea
             "assets/resources/particle-anchor-16.svg" => {
                 include_bytes!("../packs/cell/assets/resources/particle-anchor-16.svg")
             }
-            "assets/resources/particle-fluid.svg" => {
-                include_bytes!("../packs/cell/assets/resources/particle-fluid.svg")
+            // sha256: 76f5e9ac01e1e7f13ec75978451b8b795dd86945a7c897383cfc453427645c1c
+            "assets/resources/particle-anchor.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-anchor.svg")
             }
+            // sha256: 2e9c5c1b011b46afe76d3f5f05ce420dd4aee543a62546d96591afc05863aa9a
+            "assets/resources/particle-classic-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-classic-16.svg")
+            }
+            // sha256: efb71c62f4eb5f0e45d729dd1aa1af7164f445910972c95ad63b6b9d185be9af
+            "assets/resources/particle-classic.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-classic.svg")
+            }
+            // sha256: 463723e4ad67292a88694905badc2fe4cf49197535e8e1f008d31f1f86cbdfaa
+            "assets/resources/particle-effect.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-effect.svg")
+            }
+            // sha256: 6a12b8a8a336909310eca7ad7eb4d8e3f5f511d36f040e5af324a85840421f24
+            "assets/resources/particle-emitter-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-emitter-16.svg")
+            }
+            // sha256: 7ad03a34b872c1894260b4d8d6f6a43977cc65cebcb3a868f0cde44e168703d0
+            "assets/resources/particle-emitter.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-emitter.svg")
+            }
+            // sha256: f2394005d13479a81b13128ea987c19db636fef8549d57bacc10761cc37786c9
+            "assets/resources/particle-fire-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-fire-16.svg")
+            }
+            // sha256: 3465591a8b90ab2bad70efb081a67b3d13ce5d205634b917c918696c9c0ed703
+            "assets/resources/particle-fire.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-fire.svg")
+            }
+            // sha256: 4c2dfda057522556abdcf3d78f28d7ded1adbe747248e2d40b9a3c78fb23ff2c
             "assets/resources/particle-fluid-16.svg" => {
                 include_bytes!("../packs/cell/assets/resources/particle-fluid-16.svg")
             }
-            "assets/resources/particle-system.svg" => {
-                include_bytes!("../packs/cell/assets/resources/particle-system.svg")
+            // sha256: 5bbe2ffd10394c5e4130ceba0d4044b0140a679b66bbb5f540b2618230c2048e
+            "assets/resources/particle-fluid.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-fluid.svg")
             }
+            // sha256: 147190c81333b155e9eb4ddfabbc7d434db6dd760ca141dd98d7db5ce79bbaa1
             "assets/resources/particle-system-16.svg" => {
                 include_bytes!("../packs/cell/assets/resources/particle-system-16.svg")
             }
-            "assets/resources/particle-effect.svg" => {
-                include_bytes!("../packs/cell/assets/resources/particle-effect.svg")
+            // sha256: e7eaafd00e56335771f0e632a51e5b053cac47aeea5172c16530d51f4d4bcee5
+            "assets/resources/particle-system.svg" => {
+                include_bytes!("../packs/cell/assets/resources/particle-system.svg")
             }
             // sha256: 9058dc30abc666d8a5769ec3d6f5181e036f246f0634dfb213438df07bae87ba
             "assets/resources/prefab.svg" => {

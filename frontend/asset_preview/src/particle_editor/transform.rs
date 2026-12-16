@@ -2,6 +2,26 @@
 
 use super::ParticleSelection;
 use cell_3d::{
+    document::SceneComponentKind,
+    parametric::{Curve, HandleSide},
+};
+use scene_view::parametric_gizmo::{
+    ParameterGeometry, ParameterHandle, candidate_at, local_handles,
+};
+
+fn curve_handle(curve: &Curve, index: usize, part: usize) -> Option<ParameterHandle> {
+    let spline = curve.splines.first()?;
+    if let Some(p) = spline.bezier_points.get(index) {
+        return Some(match part {
+            0 => ParameterHandle::BezierAnchor(p.id),
+            1 => ParameterHandle::BezierTangent(p.id, HandleSide::Left),
+            2 => ParameterHandle::BezierTangent(p.id, HandleSide::Right),
+            _ => return None,
+        });
+    }
+    (part == 0).then_some(ParameterHandle::NurbsPoint(spline.points.get(index)?.id))
+}
+use cell_3d::{
     asset::LocalId,
     effects::{
         CylinderPivot, EffectAsset, EffectTransform, FireForceField, FireObject, FireObjectKind,
@@ -15,6 +35,8 @@ use math::core::Affine3d;
 pub enum ParticleTransformTarget {
     Emitter(LocalId),
     ModelReference(LocalId),
+    Force(LocalId),
+    Path(LocalId),
     PathPoint {
         path: LocalId,
         segment: usize,
@@ -45,6 +67,9 @@ impl ParticleTransformTarget {
 
     pub fn selected(asset: &EffectAsset, selection: &ParticleSelection) -> Option<Self> {
         Some(match *selection {
+            ParticleSelection::Force(i) => {
+                Self::Force(asset.force_fields.get(i)?.object.id.clone())
+            }
             ParticleSelection::FluidBaffle(i) => {
                 let system = asset.systems.get(i)?;
                 if !system.enabled || !system.fluid()?.baffle_enabled {
@@ -96,6 +121,43 @@ impl ParticleTransformTarget {
         )
     }
 
+    pub fn path_world(asset: &EffectAsset, id: &LocalId) -> Option<Affine3d> {
+        let t = asset.paths.iter().find(|p| &p.id == id)?.transform;
+        Some(
+            Self::path_parent(asset, id)?
+                * Affine3d::from_scale_rotation_translation(t.scale, t.rotation, t.translation),
+        )
+    }
+    pub fn curve_geometry(
+        asset: &EffectAsset,
+        index: usize,
+        camera: render::three_d::StaticCamera,
+        size: math::Vec2,
+    ) -> Option<ParameterGeometry> {
+        let p = asset.paths.get(index)?;
+        ParameterGeometry::new(
+            &SceneComponentKind::Curve(p.curve.clone()?),
+            Self::path_world(asset, &p.id)?,
+            camera,
+            size,
+        )
+        .ok()
+    }
+    pub fn active_handle(&self, asset: &EffectAsset) -> Option<ParameterHandle> {
+        let Self::PathPoint {
+            path,
+            segment,
+            point,
+        } = self
+        else {
+            return None;
+        };
+        curve_handle(
+            asset.paths.iter().find(|p| p.id == *path)?.curve.as_ref()?,
+            *segment,
+            *point,
+        )
+    }
     pub fn pick_path_point(
         asset: &EffectAsset,
         index: usize,
@@ -104,7 +166,18 @@ impl ParticleTransformTarget {
         pointer: math::Vec2,
     ) -> Option<(usize, usize)> {
         let path = asset.paths.get(index)?;
-        let parent = Self::path_parent(asset, &path.id)?;
+        if let Some(curve) = &path.curve {
+            let hit = Self::curve_geometry(asset, index, camera, size)?
+                .with_curve_controls(true)
+                .hit(pointer)?;
+            let spline = curve.splines.first()?;
+            return (0..spline.bezier_points.len().max(spline.points.len())).find_map(|i| {
+                (0..3)
+                    .find(|j| curve_handle(curve, i, *j) == Some(hit))
+                    .map(|j| (i, j))
+            });
+        }
+        let parent = Self::path_world(asset, &path.id)?;
         let mut best = None;
         for (segment, points) in path.segments.iter().enumerate() {
             for (point, &local) in points.iter().enumerate() {
@@ -124,6 +197,13 @@ impl ParticleTransformTarget {
     }
 
     fn fire_object<'a>(&self, asset: &'a EffectAsset) -> Option<&'a FireObject> {
+        if let Self::Force(id) = self {
+            return asset
+                .force_fields
+                .iter()
+                .map(|f| &f.object)
+                .find(|o| o.id == *id);
+        }
         let Self::FireObject { system, object } = self else {
             return None;
         };
@@ -138,7 +218,10 @@ impl ParticleTransformTarget {
     }
 
     pub fn can_rotate(&self, asset: &EffectAsset) -> bool {
-        if matches!(self, Self::FluidBaffle(_) | Self::PathPoint { .. }) {
+        if matches!(
+            self,
+            Self::FluidBaffle(_) | Self::PathPoint { .. } | Self::Force(_)
+        ) {
             return false;
         }
         !matches!(self, Self::FireObject { .. })
@@ -149,11 +232,34 @@ impl ParticleTransformTarget {
 
     pub fn pose(&self, asset: &EffectAsset) -> Option<(EffectTransform, Affine3d)> {
         let (local, anchor) = match self {
+            Self::Force(_) => {
+                let FireObjectKind::Force(force) = &self.fire_object(asset)?.kind else {
+                    return None;
+                };
+                let center = match force.field {
+                    FireForceField::Vortex { center, .. }
+                    | FireForceField::Radial { center, .. } => center,
+                    _ => return None,
+                };
+                return Some((
+                    EffectTransform {
+                        translation: center.map(f64::from),
+                        ..Default::default()
+                    },
+                    Affine3d::IDENTITY,
+                ));
+            }
             Self::ModelReference(id) => {
                 let resource = &asset.resources[Self::reference_model(asset, id)?];
                 return Some((
                     resource.preview_transform.unwrap_or_default(),
                     Affine3d::IDENTITY,
+                ));
+            }
+            Self::Path(id) => {
+                return Some((
+                    asset.paths.iter().find(|p| p.id == *id)?.transform,
+                    Self::path_parent(asset, id)?,
                 ));
             }
             Self::PathPoint {
@@ -162,13 +268,21 @@ impl ParticleTransformTarget {
                 point,
             } => {
                 let value = asset.paths.iter().find(|p| p.id == *path)?;
-                let translation = *value.segments.get(*segment)?.get(*point)?;
+                let translation = if let Some(curve) = &value.curve {
+                    let handle = self.active_handle(asset)?;
+                    local_handles(&SceneComponentKind::Curve(curve.clone()))
+                        .into_iter()
+                        .find(|h| h.handle == handle)?
+                        .position
+                } else {
+                    *value.segments.get(*segment)?.get(*point)?
+                };
                 return Some((
                     EffectTransform {
                         translation,
                         ..Default::default()
                     },
-                    Self::path_parent(asset, path)?,
+                    Self::path_world(asset, path)?,
                 ));
             }
             Self::FluidBaffle(id) => {
@@ -241,6 +355,21 @@ impl ParticleTransformTarget {
 
     pub fn write_pose(&self, asset: &mut EffectAsset, pose: EffectTransform) -> bool {
         let field = match self {
+            Self::Force(id) => {
+                let Some(field) = asset.force_fields.iter_mut().find(|f| f.object.id == *id) else {
+                    return false;
+                };
+                let FireObjectKind::Force(force) = &mut field.object.kind else {
+                    return false;
+                };
+                let center = match &mut force.field {
+                    FireForceField::Vortex { center, .. }
+                    | FireForceField::Radial { center, .. } => center,
+                    _ => return false,
+                };
+                *center = pose.translation.map(|v| v as f32);
+                return true;
+            }
             Self::ModelReference(id) => {
                 let Some(index) = Self::reference_model(asset, id) else {
                     return false;
@@ -249,6 +378,16 @@ impl ParticleTransformTarget {
                     return false;
                 }
                 asset.resources[index].preview_transform = Some(pose);
+                return true;
+            }
+            Self::Path(id) => {
+                let Some(path) = asset.paths.iter_mut().find(|p| p.id == *id) else {
+                    return false;
+                };
+                if pose.validate().is_err() {
+                    return false;
+                }
+                path.transform = pose;
                 return true;
             }
             Self::PathPoint {
@@ -265,6 +404,25 @@ impl ParticleTransformTarget {
                     .all(|x| (-10000. ..=10000.).contains(x))
                 {
                     return false;
+                }
+                if let Some(curve) = &asset.paths[index].curve {
+                    let Some(handle) = self.active_handle(asset) else {
+                        return false;
+                    };
+                    let Ok(SceneComponentKind::Curve(next)) = candidate_at(
+                        &SceneComponentKind::Curve(curve.clone()),
+                        handle,
+                        pose.translation,
+                    ) else {
+                        return false;
+                    };
+                    let original = asset.paths[index].clone();
+                    asset.paths[index].curve = Some(next);
+                    if cell_3d::effects::ops::sync_scene_path(asset, index).is_err() {
+                        asset.paths[index] = original;
+                        return false;
+                    }
+                    return true;
                 }
                 return pose
                     .translation
@@ -505,6 +663,48 @@ mod tests {
         assert_eq!(pick(Vec2::new(121., 110.)), Some((0, 0)));
         assert_eq!(pick(Vec2::new(160., 30.)), Some((0, 1)));
         assert_eq!(pick(Vec2::new(100., 100.)), None);
+    }
+
+    #[test]
+    fn scene_curve_hit_and_drag_match_local_point_edit_after_object_move() {
+        use math::Vec2;
+        use render::three_d::{OrbitCamera, StandardView};
+        let size = Vec2::new(1200., 800.);
+        let mut orbit = OrbitCamera::default();
+        orbit.set_standard_view(StandardView::Front);
+        let camera = orbit.camera(size).unwrap();
+        for nurbs in [false, true] {
+            let mut asset = ops::ParticlePreset::Fountain.build("curve");
+            let index = ops::add_scene_path(&mut asset, nurbs).unwrap();
+            let path = &mut asset.paths[index];
+            path.transform.translation = [0.15, 0.2, 0.];
+            path.transform.scale = [0.4; 3];
+            let target = ParticleTransformTarget::PathPoint {
+                path: path.id.clone(),
+                segment: 1,
+                point: 0,
+            };
+            let handle = target.active_handle(&asset).unwrap();
+            let geometry = ParticleTransformTarget::curve_geometry(&asset, index, camera, size)
+                .unwrap()
+                .with_curve_controls(true);
+            let start = geometry.handle_pixel(handle).unwrap();
+            assert_eq!(
+                ParticleTransformTarget::pick_path_point(&asset, index, camera, size, start),
+                Some((1, 0))
+            );
+            let drag = geometry.begin(handle, start).unwrap();
+            let end = start + Vec2::new(17., -9.);
+            let expected = drag.update(end).unwrap();
+            let mut pose = target.pose(&asset).unwrap().0;
+            pose.translation = drag.local_position(end).unwrap();
+            assert!(target.write_pose(&mut asset, pose));
+            assert_eq!(
+                SceneComponentKind::Curve(asset.paths[index].curve.clone().unwrap()),
+                expected
+            );
+            asset.validate_committed().unwrap();
+        }
     }
 
     #[test]

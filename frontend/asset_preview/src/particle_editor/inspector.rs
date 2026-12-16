@@ -1,6 +1,7 @@
 //! 特效属性表单。系统、烟火对象与粒子共用临时草稿和一次应用的命令边界。
 mod fire_fields;
 mod fluid_fields;
+mod force_bindings;
 mod system_panel;
 #[cfg(test)]
 mod tests;
@@ -140,11 +141,17 @@ pub struct ParticleInspector {
     // Context visibility wrappers
     systems: SystemPanel,
     global_section: WidgetId,
+    force_folder: WidgetId,
+    force_create: [WidgetId; 4],
     emitter_section: WidgetId,
     ballistic_section: WidgetId,
     path_motion_section: WidgetId,
     flipbook_section: WidgetId,
     path_section: WidgetId,
+    path_mode: WidgetId,
+    path_hint: WidgetId,
+    legacy_path_controls: WidgetId,
+    path_edit: bool,
     anchor_section: WidgetId,
     surface_section: WidgetId,
     volume_section: WidgetId,
@@ -195,6 +202,7 @@ pub struct ParticleInspector {
     writable: bool,
     pending: bool,
     submitted: bool,
+    submitted_pose: Option<Box<EffectAsset>>,
     unknown: bool,
     dirty: bool,
     message: Option<String>,
@@ -272,6 +280,12 @@ impl ParticleInspector {
         let _ = global_collapse.set_expanded("global_basic", true);
         let global_section = push_vis(&mut root, Box::new(global_collapse), false);
 
+        let mut folder = inspector_vbox();
+        add_note_row(&mut folder, "新建力场后，在发射器的「作用力场」中勾选。");
+        let [wind, turbulence] = add_action_row(&mut folder, ["新建风力场", "新建湍流力场"]);
+        let [vortex, radial] = add_action_row(&mut folder, ["新建涡旋力场", "新建径向力场"]);
+        let force_create = [wind, turbulence, vortex, radial];
+        let force_folder = push_vis(&mut root, Box::new(folder), false);
         let systems = SystemPanel::new(&mut root, &mut numbers);
 
         // 2. Emitter section
@@ -431,9 +445,12 @@ impl ParticleInspector {
 
         // 3. Path Bezier section
         let mut path_box = inspector_vbox();
-        let [path_seg_add, path_seg_remove, path_delete] =
-            add_action_row(&mut path_box, ["+ 追加段", "删除段", "删除路径"]);
+        let [path_mode, path_delete] =
+            add_action_row(&mut path_box, ["进入编辑模式 · Tab", "删除曲线"]);
+        let path_hint = path_box.push(inspector_note_label(""));
         let [path_render] = add_action_row(&mut path_box, ["添加 Render 组件"]);
+        let mut legacy = inspector_vbox();
+        let [path_seg_add, path_seg_remove] = add_action_row(&mut legacy, ["+ 追加段", "删除段"]);
         let mut path_body = inspector_vbox();
         let path_segment = add_select_row(&mut path_body, "当前段");
         add_note_row(&mut path_body, "编辑 P0 / P3 自动保持 C⁰ 连续");
@@ -478,7 +495,8 @@ impl ParticleInspector {
             ))
             .expect("unique section");
         let _ = path_collapse.set_expanded("path_bezier", true);
-        push_stretch(&mut path_box, Box::new(path_collapse));
+        push_stretch(&mut legacy, Box::new(path_collapse));
+        let legacy_path_controls = push_vis(&mut path_box, Box::new(legacy), false);
         let path_section = push_vis(&mut root, Box::new(path_box), false);
 
         // 4. Anchor section
@@ -667,11 +685,17 @@ impl ParticleInspector {
                 section_title,
                 systems,
                 global_section,
+                force_folder,
+                force_create,
                 emitter_section,
                 ballistic_section,
                 path_motion_section,
                 flipbook_section,
                 path_section,
+                path_mode,
+                path_hint,
+                legacy_path_controls,
+                path_edit: false,
                 anchor_section,
                 surface_section,
                 volume_section,
@@ -718,6 +742,7 @@ impl ParticleInspector {
                 writable: false,
                 pending: false,
                 submitted: false,
+                submitted_pose: None,
                 unknown: false,
                 dirty: false,
                 message: None,
@@ -957,6 +982,7 @@ impl ParticleInspector {
             .map_or(selection.clone(), |d| selection.clamp(d));
         if self.selected != clamped {
             self.cancel_active_numeric_edit();
+            self.path_edit = false;
             self.selected = clamped;
             self.burst_index = 0;
             self.size_key_index = 0;
@@ -983,6 +1009,7 @@ impl ParticleInspector {
         };
         match result {
             Ok(idx) => {
+                self.path_edit = false;
                 self.selected = ParticleSelection::Emitter(idx);
                 self.burst_index = 0;
                 self.size_key_index = 0;
@@ -1001,14 +1028,27 @@ impl ParticleInspector {
     }
 
     pub fn add_path(&mut self, ui: &mut DeclarativeUi) -> bool {
+        self.add_path_with(ui, ops::add_default_path)
+    }
+
+    pub fn add_scene_path(&mut self, ui: &mut DeclarativeUi, is_nurbs: bool) -> bool {
+        self.add_path_with(ui, |asset| ops::add_scene_path(asset, is_nurbs))
+    }
+
+    fn add_path_with(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        add: impl FnOnce(&mut EffectAsset) -> Result<usize, String>,
+    ) -> bool {
         if !self.is_writable() {
             return false;
         }
         let Some(draft) = self.draft.as_mut() else {
             return false;
         };
-        match ops::add_default_path(draft) {
+        match add(draft) {
             Ok(idx) => {
+                self.path_edit = false;
                 self.selected = ParticleSelection::Path(idx);
                 self.path_seg_index = 0;
                 self.path_point_index = 0;
@@ -1034,6 +1074,7 @@ impl ParticleInspector {
         };
         match ops::add_default_anchor(draft) {
             Ok(idx) => {
+                self.path_edit = false;
                 self.selected = ParticleSelection::Anchor(idx);
                 self.retire_inputs(ui);
                 self.mark_dirty();
@@ -1116,7 +1157,9 @@ impl ParticleInspector {
         self.retire_inputs(ui);
         if let Some(history) = &self.history {
             let current = history.current().clone();
-            self.selected = self.selection_in(&current);
+            let selection = self.selection_in(&current);
+            self.path_edit &= selection == self.selected;
+            self.selected = selection;
             self.dirty = history.is_dirty();
             self.draft = Some(current);
         }
@@ -1124,6 +1167,7 @@ impl ParticleInspector {
         self.size_key_index = 0;
         self.color_key_index = 0;
         self.path_seg_index = 0;
+        self.path_point_index = 0;
         self.message = None;
         self.preview_generation = self.preview_generation.wrapping_add(1);
         self.option_generation = self.option_generation.wrapping_add(1);
@@ -1134,8 +1178,30 @@ impl ParticleInspector {
         self.draft.as_ref()
     }
 
+    pub fn path_edit_mode(&self) -> bool {
+        self.path_edit && matches!(self.selected, ParticleSelection::Path(_))
+    }
+
+    pub fn toggle_path_edit_mode(&mut self, ui: &mut DeclarativeUi) -> bool {
+        if !self.is_writable() || !matches!(self.selected, ParticleSelection::Path(_)) {
+            return false;
+        }
+        self.cancel_active_numeric_edit();
+        self.retire_inputs(ui);
+        self.path_edit = !self.path_edit;
+        self.path_point_index = 0;
+        self.path_seg_index = 0;
+        self.refresh(ui);
+        true
+    }
+
     pub fn transform_target(&self, asset: &EffectAsset) -> Option<super::ParticleTransformTarget> {
         if let ParticleSelection::Path(index) = self.selected {
+            if !self.path_edit {
+                return Some(super::ParticleTransformTarget::Path(
+                    asset.paths.get(index)?.id.clone(),
+                ));
+            }
             return Some(super::ParticleTransformTarget::PathPoint {
                 path: asset.paths.get(index)?.id.clone(),
                 segment: self.path_seg_index,
@@ -1146,6 +1212,28 @@ impl ParticleInspector {
     }
 
     pub fn select_path_point(&mut self, ui: &mut DeclarativeUi, segment: usize, point: usize) {
+        let ParticleSelection::Path(index) = self.selected else {
+            return;
+        };
+        let Some(path) = self.draft.as_ref().and_then(|d| d.paths.get(index)) else {
+            return;
+        };
+        if !self.path_edit {
+            return;
+        }
+        let valid = if let Some(curve) = &path.curve {
+            curve.splines.first().is_some_and(|spline| {
+                segment < spline.point_count()
+                    && (point == 0 || point <= 2 && segment < spline.bezier_points.len())
+            })
+        } else {
+            segment < path.segments.len() && point < 4
+        };
+        if !valid {
+            return;
+        }
+        self.cancel_active_numeric_edit();
+        self.retire_inputs(ui);
         self.path_seg_index = segment;
         self.path_point_index = point;
         self.refresh(ui);
@@ -1208,6 +1296,9 @@ impl ParticleInspector {
         let original_hash = self.baseline.as_ref().unwrap().hash;
         // 视口确认直接进入正式命令，属性草稿及其局部撤销栈不参与。
         self.submitted = true;
+        // 在正式结果到达前只保留视口回显，不修改面板 Draft 或历史。
+        self.submitted_pose = Some(Box::new(definition.clone()));
+        self.preview_generation = self.preview_generation.wrapping_add(1);
         self.message = Some("正在确认粒子变换…".into());
         self.refresh(ui);
         Ok(Some(EffectAuthorDecision::Apply(Box::new(
@@ -1254,12 +1345,14 @@ impl ParticleInspector {
     }
 
     pub fn retire(&mut self, ui: &mut DeclarativeUi) {
+        self.path_edit = false;
         self.preview_authorized = false;
         self.baseline = None;
         self.draft = None;
         self.pre_edit_draft = None;
         self.history = None;
         self.dirty = false;
+        self.submitted_pose = None;
         self.submitted = false;
         self.writable = false;
         self.message = None;
@@ -1292,6 +1385,7 @@ impl ParticleInspector {
     }
 
     fn cancel_draft(&mut self, ui: &mut DeclarativeUi) {
+        self.path_edit = false;
         self.retire_inputs(ui);
         if let Some(history) = self.history.as_mut() {
             history.revert_to_baseline();
@@ -1346,7 +1440,8 @@ impl ParticleInspector {
         parked: &mut Option<Box<ParticleTabState>>,
     ) {
         let Some(frame) = frame else {
-            let changed = self.preview_authorized || self.writable;
+            let changed = self.preview_authorized || self.writable || self.path_edit;
+            self.path_edit = false;
             self.preview_authorized = false;
             self.writable = false;
             if changed {
@@ -1366,6 +1461,9 @@ impl ParticleInspector {
             content_changed = true;
         }
         self.unknown = frame.unknown;
+        if !visual {
+            self.path_edit = false;
+        }
         self.writable = visual && frame.writable;
         self.pending = frame.pending;
         self.source_error = frame.error.map(str::to_owned);
@@ -1392,6 +1490,7 @@ impl ParticleInspector {
                     self.baseline = Some(base);
                     self.history = Some(state.history);
                     self.draft = Some(state.draft);
+                    self.path_edit = false;
                     self.selected = state.selected;
                     [
                         self.burst_index,
@@ -1428,10 +1527,25 @@ impl ParticleInspector {
                         self.selected = if self.baseline.as_ref().is_some_and(|b| {
                             b.version.project == version.project && b.version.asset == version.asset
                         }) {
-                            self.selection_in(&definition)
+                            let selection = self.selection_in(&definition);
+                            if selection != self.selected {
+                                self.path_edit = false;
+                            }
+                            selection
                         } else {
+                            self.path_edit = false;
                             initial_sel
                         };
+                        // Keep a selected Scene handle only when both path and point
+                        // identities still match after the project acknowledges the edit.
+                        let keep_handle = self.path_edit_mode()
+                            && self.draft.as_ref().is_some_and(|old| {
+                                self.transform_target(old).is_some_and(|target| {
+                                    target.active_handle(old).is_some_and(|h| {
+                                        target.active_handle(&definition) == Some(h)
+                                    })
+                                })
+                            });
                         self.draft = Some(definition.clone());
                         self.history = Some(ParticleDraftHistory::new(definition.clone()));
                         self.baseline = Some(Baseline {
@@ -1445,10 +1559,13 @@ impl ParticleInspector {
                         self.burst_index = 0;
                         self.size_key_index = 0;
                         self.color_key_index = 0;
-                        self.path_seg_index = 0;
-                        self.path_point_index = 0;
+                        if !keep_handle {
+                            self.path_seg_index = 0;
+                            self.path_point_index = 0;
+                        }
                         self.vol_color_index = 0;
                         self.dirty = false;
+                        self.submitted_pose = None;
                         self.submitted = false;
                         self.unknown = frame.unknown;
                         self.message = None;
@@ -1495,17 +1612,27 @@ impl ParticleInspector {
         {
             return;
         }
+        if self.submitted_pose.is_some()
+            && matches!(
+                &result,
+                EffectSubmissionResult::Rejected(_) | EffectSubmissionResult::NoChange
+            )
+        {
+            self.preview_generation = self.preview_generation.wrapping_add(1);
+        }
         match result {
             EffectSubmissionResult::Applied => {
                 self.submitted = true;
                 self.message = Some("已确认；等待新作者状态，保存将发布项目".into());
             }
             EffectSubmissionResult::NoChange => {
+                self.submitted_pose = None;
                 self.submitted = false;
                 self.dirty = false;
                 self.message = Some("参数没有变化".into());
             }
             EffectSubmissionResult::Rejected(error) => {
+                self.submitted_pose = None;
                 self.submitted = false;
                 self.message = Some(error);
             }
@@ -1523,6 +1650,20 @@ impl ParticleInspector {
         ui: &mut DeclarativeUi,
         action: &UiAction,
     ) -> Option<EffectAuthorDecision> {
+        if let Some(index) = self.force_create.iter().position(|&id| id == action.source) {
+            if action.kind == UiActionKind::Activated
+                && self.selected == ParticleSelection::ForceField
+            {
+                self.create_force(ui, index);
+            }
+            return Some(EffectAuthorDecision::Updated);
+        }
+        if action.source == self.path_mode {
+            if action.kind == UiActionKind::Activated {
+                self.toggle_path_edit_mode(ui);
+            }
+            return Some(EffectAuthorDecision::Updated);
+        }
         if self.systems.owns(action.source) {
             if self.is_writable() {
                 self.system_action(ui, action);
@@ -1670,7 +1811,10 @@ impl ParticleInspector {
                 self.mark_dirty();
             }
         } else if source == self.path_seg_add {
-            if let ParticleSelection::Path(pi) = self.selected {
+            if let ParticleSelection::Path(pi) = self.selected
+                && self.path_edit
+                && draft.paths.get(pi).is_some_and(|p| p.curve.is_none())
+            {
                 match ops::append_path_segment(draft, pi) {
                     Ok(seg_idx) => {
                         self.path_seg_index = seg_idx;
@@ -1681,7 +1825,10 @@ impl ParticleInspector {
                 }
             }
         } else if source == self.path_seg_remove {
-            if let ParticleSelection::Path(pi) = self.selected {
+            if let ParticleSelection::Path(pi) = self.selected
+                && self.path_edit
+                && draft.paths.get(pi).is_some_and(|p| p.curve.is_none())
+            {
                 match ops::remove_path_segment(draft, pi, self.path_seg_index) {
                     Ok(seg_idx) => {
                         self.path_seg_index = seg_idx;
@@ -1703,6 +1850,7 @@ impl ParticleInspector {
                 match ops::delete_path(draft, pi) {
                     Ok(()) => {
                         self.selected = self.selected.clamp(draft);
+                        self.path_edit = false;
                         self.path_seg_index = 0;
                         self.path_point_index = 0;
                         self.retire_inputs(ui);
@@ -1857,7 +2005,14 @@ impl ParticleInspector {
                 self.retire_inputs(ui);
             }
         } else if action.source == self.path_segment {
-            if let Ok(idx) = value.parse::<usize>() {
+            if let Ok(idx) = value.parse::<usize>()
+                && self.path_edit
+                && let ParticleSelection::Path(i) = self.selected
+                && draft
+                    .paths
+                    .get(i)
+                    .is_some_and(|p| p.curve.is_none() && idx < p.segments.len())
+            {
                 self.path_seg_index = idx;
                 self.retire_inputs(ui);
             }
@@ -2012,7 +2167,7 @@ impl ParticleInspector {
         Some((
             self.baseline.as_ref()?.version,
             self.preview_generation,
-            self.draft.as_ref()?,
+            self.submitted_pose.as_deref().or(self.draft.as_ref())?,
         ))
     }
 
@@ -2123,6 +2278,9 @@ impl ParticleInspector {
                     return None;
                 };
                 let p = d.paths.get(pi)?;
+                if !self.path_edit || p.curve.is_some() {
+                    return None;
+                }
                 let seg = p.segments.get(self.path_seg_index)?;
                 let (pt, axis) = path_field_coords(field)?;
                 Some(seg[pt][axis])
@@ -2398,6 +2556,9 @@ impl ParticleInspector {
                 let Some((pt, axis)) = path_field_coords(field) else {
                     return Ok(false);
                 };
+                if !self.path_edit || d.paths.get(pi).is_none_or(|p| p.curve.is_some()) {
+                    return Ok(false);
+                }
                 ops::set_path_control_point(d, pi, self.path_seg_index, pt, axis, value)?;
                 Ok(true)
             }
@@ -2550,10 +2711,18 @@ impl ParticleInspector {
         let enabled = self.is_writable();
         let opt_gen = self.option_generation;
 
-        let is_global = matches!(
-            self.selected,
-            ParticleSelection::Global | ParticleSelection::ForceField
-        );
+        let is_global = matches!(self.selected, ParticleSelection::Global);
+        let is_folder = self.selected == ParticleSelection::ForceField;
+        set_vis(scene, self.force_folder, is_folder);
+        if is_folder {
+            let can_add = enabled
+                && self.draft.as_ref().is_some_and(|asset| {
+                    asset.force_fields.len() < cell_3d::effects::MAX_EFFECT_FORCES
+                });
+            for id in self.force_create {
+                set_btn_enabled(scene, id, can_add);
+            }
+        }
         let is_emitter = matches!(self.selected, ParticleSelection::Emitter(_));
         let is_path = matches!(self.selected, ParticleSelection::Path(_));
         let is_anchor = matches!(self.selected, ParticleSelection::Anchor(_));
@@ -2579,9 +2748,18 @@ impl ParticleInspector {
 
         let system_title = self.systems.refresh(scene, self);
         let title = match (&self.selected, &self.draft) {
-            (ParticleSelection::System(_) | ParticleSelection::FireObject(_, _), _) => system_title,
+            (
+                ParticleSelection::System(_)
+                | ParticleSelection::FireObject(_, _)
+                | ParticleSelection::Force(_),
+                _,
+            ) => system_title,
             (ParticleSelection::FluidBaffle(_), _) => "矩形挡板".into(),
-            (ParticleSelection::ForceField, _) => "力场 · 全局风力".into(),
+            (ParticleSelection::ForceField, Some(asset)) => format!(
+                "力场 · {} / {}",
+                asset.force_fields.len(),
+                cell_3d::effects::MAX_EFFECT_FORCES
+            ),
             (ParticleSelection::CurveFolder, _) => "曲线".into(),
             (ParticleSelection::Global, Some(d)) => format!("全局设置 · {}", d.name),
             (ParticleSelection::Emitter(i), Some(d)) => {
@@ -2787,6 +2965,37 @@ impl ParticleInspector {
             if let ParticleSelection::Path(pi) = self.selected
                 && let Some(p) = d.paths.get(pi)
             {
+                scene.with_widget_mut_preserving_structure(self.path_mode, |w| {
+                    let btn = w.as_any_mut().downcast_mut::<eui::Button>().unwrap();
+                    btn.set_label(if self.path_edit {
+                        "回到物体模式 · Tab"
+                    } else {
+                        "进入编辑模式 · Tab"
+                    });
+                    btn.set_enabled(enabled);
+                });
+                let hint = if !self.path_edit {
+                    "物体模式 · 移动、旋转或缩放整条曲线".to_owned()
+                } else if let Some(spline) = p.curve.as_ref().and_then(|c| c.splines.first()) {
+                    let part = match self.path_point_index {
+                        1 => "左柄",
+                        2 => "右柄",
+                        _ => "控制点",
+                    };
+                    format!(
+                        "编辑模式 · {part} {} / {}",
+                        self.path_seg_index + 1,
+                        spline.point_count()
+                    )
+                } else {
+                    "编辑模式 · 在视口选择控制点或手柄".to_owned()
+                };
+                set_label(scene, self.path_hint, &hint);
+                set_vis(
+                    scene,
+                    self.legacy_path_controls,
+                    self.path_edit && p.curve.is_none(),
+                );
                 let total_points: usize = d.paths.iter().map(|path| path.segments.len() * 4).sum();
                 let seg_opts: Vec<_> = (0..p.segments.len())
                     .map(|i| {
@@ -2901,11 +3110,12 @@ impl ParticleInspector {
         let fluid = fluid_fields::selection(&self.selected)
             .and_then(|i| self.draft.as_ref()?.systems.get(i)?.fluid())
             .is_some();
-        let fire = self
-            .selected
-            .fire_indices()
-            .and_then(|(i, _)| self.draft.as_ref()?.systems.get(i)?.fire())
-            .is_some();
+        let fire = matches!(self.selected, ParticleSelection::Force(_))
+            || self
+                .selected
+                .fire_indices()
+                .and_then(|(i, _)| self.draft.as_ref()?.systems.get(i)?.fire())
+                .is_some();
         let palette = scene.theme().palette;
         for (spec, id) in &self.numbers {
             if matches!(spec.field, NumField::Fire(..)) != fire

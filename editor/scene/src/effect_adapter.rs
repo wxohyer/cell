@@ -76,6 +76,7 @@ fn default_effect_document() -> AssetDocument {
             id: anchor_id.clone(),
             preview_transform: EffectTransform::default(),
         }],
+        force_fields: Vec::new(),
         paths: Vec::new(),
         wind: Default::default(),
         systems: vec![EffectSystem::initial_particles(vec![Emitter {
@@ -144,6 +145,7 @@ fn effect_shell(effect: &EffectAsset) -> EffectAsset {
         resources: effect.resources.clone(),
         anchors: effect.anchors.clone(),
         paths: effect.paths.clone(),
+        force_fields: effect.force_fields.clone(),
         systems: effect.systems.clone(),
         surfaces: effect.surfaces.clone(),
         volumes: effect.volumes.clone(),

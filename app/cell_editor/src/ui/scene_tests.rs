@@ -3896,3 +3896,6 @@ fn color_picker_field_and_preset_lifecycles_only_confirm_one_project_transaction
         }
     }
 }
+
+#[path = "particle_acceptance_tests.rs"]
+pub(super) mod particle_acceptance_tests;

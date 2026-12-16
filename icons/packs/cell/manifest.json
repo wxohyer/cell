@@ -3375,6 +3375,20 @@
       "license": "Cell-owned"
     },
     {
+      "name": "resources/fire-wind",
+      "category": "resources",
+      "tags": ["force", "wind", "fire", "effect"],
+      "description": "Fire Editor Wind (Lucide)",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/fire-wind.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "license": "ISC"
+    },
+    {
       "name": "resources/force-field",
       "category": "resources",
       "tags": ["force", "wind", "vortex", "effect"],

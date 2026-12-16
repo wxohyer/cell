@@ -21,9 +21,7 @@ impl FireSimulationDefinition {
     pub fn validate(&self) -> AssetResult<()> {
         if let Some(cue) = &self.cue {
             require(
-                cue.duration_ticks > 0
-                    && text_valid(&cue.label, 128)
-                    && (0.0..=1.).contains(&cue.volume),
+                cue.duration_ticks > 0 && text_valid(&cue.label, 128),
                 "invalid fire cue",
             )?;
         }

@@ -30,14 +30,13 @@ pub struct FireSimulationDefinition {
     pub objects: Vec<FireObject>,
 }
 
-/// Short preview callout and synthesized electrical discharge, in effect ticks.
+/// Visual preview callout, in effect ticks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FireCue {
     pub tick: u32,
     pub duration_ticks: u32,
     pub label: String,
-    pub volume: f32,
 }
 
 /// Whole-volume transition in linear light, expressed in effect ticks.

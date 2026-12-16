@@ -1,7 +1,4 @@
 //! Explicit editor audition. Its temporary playback never executes author Blueprint or writes Project.
-pub(crate) mod cue;
-#[cfg(all(feature = "audio-demo", not(target_arch = "wasm32")))]
-pub(crate) mod synthesis;
 mod timeline;
 use crate::audio_device::{SharedAudioDevice, source_config};
 use cell_3d::{

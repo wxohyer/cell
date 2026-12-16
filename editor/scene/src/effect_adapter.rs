@@ -333,11 +333,13 @@ fn effect_references(document: &AssetDocument) -> Vec<ProjectDomainAssetReferenc
 }
 
 fn preview_audio_reference(effect: &EffectAsset) -> Option<ProjectDomainAssetReference> {
-    effect.preview_audio.map(|audio| ProjectDomainAssetReference {
-        asset: audio.asset,
-        pinned_revision: audio.revision,
-        expected_kind: Some(AssetKind::Audio),
-    })
+    effect
+        .preview_audio
+        .map(|audio| ProjectDomainAssetReference {
+            asset: audio.asset,
+            pinned_revision: audio.revision,
+            expected_kind: Some(AssetKind::Audio),
+        })
 }
 
 fn preview_animation_references(
@@ -1455,7 +1457,10 @@ mod author_tests {
             unreachable!()
         };
         effect.resources.last_mut().unwrap().preview_animation = Some(clip);
-        let audio = AssetRef { asset: ids.generate(), revision: Some(ids.generate()) };
+        let audio = AssetRef {
+            asset: ids.generate(),
+            revision: None,
+        };
         effect.preview_audio = Some(audio);
         let after = document.encode().unwrap();
         let request = SemanticActionRequest {

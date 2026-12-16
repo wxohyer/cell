@@ -401,9 +401,6 @@ impl AssetDocument {
             AssetData::Animation(_) => {}
             AssetData::Effect(v) => {
                 // Reject every unsupported pinned remap before changing any resource slot.
-                if v.preview_audio.is_some_and(|audio| assets.contains_key(&audio.asset)) {
-                    return Err(AssetError::Invalid("pinned copy requires revision mapping"));
-                }
                 for r in &v.resources {
                     if r.preview_animation
                         .is_some_and(|clip| assets.contains_key(&clip.asset))
@@ -432,6 +429,9 @@ impl AssetDocument {
                     {
                         return Err(AssetError::Invalid("pinned copy requires revision mapping"));
                     }
+                }
+                if let Some(audio) = &mut v.preview_audio {
+                    remap(audio)?;
                 }
                 for r in &mut v.resources {
                     if let crate::effects::EffectResourceSource::Asset(reference) = &mut r.source {

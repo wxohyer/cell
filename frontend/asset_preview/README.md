@@ -5,6 +5,8 @@
 
 Effect 工作台可在同一时间轴中预览粒子、烟火和 [FluidSystem 浅水槽](../../three_d/docs/effect-fields.md#fluidsystem-浅水槽)。[水面波纹样本](../../three_d/src/effects/fixtures/shallow-water.fx)只使用内置资源。水面与 [Scene 和 Prefab](../../player/docs/scene-runtime.md#混合特效的时间与实例)复用求解和绘制实现。
 
+通过“导入声音”添加 WAV、MP3 或 OGG，再从项目浏览器拖到特效视口或“资源槽”即可绑定或替换时间轴配音。右键“资源槽”或特效根节点可移除配音，原声音资源保留。配音从零秒开始，跟随特效定位和循环。较短的声音播完后静音到下一轮，切换文档、失焦或暂停时停止。点火文字提示不额外播放声音。
+
 ## 职责与范围
 
 - 显示 Image/Texture、Model/Gaussian、Material、Effect、Prefab 和 RenderRecipe 文档。

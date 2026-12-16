@@ -168,6 +168,7 @@ impl ParticleHierarchyPanel {
                 "new-particles" => return Some(AddSystem(SystemTemplate::ParticleSystem)),
                 "new-fire" => return Some(AddSystem(SystemTemplate::FireSimulation)),
                 "new-fluid" => return Some(AddSystem(SystemTemplate::FluidSystem)),
+                "clear-audio" if asset.preview_audio.is_some() => return Some(ClearAudio),
                 "new-anchor" => return Some(AddAnchor),
                 _ => {}
             }
@@ -298,6 +299,9 @@ impl ParticleHierarchyPanel {
             item.enabled = writable && enabled;
             items.push(item);
         };
+        if matches!(group, "group:resources" | "global") && asset.preview_audio.is_some() {
+            add("移除时间轴配音", "clear-audio", true);
+        }
         if group == "global" {
             let room = asset.systems.len() < MAX_EFFECT_SYSTEMS;
             add(

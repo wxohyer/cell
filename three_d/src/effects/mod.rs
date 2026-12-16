@@ -53,8 +53,12 @@ pub struct EffectAsset {
     /// Uniform acceleration in world coordinates, shared by ballistic particles and fire.
     #[serde(default, skip_serializing_if = "EffectWind::is_calm")]
     pub wind: EffectWind,
-    /// An exact project audio revision for the workbench timeline only.
-    #[serde(default, deserialize_with = "crate::asset::present", skip_serializing_if = "Option::is_none")]
+    /// A project sound asset for the workbench timeline only.
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub preview_audio: Option<AssetRef>,
     pub resources: Vec<EffectResource>,
     pub anchors: Vec<EffectAnchor>,

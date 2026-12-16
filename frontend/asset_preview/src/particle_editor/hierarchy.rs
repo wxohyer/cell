@@ -535,6 +535,7 @@ impl ParticleVisibilityFilter {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParticleHierarchyAction {
+    ClearAudio,
     AddSystem(SystemTemplate),
     ToggleIgnition(usize),
     ToggleBricks(usize),
@@ -819,6 +820,7 @@ pub enum FireObjectType {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct HierarchySnapshotKey {
+    has_audio: bool,
     name: String,
     systems: Vec<TreeSystem>,
     paths: Vec<(
@@ -1273,6 +1275,7 @@ impl ParticleHierarchyPanel {
             .iter()
             .any(|r| r.kind == ResourceKind::Texture);
         let key = HierarchySnapshotKey {
+            has_audio: asset.preview_audio.is_some(),
             name: asset.name.clone(),
             labels: asset
                 .emitters()
@@ -2038,7 +2041,11 @@ fn build_tree_nodes(
             group_node(
                 owner,
                 "group:resources",
-                "资源槽",
+                if asset.preview_audio.is_some() {
+                    "资源槽 · 已配音"
+                } else {
+                    "资源槽"
+                },
                 format!("{}/32", asset.resources.len()),
                 folders,
             )

@@ -8,7 +8,7 @@ fn editor(path: &Path) -> CellEditor {
     let mut app =
         CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
     app.project_controller
-        .set_product_user_state_provider_for_test(std::path::PathBuf::from("/Volumes/App/codex/r1-paging-audit/intake/user-state"));
+        .set_product_user_state_provider_for_test(path.parent().unwrap().join("user-state"));
     app
 }
 

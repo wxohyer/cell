@@ -984,7 +984,7 @@ impl CellEditor {
             .editor_documents
             .active_effect()
             .filter(|_| !self.application_run_ui.running() && self.editor_area_visible())
-            .and_then(crate::audio_preview::cue::label);
+            .and_then(|effect| effect.active_cue_label());
         if self.effect_cue_label.as_deref() == label {
             return false;
         }

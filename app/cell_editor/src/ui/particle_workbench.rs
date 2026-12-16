@@ -1847,6 +1847,9 @@ impl CellEditor {
                 ParticleHierarchyAction::ShowAll => {
                     self.particle_workbench.visibility.show_all_objects();
                 }
+                ParticleHierarchyAction::ClearAudio if visual => {
+                    self.set_effect_audio(None);
+                }
                 ParticleHierarchyAction::RenameNode(target, name) if visual => {
                     self.particle_workbench.inspector.rename_hierarchy_node(
                         &mut self.declarative,
@@ -1918,7 +1921,8 @@ impl CellEditor {
                     }
                     return true;
                 }
-                ParticleHierarchyAction::RenameNode(..)
+                ParticleHierarchyAction::ClearAudio
+                | ParticleHierarchyAction::RenameNode(..)
                 | ParticleHierarchyAction::DeleteNode(_)
                 | ParticleHierarchyAction::AddEmitterTo(_)
                 | ParticleHierarchyAction::AddFireObjectTo(..)
@@ -2174,6 +2178,23 @@ impl CellEditor {
             .collect()
     }
 
+    fn set_effect_audio(&mut self, audio: Option<cell_3d::asset::AssetRef>) {
+        let inspector = &mut self.particle_workbench.inspector;
+        let Some((version, lease, current)) = inspector.spatial_edit_source() else {
+            return;
+        };
+        if current.preview_audio == audio {
+            return;
+        }
+        let mut definition = current.clone();
+        definition.preview_audio = audio;
+        match inspector.submit_spatial_edit(&mut self.declarative, version, lease, &definition) {
+            Ok(Some(decision)) => self.dispatch_particle_author_decision(version.asset, decision),
+            Ok(None) => (),
+            Err(error) => self.apply_editor_warning(error),
+        }
+    }
+
     pub(super) fn handle_particle_resource_drop(
         &mut self,
         source_id: String,
@@ -2196,7 +2217,7 @@ impl CellEditor {
             });
         let (Some((folder, _, _)), "project", [key]) = (row, source_id.as_str(), keys.as_slice())
         else {
-            self.apply_editor_warning("请将单个项目模型或贴图拖入当前特效的资源槽");
+            self.apply_editor_warning("请将单个项目模型、贴图或声音拖入当前特效的资源槽");
             return;
         };
         let entry = eui_components::ProjectBrowserEntryRef {
@@ -2211,6 +2232,13 @@ impl CellEditor {
             }
         };
         let kind = match kind {
+            db::AssetKind::Audio if matches!(folder, "view" | "group:resources") => {
+                self.set_effect_audio(Some(cell_3d::asset::AssetRef {
+                    asset,
+                    revision: None,
+                }));
+                return;
+            }
             db::AssetKind::Model if folder != "group:textures" => ResourceKind::Model,
             db::AssetKind::Texture if matches!(folder, "group:textures" | "group:resources") => {
                 ResourceKind::Texture

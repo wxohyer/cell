@@ -16,9 +16,17 @@ fn preview_source_keeps_identity_and_bytes_and_rejects_non_preview_inputs() {
     let prepare = |name| {
         ProjectDocumentResourceImport::raw_preview_source(file(name), &destination, asset, revision)
     };
-    for name in ["cloud.ply", "cloud.splat", "cloud.ksplat", "image.png"] {
+    for name in [
+        "cloud.ply",
+        "cloud.splat",
+        "cloud.ksplat",
+        "image.png",
+        "Cycle.WAV",
+    ] {
         let source = prepare(name).unwrap();
-        let kind = if name == "image.png" {
+        let kind = if name == "Cycle.WAV" {
+            AssetKind::Audio
+        } else if name == "image.png" {
             AssetKind::Image
         } else {
             AssetKind::Custom("gaussian-splat".into())

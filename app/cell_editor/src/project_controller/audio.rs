@@ -170,42 +170,11 @@ impl ProjectController {
         if self.has_pending_operation() {
             return outcome("项目操作正在进行，请稍候");
         }
-        let Some(session) = self.session.clone() else {
-            return outcome("未打开项目");
-        };
-        if session.document_session().is_some() {
-            return self.import_document_preview_files_checked(
-                destination,
-                selected.files,
-                "导入声音",
-                validate_audio_files,
-            );
-        }
-        self.dispatch_task(
-            move || async move {
-                let validate = validate_audio_files(&selected.files);
-                if let Err(error) = validate {
-                    return ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(error));
-                }
-                match session
-                    .execute_command(
-                        ProjectCommand::ImportFiles {
-                            destination,
-                            files: selected.files,
-                        },
-                        "导入声音".into(),
-                    )
-                    .await
-                {
-                    Ok(result) => ProjectTaskEvent::CommandCompleted {
-                        result,
-                        label: "导入声音".into(),
-                        effects: CommandCompletionEffects::default(),
-                    },
-                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
-                }
-            },
-            "正在验证并导入声音…".into(),
+        self.import_document_preview_files_checked(
+            destination,
+            selected.files,
+            "导入声音",
+            validate_audio_files,
         )
     }
 }

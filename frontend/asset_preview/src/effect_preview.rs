@@ -125,6 +125,7 @@ struct PreviewGpu {
     effects: EffectRenderer,
     fluid: render::fluid_scene::SceneFluidRenderer,
     runtime_fire: render::fire_scene::SceneFireRenderer,
+    fire_lighting: render::fire_scene::FirePreviewLighting,
 }
 impl Default for EffectPreview {
     fn default() -> Self {
@@ -1006,6 +1007,7 @@ impl EffectPreview {
                 effects,
                 fluid: Default::default(),
                 runtime_fire: Default::default(),
+                fire_lighting: Default::default(),
             });
         }
         let (palette, clear) = self.prepare_viewport();
@@ -1053,6 +1055,31 @@ impl EffectPreview {
         let raw = size * frame.scale_factor;
         self.fire.prepare(frame.context)?;
         gpu.view.set_raster_quality(self.fire.quality());
+        // Keep a stable studio rig through prewarm, rewinds and dark intervals.
+        let lit = self.reference_poses.iter().any(|p| p.visible) && self.fire.lights_references();
+        if !gpu
+            .scene
+            .set_studio_environment_with_budget(
+                &mut gpu.view,
+                lit.then_some(render::three_d::StudioEnvironment {
+                    intensity: 1.45,
+                    ..Default::default()
+                }),
+                frame.resources,
+            )
+            .map_err(|e| e.to_string())?
+        {
+            self.deferred = true;
+            return Ok(());
+        }
+        gpu.view.set_shading(if lit {
+            ShadingSettings {
+                mode: ShadingMode::MaterialPreview,
+                ..Default::default()
+            }
+        } else {
+            ShadingSettings::default()
+        });
         let down = if self.fire.is_active() || (self.frozen && !self.frame.fire.is_empty()) {
             (MAX_SIZE[0] / raw.x.max(1.))
                 .min(MAX_SIZE[1] / raw.y.max(1.))
@@ -1258,6 +1285,13 @@ impl EffectPreview {
                 self.fire.quality(),
             )?
         } else {
+            gpu.fire_lighting.prepare(
+                frame.context,
+                frame.encoder,
+                camera,
+                &mut gpu.view,
+                self.fire.lighting_fields(),
+            )?;
             false
         };
         let mut overlay_error = None;

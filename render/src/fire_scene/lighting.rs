@@ -2,10 +2,14 @@
 //! lights on the GPU. One small compute pipeline per view, one output per grid.
 use crate::{
     RenderContext,
-    three_d::{GpuLightBatch, StaticCamera},
+    fire_preview::FirePreview,
+    three_d::{GpuLightBatch, StaticCamera, StaticSceneView},
 };
 use cell_3d::effects::FireDraw;
-use cell_fire::library::scene_lights::{FIXED_LIGHTS, LightSums};
+use cell_fire::library::{
+    fire_simulation::FireSimulation,
+    scene_lights::{FIXED_LIGHTS, LightSums},
+};
 
 // PackedLights WGSL prefix is copied verbatim into the scene camera. The
 // following matrices are consumed directly by the depth pass, never mapped.
@@ -99,6 +103,29 @@ impl LightPacker {
         camera: StaticCamera,
         draw: &FireDraw,
     ) -> Result<GpuLightBatch, String> {
+        self.pack(
+            context,
+            encoder,
+            lights,
+            sums,
+            camera,
+            LightSource {
+                local_to_world: draw.local_to_world,
+                tint: draw.tint,
+                intensity: draw.definition.lighting.intensity,
+            },
+        )
+    }
+
+    fn pack(
+        &self,
+        context: &RenderContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        lights: &mut PackedLights,
+        sums: LightSums,
+        camera: StaticCamera,
+        draw: LightSource,
+    ) -> Result<GpuLightBatch, String> {
         let world =
             math::core::Affine3d::from_columns(draw.local_to_world.map(|[x, y, z, _]| [x, y, z]));
         let matrix = world
@@ -116,8 +143,7 @@ impl LightPacker {
             tint: draw.tint,
             // Distribute the integrated flux over the sphere of an isotropic
             // point source. The PBR pass expects intensity per solid angle.
-            gain: sums.sample_volume * draw.definition.lighting.intensity
-                / (4. * std::f32::consts::PI),
+            gain: sums.sample_volume * draw.intensity / (4. * std::f32::consts::PI),
             area_scale,
             count: sums.count,
             slots,
@@ -164,5 +190,75 @@ impl LightPacker {
             count: slots as usize,
             faces_offset: LIGHT_BYTES,
         })
+    }
+}
+
+struct LightSource {
+    local_to_world: [[f64; 4]; 4],
+    tint: [f32; 4],
+    intensity: f32,
+}
+
+/// One per preview view/device. Reuses the runtime light reduction and packing
+/// for fields whose stepping and checkpoint lifecycle belong to the editor.
+#[derive(Default)]
+pub struct FirePreviewLighting {
+    packer: Option<LightPacker>,
+    outputs: Vec<PackedLights>,
+}
+
+impl FirePreviewLighting {
+    /// Replace the view's effect lighting before encoding the opaque geometry.
+    pub fn prepare<'a>(
+        &mut self,
+        context: &RenderContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: StaticCamera,
+        view: &mut StaticSceneView,
+        fields: impl Iterator<Item = (&'a mut FirePreview, &'a FireSimulation, [[f64; 4]; 4])>,
+    ) -> Result<(), String> {
+        view.clear_effect_lighting();
+        if !view.accepts_effect_lights() {
+            self.outputs.clear();
+            return Ok(());
+        }
+        for (gpu, scene, local_to_world) in fields {
+            let light = scene.options().lighting;
+            if !light.illuminate_scene || light.intensity <= 0. || !gpu.is_prepared() {
+                continue;
+            }
+            let slot = view.gpu_light_batches.len();
+            if slot >= super::MAX_SCENE_FIRE_SYSTEMS {
+                return Err("烟火光源系统超出预算".into());
+            }
+            let Some(sums) = gpu
+                .encode_scene_lighting(scene, encoder, camera, local_to_world, None)
+                .map_err(|e| e.to_string())?
+                .lights
+            else {
+                continue;
+            };
+            let packer = self
+                .packer
+                .get_or_insert_with(|| LightPacker::new(context.device()));
+            if slot == self.outputs.len() {
+                self.outputs.push(PackedLights::new(context.device()));
+            }
+            let batch = packer.pack(
+                context,
+                encoder,
+                &mut self.outputs[slot],
+                sums,
+                camera,
+                LightSource {
+                    local_to_world,
+                    tint: [1.; 4],
+                    intensity: light.intensity,
+                },
+            )?;
+            view.gpu_light_batches.push(batch);
+        }
+        self.outputs.truncate(view.gpu_light_batches.len());
+        Ok(())
     }
 }

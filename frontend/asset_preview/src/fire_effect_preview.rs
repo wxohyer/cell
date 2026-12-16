@@ -652,6 +652,29 @@ impl FireEffectPreview {
         Ok(())
     }
 
+    pub(super) fn lights_references(&self) -> bool {
+        self.is_active()
+            && self.layers.iter().any(|layer| {
+                let light = layer.settings.lighting;
+                layer.visible && light.illuminate_scene && light.intensity > 0.
+            })
+    }
+
+    pub(super) fn lighting_fields(
+        &mut self,
+    ) -> impl Iterator<Item = (&mut FirePreview, &FireSimulation, [[f64; 4]; 4])> {
+        self.layers
+            .iter_mut()
+            .filter(|layer| layer.visible && layer.publishable() && layer.tick > 0)
+            .filter_map(|layer| {
+                Some((
+                    &mut layer.gpu.as_mut()?.1,
+                    &layer.scene,
+                    layer.local_to_world,
+                ))
+            })
+    }
+
     pub(super) fn encode(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -963,6 +986,30 @@ mod tests {
             clock.advance(FIXED_DT).unwrap();
             assert_eq!(layer.target(&clock), local_tick / 2);
         }
+    }
+
+    #[test]
+    fn only_visible_luminous_systems_enable_reference_lighting() {
+        let mut asset = crate::effect_preview::tests::mixed_effect();
+        for system in &mut asset.systems {
+            if let Some(fire) = system.fire_mut() {
+                fire.lighting.illuminate_scene = false;
+            }
+        }
+        let mut preview = FireEffectPreview::default();
+        preview.update(&asset).unwrap();
+        assert!(!preview.lights_references());
+        let light = &mut asset.systems[1].fire_mut().unwrap().lighting;
+        light.illuminate_scene = true;
+        light.intensity = 1.;
+        preview.update(&asset).unwrap();
+        assert!(preview.lights_references());
+        preview.layers[0].visible = false;
+        assert!(!preview.lights_references());
+        preview.layers[0].visible = true;
+        asset.systems[1].fire_mut().unwrap().lighting.intensity = 0.;
+        preview.update(&asset).unwrap();
+        assert!(!preview.lights_references());
     }
 
     #[test]

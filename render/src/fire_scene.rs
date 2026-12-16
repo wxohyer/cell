@@ -652,6 +652,7 @@ pub use collisions::{
     MAX_COLLISION_TRIANGLES, MAX_SCENE_BODIES, SceneBodies, SceneBody, SceneShape,
 };
 mod lighting;
+pub use lighting::FirePreviewLighting;
 mod runtime;
 pub use runtime::{
     FireLayerStats, FireViewOptions, FireViewStats, MAX_SCENE_FIRE_SYSTEMS, ParticleProjection,

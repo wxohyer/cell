@@ -734,6 +734,7 @@ pub(super) mod tests {
                         }],
                         lighting: None,
                         skinning: None,
+                        thumbnail_view: Default::default(),
                     }),
                 ),
             ];

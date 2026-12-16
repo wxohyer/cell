@@ -1,5 +1,7 @@
 //! 可丢弃的模型/材质缩略图，仅由 Host 共享 GPU 帧推进。
 //! 启动只排队已授权不可变输入，上传推进和提交仅由 Host 执行。
+//! 启用 `pathtrace` 特性时调用现有 `render::pathtrace` 与 `model_lighting` 棚拍预设渲染透明背景缩略图，
+//! 失败或未启用时自动回退至透明背景光栅渲染。
 
 pub(crate) mod sphere;
 #[cfg(test)]
@@ -27,10 +29,24 @@ use std::sync::{
 };
 
 pub const THUMBNAIL_EDGE: u32 = 192;
-pub const THUMBNAIL_PROFILE: u32 = 1;
+/// 缩略图渲染配置版本；v2 切换为透明背景棚拍路径追踪渲染，自动淘汰旧版暗色缓存。
+pub const THUMBNAIL_PROFILE: u32 = 2;
 const READBACK_BYTES: u64 = (THUMBNAIL_EDGE * THUMBNAIL_EDGE * 4) as u64;
 const MAX_DRAWS: usize = 1024;
-const BACKGROUND: [f64; 4] = [0.023, 0.027, 0.034, 1.];
+const BACKGROUND: [f64; 4] = [0.0, 0.0, 0.0, 0.0];
+
+#[cfg(feature = "pathtrace")]
+const THUMBNAIL_SPP: u32 = 16;
+#[cfg(feature = "pathtrace")]
+const THUMBNAIL_TILE_PIXELS: u32 = 65_536;
+#[cfg(feature = "pathtrace")]
+const THUMBNAIL_EXPOSURE: f32 = 1.0;
+#[cfg(feature = "pathtrace")]
+const THUMBNAIL_SHARPNESS: f32 = 0.15;
+#[cfg(feature = "pathtrace")]
+const SOFTBOX_PRESET_INDEX: usize = 0;
+#[cfg(feature = "pathtrace")]
+const STUDIO_PANORAMA_INDEX: usize = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// 绑定项目、资产精确版本、代际与显示 profile 的缩略图请求身份。
@@ -52,6 +68,11 @@ struct PendingThumbnail {
     key: ThumbnailRequestKey,
     snapshot: Arc<AssetResourceSnapshot>,
     camera: Option<StaticCamera>,
+    #[cfg(feature = "pathtrace")]
+    pathtrace: Option<ThumbnailPathTrace>,
+    #[cfg(feature = "pathtrace")]
+    use_raster_fallback: bool,
+    readback_premultiplied: bool,
     mapping: Option<MapSignal>,
     cancelled: Option<String>,
     completed: Option<Result<ImageRaster, String>>,
@@ -70,7 +91,15 @@ impl AssetThumbnailHost {
     pub fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
         self.wake = Some(wake.clone());
         if let Some(admission) = &self.admission {
-            admission.set_waker(Some(wake));
+            admission.set_waker(Some(wake.clone()));
+        }
+        #[cfg(feature = "pathtrace")]
+        if let Some(pt) = self
+            .pending
+            .as_mut()
+            .and_then(|pending| pending.pathtrace.as_mut())
+        {
+            pt.set_host_waker(Some(wake));
         }
     }
     /// 保留已排队缩略图；UI 策略挂起期间让出准入轮次。
@@ -149,6 +178,11 @@ impl AssetThumbnailHost {
             key,
             snapshot,
             camera: None,
+            #[cfg(feature = "pathtrace")]
+            pathtrace: None,
+            #[cfg(feature = "pathtrace")]
+            use_raster_fallback: false,
+            readback_premultiplied: false,
             mapping: None,
             cancelled: None,
             completed: None,
@@ -166,6 +200,10 @@ impl AssetThumbnailHost {
         let Some(pending) = self.pending.as_mut() else {
             return false;
         };
+        #[cfg(feature = "pathtrace")]
+        {
+            pending.pathtrace = None;
+        }
         if let Some(state) = self.state.as_mut() {
             state.renderer.cancel_streamed_update();
         }
@@ -203,6 +241,10 @@ impl AssetThumbnailHost {
                 state.renderer.cancel_streamed_update();
             }
             if let Some(pending) = self.pending.as_mut() {
+                #[cfg(feature = "pathtrace")]
+                {
+                    pending.pathtrace = None;
+                }
                 pending.completed = Some(Err(error.clone()));
             }
             self.demand = Default::default();
@@ -219,6 +261,91 @@ impl AssetThumbnailHost {
             };
             self.state = Some(state);
         }
+
+        #[cfg(feature = "pathtrace")]
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| !pending.use_raster_fallback)
+        {
+            let device = frame.context.device_resources().clone();
+            let wake = self.wake.clone();
+            let pending = self.pending.as_mut().unwrap();
+            let state = self.state.as_mut().unwrap();
+            if pending.pathtrace.is_none() {
+                let (projection, bounds, orbit) =
+                    project_thumbnail_scene(&pending.snapshot, &state.sphere)?;
+                let source = SnapshotSource {
+                    snapshot: &pending.snapshot,
+                    sphere: &state.sphere,
+                };
+                match ThumbnailPathTrace::start(
+                    &projection,
+                    bounds,
+                    orbit,
+                    &source,
+                    device.clone(),
+                    wake.clone(),
+                ) {
+                    Ok(pt) => {
+                        pending.pathtrace = Some(pt);
+                        state.source = Arc::downgrade(&pending.snapshot);
+                    }
+                    Err(_) => {
+                        pending.use_raster_fallback = true;
+                    }
+                }
+            }
+            if let Some(pt) = pending.pathtrace.as_mut() {
+                match pt.step(frame, &device, wake) {
+                    Ok(PathTraceStep::Pending) => {
+                        self.demand.cpu_preparation_pending = true;
+                        return Ok(());
+                    }
+                    Ok(PathTraceStep::BudgetDeferred) => {
+                        self.demand.budget_deferred = true;
+                        return Ok(());
+                    }
+                    Ok(PathTraceStep::ReadyToResolve) => {
+                        let Some(permit) =
+                            self.admission.as_ref().and_then(GpuWorkClient::try_acquire)
+                        else {
+                            self.demand.budget_deferred = true;
+                            return Ok(());
+                        };
+                        match pt.encode_resolve(frame, &state.target) {
+                            Ok(true) => {
+                                let signal = schedule_readback(
+                                    frame,
+                                    &state.target,
+                                    &state.readback,
+                                    &state.readback_lease,
+                                    permit,
+                                )?;
+                                pending.readback_premultiplied = true;
+                                pending.mapping = Some(signal);
+                                return Ok(());
+                            }
+                            Ok(false) => {
+                                drop(permit);
+                                self.demand.budget_deferred = true;
+                                return Ok(());
+                            }
+                            Err(_) => {
+                                drop(permit);
+                                pending.pathtrace = None;
+                                pending.use_raster_fallback = true;
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        pending.pathtrace = None;
+                        pending.use_raster_fallback = true;
+                    }
+                }
+            }
+        }
+
         let pending = self.pending.as_mut().unwrap();
         let state = self.state.as_mut().unwrap();
         if pending.camera.is_none() {
@@ -280,33 +407,20 @@ impl AssetThumbnailHost {
             .resources
             .reserve_dynamic_upload(upload)
             .map_err(|e| e.to_string())?;
-        let signal = MapSignal::default();
-        frame
-            .resources
-            .register_readback(signal.2.clone())
-            .map_err(|e| e.to_string())?;
-        let token = MapCallback {
-            signal: signal.clone(),
-            _admission: permit,
-        };
-        state
-            .target
+        let raster_target = state.raster_target()?;
+        raster_target
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
         state
             .renderer
             .pin_frame(frame.pins)
-            .map_err(|e| e.to_string())?;
-        frame
-            .pins
-            .retain_resource(&state.readback_lease)
             .map_err(|e| e.to_string())?;
         state
             .renderer
             .encode(
                 &mut state.view,
                 frame.encoder,
-                &state.target,
+                &raster_target,
                 pending.camera.unwrap(),
                 BACKGROUND,
             )
@@ -319,37 +433,14 @@ impl AssetThumbnailHost {
             .view
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
-        frame.encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: state.target.texture(),
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &state.readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(THUMBNAIL_EDGE * 4),
-                    rows_per_image: Some(THUMBNAIL_EDGE),
-                },
-            },
-            wgpu::Extent3d {
-                width: THUMBNAIL_EDGE,
-                height: THUMBNAIL_EDGE,
-                depth_or_array_layers: 1,
-            },
-        );
-        // Host 仍可能拒绝或丢弃 encoder。延后映射绑定真实提交；
-        // 回调 guard 标记放弃的 encoder，使请求可重试。
-        frame.encoder.map_buffer_on_submit(
+        let signal = schedule_readback(
+            frame,
+            &raster_target,
             &state.readback,
-            wgpu::MapMode::Read,
-            ..,
-            move |result| {
-                token.complete(result.map_err(|e| format!("缩略图像素读取失败：{e}")));
-            },
-        );
+            &state.readback_lease,
+            permit,
+        )?;
+        pending.readback_premultiplied = false;
         pending.mapping = Some(signal);
         Ok(())
     }
@@ -363,6 +454,10 @@ impl AssetThumbnailHost {
             // 迟到回调仅持有其可移植信号，不持有替代后的状态。
             self.state = None;
             if let Some(pending) = self.pending.as_mut() {
+                #[cfg(feature = "pathtrace")]
+                {
+                    pending.pathtrace = None;
+                }
                 pending.mapping = None;
                 pending.completed = Some(Err(pending
                     .cancelled
@@ -395,6 +490,10 @@ impl AssetThumbnailHost {
                         }
                         MapOutcome::Finished(result) => {
                             let state = self.state.as_mut().unwrap();
+                            #[cfg(feature = "pathtrace")]
+                            {
+                                pending.pathtrace = None;
+                            }
                             pending.completed = Some(match (&pending.cancelled, result) {
                                 (Some(reason), _) => {
                                     state.readback.unmap();
@@ -404,7 +503,7 @@ impl AssetThumbnailHost {
                                     state.readback.unmap();
                                     Err(error)
                                 }
-                                (None, Ok(())) => state.read_pixels(),
+                                (None, Ok(())) => state.read_pixels(pending.readback_premultiplied),
                             });
                         }
                     }
@@ -437,6 +536,459 @@ impl AssetThumbnailHost {
     }
 }
 
+#[cfg(feature = "pathtrace")]
+enum PathTraceStep {
+    Pending,
+    BudgetDeferred,
+    ReadyToResolve,
+}
+
+#[cfg(feature = "pathtrace")]
+struct ThumbnailPathTrace {
+    orbit: OrbitCamera,
+    origin: [f64; 3],
+    phase: PathTracePhase,
+}
+
+#[cfg(feature = "pathtrace")]
+enum PathTracePhase {
+    #[cfg(not(target_arch = "wasm32"))]
+    Preparing {
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+        receiver: std::sync::mpsc::Receiver<Result<Arc<render::pathtrace::prepare::PreparedScene>, String>>,
+    },
+    Pipeline {
+        base: Arc<render::pathtrace::prepare::PreparedScene>,
+        token: render::pathtrace::TracePipelinePreparation,
+        arena_retries: u32,
+    },
+    Tracing {
+        job: render::pathtrace::job::RenderJob,
+    },
+}
+
+#[cfg(feature = "pathtrace")]
+impl Drop for ThumbnailPathTrace {
+    fn drop(&mut self) {
+        match &mut self.phase {
+            #[cfg(not(target_arch = "wasm32"))]
+            PathTracePhase::Preparing { cancel, .. } => {
+                cancel.store(true, Ordering::Release);
+            }
+            PathTracePhase::Pipeline { .. } => {}
+            PathTracePhase::Tracing { job } => {
+                job.cancel();
+            }
+        }
+    }
+}
+
+#[cfg(feature = "pathtrace")]
+impl ThumbnailPathTrace {
+    fn start(
+        projection: &ModelProjection,
+        bounds: WorldBounds,
+        orbit: OrbitCamera,
+        source: &dyn SceneRenderSource,
+        device: Arc<DeviceResources>,
+        wake: Option<eui_winit::HostWaker>,
+    ) -> Result<Self, String> {
+        use render::pathtrace::interactive_scene::{InteractiveDraw, ProjectedTraceScene};
+        let origin = std::array::from_fn(|i| (bounds.min[i] + bounds.max[i]) * 0.5);
+        let lights = thumbnail_studio_lights(bounds)?;
+        let environment = thumbnail_studio_environment()?;
+        let draws = projection.draws.iter().map(|draw| InteractiveDraw {
+            geometry: draw.geometry.clone().into(),
+            world: draw.world,
+            material: draw.material,
+        });
+        let input = Arc::new(ProjectedTraceScene::from_draws(
+            draws,
+            source,
+            origin,
+            lights,
+            environment,
+        )?);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+            let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let cancelled = cancel.clone();
+            std::thread::Builder::new()
+                .name("cell-thumb-pathtrace".into())
+                .spawn(move || {
+                    let result = input
+                        .prepare(&device, &|| cancelled.load(Ordering::Acquire))
+                        .map(Arc::new);
+                    let _ = sender.send(result);
+                    if let Some(wake) = wake {
+                        wake();
+                    }
+                })
+                .map_err(|error| format!("无法启动缩略图光追准备线程：{error}"))?;
+            Ok(Self {
+                orbit,
+                origin,
+                phase: PathTracePhase::Preparing { cancel, receiver },
+            })
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            use render::pathtrace::{TraceAbi, tracer::PathTracer};
+            let _ = wake;
+            input.validate_browser_preparation()?;
+            let base = Arc::new(input.prepare(&device, &|| false)?);
+            let token = PathTracer::prepare_pipeline(device, &base, TraceAbi::Compact4)?;
+            Ok(Self {
+                orbit,
+                origin,
+                phase: PathTracePhase::Pipeline {
+                    base,
+                    token,
+                    arena_retries: 0,
+                },
+            })
+        }
+    }
+
+    fn set_host_waker(&mut self, wake: Option<eui_winit::HostWaker>) {
+        if let PathTracePhase::Tracing { job } = &mut self.phase {
+            job.set_waker(wake);
+        }
+    }
+
+    fn step(
+        &mut self,
+        frame: &mut eui_winit::UiGpuFrame<'_>,
+        device: &Arc<DeviceResources>,
+        wake: Option<eui_winit::HostWaker>,
+    ) -> Result<PathTraceStep, String> {
+        use render::pathtrace::{TraceAbi, job::RenderJob, tracer::PathTracer};
+        #[cfg(not(target_arch = "wasm32"))]
+        if let PathTracePhase::Preparing { receiver, .. } = &self.phase {
+            let prepared = match receiver.try_recv() {
+                Ok(result) => result?,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(PathTraceStep::Pending),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    return Err("缩略图光追准备线程已断开".into());
+                }
+            };
+            let token = PathTracer::prepare_pipeline(device.clone(), &prepared, TraceAbi::Compact4)?;
+            self.phase = PathTracePhase::Pipeline {
+                base: prepared,
+                token,
+                arena_retries: 0,
+            };
+        }
+
+        if let PathTracePhase::Pipeline {
+            base,
+            token,
+            arena_retries,
+        } = &mut self.phase
+        {
+            if !token.poll()? {
+                return Ok(PathTraceStep::Pending);
+            }
+            let size = (THUMBNAIL_EDGE, THUMBNAIL_EDGE);
+            let camera = crate::trace_viewport::trace_camera(self.orbit, self.origin, base, size)?;
+            let mut job = match RenderJob::new_viewport(
+                device.clone(),
+                base.clone(),
+                camera,
+                size,
+                THUMBNAIL_SPP,
+            ) {
+                Ok(job) => job,
+                Err(error)
+                    if PathTracer::interactive_geometry_busy(&error) && *arena_retries < 120 =>
+                {
+                    *arena_retries += 1;
+                    return Ok(PathTraceStep::Pending);
+                }
+                Err(error) => return Err(error),
+            };
+            job.tile_pixels = THUMBNAIL_TILE_PIXELS;
+            job.set_waker(wake);
+            job.set_view(camera, thumbnail_trace_settings(), size);
+            self.phase = PathTracePhase::Tracing { job };
+        }
+
+        if let PathTracePhase::Tracing { job } = &mut self.phase {
+            job.retire_completed()?;
+            if job.is_complete() {
+                return Ok(PathTraceStep::ReadyToResolve);
+            }
+            if job.needs_encode() {
+                match job.encode_next(frame.encoder, frame.pins, frame.resources) {
+                    Ok(Some(batch)) => {
+                        frame
+                            .encoder
+                            .on_submitted_work_done(batch.into_completion());
+                    }
+                    Ok(None) => {}
+                    Err(error) if is_frame_budget_exhausted(&error) => {
+                        return Ok(PathTraceStep::BudgetDeferred);
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            return Ok(PathTraceStep::Pending);
+        }
+
+        Ok(PathTraceStep::Pending)
+    }
+
+    fn encode_resolve(
+        &mut self,
+        frame: &mut eui_winit::UiGpuFrame<'_>,
+        target: &ExternalImageTarget,
+    ) -> Result<bool, String> {
+        use render::pathtrace::tracer::{
+            GpuDenoiseMode, TraceDisplayProfile, TraceResolveFilters, TraceResolveTarget,
+        };
+        let PathTracePhase::Tracing { job } = &mut self.phase else {
+            return Err("缩略图光追尚未完成，无法解析输出".into());
+        };
+        target.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        match job.tracer.encode_resolve_filtered(
+            frame.encoder,
+            frame.pins,
+            frame.resources,
+            TraceResolveTarget {
+                view: target.view(),
+                format: target.format(),
+                size: target.size(),
+            },
+            THUMBNAIL_EXPOSURE,
+            TraceDisplayProfile::Filmic,
+            TraceResolveFilters {
+                denoise: GpuDenoiseMode::Standard,
+                sharpness: THUMBNAIL_SHARPNESS,
+            },
+        ) {
+            Ok(()) => Ok(true),
+            Err(error) if is_frame_budget_exhausted(&error) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+#[cfg(feature = "pathtrace")]
+fn thumbnail_trace_settings() -> render::pathtrace::tracer::TraceSettings {
+    render::pathtrace::tracer::TraceSettings {
+        sampling: cell_3d::render_recipe::RecipeSampling::Sobol4,
+        max_bounces: 4,
+        diffuse_bounces: 3,
+        glossy_bounces: 3,
+        roulette_start: 4,
+        conservative_roulette: true,
+        adaptive_background: true,
+        environment_intensity: 0.45,
+        // 相机背景设为透明（alpha = 0），金属/高光反射仍由内置棚拍 HDR 环境提供。
+        background_mode: 4,
+        // 隐藏柔光箱面光源本身，避免透明背景中出现白色灯板遮挡。
+        hide_rect_lights_from_camera: true,
+        filter_glossy: 0.5,
+        clamp_indirect: 10.0,
+        ..Default::default()
+    }
+}
+
+#[cfg(feature = "pathtrace")]
+fn thumbnail_studio_lights(
+    bounds: WorldBounds,
+) -> Result<Vec<render::pathtrace::input::TraceLight>, String> {
+    let recipe = crate::model_lighting::studio_recipe(SOFTBOX_PRESET_INDEX, 0.0, 1.0)
+        .ok_or("缺少内置棚拍灯光预设")?;
+    let scale = (0..3)
+        .map(|i| bounds.max[i] - bounds.min[i])
+        .fold(0.01f64, f64::max);
+    recipe
+        .lights
+        .iter()
+        .map(|light| {
+            render::pathtrace::recipe_lighting::studio_light(
+                light,
+                [0.0; 3],
+                scale,
+                recipe.intensity,
+            )
+        })
+        .collect()
+}
+
+#[cfg(feature = "pathtrace")]
+fn thumbnail_studio_environment() -> Result<render::pathtrace::input::TraceEnvironment, String> {
+    static CACHED: std::sync::OnceLock<render::pathtrace::input::TraceEnvironment> =
+        std::sync::OnceLock::new();
+    if let Some(env) = CACHED.get() {
+        return Ok(env.clone());
+    }
+    let built = crate::model_lighting::ModelEnvironment::procedural(
+        STUDIO_PANORAMA_INDEX,
+        &|| false,
+    )?;
+    let env = render::pathtrace::input::TraceEnvironment {
+        width: built.width(),
+        height: built.height(),
+        pixels: built.pixels().to_vec(),
+        intensity: 1.0,
+        rotation: 0.0,
+    };
+    let _ = CACHED.set(env.clone());
+    Ok(env)
+}
+
+#[cfg(feature = "pathtrace")]
+fn is_frame_budget_exhausted(message: &str) -> bool {
+    message == FrameResourceError::CpuBudgetExceeded.to_string()
+        || message == FrameResourceError::UploadBudgetExceeded.to_string()
+}
+
+fn schedule_readback(
+    frame: &mut eui_winit::UiGpuFrame<'_>,
+    target: &ExternalImageTarget,
+    readback: &wgpu::Buffer,
+    readback_lease: &ResourceLease,
+    permit: GpuWorkPermit,
+) -> Result<MapSignal, String> {
+    let signal = MapSignal::default();
+    frame
+        .resources
+        .register_readback(signal.2.clone())
+        .map_err(|e| e.to_string())?;
+    let token = MapCallback {
+        signal: signal.clone(),
+        _admission: permit,
+    };
+    frame
+        .pins
+        .retain_resource(readback_lease)
+        .map_err(|e| e.to_string())?;
+    frame.encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: target.texture(),
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(THUMBNAIL_EDGE * 4),
+                rows_per_image: Some(THUMBNAIL_EDGE),
+            },
+        },
+        wgpu::Extent3d {
+            width: THUMBNAIL_EDGE,
+            height: THUMBNAIL_EDGE,
+            depth_or_array_layers: 1,
+        },
+    );
+    // Host 仍可能拒绝或丢弃 encoder。延后映射绑定真实提交；
+    // 回调 guard 标记放弃的 encoder，使请求可重试。
+    frame.encoder.map_buffer_on_submit(
+        readback,
+        wgpu::MapMode::Read,
+        ..,
+        move |result| {
+            token.complete(result.map_err(|e| format!("缩略图像素读取失败：{e}")));
+        },
+    );
+    Ok(signal)
+}
+
+fn project_thumbnail_scene(
+    snapshot: &AssetResourceSnapshot,
+    sphere: &sphere::PreviewSphere,
+) -> Result<(ModelProjection, WorldBounds, OrbitCamera), String> {
+    let limits = ProjectionLimits {
+        max_model_nodes: 16_384,
+        max_draws: MAX_DRAWS,
+        max_depth: 256,
+        max_name_bytes: 1024 * 1024,
+        ..Default::default()
+    };
+    let (mut projection, view) = match snapshot.kind {
+        AssetKind::Model => {
+            let model = snapshot
+                .models
+                .get(&snapshot.root)
+                .ok_or("模型快照缺少根版本")?;
+            let projection = project_static_model(
+                &Versioned {
+                    version: snapshot.root,
+                    document: model.as_ref().clone(),
+                },
+                limits,
+                &|| false,
+            )
+            .map_err(|e| format!("无法展开缩略图模型：{e}"))?;
+            (projection, model.thumbnail_view)
+        }
+        AssetKind::Material => {
+            let projection = project_static_model(&sphere.model, limits, &|| false)
+                .map_err(|e| format!("无法展开缩略图模型：{e}"))?;
+            (projection, ModelThumbnailView::ThreeQuarter)
+        }
+        _ => return Err("该资源类型不支持三维缩略图".into()),
+    };
+    let Some(bounds) = projection.bounds else {
+        return Err("模型没有可预览的几何".into());
+    };
+    if projection.draws.is_empty() {
+        return Err("模型没有可预览的几何".into());
+    }
+    if snapshot.kind == AssetKind::Material {
+        for draw in &mut projection.draws {
+            draw.material = Some(AssetRef {
+                asset: snapshot.root.asset,
+                revision: Some(snapshot.root.revision),
+            });
+        }
+    }
+    let mut camera = OrbitCamera::default();
+    apply_thumbnail_camera_view(&mut camera, view);
+    let size = math::Vec2::splat(THUMBNAIL_EDGE as f32);
+    camera
+        .fit(Some(bounds), size)
+        .map_err(|e| e.to_string())?;
+    Ok((projection, bounds, camera))
+}
+
+pub(crate) fn apply_thumbnail_camera_view(camera: &mut OrbitCamera, view: ModelThumbnailView) {
+    let standard = match view {
+        ModelThumbnailView::ThreeQuarter => return,
+        ModelThumbnailView::Front => StandardView::Front,
+        ModelThumbnailView::Right => StandardView::Right,
+        ModelThumbnailView::Left => StandardView::Left,
+        ModelThumbnailView::Back => StandardView::Back,
+        ModelThumbnailView::Top => StandardView::Top,
+    };
+    camera.set_standard_view(standard);
+    camera.toggle_projection();
+}
+
+/// 将 `resolve.wgsl` 输出的预乘 sRGB RGBA8 像素还原为非预乘（straight）sRGB RGBA8。
+pub(crate) fn unpremultiply_rgba8(pixels: &mut [u8]) {
+    for px in pixels.chunks_exact_mut(4) {
+        let a = px[3];
+        if a == 0 {
+            px[0] = 0;
+            px[1] = 0;
+            px[2] = 0;
+        } else if a < 255 {
+            let a_u16 = u16::from(a);
+            let half = a_u16 / 2;
+            for ch in &mut px[..3] {
+                *ch = ((u16::from(*ch) * 255 + half) / a_u16).min(255) as u8;
+            }
+        }
+    }
+}
+
 fn validate_request(
     key: &ThumbnailRequestKey,
     snapshot: &AssetResourceSnapshot,
@@ -462,6 +1014,8 @@ struct GpuState {
     renderer: StaticSceneRenderer,
     view: StaticSceneView,
     target: Arc<ExternalImageTarget>,
+    #[cfg(feature = "pathtrace")]
+    raster_target: Option<Arc<ExternalImageTarget>>,
     readback: wgpu::Buffer,
     // 先释放 buffer，再释放其物理资源记账。
     readback_lease: ResourceLease,
@@ -511,7 +1065,11 @@ impl GpuState {
             mode: ShadingMode::MaterialPreview,
             ..Default::default()
         });
-        let target = make_target(&context, renderer.consumer().clone())?;
+        #[cfg(feature = "pathtrace")]
+        let primary_format = wgpu::TextureFormat::Rgba8Unorm;
+        #[cfg(not(feature = "pathtrace"))]
+        let primary_format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let target = make_target(&context, renderer.consumer().clone(), primary_format)?;
         static NEXT_READBACK: AtomicU64 = AtomicU64::new(1);
         let serial = NEXT_READBACK
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
@@ -554,59 +1112,40 @@ impl GpuState {
             renderer,
             view,
             target,
+            #[cfg(feature = "pathtrace")]
+            raster_target: None,
             readback,
             readback_lease,
             sphere: sphere::PreviewSphere::new(),
             source: Weak::new(),
         }))
     }
+    fn raster_target(&mut self) -> Result<Arc<ExternalImageTarget>, String> {
+        #[cfg(feature = "pathtrace")]
+        {
+            if let Some(target) = &self.raster_target {
+                return Ok(Arc::clone(target));
+            }
+            let target = make_target(
+                &self.context,
+                self.renderer.consumer().clone(),
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+            )?;
+            self.raster_target = Some(Arc::clone(&target));
+            Ok(target)
+        }
+        #[cfg(not(feature = "pathtrace"))]
+        {
+            Ok(Arc::clone(&self.target))
+        }
+    }
     fn begin(&mut self, snapshot: &Arc<AssetResourceSnapshot>) -> Result<StaticCamera, String> {
         let source = SnapshotSource {
             snapshot,
             sphere: Some(&self.sphere),
         };
-        let limits = ProjectionLimits {
-            max_model_nodes: 16_384,
-            max_draws: MAX_DRAWS,
-            max_depth: 256,
-            max_name_bytes: 1024 * 1024,
-            ..Default::default()
-        };
-        let mut projection = match snapshot.kind {
-            AssetKind::Model => {
-                let model = snapshot
-                    .models
-                    .get(&snapshot.root)
-                    .ok_or("模型快照缺少根版本")?;
-                project_static_model(
-                    &Versioned {
-                        version: snapshot.root,
-                        document: model.as_ref().clone(),
-                    },
-                    limits,
-                    &|| false,
-                )
-            }
-            AssetKind::Material => project_static_model(&self.sphere.model, limits, &|| false),
-            _ => return Err("该资源类型不支持三维缩略图".into()),
-        }
-        .map_err(|e| format!("无法展开缩略图模型：{e}"))?;
-        if projection.draws.is_empty() || projection.bounds.is_none() {
-            return Err("模型没有可预览的几何".into());
-        }
-        if snapshot.kind == AssetKind::Material {
-            for draw in &mut projection.draws {
-                draw.material = Some(AssetRef {
-                    asset: snapshot.root.asset,
-                    revision: Some(snapshot.root.revision),
-                });
-            }
-        }
-        let mut camera = OrbitCamera::default();
+        let (projection, _, camera) = project_thumbnail_scene(snapshot, &self.sphere)?;
         let size = math::Vec2::splat(THUMBNAIL_EDGE as f32);
-        camera
-            .fit(projection.bounds, size)
-            .map_err(|e| e.to_string())?;
         let camera = camera.camera(size).map_err(|e| e.to_string())?;
         self.renderer
             .begin_streamed_models(&[projection], &source)
@@ -614,22 +1153,23 @@ impl GpuState {
         self.source = Arc::downgrade(snapshot);
         Ok(camera)
     }
-    fn read_pixels(&mut self) -> Result<ImageRaster, String> {
-        let pixels: Arc<[u8]> = match self.readback.slice(..).get_mapped_range() {
-            Ok(mapped) => mapped.to_vec().into(),
+    fn read_pixels(&mut self, premultiplied: bool) -> Result<ImageRaster, String> {
+        let mut pixels = match self.readback.slice(..).get_mapped_range() {
+            Ok(mapped) => mapped.to_vec(),
             Err(error) => {
                 self.readback.unmap();
                 return Err(format!("无法访问缩略图 GPU 读回范围：{error}"));
             }
         };
         self.readback.unmap();
-        if pixels.len() as u64 != READBACK_BYTES
-            || !pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
-        {
-            return Err("缩略图 GPU 输出不满足不透明 RGBA 合同".into());
+        if pixels.len() as u64 != READBACK_BYTES {
+            return Err("缩略图 GPU 输出字节数不满足 RGBA 合同".into());
+        }
+        if premultiplied {
+            unpremultiply_rgba8(&mut pixels);
         }
         Ok(ImageRaster {
-            pixels,
+            pixels: pixels.into(),
             width: THUMBNAIL_EDGE,
             height: THUMBNAIL_EDGE,
         })
@@ -676,6 +1216,7 @@ impl Drop for MapCallback {
 fn make_target(
     context: &RenderContext<'_>,
     consumer: render::core::resource_budget::ConsumerLease,
+    format: wgpu::TextureFormat,
 ) -> Result<Arc<ExternalImageTarget>, String> {
     let layout = context
         .device()
@@ -719,7 +1260,7 @@ fn make_target(
         ExternalImageId::new(),
         THUMBNAIL_EDGE,
         THUMBNAIL_EDGE,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
+        format,
     )
     .map_err(|error| format!("缩略图目标创建失败：{error}"))
 }

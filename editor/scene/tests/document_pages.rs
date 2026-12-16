@@ -200,6 +200,7 @@ fn document_pages_scene_and_blueprint_keep_unopened_bodies_out_of_author_command
             }],
             meshes: Vec::new(),
             material_slots: Vec::new(),
+            thumbnail_view: Default::default(),
         }))
         .encode()
         .unwrap();

@@ -822,6 +822,7 @@ fn model_geometry(pyramid: bool) -> Result<(ModelAsset, Vec<u8>)> {
         }],
         lighting: None,
         skinning: None,
+        thumbnail_view: Default::default(),
     };
     model.validate()?;
     AssetDocument::new(AssetData::Model(model.clone())).validate_blob("geometry", &bytes)?;

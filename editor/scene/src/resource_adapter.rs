@@ -293,6 +293,10 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
             .map_err(asset_error)
     }
 
+    fn supports_preserved_blob_commit(&self, kind: &AssetKind) -> bool {
+        matches!(kind, AssetKind::Model)
+    }
+
     fn referenced_assets(
         &self,
         bytes: &[u8],

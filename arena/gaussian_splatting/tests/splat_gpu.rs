@@ -530,6 +530,7 @@ fn red_mesh() -> (MeshSource, SceneProjection) {
             }],
         }],
         material_slots: vec![],
+        thumbnail_view: Default::default(),
     };
     model.validate().unwrap();
     let material = MaterialAsset {

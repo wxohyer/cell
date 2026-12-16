@@ -247,6 +247,7 @@ mod blob_proof_tests {
             material_slots: vec![],
             lighting: None,
             skinning: None,
+            thumbnail_view: Default::default(),
         }));
         let proof = VerifiedBlob::verify(&bytes, digest).unwrap();
         document

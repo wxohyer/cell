@@ -154,6 +154,7 @@ fn triangle(normal: [f32; 3]) -> (ModelAsset, Vec<u8>) {
             }],
         }],
         material_slots: vec![],
+        thumbnail_view: Default::default(),
     };
     model.validate().unwrap();
     (model, bytes)

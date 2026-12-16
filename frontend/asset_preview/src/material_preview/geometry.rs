@@ -85,6 +85,7 @@ impl Mesh {
             material_slots: Vec::new(),
             lighting: None,
             skinning: None,
+            thumbnail_view: Default::default(),
         };
         // Host 私有图元受固定球体/圆柱/地面生成器约束。
         // 在此一次校验，前台渲染器不执行来源解码回退。

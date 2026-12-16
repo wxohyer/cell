@@ -1442,6 +1442,7 @@ fn escaped_verified_geometry_payload_keeps_its_cache_entry_charged() {
             }],
         }],
         material_slots: vec![],
+        thumbnail_view: Default::default(),
     };
     let primitive = id("primitive");
     let key = ResourceCacheKey {

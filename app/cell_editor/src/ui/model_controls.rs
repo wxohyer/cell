@@ -212,6 +212,23 @@ impl CellEditor {
         asset: db::AssetId,
         intent: ModelControlAction,
     ) -> bool {
+        if let ModelControlAction::ThumbnailView(view) = intent {
+            let Some(current) = self
+                .editor_documents
+                .active_model_mut()
+                .and_then(|model| model.hierarchy_model().cloned())
+            else {
+                return false;
+            };
+            let outcome =
+                self.project_controller
+                    .set_model_thumbnail_view(asset, current.as_ref(), view);
+            if outcome.model_changed || !outcome.status.is_empty() {
+                self.apply_project_outcome(outcome);
+            }
+            self.sync_model_controls();
+            return true;
+        }
         let Some(model) = self.editor_documents.active_model_mut() else {
             return false;
         };

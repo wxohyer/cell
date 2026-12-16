@@ -939,6 +939,7 @@ impl CanonicalFxFixture {
                 }],
             }],
             material_slots: vec![],
+            thumbnail_view: Default::default(),
         };
         let primitive = Arc::new(
             model

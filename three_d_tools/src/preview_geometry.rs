@@ -240,6 +240,7 @@ pub fn encode_preview_geometry(
         material_slots: vec![],
         lighting: None,
         skinning: None,
+        thumbnail_view: Default::default(),
     };
     control.check()?;
     let verified = Arc::new(model.decode_verified_primitive(

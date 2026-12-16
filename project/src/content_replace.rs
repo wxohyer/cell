@@ -76,7 +76,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             )?;
         }
         crate::transaction::validate_svg_source(record.path.as_str(), bytes)?;
-        adapter.validate_content_only_commit(&record.kind, bytes)?;
+        let preserve_blobs = adapter.supports_preserved_blob_commit(&record.kind)
+            && self
+                .state
+                .catalog
+                .current_revision(*asset)
+                .is_some_and(|rev| rev.blobs.iter().any(|blob| blob.role != "content"));
+        if !preserve_blobs {
+            adapter.validate_content_only_commit(&record.kind, bytes)?;
+        }
         let mut candidate = self.state.clone();
         let revision = candidate
             .working_copies

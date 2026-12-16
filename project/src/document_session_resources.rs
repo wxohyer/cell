@@ -214,7 +214,7 @@ impl<S: AsyncStorage> Session<S> {
         Ok((entry, asset, manifest))
     }
 
-    async fn resource_locations(
+    pub(super) async fn resource_locations(
         &self,
         reader: &Reader<'_, S>,
         entry: DocumentDirectoryEntry,
@@ -227,7 +227,7 @@ impl<S: AsyncStorage> Session<S> {
         decode_index(self.project(), entry.asset, &bytes)
     }
 
-    async fn read_raw_manifest(
+    pub(super) async fn read_raw_manifest(
         &self,
         reader: &Reader<'_, S>,
         groups: &[GroupLocation],

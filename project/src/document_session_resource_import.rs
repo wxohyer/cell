@@ -528,6 +528,225 @@ impl<S: AsyncStorage> Session<S> {
         }
         Ok((changes, chunks.segments))
     }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn prepare_replace_raw_content(
+        &self,
+        reader: &Reader<'_, S>,
+        head: &DocumentStorageHead,
+        next: &mut Checkpoint,
+        asset: AssetId,
+        role: &str,
+        bytes: Vec<u8>,
+        segment_namespace: ProjectCommandId,
+        segment: &mut DocumentSegment,
+        read_budget: &mut DocumentStorageReadBudget,
+        requirements: &mut BTreeSet<AuthorizationRequirement>,
+    ) -> Result<(Vec<ProjectChange>, Vec<DocumentSegment>)> {
+        if role != CONTENT {
+            return Err(unsupported(
+                "multi-blob replacement requires a complete candidate graph",
+            ));
+        }
+        for capability in ["asset.view", "project.domain.edit", "project.domain.commit"] {
+            let required = requirement(self.project(), Some(asset), capability)?;
+            authorize(&self.metadata.policies, &self.principal, &required)?;
+            requirements.insert(required);
+        }
+        let author_entry = reader
+            .lookup(
+                DocumentDirectorySource::Author(head.author_directory),
+                asset,
+                read_budget,
+            )
+            .await?
+            .ok_or_else(|| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::TargetNotFound,
+                    "replacement asset is missing",
+                )
+            })?;
+        let meta_bytes = reader
+            .read_record(author_entry.metadata, PAGE_LIMIT, read_budget)
+            .await?;
+        let (mut record, raw_revision) =
+            decode_asset_with_manifest(self.project(), asset, &meta_bytes)?;
+        let Some(old_raw_revision) = raw_revision else {
+            return Err(unsupported(
+                "paged author documents do not support raw content replacement",
+            ));
+        };
+        let adapter = self
+            .domains
+            .iter()
+            .find(|adapter| adapter.supports(&record.kind));
+        if adapter.is_none() && crate::transaction::import_requires_adapter(record.path.as_str()) {
+            return Err(unsupported(
+                "canonical content replacement requires its domain adapter",
+            ));
+        }
+        crate::transaction::validate_svg_source(record.path.as_str(), &bytes)?;
+        let groups = self
+            .resource_locations(reader, author_entry, read_budget)
+            .await?;
+        let existing_manifest = self
+            .read_raw_manifest(reader, &groups, read_budget)
+            .await?;
+        if let Some(adapter) = adapter {
+            let preserve_blobs =
+                adapter.supports_preserved_blob_commit(&record.kind) && existing_manifest.len() > 1;
+            if preserve_blobs {
+                let mut domain_budget = crate::reference_format::Budget::cold();
+                crate::domain_preparation::prepare_environment(
+                    adapter.as_ref(),
+                    &mut domain_budget,
+                )?;
+                domain_budget.work(bytes.len() as u64)?;
+                domain_budget.resident(bytes.len() as u64)?;
+                adapter.validate_resolved_import_manifest(
+                    &record.kind,
+                    &bytes,
+                    &existing_manifest[1..],
+                )?;
+            } else {
+                adapter.validate_content_only_commit(&record.kind, &bytes)?;
+            }
+            let references = adapter.referenced_assets(&bytes)?;
+            if references.len() > MAX_REFERENCE_COUNT {
+                return Err(budget("document dependency count"));
+            }
+            self.check_asset_references(reader, head, &references, true, read_budget)
+                .await?;
+        }
+        let aux_len = existing_manifest[1..]
+            .iter()
+            .try_fold(0u64, |sum, blob| sum.checked_add(blob.len))
+            .ok_or_else(|| budget("resolved resource bytes"))?;
+        let total_len = (bytes.len() as u64)
+            .checked_add(aux_len)
+            .ok_or_else(|| budget("resolved resource bytes"))?;
+        if total_len > PROJECT_DOCUMENT_RESOURCE_MAX_BYTES as u64 {
+            return Err(budget("resolved resource bytes"));
+        }
+        let new_content_ref = BlobReference {
+            role: CONTENT.into(),
+            blob: BlobId::for_bytes(&bytes),
+            len: bytes.len() as u64,
+        };
+        let mut new_manifest = Vec::with_capacity(existing_manifest.len());
+        new_manifest.push(new_content_ref);
+        new_manifest.extend_from_slice(&existing_manifest[1..]);
+
+        let mut chunks = ResourceSegments {
+            project: self.project(),
+            namespace: segment_namespace,
+            segments: Vec::new(),
+        };
+        let index = encode_manifest(&new_manifest);
+        let index_locations = index
+            .chunks(PAGE_LIMIT as usize)
+            .map(|chunk| chunks.append(chunk))
+            .collect::<Result<Vec<_>>>()?;
+        let mut new_groups = Vec::with_capacity(groups.len() + 1);
+        new_groups.push(GroupLocation {
+            role: RAW_ROLE,
+            first: raw_key(0),
+            last: raw_key(0),
+            chunks: index_locations,
+        });
+        if !bytes.is_empty() {
+            let content_key = raw_key(1);
+            let content_locations = bytes
+                .chunks(PAGE_LIMIT as usize)
+                .map(|chunk| chunks.append(chunk))
+                .collect::<Result<Vec<_>>>()?;
+            new_groups.push(GroupLocation {
+                role: RAW_ROLE,
+                first: content_key,
+                last: content_key,
+                chunks: content_locations,
+            });
+        }
+        let content_key = raw_key(1);
+        for group in groups.into_iter().skip(1) {
+            if group.first != content_key {
+                new_groups.push(group);
+            }
+        }
+
+        let first_page = append_index(self.project(), asset, &new_groups, segment)?;
+        let author_revision = author_entry
+            .author_revision
+            .checked_add(1)
+            .ok_or_else(|| invalid("author revision overflow"))?;
+        let root = segment.append_page(
+            &DocumentRootPage {
+                asset,
+                author_revision,
+                first_page,
+            }
+            .encode(self.project())?,
+        )?;
+        let new_revision: db::AssetRevisionId = SystemIdGenerator.generate();
+        record.updated_at = chrono::Utc::now();
+        let metadata = segment.append_page(&encode_raw_asset(self.project(), record, new_revision)?)?;
+        let after_entry = DocumentDirectoryEntry {
+            asset,
+            author_revision,
+            saved_revision: Some(new_revision),
+            metadata,
+            root,
+        };
+        next.author = reader
+            .replace_author_entry(
+                head.author_directory,
+                author_entry,
+                after_entry,
+                segment,
+                read_budget,
+            )
+            .await?;
+        if head.author_directory == head.saved_directory {
+            next.saved = next.author;
+            if head.project_metadata == head.saved_project_metadata {
+                next.saved_through = next
+                    .sequence
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("document sequence exhausted"))?;
+            }
+        } else {
+            let saved_entry = reader
+                .lookup(
+                    DocumentDirectorySource::Saved(head.saved_directory),
+                    asset,
+                    read_budget,
+                )
+                .await?
+                .ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::TargetNotFound,
+                        "saved replacement asset is missing",
+                    )
+                })?;
+            next.saved = reader
+                .replace_author_entry(
+                    head.saved_directory,
+                    saved_entry,
+                    after_entry,
+                    segment,
+                    read_budget,
+                )
+                .await?;
+        }
+        Ok((
+            vec![ProjectChange::AssetRevisionChanged {
+                asset,
+                before: Some(old_raw_revision),
+                after: Some(new_revision),
+            }],
+            chunks.segments,
+        ))
+    }
 }
 
 fn path_conflict() -> ProjectCommandError {

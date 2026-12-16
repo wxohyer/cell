@@ -1553,6 +1553,13 @@ pub trait ProjectDomainAdapter: Send + Sync {
     ) -> Result<(), ProjectCommandError> {
         self.validate_commit(bytes)
     }
+    /// Whether single-role `content` replacement may preserve existing auxiliary
+    /// blobs from the current revision and validate the resulting full manifest
+    /// via `validate_resolved_import_manifest`. Default false keeps strict
+    /// content-only commit enforcement.
+    fn supports_preserved_blob_commit(&self, _kind: &AssetKind) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

@@ -103,6 +103,7 @@ impl PreviewSphere {
             material_slots: Vec::new(),
             lighting: None,
             skinning: None,
+            thumbnail_view: Default::default(),
         };
         let verified = Arc::new(
             model

@@ -405,17 +405,45 @@ pub(crate) fn prepare_commit_working_copy<G: IdGenerator>(
         .get(&asset)
         .cloned()
         .ok_or_else(|| not_found(format!("working copy {asset}")))?;
-    if let Some(revision) = state.catalog.current_revision(asset) {
-        require_content_only_revision(revision)?;
-    }
-    adapter.validate_content_only_commit(&state.catalog.assets[&asset].kind, &before.bytes)?;
+    let kind = &state.catalog.assets[&asset].kind;
+    let content_ref = BlobReference {
+        role: "content".into(),
+        blob: BlobId::for_bytes(&before.bytes),
+        len: before.bytes.len() as u64,
+    };
+    let next_blobs = match state.catalog.current_revision(asset) {
+        Some(revision)
+            if adapter.supports_preserved_blob_commit(kind)
+                && revision.blobs.iter().any(|b| b.role != "content") =>
+        {
+            let mut blobs = Vec::with_capacity(revision.blobs.len().max(1));
+            blobs.push(content_ref);
+            blobs.extend(
+                revision
+                    .blobs
+                    .iter()
+                    .filter(|b| b.role != "content")
+                    .cloned(),
+            );
+            adapter.validate_resolved_import_manifest(kind, &before.bytes, &blobs)?;
+            blobs
+        }
+        Some(revision) => {
+            require_content_only_revision(revision)?;
+            adapter.validate_content_only_commit(kind, &before.bytes)?;
+            vec![content_ref]
+        }
+        None => {
+            adapter.validate_content_only_commit(kind, &before.bytes)?;
+            vec![content_ref]
+        }
+    };
     if !before.dirty {
         return Err(invalid("working copy is already clean"));
     }
     let mut after = state.clone();
     let before_revision = after.catalog.assets[&asset].current_revision;
     let revision_id = ids.generate::<AssetRevisionId>();
-    let blob = BlobId::for_bytes(&before.bytes);
     after.catalog.revisions.insert(
         revision_id,
         AssetRevision {
@@ -425,11 +453,7 @@ pub(crate) fn prepare_commit_working_copy<G: IdGenerator>(
             author,
             created_at: Utc::now(),
             message: label.to_owned(),
-            blobs: vec![BlobReference {
-                role: "content".into(),
-                blob,
-                len: before.bytes.len() as u64,
-            }],
+            blobs: next_blobs,
         },
     );
     after

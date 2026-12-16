@@ -62,6 +62,7 @@ fn asset() -> EffectAsset {
             segments: vec![[[-0.9, 1., 0.], [-0.3, 1., 0.], [0.3, 1., 0.], [0.9, 1., 0.]]],
         }],
         wind: Default::default(),
+        preview_audio: None,
         systems: vec![],
         surfaces: vec![],
         metadata: None,

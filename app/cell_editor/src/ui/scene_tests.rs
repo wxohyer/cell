@@ -243,7 +243,7 @@ fn assert_fully_published(app: &CellEditor) {
     );
 }
 
-fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
+pub(super) fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
     if let Some(outcome) = initial {
         assert!(outcome.error_code.is_none(), "{outcome:?}");
         app.apply_project_outcome(outcome);

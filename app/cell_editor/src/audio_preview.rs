@@ -1,6 +1,8 @@
 //! Explicit editor audition. Its temporary playback never executes author Blueprint or writes Project.
 pub(crate) mod cue;
+#[cfg(all(feature = "audio-demo", not(target_arch = "wasm32")))]
 pub(crate) mod synthesis;
+mod timeline;
 use crate::audio_device::{SharedAudioDevice, source_config};
 use cell_3d::{
     document::{SceneComponentId, SceneComponentKind},
@@ -34,6 +36,7 @@ enum Version {
 #[derive(Default)]
 pub(crate) struct AudioPreview {
     target: Option<(Version, OwnerKey, SourceKey)>,
+    timeline: timeline::Transport,
     device_deadline: Option<web_time::Instant>,
 }
 impl AudioPreview {
@@ -132,29 +135,6 @@ impl AudioPreview {
         )
     }
 
-    pub(crate) fn play_arc(
-        &mut self,
-        device: &SharedAudioDevice,
-        viewport: eui::WidgetId,
-        volume: f32,
-    ) -> Result<(), String> {
-        let clip = cell_audio::decode_clip(synthesis::arc_wav().into())?;
-        self.retire(device);
-        self.start_clip(
-            device,
-            Version::Effect(viewport),
-            cell_audio::SourceConfig {
-                spatial_mode: cell_audio::AudioSpatialMode::TwoD,
-                volume: f64::from(volume),
-                max_voices: 1,
-                ..Default::default()
-            },
-            clip,
-            [0.; 3],
-            ListenerPose::default(),
-        )
-    }
-
     fn start_clip(
         &mut self,
         device: &SharedAudioDevice,
@@ -174,6 +154,12 @@ impl AudioPreview {
         engine.set_listener(listener)?;
         engine.install_source(key, owner, config, clip, position)?;
         if let Err(error) = engine.mount_owner(owner) {
+            engine.retire_owner(owner);
+            return Err(error);
+        }
+        if matches!(version, Version::Effect(_))
+            && let Err(error) = engine.seek(key, self.timeline.seconds)
+        {
             engine.retire_owner(owner);
             return Err(error);
         }
@@ -226,7 +212,12 @@ impl AudioPreview {
                 match engine.device_status() {
                     cell_audio::DeviceStatus::Running => {
                         self.device_deadline = None;
-                        start_error = engine.play(key, false).err();
+                        let position = if matches!(version, Version::Effect(_)) {
+                            engine.seek(key, self.timeline.seconds)
+                        } else {
+                            Ok(())
+                        };
+                        start_error = position.and_then(|()| engine.play(key, false)).err();
                     }
                     cell_audio::DeviceStatus::Locked if web_time::Instant::now() < deadline => {
                         return Ok(false);
@@ -245,11 +236,14 @@ impl AudioPreview {
             }
             finished = engine.poll_events().iter().any(|event| event.key == key);
         }
-        let cue = matches!(self.target, Some((Version::Effect(_), _, _)));
+        let soundtrack = matches!(self.target, Some((Version::Effect(_), _, _)));
+        if soundtrack && (finished || start_error.is_some()) {
+            self.timeline.finished(start_error.is_some());
+        }
         if finished || start_error.is_some() {
             self.retire(device);
         }
-        start_error.map_or(Ok(finished && !cue), Err)
+        start_error.map_or(Ok(finished && !soundtrack), Err)
     }
     pub(crate) fn needs_frame(&self, device: &SharedAudioDevice) -> bool {
         // Keep polling asset audition until its end event clears the button,

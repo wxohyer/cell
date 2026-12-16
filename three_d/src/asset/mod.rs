@@ -354,6 +354,7 @@ impl AssetDocument {
         // Author behavior attachment is compiled into a separate runtime program/binding chunk.
         if let AssetData::Effect(effect) = &mut frozen.data {
             effect.attachment = None;
+            effect.preview_audio = None;
             for resource in &mut effect.resources {
                 resource.preview_animation = None;
             }
@@ -400,6 +401,9 @@ impl AssetDocument {
             AssetData::Animation(_) => {}
             AssetData::Effect(v) => {
                 // Reject every unsupported pinned remap before changing any resource slot.
+                if v.preview_audio.is_some_and(|audio| assets.contains_key(&audio.asset)) {
+                    return Err(AssetError::Invalid("pinned copy requires revision mapping"));
+                }
                 for r in &v.resources {
                     if r.preview_animation
                         .is_some_and(|clip| assets.contains_key(&clip.asset))

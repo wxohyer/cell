@@ -1090,6 +1090,7 @@ impl ParticlePreset {
                 collider_bindings: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
+                preview_audio: None,
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
                     display_name: None,
                     collision: ParticleCollision::default(),
@@ -1158,6 +1159,7 @@ impl ParticlePreset {
                 collider_bindings: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
+                preview_audio: None,
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
                     display_name: None,
                     collision: ParticleCollision::default(),
@@ -1251,6 +1253,7 @@ impl ParticlePreset {
                         ],
                     }],
                     wind: Default::default(),
+                    preview_audio: None,
                     systems: vec![EffectSystem::initial_particles(vec![Emitter {
                         display_name: None,
                         collision: ParticleCollision::default(),
@@ -1320,6 +1323,7 @@ impl ParticlePreset {
                 collider_bindings: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
+                preview_audio: None,
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
                     display_name: None,
                     collision: ParticleCollision::default(),
@@ -1397,6 +1401,7 @@ impl ParticlePreset {
                 collider_bindings: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
+                preview_audio: None,
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
                     display_name: None,
                     collision: ParticleCollision::default(),
@@ -1473,6 +1478,7 @@ impl ParticlePreset {
                 collider_bindings: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
+                preview_audio: None,
                 systems: vec![EffectSystem::initial_particles(vec![
                     Emitter {
                         display_name: None,

@@ -26,12 +26,57 @@ struct AudioDetails {
 pub(super) struct AudioInspector {
     scope: Option<AssetVersion>,
     requested: Option<AssetVersion>,
+    pin: Option<db::AssetRevisionId>,
     attempts: u8,
     result: Option<Result<AudioDetails, String>>,
     tasks: ProjectTaskHost<Result<AudioDetails, ProjectSessionPortError>>,
 }
 
 impl AudioInspector {
+    fn load(
+        &mut self,
+        controller: &super::ProjectController,
+        scope: Option<AssetVersion>,
+        pin: Option<db::AssetRevisionId>,
+    ) {
+        if self.scope != scope || self.pin != pin {
+            self.requested = None;
+            self.pin = pin;
+            self.scope = scope;
+            self.result = None;
+            self.attempts = 0;
+        }
+        if let Some(reply) = self.tasks.poll() {
+            let requested = self.requested.take();
+            if requested.is_some() && requested == scope {
+                match reply {
+                    Err(error) => self.result = Some(Err(error.to_string())),
+                    Ok(Err(error))
+                        if error.code() == ProjectSessionErrorCode::Busy
+                            && self.attempts < MAX_ATTEMPTS => {}
+                    Ok(result) => self.result = Some(result.map_err(|error| error.to_string())),
+                }
+            }
+        }
+        let Some(scope) = scope else {
+            return;
+        };
+        if self.result.is_none()
+            && !self.tasks.is_pending()
+            && !controller.has_pending_operation()
+            && let Some(session) = controller.audio_asset_session(scope)
+        {
+            match self.tasks.dispatch(move || read_audio(session, scope, pin)) {
+                Ok(ProjectTaskDispatch::Pending) => {
+                    self.requested = Some(scope);
+                    self.attempts += 1;
+                }
+                Ok(ProjectTaskDispatch::Busy) => {}
+                Err(error) => self.result = Some(Err(error.to_string())),
+            }
+        }
+    }
+
     pub(super) fn set_completion_waker(&self, wake: eui_winit::HostWaker) {
         self.tasks.set_completion_waker(Some(wake));
     }
@@ -52,6 +97,7 @@ fn invalid(message: impl Into<String>) -> ProjectSessionPortError {
 async fn read_audio(
     session: ProjectSessionHandle,
     key: AssetVersion,
+    pin: Option<db::AssetRevisionId>,
 ) -> Result<AudioDetails, ProjectSessionPortError> {
     let entry = session
         .read_asset_metadata(key.project, key.asset, key.revision)
@@ -59,8 +105,8 @@ async fn read_audio(
     if entry.asset != key.asset || entry.kind != db::AssetKind::Audio {
         return Err(invalid("声音资源身份无效"));
     }
-    let revision = entry
-        .saved_revision
+    let revision = pin
+        .or(entry.saved_revision)
         .ok_or_else(|| invalid("声音资源没有可用版本"))?;
     let blob = session
         .read_resource_blob(
@@ -108,45 +154,60 @@ impl CellEditor {
             .audio_asset_version(entry.entry_key.parse().ok()?)
     }
 
+    pub(super) fn sync_effect_audio(&mut self) {
+        let track = self.editor_documents.active_effect().and_then(|effect| {
+            if self.application_run_ui.running() || !self.editor_area_visible() {
+                return None;
+            }
+            let asset = effect.particle_preview_asset()?;
+            let audio = asset.preview_audio?;
+            let scope = self.project_controller.audio_asset_version(audio.asset)?;
+            let seconds = effect.particle_phase() * f64::from(asset.duration_ticks)
+                / f64::from(asset.tick_rate);
+            let playing =
+                effect.is_playing() && self.declarative.runtime().scene().is_window_focused();
+            Some((scope, audio.revision?, effect.viewport, seconds, playing))
+        });
+        let scope = track.map(|t| t.0);
+        let pin = track.map(|t| t.1);
+        let changed = self.effect_audio.scope != scope || self.effect_audio.pin != pin;
+        let loading = changed || self.effect_audio.result.is_none();
+        if changed || !track.is_some_and(|t| t.4) {
+            self.audio_preview.stop_effect(&self.audio_device);
+        }
+        self.effect_audio.load(&self.project_controller, scope, pin);
+        if loading && let Some(Err(error)) = &self.effect_audio.result {
+            self.set_status_left(format!("特效音轨读取失败：{error}"));
+        }
+        let Some((scope, _, viewport, seconds, true)) = track else {
+            return;
+        };
+        let Some(Ok(info)) = &self.effect_audio.result else {
+            return;
+        };
+        let controller = &self.project_controller;
+        if let Err(error) = self.audio_preview.sync_effect(
+            &self.audio_device,
+            viewport,
+            seconds,
+            &info.clip,
+            || {
+                controller
+                    .audio_asset_session(scope)
+                    .ok_or("特效音轨来源已变化")?
+                    .authorize_asset_views(scope.project, &[scope.asset], scope.revision)
+                    .map_err(|error| error.to_string())
+            },
+        ) {
+            self.set_status_left(format!("特效音轨播放失败：{error}"));
+        }
+    }
+
     pub(super) fn sync_audio_inspector(&mut self) {
         let scope = self.audio_asset_version();
         let inspector = &mut self.audio_inspector;
-        if inspector.scope != scope {
-            inspector.scope = scope;
-            inspector.result = None;
-            inspector.attempts = 0;
-        }
-        if let Some(reply) = inspector.tasks.poll() {
-            let requested = inspector.requested.take();
-            if requested == scope {
-                match reply {
-                    Err(error) => inspector.result = Some(Err(error.to_string())),
-                    Ok(Err(error))
-                        if error.code() == ProjectSessionErrorCode::Busy
-                            && inspector.attempts < MAX_ATTEMPTS => {}
-                    Ok(result) => {
-                        inspector.result = Some(result.map_err(|error| error.to_string()))
-                    }
-                }
-            }
-        }
-        let Some(scope) = scope else {
-            return;
-        };
-        if inspector.result.is_none()
-            && !inspector.tasks.is_pending()
-            && !self.project_controller.has_pending_operation()
-            && let Some(session) = self.project_controller.audio_asset_session(scope)
-        {
-            match inspector.tasks.dispatch(move || read_audio(session, scope)) {
-                Ok(ProjectTaskDispatch::Pending) => {
-                    inspector.requested = Some(scope);
-                    inspector.attempts += 1;
-                }
-                Ok(ProjectTaskDispatch::Busy) => {}
-                Err(error) => inspector.result = Some(Err(error.to_string())),
-            }
-        }
+        inspector.load(&self.project_controller, scope, None);
+        let Some(scope) = scope else { return };
         let (name, details) = match &inspector.result {
             Some(Ok(info)) => {
                 let meta = &info.clip.metadata;
@@ -287,6 +348,7 @@ mod tests {
         let source = app.project_controller.automation_session().unwrap();
         let session = source.document_session().unwrap();
         let revision = session.current_revision().unwrap();
+        let audio_revision = SystemIdGenerator.generate();
         let command = cell_project::ProjectCommand::ImportDocumentResources {
             resources: vec![cell_project::ProjectDocumentResourceImport {
                 asset: db::AssetImport {
@@ -298,7 +360,7 @@ mod tests {
                     message: "导入测试声音".into(),
                     bytes,
                 },
-                revision: SystemIdGenerator.generate(),
+                revision: audio_revision,
                 blobs: Vec::new(),
             }],
         };
@@ -354,6 +416,20 @@ mod tests {
         assert_eq!(result.clip.metadata.sample_rate, 8000);
         assert_eq!(result.clip.metadata.channels, 1);
         assert_eq!(result.clip.metadata.duration_seconds, 0.1);
+        // An effect's pinned read must not fall back to the current audio revision.
+        let scope = app.audio_inspector.scope.unwrap();
+        let source = app.project_controller.audio_asset_session(scope).unwrap();
+        assert!(
+            pollster::block_on(read_audio(source.clone(), scope, Some(audio_revision))).is_ok()
+        );
+        assert!(
+            pollster::block_on(read_audio(
+                source,
+                scope,
+                Some(SystemIdGenerator.generate())
+            ))
+            .is_err()
+        );
         let output = app.declarative.output();
         let scene = app.declarative.runtime().scene();
         assert_eq!(

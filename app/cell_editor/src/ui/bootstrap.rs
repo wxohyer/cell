@@ -426,6 +426,7 @@ impl CellEditor {
             audio_preview: Default::default(),
             effect_cue_label: None,
             audio_inspector: Default::default(),
+            effect_audio: Default::default(),
             #[cfg(target_arch = "wasm32")]
             project_import_picker: Default::default(),
             #[cfg(target_arch = "wasm32")]

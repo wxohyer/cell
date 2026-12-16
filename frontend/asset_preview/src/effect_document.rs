@@ -1475,6 +1475,7 @@ mod tests {
             anchors: Vec::new(),
             paths: Vec::new(),
             wind: Default::default(),
+            preview_audio: None,
             systems: Vec::new(),
             surfaces: Vec::new(),
             volumes: Vec::new(),

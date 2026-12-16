@@ -38,6 +38,7 @@ impl EuiApplication for CellEditor {
             .set_completion_waker(Some(wake.clone()));
         self.project_settings.set_completion_waker(wake.clone());
         self.audio_inspector.set_completion_waker(wake.clone());
+        self.effect_audio.set_completion_waker(wake.clone());
         self.behavior_reuse.set_completion_waker(wake.clone());
         #[cfg(feature = "memory-first-authoring")]
         self.recovery_prompt.set_waker(wake.clone());
@@ -224,6 +225,9 @@ impl EuiApplication for CellEditor {
         Some(FrameOutput::new(mesh, true))
     }
     fn suspended_ui_window_focus(&mut self, focused: bool) {
+        if !focused {
+            self.audio_preview.stop_effect(&self.audio_device);
+        }
         self.declarative
             .runtime_mut()
             .scene_mut()
@@ -408,6 +412,7 @@ impl EuiApplication for CellEditor {
 
         self.audio_preview.needs_frame(&self.audio_device)
             || self.audio_inspector.needs_frame()
+            || self.effect_audio.needs_frame()
             || self.blueprint_navigation.tasks.is_pending()
             || self.blueprint_navigation.selecting_pending()
             || self.shared_event_navigation.tasks.is_pending()
@@ -573,7 +578,9 @@ impl EuiApplication for CellEditor {
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
-        self.process_editor_frame(frame, size)
+        let output = self.process_editor_frame(frame, size);
+        self.sync_effect_audio();
+        output
     }
 
     fn window_chrome_hit_test(&self, position: Vec2, _window_size: Vec2) -> WindowChromeHitTest {
@@ -602,6 +609,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn gpu_surface_unavailable(&mut self) {
+        self.audio_preview.stop_effect(&self.audio_device);
         self.editor_documents.suspend_fire_presentation();
         self.asset_thumbnail_host.suspend_background_work();
         #[cfg(feature = "pathtrace")]
@@ -655,25 +663,8 @@ impl EuiApplication for CellEditor {
             _ => {}
         }
         if self.editor_area_visible() {
-            use crate::audio_preview::cue;
-            let focused = self.declarative.runtime().scene().is_window_focused();
-            let before = self
-                .editor_documents
-                .active_effect()
-                .filter(|effect| {
-                    focused && !self.application_run_ui.running() && effect.live_fire_playing()
-                })
-                .and_then(cue::tick);
-            self.editor_documents.gpu_frame_presented(focused);
-            if let Some(before) = before
-                && let Some(effect) = self.editor_documents.active_effect()
-                && let Some(volume) = cue::volume(effect, before)
-                && let Err(error) =
-                    self.audio_preview
-                        .play_arc(&self.audio_device, effect.viewport, volume)
-            {
-                self.set_status_left(format!("特效提示音播放失败：{error}"));
-            }
+            self.editor_documents
+                .gpu_frame_presented(self.declarative.runtime().scene().is_window_focused());
         }
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             if let Some(effect) = &mut live.effect_presentation {

@@ -462,6 +462,7 @@ pub struct CellEditor {
     audio_preview: crate::audio_preview::AudioPreview,
     effect_cue_label: Option<String>,
     audio_inspector: audio_inspector::AudioInspector,
+    effect_audio: audio_inspector::AudioInspector,
     #[cfg(target_arch = "wasm32")]
     project_import_picker: crate::project_import_picker::ProjectImportPicker,
     #[cfg(target_arch = "wasm32")]

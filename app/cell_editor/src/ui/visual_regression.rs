@@ -34,7 +34,8 @@ pub(super) fn capture_workbench_page_gpu(app: &mut CellEditor, prefix: &str, des
         let info = adapter.get_info();
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
-                required_limits: wgpu::Limits::downlevel_defaults()
+                required_features: render::fire_preview::OPTIONAL_FEATURES,
+                required_limits: wgpu::Limits::default()
                     .using_resolution(adapter.limits()),
                 ..Default::default()
             })
@@ -57,7 +58,19 @@ pub(super) fn capture_workbench_page_gpu(app: &mut CellEditor, prefix: &str, des
                 view_formats: vec![],
             }),
         );
-        capture(app, &ctx, &info, prefix, description, false).await;
+        if description=="Intake trail" {
+            let phases=std::env::var("CELL_INTAKE_PHASES").unwrap_or("0.58".into());
+            for (index,t) in phases.split(',').enumerate() {
+                app.editor_documents.active_effect_mut().unwrap().seek_particle_phase(t.parse().unwrap());
+                for _ in 0..4 {
+                    let frame=app.update(&Default::default(),SIZE);
+                    app.process_frame(frame,SIZE);
+                }
+                capture(app, &ctx, &info, &format!("{prefix}-{index:03}"),description,false).await;
+            }
+        } else {
+            capture(app, &ctx, &info, prefix, description, false).await;
+        }
     });
 }
 
@@ -298,6 +311,12 @@ async fn capture_with_input(
             })
             .unwrap();
         uploads.collect_completed();
+        if scene_description=="Intake trail" {
+            let view=app.editor_documents.active_effect_mut().unwrap();
+            view.gpu_frame_presented(true);
+            view.flush_feedback(&mut app.declarative);
+            if view.feedback_pending() { continue; }
+        }
         prepared_frames += 1;
         let demand = app.gpu_frame_demand();
         if prepared_frames >= 2

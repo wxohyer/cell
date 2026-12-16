@@ -934,3 +934,129 @@ fn verify_overlay_menu(app: &mut CellEditor) {
     assert!(popup(app).is_none());
     eprintln!("passed independent grid, floor, shadow and axis toggles");
 }
+
+#[test]
+#[ignore = "requires an isolated CELL_INTAKE_PROJECT copy and CELL_INTAKE_BEFORE"]
+fn intake_effect_project_roundtrip() {
+    use asset_preview::effect_author_inspector::EffectAuthorDecision;
+    use cell_3d::{effects::EffectInstance, runtime::TimeSample};
+    use std::path::PathBuf;
+
+    let path = PathBuf::from(std::env::var_os("CELL_INTAKE_PROJECT").unwrap())
+        .canonicalize()
+        .unwrap();
+    assert!(path.starts_with("/Volumes/App/codex/r1-paging-audit/compression") || path == std::path::Path::new("/Volumes/App/Cell Projects/EffectLab.cell"));
+    let effect: db::AssetId = "asset:ca80efc7-a5a0-5ce8-b768-0838c4510768".parse().unwrap();
+    let mut app = reopen_effect_project(&path, effect);
+    wait_for(&mut app, "load the intake effect", 60, |_| true);
+    let filename = "SFX_Full_Cycle_720.wav";
+    let project=app.project_controller.current_project_id().unwrap();
+    let initial=app.project_controller.current_catalog_for_test().unwrap();
+    if !initial.assets.values().any(|x|x.kind==db::AssetKind::Audio) {
+        let baseline:EffectAsset=serde_json::from_slice(&std::fs::read(std::env::var_os("CELL_INTAKE_CHECK").unwrap()).unwrap()).unwrap();
+        assert_eq!(app.particle_workbench.inspector.draft().unwrap(),&baseline);
+        let outcome=app.project_controller.import_selected_audio(crate::image_file_picker::SelectedImages{
+            project,destination:cell_project::ProjectEntryRef::Project{id:project},
+            files:vec![cell_project::ProjectImportFile{name:filename.into(),bytes:std::fs::read(format!("/Volumes/App/Models/FourStroke_Perf_Cutaway_5Clips_SFX/{filename}")).unwrap()}]
+        });
+        crate::ui::scene_tests::settle(&mut app,Some(outcome));
+        wait_for(&mut app,"refresh",60,|_|true);
+    }
+    let catalog=app.project_controller.current_catalog_for_test().unwrap();
+    let audio=catalog.assets.values().find(|x|x.kind==db::AssetKind::Audio && x.display_name.contains("SFX_Full_Cycle_720")).unwrap();
+    eprintln!("audio pinned {:?}",audio);
+    let (version, lease, before) = app
+        .particle_workbench
+        .inspector
+        .spatial_edit_source()
+        .unwrap();
+    std::fs::write(
+        std::env::var_os("CELL_INTAKE_BEFORE").unwrap(),
+        serde_json::to_vec_pretty(before).unwrap(),
+    )
+    .unwrap();
+
+    let Some(after_path) = std::env::var_os("CELL_INTAKE_AFTER") else {
+        return;
+    };
+    let mut after: EffectAsset = serde_json::from_slice(&std::fs::read(after_path).unwrap()).unwrap();
+    after.preview_audio=Some(cell_3d::asset::AssetRef{asset:audio.id,revision:audio.current_revision});
+    assert!(before.attachment.is_some());
+    assert_eq!(before.systems[0].id,after.systems[0].id);
+    if let Ok(check) = std::env::var("CELL_INTAKE_CHECK") {
+        let baseline:EffectAsset=serde_json::from_slice(&std::fs::read(check).unwrap()).unwrap();
+        assert_eq!(before,&baseline);
+    }
+    assert_eq!(before.paths,after.paths);
+    assert_eq!(before.colliders[0],after.colliders[0]);
+    assert_ne!(&after, before);
+    let expected = after.compile().unwrap();
+    let decision = app
+        .particle_workbench
+        .inspector
+        .submit_spatial_edit(&mut app.declarative, version, lease, &after)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(&decision, EffectAuthorDecision::Apply(_)));
+    app.dispatch_particle_author_decision(effect, decision);
+    wait_for(&mut app, "accept the intake effect command", 60, |asset| {
+        asset == &after
+    });
+    save(&mut app);
+    drop(app);
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    let mut app = reopen_effect_project(&path, effect);
+    wait_for(&mut app, "reopen the exact intake effect", 60, |asset| {
+        asset == &after
+    });
+    let model_index = after
+        .resources
+        .iter()
+        .position(|resource| resource.kind == ResourceKind::Model)
+        .unwrap();
+    let (_, options, selected) = model_animation_options(&mut app, model_index);
+    assert_eq!(options[selected.unwrap()].label(), "Cycle_720");
+    let reopened = app.particle_workbench.inspector.draft().unwrap();
+    assert_eq!(reopened, &after);
+    let reopened = reopened.compile().unwrap();
+    if let Ok(prefix) = std::env::var("CELL_INTAKE_RENDER") {
+        app.particle_workbench.inspector.set_selected(&mut app.declarative,ParticleSelection::FireObject(0,0));
+        let view=app.editor_documents.active_effect_mut().unwrap();
+        if std::env::var_os("CELL_INTAKE_GUIDES").is_none() {
+            view.apply_particle_command(&mut app.project_controller,effect,asset_preview::effect_document::ParticleCommand::ToggleGuides);
+        }
+        let f=|k:&str,v:f32|std::env::var(k).ok().and_then(|s|s.parse::<f32>().ok()).unwrap_or(v);
+        use eui_components::{ViewportDirection,ViewportNavigationAction,ImageViewportAction};
+        let vp=view.viewport;
+        for a in [ViewportNavigationAction::LookFrom(ViewportDirection::Front).to_ui(vp),
+            ImageViewportAction::Pan(math::Vec2::new(f("FX_X",55.),f("FX_Y",72.))).to_ui(vp),
+            ImageViewportAction::Wheel(math::Vec2::new(0.,-f("FX_Z",395.))).to_ui(vp)] {
+            view.action(&mut app.declarative,&mut app.project_controller,effect,&a).unwrap();
+        }
+        view.seek_particle_phase(0.);
+        for _ in 0..6 { pump(&mut app); }
+        crate::ui::visual_regression::capture_workbench_page_gpu(&mut app,&prefix,"Intake trail");
+    }
+    let instance = EffectInstance::default();
+    for seconds in [0.25, 1.99, 2., 2.5, 3., 3.5, 3.8,3.84,4.04,5.,6.,7.,7.9] {
+        let time = TimeSample::from_ticks(seconds * 120., 0).unwrap();
+        let frame = reopened.evaluate(time, &instance).unwrap();
+        let expected_frame = expected.evaluate(time, &instance).unwrap();
+        assert_eq!(frame.fire, expected_frame.fire);
+        let fire=&frame.fire[0];
+        let o=&fire.definition.objects[0];
+        eprintln!("sphere {seconds} {:?}",fire.path_sampler.sample(&o.id,(seconds*60.) as u64));
+        let fire=&frame.fire[1];
+        eprintln!("piston {seconds} {:?} color {:?}",after.fire_collider_position(1,seconds),fire.path_sampler.appearance((seconds*60.) as u64));
+        let d=&fire.definition.objects[0];
+        eprintln!("disk {seconds} {:?}",fire.path_sampler.sample(&d.id,(seconds*60.) as u64));
+        let count = frame.particles.len();
+        let center = (count > 0).then(|| {
+            std::array::from_fn::<_, 3, _>(|axis| {
+                frame.particles.iter().map(|p| p.position[axis]).sum::<f64>() / count as f64
+            })
+        });
+        eprintln!("intake at {seconds:.2}s: {count} particles, center {center:?}");
+    }
+}
+

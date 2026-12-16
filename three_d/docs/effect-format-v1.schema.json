@@ -1118,6 +1118,12 @@
           "minimum": 0,
           "maximum": 4294967295
         },
+        "preview_audio": {
+          "description": "Pinned Audio revision for Effect workbench timeline playback only.",
+          "$ref": "#/$defs/assetRef",
+          "properties": { "revision": { "type": "string", "minLength": 1 } },
+          "required": ["revision"]
+        },
         "wind": {
           "type": "array",
           "minItems": 3,

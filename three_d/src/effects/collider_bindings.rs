@@ -119,7 +119,7 @@ mod tests {
 
     fn fixture() -> (EffectAsset, ForceEmitter) {
         let mut a = ops::ParticlePreset::Fountain.build("collider");
-        ops::add_collider(&mut a, true).unwrap();
+        ops::add_collider(&mut a, ops::ColliderPrimitive::Sphere).unwrap();
         let target = ForceEmitter::Particle(a.emitter(0).unwrap().id.clone());
         (a, target)
     }

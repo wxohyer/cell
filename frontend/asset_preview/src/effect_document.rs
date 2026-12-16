@@ -30,6 +30,9 @@ pub enum ParticleCommand {
     ToggleLoop,
     ToggleGuides,
     ToggleGround,
+    ToggleFloor,
+    ToggleShadows,
+    ToggleAxes,
     ToggleWhiteBackground,
     FitView,
     RetryPreview,
@@ -42,6 +45,9 @@ pub struct ParticleToolbarState {
     pub looping: bool,
     pub guides: bool,
     pub ground: bool,
+    pub floor: bool,
+    pub shadows: bool,
+    pub axes: bool,
     pub white_background: bool,
     pub ready: bool,
 }
@@ -52,6 +58,10 @@ pub struct EffectDocument {
     image: ExternalImageId,
     thumbnail: ExternalImageId,
     thumbnail_source: std::sync::Weak<cell_3d::asset::DecodedTextureMip>,
+    grid_enabled: bool,
+    floor_enabled: bool,
+    shadows_enabled: bool,
+    axes_enabled: bool,
     preview: EffectPreview,
     // While the reopened tab awaits a new lease, its old frame cannot be sampled.
     suspended_preview: Option<Box<EffectPreview>>,
@@ -66,6 +76,9 @@ pub struct EffectDocument {
     parked_particle: Option<Box<crate::particle_editor::inspector::ParticleTabState>>,
     particle_draft_dirty: bool,
     particle_transform_feedback: Option<String>,
+    // Only the displayed pixels bridge a submitted transform. The old resource
+    // snapshot is retired normally, so it cannot be sampled, picked or edited.
+    transform_handoff: Option<EffectAuthorVersion>,
 }
 
 impl EffectDocument {
@@ -80,6 +93,9 @@ impl EffectDocument {
 
         let mut preview = EffectPreview::default();
         preview.guides = true;
+        preview.floor = true;
+        preview.shadows = true;
+        preview.axes = true;
 
         (
             Box::new(viewport),
@@ -88,6 +104,10 @@ impl EffectDocument {
                 image,
                 thumbnail: ExternalImageId::new(),
                 thumbnail_source: Default::default(),
+                grid_enabled: preview.ground,
+                floor_enabled: preview.floor,
+                shadows_enabled: preview.shadows,
+                axes_enabled: preview.axes,
                 preview,
                 suspended_preview: None,
                 clock: None,
@@ -101,6 +121,7 @@ impl EffectDocument {
                 parked_particle: None,
                 particle_draft_dirty: false,
                 particle_transform_feedback: None,
+                transform_handoff: None,
             },
         )
     }
@@ -220,6 +241,16 @@ impl EffectDocument {
         Ok(())
     }
 
+    pub fn begin_transform_handoff(&mut self, version: EffectAuthorVersion) {
+        if self.active && self.preview.is_ready() && self.error.is_none() {
+            self.transform_handoff = Some(version);
+        }
+    }
+
+    pub fn cancel_transform_handoff(&mut self) {
+        self.transform_handoff = None;
+    }
+
     pub fn set_particle_transform_feedback(&mut self, message: String) {
         self.particle_transform_feedback = Some(message);
     }
@@ -292,7 +323,10 @@ impl EffectDocument {
             playing: playing && self.preview.is_ready(),
             looping,
             guides: self.preview.guides,
-            ground: self.preview.ground,
+            ground: self.grid_enabled,
+            floor: self.floor_enabled,
+            shadows: self.shadows_enabled,
+            axes: self.axes_enabled,
             white_background: self.preview.white_background,
             ready: self.preview.is_ready(),
         }
@@ -382,11 +416,24 @@ impl EffectDocument {
                     let _ = c.seek(phase);
                 }
             }
-            ParticleCommand::ToggleGuides => {
-                self.preview.guides = !self.preview.guides;
-            }
-            ParticleCommand::ToggleGround => {
-                self.preview.ground = !self.preview.ground;
+            ParticleCommand::ToggleGuides
+            | ParticleCommand::ToggleGround
+            | ParticleCommand::ToggleFloor
+            | ParticleCommand::ToggleShadows
+            | ParticleCommand::ToggleAxes => {
+                let flag = match cmd {
+                    ParticleCommand::ToggleGuides => &mut self.preview.guides,
+                    ParticleCommand::ToggleGround => &mut self.grid_enabled,
+                    ParticleCommand::ToggleFloor => &mut self.floor_enabled,
+                    ParticleCommand::ToggleShadows => &mut self.shadows_enabled,
+                    ParticleCommand::ToggleAxes => &mut self.axes_enabled,
+                    _ => unreachable!(),
+                };
+                *flag = !*flag;
+                self.preview.ground = self.preview.guides && self.grid_enabled;
+                self.preview.floor = self.preview.guides && self.floor_enabled;
+                self.preview.shadows = self.preview.guides && self.shadows_enabled;
+                self.preview.axes = self.preview.guides && self.axes_enabled;
             }
             ParticleCommand::ToggleWhiteBackground => {
                 self.preview.white_background = !self.preview.white_background;
@@ -395,6 +442,7 @@ impl EffectDocument {
                 self.preview.fit_requested = true;
             }
             ParticleCommand::RetryPreview => {
+                self.transform_handoff = None;
                 self.error = None;
                 let builtin_author = self.preview.builtin_author.is_some();
                 self.preview.clear_resources();
@@ -472,6 +520,7 @@ impl EffectDocument {
         active: bool,
     ) {
         if self.active != active {
+            self.transform_handoff = None;
             if !active {
                 controller.request_effect_author(
                     None,
@@ -491,6 +540,9 @@ impl EffectDocument {
                     idle.orbit = self.preview.orbit;
                     idle.fit_requested = self.preview.fit_requested;
                     idle.ground = self.preview.ground;
+                    idle.floor = self.preview.floor;
+                    idle.shadows = self.preview.shadows;
+                    idle.axes = self.preview.axes;
                     idle.guides = self.preview.guides;
                     idle.white_background = self.preview.white_background;
                     idle.viewport_palette = self.preview.viewport_palette;
@@ -516,6 +568,18 @@ impl EffectDocument {
         controller.request_effect_author(Some(asset), lease);
 
         let frame = controller.effect_author_frame(asset);
+        if self.transform_handoff.is_some_and(|v| {
+            v.asset != asset
+                || frame.as_ref().is_some_and(|f| {
+                    f.project != v.project
+                        || f.asset != v.asset
+                        || f.lease != lease
+                        || f.error.is_some()
+                        || f.unknown
+                })
+        }) {
+            self.transform_handoff = None;
+        }
         if let Some(frame) = frame
             .as_ref()
             .filter(|frame| frame.lease == lease && frame.error.is_none())
@@ -568,6 +632,9 @@ impl EffectDocument {
         {
             self.suspended_preview = None;
             self.sync_builtin_particle_author(*version, effect);
+            if self.transform_handoff.is_some_and(|old| old != *version) {
+                self.transform_handoff = None;
+            }
             return;
         }
         if self.preview.builtin_author.is_some() {
@@ -600,25 +667,37 @@ impl EffectDocument {
                 suspended.viewport_palette = self.preview.viewport_palette;
                 suspended.guides = self.preview.guides;
                 suspended.ground = self.preview.ground;
+                suspended.floor = self.preview.floor;
+                suspended.shadows = self.preview.shadows;
+                suspended.axes = self.preview.axes;
                 suspended.white_background = self.preview.white_background;
                 self.preview = *suspended;
             }
-            let preserve_camera = self.version == Some(snapshot.root) && !self.preview.is_ready();
+            let same_document = self.version.is_some_and(|previous| previous.asset == asset);
+            let preserve_camera = same_document && !self.preview.is_ready();
             let previous_fit = self.preview.fit_requested;
             match self.preview.set_source(snapshot.clone()) {
                 Ok((duration, periodic)) => {
                     if preserve_camera {
                         self.preview.fit_requested = previous_fit;
                     }
-                    if self.version != Some(snapshot.root) {
+                    if !same_document
+                        || self
+                            .clock
+                            .as_ref()
+                            .is_none_or(|clock| clock.duration_seconds() != duration)
+                    {
                         self.clock = PlaybackGroup::new(duration).ok();
                         if let Some(c) = &mut self.clock {
                             c.looping = periodic;
                             c.playing = true;
                         }
-                        self.version = Some(snapshot.root);
-                        self.error = None;
                     }
+                    self.version = Some(snapshot.root);
+                    if self.transform_handoff.is_some_and(|old| old != version) {
+                        self.transform_handoff = None;
+                    }
+                    self.error = None;
                     self.sample();
                 }
                 Err(error) => self.retire_particle_preview(Some(error)),
@@ -630,6 +709,7 @@ impl EffectDocument {
 
     fn retire_particle_preview(&mut self, error: Option<String>) {
         if error.is_some() {
+            self.transform_handoff = None;
             self.suspended_preview = None;
         }
         // Keep the clock and camera for a retry of this version, but never sample
@@ -796,7 +876,9 @@ impl EffectDocument {
 
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
         if !self.preview.is_ready() {
-            frame.images.unregister(self.image);
+            if self.transform_handoff.is_none() || self.error.is_some() {
+                frame.images.unregister(self.image);
+            }
             frame.images.unregister(self.thumbnail);
             return;
         }
@@ -1070,6 +1152,31 @@ mod tests {
     }
 
     #[test]
+    fn overlay_master_preserves_grid_and_floor_choices() {
+        let definition = cell_3d::asset::AssetDocument::new(cell_3d::asset::AssetData::Effect(
+            crate::effect_preview::tests::mixed_effect(),
+        ))
+        .encode()
+        .unwrap();
+        let (mut port, mut ui) = unsaved_effect(definition);
+        let asset = port.author.asset;
+        let (_, mut doc) = EffectDocument::new();
+        doc.sync(&mut ui, &mut port, asset, true);
+        assert!(doc.preview.ground && doc.preview.floor && doc.preview.shadows);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleFloor);
+        assert!(doc.preview.ground && !doc.preview.floor && doc.preview.shadows);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleFloor);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleShadows);
+        assert!(doc.preview.ground && doc.preview.floor && !doc.preview.shadows);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleGuides);
+        assert!(!doc.preview.ground && !doc.preview.floor);
+        assert!(doc.particle_toolbar_state().floor);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleGround);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleGuides);
+        assert!(!doc.preview.ground && doc.preview.floor && !doc.preview.shadows);
+    }
+
+    #[test]
     fn mixed_document_has_one_clock_for_toolbar_seek_step_and_reset() {
         let definition = cell_3d::asset::AssetDocument::new(cell_3d::asset::AssetData::Effect(
             crate::effect_preview::tests::mixed_effect(),
@@ -1267,9 +1374,14 @@ mod tests {
         .unwrap();
         let (_, mut doc) = EffectDocument::new();
         doc.active = true;
-        doc.preview
-            .set_source(crate::effect_preview::tests::reference_fixture())
-            .unwrap();
+        let snapshot = crate::effect_preview::tests::reference_fixture();
+        let version = EffectAuthorVersion {
+            project: snapshot.project,
+            asset: snapshot.root.asset,
+            project_revision: snapshot.project_revision,
+            author_revision: 1,
+        };
+        doc.preview.set_source(snapshot).unwrap();
         doc.preview
             .sample(cell_3d::runtime::TimeSample::from_ticks(137.5, 0).unwrap())
             .unwrap();
@@ -1295,6 +1407,18 @@ mod tests {
         })));
         doc.set_particle_gizmo(&mut ui, None);
         assert!(doc.preview.drawn_gizmo.is_none());
+        doc.begin_transform_handoff(version);
+        doc.retire_particle_preview(None);
+        assert!(!doc.preview.is_ready());
+        crate::preview_resource_frame::settle(&context, images, |frame| {
+            doc.encode(&ui, frame);
+            assert!(
+                frame.images.get(doc.image).is_some(),
+                "pending move must preserve the last frame"
+            );
+            assert!(frame.images.get(doc.thumbnail).is_none());
+            Ok(true)
+        });
         doc.retire_particle_preview(Some("无权读取贴图".into()));
         crate::preview_resource_frame::settle(&context, images, |frame| {
             doc.encode(&ui, frame);

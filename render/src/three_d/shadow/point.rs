@@ -138,6 +138,14 @@ impl ShadowPlan {
         })
     }
 
+    pub fn shades_scene(&self) -> bool {
+        !self.points.is_empty()
+            || self
+                .directional
+                .as_ref()
+                .is_some_and(|p| p.uniform.params[3] > 0.)
+    }
+
     pub fn drop_smoke(&mut self) {
         self.smoke.clear();
         self.maps.smoke = 0;

@@ -264,6 +264,11 @@ pub struct FireCollider {
     pub position: [f32; 3],
     /// XYZ 欧拉角，单位为度。
     pub rotation: [f32; 3],
+    #[serde(
+        default = "collider_unit_scale",
+        skip_serializing_if = "is_unit_collider_scale"
+    )]
+    pub scale: [f32; 3],
     pub shape: FireColliderShape,
 }
 
@@ -271,7 +276,35 @@ pub struct FireCollider {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FireColliderShape {
     Sphere { radius: f32 },
+    Ellipsoid { radii: [f32; 3] },
     Box { size: [f32; 3] },
+}
+
+fn collider_unit_scale() -> [f32; 3] {
+    [1.; 3]
+}
+fn is_unit_collider_scale(scale: &[f32; 3]) -> bool {
+    *scale == collider_unit_scale()
+}
+
+impl FireCollider {
+    /// Bake scale into the analytic primitive once, before applying the rigid pose.
+    pub fn effective_shape(&self) -> FireColliderShape {
+        use FireColliderShape::*;
+        let scaled = |v: [f32; 3]| std::array::from_fn(|i| v[i] * self.scale[i]);
+        match self.shape {
+            Sphere { radius } if self.scale == [self.scale[0]; 3] => Sphere {
+                radius: radius * self.scale[0],
+            },
+            Sphere { radius } => Ellipsoid {
+                radii: scaled([radius; 3]),
+            },
+            Ellipsoid { radii } => Ellipsoid {
+                radii: scaled(radii),
+            },
+            Box { size } => Box { size: scaled(size) },
+        }
+    }
 }
 
 impl FireSimulationDefinition {

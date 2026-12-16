@@ -72,6 +72,7 @@ enum Group {
     Collider,
     ColliderBox,
     ColliderSphere,
+    ColliderEllipsoid,
 }
 
 struct Builder<'a> {
@@ -280,8 +281,6 @@ impl Builder<'_> {
     fn collider(&mut self, root: &mut eui::VBox) {
         use FireField::*;
         let mut body = inspector_vbox();
-        self.vector(&mut body, "位置", ColliderPosition, -100., 100., 0.01);
-        self.vector(&mut body, "旋转（度）", ColliderRotation, -360., 360., 1.);
         self.select(&mut body, "碰撞形状", Control::ColliderShape);
         let mut size = inspector_vbox();
         self.vector(&mut size, "尺寸", ColliderSize, 0.01, 64., 0.01);
@@ -289,6 +288,9 @@ impl Builder<'_> {
         let mut radius = inspector_vbox();
         self.scalar(&mut radius, "半径", ColliderRadius, 0.01, 32., 0.01);
         self.group(&mut body, Group::ColliderSphere, radius);
+        let mut radii = inspector_vbox();
+        self.vector(&mut radii, "三轴半径", ColliderRadii, 0.01, 32., 0.01);
+        self.group(&mut body, Group::ColliderEllipsoid, radii);
         let mut panel = inspector_collapse();
         section(&mut panel, "collider", "碰撞体", body, true);
         self.group(root, Group::Collider, panel);
@@ -661,6 +663,9 @@ impl Group {
             (Self::ColliderBox, Some(Collider(c))) => {
                 matches!(c.shape, FireColliderShape::Box { .. })
             }
+            (Self::ColliderEllipsoid, Some(Collider(c))) => {
+                matches!(c.shape, FireColliderShape::Ellipsoid { .. })
+            }
             (Self::ColliderSphere, Some(Collider(c))) => {
                 matches!(c.shape, FireColliderShape::Sphere { .. })
             }
@@ -749,8 +754,10 @@ impl Control {
     fn independent_value(self, kind: &FireObjectKind) -> Option<(&'static [&'static str], usize)> {
         match (self, kind) {
             (Self::ColliderShape, FireObjectKind::Collider(c)) => Some((
-                &["盒体", "球体"],
-                usize::from(matches!(c.shape, FireColliderShape::Sphere { .. })),
+                &["盒体", "球体", "椭球体"],
+                ops::ColliderPrimitive::ALL
+                    .iter()
+                    .position(|p| *p == ops::ColliderPrimitive::from_shape(c.shape))?,
             )),
             (Self::ForceKind, FireObjectKind::Force(f)) => {
                 Some((&FORCE_KINDS, force_index(f.field)))
@@ -759,33 +766,44 @@ impl Control {
         }
     }
 
-    fn edit_independent(self, kind: &mut FireObjectKind, next: usize) -> bool {
+    fn edit_independent(self, kind: &mut FireObjectKind, next: usize) -> Result<bool, String> {
         let Some((labels, current)) = self.independent_value(kind) else {
-            return false;
+            return Ok(false);
         };
         if next == current || next >= labels.len() {
-            return false;
+            return Ok(false);
         }
         match kind {
             FireObjectKind::Collider(c) => {
-                c.shape = match c.shape {
-                    FireColliderShape::Sphere { radius } => FireColliderShape::Box {
-                        size: [radius * 2.; 3],
+                use FireColliderShape::*;
+                // 只换算局部尺寸。盒体与椭球保留三轴比例，球体取最大半径。
+                let radii = match c.shape {
+                    Sphere { radius } => [radius; 3],
+                    Box { size } => size.map(|v| (v * 0.5).max(0.01)),
+                    Ellipsoid { radii } => radii,
+                };
+                let mut candidate = *c;
+                candidate.shape = match ops::ColliderPrimitive::ALL[next] {
+                    ops::ColliderPrimitive::Box => Box {
+                        size: radii.map(|v| v * 2.),
                     },
-                    FireColliderShape::Box { size } => FireColliderShape::Sphere {
-                        radius: (size.into_iter().fold(0., f32::max) * 0.5).max(0.01),
+                    ops::ColliderPrimitive::Sphere => Sphere {
+                        radius: radii.into_iter().fold(0., f32::max),
                     },
-                }
+                    ops::ColliderPrimitive::Ellipsoid => Ellipsoid { radii },
+                };
+                candidate.validate().map_err(|e| e.to_string())?;
+                *c = candidate;
             }
             FireObjectKind::Force(f) => {
                 let Some(field) = force_preset(next) else {
-                    return false;
+                    return Ok(false);
                 };
                 f.field = field;
             }
-            _ => return false,
+            _ => return Ok(false),
         }
-        true
+        Ok(true)
     }
 
     fn edit(
@@ -836,7 +854,7 @@ impl Control {
                 (Self::EmitterShape, Emitter(e)) => e.shape = SHAPES[next],
                 (Self::Scope, Force(f)) => f.targets = flag.then(Vec::new),
                 (Self::ColliderShape | Self::ForceKind, kind) => {
-                    return Ok(self.edit_independent(kind, next));
+                    return self.edit_independent(kind, next);
                 }
                 _ => return Ok(false),
             }
@@ -901,9 +919,13 @@ impl ParticleInspector {
         })
     }
 
-    pub fn create_collider(&mut self, ui: &mut DeclarativeUi, is_sphere: bool) -> bool {
+    pub fn create_collider(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        kind: ops::ColliderPrimitive,
+    ) -> bool {
         self.change_structure(ui, |asset, _| {
-            ops::add_collider(asset, is_sphere).map(ParticleSelection::Collider)
+            ops::add_collider(asset, kind).map(ParticleSelection::Collider)
         })
     }
 
@@ -1162,12 +1184,12 @@ impl ParticleInspector {
                 let Some(item) = asset.colliders.get_mut(index) else {
                     return;
                 };
-                Ok(control.edit_independent(&mut item.kind, next))
+                control.edit_independent(&mut item.kind, next)
             } else if let Some(index) = independent {
                 let Some(force) = asset.force_fields.get_mut(index) else {
                     return;
                 };
-                Ok(control.edit_independent(&mut force.object.kind, next))
+                control.edit_independent(&mut force.object.kind, next)
             } else {
                 let Some((i, object)) = target else { return };
                 if control == Control::Mode {

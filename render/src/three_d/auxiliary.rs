@@ -167,7 +167,8 @@ impl StaticSceneRenderer {
         let transmission = (family == 2 && variant & 16 != 0 && variant & 32 == 0)
             .then(|| self.transmission_shared())
             .transpose()?;
-        let shadow = (family == 2 && variant & 8 != 0 && variant & 16 == 0)
+        let shadow = ((family == 2 && variant & 8 != 0 && variant & 16 == 0)
+            || (family == 6 && variant == 2))
             .then(|| self.shadow_shared())
             .transpose()?;
         let _transaction = self.resources.allocation_transaction();
@@ -202,6 +203,7 @@ impl StaticSceneRenderer {
                         &self.device,
                         &self.environment_layout,
                         variant == 0,
+                        shadow.as_ref().map(|s| &s.layout),
                     ),
                     7 => super::studio_environment::background_pipeline(
                         &self.device,

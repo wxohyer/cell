@@ -724,3 +724,95 @@ async fn rigid_pose_changes_only_accepted_transforms_and_rejects_partial_updates
 fn rigid_pose_changes_only_accepted_transforms_and_rejects_partial_updates_native() {
     pollster::block_on(rigid_pose_changes_only_accepted_transforms_and_rejects_partial_updates());
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn studio_floor_shadow() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let output = target(&ctx);
+    let mut f = fixture();
+    f.projection.lights.clear();
+    f.projection.draws.remove(0);
+    // A floating horizontal triangle viewed from above. Its projection lies
+    // beyond the fitted shadow far plane. No floor geometry or scene light.
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    f.projection.draws[0].world = Affine3d::from_scale_rotation_translation(
+        [0.5; 3],
+        [-half, 0., 0., half],
+        [0.35, 0.95, 0.2],
+    );
+    let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+    renderer.update(&f.projection, &f.source).unwrap();
+    let mut view = StaticSceneView::new(&renderer, Default::default());
+    let camera = StaticCamera {
+        view_projection: [
+            [1., 0., 0., 0.],
+            [0., 0., -0.2, 0.],
+            [0., -1., 0., 0.],
+            [0., 0., 0.25, 1.],
+        ],
+        origin: [0.; 3],
+        forward: [0., -1., 0.],
+    };
+    let env = StaticEnvironment {
+        grid: false,
+        sky: false,
+        studio_shadows: true,
+        ..StaticEnvironment::editor(math::Vec2::new(WIDTH as f32, HEIGHT as f32), 2.)
+    };
+    let estimate = renderer
+        .estimated_dynamic_upload_bytes(&view, Some(&env), None)
+        .unwrap();
+    let encode = |renderer: &StaticSceneRenderer, view: &mut StaticSceneView, enabled| {
+        let mut commands = encoder(&ctx);
+        let settings = StaticEnvironment {
+            studio_shadows: enabled,
+            ..env
+        };
+        renderer
+            .encode_with_environment(view, &mut commands, &output, camera, [0.; 4], &settings)
+            .unwrap();
+        let buffer = copy(&ctx, &mut commands, &output);
+        let mut pins = ctx.device_resources().new_frame().unwrap();
+        renderer.pin_frame(&mut pins).unwrap();
+        view.pin_frame(&mut pins).unwrap();
+        ctx.device_resources()
+            .submit_tracked(commands.finish(), pins)
+            .unwrap();
+        buffer
+    };
+    let plain = read(&ctx, encode(&renderer, &mut view, false)).await;
+    let shadow = read(&ctx, encode(&renderer, &mut view, true)).await;
+    assert_eq!(view.stats().shadow_draw_calls, 1);
+    assert!(view.stats().shadow_upload_bytes > 0);
+    assert!(estimate >= view.stats().shadow_upload_bytes + view.stats().dynamic_upload_bytes);
+    assert_eq!(view.shadow_status(), DirectionalShadowStatus::Disabled);
+    assert_eq!(at(&plain, 28, 33)[3], 0);
+    assert!((120..=160).contains(&at(&shadow, 28, 33)[3]));
+    let mut opaque = 0;
+    for (before, after) in plain.chunks_exact(4).zip(shadow.chunks_exact(4)) {
+        if before[3] == 255 {
+            assert_eq!(before, after, "the reference model must retain its shading");
+            opaque += 1;
+        }
+    }
+    assert!(opaque > 250);
+    assert_eq!(at(&shadow, 1, 1)[3], 0);
+    assert!(
+        shadow.chunks_exact(4).any(|p| (2..120).contains(&p[3])),
+        "soft edge"
+    );
+    assert_eq!(read(&ctx, encode(&renderer, &mut view, false)).await, plain);
+    assert_eq!(view.stats().shadow_bytes, 0);
+    f.projection.draws[0].cast_shadows = false;
+    renderer.update(&f.projection, &f.source).unwrap();
+    assert_eq!(read(&ctx, encode(&renderer, &mut view, true)).await, plain);
+    assert!(!view.graph_pass_names().contains(&"ShadowDepth"));
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn studio_floor_shadow_native() {
+    pollster::block_on(studio_floor_shadow());
+}

@@ -1373,7 +1373,7 @@ mod author_tests {
             unreachable!()
         };
         let target = ForceEmitter::Particle(effect.emitter(0).unwrap().id.clone());
-        let index = ops::add_collider(&mut effect, true).unwrap();
+        let index = ops::add_collider(&mut effect, ops::ColliderPrimitive::Sphere).unwrap();
         effect.set_collider_selected(index, target, true).unwrap();
         let group = encode_effect_shell_group(asset, &effect).unwrap();
         let reopened = decode_effect_shell_group(asset, &group).unwrap();

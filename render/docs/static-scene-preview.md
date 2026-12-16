@@ -150,8 +150,12 @@ tie排序保留，临时灯组使用输入顺序。实际Metal回归覆盖朝向
 `encode_with_environment` 可选绘制程序化天空与参考网格；旧 `encode` 保持无环境行为。
 `StaticEnvironment` 不读作者文档，网格支持 XZ/XY/YZ 参考平面；`blueprint_editor` 按观察距离和逻辑视口
 选择连续层级参考，三档固定世界格距平滑交接。解析像素覆盖、逐方向屏幕密度淡出与独立坐标轴
-的合同见[编辑器网格过滤](editor-grid-filtering.md)。天空不是 IBL，参考网格不是不透明地板。绘制顺序为天空、opaque/mask、深度测试但不写
-深度的网格、原有排序 Blend；相交透明模型仍采用已有近似排序合同。
+的合同见[编辑器网格过滤](editor-grid-filtering.md)。`plane_fill` 默认关闭，独立于网格线和坐标轴。
+特效编辑器的透视视口在 XZ 平面显式开启 `studio`，使用观察中心附近的柔光、随视角和距离淡出的低对比度网格。
+`studio_shadows` 控制参考模型在该平面的投影，独立于填色和网格。优先复用方向阴影图，无主光时使用只供参考平面采样的方向深度图，预算不足时保留无阴影画面。两项默认关闭。特效视口通过 `axes` 单独控制坐标轴，其余视口默认沿用坐标轴跟随网格的行为。
+填色和网格在同一次
+绘制中合成，位于 opaque/mask 之后、排序 Blend 之前，均不写深度，因此不会裁剪后续的粒子与烟火。
+天空只提供背景，IBL 由工作室环境提供。相交透明模型仍采用已有近似排序合同。
 
 环境 uniform 独立于模型相机，使用 encoder 顺序上传；`StaticViewStats` 的
 `environment_draw_calls` / `environment_upload_bytes` 单独计账，模型实例、三角形与资源上传计数

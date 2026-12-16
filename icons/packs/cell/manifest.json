@@ -5477,6 +5477,38 @@
       "license": "Cell-owned"
     },
     {
+      "name": "resources/mesh-ellipsoid",
+      "category": "resources",
+      "tags": [
+        "scene",
+        "collider",
+        "mesh"
+      ],
+      "description": "Ellipsoid Collider",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/mesh-ellipsoid.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/mesh-ellipsoid.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "resources/camera-orbit",
       "category": "resources",
       "tags": [

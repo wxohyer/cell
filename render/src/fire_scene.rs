@@ -233,7 +233,8 @@ pub fn build_scene_with_ignition(
                 }
             }
             FireObjectKind::Collider(value) => {
-                let shape = match value.shape {
+                let shape = match value.effective_shape() {
+                    FireColliderShape::Ellipsoid { radii } => AnalyticCollider::Ellipsoid { radii },
                     FireColliderShape::Box { size } => AnalyticCollider::Box { size },
                     FireColliderShape::Sphere { radius } => AnalyticCollider::Sphere { radius },
                 };
@@ -374,6 +375,47 @@ mod tests {
     }
 
     #[test]
+    fn scaled_ellipsoid_retains_rotation_and_emitter_binding() {
+        let mut definition = FireSimulationDefinition::default();
+        let emitter = definition.objects[0].id.clone();
+        definition.objects.push(FireObject::new(
+            LocalId::new("ellipsoid").unwrap(),
+            "椭球碰撞体",
+            FireObjectKind::Collider(FireCollider {
+                shape: FireColliderShape::Ellipsoid {
+                    radii: [0.25, 0.5, 1.],
+                },
+                scale: [2., 0.5, 1.5],
+                position: [1., 2., 3.],
+                rotation: [0., 0., 90.],
+            }),
+        ));
+        definition.objects.push(FireObject::new(
+            LocalId::new("force").unwrap(),
+            "局部力场",
+            FireObjectKind::Force(FireForce {
+                field: FireForceField::Radial {
+                    center: [0.; 3],
+                    radius: 2.,
+                    strength: 1.,
+                },
+                targets: Some(vec![emitter]),
+            }),
+        ));
+        let scene = build_scene(&definition, 42).unwrap();
+        assert_eq!(scene.force_targets(3), Some([1].as_slice()));
+        assert_eq!(
+            scene.collider(2).unwrap().analytic_shape(),
+            Some(AnalyticCollider::Ellipsoid {
+                radii: [0.5, 0.25, 1.5]
+            })
+        );
+        let pose = scene.object_pose(2).unwrap();
+        assert_eq!(pose.position, [1., 2., 3.]);
+        assert!((pose.rotation.unwrap()[2] - 90.).abs() < 1e-5);
+    }
+
+    #[test]
     fn rotated_emission_uses_local_velocity_and_collider_pose_is_preserved() {
         let mut definition = FireSimulationDefinition::default();
         definition.objects[0].kind = FireObjectKind::Emitter(FireEmitter {
@@ -389,6 +431,7 @@ mod tests {
                 shape: FireColliderShape::Sphere { radius: 0.5 },
                 position: [1.0, 2.0, 3.0],
                 rotation: [0.0, 45.0, 0.0],
+                ..Default::default()
             }),
         ));
         let scene = build_scene(&definition, 42).unwrap();

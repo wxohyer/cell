@@ -4,8 +4,8 @@ use crate::ui::{
 };
 use asset_preview::particle_editor::ParticleSelection;
 use cell_3d::effects::{
-    CollisionResponse, EffectResourceSource, FireForceField, FireObjectKind, ForceEmitter,
-    ResourceKind,
+    CollisionResponse, EffectResourceSource, EffectTransform, FireForceField, FireObjectKind,
+    ForceEmitter, ResourceKind, ops::ColliderPrimitive,
 };
 
 fn wait(app: &mut CellEditor, step: &str, check: impl Fn(&EffectAsset) -> bool) {
@@ -50,20 +50,29 @@ fn translate(
     selection: ParticleSelection,
     position: [f64; 3],
 ) {
+    edit_pose(app, asset, selection, |pose| pose.translation = position);
+}
+
+fn edit_pose(
+    app: &mut CellEditor,
+    asset: db::AssetId,
+    selection: ParticleSelection,
+    edit: impl FnOnce(&mut EffectTransform),
+) {
     let panel = &mut app.particle_workbench.inspector;
     panel.set_selected(&mut app.declarative, selection);
     let (version, lease, a) = panel.spatial_edit_source().unwrap();
     let target = panel.transform_target(a).unwrap();
     let mut next = a.clone();
     let (mut pose, _) = target.pose(a).unwrap();
-    pose.translation = position;
+    edit(&mut pose);
     assert!(target.write_pose(&mut next, pose));
     let decision = panel
         .submit_spatial_edit(&mut app.declarative, version, lease, &next)
         .unwrap()
         .unwrap();
     app.dispatch_particle_author_decision(asset, decision);
-    wait(app, "move", |a| a == &next);
+    wait(app, "object transform", |a| a == &next);
 }
 
 fn edit_native_path(app: &mut CellEditor, effect: db::AssetId, index: usize, is_nurbs: bool) {
@@ -166,6 +175,40 @@ fn edit_native_path(app: &mut CellEditor, effect: db::AssetId, index: usize, is_
             .0,
         version
     );
+    let moved_pointer = position + Vec2::new(9., -5.);
+    for gesture in [
+        ImageViewportGestureAction::Begin { button, position },
+        ImageViewportGestureAction::Update {
+            button,
+            position: moved_pointer,
+        },
+    ] {
+        assert!(app.handle_particle_viewport_action(effect, &gesture.to_ui(lease.owner)));
+    }
+    let moved = app
+        .particle_workbench
+        .spatial_draft
+        .as_ref()
+        .unwrap()
+        .definition
+        .clone();
+    assert_ne!(moved, def);
+    assert!(
+        app.handle_particle_viewport_action(
+            effect,
+            &ImageViewportGestureAction::End {
+                button,
+                position: moved_pointer
+            }
+            .to_ui(lease.owner),
+        )
+    );
+    wait(app, "viewport control-point move", |asset| asset == &moved);
+    let panel = &app.particle_workbench.inspector;
+    assert!(panel.path_edit_mode());
+    assert!(matches!(panel.transform_target(panel.draft().unwrap()),
+        Some(ParticleTransformTarget::PathPoint { segment, point: 0, .. }) if segment == point));
+
     let local_position = if is_nurbs {
         [0., 0.25, 0.125]
     } else {
@@ -287,6 +330,80 @@ fn edit_native_path(app: &mut CellEditor, effect: db::AssetId, index: usize, is_
             point: 0,
         })
     );
+    assert!(panel.path_edit_mode());
+    press(app, input::UiInputKey::Tab);
+    let panel = &app.particle_workbench.inspector;
+    assert!(!panel.path_edit_mode());
+    assert_eq!(panel.selected(), &ParticleSelection::Path(index));
+    assert_eq!(panel.draft(), Some(&candidate));
+}
+
+fn verify_particle_solo(app: &mut CellEditor, model_index: usize) {
+    let panel = &app.particle_workbench.inspector;
+    let (_, lease, asset) = panel.spatial_edit_source().unwrap();
+    let asset = asset.clone();
+    let tree = app.particle_workbench.hierarchy.tree_id();
+    let model = ParticleSelection::Resource(model_index);
+    let curve = ParticleSelection::Path(0);
+    let emitter = ParticleSelection::Emitter(0);
+    let original = app.particle_workbench.visibility.clone();
+    let visibility = &mut app.particle_workbench.visibility;
+    visibility
+        .hidden_models
+        .insert(asset.resources[model_index].id.clone());
+    visibility.hidden_paths.insert(asset.paths[0].id.clone());
+    let hidden = visibility.clone();
+    let slash = |app: &mut CellEditor| {
+        let mut input = input::UiInputCollector::default();
+        input.key_input(input::UiInputKey::Character("/".into()), true, false);
+        assert!(app.handle_particle_curve_shortcuts(&input.next_frame_with_delta(None, 0.)));
+    };
+    for (focus, selection, other) in [(lease.owner, &model, &curve), (tree, &curve, &model)] {
+        app.particle_workbench
+            .inspector
+            .set_selected(&mut app.declarative, selection.clone());
+        app.sync_particle_workbench();
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .request_focus(focus);
+        pump(app);
+        assert_eq!(
+            app.declarative.runtime().scene().focused_widget(),
+            Some(focus)
+        );
+        assert!(
+            !app.particle_workbench
+                .visibility
+                .is_visible(selection, selection, &asset)
+        );
+        assert!(
+            app.particle_workbench
+                .visibility
+                .is_visible(&emitter, selection, &asset)
+        );
+        slash(app);
+        let solo = &app.particle_workbench.visibility;
+        assert!(solo.solo);
+        assert!(solo.is_visible(selection, selection, &asset));
+        assert!(!solo.is_visible(other, selection, &asset));
+        assert!(!solo.is_visible(&emitter, selection, &asset));
+        slash(app);
+        assert_eq!(app.particle_workbench.visibility, hidden);
+        assert!(
+            !app.particle_workbench
+                .visibility
+                .is_visible(selection, selection, &asset)
+        );
+        assert!(
+            app.particle_workbench
+                .visibility
+                .is_visible(&emitter, selection, &asset)
+        );
+        assert_eq!(app.particle_workbench.inspector.draft(), Some(&asset));
+    }
+    app.particle_workbench.visibility = original;
+    app.sync_particle_workbench();
 }
 
 fn select_viewport_resources(app: &mut CellEditor, asset: db::AssetId, model_index: usize) {
@@ -422,6 +539,7 @@ fn select_viewport_resources(app: &mut CellEditor, asset: db::AssetId, model_ind
 fn particle_acceptance_engine() {
     let (path, mut app, model, texture, effect) = fresh_effect_project();
     wait(&mut app, "fresh", |_| true);
+    verify_overlay_menu(&mut app);
     let contains = |a: &EffectAsset, id| {
         a.resources.iter().any(
             |r| matches!(&r.source,EffectResourceSource::Asset(reference) if reference.asset==id),
@@ -469,9 +587,15 @@ fn particle_acceptance_engine() {
         assert!(!panel.path_edit_mode());
     }
     let systems = panel.draft().unwrap().systems.clone();
-    for sphere in [false, true] {
-        assert!(panel.create_collider(&mut app.declarative, sphere));
+    for (index, kind) in ColliderPrimitive::ALL.into_iter().enumerate() {
+        assert!(panel.create_collider(&mut app.declarative, kind));
+        assert_eq!(panel.selected(), &ParticleSelection::Collider(index));
     }
+    assert!(panel.add_anchor(&mut app.declarative));
+    let anchor = panel.selected().clone();
+    let ParticleSelection::Anchor(anchor_index) = anchor else {
+        panic!("new anchor must be selected");
+    };
     assert!(panel.create_force(&mut app.declarative, 2));
     let field = panel.selected().clone();
     assert_eq!(panel.draft().unwrap().systems, systems);
@@ -490,12 +614,13 @@ fn particle_acceptance_engine() {
         );
     }
     let emitter = ForceEmitter::Particle(panel.draft().unwrap().emitter(0).unwrap().id.clone());
-    assert!(!panel.draft().unwrap().collider_selected(0, &emitter));
-    assert!(!panel.draft().unwrap().collider_selected(1, &emitter));
+    let bindings = |asset: &EffectAsset| [0, 1, 2].map(|i| asset.collider_selected(i, &emitter));
+    assert_eq!(bindings(panel.draft().unwrap()), [false; 3]);
     for (index, checked, expected) in [
-        (0, true, [true, false]),
-        (1, true, [true, true]),
-        (0, false, [false, true]),
+        (0, true, [true, false, false]),
+        (1, true, [true, true, false]),
+        (2, true, [true, true, true]),
+        (0, false, [false, true, true]),
     ] {
         let checkbox = panel.collider_checkbox(index).unwrap();
         panel.action(
@@ -503,14 +628,7 @@ fn particle_acceptance_engine() {
             &UiAction::new(checkbox, eui::UiActionKind::ValueChanged)
                 .with_value(eui::UiActionValue::Bool(checked)),
         );
-        let draft = panel.draft().unwrap();
-        assert_eq!(
-            [
-                draft.collider_selected(0, &emitter),
-                draft.collider_selected(1, &emitter)
-            ],
-            expected,
-        );
+        assert_eq!(bindings(panel.draft().unwrap()), expected);
     }
     assert_eq!(panel.draft().unwrap().systems, systems);
     let response = panel.collision_response_select().unwrap();
@@ -545,14 +663,18 @@ fn particle_acceptance_engine() {
     let systems = draft.systems.clone();
     let decision = panel.apply(&mut app.declarative).unwrap();
     app.dispatch_particle_author_decision(effect, decision);
-    wait(&mut app, "create Bézier, NURBS Path and vortex", |a| {
-        a.paths.len() == 2
-            && a.colliders.len() == 2
-            && !a.collider_selected(0, &emitter)
-            && a.collider_selected(1, &emitter)
-            && a.force_fields.len() == 1
-            && a.systems == systems
-    });
+    wait(
+        &mut app,
+        "create paths, colliders, anchor and vortex",
+        |a| {
+            a.paths.len() == 2
+                && a.colliders.len() == 3
+                && a.anchors.get(anchor_index).is_some()
+                && bindings(a) == [false, true, true]
+                && a.force_fields.len() == 1
+                && a.systems == systems
+        },
+    );
     edit_native_path(&mut app, effect, 0, false);
     edit_native_path(&mut app, effect, 1, true);
     translate(&mut app, effect, field.clone(), [1., 2., 3.]);
@@ -562,6 +684,25 @@ fn particle_acceptance_engine() {
         ParticleSelection::Collider(0),
         [0.5, 1., 0.25],
     );
+    let scale = [1.5, 0.75, 2.];
+    let ellipsoid_position = [-0.5, 1., 0.25];
+    edit_pose(&mut app, effect, ParticleSelection::Collider(2), |pose| {
+        pose.translation = ellipsoid_position;
+        pose.scale = scale;
+    });
+    edit_pose(&mut app, effect, ParticleSelection::Path(0), |pose| {
+        pose.scale = scale;
+    });
+    let anchor_position = [0.5, 0.25, -0.125];
+    edit_pose(
+        &mut app,
+        effect,
+        ParticleSelection::Anchor(anchor_index),
+        |pose| {
+            pose.translation = anchor_position;
+            pose.scale = scale;
+        },
+    );
     let edited = app.particle_workbench.inspector.draft().unwrap().clone();
     use cell_3d::effects::FireColliderShape;
     assert!(
@@ -570,7 +711,19 @@ fn particle_acceptance_engine() {
     assert!(
         matches!(&edited.colliders[1].kind,FireObjectKind::Collider(c) if matches!(c.shape,FireColliderShape::Sphere{..}))
     );
+    let FireObjectKind::Collider(ellipsoid) = &edited.colliders[2].kind else {
+        panic!("the third collider must be an ellipsoid");
+    };
+    assert!(
+        matches!(ellipsoid.shape, FireColliderShape::Ellipsoid { radii } if radii.iter().all(|&radius| radius > 0.))
+    );
+    assert_eq!(ellipsoid.position, ellipsoid_position.map(|v| v as f32));
+    assert_eq!(ellipsoid.scale, scale.map(|v| v as f32));
     assert_eq!(edited.paths[0].transform.translation, [0.25, 0.5, 0.75]);
+    assert_eq!(edited.paths[0].transform.scale, scale);
+    let anchor_pose = edited.anchors[anchor_index].preview_transform;
+    assert_eq!(anchor_pose.translation, anchor_position);
+    assert_eq!(anchor_pose.scale, scale);
     assert_eq!(edited.paths[1].transform.translation, [0.5, 0.125, -0.25]);
     let ParticleSelection::Force(i) = field else {
         panic!()
@@ -586,6 +739,7 @@ fn particle_acceptance_engine() {
             .count(),
         1
     );
+    verify_particle_solo(&mut app, model_index);
     select_viewport_resources(&mut app, effect, model_index);
     save(&mut app);
     drop(app);
@@ -594,8 +748,7 @@ fn particle_acceptance_engine() {
         a == &edited
     });
     let reopened = app.particle_workbench.inspector.draft().unwrap();
-    assert!(!reopened.collider_selected(0, &emitter));
-    assert!(reopened.collider_selected(1, &emitter));
+    assert_eq!(bindings(reopened), [false, true, true]);
     assert_eq!(
         reopened.emitter(0).unwrap().collision.response,
         CollisionResponse::Bounce
@@ -620,4 +773,74 @@ fn particle_acceptance_engine() {
             .texture_preview_image()
             .is_some()
     );
+}
+
+fn verify_overlay_menu(app: &mut CellEditor) {
+    use eui_winit::EuiApplication;
+    let toolbar = app.editor_titlebar.as_ref().unwrap().0;
+    let scene = app.declarative.runtime().scene();
+    let id = scene
+        .with_widget(toolbar, |w| {
+            w.as_any()
+                .downcast_ref::<crate::titlebar_toolbar::TitlebarToolbar>()
+                .unwrap()
+                .action_id(PrimaryAction::ParticleOptions)
+                .unwrap()
+        })
+        .unwrap();
+    let button = scene.with_widget(id, |w| w.bounds()).unwrap();
+    let click = |app: &mut CellEditor, point: Vec2| {
+        let mut input = input::UiInputCollector::default();
+        input.pointer_moved(point);
+        let size = Vec2::new(1440., 1000.);
+        for down in [true, false] {
+            if down {
+                input.primary_pressed();
+            } else {
+                input.primary_released();
+            }
+            let frame = app.update(&input.next_frame_with_delta(None, 0.), size);
+            app.process_frame(frame, size);
+        }
+        pump(app);
+    };
+    let popup = |app: &CellEditor| {
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |w| {
+                w.as_overlay()
+                    .unwrap()
+                    .overlay_descriptor()
+                    .map(|d| d.bounds)
+            })
+            .unwrap()
+    };
+    click(app, (button.min + button.max) * 0.5);
+    let bounds = popup(app).expect("overlay options open");
+    let style = eui::MenuStyle::from_theme(&eui::Theme::default());
+    let mut expected = [true; 4];
+    for index in [0, 1, 2, 3, 1, 2, 3, 0] {
+        let y = style.padding.y
+            + style.item_height * 0.5
+            + index as f32 * (style.item_height + style.item_spacing);
+        click(app, bounds.min + Vec2::new(42., y));
+        expected[index] = !expected[index];
+        let state = app
+            .editor_documents
+            .active_effect()
+            .unwrap()
+            .particle_toolbar_state();
+        assert_eq!(
+            [state.ground, state.floor, state.shadows, state.axes],
+            expected
+        );
+        assert!(
+            popup(app).is_some(),
+            "toggling a layer leaves the menu open"
+        );
+    }
+    click(app, bounds.min - Vec2::new(20., 0.));
+    assert!(popup(app).is_none());
+    eprintln!("passed independent grid, floor, shadow and axis toggles");
 }

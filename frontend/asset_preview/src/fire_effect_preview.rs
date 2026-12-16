@@ -947,7 +947,7 @@ mod tests {
     fn collider_groups_share_view_controls_but_reuse_only_matching_emitter_fields() {
         let mut asset = ops::ParticlePreset::Fountain.build("独立碰撞预览");
         let index = ops::add_system(&mut asset, ops::SystemTemplate::FireSimulation).unwrap();
-        let collider = ops::add_collider(&mut asset, true).unwrap();
+        let collider = ops::add_collider(&mut asset, ops::ColliderPrimitive::Sphere).unwrap();
         let system = &mut asset.systems[index];
         let id = system.id.clone();
         let fire = system.fire_mut().unwrap();

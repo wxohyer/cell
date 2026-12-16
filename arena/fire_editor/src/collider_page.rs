@@ -70,9 +70,11 @@ impl ColliderPage {
                 .as_any_mut()
                 .downcast_mut::<Select>()
                 .expect("碰撞形状选项");
-            select.set_selected(
-                shape.map(|shape| usize::from(matches!(shape, AnalyticCollider::Sphere { .. }))),
-            );
+            select.set_selected(match shape {
+                Some(AnalyticCollider::Box { .. }) => Some(0),
+                Some(AnalyticCollider::Sphere { .. }) => Some(1),
+                Some(AnalyticCollider::Ellipsoid { .. }) | None => None,
+            });
         });
         for (id, visible) in [
             (
@@ -103,7 +105,7 @@ impl ColliderPage {
                 }
             }
             Some(AnalyticCollider::Sphere { radius }) => set_number(scene, self.radius, radius),
-            None => {}
+            Some(AnalyticCollider::Ellipsoid { .. }) | None => {}
         }
     }
 

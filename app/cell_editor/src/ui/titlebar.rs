@@ -55,6 +55,7 @@ impl CellEditor {
                     )),
             selected,
             icon_only: false,
+            overlays: None,
             visible: true,
             group: ToolbarGroup::Runtime,
         };
@@ -817,31 +818,38 @@ impl CellEditor {
                         ),
                         item(
                             PrimaryAction::ParticleGuides,
-                            "辅助线",
-                            "cell/widgets/frame",
+                            "显示视图叠加层",
+                            "",
                             visible,
                             tb.guides,
                             true,
                             ToolbarGroup::View,
                         ),
-                        item(
-                            PrimaryAction::ParticleGround,
-                            "地面网格",
-                            "cell/editor/design",
-                            visible,
-                            tb.ground,
-                            true,
-                            ToolbarGroup::View,
-                        ),
-                        item(
-                            PrimaryAction::ParticleWhiteBg,
-                            "白色背景",
-                            "cell/editor/preview",
-                            visible,
-                            tb.white_background,
-                            true,
-                            ToolbarGroup::View,
-                        ),
+                        {
+                            let mut options = item(
+                                PrimaryAction::ParticleOptions,
+                                "视图叠加层选项",
+                                "cell/navigation/chevron-down",
+                                visible,
+                                false,
+                                true,
+                                ToolbarGroup::View,
+                            );
+                            let v = &self.particle_workbench.visibility;
+                            options.overlays = Some([
+                                tb.ground,
+                                tb.floor,
+                                tb.shadows,
+                                tb.axes,
+                                !v.hide_emitters,
+                                !v.hide_colliders,
+                                !v.hide_curves,
+                                !v.hide_forces,
+                                !v.hide_anchors,
+                                tb.white_background,
+                            ]);
+                            options
+                        },
                         item(
                             PrimaryAction::ParticleFitView,
                             "重置视角",
@@ -1140,10 +1148,10 @@ impl CellEditor {
                 }
                 Some(
                     EditorKind::Blueprint
-                        | EditorKind::Ui
-                        | EditorKind::Scene
-                        | EditorKind::Prefab
-                        | EditorKind::Effect,
+                    | EditorKind::Ui
+                    | EditorKind::Scene
+                    | EditorKind::Prefab
+                    | EditorKind::Effect,
                 ) => {
                     self.blueprint_views.set_zoom_factor(factor);
                     self.blueprint_views
@@ -1152,6 +1160,17 @@ impl CellEditor {
                 _ => {}
             }
             self.sync_editor_titlebar();
+            return true;
+        }
+        if let ToolbarCommand::ToggleOverlay(option) = command {
+            if current
+                .actions
+                .iter()
+                .any(|a| a.action == PrimaryAction::ParticleOptions && a.visible && a.enabled)
+            {
+                self.toggle_particle_overlay(option);
+                self.sync_editor_titlebar();
+            }
             return true;
         }
         if let ToolbarCommand::SetCanvasSize(mode) = command {
@@ -1390,8 +1409,7 @@ impl CellEditor {
             | PrimaryAction::ParticleRedo
             | PrimaryAction::ParticleCancelDraft
             | PrimaryAction::ParticleGuides
-            | PrimaryAction::ParticleGround
-            | PrimaryAction::ParticleWhiteBg
+            | PrimaryAction::ParticleOptions
             | PrimaryAction::ParticleFitView => self.handle_particle_titlebar_action(command),
         };
         if let Err(error) = result {
@@ -1415,8 +1433,7 @@ impl CellEditor {
                 ToolbarOwner::ApplicationRun { .. }
                     | ToolbarOwner::ApplicationPreparing { .. }
                     | ToolbarOwner::Document {
-                        kind:
-                            EditorKind::Ui
+                        kind: EditorKind::Ui
                             | EditorKind::Scene
                             | EditorKind::Prefab
                             | EditorKind::Effect,

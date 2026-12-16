@@ -6,7 +6,8 @@ use cell_3d::{
     effects::{
         EffectAsset, EffectFrame, EffectSystemKind, FireColliderShape, FireObjectKind,
         MAX_EFFECT_EMITTERS, MAX_EFFECT_SYSTEMS, MAX_FIRE_OBJECTS, MAX_FIRE_SYSTEMS,
-        MAX_FLUID_SYSTEMS, MAX_PARTICLES, Motion, ResourceKind, ops::SystemTemplate,
+        MAX_FLUID_SYSTEMS, MAX_PARTICLES, Motion, ResourceKind, SurfaceGeometry,
+        ops::{ColliderPrimitive, SystemTemplate},
     },
 };
 use eui::widgets::ScrollView;
@@ -18,6 +19,7 @@ use eui::{
 use math::Vec2;
 use std::collections::{BTreeSet, VecDeque};
 
+const COLLIDER_ELLIPSOID: &str = "cell/resources/mesh-ellipsoid";
 const COLLIDER_BOX: &str = "cell/resources/mesh-box";
 const COLLIDER_SPHERE: &str = "cell/resources/mesh-uv-sphere";
 const FORCE_FOLDER: &str = "cell/resources/force-field";
@@ -243,10 +245,153 @@ pub struct ParticleVisibilityFilter {
     pub hidden_emitters: BTreeSet<LocalId>,
     pub hidden_surfaces: BTreeSet<LocalId>,
     pub hidden_volumes: BTreeSet<LocalId>,
+    pub hidden_models: BTreeSet<LocalId>,
+    pub hidden_paths: BTreeSet<LocalId>,
+    pub hidden_colliders: BTreeSet<LocalId>,
     pub solo: bool,
+    // 辅助分类仅影响视口绘制与拾取，独立于对象眼睛和作品画面。
+    pub hide_emitters: bool,
+    pub hide_colliders: bool,
+    pub hide_curves: bool,
+    pub hide_forces: bool,
+    pub hide_anchors: bool,
 }
 
 impl ParticleVisibilityFilter {
+    pub fn show_all_objects(&mut self) {
+        self.solo = false;
+        self.hidden_systems.clear();
+        self.hidden_emitters.clear();
+        self.hidden_surfaces.clear();
+        self.hidden_volumes.clear();
+        self.hidden_models.clear();
+        self.hidden_paths.clear();
+        self.hidden_colliders.clear();
+    }
+
+    /// Solo follows selection and overlays the per-item eyes without rewriting them.
+    pub fn toggle_solo(&mut self) {
+        self.solo = !self.solo;
+    }
+
+    fn isolating(&self, selected: &ParticleSelection, asset: &EffectAsset) -> bool {
+        self.solo
+            && match *selected {
+                ParticleSelection::Global
+                | ParticleSelection::CurveFolder
+                | ParticleSelection::ColliderFolder
+                | ParticleSelection::ForceField => false,
+                ParticleSelection::Resource(i) => asset
+                    .resources
+                    .get(i)
+                    .is_some_and(|slot| slot.kind == ResourceKind::Model),
+                _ => true,
+            }
+    }
+
+    /// 视口辅助和对应编辑手柄共用此判定。Solo 只覆盖单项眼睛。
+    pub fn is_visible(
+        &self,
+        item: &ParticleSelection,
+        selected: &ParticleSelection,
+        asset: &EffectAsset,
+    ) -> bool {
+        use ParticleSelection::*;
+        let hidden = match *item {
+            Emitter(_) => self.hide_emitters,
+            Collider(_) | FluidBaffle(_) => self.hide_colliders,
+            Path(_) => self.hide_curves,
+            Force(_) => self.hide_forces,
+            Anchor(_) => self.hide_anchors,
+            FireObject(i, j) => asset
+                .systems
+                .get(i)
+                .and_then(|s| s.fire()?.objects.get(j))
+                .is_some_and(|o| match &o.kind {
+                    FireObjectKind::Emitter(_) => self.hide_emitters,
+                    FireObjectKind::Collider(_) => self.hide_colliders,
+                    FireObjectKind::Force(_) => self.hide_forces,
+                }),
+            _ => false,
+        };
+        !hidden && self.is_layer_visible(item, selected, asset)
+    }
+
+    fn is_layer_visible(
+        &self,
+        item: &ParticleSelection,
+        selected: &ParticleSelection,
+        asset: &EffectAsset,
+    ) -> bool {
+        use ParticleSelection::*;
+        let solo = self.isolating(selected, asset);
+        let active = item == selected;
+        match *item {
+            System(i) => self.is_system_visible(i, selected, asset),
+            Emitter(i) => asset
+                .emitter(i)
+                .is_some_and(|e| self.is_emitter_visible(&e.id, selected, asset)),
+            FireObject(i, j) => {
+                self.is_system_visible(i, selected, asset)
+                    && (!solo || active || *selected == System(i))
+                    && asset.systems[i]
+                        .fire()
+                        .and_then(|s| s.objects.get(j))
+                        .is_some_and(|o| o.enabled)
+            }
+            FluidBaffle(i) => {
+                self.is_system_visible(i, selected, asset)
+                    && asset.systems[i].fluid().is_some_and(|f| f.baffle_enabled)
+            }
+            Surface(i) => asset
+                .surfaces
+                .get(i)
+                .is_some_and(|s| self.is_surface_visible(&s.id, selected, asset)),
+            Volume(i) => asset
+                .volumes
+                .get(i)
+                .is_some_and(|v| self.is_volume_visible(&v.id, selected, asset)),
+            Resource(i) => asset.resources.get(i).is_some_and(|slot| {
+                slot.kind == ResourceKind::Model
+                    && if solo {
+                        active
+                    } else {
+                        !self.hidden_models.contains(&slot.id)
+                    }
+            }),
+            Path(i) => asset
+                .paths
+                .get(i)
+                .is_some_and(|p| self.is_path_visible(&p.id, selected, asset)),
+            Collider(i) => asset.colliders.get(i).is_some_and(|o| {
+                (active || o.enabled)
+                    && if solo {
+                        active
+                    } else {
+                        !self.hidden_colliders.contains(&o.id)
+                    }
+            }),
+            Force(i) => asset
+                .force_fields
+                .get(i)
+                .is_some_and(|f| active || (!solo && f.object.enabled)),
+            Anchor(i) => i < asset.anchors.len() && (!solo || active),
+            Global | CurveFolder | ColliderFolder | ForceField => !solo,
+        }
+    }
+
+    pub(super) fn is_path_visible(
+        &self,
+        id: &LocalId,
+        selected: &ParticleSelection,
+        asset: &EffectAsset,
+    ) -> bool {
+        if self.isolating(selected, asset) {
+            return matches!(selected,ParticleSelection::Path(i) if asset.paths.get(*i).is_some_and(|p| &p.id==id));
+        }
+        !self.hidden_paths.contains(id)
+    }
+
     pub fn is_system_visible(
         &self,
         index: usize,
@@ -255,7 +400,7 @@ impl ParticleVisibilityFilter {
     ) -> bool {
         asset.systems.get(index).is_some_and(|s| {
             s.enabled
-                && if self.solo {
+                && if self.isolating(selected, asset) {
                     selected.system_index(asset) == Some(index)
                 } else {
                     !self.hidden_systems.contains(&s.id)
@@ -269,14 +414,14 @@ impl ParticleVisibilityFilter {
         selected: &ParticleSelection,
         asset: &EffectAsset,
     ) -> bool {
-        if self.solo
+        if self.isolating(selected, asset)
             && let ParticleSelection::Emitter(i) = selected
         {
             if !asset.emitter(*i).is_some_and(|e| &e.id == id) {
                 return false;
             }
         }
-        (self.solo || !self.hidden_emitters.contains(id))
+        (self.isolating(selected, asset) || !self.hidden_emitters.contains(id))
             && asset.systems.iter().enumerate().any(|(i, s)| {
                 s.particles()
                     .is_some_and(|p| p.emitters.iter().any(|e| &e.id == id))
@@ -290,10 +435,25 @@ impl ParticleVisibilityFilter {
         selected: &ParticleSelection,
         asset: &EffectAsset,
     ) -> bool {
-        if self.solo {
-            return matches!(selected, ParticleSelection::Surface(i) if asset.surfaces.get(*i).is_some_and(|s| &s.id == id));
+        let model = asset
+            .surfaces
+            .iter()
+            .find(|s| &s.id == id)
+            .and_then(|s| match &s.geometry {
+                SurfaceGeometry::ModelPrimitive { model, .. } => Some(model),
+                _ => None,
+            });
+        if self.isolating(selected, asset) {
+            return match *selected {
+                ParticleSelection::Surface(i) => asset.surfaces.get(i).is_some_and(|s| &s.id == id),
+                ParticleSelection::Resource(i) => {
+                    asset.resources.get(i).is_some_and(|r| Some(&r.id) == model)
+                }
+                _ => false,
+            };
         }
         !self.hidden_surfaces.contains(id)
+            && !model.is_some_and(|id| self.hidden_models.contains(id))
     }
 
     pub fn is_volume_visible(
@@ -302,7 +462,7 @@ impl ParticleVisibilityFilter {
         selected: &ParticleSelection,
         asset: &EffectAsset,
     ) -> bool {
-        if self.solo {
+        if self.isolating(selected, asset) {
             return matches!(selected, ParticleSelection::Volume(i) if asset.volumes.get(*i).is_some_and(|v| &v.id == id));
         }
         !self.hidden_volumes.contains(id)
@@ -320,6 +480,9 @@ impl ParticleVisibilityFilter {
             "emitter" => &mut self.hidden_emitters,
             "surface" => &mut self.hidden_surfaces,
             "volume" => &mut self.hidden_volumes,
+            "resource" => &mut self.hidden_models,
+            "path" => &mut self.hidden_paths,
+            "collider" => &mut self.hidden_colliders,
             _ => return false,
         };
         if !set.remove(&local_id) {
@@ -339,21 +502,27 @@ impl ParticleVisibilityFilter {
             && self.hidden_emitters.is_empty()
             && self.hidden_surfaces.is_empty()
             && self.hidden_volumes.is_empty()
+            && self.hidden_paths.is_empty()
+            && self.hidden_models.is_empty()
         {
             return;
         }
-        frame.fluid.retain(|draw| {
+        let visible_system = |id: &LocalId| {
             asset
                 .systems
                 .iter()
                 .enumerate()
-                .any(|(i, s)| s.id == draw.system && self.is_system_visible(i, selected, asset))
+                .any(|(i, s)| &s.id == id && self.is_system_visible(i, selected, asset))
+        };
+        frame.fluid.retain(|draw| visible_system(&draw.system));
+        frame.fire.retain(|draw| visible_system(&draw.system));
+        frame.particles.retain(|p| {
+            if p.id.kind == cell_3d::effects::PATH_RENDER_KIND {
+                self.is_path_visible(&p.id.emitter, selected, asset)
+            } else {
+                self.is_emitter_visible(&p.id.emitter, selected, asset)
+            }
         });
-        frame
-            .particles
-            .retain(|p| if p.id.kind == cell_3d::effects::PATH_RENDER_KIND {
-                !self.solo || matches!(selected,ParticleSelection::Path(i) if asset.paths.get(*i).is_some_and(|path|path.id==p.id.emitter))
-            } else {self.is_emitter_visible(&p.id.emitter, selected, asset)});
         frame
             .surfaces
             .retain(|s| self.is_surface_visible(&s.id, selected, asset));
@@ -379,7 +548,7 @@ pub enum ParticleHierarchyAction {
     AddPath,
     AddNurbs,
     CreateForce(usize),
-    CreateCollider(bool),
+    CreateCollider(ColliderPrimitive),
     AddAnchor,
     SetQuery(String),
     BlueprintReference { key: String, point: Vec2 },
@@ -624,7 +793,7 @@ struct HierarchySnapshotKey {
     surfaces: Vec<String>,
     volumes: Vec<String>,
     resources: Vec<(String, ResourceKind)>,
-    colliders: Vec<(LocalId, String, bool, bool)>,
+    colliders: Vec<(LocalId, String, bool, Option<ColliderPrimitive>)>,
     fields: Vec<(LocalId, String, bool, usize, Option<&'static str>)>,
     peak: usize,
     query: String,
@@ -948,10 +1117,16 @@ impl ParticleHierarchyPanel {
             if key == "new-nurbs" {
                 return Some(ParticleHierarchyAction::AddNurbs);
             }
-            if matches!(key.as_str(), "collider:box" | "collider:sphere") {
+            if let Some(kind) = key.strip_prefix("collider:") {
+                let primitive = match kind {
+                    "box" => ColliderPrimitive::Box,
+                    "sphere" => ColliderPrimitive::Sphere,
+                    "ellipsoid" => ColliderPrimitive::Ellipsoid,
+                    _ => return None,
+                };
                 return Some(
                     if asset.colliders.len() < cell_3d::effects::MAX_EFFECT_COLLIDERS {
-                        ParticleHierarchyAction::CreateCollider(key == "collider:sphere")
+                        ParticleHierarchyAction::CreateCollider(primitive)
                     } else {
                         ParticleHierarchyAction::Handled
                     },
@@ -975,6 +1150,7 @@ impl ParticleHierarchyPanel {
             "group:colliders" => [
                 ("新建盒形碰撞体", "collider:box", COLLIDER_BOX),
                 ("新建球形碰撞体", "collider:sphere", COLLIDER_SPHERE),
+                ("新建椭球碰撞体", "collider:ellipsoid", COLLIDER_ELLIPSOID),
             ]
             .into_iter()
             .map(|(title, key, icon)| {
@@ -1180,7 +1356,23 @@ impl ParticleHierarchyPanel {
             .any(|r| r.kind == ResourceKind::Texture);
         let key = HierarchySnapshotKey {
             name: asset.name.clone(),
-            colliders:asset.colliders.iter().map(|o|(o.id.clone(),o.name.clone(),o.enabled,matches!(&o.kind,FireObjectKind::Collider(c) if matches!(c.shape,FireColliderShape::Sphere{..})))).collect(),
+            colliders: asset
+                .colliders
+                .iter()
+                .map(|o| {
+                    (
+                        o.id.clone(),
+                        o.name.clone(),
+                        o.enabled,
+                        match &o.kind {
+                            FireObjectKind::Collider(c) => {
+                                Some(ColliderPrimitive::from_shape(c.shape))
+                            }
+                            _ => None,
+                        },
+                    )
+                })
+                .collect(),
             fields: asset
                 .force_fields
                 .iter()
@@ -1499,6 +1691,18 @@ fn build_tree_nodes(
     let q = query.trim().to_lowercase();
     let matches = |label: &str| q.is_empty() || label.to_lowercase().contains(&q);
     let mut roots = Vec::new();
+    let editable = !visibility.isolating(selected, asset);
+    let eye = |row: TreeNode, visible: bool, label: &str, enabled: bool| {
+        row.with_row_action(
+            IconRef::from_static(if visible {
+                "cell/actions/visibility"
+            } else {
+                "cell/actions/hidden"
+            }),
+            format!("{}{label}", if visible { "隐藏" } else { "显示" }),
+            editable && enabled,
+        )
+    };
 
     if matches("特效") || matches(&asset.name) || matches("全局") || matches("global") {
         let name = if asset.name == "新建特效" {
@@ -1567,26 +1771,17 @@ fn build_tree_nodes(
                     }
                     let visible = visibility.is_emitter_visible(&e.id, selected, asset);
                     let key = format!("emitter:{}", e.id.as_str());
-                    let mut row = TreeNode::new(name)
-                        .with_id(eui::virtual_semantics_id(owner, &key))
-                        .with_key(&key)
-                        .with_icon(TreeNodeIcon::reference(IconRef::from_static(
-                            "cell/resources/particle-emitter",
-                        )))
-                        .with_row_action(
-                            IconRef::from_static(if visible {
-                                "cell/actions/visibility"
-                            } else {
-                                "cell/actions/hidden"
-                            }),
-                            (if visible {
-                                "隐藏发射器"
-                            } else {
-                                "显示发射器"
-                            })
-                            .to_owned(),
-                            true,
-                        );
+                    let mut row = eye(
+                        TreeNode::new(name)
+                            .with_id(eui::virtual_semantics_id(owner, &key))
+                            .with_key(&key)
+                            .with_icon(TreeNodeIcon::reference(IconRef::from_static(
+                                "cell/resources/particle-emitter",
+                            ))),
+                        visible,
+                        "发射器",
+                        true,
+                    );
                     row.secondary = Some(emitter_label(e));
                     Some(row)
                 })
@@ -1625,7 +1820,8 @@ fn build_tree_nodes(
                         FireObjectKind::Collider(c) => (
                             "碰撞体",
                             match c.shape {
-                                FireColliderShape::Sphere { .. } => "cell/resources/mesh-uv-sphere",
+                                FireColliderShape::Sphere { .. } => COLLIDER_SPHERE,
+                                FireColliderShape::Ellipsoid { .. } => COLLIDER_ELLIPSOID,
                                 FireColliderShape::Box { .. } => "cell/resources/mesh-box",
                             },
                         ),
@@ -1652,30 +1848,20 @@ fn build_tree_nodes(
         }
         let visible = visibility.is_system_visible(i, selected, asset);
         let key = format!("system:{}", system.id.as_str());
-        let mut row = group_node(owner, &key, &system.name, String::new(), children)
-            .with_icon_beside_toggle(TreeNodeIcon::reference(IconRef::from_static(
-                if fluid.is_some() {
+        let mut row = eye(
+            group_node(owner, &key, &system.name, String::new(), children).with_icon_beside_toggle(
+                TreeNodeIcon::reference(IconRef::from_static(if fluid.is_some() {
                     "cell/resources/particle-fluid"
                 } else if is_fire {
                     "cell/resources/particle-fire"
                 } else {
                     "cell/resources/particle-classic"
-                },
-            )))
-            .with_row_action(
-                IconRef::from_static(if visible {
-                    "cell/actions/visibility"
-                } else {
-                    "cell/actions/hidden"
-                }),
-                (if visible {
-                    "隐藏系统"
-                } else {
-                    "显示系统"
-                })
-                .to_owned(),
-                system.enabled,
-            );
+                })),
+            ),
+            visible,
+            "系统",
+            system.enabled,
+        );
         row.secondary = if system.enabled {
             fluid.map(|f| format!("{}²", f.resolution))
         } else {
@@ -1719,23 +1905,14 @@ fn build_tree_nodes(
         .map(|s| {
             let visible = visibility.is_surface_visible(&s.id, selected, asset);
             let key = format!("surface:{}", s.id.as_str());
-            TreeNode::new(s.id.as_str())
-                .with_id(eui::virtual_semantics_id(owner, &key))
-                .with_key(&key)
-                .with_row_action(
-                    IconRef::from_static(if visible {
-                        "cell/actions/visibility"
-                    } else {
-                        "cell/actions/hidden"
-                    }),
-                    (if visible {
-                        "隐藏表面"
-                    } else {
-                        "显示表面"
-                    })
-                    .to_owned(),
-                    true,
-                )
+            eye(
+                TreeNode::new(s.id.as_str())
+                    .with_id(eui::virtual_semantics_id(owner, &key))
+                    .with_key(&key),
+                visible,
+                "表面",
+                true,
+            )
         })
         .collect();
     if !surface_nodes.is_empty() {
@@ -1756,23 +1933,14 @@ fn build_tree_nodes(
         .map(|v| {
             let visible = visibility.is_volume_visible(&v.id, selected, asset);
             let key = format!("volume:{}", v.id.as_str());
-            let mut row = TreeNode::new(v.id.as_str())
-                .with_id(eui::virtual_semantics_id(owner, &key))
-                .with_key(&key)
-                .with_row_action(
-                    IconRef::from_static(if visible {
-                        "cell/actions/visibility"
-                    } else {
-                        "cell/actions/hidden"
-                    }),
-                    (if visible {
-                        "隐藏体积"
-                    } else {
-                        "显示体积"
-                    })
-                    .to_owned(),
-                    true,
-                );
+            let mut row = eye(
+                TreeNode::new(v.id.as_str())
+                    .with_id(eui::virtual_semantics_id(owner, &key))
+                    .with_key(&key),
+                visible,
+                "体积",
+                true,
+            );
             row.secondary = Some(format!("{} 步", v.ray_steps));
             row
         })
@@ -1805,14 +1973,21 @@ fn build_tree_nodes(
             asset
                 .resources
                 .iter()
-                .filter(|r| r.kind == kind && (all || matches(r.id.as_str())))
-                .map(|r| {
+                .enumerate()
+                .filter(|(_, r)| r.kind == kind && (all || matches(r.id.as_str())))
+                .map(|(i, r)| {
                     let key = format!("resource:{}", r.id.as_str());
                     let mut row = TreeNode::new(r.id.as_str())
                         .with_id(eui::virtual_semantics_id(owner, &key))
                         .with_key(&key);
                     if kind == ResourceKind::Model {
-                        row = row.with_icon(icon("cell/resources/model"));
+                        let item = ParticleSelection::Resource(i);
+                        row = eye(
+                            row.with_icon(icon("cell/resources/model")),
+                            visibility.is_layer_visible(&item, selected, asset),
+                            "模型",
+                            true,
+                        );
                     }
                     row
                 })
@@ -1821,7 +1996,8 @@ fn build_tree_nodes(
             asset
                 .paths
                 .iter()
-                .filter_map(|p| {
+                .enumerate()
+                .filter_map(|(i, p)| {
                     let spline = p.curve.as_ref().and_then(|curve| curve.splines.first());
                     let (label, icon) = if spline
                         .is_some_and(|s| s.spline_type == cell_3d::parametric::SplineType::Nurbs)
@@ -1833,7 +2009,13 @@ fn build_tree_nodes(
                     if !all && !matches(p.id.as_str()) && !matches(label) {
                         return None;
                     }
-                    let mut row = leaf(format!("path:{}", p.id.as_str()), p.id.as_str(), icon);
+                    let item = ParticleSelection::Path(i);
+                    let mut row = eye(
+                        leaf(item.key(asset), p.id.as_str(), icon),
+                        visibility.is_layer_visible(&item, selected, asset),
+                        "曲线",
+                        true,
+                    );
                     row.secondary = Some(spline.map_or_else(
                         || format!("{} 段", p.segments.len()),
                         |s| format!("{label} · {} 点", s.point_count()),
@@ -1863,6 +2045,7 @@ fn build_tree_nodes(
             let (shape, image) = match c.shape {
                 FireColliderShape::Box { .. } => ("盒体", COLLIDER_BOX),
                 FireColliderShape::Sphere { .. } => ("球体", COLLIDER_SPHERE),
+                FireColliderShape::Ellipsoid { .. } => ("椭球体", COLLIDER_ELLIPSOID),
             };
             if !show_all
                 && !matches(shape)
@@ -1871,10 +2054,12 @@ fn build_tree_nodes(
             {
                 return None;
             }
-            let mut row = leaf(
-                ParticleSelection::Collider(i).key(asset),
-                &object.name,
-                image,
+            let item = ParticleSelection::Collider(i);
+            let mut row = eye(
+                leaf(item.key(asset), &object.name, image),
+                visibility.is_layer_visible(&item, selected, asset),
+                "碰撞体",
+                true,
             );
             row.secondary = Some(if object.enabled { shape } else { "已停用" }.into());
             Some(row)
@@ -2029,7 +2214,7 @@ mod layout_tests {
         );
         for (key, count) in [
             ("group:paths", 2),
-            ("group:colliders", 2),
+            ("group:colliders", 3),
             ("field:wind", 4),
         ] {
             let action = UiAction::new(panel.tree, UiActionKind::ContextRequested).with_value(
@@ -2077,7 +2262,9 @@ mod layout_tests {
                 let expected = match (key, index) {
                     ("group:paths", 0) => ParticleHierarchyAction::AddPath,
                     ("group:paths", 1) => ParticleHierarchyAction::AddNurbs,
-                    ("group:colliders", i) => ParticleHierarchyAction::CreateCollider(i == 1),
+                    ("group:colliders", i) => {
+                        ParticleHierarchyAction::CreateCollider(ColliderPrimitive::ALL[i])
+                    }
                     _ => ParticleHierarchyAction::CreateForce(index),
                 };
                 assert_eq!(
@@ -2117,7 +2304,8 @@ mod layout_tests {
                 commands,
                 [match key {
                     "group:paths" => ParticleHierarchyAction::AddNurbs,
-                    "group:colliders" => ParticleHierarchyAction::CreateCollider(true),
+                    "group:colliders" =>
+                        ParticleHierarchyAction::CreateCollider(ColliderPrimitive::Ellipsoid),
                     _ => ParticleHierarchyAction::CreateForce(2),
                 }]
             );
@@ -2125,11 +2313,196 @@ mod layout_tests {
     }
 
     #[test]
+    fn resource_eyes_and_solo_preserve_local_visibility_by_identity() {
+        use cell_3d::effects::{EffectResource, EffectResourceSource, ops};
+        let mut asset = ops::ParticlePreset::Fountain.build("eyes");
+        let model = ParticleSelection::Resource(asset.resources.len());
+        asset.resources.push(EffectResource {
+            id: LocalId::new("preview").unwrap(),
+            kind: ResourceKind::Model,
+            source: EffectResourceSource::Alias {
+                alias: "preview".into(),
+            },
+            preview_transform: None,
+        });
+        let curve = ParticleSelection::Path(ops::add_scene_path(&mut asset, false).unwrap());
+        let collider = ParticleSelection::Collider(
+            ops::add_collider(&mut asset, ColliderPrimitive::Box).unwrap(),
+        );
+        let items = [model, curve, collider];
+        let original = asset.clone();
+        let mut filter = ParticleVisibilityFilter::default();
+        let owner = WidgetId::new_v4();
+        for item in &items {
+            let key = item.key(&asset);
+            let row = |filter: &ParticleVisibilityFilter| {
+                build_tree_nodes(owner, &asset, item, filter, "")
+                    .into_iter()
+                    .find(|r| r.key == "group:resources")
+                    .unwrap()
+                    .children
+                    .into_iter()
+                    .flat_map(|folder| folder.children)
+                    .find(|r| r.key == key)
+                    .unwrap()
+            };
+            let visible = row(&filter);
+            let overlay = ParticleVisibilityFilter {
+                hide_curves: true,
+                hide_colliders: true,
+                ..filter.clone()
+            };
+            assert!(row(&overlay).same_row_action(&visible));
+            assert!(filter.toggle_key(&key));
+            assert!(!row(&filter).same_row_action(&visible));
+            assert!(!filter.is_visible(item, item, &asset));
+        }
+        let previous = filter.clone();
+        filter.toggle_solo();
+        for selected in &items {
+            for item in &items {
+                assert_eq!(filter.is_visible(item, selected, &asset), item == selected);
+            }
+            assert!(!filter.is_visible(&ParticleSelection::Emitter(0), selected, &asset));
+            assert!(!filter.is_visible(&ParticleSelection::Anchor(0), selected, &asset));
+        }
+        filter.toggle_solo();
+        assert_eq!(filter, previous);
+        assert_eq!(asset, original);
+        let last = asset.resources.len() - 1;
+        asset.resources.swap(0, last);
+        assert!(!filter.is_visible(
+            &ParticleSelection::Resource(0),
+            &ParticleSelection::Global,
+            &asset
+        ));
+    }
+
+    #[test]
+    fn guide_categories_hide_shapes_and_handles_without_filtering_the_effect() {
+        use super::super::{force_kind::force_preset, guides::build_particle_guides_with_palette};
+        use cell_3d::{
+            effects::{EffectForce, FireForce, FireObject, ops},
+            runtime::TimeSample,
+        };
+        let mut asset = ops::ParticlePreset::Fountain.build("guides");
+        let fire = ops::add_system(&mut asset, SystemTemplate::FireSimulation).unwrap();
+        asset.force_fields.push(EffectForce {
+            object: FireObject::new(
+                ops::new_local_id("force"),
+                "涡旋",
+                FireObjectKind::Force(FireForce {
+                    field: force_preset(2).unwrap(),
+                    targets: None,
+                }),
+            ),
+            emitters: vec![],
+        });
+        let selected = ParticleSelection::Global;
+        let guides = |filter: &ParticleVisibilityFilter| {
+            build_particle_guides_with_palette(
+                &asset,
+                None,
+                &selected,
+                render::three_d::ViewportPalette::dark(),
+                filter,
+            )
+            .0
+            .particles
+            .len()
+        };
+        let mut filter = ParticleVisibilityFilter::default();
+        let all = guides(&filter);
+        filter.hide_emitters = true;
+        let fields = guides(&filter);
+        assert!(fields < all && fields > asset.anchors.len());
+        for item in [
+            ParticleSelection::Emitter(0),
+            ParticleSelection::FireObject(fire, 0),
+        ] {
+            assert!(!filter.is_visible(&item, &item, &asset));
+        }
+        filter.hide_forces = true;
+        assert_eq!(guides(&filter), asset.anchors.len());
+        assert!(!filter.is_visible(&ParticleSelection::Force(0), &selected, &asset));
+        filter.hide_anchors = true;
+        assert_eq!(guides(&filter), 0);
+        assert!(!filter.is_visible(&ParticleSelection::Anchor(0), &selected, &asset));
+
+        let mut frame = asset
+            .compile()
+            .unwrap()
+            .evaluate(TimeSample::from_ticks(60., 0).unwrap(), &Default::default())
+            .unwrap();
+        assert!(!frame.particles.is_empty() && !frame.fire.is_empty());
+        let original = frame.clone();
+        filter.filter_frame(&mut frame, &selected, &asset);
+        assert_eq!(frame, original);
+    }
+
+    #[test]
+    fn curve_eye_hides_stroke_and_guides_without_disabling_motion() {
+        use super::super::guides::build_particle_guides_with_palette;
+        use cell_3d::{
+            effects::{PATH_RENDER_KIND, ops},
+            runtime::TimeSample,
+        };
+        let mut asset = ops::ParticlePreset::Fountain.build("path");
+        let index = ops::add_scene_path(&mut asset, false).unwrap();
+        let path = asset.paths[index].id.clone();
+        asset.emitter_mut(0).unwrap().motion = Motion::Path { path, radius: 0. };
+        ops::toggle_path_render(&mut asset, index).unwrap();
+        let selected = ParticleSelection::Path(index);
+        let program = asset.compile().unwrap();
+        let frame = |filter: &ParticleVisibilityFilter| {
+            let mut frame = program
+                .evaluate(TimeSample::from_ticks(60., 0).unwrap(), &Default::default())
+                .unwrap();
+            filter.filter_frame(&mut frame, &selected, &asset);
+            frame.particles
+        };
+        let guides = |filter: &ParticleVisibilityFilter| {
+            build_particle_guides_with_palette(
+                &asset,
+                None,
+                &selected,
+                render::three_d::ViewportPalette::dark(),
+                filter,
+            )
+            .0
+            .particles
+        };
+        let mut filter = ParticleVisibilityFilter::default();
+        let rendered = frame(&filter);
+        let strokes = guides(&filter);
+        filter.hide_emitters = true;
+        assert_eq!(guides(&filter), strokes);
+        filter.hide_curves = true;
+        assert!(!filter.is_visible(&selected, &selected, &asset));
+        assert_eq!(guides(&filter).len(), asset.anchors.len());
+        assert_eq!(frame(&filter), rendered);
+        filter.hide_curves = false;
+        filter.hide_emitters = false;
+        assert!(filter.toggle_key(&selected.key(&asset)));
+        let particles = frame(&filter);
+        assert!(!particles.is_empty());
+        assert!(particles.iter().all(|p| p.id.kind != PATH_RENDER_KIND));
+        assert_eq!(guides(&filter).len(), asset.anchors.len());
+        filter.toggle_solo();
+        let stroke = frame(&filter);
+        assert!(!stroke.is_empty());
+        assert!(stroke.iter().all(|p| p.id.kind == PATH_RENDER_KIND));
+        assert!(guides(&filter).len() > asset.anchors.len());
+        filter.toggle_solo();
+        assert_eq!(particles, frame(&filter));
+    }
+
+    #[test]
     fn collider_folder_filters_shapes_and_resolves_identity_after_removal() {
         use cell_3d::effects::ops;
         let mut asset = super::super::tests::sample_particle_asset();
-        ops::add_collider(&mut asset, false).unwrap();
-        ops::add_collider(&mut asset, true).unwrap();
+        ops::add_collider(&mut asset, ColliderPrimitive::Box).unwrap();
+        ops::add_collider(&mut asset, ColliderPrimitive::Sphere).unwrap();
         let owner = WidgetId::new_v4();
         let sphere = ParticleSelection::Collider(1).key(&asset);
         let removed = ParticleSelection::Collider(0).key(&asset);

@@ -31,6 +31,9 @@ impl EffectPreview {
         // the amount of skinned vertex and triangle work without bound.
         let mut remaining = PickLimits::default().max_geometry_bytes;
         for (projection, pose) in self.references.iter().zip(&self.reference_poses) {
+            if !pose.visible {
+                continue;
+            }
             if projection
                 .bounds
                 .is_some_and(|b| !aabb_hit([b.min, b.max], query.ray))

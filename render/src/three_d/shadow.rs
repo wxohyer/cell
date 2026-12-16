@@ -300,6 +300,25 @@ pub(super) struct ShadowLighting {
     pub environment_visibility: Option<[f32; 4]>,
 }
 
+fn validate_map(
+    renderer: &StaticSceneRenderer,
+    settings: DirectionalShadowSettings,
+) -> Result<(), DirectionalShadowStatus> {
+    if settings.resolution > renderer.device.limits().max_texture_dimension_2d
+        || renderer.device.limits().max_bind_groups < 4
+    {
+        return Err(DirectionalShadowStatus::DeviceLimits);
+    }
+    if u64::from(settings.resolution).pow(2) * 4 > settings.max_map_bytes {
+        return Err(DirectionalShadowStatus::Budget);
+    }
+    Ok(())
+}
+
+fn studio_direction() -> [f64; 3] {
+    unit([-0.4364358, -0.8728716, -0.2182179]).unwrap()
+}
+
 pub(super) fn prepare(
     renderer: &StaticSceneRenderer,
     lights: super::preview_lighting::LightSlice<'_>,
@@ -318,16 +337,9 @@ pub(super) fn prepare(
     if !matches!(mode, ShadingMode::Scene | ShadingMode::MaterialPreview) {
         return Err(DirectionalShadowStatus::Disabled);
     }
-    if settings.resolution > renderer.device.limits().max_texture_dimension_2d
-        || renderer.device.limits().max_bind_groups < 4
-    {
-        return Err(DirectionalShadowStatus::DeviceLimits);
-    }
-    if u64::from(settings.resolution).pow(2) * 4 > settings.max_map_bytes {
-        return Err(DirectionalShadowStatus::Budget);
-    }
+    validate_map(renderer, settings)?;
     let direct = if mode == ShadingMode::MaterialPreview && studio_intensity > 0.0 {
-        Some((unit([-0.4364358, -0.8728716, -0.2182179]).unwrap(), 0))
+        Some((studio_direction(), 0))
     } else if scene_lights {
         let mut candidates: Vec<_> = lights
             .iter()
@@ -376,6 +388,40 @@ pub(super) fn prepare(
     if !volume_receiver && !renderer.draws.iter().any(|(d, _, _)| d.receive_shadows) {
         return Err(DirectionalShadowStatus::NoReceivers);
     }
+    fit_map(renderer, camera, settings, direction, selector, transforms)
+}
+
+/// Only the XZ reference plane receives this map. The caller has verified that
+/// the opaque pass contains a caster, even in an unlit BaseColor preview.
+pub(super) fn prepare_studio(
+    renderer: &StaticSceneRenderer,
+    camera: StaticCamera,
+    settings: DirectionalShadowSettings,
+    transforms: Option<&BTreeMap<cell_3d::projection::DrawIdentity, math::core::Affine3d>>,
+) -> Result<DirectionalPlan, DirectionalShadowStatus> {
+    validate_map(renderer, settings)?;
+    let mut plan = fit_map(
+        renderer,
+        camera,
+        settings,
+        studio_direction(),
+        0.,
+        transforms,
+    )?;
+    // Zero texel size disables directional lookup by both surface and volume
+    // lights. The plane shader gets the actual dimensions from the texture.
+    plan.uniform.params[3] = 0.;
+    Ok(plan)
+}
+
+fn fit_map(
+    renderer: &StaticSceneRenderer,
+    camera: StaticCamera,
+    settings: DirectionalShadowSettings,
+    direction: [f64; 3],
+    selector: f32,
+    transforms: Option<&BTreeMap<cell_3d::projection::DrawIdentity, math::core::Affine3d>>,
+) -> Result<DirectionalPlan, DirectionalShadowStatus> {
     let up_hint = if direction[1].abs() > 0.95 {
         [1., 0., 0.]
     } else {

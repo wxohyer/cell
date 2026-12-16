@@ -83,12 +83,23 @@ pub(crate) fn build_particle_guides_with_palette(
         });
     };
 
-    // The selected resource is visible as editing guides, even before an emitter binds it.
-    if let ParticleSelection::Path(index) = selected
-        && let Some(path) = asset.paths.get(*index)
-        && let Some(parent) = super::ParticleTransformTarget::path_world(asset, &path.id)
-    {
-        let line = marker(palette.axis_y, true);
+    // Unbound curves have no emitter to draw their guide. Their eye still
+    // controls the editor stroke, independently of the runtime Render component.
+    for (index, path) in asset.paths.iter().enumerate() {
+        let active = *selected == ParticleSelection::Path(index);
+        if !visibility.is_visible(&ParticleSelection::Path(index), selected, asset)
+            || (!active
+                && (path.render.is_some()
+                    || asset.emitters().any(
+                        |e| matches!(&e.motion, Motion::Path { path: id, .. } if id == &path.id),
+                    )))
+        {
+            continue;
+        }
+        let Some(parent) = super::ParticleTransformTarget::path_world(asset, &path.id) else {
+            continue;
+        };
+        let line = marker(palette.axis_y, active);
         let handle = marker(palette.axis_z, true);
         for segment in &path.segments {
             let points = segment.map(|p| parent.transform_point(p));
@@ -103,7 +114,7 @@ pub(crate) fn build_particle_guides_with_palette(
                 });
                 push_dot(p, dot_size * 1.4, line);
             }
-            if path.curve.is_some() {
+            if !active || path.curve.is_some() {
                 continue;
             }
             for [a, b] in [[0, 1], [3, 2]] {
@@ -133,7 +144,11 @@ pub(crate) fn build_particle_guides_with_palette(
 
         match &e.motion {
             Motion::Path { path, .. } => {
-                if let Some(p) = asset.paths.iter().find(|p| p.id == *path) {
+                // A bound path is a curve guide even when emitter shapes are hidden.
+                if !visibility.hide_curves
+                    && visibility.is_path_visible(path, selected, asset)
+                    && let Some(p) = asset.paths.iter().find(|p| p.id == *path)
+                {
                     let color = marker(palette.axis_y, is_selected);
                     let matrix = matrix_mul(matrix, p.transform.matrix());
                     for segment in &p.segments {
@@ -151,6 +166,7 @@ pub(crate) fn build_particle_guides_with_palette(
                     }
                 }
             }
+            Motion::Ballistic { .. } if visibility.hide_emitters => continue,
             Motion::Ballistic { cone_degrees, .. } => {
                 let color = marker(palette.axis_z, is_selected);
                 // Emitter origin
@@ -184,8 +200,8 @@ pub(crate) fn build_particle_guides_with_palette(
             continue;
         }
         if let Some(f) = system.fluid()
-            && f.baffle_enabled
             && *selected == ParticleSelection::FluidBaffle(i)
+            && visibility.is_visible(selected, selected, asset)
             && let Some(anchor) = asset.anchors.iter().find(|a| a.id == f.anchor)
         {
             let matrix = anchor.preview_transform.matrix();
@@ -208,7 +224,7 @@ pub(crate) fn build_particle_guides_with_palette(
         };
         let matrix = anchor.preview_transform.matrix();
         for (j, object) in fire.objects.iter().enumerate() {
-            if !object.enabled {
+            if !visibility.is_visible(&ParticleSelection::FireObject(i, j), selected, asset) {
                 continue;
             }
             let active = *selected == ParticleSelection::FireObject(i, j)
@@ -231,7 +247,7 @@ pub(crate) fn build_particle_guides_with_palette(
 
     for (index, field) in asset.force_fields.iter().enumerate() {
         let active = *selected == ParticleSelection::Force(index);
-        if !active && (!field.object.enabled || visibility.solo) {
+        if !visibility.is_visible(&ParticleSelection::Force(index), selected, asset) {
             continue;
         }
         let rgba = marker(
@@ -250,7 +266,7 @@ pub(crate) fn build_particle_guides_with_palette(
     // Anchor origin markers
     for (idx, a) in asset.anchors.iter().enumerate() {
         let is_selected = matches!(selected, ParticleSelection::Anchor(i) if *i == idx);
-        if visibility.solo && !is_selected {
+        if !visibility.is_visible(&ParticleSelection::Anchor(idx), selected, asset) {
             continue;
         }
         let color = marker(palette.selection, is_selected);
@@ -271,7 +287,16 @@ fn fire_outline(kind: &FireObjectKind, mut dot: impl FnMut([f64; 3])) {
             e.size,
         ),
         FireObjectKind::Emitter(e) => (e.position, e.rotation, e.shape, e.radius, e.size),
-        FireObjectKind::Collider(c) => match c.shape {
+        FireObjectKind::Collider(c) => match c.effective_shape() {
+            FireColliderShape::Ellipsoid { radii } => {
+                let Ok(transform) = RigidTransform::euler_xyz(c.position, c.rotation) else {
+                    return;
+                };
+                super::collider_wire::rings(radii, |point, _| {
+                    dot(transform.transform_point(point).map(f64::from))
+                });
+                return;
+            }
             FireColliderShape::Sphere { radius } => {
                 (c.position, c.rotation, FireShape::Sphere, radius, [0.; 3])
             }

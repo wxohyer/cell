@@ -9,6 +9,25 @@ use scene_view::scene_helpers::project;
 const HIT_RADIUS: f32 = 6.;
 const RING_STEPS: usize = 48;
 
+pub(super) fn rings(radii: [f32; 3], mut edge: impl FnMut([f32; 3], [f32; 3])) {
+    for axis in 0..3 {
+        let next = (axis + 1) % 3;
+        let point = |step: usize| {
+            let (s, c) = (std::f32::consts::TAU * step as f32 / RING_STEPS as f32).sin_cos();
+            let mut p = [0.; 3];
+            p[axis] = radii[axis] * c;
+            p[next] = radii[next] * s;
+            p
+        };
+        let mut prev = point(0);
+        for k in 1..=RING_STEPS {
+            let next = point(k % RING_STEPS);
+            edge(prev, next);
+            prev = next;
+        }
+    }
+}
+
 fn segments(
     asset: &EffectAsset,
     selected: &ParticleSelection,
@@ -22,7 +41,7 @@ fn segments(
     }
     for (index, object) in asset.colliders.iter().enumerate() {
         let active = *selected == ParticleSelection::Collider(index);
-        if !active && (!object.enabled || visibility.solo) {
+        if !visibility.is_visible(&ParticleSelection::Collider(index), selected, asset) {
             continue;
         }
         let FireObjectKind::Collider(collider) = &object.kind else {
@@ -42,7 +61,7 @@ fn segments(
                 visit(index, active, a, b, za, zb);
             }
         };
-        match collider.shape {
+        match collider.effective_shape() {
             FireColliderShape::Box { size } => {
                 let corner = |bits: usize| {
                     std::array::from_fn(|i| size[i] * if bits & (1 << i) == 0 { -0.5 } else { 0.5 })
@@ -55,24 +74,8 @@ fn segments(
                     }
                 }
             }
-            FireColliderShape::Sphere { radius } => {
-                for axis in 0..3 {
-                    let point = |step: usize| {
-                        let (s, c) =
-                            (std::f32::consts::TAU * step as f32 / RING_STEPS as f32).sin_cos();
-                        let mut p = [0.; 3];
-                        p[axis] = radius * c;
-                        p[(axis + 1) % 3] = radius * s;
-                        p
-                    };
-                    let mut prev = point(0);
-                    for k in 1..=RING_STEPS {
-                        let next = point(k % RING_STEPS);
-                        edge(prev, next);
-                        prev = next;
-                    }
-                }
-            }
+            FireColliderShape::Sphere { radius } => rings([radius; 3], edge),
+            FireColliderShape::Ellipsoid { radii } => rings(radii, edge),
         }
     }
 }
@@ -209,14 +212,19 @@ mod tests {
     }
 
     #[test]
-    fn box_and_sphere_use_logical_pixel_strokes_and_pick_radius() {
-        for sphere in [false, true] {
+    fn collider_shapes_use_logical_pixel_strokes_and_pick_radius() {
+        for kind in ops::ColliderPrimitive::ALL {
             let mut asset = ops::ParticlePreset::Fountain.build("线框测试");
-            let index = ops::add_collider(&mut asset, sphere).unwrap();
+            let index = ops::add_collider(&mut asset, kind).unwrap();
             let FireObjectKind::Collider(c) = &mut asset.colliders[index].kind else {
                 panic!()
             };
             c.position = [0., 0., 0.5];
+            let edge_x = if kind == ops::ColliderPrimitive::Ellipsoid {
+                0.875
+            } else {
+                0.75
+            };
             let selected = ParticleSelection::Global;
             let filter = ParticleVisibilityFilter::default();
             for size in [Vec2::splat(400.), Vec2::splat(800.)] {
@@ -243,7 +251,7 @@ mod tests {
                         &filter,
                         camera(),
                         size,
-                        Vec2::new(size.x * 0.75 + offset, size.y * 0.5),
+                        Vec2::new(size.x * edge_x + offset, size.y * 0.5),
                     )
                 };
                 assert_eq!(pick(5.), Some(index));
@@ -258,11 +266,57 @@ mod tests {
                     &filter,
                     camera(),
                     size,
-                    Vec2::new(300., 200.),
+                    Vec2::new(size.x * edge_x, 200.),
                 )
             };
             assert_eq!(pick(ParticleSelection::Global), None);
             assert_eq!(pick(ParticleSelection::Collider(index)), Some(index));
+        }
+    }
+
+    #[test]
+    fn hidden_selected_collider_is_neither_drawn_nor_pickable_until_solo() {
+        let mut asset = ops::ParticlePreset::Fountain.build("wire");
+        let index = ops::add_collider(&mut asset, ops::ColliderPrimitive::Sphere).unwrap();
+        let FireObjectKind::Collider(c) = &mut asset.colliders[index].kind else {
+            panic!()
+        };
+        c.position = [0., 0., 0.5];
+        let selected = ParticleSelection::Collider(index);
+        let size = Vec2::splat(400.);
+        let mut filter = ParticleVisibilityFilter::default();
+        let key = selected.key(&asset);
+        assert!(filter.toggle_key(&key));
+        for (solo, hide_category, visible) in [
+            (false, false, false),
+            (true, false, true),
+            (true, true, false),
+            (false, false, false),
+        ] {
+            filter.solo = solo;
+            filter.hide_colliders = hide_category;
+            let mut mesh = GizmoMesh::default();
+            append_collider_wire(
+                &mut mesh,
+                &asset,
+                &selected,
+                &filter,
+                camera(),
+                size,
+                ViewportPalette::dark(),
+            );
+            assert_eq!(!mesh.vertices.is_empty(), visible);
+            assert_eq!(
+                pick_collider_wire(
+                    &asset,
+                    &selected,
+                    &filter,
+                    camera(),
+                    size,
+                    Vec2::new(300., 200.)
+                ),
+                visible.then_some(index)
+            );
         }
     }
 

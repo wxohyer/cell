@@ -471,6 +471,8 @@ fn particle_viewport_rethemes_paused_draft_and_respects_white_background() {
     preview.sample(time).unwrap();
     let frame = preview.frame.clone();
 
+    assert!(preview.ground && !preview.floor);
+    preview.floor = true;
     preview.viewport_palette = dark;
     let (palette, dark_clear) = preview.prepare_viewport();
     assert_eq!(palette, dark);
@@ -505,6 +507,7 @@ fn particle_viewport_rethemes_paused_draft_and_respects_white_background() {
     preview.white_background = false;
     preview.ground = false;
     assert_eq!(preview.prepare_viewport(), (dark, dark_clear));
+    assert!(preview.floor);
     assert_eq!(preview.guide_frame, dark_guides);
     preview.sample(time).unwrap();
     assert_eq!(preview.sample_evaluations, 1);
@@ -640,7 +643,15 @@ fn campfire_pixels(
     image_id: ExternalImageId,
     preview: &mut EffectPreview,
 ) -> Vec<u8> {
-    const EDGE: u32 = 192;
+    preview_pixels::<192>(context, images, image_id, preview)
+}
+
+fn preview_pixels<const EDGE: u32>(
+    context: &render::RenderContext<'_>,
+    images: &mut render::ui::external_image::ExternalImageRegistry,
+    image_id: ExternalImageId,
+    preview: &mut EffectPreview,
+) -> Vec<u8> {
     let mut frames = 0usize;
     crate::preview_resource_frame::settle(context, images, |frame| {
         frames += 1;
@@ -1298,13 +1309,15 @@ fn collider_wire_pixels_and_picking_follow_the_same_draft() {
     preview.install_builtin_program(&asset).unwrap();
     let size = Vec2::splat(192.);
     let before = campfire_pixels(&context, images, id, &mut preview);
-    for sphere in [false, true] {
+    for kind in ops::ColliderPrimitive::ALL {
         asset.colliders.clear();
-        ops::add_collider(&mut asset, sphere).unwrap();
+        ops::add_collider(&mut asset, kind).unwrap();
         let FireObjectKind::Collider(c) = &mut asset.colliders[0].kind else {
             unreachable!()
         };
         c.position = [0.; 3];
+        c.rotation = [20., 25., 30.];
+        c.scale = [1.2, 0.8, 1.];
         preview.set_spatial_draft(Some(&asset)).unwrap();
         let after = campfire_pixels(&context, images, id, &mut preview);
         let hits = after
@@ -1400,4 +1413,147 @@ fn deleted_slot_subset_cannot_change_identity_kind_order_or_pin() {
     assert!(!EffectPreview::authorized_resource_subset(
         saved, &duplicate
     ));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires native GPU readback"]
+fn paused_reference_preview_repaints_floor_and_grid_independently() {
+    let context = simulation_context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let id = ExternalImageId::new();
+    let mut preview = EffectPreview::default();
+    // Rest the unit sphere on the receiver instead of burying half of it.
+    let mut snapshot = reference_fixture();
+    let source = Arc::make_mut(&mut snapshot);
+    Arc::make_mut(source.effects.get_mut(&source.root).unwrap()).resources[1].preview_transform =
+        Some(EffectTransform {
+            translation: [0., 1., 0.],
+            ..Default::default()
+        });
+    preview.set_source(snapshot).unwrap();
+    preview
+        .sample(TimeSample::from_ticks(0., 0).unwrap())
+        .unwrap();
+    let draw = |ui: &mut render::UiMeshRenderer, preview: &mut EffectPreview, grid, floor| {
+        preview.ground = grid;
+        preview.floor = floor;
+        let pixels = campfire_pixels(&context, ui.external_images_mut(), id, preview);
+        assert!(preview.gpu.as_ref().unwrap().picture.is_some());
+        pixels
+    };
+    for palette in [ViewportPalette::light(), ViewportPalette::dark()] {
+        preview.viewport_palette = palette;
+        let bare = draw(&mut ui, &mut preview, false, false);
+        let floor = draw(&mut ui, &mut preview, false, true);
+        let both = draw(&mut ui, &mut preview, true, true);
+        let grid = draw(&mut ui, &mut preview, true, false);
+        let matches =
+            |pixel: &[u8], color: [u8; 4]| pixel.iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 2);
+        // The ground is no longer flat. Require a visible range of shaded
+        // values on pixels that were clear before enabling the floor.
+        let tones = bare
+            .chunks_exact(4)
+            .zip(floor.chunks_exact(4))
+            .filter(|(a, b)| matches(a, palette.particle.to_rgba()) && a != b)
+            .map(|(_, b)| b[1])
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(tones.len() >= 8, "studio tone range: {tones:?}");
+        let pixel_count = bare.len() / 4;
+        let changed = bare
+            .chunks_exact(4)
+            .zip(floor.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            changed > pixel_count / 10,
+            "floor coverage: {changed}/{pixel_count}"
+        );
+        for (a, b) in [(&floor, &both), (&bare, &grid), (&grid, &both)] {
+            assert!(
+                a.chunks_exact(4)
+                    .zip(b.chunks_exact(4))
+                    .filter(|(a, b)| a != b)
+                    .count()
+                    > 100
+            );
+        }
+        assert_eq!(draw(&mut ui, &mut preview, false, false), bare);
+        preview.axes = true;
+        let axes_only = draw(&mut ui, &mut preview, false, false);
+        assert!(axes_only != bare && axes_only != grid);
+        let all_lines = draw(&mut ui, &mut preview, true, true);
+        assert!(all_lines != both);
+        preview.shadows = true;
+        for (grid_on, floor_on, original) in [(false, false, &axes_only), (true, true, &all_lines)]
+        {
+            let shadowed = draw(&mut ui, &mut preview, grid_on, floor_on);
+            let darkened = original
+                .chunks_exact(4)
+                .zip(shadowed.chunks_exact(4))
+                .filter(|(a, b)| a[1].saturating_sub(b[1]) > 2)
+                .count();
+            assert!(darkened > 12, "shadow coverage: {darkened}, grid={grid_on}");
+        }
+        if let Some(dir) = std::env::var_os("CELL_FX_STUDIO_CAPTURE") {
+            let name = if palette == ViewportPalette::light() {
+                "light.png"
+            } else {
+                "dark.png"
+            };
+            let pixels =
+                preview_pixels::<768>(&context, ui.external_images_mut(), id, &mut preview);
+            image::save_buffer(
+                std::path::Path::new(&dir).join(name),
+                &pixels,
+                768,
+                768,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+        preview.shadows = false;
+        preview.axes = false;
+        assert_eq!(draw(&mut ui, &mut preview, true, true), both);
+    }
+    assert_eq!(preview.sample_evaluations, 1);
+}
+
+#[test]
+#[ignore = "requires native GPU readback"]
+fn model_eye_and_solo_change_pixels_and_picking_together() {
+    let context = simulation_context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let id = ExternalImageId::new();
+    let mut preview = EffectPreview::default();
+    preview.ground = false;
+    preview.set_source(reference_fixture()).unwrap();
+    let size = Vec2::splat(192.);
+    let selected = ParticleSelection::Resource(1);
+    let mut filter = ParticleVisibilityFilter::default();
+    let key = selected.key(preview.asset().unwrap());
+    let mut render = |preview: &mut EffectPreview, filter: &ParticleVisibilityFilter| {
+        preview.set_visibility_and_selection(filter.clone(), selected.clone());
+        preview.frame_selection(size).unwrap();
+        preview.fit_requested = false;
+        preview
+            .sample(TimeSample::from_ticks(0., 0).unwrap())
+            .unwrap();
+        campfire_pixels(&context, images, id, preview)
+    };
+    preview.shadows = true;
+    let shown = render(&mut preview, &filter);
+    assert_eq!(preview.pick_reference(size * 0.5, size), Some(1));
+    assert!(filter.toggle_key(&key));
+    let hidden = render(&mut preview, &filter);
+    assert!(shown != hidden);
+    assert_eq!(preview.pick_reference(size * 0.5, size), None);
+    filter.toggle_solo();
+    assert!(render(&mut preview, &filter) == shown);
+    assert_eq!(preview.pick_reference(size * 0.5, size), Some(1));
+    filter.toggle_solo();
+    assert!(render(&mut preview, &filter) == hidden);
 }

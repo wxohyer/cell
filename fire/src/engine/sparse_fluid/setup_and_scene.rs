@@ -655,6 +655,13 @@ impl SparseFluid {
                 ColliderFrame::Sphere { center, radius } => {
                     analytic(*center, [*radius; 3], unit, 0.0)
                 }
+                // Kind zero already tests the normalized distance in the
+                // collider's local basis in insideCollider.
+                ColliderFrame::Ellipsoid {
+                    center,
+                    radii,
+                    axes,
+                } => analytic(*center, *radii, *axes, 0.0),
                 ColliderFrame::Box {
                     center,
                     half_extents,

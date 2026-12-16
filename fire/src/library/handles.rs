@@ -616,6 +616,7 @@ impl Force {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AnalyticCollider {
     Sphere { radius: f32 },
+    Ellipsoid { radii: Vec3 },
     Box { size: Vec3 },
 }
 
@@ -641,6 +642,11 @@ pub enum ColliderFrame {
         center: Vec3,
         radius: f32,
     },
+    Ellipsoid {
+        center: Vec3,
+        radii: Vec3,
+        axes: [Vec3; 3],
+    },
     Box {
         center: Vec3,
         half_extents: Vec3,
@@ -658,6 +664,9 @@ impl Collider {
         match shape {
             AnalyticCollider::Sphere { radius } => {
                 options::number(radius, "碰撞球半径", 0.01, 32.0)?;
+            }
+            AnalyticCollider::Ellipsoid { radii } => {
+                options::vector(radii, "碰撞椭球半径", 0.01, 32.0)?;
             }
             AnalyticCollider::Box { size } => {
                 options::vector(size, "碰撞盒尺寸", 0.01, 64.0)?;
@@ -719,15 +728,23 @@ impl Collider {
     pub fn frame(&mut self, voxel_size: f32) -> Result<ColliderFrame> {
         let transform = self.transform;
         let center = transform.position();
+        let axes = || [0, 1, 2].map(|column| [0, 1, 2].map(|row| transform.0[column][row] as f32));
         Ok(match &mut self.shape {
             ColliderShape::Analytic(AnalyticCollider::Sphere { radius }) => ColliderFrame::Sphere {
                 center,
                 radius: *radius,
             },
+            ColliderShape::Analytic(AnalyticCollider::Ellipsoid { radii }) => {
+                ColliderFrame::Ellipsoid {
+                    center,
+                    radii: *radii,
+                    axes: axes(),
+                }
+            }
             ColliderShape::Analytic(AnalyticCollider::Box { size }) => ColliderFrame::Box {
                 center,
                 half_extents: size.map(|value| value * 0.5),
-                axes: [0, 1, 2].map(|column| [0, 1, 2].map(|row| transform.0[column][row] as f32)),
+                axes: axes(),
             },
             ColliderShape::Mesh {
                 collider,

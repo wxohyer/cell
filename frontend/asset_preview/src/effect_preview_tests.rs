@@ -643,7 +643,15 @@ fn campfire_pixels(
     image_id: ExternalImageId,
     preview: &mut EffectPreview,
 ) -> Vec<u8> {
-    const EDGE: u32 = 192;
+    preview_pixels::<192>(context, images, image_id, preview)
+}
+
+fn preview_pixels<const EDGE: u32>(
+    context: &render::RenderContext<'_>,
+    images: &mut render::ui::external_image::ExternalImageRegistry,
+    image_id: ExternalImageId,
+    preview: &mut EffectPreview,
+) -> Vec<u8> {
     let mut frames = 0usize;
     crate::preview_resource_frame::settle(context, images, |frame| {
         frames += 1;
@@ -1414,11 +1422,19 @@ fn paused_reference_preview_repaints_floor_and_grid_independently() {
         render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
     let id = ExternalImageId::new();
     let mut preview = EffectPreview::default();
-    preview.set_source(reference_fixture()).unwrap();
+    // Rest the unit sphere on the receiver instead of burying half of it.
+    let mut snapshot = reference_fixture();
+    let source = Arc::make_mut(&mut snapshot);
+    Arc::make_mut(source.effects.get_mut(&source.root).unwrap()).resources[1].preview_transform =
+        Some(EffectTransform {
+            translation: [0., 1., 0.],
+            ..Default::default()
+        });
+    preview.set_source(snapshot).unwrap();
     preview
         .sample(TimeSample::from_ticks(0., 0).unwrap())
         .unwrap();
-    let mut draw = |preview: &mut EffectPreview, grid, floor| {
+    let draw = |ui: &mut render::UiMeshRenderer, preview: &mut EffectPreview, grid, floor| {
         preview.ground = grid;
         preview.floor = floor;
         let pixels = campfire_pixels(&context, ui.external_images_mut(), id, preview);
@@ -1427,25 +1443,22 @@ fn paused_reference_preview_repaints_floor_and_grid_independently() {
     };
     for palette in [ViewportPalette::light(), ViewportPalette::dark()] {
         preview.viewport_palette = palette;
-        let bare = draw(&mut preview, false, false);
-        let floor = draw(&mut preview, false, true);
-        let both = draw(&mut preview, true, true);
-        let grid = draw(&mut preview, true, false);
+        let bare = draw(&mut ui, &mut preview, false, false);
+        let floor = draw(&mut ui, &mut preview, false, true);
+        let both = draw(&mut ui, &mut preview, true, true);
+        let grid = draw(&mut ui, &mut preview, true, false);
         let matches =
             |pixel: &[u8], color: [u8; 4]| pixel.iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 2);
-        let floor_pixels = bare
+        // The ground is no longer flat. Require a visible range of shaded
+        // values on pixels that were clear before enabling the floor.
+        let tones = bare
             .chunks_exact(4)
             .zip(floor.chunks_exact(4))
-            .filter(|(a, b)| {
-                matches(a, palette.particle.to_rgba()) && matches(b, palette.ground.to_rgba())
-            })
-            .count();
-        // Only the unfaded, uncovered part of this model view is exactly ground-colored.
+            .filter(|(a, b)| matches(a, palette.particle.to_rgba()) && a != b)
+            .map(|(_, b)| b[1])
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(tones.len() >= 8, "studio tone range: {tones:?}");
         let pixel_count = bare.len() / 4;
-        assert!(
-            floor_pixels > pixel_count / 100,
-            "floor pixels: {floor_pixels}"
-        );
         let changed = bare
             .chunks_exact(4)
             .zip(floor.chunks_exact(4))
@@ -1464,7 +1477,43 @@ fn paused_reference_preview_repaints_floor_and_grid_independently() {
                     > 100
             );
         }
-        assert_eq!(draw(&mut preview, false, false), bare);
+        assert_eq!(draw(&mut ui, &mut preview, false, false), bare);
+        preview.axes = true;
+        let axes_only = draw(&mut ui, &mut preview, false, false);
+        assert!(axes_only != bare && axes_only != grid);
+        let all_lines = draw(&mut ui, &mut preview, true, true);
+        assert!(all_lines != both);
+        preview.shadows = true;
+        for (grid_on, floor_on, original) in [(false, false, &axes_only), (true, true, &all_lines)]
+        {
+            let shadowed = draw(&mut ui, &mut preview, grid_on, floor_on);
+            let darkened = original
+                .chunks_exact(4)
+                .zip(shadowed.chunks_exact(4))
+                .filter(|(a, b)| a[1].saturating_sub(b[1]) > 2)
+                .count();
+            assert!(darkened > 12, "shadow coverage: {darkened}, grid={grid_on}");
+        }
+        if let Some(dir) = std::env::var_os("CELL_FX_STUDIO_CAPTURE") {
+            let name = if palette == ViewportPalette::light() {
+                "light.png"
+            } else {
+                "dark.png"
+            };
+            let pixels =
+                preview_pixels::<768>(&context, ui.external_images_mut(), id, &mut preview);
+            image::save_buffer(
+                std::path::Path::new(&dir).join(name),
+                &pixels,
+                768,
+                768,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+        preview.shadows = false;
+        preview.axes = false;
+        assert_eq!(draw(&mut ui, &mut preview, true, true), both);
     }
     assert_eq!(preview.sample_evaluations, 1);
 }
@@ -1493,6 +1542,7 @@ fn model_eye_and_solo_change_pixels_and_picking_together() {
             .unwrap();
         campfire_pixels(&context, images, id, preview)
     };
+    preview.shadows = true;
     let shown = render(&mut preview, &filter);
     assert_eq!(preview.pick_reference(size * 0.5, size), Some(1));
     assert!(filter.toggle_key(&key));

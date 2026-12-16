@@ -167,6 +167,7 @@ struct Harness<'a> {
     registry: UiMeshRenderer,
     renderer: StaticSceneRenderer,
     view: StaticSceneView,
+    clear: [f64; 4],
 }
 
 impl<'a> Harness<'a> {
@@ -178,6 +179,7 @@ impl<'a> Harness<'a> {
             registry: UiMeshRenderer::new_with_format(ctx, FORMAT),
             renderer,
             view,
+            clear: [0.; 4],
         }
     }
 
@@ -206,15 +208,17 @@ impl<'a> Harness<'a> {
                 &mut commands,
                 &target,
                 camera,
-                [0.; 4],
+                self.clear,
                 &environment,
             )
             .unwrap();
-        assert_eq!(self.view.stats().instances, 0);
-        assert_eq!(
-            self.view.stats().environment_draw_calls,
-            1 + usize::from(environment.sky)
-        );
+        if !environment.studio {
+            assert_eq!(self.view.stats().instances, 0);
+            assert_eq!(
+                self.view.stats().environment_draw_calls,
+                1 + usize::from(environment.sky)
+            );
+        }
         let buffer = self.ctx.device().create_buffer(&wgpu::BufferDescriptor {
             label: Some("editor grid filtering RGBA readback"),
             size: u64::from(width * height * 4),
@@ -278,9 +282,12 @@ impl<'a> Harness<'a> {
 
 fn environment() -> StaticEnvironment {
     StaticEnvironment {
+        studio: false,
+        studio_shadows: false,
         sky: false,
         grid: true,
         plane_fill: false,
+        axes: None,
         plane: GridPlane::Xz,
         spacing: 1.,
         fade_distance: 500.,
@@ -885,5 +892,185 @@ fn editor_palette_rebinds_sky_grid_and_axes_without_changing_camera() {
         }
         harness.view.set_viewport_palette(None);
         assert_eq!(harness.render(camera, sky, 1).await.rgba, legacy.rgba);
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn editor_studio_floor_grid_axes_and_shadows_are_independent() {
+    use cell_3d::{
+        asset::*,
+        parametric::{CubeMesh, PARAMETRIC_GENERATOR_VERSION, ParametricMesh, generate_mesh},
+        projection::*,
+    };
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    use math::core::Affine3d;
+
+    struct CubeSource(GeneratedGeometryKey, Arc<VerifiedPrimitive>);
+    impl SceneRenderSource for CubeSource {
+        fn generated_primitive(
+            &self,
+            key: &GeneratedGeometryKey,
+        ) -> Option<Arc<VerifiedPrimitive>> {
+            (key == &self.0).then(|| self.1.clone())
+        }
+        fn resolve(&self, _: &AssetRef) -> Option<ResourceVersion> {
+            None
+        }
+        fn model(&self, _: ResourceVersion) -> Option<&ModelAsset> {
+            None
+        }
+        fn material(&self, _: ResourceVersion) -> Option<&MaterialAsset> {
+            None
+        }
+        fn texture(&self, _: ResourceVersion) -> Option<&TextureAsset> {
+            None
+        }
+        fn block(&self, _: &DataBlock) -> Option<&[u8]> {
+            None
+        }
+    }
+
+    pollster::block_on(async {
+        let ctx = context().await;
+        let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut harness = Harness::new(&ctx);
+        let mesh = generate_mesh(&ParametricMesh::Cube(CubeMesh {
+            length: 1.5,
+            width: 1.5,
+            height: 1.5,
+            ..Default::default()
+        }))
+        .unwrap();
+        let key = GeneratedGeometryKey {
+            fingerprint: mesh.fingerprint(),
+            generator_version: PARAMETRIC_GENERATOR_VERSION,
+        };
+        let source = CubeSource(
+            key.clone(),
+            Arc::new(VerifiedPrimitive::from_generated(&mesh).unwrap()),
+        );
+        let mut ids = SequenceIdGenerator::new(800_000);
+        let projection = SceneProjection {
+            draws: vec![StaticDraw {
+                id: DrawIdentity {
+                    component: ProjectedComponentId::Author(ids.generate()),
+                    node: LocalId::new("cube").unwrap(),
+                    primitive: LocalId::new("primitive").unwrap(),
+                },
+                entity: ProjectedEntityId::Author(ids.generate()),
+                geometry: GeometrySourceKey::Generated(key),
+                world: Affine3d::from_scale_rotation_translation(
+                    [1.; 3],
+                    [0., 0., 0., 1.],
+                    [0., 0.75, 0.],
+                ),
+                material: None,
+                cast_shadows: true,
+                receive_shadows: true,
+                skin_palette: None,
+                section_plane: None,
+            }],
+            unique_primitives: 1,
+            bounds: Some(WorldBounds {
+                min: [-0.75, 0., -0.75],
+                max: [0.75, 1.5, 0.75],
+            }),
+            ..Default::default()
+        };
+        harness.renderer.update(&projection, &source).unwrap();
+        harness.view.set_shading(ShadingSettings {
+            mode: ShadingMode::MaterialPreview,
+            ..Default::default()
+        });
+        let camera = perspective([-4., 2.8, 5.]);
+        let settings = StaticEnvironment {
+            studio: true,
+            sky: false,
+            ..StaticEnvironment::editor(Vec2::new(WIDTH as f32, HEIGHT as f32), 7.)
+        };
+
+        let mut failures = Vec::new();
+        for (theme, palette) in [
+            ("light", ViewportPalette::light()),
+            ("dark", ViewportPalette::dark()),
+        ] {
+            harness.view.set_viewport_palette(Some(palette));
+            harness.clear = ViewportPalette::linear(palette.background).map(f64::from);
+            let mut variants = Vec::new();
+            for (name, plane_fill, grid, axes, studio_shadows) in [
+                ("background", false, false, false, false),
+                ("grid", false, true, false, false),
+                ("ground", true, false, false, false),
+                ("ground-grid", true, true, false, false),
+                ("axes", false, false, true, false),
+                ("grid-axes", false, true, true, false),
+                ("ground-shadow", true, false, false, true),
+                ("all", true, true, true, true),
+            ] {
+                let pixels = harness
+                    .render(
+                        camera,
+                        StaticEnvironment {
+                            plane_fill,
+                            grid,
+                            axes: Some(axes),
+                            studio_shadows,
+                            ..settings
+                        },
+                        1,
+                    )
+                    .await;
+                assert_eq!(harness.view.stats().instances, 1);
+                pixels.capture(&format!("studio-{theme}-{name}"));
+                variants.push(pixels);
+            }
+
+            let changed = |a: &Pixels, b: &Pixels| {
+                a.rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(b.rgba.as_chunks::<4>().0)
+                    .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) > 4))
+                    .count()
+            };
+            for (a, b, toggle, minimum) in [
+                (0, 1, "grid without ground", 100),
+                (2, 3, "grid with ground", 100),
+                (0, 2, "ground without grid", 1000),
+                (1, 3, "ground with grid", 1000),
+                (0, 4, "axes without grid", 100),
+                (1, 5, "axes with grid", 100),
+                (4, 5, "grid with axes", 100),
+            ] {
+                let count = changed(&variants[a], &variants[b]);
+                report(&format!("studio {theme} {toggle}: {count} changed pixels"));
+                quality(
+                    count > minimum,
+                    &format!("studio {theme} {toggle}: {count} changed pixels"),
+                    &mut failures,
+                );
+            }
+
+            let darkened = variants[2]
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(variants[6].rgba.as_chunks::<4>().0)
+                .filter(|(lit, shaded)| lit[1] > shaded[1].saturating_add(4))
+                .count();
+            report(&format!(
+                "studio {theme} ground shadow: {darkened} darkened pixels"
+            ));
+            quality(
+                darkened > 50,
+                &format!("studio {theme}: {darkened} shadow pixels"),
+                &mut failures,
+            );
+        }
+        assert!(scope.pop().await.is_none(), "GPU validation failed");
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     });
 }

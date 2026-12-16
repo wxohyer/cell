@@ -19,6 +19,7 @@ pub(super) struct PassContext<'a> {
     pub shadow_upload: Option<&'a wgpu::Buffer>,
     pub shadow_plan: Option<&'a super::super::shadow::ShadowPlan>,
     pub sky_pipeline: Option<&'a Arc<SharedGpuResource<StaticPipeline>>>,
+    pub grid_shadow: bool,
     pub grid_pipeline: Option<&'a Arc<SharedGpuResource<StaticPipeline>>>,
     pub studio_background: Option<&'a Arc<SharedGpuResource<StaticPipeline>>>,
     pub line_pipeline: Option<&'a Arc<SharedGpuResource<StaticPipeline>>>,
@@ -247,6 +248,13 @@ impl StaticSceneRenderer {
                         .ok_or(StaticRenderError::Missing("grid pipeline"))?;
                     pass.set_pipeline(&grid.0);
                     pass.set_bind_group(0, &view.environment_binding, &[]);
+                    if ctx.grid_shadow {
+                        let shadow = view
+                            .shadow
+                            .as_ref()
+                            .ok_or(StaticRenderError::Missing("studio shadow target"))?;
+                        pass.set_bind_group(1, &shadow.binding, &[]);
+                    }
                     pass.draw(0..3, 0..1);
                     stats.environment_draw_calls += 1;
                 }
@@ -255,6 +263,10 @@ impl StaticSceneRenderer {
                         pass.set_viewport(x, y, width, height, 0., 1.);
                     }
                     // Executing a bundle clears all render-pass bindings.
+                    let scene_shadow = view
+                        .shadow
+                        .as_ref()
+                        .filter(|_| ctx.shadow_plan.is_some_and(|p| p.shades_scene()));
                     let mut instances_bound = false;
                     let range = if sub_stage == Stage::Opaque {
                         0..ctx.opaque_batches
@@ -269,7 +281,7 @@ impl StaticSceneRenderer {
                         let batch = &ctx.batches[i];
                         let pipeline = &ctx.pipelines[&(
                             2,
-                            batch.key.pipeline | if ctx.shadow_plan.is_some() { 8 } else { 0 },
+                            batch.key.pipeline | if scene_shadow.is_some() { 8 } else { 0 },
                         )]
                             .0;
                         if let Some(&slot) = ctx.rigid.pages.get(&i) {
@@ -284,7 +296,7 @@ impl StaticSceneRenderer {
                                 &ctx.batches[i..],
                                 pipeline,
                                 &view.bind_group,
-                                view.shadow.as_ref().map(|s| &s.binding),
+                                scene_shadow.map(|s| &s.binding),
                                 instances,
                             ) {
                                 stats.rigid_bundle_hits += 1;
@@ -307,7 +319,7 @@ impl StaticSceneRenderer {
                         }
                         let geometry = &self.geometries[&batch.key.geometry];
                         pass.set_pipeline(pipeline);
-                        if let Some(shadow) = &view.shadow {
+                        if let Some(shadow) = scene_shadow {
                             pass.set_bind_group(3, &shadow.binding, &[]);
                         }
                         pass.set_bind_group(0, &view.bind_group, &[]);

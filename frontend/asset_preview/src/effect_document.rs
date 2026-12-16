@@ -31,6 +31,8 @@ pub enum ParticleCommand {
     ToggleGuides,
     ToggleGround,
     ToggleFloor,
+    ToggleShadows,
+    ToggleAxes,
     ToggleWhiteBackground,
     FitView,
     RetryPreview,
@@ -44,6 +46,8 @@ pub struct ParticleToolbarState {
     pub guides: bool,
     pub ground: bool,
     pub floor: bool,
+    pub shadows: bool,
+    pub axes: bool,
     pub white_background: bool,
     pub ready: bool,
 }
@@ -56,6 +60,8 @@ pub struct EffectDocument {
     thumbnail_source: std::sync::Weak<cell_3d::asset::DecodedTextureMip>,
     grid_enabled: bool,
     floor_enabled: bool,
+    shadows_enabled: bool,
+    axes_enabled: bool,
     preview: EffectPreview,
     // While the reopened tab awaits a new lease, its old frame cannot be sampled.
     suspended_preview: Option<Box<EffectPreview>>,
@@ -87,6 +93,9 @@ impl EffectDocument {
 
         let mut preview = EffectPreview::default();
         preview.guides = true;
+        preview.floor = true;
+        preview.shadows = true;
+        preview.axes = true;
 
         (
             Box::new(viewport),
@@ -97,6 +106,8 @@ impl EffectDocument {
                 thumbnail_source: Default::default(),
                 grid_enabled: preview.ground,
                 floor_enabled: preview.floor,
+                shadows_enabled: preview.shadows,
+                axes_enabled: preview.axes,
                 preview,
                 suspended_preview: None,
                 clock: None,
@@ -314,6 +325,8 @@ impl EffectDocument {
             guides: self.preview.guides,
             ground: self.grid_enabled,
             floor: self.floor_enabled,
+            shadows: self.shadows_enabled,
+            axes: self.axes_enabled,
             white_background: self.preview.white_background,
             ready: self.preview.is_ready(),
         }
@@ -403,18 +416,24 @@ impl EffectDocument {
                     let _ = c.seek(phase);
                 }
             }
-            ParticleCommand::ToggleGuides => {
-                self.preview.guides = !self.preview.guides;
+            ParticleCommand::ToggleGuides
+            | ParticleCommand::ToggleGround
+            | ParticleCommand::ToggleFloor
+            | ParticleCommand::ToggleShadows
+            | ParticleCommand::ToggleAxes => {
+                let flag = match cmd {
+                    ParticleCommand::ToggleGuides => &mut self.preview.guides,
+                    ParticleCommand::ToggleGround => &mut self.grid_enabled,
+                    ParticleCommand::ToggleFloor => &mut self.floor_enabled,
+                    ParticleCommand::ToggleShadows => &mut self.shadows_enabled,
+                    ParticleCommand::ToggleAxes => &mut self.axes_enabled,
+                    _ => unreachable!(),
+                };
+                *flag = !*flag;
                 self.preview.ground = self.preview.guides && self.grid_enabled;
                 self.preview.floor = self.preview.guides && self.floor_enabled;
-            }
-            ParticleCommand::ToggleGround => {
-                self.grid_enabled = !self.grid_enabled;
-                self.preview.ground = self.preview.guides && self.grid_enabled;
-            }
-            ParticleCommand::ToggleFloor => {
-                self.floor_enabled = !self.floor_enabled;
-                self.preview.floor = self.preview.guides && self.floor_enabled;
+                self.preview.shadows = self.preview.guides && self.shadows_enabled;
+                self.preview.axes = self.preview.guides && self.axes_enabled;
             }
             ParticleCommand::ToggleWhiteBackground => {
                 self.preview.white_background = !self.preview.white_background;
@@ -522,6 +541,8 @@ impl EffectDocument {
                     idle.fit_requested = self.preview.fit_requested;
                     idle.ground = self.preview.ground;
                     idle.floor = self.preview.floor;
+                    idle.shadows = self.preview.shadows;
+                    idle.axes = self.preview.axes;
                     idle.guides = self.preview.guides;
                     idle.white_background = self.preview.white_background;
                     idle.viewport_palette = self.preview.viewport_palette;
@@ -647,6 +668,8 @@ impl EffectDocument {
                 suspended.guides = self.preview.guides;
                 suspended.ground = self.preview.ground;
                 suspended.floor = self.preview.floor;
+                suspended.shadows = self.preview.shadows;
+                suspended.axes = self.preview.axes;
                 suspended.white_background = self.preview.white_background;
                 self.preview = *suspended;
             }
@@ -1139,14 +1162,18 @@ mod tests {
         let asset = port.author.asset;
         let (_, mut doc) = EffectDocument::new();
         doc.sync(&mut ui, &mut port, asset, true);
+        assert!(doc.preview.ground && doc.preview.floor && doc.preview.shadows);
         doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleFloor);
-        assert!(doc.preview.ground && doc.preview.floor);
+        assert!(doc.preview.ground && !doc.preview.floor && doc.preview.shadows);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleFloor);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleShadows);
+        assert!(doc.preview.ground && doc.preview.floor && !doc.preview.shadows);
         doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleGuides);
         assert!(!doc.preview.ground && !doc.preview.floor);
         assert!(doc.particle_toolbar_state().floor);
         doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleGround);
         doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleGuides);
-        assert!(!doc.preview.ground && doc.preview.floor);
+        assert!(!doc.preview.ground && doc.preview.floor && !doc.preview.shadows);
     }
 
     #[test]

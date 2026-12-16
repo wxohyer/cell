@@ -1989,6 +1989,8 @@ impl CellEditor {
         let command = match option {
             Grid => Some(ParticleCommand::ToggleGround),
             Floor => Some(ParticleCommand::ToggleFloor),
+            Shadows => Some(ParticleCommand::ToggleShadows),
+            Axes => Some(ParticleCommand::ToggleAxes),
             WhiteBackground => Some(ParticleCommand::ToggleWhiteBackground),
             _ => None,
         };

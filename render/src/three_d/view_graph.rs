@@ -430,7 +430,7 @@ impl ViewGraph {
                 continue;
             }
             let p = pass(&mut graph, &mut stages, stage)?;
-            if matches!(stage, Stage::Opaque | Stage::Transparent) {
+            if matches!(stage, Stage::Opaque | Stage::Transparent | Stage::Grid) {
                 for (h, d) in &shadows {
                     graph.read_texture(p, *h, d.binding(TextureUsage::Sampled))?;
                 }

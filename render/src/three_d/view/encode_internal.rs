@@ -76,11 +76,15 @@ impl StaticSceneRenderer {
         if target.format() != wgpu::TextureFormat::Rgba8UnormSrgb {
             return Err(StaticRenderError::TargetFormat);
         }
+        let studio_shadows =
+            environment.is_some_and(|v| v.studio_shadows && v.plane == GridPlane::Xz);
+        let reference_plane = studio_shadows
+            || environment.is_some_and(|v| v.grid || v.axes == Some(true) || v.plane_fill);
         if view.preview_display.content_size.is_some()
             && (overlay.is_some()
                 || linear_overlay.is_some()
                 || depth_overlay.is_some()
-                || environment.is_some_and(|v| v.grid || v.plane_fill))
+                || reference_plane)
         {
             return Err(StaticRenderError::Unsupported(
                 "fitted preview with editor/grid/effect overlay",
@@ -367,7 +371,7 @@ impl StaticSceneRenderer {
         let shadow_settings = view
             .shadow_settings
             .or_else(|| environment_visibility.map(|_| DirectionalShadowSettings::default()));
-        let (directional, mut shadow_status) = match shadow_settings {
+        let (mut directional, mut shadow_status) = match shadow_settings {
             None => (None, DirectionalShadowStatus::Disabled),
             Some(settings) => match super::super::shadow::prepare(
                 self,
@@ -405,6 +409,31 @@ impl StaticSceneRenderer {
         // Fire uses the view's explicit shadow request, independently of a
         // directional light or the optional high-quality environment fallback.
         let casters = batches[..opaque_batches].iter().any(|b| b.key.cast_shadow);
+        // Reuse a real directional map when available. A preview without a
+        // main light still has a receiver, but must not introduce a scene light.
+        if studio_shadows
+            && casters
+            && matches!(
+                shadow_status,
+                DirectionalShadowStatus::Disabled
+                    | DirectionalShadowStatus::NoDirectionalLight
+                    | DirectionalShadowStatus::NoReceivers
+            )
+        {
+            let settings = shadow_settings.unwrap_or_else(|| DirectionalShadowSettings {
+                resolution: 512,
+                ..Default::default()
+            });
+            match super::super::shadow::prepare_studio(
+                self,
+                camera,
+                settings,
+                overlay.map(|o| o.transforms),
+            ) {
+                Ok(plan) => directional = Some(plan),
+                Err(status) => shadow_status = status,
+            }
+        }
         let surface_receiver = self.draws.iter().any(|(draw, _, _)| draw.receive_shadows);
         // The surface smoke atlas is independent of the transport lattice. A
         // volume-only view may need geometry depth, never a surface atlas.
@@ -455,10 +484,25 @@ impl StaticSceneRenderer {
         let sky_pipeline = (studio_background.is_none() && environment.is_some_and(|v| v.sky))
             .then(|| self.auxiliary_pipeline(6, 0))
             .transpose()?;
-        let grid_pipeline = environment
-            .is_some_and(|v| v.grid || v.plane_fill)
+        // Pipeline acquisition takes its own allocation transaction. Have
+        // the unshadowed variant ready if later map admission is declined.
+        let plain_grid = reference_plane
             .then(|| self.auxiliary_pipeline(6, 1))
             .transpose()?;
+        let shadow_grid = if studio_shadows
+            && shadow_plan
+                .as_ref()
+                .and_then(|p| p.directional.as_ref())
+                .is_some_and(|d| d.direction[1] < -0.01)
+        {
+            match self.auxiliary_pipeline(6, 2) {
+                Ok(pipeline) => Some(pipeline),
+                Err(StaticRenderError::ResourceBudget(e)) if budget_pressure(&e) => None,
+                Err(e) => return Err(e),
+            }
+        } else {
+            None
+        };
         let gizmo_pipeline = (gizmo_bytes > 0)
             .then(|| self.auxiliary_pipeline(8, 0))
             .transpose()?;
@@ -515,14 +559,16 @@ impl StaticSceneRenderer {
                 }
             }
         }
-        if shadow_plan.is_some() {
+        if let Some(plan) = &shadow_plan {
+            let shades_scene = plan.shades_scene();
             for batch in &batches {
                 if batch.key.pipeline & 16 != 0 {
                     continue;
                 }
                 let index = batch.key.pipeline;
-                if let std::collections::btree_map::Entry::Vacant(slot) =
-                    pipelines.entry((2, index | 8))
+                if shades_scene
+                    && let std::collections::btree_map::Entry::Vacant(slot) =
+                        pipelines.entry((2, index | 8))
                 {
                     match self.auxiliary_pipeline(2, color_variant(index) | 8) {
                         Ok(p) => {
@@ -570,7 +616,7 @@ impl StaticSceneRenderer {
             shadows: shadow_plan.as_ref().map_or_default(|p| p.maps),
             background: studio_background.is_some() || sky_pipeline.is_some(),
             opaque: opaque_batches > 0 || fluid.is_some(),
-            grid: grid_pipeline.is_some(),
+            grid: reference_plane,
             fluid_snapshot,
             fluid_mips,
             transmission_count: transmission_end - opaque_batches,
@@ -815,6 +861,22 @@ impl StaticSceneRenderer {
                 admission = reserve(view, plan.maps);
             }
             if admission.as_ref().is_err_and(budget_pressure)
+                && plan
+                    .directional
+                    .as_ref()
+                    .is_some_and(|p| p.uniform.params[3] == 0.)
+                && !plan.points.is_empty()
+            {
+                // A reference-only map is lower priority than actual scene shadows.
+                plan.directional = None;
+                plan.maps.directional = 0;
+                admission = reserve(view, plan.maps);
+                features.shadows = plan.maps;
+                graph_candidate = Some(ViewGraph::compile(features).map_err(|_| {
+                    StaticRenderError::Unsupported("invalid studio shadow fallback graph")
+                })?);
+            }
+            if admission.as_ref().is_err_and(budget_pressure)
                 && plan.maps.smoke != 0
                 && plan.maps.point_size != 0
             {
@@ -856,6 +918,10 @@ impl StaticSceneRenderer {
                 }
             }
         }
+        // Choose the sampling variant only after final shadow admission. A
+        // point-only target aliases its first face at the directional binding.
+        let grid_shadow = shadow_grid.is_some() && features.shadows.directional != 0;
+        let grid_pipeline = if grid_shadow { shadow_grid } else { plain_grid };
         // Optional AA is admitted last. A cached target must still fit the
         // current view (selection and transmission may change at fixed size).
         let aa_bytes = target_bytes[0];
@@ -1179,7 +1245,7 @@ impl StaticSceneRenderer {
             &camera_data,
             first_gpu_light,
             &lamps,
-            shadow_plan.as_ref(),
+            shadow_plan.as_ref().filter(|plan| plan.shades_scene()),
         );
         // The regular camera upload clears every slot. Patch this frame's
         // additional lights afterwards, before the first geometry pass.
@@ -1297,6 +1363,7 @@ impl StaticSceneRenderer {
             shadow_upload: shadow_upload.as_deref().map(|b| &b.value),
             sky_pipeline: sky_pipeline.as_ref(),
             grid_pipeline: grid_pipeline.as_ref(),
+            grid_shadow,
             studio_background: studio_background.as_ref(),
             line_pipeline: line_pipeline.as_ref(),
             line_bytes,

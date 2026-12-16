@@ -2,8 +2,8 @@ struct Environment {
     inverse: mat4x4<f32>,
     view_projection: mat4x4<f32>,
     plane_uv: array<vec4<f32>, 3>,
-    grid: vec4<f32>,
-    phase: vec4<f32>, // plane fill flag, reserved, plane offset, minimum LOD
+    grid: vec4<f32>, // spacing, fade, grid/axis bits, plane
+    phase: vec4<f32>, // fill/shadow bits, studio radius, plane offset, minimum LOD
     axes: vec4<f32>, // axis coordinates, horizon/ground coverage weights
     viewport: vec4<f32>,
     grid_levels: array<vec4<f32>, 22>,
@@ -151,28 +151,63 @@ struct GridOutput { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f
     let ray = ray_at(position);
     let distance = length(ray.near - world(p));
     // Derivatives are complete. Reject sky/out-of-range pixels before local LOD work.
-    let fill = env.phase.x > 0.5;
-    if (!fill && env.grid.z < 0.5) || abs(homogeneous.z) < 1e-30 || !(clip.w > 0. && depth >= 0. && depth <= 1. && distance < env.grid.y) {
+    let fill = (u32(env.phase.x) & 1u) != 0u;
+    let receive = env.phase.x >= 2.;
+    let studio = env.phase.y > 0.;
+    if (!fill && !receive && env.grid.z < 0.5) || abs(homogeneous.z) < 1e-30 || !(clip.w > 0. && depth >= 0. && depth <= 1. && distance < env.grid.y) {
         discard;
     }
     let fade = 1. - smoothstep(env.grid.y * 0.25, env.grid.y, distance);
+    // Elliptical diffuse pool centered on the orbit focus. The world grid
+    // remains anchored when panning. The horizon fades into the chosen clear.
+    var pool = 0.;
+    var plane_alpha = fade;
+    var line_alpha = fade;
+    if studio {
+        // OrbitCamera rebases the projection at its focus, not the lens.
+        let delta = uv / env.phase.y * vec2<f32>(0.79, 1.);
+        let radius2 = dot(delta, delta);
+        pool = exp(-2.65 * radius2);
+        let slope = abs(normalize(ray.far - ray.near).y);
+        plane_alpha *= smoothstep(0.015, 0.26, slope) * exp(-0.32 * radius2);
+        line_alpha *= smoothstep(0.025, 0.24, slope) * (0.14 + 0.86 * exp(-0.95 * radius2));
+    }
     var base = vec4<f32>(0.);
     if fill {
-        let color = select(linear(env.ground.rgb), env.ground.rgb, env.style.w > 0.5);
-        base = vec4<f32>(color, 1.) * fade;
-        if env.grid.z < 0.5 { return GridOutput(base, depth); }
+        var color = select(linear(env.ground.rgb), env.ground.rgb, env.style.w > 0.5);
+        if studio {
+            let light = smoothstep(0.16, 0.48, color.g);
+            let highlight = mix(vec3<f32>(0.103, 0.118, 0.141), vec3<f32>(0.16, 0.14, 0.11), light);
+            color = color * mix(1.0, 0.92, light) + highlight * pool;
+        }
+        base = vec4<f32>(color, 1.) * plane_alpha;
     }
+    if receive {
+        let shade = studio_shadow(world(p)) * fade;
+        base = vec4<f32>(base.rgb * (1. - shade), shade + base.a * (1. - shade));
+    }
+    if env.grid.z < 0.5 { return GridOutput(base, depth); }
+    let grid_lines = (u32(env.grid.z) & 1u) != 0u;
+    let show_axes = env.grid.z >= 2.;
     let physical = footprint(dx, dy);
     let logical = footprint(dx * env.viewport.z, dy * env.viewport.w);
     let axis_distance = abs(uv - env.axes.xy);
-    let families = vec2<f32>(
-        grid_family(uv.x, axis_distance.x, dx.x, dy.x, physical.x, logical.x, 1u),
-        grid_family(uv.y, axis_distance.y, dx.y, dy.y, physical.y, logical.y, 2u)
-    );
+    // When the colored axes are off, restore the ordinary lattice at zero.
+    let lattice_distance = select(vec2<f32>(1e25), axis_distance, show_axes);
+    var families = vec2<f32>(0.);
+    if grid_lines {
+        families = vec2<f32>(
+            grid_family(uv.x, lattice_distance.x, dx.x, dy.x, physical.x, logical.x, 1u),
+            grid_family(uv.y, lattice_distance.y, dx.y, dy.y, physical.y, logical.y, 2u)
+        );
+    }
     var alpha = families.x + families.y - families.x * families.y;
+    if studio {
+        alpha *= select(0.54, 0.34, fill);
+    }
     var premultiplied = env.grid_ink.rgb * alpha;
 
-    let axes = bands(axis_distance, logical * 1.35, dx, dy) * env.style.z;
+    let axes = bands(axis_distance, logical * 1.35, dx, dy) * env.style.z * select(0., select(1., 0.28, studio), show_axes);
     var u_color = env.axis_x.rgb;
     var v_color = env.axis_z.rgb;
     if env.grid.w > 0.5 { v_color = env.axis_y.rgb; }
@@ -182,7 +217,7 @@ struct GridOutput { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f
     premultiplied = u_color * axes.y + premultiplied * (1. - axes.y);
     alpha = axes.y + alpha * (1. - axes.y);
 
-    var coverage = fade;
+    var coverage = line_alpha * select(1., 0.68, studio);
     if env.axes.z != 1. || env.axes.w != 1. {
         let down = -normalize(ray.far - ray.near).y;
         let weight = mix(env.axes.z, env.axes.w, smoothstep(0., 0.8, down));

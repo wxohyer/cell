@@ -122,6 +122,10 @@ impl StaticSceneRenderer {
                 CAMERA_BYTES
                     + super::super::shadow::SHADOW_UNIFORM_BYTES
                     + 24 * super::super::shadow::MATRIX_BYTES
+            } else if count != 0
+                && environment.is_some_and(|e| e.studio_shadows && e.plane == GridPlane::Xz)
+            {
+                CAMERA_BYTES + super::super::shadow::SHADOW_UNIFORM_BYTES
             } else {
                 0
             },

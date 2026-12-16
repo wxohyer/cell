@@ -839,6 +839,8 @@ impl CellEditor {
                             options.overlays = Some([
                                 tb.ground,
                                 tb.floor,
+                                tb.shadows,
+                                tb.axes,
                                 !v.hide_emitters,
                                 !v.hide_colliders,
                                 !v.hide_curves,

@@ -109,6 +109,8 @@ pub(crate) enum ToolbarCommand {
 pub(crate) enum OverlayOption {
     Grid,
     Floor,
+    Shadows,
+    Axes,
     Emitters,
     Colliders,
     Curves,
@@ -118,9 +120,11 @@ pub(crate) enum OverlayOption {
 }
 
 impl OverlayOption {
-    const ITEMS: [(Self, &'static str, &'static str); 8] = [
+    const ITEMS: [(Self, &'static str, &'static str); 10] = [
         (Self::Grid, "grid", "网格"),
         (Self::Floor, "floor", "地面"),
+        (Self::Shadows, "shadows", "阴影"),
+        (Self::Axes, "axes", "坐标轴"),
         (Self::Emitters, "emitters", "发射器形状"),
         (Self::Colliders, "colliders", "碰撞体"),
         (Self::Curves, "curves", "曲线辅助线"),
@@ -213,7 +217,7 @@ pub(crate) struct ActionPresentation {
     pub enabled: bool,
     pub selected: bool,
     pub icon_only: bool,
-    pub overlays: Option<[bool; 8]>,
+    pub overlays: Option<[bool; OverlayOption::ITEMS.len()]>,
     pub visible: bool,
 }
 
@@ -1838,7 +1842,7 @@ mod tests {
         let mut model = model(1);
         let item = &mut model.actions[0];
         item.action = PrimaryAction::ParticleOptions;
-        item.overlays = Some([true; 8]);
+        item.overlays = Some([true; OverlayOption::ITEMS.len()]);
         let mut toolbar = TitlebarToolbar::new(model.clone());
         let id = toolbar.buttons[0].id();
         let dropdown = toolbar.buttons[0].dropdown.as_mut().unwrap();

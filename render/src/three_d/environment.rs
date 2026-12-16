@@ -21,8 +21,14 @@ pub enum GridPlane {
 pub struct StaticEnvironment {
     pub sky: bool,
     pub grid: bool,
+    /// None keeps the original grid-linked axes for non-FX viewports.
+    pub axes: Option<bool>,
     /// Fill the reference plane with the ground color, independently of grid lines.
     pub plane_fill: bool,
+    /// Soft light pool on the XZ editor plane. Opt-in, independent of the sky.
+    pub studio: bool,
+    /// Receive geometry shadows on the reference plane, even without a fill.
+    pub studio_shadows: bool,
     pub plane: GridPlane,
     pub spacing: f64,
     pub fade_distance: f64,
@@ -39,7 +45,10 @@ impl StaticEnvironment {
         Self {
             sky: true,
             grid: true,
+            axes: None,
             plane_fill: false,
+            studio: false,
+            studio_shadows: false,
             plane: GridPlane::Xz,
             spacing,
             fade_distance: (observation_distance * 40.).clamp(1., 1e12),
@@ -112,6 +121,14 @@ impl StaticEnvironment {
             .flatten();
         let grid_visible = self.grid && plane_uv.is_some();
         let fill_visible = self.plane_fill && plane_uv.is_some();
+        let studio = self.studio && self.plane == GridPlane::Xz && plane_uv.is_some();
+        // The editor sets fade_distance to forty orbit radii. Keep the pool
+        // camera-relative so large world coordinates never enter the shader.
+        let radius = if studio {
+            (self.fade_distance / 40.) as f32
+        } else {
+            0.
+        };
         let result = EnvironmentUniform {
             inverse: inverse.to_cols_array_2d(),
             view_projection: camera.view_projection,
@@ -119,12 +136,16 @@ impl StaticEnvironment {
             grid: [
                 self.spacing as f32,
                 fade as f32,
-                if grid_visible { 1. } else { 0. },
+                f32::from(grid_visible)
+                    + 2. * f32::from(self.axes.unwrap_or(self.grid) && plane_uv.is_some()),
                 plane,
             ],
             phase: [
-                if fill_visible { 1. } else { 0. },
-                0.,
+                f32::from(fill_visible)
+                    + 2. * f32::from(
+                        self.studio_shadows && self.plane == GridPlane::Xz && plane_uv.is_some(),
+                    ),
+                radius,
                 plane_distance.clamp(-1e20, 1e20) as f32,
                 minimum_lod as f32,
             ],
@@ -283,14 +304,28 @@ pub(super) fn pipeline(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     sky: bool,
+    shadow_layout: Option<&wgpu::BindGroupLayout>,
 ) -> wgpu::RenderPipeline {
+    let source = if shadow_layout.is_some() {
+        concat!(
+            include_str!("environment.wgsl"),
+            "\n",
+            include_str!("studio_shadow.wgsl")
+        )
+    } else {
+        concat!(
+            include_str!("environment.wgsl"),
+            "\nfn studio_shadow(p: vec3f) -> f32 { return 0.; }"
+        )
+    };
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("render.three_d.environment"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("environment.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
     });
+    let layouts = [Some(layout), shadow_layout];
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("render.three_d.environment.pipeline-layout"),
-        bind_group_layouts: &[Some(layout)],
+        bind_group_layouts: &layouts[..1 + usize::from(shadow_layout.is_some())],
         immediate_size: 0,
     });
 

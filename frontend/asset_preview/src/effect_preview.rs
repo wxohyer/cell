@@ -59,6 +59,8 @@ pub struct EffectPreview {
     pub ground: bool,
     /// XZ 参考平面底色，独立于网格。
     pub floor: bool,
+    pub shadows: bool,
+    pub axes: bool,
     pub white_background: bool,
     pub guides: bool,
     pub(super) viewport_palette: ViewportPalette,
@@ -129,6 +131,8 @@ impl Default for EffectPreview {
             fit_requested: true,
             ground: true,
             floor: false,
+            shadows: false,
+            axes: false,
             white_background: false,
             guides: false,
             viewport_palette: ViewportPalette::dark(),
@@ -1007,13 +1011,22 @@ impl EffectPreview {
                 .truncate(MAX_GIZMO_VERTICES.saturating_sub(handles.vertices.len()));
             overlay.vertices.append(&mut handles.vertices);
         }
-        let environment = (self.ground || self.floor || !overlay.vertices.is_empty()).then(|| {
-            StaticEnvironment {
-                sky: false,
-                grid: self.ground,
-                plane_fill: self.floor,
-                ..StaticEnvironment::editor(size, self.orbit.distance())
-            }
+        let studio = !self.frozen && self.orbit.projection() == CameraProjection::Perspective;
+        let studio_shadows =
+            studio && self.shadows && self.reference_poses.iter().any(|p| p.visible);
+        let environment = (self.ground
+            || self.axes
+            || self.floor
+            || studio_shadows
+            || !overlay.vertices.is_empty())
+        .then(|| StaticEnvironment {
+            sky: false,
+            grid: self.ground,
+            axes: Some(self.axes),
+            studio,
+            studio_shadows,
+            plane_fill: self.floor,
+            ..StaticEnvironment::editor(size, self.orbit.distance())
         });
         // Reuse only an identical evaluated sample. Fire and fluid own separate
         // presentation histories and must always pass through their renderers.

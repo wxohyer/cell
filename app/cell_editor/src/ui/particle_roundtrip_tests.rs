@@ -775,15 +775,21 @@ fn verify_overlay_menu(app: &mut CellEditor) {
     };
     click(app, (button.min + button.max) * 0.5);
     let bounds = popup(app).expect("overlay options open");
-    let grid = bounds.min + Vec2::new(42., 18.);
-    for expected in [false, true] {
-        click(app, grid);
+    let style = eui::MenuStyle::from_theme(&eui::Theme::default());
+    let mut expected = [true; 4];
+    for index in [0, 1, 2, 3, 1, 2, 3, 0] {
+        let y = style.padding.y
+            + style.item_height * 0.5
+            + index as f32 * (style.item_height + style.item_spacing);
+        click(app, bounds.min + Vec2::new(42., y));
+        expected[index] = !expected[index];
+        let state = app
+            .editor_documents
+            .active_effect()
+            .unwrap()
+            .particle_toolbar_state();
         assert_eq!(
-            app.editor_documents
-                .active_effect()
-                .unwrap()
-                .particle_toolbar_state()
-                .ground,
+            [state.ground, state.floor, state.shadows, state.axes],
             expected
         );
         assert!(
@@ -793,5 +799,5 @@ fn verify_overlay_menu(app: &mut CellEditor) {
     }
     click(app, bounds.min - Vec2::new(20., 0.));
     assert!(popup(app).is_none());
-    eprintln!("passed overlay dropdown and repeated grid toggle");
+    eprintln!("passed independent grid, floor, shadow and axis toggles");
 }

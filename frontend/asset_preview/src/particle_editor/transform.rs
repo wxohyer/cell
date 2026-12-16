@@ -398,6 +398,24 @@ impl ParticleTransformTarget {
         Some((local, parent))
     }
 
+    /// 运动只平移预览父空间。交互仍读取、写回原始局部偏移。
+    pub(crate) fn preview_pose(
+        &self,
+        asset: &EffectAsset,
+        phase: f64,
+    ) -> Option<(EffectTransform, Affine3d)> {
+        let (pose, parent) = self.pose(asset)?;
+        if let Self::Collider(id) = self
+            && let Some(index) = asset.colliders.iter().position(|o| o.id == *id)
+            && let Some(position) = asset.fire_collider_position(index, phase)
+        {
+            let mut columns = parent.columns();
+            columns[3] = std::array::from_fn(|i| f64::from(position[i]) - pose.translation[i]);
+            return Some((pose, Affine3d::from_columns(columns)));
+        }
+        Some((pose, parent))
+    }
+
     pub fn write_pose(&self, asset: &mut EffectAsset, pose: EffectTransform) -> bool {
         self.write_pose_with_angles(asset, pose, None)
     }
@@ -613,9 +631,10 @@ impl ParticleTransformTarget {
         &self,
         asset: &EffectAsset,
         full: Option<WorldBounds>,
+        phase: f64,
     ) -> Option<WorldBounds> {
         if let Some(obj) = self.fire_object(asset) {
-            let (_, parent) = self.pose(asset)?;
+            let (_, parent) = self.preview_pose(asset, phase)?;
             let cols = parent.columns();
             let matrix = std::array::from_fn(|i| {
                 [

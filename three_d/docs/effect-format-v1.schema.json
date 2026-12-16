@@ -2413,6 +2413,26 @@
     "fireSimulation": {
       "type": "object",
       "properties": {
+        "color_ramp": {
+          "type": "object",
+          "properties": {
+            "window": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": { "type": "integer", "minimum": 0, "maximum": 7200 }
+            },
+            "color": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": { "type": "number", "minimum": 0, "maximum": 1 }
+            },
+            "brightness": { "type": "number", "minimum": 0, "maximum": 10 }
+          },
+          "required": ["window", "color", "brightness"],
+          "additionalProperties": false
+        },
         "anchor": {
           "$ref": "#/$defs/localId"
         },
@@ -2897,6 +2917,12 @@
             "speed"
           ],
           "additionalProperties": false
+        },
+        "emission_window": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer", "minimum": 0, "maximum": 7200 }
         },
         "burst_mode": {
           "type": "boolean"

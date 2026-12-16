@@ -129,7 +129,15 @@ impl EffectAsset {
             if let Some(fire) = system.fire() {
                 self.anchor(&fire.anchor)?;
                 fire.validate()?;
+                if let Some(ramp) = fire.color_ramp {
+                    self.window(ramp.window)?;
+                }
                 for object in &fire.objects {
+                    if let FireObjectKind::Emitter(e) = &object.kind
+                        && let Some(w) = e.emission_window
+                    {
+                        self.window(w)?;
+                    }
                     if let Some(motion) = &object.motion {
                         self.window(motion.window)?;
                         require(
@@ -148,9 +156,27 @@ impl EffectAsset {
         ids(self.paths.iter().map(|v| &v.id))?;
         ids(self.emitters().map(|v| &v.id))?;
         self.validate_collider_bindings()?;
+        for object in &self.colliders {
+            object.validate_motion()?;
+            if let Some(motion) = &object.motion {
+                self.window(motion.window)?;
+                require(
+                    self.paths.iter().any(|p| p.id == motion.path),
+                    "missing collider motion path",
+                )?;
+                require(
+                    !self.collider_bindings.iter().any(|b| {
+                        b.collider == object.id
+                            && b.emitters
+                                .iter()
+                                .any(|e| matches!(e, ForceEmitter::Particle(_)))
+                    }),
+                    "运动碰撞体仅支持烟火发射器",
+                )?;
+            }
+        }
         require(
-            self.colliders.iter().all(|o| o.motion.is_none())
-                && self.force_fields.iter().all(|f| f.object.motion.is_none()),
+            self.force_fields.iter().all(|f| f.object.motion.is_none()),
             "unexpected fire path",
         )?;
         self.validate_collision_groups()?;

@@ -214,3 +214,61 @@ fn fire_motion_uses_curve_transform_and_tapers_at_fixed_steps() {
     asset.paths.clear();
     assert!(asset.validate().is_err());
 }
+
+#[test]
+fn moving_fire_collider_and_ramp_round_trip_and_follow_the_same_clock() {
+    use crate::effects::{FirePathSampler, ForceEmitter, ops};
+    let mut doc = AssetDocument::decode(include_bytes!("../fixtures/campfire.fx")).unwrap();
+    let AssetData::Effect(asset) = &mut doc.data else {
+        unreachable!()
+    };
+    asset.duration_ticks = 480;
+    let path = ops::add_scene_path(asset, false).unwrap();
+    let i = ops::add_collider(asset, ops::ColliderPrimitive::Box).unwrap();
+    asset.colliders[i].motion = Some(FirePathMotion {
+        path: asset.paths[path].id.clone(),
+        window: [0, 480],
+        progress: vec![0., 1., 0.],
+        end_scale: 1.,
+    });
+    let target = ForceEmitter::Fire {
+        system: asset.systems[0].id.clone(),
+        object: asset.systems[0].fire().unwrap().objects[0].id.clone(),
+    };
+    asset.set_collider_selected(i, target, true).unwrap();
+    let sim = asset.systems[0].fire_mut().unwrap();
+    let initial = (sim.flame.color, sim.flame.brightness);
+    let ramp = FireColorRamp {
+        window: [240, 460],
+        color: [0.3, 0.01, 0.],
+        brightness: 0.2,
+    };
+    sim.color_ramp = Some(ramp);
+    asset.validate().unwrap();
+    let groups = asset.projected_fire_groups(0);
+    let sampler = FirePathSampler::new(asset, &groups[0]);
+    assert_eq!(sampler.appearance(120), Some(initial));
+    assert_eq!(sampler.appearance(230), Some((ramp.color, ramp.brightness)));
+    assert_ne!(sampler.appearance(175), Some(initial));
+    let id = &asset.colliders[i].id;
+    assert_eq!(
+        sampler.sample(id, 0).unwrap().0,
+        sampler.sample(id, 240).unwrap().0
+    );
+    assert_ne!(
+        asset.fire_collider_position(i, 0.),
+        asset.fire_collider_position(i, 2.)
+    );
+    assert_eq!(
+        asset.fire_collider_position(i, 1.),
+        asset.fire_collider_position(i, 3.)
+    );
+    drop(groups);
+    assert!(ops::delete_path(asset, path).is_err());
+    assert_eq!(AssetDocument::decode(&doc.encode().unwrap()).unwrap(), doc);
+    let AssetData::Effect(asset) = &mut doc.data else {
+        unreachable!()
+    };
+    asset.colliders[i].motion.as_mut().unwrap().progress[1] = 1.2;
+    assert!(asset.validate().is_err());
+}

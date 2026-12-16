@@ -19,6 +19,14 @@ fn pose(position: [f32; 3], rotation: [f32; 3]) -> AssetResult<()> {
 
 impl FireSimulationDefinition {
     pub fn validate(&self) -> AssetResult<()> {
+        if let Some(ramp) = self.color_ramp {
+            require(
+                ramp.window[0] < ramp.window[1]
+                    && vector(ramp.color, 0., 1.)
+                    && (0.0..=10.).contains(&ramp.brightness),
+                "invalid fire color ramp",
+            )?;
+        }
         if self.objects.len() > MAX_FIRE_OBJECTS
             || !(4096..=262_144).contains(&self.grid.max_voxels)
         {
@@ -81,22 +89,16 @@ impl FireSimulationDefinition {
         for object in &self.objects {
             require(ids.insert(&object.id), "烟火对象身份重复")?;
             require(text_valid(&object.name, 128), "烟火对象名无效")?;
-            if let Some(motion) = &object.motion {
-                require(
-                    matches!(&object.kind,FireObjectKind::Emitter(e) if !e.burst_mode && matches!(e.shape, FireShape::Sphere | FireShape::Disk) && (0.01..=16.).contains(&(e.radius*motion.end_scale)))
-                        && (0.1..=2.).contains(&motion.end_scale)
-                        && motion.window[0] < motion.window[1]
-                        && (motion.progress.is_empty()
-                            || (motion.progress.len() <= 1024
-                                && motion.progress.first() == Some(&0.)
-                                && motion.progress.last() == Some(&1.)
-                                && motion.progress.windows(2).all(|w| w[0] <= w[1]))),
-                    "invalid path emitter",
-                )?;
-            }
+            object.validate_motion()?;
             match &object.kind {
                 FireObjectKind::Emitter(emitter) => {
                     emitter.validate()?;
+                    if let Some([a, b]) = emitter.emission_window {
+                        require(
+                            !emitter.burst_mode && object.motion.is_none() && a < b,
+                            "invalid stationary fire window",
+                        )?;
+                    }
                     if !emitter.burst_mode {
                         let cost = if object.enabled {
                             let mut largest = *emitter;
@@ -244,6 +246,36 @@ impl FireForceField {
                 }
             },
             "烟火力场方向或参数越界",
+        )
+    }
+}
+
+impl FireObject {
+    pub(in crate::effects) fn validate_motion(&self) -> AssetResult<()> {
+        let Some(motion) = &self.motion else {
+            return Ok(());
+        };
+        let valid = match &self.kind {
+            FireObjectKind::Emitter(e) => {
+                !e.burst_mode
+                    && matches!(e.shape, FireShape::Sphere | FireShape::Disk)
+                    && (0.01..=16.).contains(&(e.radius * motion.end_scale))
+                    && (0.1..=2.).contains(&motion.end_scale)
+                    && (motion.progress.is_empty()
+                        || (motion.progress.last() == Some(&1.)
+                            && motion.progress.windows(2).all(|w| w[0] <= w[1])))
+            }
+            FireObjectKind::Collider(_) => motion.end_scale == 1.,
+            _ => false,
+        };
+        require(
+            valid
+                && motion.window[0] < motion.window[1]
+                && (motion.progress.is_empty()
+                    || ((2..=1024).contains(&motion.progress.len())
+                        && motion.progress.first() == Some(&0.)
+                        && motion.progress.iter().all(|v| (0.0..=1.).contains(v)))),
+            "invalid fire path motion",
         )
     }
 }

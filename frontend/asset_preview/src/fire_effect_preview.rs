@@ -214,7 +214,17 @@ impl FireLayer {
                     self.tick.checked_sub(warm),
                     !self.view.extinguished,
                 )?;
-                gpu.step(&mut self.scene).map_err(|e| e.to_string())?;
+                let mut boundaries = Vec::new();
+                self.paths.append_boundaries(
+                    &self.sampler,
+                    self.tick.checked_sub(warm),
+                    self.scene.grid(),
+                    &mut boundaries,
+                )?;
+                gpu.step_with(&mut self.scene, |scene, solver| {
+                    scene.update_with_boundaries(FIXED_DT, solver, &boundaries)
+                })
+                .map_err(|e| e.to_string())?;
                 self.tick += 1;
             }
             self.step_ms = Some(start.elapsed().as_secs_f64() * 1000. / f64::from(count));

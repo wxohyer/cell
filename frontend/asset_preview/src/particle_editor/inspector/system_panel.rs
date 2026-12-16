@@ -17,6 +17,7 @@ pub(super) enum Control {
     Ground,
     Correction,
     Fuel,
+    ColorRamp,
     Light,
     Half,
     Velocity,
@@ -27,8 +28,10 @@ pub(super) enum Control {
     Filter,
     Mode,
     EmitterPath,
+    TimedEmission,
     EmitterShape,
     ColliderShape,
+    ColliderPath,
     ForceKind,
     Scope,
     Target,
@@ -58,8 +61,11 @@ enum Group {
     Particles,
     Simulation,
     Fuel,
+    ColorRamp,
     Emitter,
     PathMotion,
+    StaticEmitter,
+    EmissionWindow,
     Continuous,
     SphereRadius,
     BoxSize,
@@ -72,6 +78,8 @@ enum Group {
     Centered,
     Vortex,
     Collider,
+    ColliderPath,
+    ColliderMotion,
     ColliderBox,
     ColliderSphere,
     ColliderEllipsoid,
@@ -161,6 +169,39 @@ impl Builder<'_> {
         self.scalar(&mut body, "产烟速率", SmokeRate, 0., 20., 0.05);
         self.scalar(&mut body, "膨胀率", Expansion, 0., 20., 0.01);
         self.scalar(&mut body, "冷却率", Cooling, 0., 20., 0.01);
+        self.check(&mut body, "启用颜色渐变", Control::ColorRamp);
+        let mut ramp = inspector_vbox();
+        add_pair_row(
+            &mut ramp,
+            self.numbers,
+            "渐变时间",
+            (
+                "起",
+                fspec(NumField::FireRamp(RampField::Start), 0., 7199., 1., true),
+            ),
+            (
+                "止",
+                fspec(NumField::FireRamp(RampField::End), 1., 7200., 1., true),
+            ),
+        );
+        add_note_row(&mut ramp, "每秒 120 tick，从火焰颜色渐变至目标色。");
+        let [r, g, b] =
+            [0, 1, 2].map(|i| fspec(NumField::FireRamp(RampField::Color(i)), 0., 1., 0.01, false));
+        add_rgb_row(&mut ramp, self.numbers, "目标色", r, g, b);
+        add_num_row(
+            &mut ramp,
+            self.numbers,
+            "末端亮度",
+            fspec(
+                NumField::FireRamp(RampField::Brightness),
+                0.,
+                10.,
+                0.05,
+                false,
+            ),
+            None,
+        );
+        self.group(&mut body, Group::ColorRamp, ramp);
         section(&mut panel, "flame", "火焰", body, true);
 
         let mut body = inspector_vbox();
@@ -207,6 +248,25 @@ impl Builder<'_> {
         self.select(&mut body, "绑定曲线", Control::EmitterPath);
         let motion = fire_motion::fields(self.numbers);
         self.group(&mut body, Group::PathMotion, motion);
+        let mut timing = inspector_vbox();
+        self.check(&mut timing, "定时发射", Control::TimedEmission);
+        let mut window = inspector_vbox();
+        add_pair_row(
+            &mut window,
+            self.numbers,
+            "发射时间",
+            (
+                "起",
+                fspec(NumField::Fire(EmissionWindow, 0), 0., 7199., 1., true),
+            ),
+            (
+                "止",
+                fspec(NumField::Fire(EmissionWindow, 1), 1., 7200., 1., true),
+            ),
+        );
+        add_note_row(&mut window, "每秒 120 tick，仅在指定时间段内发射。");
+        self.group(&mut timing, Group::EmissionWindow, window);
+        self.group(&mut body, Group::StaticEmitter, timing);
         self.vector(&mut body, "位置", Position, -100., 100., 0.01);
         let mut continuous = inspector_vbox();
         self.vector(&mut continuous, "旋转（度）", Rotation, -360., 360., 1.);
@@ -296,6 +356,38 @@ impl Builder<'_> {
         let mut radii = inspector_vbox();
         self.vector(&mut radii, "三轴半径", ColliderRadii, 0.01, 32., 0.01);
         self.group(&mut body, Group::ColliderEllipsoid, radii);
+        let mut path = inspector_vbox();
+        self.select(&mut path, "绑定曲线", Control::ColliderPath);
+        add_note_row(&mut path, "仅支持烟火。绑定前请解除普通粒子碰撞。");
+        let mut timing = inspector_vbox();
+        add_pair_row(
+            &mut timing,
+            self.numbers,
+            "移动时间",
+            (
+                "起",
+                fspec(
+                    NumField::FirePath(FirePathField::ColliderStart),
+                    0.,
+                    7199.,
+                    1.,
+                    true,
+                ),
+            ),
+            (
+                "止",
+                fspec(
+                    NumField::FirePath(FirePathField::ColliderEnd),
+                    1.,
+                    7200.,
+                    1.,
+                    true,
+                ),
+            ),
+        );
+        add_note_row(&mut timing, "每秒 120 tick，按曲线相对起点的位移移动。");
+        self.group(&mut path, Group::ColliderMotion, timing);
+        self.group(&mut body, Group::ColliderPath, path);
         let mut panel = inspector_collapse();
         section(&mut panel, "collider", "碰撞体", body, true);
         self.group(root, Group::Collider, panel);
@@ -505,6 +597,25 @@ impl SystemPanel {
         {
             let generation = inspector.option_generation;
             for &(control, id) in &self.controls {
+                if control == Control::ColliderPath
+                    && let Some(object) =
+                        item.filter(|o| matches!(o.kind, FireObjectKind::Collider(_)))
+                {
+                    fire_motion::refresh(
+                        scene,
+                        id,
+                        asset,
+                        object,
+                        generation,
+                        writable
+                            && (object.motion.is_some()
+                                || !fire_motion::has_particle_binding(
+                                    &asset.collider_bindings,
+                                    object,
+                                )),
+                    );
+                    continue;
+                }
                 let Some((labels, index)) = control.independent_value(kind) else {
                     continue;
                 };
@@ -652,11 +763,16 @@ impl Group {
         match (self, kind) {
             (Self::Particles, None) => sim.is_none(),
             (Self::Simulation, None) => sim.is_some(),
+            (Self::ColorRamp, None) => sim.is_some_and(|s| s.color_ramp.is_some()),
             (Self::Fuel, None) => sim.is_some_and(|s| s.fuel.enabled),
             (Self::Emitter, Some(Emitter(_)))
             | (Self::Force, Some(Force(_)))
             | (Self::Collider, Some(Collider(_))) => true,
             (Self::PathMotion, Some(Emitter(_))) => item.is_some_and(|o| o.motion.is_some()),
+            (Self::StaticEmitter, Some(Emitter(e))) => {
+                !e.burst_mode && item.is_some_and(|o| o.motion.is_none())
+            }
+            (Self::EmissionWindow, Some(Emitter(e))) => e.emission_window.is_some(),
             (Self::Continuous, Some(Emitter(e))) => !e.burst_mode,
             (Self::Burst, Some(Emitter(e))) => e.burst_mode,
             (Self::BoxSize, Some(Emitter(e))) => e.shape == FireShape::Box,
@@ -672,6 +788,10 @@ impl Group {
                 FireForceField::Vortex { .. } | FireForceField::Radial { .. }
             ),
             (Self::Vortex, Some(Force(f))) => matches!(f.field, FireForceField::Vortex { .. }),
+            (Self::ColliderPath, Some(Collider(_))) => sim.is_none(),
+            (Self::ColliderMotion, Some(Collider(_))) => {
+                sim.is_none() && item.is_some_and(|o| o.motion.is_some())
+            }
             (Self::ColliderBox, Some(Collider(c))) => {
                 matches!(c.shape, FireColliderShape::Box { .. })
             }
@@ -720,9 +840,13 @@ impl Control {
         Some(match (self, kind) {
             (Self::Ground, None) => (&[], usize::from(s.grid.ground)),
             (Self::Correction, None) => (&[], usize::from(s.grid.scalar_correction)),
+            (Self::ColorRamp, None) => (&[], usize::from(s.color_ramp.is_some())),
             (Self::Fuel, None) => (&[], usize::from(s.fuel.enabled)),
             (Self::Light, None) => (&[], usize::from(s.lighting.illuminate_scene)),
             (Self::Half, None) => (&[], usize::from(s.rendering.half_resolution)),
+            (Self::TimedEmission, Some(Emitter(e))) => {
+                (&[], usize::from(e.emission_window.is_some()))
+            }
             (Self::Velocity, Some(Emitter(e))) => (&[], usize::from(e.velocity.is_some())),
             (Self::Brick, None) => (
                 &["8", "16", "32"],
@@ -823,6 +947,7 @@ impl Control {
         sim: &mut FireSimulationDefinition,
         object: Option<usize>,
         next: usize,
+        duration_ticks: u32,
     ) -> Result<bool, String> {
         use FireObjectKind::*;
         if self == Self::Target {
@@ -862,6 +987,9 @@ impl Control {
                 return Ok(false);
             };
             match (self, &mut item.kind) {
+                (Self::TimedEmission, Emitter(e)) if !e.burst_mode && item.motion.is_none() => {
+                    e.emission_window = flag.then_some([0, duration_ticks]);
+                }
                 (Self::Velocity, Emitter(e)) => e.velocity = flag.then(Default::default),
                 (Self::EmitterShape, Emitter(e)) => {
                     e.shape = SHAPES[next];
@@ -880,6 +1008,13 @@ impl Control {
                 Self::Ground => sim.grid.ground = flag,
                 Self::Correction => sim.grid.scalar_correction = flag,
                 Self::Fuel => sim.fuel.enabled = flag,
+                Self::ColorRamp => {
+                    sim.color_ramp = flag.then_some(cell_3d::effects::FireColorRamp {
+                        window: [0, duration_ticks],
+                        color: sim.flame.color,
+                        brightness: sim.flame.brightness.min(10.),
+                    })
+                }
                 Self::Light => sim.lighting.illuminate_scene = flag,
                 Self::Half => sim.rendering.half_resolution = flag,
                 Self::Brick => {
@@ -1198,10 +1333,17 @@ impl ParticleInspector {
                 _ => return,
             };
             let change = if let Some(index) = collider {
-                let Some(item) = asset.colliders.get_mut(index) else {
-                    return;
-                };
-                control.edit_independent(&mut item.kind, next)
+                if control == Control::ColliderPath {
+                    if self.editing.is_some() || action.kind != UiActionKind::SelectionChanged {
+                        return;
+                    }
+                    fire_motion::bind_collider(asset, index, next)
+                } else {
+                    let Some(item) = asset.colliders.get_mut(index) else {
+                        return;
+                    };
+                    control.edit_independent(&mut item.kind, next)
+                }
             } else if let Some(index) = independent {
                 let Some(force) = asset.force_fields.get_mut(index) else {
                     return;
@@ -1246,7 +1388,7 @@ impl ParticleInspector {
                         sim.anchor = anchor.id.clone();
                         Ok(changed)
                     } else {
-                        control.edit(sim, object, next)
+                        control.edit(sim, object, next, asset.duration_ticks)
                     }
                 }
             };

@@ -257,9 +257,17 @@ impl EffectPreview {
                 .candidate_key
                 .is_some_and(|(current, _)| current == version)
     }
+    pub(super) fn sampled_phase(&self) -> f64 {
+        self.sampled.map_or(0., |(_, phase, _)| phase)
+    }
+
     pub(super) fn frame_selection(&mut self, size: Vec2) -> Result<(), StaticRenderError> {
+        let phase = self.sampled_phase();
         let bounds = self
-            .asset()
+            .spatial_draft
+            .as_ref()
+            .or(self.program.as_ref())
+            .map(EffectProgram::asset)
             .and_then(|asset| {
                 if let ParticleSelection::Resource(i) = self.selected {
                     let index = self
@@ -289,13 +297,19 @@ impl EffectPreview {
                         .emitters
                         .iter()
                         .filter_map(|e| {
-                            ParticleTransformTarget::Emitter(e.id.clone())
-                                .focus_bounds(asset, self.bounds)
+                            ParticleTransformTarget::Emitter(e.id.clone()).focus_bounds(
+                                asset,
+                                self.bounds,
+                                phase,
+                            )
                         })
                         .reduce(union);
                 }
-                ParticleTransformTarget::selected(asset, &self.selected)?
-                    .focus_bounds(asset, self.bounds)
+                ParticleTransformTarget::selected(asset, &self.selected)?.focus_bounds(
+                    asset,
+                    self.bounds,
+                    phase,
+                )
             })
             .or(self.bounds);
         self.orbit.fit(bounds, size)?;
@@ -875,13 +889,14 @@ impl EffectPreview {
             return None;
         }
         let program = self.spatial_draft.as_ref().or(self.program.as_ref())?;
-        crate::particle_editor::collider_wire::pick_collider_wire(
+        crate::particle_editor::collider_wire::pick_collider_wire_at_phase(
             program.asset(),
             &self.selected,
             &self.visibility,
             self.orbit.camera(size).ok()?,
             size,
             position,
+            self.sampled_phase(),
         )
     }
 
@@ -994,6 +1009,8 @@ impl EffectPreview {
             });
         }
         let (palette, clear) = self.prepare_viewport();
+        let phase = self.sampled_phase();
+        let program = self.spatial_draft.as_ref().or(self.program.as_ref());
         let gpu = self.gpu.as_mut().unwrap();
         if !self.references.is_empty() {
             if self.references_dirty {
@@ -1063,6 +1080,13 @@ impl EffectPreview {
             });
         }
         let gizmo = self.gizmo_pose.and_then(|(pose, parent)| {
+            let (pose, parent) = if let ParticleSelection::Collider(_) = self.selected {
+                let asset = program?.asset();
+                ParticleTransformTarget::selected(asset, &self.selected)?
+                    .preview_pose(asset, phase)?
+            } else {
+                (pose, parent)
+            };
             let transform = cell_3d::document::SceneTransform {
                 translation: pose.translation,
                 rotation: pose.rotation,
@@ -1072,19 +1096,14 @@ impl EffectPreview {
         });
         let move_mesh = gizmo.as_ref().map(|gizmo| gizmo.mesh(palette));
         let transforms = std::collections::BTreeMap::new();
-        let curve_mesh = Self::curve_mesh(
-            self.curve_gizmo.as_ref(),
-            self.spatial_draft.as_ref().or(self.program.as_ref()),
-            camera,
-            size,
-        );
+        let curve_mesh = Self::curve_mesh(self.curve_gizmo.as_ref(), program, camera, size);
         // Draw object wires first. Preserve the complete active tool even at the
         // overlay budget, and never submit an incomplete triangle.
         let mut overlay = GizmoMesh::default();
         if self.guides
-            && let Some(program) = self.spatial_draft.as_ref().or(self.program.as_ref())
+            && let Some(program) = program
         {
-            crate::particle_editor::collider_wire::append_collider_wire(
+            crate::particle_editor::collider_wire::append_collider_wire_at_phase(
                 &mut overlay,
                 program.asset(),
                 &self.selected,
@@ -1092,6 +1111,7 @@ impl EffectPreview {
                 camera,
                 size,
                 palette,
+                phase,
             );
         }
         if let Some(mut handles) = curve_mesh.or(move_mesh) {

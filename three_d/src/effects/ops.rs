@@ -828,9 +828,10 @@ pub fn delete_path(asset: &mut EffectAsset, path_index: usize) -> Result<(), Str
             .iter()
             .filter_map(|s| s.fire())
             .flat_map(|f| &f.objects)
+            .chain(&asset.colliders)
             .any(|o| o.motion.as_ref().is_some_and(|m| m.path == path_id))
     {
-        return Err("该路径仍被发射器引用，请先切换发射器运动类型或绑定其他路径".into());
+        return Err("该路径仍被发射器或碰撞体引用，请先解除绑定".into());
     }
     let removed = asset.paths.remove(path_index);
     if let Err(error) = asset.validate() {

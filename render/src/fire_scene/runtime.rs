@@ -196,12 +196,18 @@ impl Layer {
                 Some(u64::from(self.step)),
                 true,
             )?;
-            let boundaries = self.collisions.step(
+            let mut boundaries = self.collisions.step(
                 &self.bodies,
                 self.draw.local_to_world,
                 self.scene.grid(),
                 target.step - self.step,
             );
+            self.paths.append_boundaries(
+                &self.draw.path_sampler,
+                Some(u64::from(self.step)),
+                self.scene.grid(),
+                &mut boundaries,
+            )?;
             self.gpu
                 .step_with(&mut self.scene, |scene, solver| {
                     scene.update_with_boundaries(FIXED_DT, solver, &boundaries)

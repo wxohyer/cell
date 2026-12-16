@@ -14,6 +14,7 @@ impl Default for FireSimulationDefinition {
                 cutoff: 0.05,
                 ground: true,
             },
+            color_ramp: None,
             flame: FireFlame {
                 lifespan: 0.65,
                 heat_rate: 3.0,
@@ -67,6 +68,7 @@ impl Default for FireSimulationDefinition {
 impl Default for FireEmitter {
     fn default() -> Self {
         Self {
+            emission_window: None,
             position: [0.0, 0.27, 0.0],
             rotation: [0.0; 3],
             shape: FireShape::Disk,

@@ -174,6 +174,15 @@ impl EffectDocument {
             .map_err(|error| error.to_string())
     }
 
+    /// 使用视口最近一次求值的相位确定交互枢轴。
+    pub fn particle_transform_pose(
+        &self,
+        target: &ParticleTransformTarget,
+        asset: &EffectAsset,
+    ) -> Option<(EffectTransform, Affine3d)> {
+        target.preview_pose(asset, self.preview.sampled_phase())
+    }
+
     /// Object mode uses the scene viewport's local-axis translation handles.
     pub fn set_particle_gizmo(
         &mut self,

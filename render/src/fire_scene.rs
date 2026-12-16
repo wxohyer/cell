@@ -11,7 +11,7 @@ use cell_fire::{
         pool_layout::{BrickSize, GridDivisor},
     },
     library::{
-        fire_simulation::FireSimulation,
+        fire_simulation::{FIXED_DT, FireSimulation, SceneBoundary},
         handles::{
             AnalyticCollider, Collider, EmitterPreview, EmitterShape, ObjectId, RigidTransform,
         },
@@ -219,11 +219,52 @@ pub fn build_scene_with_ignition(
 pub struct FirePathBindings {
     moving: Vec<(LocalId, ObjectId)>,
     only_moving: bool,
+    solids: Vec<(LocalId, Collider, [f32; 3], [f32; 3])>,
 }
 
 impl FirePathBindings {
     pub fn only_moving(&self) -> bool {
         self.only_moving
+    }
+
+    /// Pass animated solids once, as kinematic boundaries, never as duplicate static masks.
+    pub fn append_boundaries(
+        &mut self,
+        sampler: &FirePathSampler,
+        elapsed: Option<u64>,
+        grid: SimulationGrid,
+        out: &mut Vec<SceneBoundary>,
+    ) -> Result<(), String> {
+        if out.len() + self.solids.len() > 32 {
+            return Err("动态碰撞体超出烟火边界预算".into());
+        }
+        for (id, solid, base, rotation) in &mut self.solids {
+            let point = |step| {
+                sampler
+                    .sample(id, step)
+                    .map(|s| s.0)
+                    .ok_or("烟火碰撞体缺少运动轨迹")
+            };
+            let step = elapsed.unwrap_or(0);
+            let origin = point(0)?;
+            let here = point(step)?;
+            let next = point(if elapsed.is_some() {
+                step.saturating_add(1)
+            } else {
+                step
+            })?;
+            let pos = std::array::from_fn(|i| base[i] + next[i] - origin[i]);
+            let velocity = std::array::from_fn(|i| (next[i] - here[i]) / FIXED_DT as f32);
+            solid.set_transform(
+                RigidTransform::euler_xyz(pos, *rotation).map_err(|e| e.to_string())?,
+            );
+            out.push(
+                SceneBoundary::new(solid, grid.voxel_size)
+                    .and_then(|b| b.with_velocity(velocity, [0.; 3]))
+                    .map_err(|e| e.to_string())?,
+            );
+        }
+        Ok(())
     }
 
     /// Apply the left endpoint of one 60 Hz interval. None is pre-roll:
@@ -235,6 +276,14 @@ impl FirePathBindings {
         elapsed: Option<u64>,
         ignition: bool,
     ) -> Result<(), String> {
+        if let Some((color, brightness)) =
+            sampler.appearance(elapsed.map_or(0, |step| step.saturating_add(1)))
+        {
+            let mut options = scene.options();
+            options.flame.color = color;
+            options.flame.brightness = brightness;
+            scene.configure(options).map_err(|e| e.to_string())?;
+        }
         for (object, id) in &self.moving {
             let (position, radius, active) = sampler
                 .sample(object, elapsed.unwrap_or_default())
@@ -287,7 +336,7 @@ pub fn build_scene_with_paths(
                 if !preview.burst_mode {
                     emitters.insert(&object.id, id);
                 }
-                if object.motion.is_some() {
+                if object.motion.is_some() || value.emission_window.is_some() {
                     paths.moving.push((object.id.clone(), id));
                 } else {
                     has_stationary = true;
@@ -302,7 +351,16 @@ pub fn build_scene_with_paths(
                 let transform = RigidTransform::euler_xyz(value.position, value.rotation)
                     .map_err(|e| e.to_string())?;
                 let collider = Collider::analytic(shape, transform).map_err(|e| e.to_string())?;
-                scene.add_collider(collider).map_err(|e| e.to_string())?;
+                if object.motion.is_some() {
+                    paths.solids.push((
+                        object.id.clone(),
+                        collider,
+                        value.position,
+                        value.rotation,
+                    ));
+                } else {
+                    scene.add_collider(collider).map_err(|e| e.to_string())?;
+                }
             }
             FireObjectKind::Force(_) => {}
         }

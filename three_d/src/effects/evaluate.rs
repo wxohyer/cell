@@ -1147,6 +1147,8 @@ pub fn transform_point(m: [[f64; 4]; 4], p: [f64; 3]) -> [f64; 3] {
 pub struct FirePathSampler {
     duration: u32,
     looping: bool,
+    timed: BTreeMap<LocalId, ([u32; 2], [f32; 3], f32)>,
+    ramp: Option<(FireColorRamp, [f32; 3], f32)>,
     sources: BTreeMap<LocalId, (FirePathMotion, f32, Arc<CompiledPath>)>,
 }
 impl FirePathSampler {
@@ -1169,35 +1171,78 @@ impl FirePathSampler {
             .iter()
             .filter_map(|obj| {
                 let motion = obj.motion.as_ref()?;
-                let FireObjectKind::Emitter(emitter) = &obj.kind else {
-                    return None;
+                let radius = match &obj.kind {
+                    FireObjectKind::Emitter(e) => e.radius,
+                    FireObjectKind::Collider(_) => 0.,
+                    _ => return None,
                 };
                 Some((
                     obj.id.clone(),
-                    (motion.clone(), emitter.radius, lookup(&motion.path)?),
+                    (motion.clone(), radius, lookup(&motion.path)?),
                 ))
             })
             .collect();
-        if sources.is_empty() {
+        let timed: BTreeMap<_, _> = definition
+            .objects
+            .iter()
+            .filter_map(|o| {
+                let FireObjectKind::Emitter(e) = &o.kind else {
+                    return None;
+                };
+                Some((o.id.clone(), (e.emission_window?, e.position, e.radius)))
+            })
+            .collect();
+        if timed.is_empty() && sources.is_empty() && definition.color_ramp.is_none() {
             return Self::default();
         }
         Self {
             duration: asset.duration_ticks,
             looping: asset.play_mode == PlayMode::Periodic,
+            timed,
+            ramp: definition
+                .color_ramp
+                .map(|r| (r, definition.flame.color, definition.flame.brightness)),
             sources,
         }
     }
     pub fn is_empty(&self) -> bool {
-        self.sources.is_empty()
+        self.timed.is_empty() && self.sources.is_empty() && self.ramp.is_none()
     }
-    pub fn sample(&self, object_id: &LocalId, elapsed_steps: u64) -> Option<([f32; 3], f32, bool)> {
-        let (motion, radius, path) = self.sources.get(object_id)?;
-        let tick = elapsed_steps.saturating_mul(u64::from(TICK_RATE) / 60);
-        let tick = if self.looping {
+    pub fn appearance(&self, step: u64) -> Option<([f32; 3], f32)> {
+        let (ramp, base, brightness) = self.ramp?;
+        let [a, b] = ramp.window.map(f64::from);
+        let u = ((self.tick(step) - a) / (b - a)).clamp(0., 1.) as f32;
+        let t = u * u * (3. - 2. * u);
+        Some((
+            std::array::from_fn(|i| base[i] * (1. - t) + ramp.color[i] * t),
+            brightness * (1. - t) + ramp.brightness * t,
+        ))
+    }
+    fn tick(&self, step: u64) -> f64 {
+        let tick = step.saturating_mul(u64::from(TICK_RATE) / 60);
+        (if self.looping {
             tick % u64::from(self.duration.max(1))
         } else {
             tick
-        } as f64;
+        }) as f64
+    }
+    pub fn sample(&self, object_id: &LocalId, elapsed_steps: u64) -> Option<([f32; 3], f32, bool)> {
+        let tick = self.tick(elapsed_steps);
+        if let Some((window, position, radius)) = self.timed.get(object_id) {
+            let [start, end] = window.map(f64::from);
+            return Some((*position, *radius, (start..end).contains(&tick)));
+        }
+        let (motion, radius, path) = self.sources.get(object_id)?;
+        let (center, phase) = motion.pose(path, tick);
+        let eased = (phase * phase * (3. - 2. * phase)) as f32;
+        let r = radius * (1. + (motion.end_scale - 1.) * eased);
+        let [start, end] = motion.window.map(f64::from);
+        Some((center, r, (start..end).contains(&tick)))
+    }
+}
+impl FirePathMotion {
+    fn pose(&self, path: &CompiledPath, tick: f64) -> ([f32; 3], f64) {
+        let motion = self;
         let [start, end] = motion.window.map(f64::from);
         let phase = ((tick - start) / (end - start)).clamp(0., 1.);
         let distance = if motion.progress.len() >= 2 {
@@ -1209,8 +1254,25 @@ impl FirePathSampler {
             phase
         };
         let center = transform_point(path.transform.matrix(), path.sample(distance, 0., 0.));
-        let eased = (phase * phase * (3. - 2. * phase)) as f32;
-        let r = radius * (1. + (motion.end_scale - 1.) * eased);
-        Some((center.map(|v| v as f32), r, (start..end).contains(&tick)))
+        (center.map(|v| v as f32), phase)
+    }
+}
+impl EffectAsset {
+    pub fn fire_collider_position(&self, index: usize, seconds: f64) -> Option<[f32; 3]> {
+        let object = self.colliders.get(index)?;
+        let FireObjectKind::Collider(c) = &object.kind else {
+            return None;
+        };
+        let motion = object.motion.as_ref()?;
+        let source = self.paths.iter().find(|p| p.id == motion.path)?;
+        if !seconds.is_finite() || source.segments.is_empty() || object.validate_motion().is_err() {
+            return None;
+        }
+        let path = CompiledPath::new(source);
+        let (origin, _) = motion.pose(&path, 0.);
+        let (point, _) = motion.pose(&path, seconds * f64::from(TICK_RATE));
+        Some(std::array::from_fn(|i| {
+            c.position[i] + point[i] - origin[i]
+        }))
     }
 }

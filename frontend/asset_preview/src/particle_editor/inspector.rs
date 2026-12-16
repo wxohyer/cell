@@ -29,7 +29,7 @@ use eui::{
     Align, DeclarativeUi, LayoutSupport, LinearSlot, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, Widget, WidgetId, WidgetRef,
 };
-use fire_fields::FireField;
+use fire_fields::{FireField, RampField};
 use fire_motion::FirePathField;
 use fluid_fields::FluidField;
 use math::{Color32, CornerRadii, Vec2};
@@ -40,6 +40,7 @@ use transform_fields::TransformField;
 pub(crate) enum NumField {
     Fire(FireField, usize),
     FirePath(FirePathField),
+    FireRamp(RampField),
     Fluid(FluidField),
     Transform(TransformField, usize),
     // Global
@@ -2215,6 +2216,7 @@ impl ParticleInspector {
         match field {
             NumField::Transform(field, axis) => field.read(&self.object_transform()?, d, axis),
             NumField::Fluid(key) => key.read(d, &self.selected),
+            NumField::FireRamp(key) => key.read(d, &self.selected),
             NumField::FirePath(key) => key.read(d, &self.selected),
             NumField::Fire(key, axis) => key.read(d, &self.selected, axis),
             NumField::DurationTicks => Some(f64::from(d.duration_ticks)),
@@ -2403,8 +2405,9 @@ impl ParticleInspector {
                 field.write(&target, d, self.pre_edit_draft.as_ref(), axis, value)
             }
             NumField::Fluid(key) => key.write(d, &self.selected, value),
+            NumField::FireRamp(key) => key.write(d, &self.selected, value),
             NumField::FirePath(key) => key.write(d, &self.selected, value),
-            NumField::Fire(key, axis) => Ok(key.write(d, &self.selected, axis, value).is_some()),
+            NumField::Fire(key, axis) => key.write(d, &self.selected, axis, value),
             NumField::DurationTicks => {
                 d.duration_ticks = value as u32;
                 Ok(true)
@@ -3247,7 +3250,7 @@ impl ParticleInspector {
         for (spec, id) in &self.numbers {
             let visible = match spec.field {
                 NumField::Transform(..) => transform.is_some(),
-                NumField::Fire(..) | NumField::FirePath(_) => fire,
+                NumField::Fire(..) | NumField::FirePath(_) | NumField::FireRamp(_) => fire,
                 NumField::Fluid(_) => fluid,
                 _ => !fire && !fluid,
             };

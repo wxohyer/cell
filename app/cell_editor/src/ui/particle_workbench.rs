@@ -903,8 +903,8 @@ impl CellEditor {
                 return Err("该力场没有可旋转的姿态".into());
             }
         }
-        let (transform, parent) = target
-            .pose(baseline)
+        let (transform, parent) = effect
+            .particle_transform_pose(&target, baseline)
             .ok_or("所选对象没有可编辑的空间位置")?;
         let size = self
             .particle_viewport_size(lease.owner)

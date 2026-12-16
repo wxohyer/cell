@@ -143,3 +143,132 @@ fn fire_motion_binding_preserves_a_minimum_radius_sphere() {
     assert!(matches!(&item.kind, FireObjectKind::Emitter(e) if e.radius == 0.01));
     asset.validate_committed().unwrap();
 }
+
+#[test]
+fn ramp_edits_validate_the_window_and_apply_once() {
+    use RampField::*;
+    let (mut ui, mut panel) = setup();
+    panel.set_selected(&mut ui, ParticleSelection::System(1));
+    let id = control(&panel, Control::ColorRamp);
+    let toggle =
+        |on| UiAction::new(id, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(on));
+    panel.action(&mut ui, &toggle(true));
+    let bound = panel.draft().unwrap().clone();
+    let ramp = bound.systems[1].fire().unwrap().color_ramp.unwrap();
+    assert_eq!(ramp.window, [0, bound.duration_ticks]);
+    for (field, value) in [
+        (Start, 480.),
+        (End, 481.),
+        (Brightness, 11.),
+        (Color(0), 1.01),
+    ] {
+        edit_field(&mut ui, &mut panel, NumField::FireRamp(field), value);
+    }
+    assert_eq!(panel.draft(), Some(&bound));
+    for (field, value) in [
+        (Start, 10.),
+        (End, 200.),
+        (Color(2), 0.75),
+        (Brightness, 3.5),
+    ] {
+        edit_field(&mut ui, &mut panel, NumField::FireRamp(field), value);
+    }
+    panel.action(&mut ui, &toggle(false));
+    assert!(
+        panel.draft().unwrap().systems[1]
+            .fire()
+            .unwrap()
+            .color_ramp
+            .is_none()
+    );
+    assert!(panel.undo(&mut ui));
+    let Some(EffectAuthorDecision::Apply(request)) = panel.apply(&mut ui) else {
+        panic!("apply")
+    };
+    let ramp = request.definition.systems[1]
+        .fire()
+        .unwrap()
+        .color_ramp
+        .unwrap();
+    assert_eq!(ramp.window, [10, 200]);
+    assert_eq!(ramp.color[2], 0.75);
+    assert_eq!(ramp.brightness, 3.5);
+    assert!(
+        request
+            .semantic_request(SystemIdGenerator.generate())
+            .is_ok()
+    );
+    assert!(panel.apply(&mut ui).is_none());
+}
+
+#[test]
+fn independent_collider_motion_respects_particle_bindings_and_preserves_position() {
+    let (mut ui, mut panel) = setup();
+    assert!(panel.create_collider(&mut ui, ops::ColliderPrimitive::Box));
+    panel.set_selected(&mut ui, ParticleSelection::Emitter(0));
+    let id = panel.collider_checkbox(0).unwrap();
+    let toggle =
+        |on| UiAction::new(id, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(on));
+    panel.action(&mut ui, &toggle(true));
+    panel.set_selected(&mut ui, ParticleSelection::Collider(0));
+    select(&mut ui, &mut panel, Control::ColliderPath, 1);
+    assert!(panel.draft().unwrap().colliders[0].motion.is_none());
+    panel.set_selected(&mut ui, ParticleSelection::Emitter(0));
+    panel.action(&mut ui, &toggle(false));
+    panel.set_selected(&mut ui, ParticleSelection::Collider(0));
+    edit_field(&mut ui, &mut panel, NumField::Transform(Position, 0), 2.);
+    let original = panel.draft().unwrap().clone();
+    select(&mut ui, &mut panel, Control::ColliderPath, 1);
+    edit_field(
+        &mut ui,
+        &mut panel,
+        NumField::FirePath(FirePathField::ColliderEnd),
+        240.,
+    );
+    select(&mut ui, &mut panel, Control::ColliderPath, 2);
+    let bound = panel.draft().unwrap();
+    let motion = bound.colliders[0].motion.as_ref().unwrap();
+    assert_eq!(motion.path, bound.paths[1].id);
+    assert_eq!(motion.window, [0, 240]);
+    assert_eq!(motion.end_scale, 1.);
+    bound.validate_committed().unwrap();
+    select(&mut ui, &mut panel, Control::ColliderPath, 0);
+    assert_eq!(panel.draft(), Some(&original));
+}
+
+#[test]
+fn static_box_emission_window_clears_on_burst_and_path_binding() {
+    let (mut ui, mut panel) = setup();
+    select(&mut ui, &mut panel, Control::EmitterShape, 1);
+    let id = control(&panel, Control::TimedEmission);
+    let toggle =
+        |on| UiAction::new(id, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(on));
+    let window = |panel: &ParticleInspector| {
+        let FireObjectKind::Emitter(e) = &source(panel.draft().unwrap()).kind else {
+            panic!("emitter")
+        };
+        e.emission_window
+    };
+    panel.action(&mut ui, &toggle(true));
+    assert_eq!(
+        window(&panel),
+        Some([0, panel.draft().unwrap().duration_ticks])
+    );
+    for (axis, value) in [(0, 120.), (1, 240.), (0, 240.), (1, 119.), (1, 481.)] {
+        number(&mut ui, &mut panel, FireField::EmissionWindow, axis, value);
+    }
+    assert_eq!(window(&panel), Some([120, 240]));
+    panel.draft().unwrap().validate_committed().unwrap();
+    panel.action(&mut ui, &toggle(false));
+    assert_eq!(window(&panel), None);
+    assert!(panel.undo(&mut ui));
+    for key in [Control::Mode, Control::EmitterPath] {
+        assert_eq!(window(&panel), Some([120, 240]));
+        select(&mut ui, &mut panel, key, 1);
+        assert_eq!(window(&panel), None);
+        panel.action(&mut ui, &toggle(true));
+        assert_eq!(window(&panel), None);
+        panel.draft().unwrap().validate_committed().unwrap();
+        assert!(panel.undo(&mut ui));
+    }
+}

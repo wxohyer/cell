@@ -81,6 +81,7 @@ pub fn set_burst_mode(
     };
     emitter.burst_mode = burst;
     if burst {
+        emitter.emission_window = None;
         object.motion = None;
         let id = object.id.clone();
         sim.detach_emitter(&id);

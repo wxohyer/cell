@@ -1,4 +1,4 @@
-//! 烟火球源或圆盘沿曲线移动，保留原发射参数。绑定与数值编辑均只操作当前属性草稿。
+//! 烟火球源、圆盘或独立碰撞体沿曲线移动。绑定与数值编辑均只操作当前属性草稿。
 use super::*;
 use cell_3d::effects::{FireObject, FireObjectKind, FirePathMotion, FireShape};
 
@@ -7,6 +7,8 @@ pub(crate) enum FirePathField {
     Start,
     End,
     EndScale,
+    ColliderStart,
+    ColliderEnd,
 }
 
 pub(super) fn fields(numbers: &mut Vec<(FieldSpec, WidgetId)>) -> eui::VBox {
@@ -95,28 +97,76 @@ pub(super) fn bind(asset: &mut EffectAsset, i: usize, j: usize, next: usize) -> 
         });
     }
     emitter.burst_mode = false;
+    emitter.emission_window = None;
     if emitter.shape != FireShape::Disk {
         emitter.shape = FireShape::Sphere;
     }
     true
 }
 
+pub(super) fn bind_collider(
+    asset: &mut EffectAsset,
+    index: usize,
+    next: usize,
+) -> Result<bool, String> {
+    let Some(item) = asset.colliders.get_mut(index) else {
+        return Ok(false);
+    };
+    if next == 0 {
+        return Ok(item.motion.take().is_some());
+    }
+    let Some(path) = asset.paths.get(next - 1) else {
+        return Ok(false);
+    };
+    if has_particle_binding(&asset.collider_bindings, item) {
+        return Err("请先解除普通粒子发射器的碰撞绑定。".into());
+    }
+    if let Some(motion) = &mut item.motion {
+        if motion.path == path.id {
+            return Ok(false);
+        }
+        motion.path = path.id.clone();
+    } else {
+        item.motion = Some(FirePathMotion {
+            path: path.id.clone(),
+            window: [0, asset.duration_ticks],
+            progress: Vec::new(),
+            end_scale: 1.,
+        });
+    }
+    Ok(true)
+}
+
+pub(super) fn has_particle_binding(
+    bindings: &[cell_3d::effects::ColliderBinding],
+    item: &FireObject,
+) -> bool {
+    bindings.iter().any(|row| {
+        row.collider == item.id
+            && row
+                .emitters
+                .iter()
+                .any(|e| matches!(e, cell_3d::effects::ForceEmitter::Particle(_)))
+    })
+}
+
 impl FirePathField {
+    fn collider(self) -> bool {
+        matches!(self, Self::ColliderStart | Self::ColliderEnd)
+    }
     pub(super) fn read(self, asset: &EffectAsset, selected: &ParticleSelection) -> Option<f64> {
-        let ParticleSelection::FireObject(i, j) = *selected else {
-            return None;
-        };
-        let motion = asset
-            .systems
-            .get(i)?
-            .fire()?
-            .objects
-            .get(j)?
-            .motion
-            .as_ref()?;
+        let motion = match *selected {
+            ParticleSelection::FireObject(i, j) if !self.collider() => {
+                asset.systems.get(i)?.fire()?.objects.get(j)?
+            }
+            ParticleSelection::Collider(i) if self.collider() => asset.colliders.get(i)?,
+            _ => return None,
+        }
+        .motion
+        .as_ref()?;
         Some(match self {
-            Self::Start => motion.window[0].into(),
-            Self::End => motion.window[1].into(),
+            Self::Start | Self::ColliderStart => motion.window[0].into(),
+            Self::End | Self::ColliderEnd => motion.window[1].into(),
             Self::EndScale => motion.end_scale.into(),
         })
     }
@@ -127,19 +177,20 @@ impl FirePathField {
         selected: &ParticleSelection,
         value: f64,
     ) -> Result<bool, String> {
-        let ParticleSelection::FireObject(i, j) = *selected else {
-            return Ok(false);
+        let item = match *selected {
+            ParticleSelection::FireObject(i, j) if !self.collider() => asset
+                .systems
+                .get_mut(i)
+                .and_then(|s| s.fire_mut()?.objects.get_mut(j)),
+            ParticleSelection::Collider(i) if self.collider() => asset.colliders.get_mut(i),
+            _ => None,
         };
-        let Some(motion) = asset
-            .systems
-            .get_mut(i)
-            .and_then(|s| s.fire_mut()?.objects.get_mut(j)?.motion.as_mut())
-        else {
+        let Some(motion) = item.and_then(|o| o.motion.as_mut()) else {
             return Ok(false);
         };
         match self {
-            Self::Start | Self::End => {
-                let index = usize::from(self == Self::End);
+            Self::Start | Self::End | Self::ColliderStart | Self::ColliderEnd => {
+                let index = usize::from(matches!(self, Self::End | Self::ColliderEnd));
                 let tick = value as u32;
                 if tick > asset.duration_ticks
                     || (index == 0 && tick >= motion.window[1].min(asset.duration_ticks))

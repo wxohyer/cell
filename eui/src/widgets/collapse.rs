@@ -793,7 +793,11 @@ impl Collapse {
                 .as_deref()
                 .map(|text| estimate_text_size(text, self.style.extra_font_size).x + 12.0)
                 .unwrap_or(0.0);
-            let body = item.content.preferred_size().x + self.body_padding().x * 2.0;
+            let body = if item.motion.value() > f32::EPSILON {
+                item.content.preferred_size().x + self.body_padding().x * 2.0
+            } else {
+                0.0
+            };
             let header_extra = item.header_extra.as_ref().map_or(0.0, |widget| {
                 item.header_extra_start + widget.preferred_size().x + item.header_extra_end
             });
@@ -809,7 +813,12 @@ impl Collapse {
         let header = self.header_height();
         let padding = self.body_padding();
         self.items.iter().fold(0.0, |height, item| {
-            let body = (item.content.preferred_size().y + padding.y * 2.0) * item.motion.value();
+            let motion = item.motion.value();
+            let body = if motion > f32::EPSILON {
+                (item.content.preferred_size().y + padding.y * 2.0) * motion
+            } else {
+                0.0
+            };
             height + header + body
         })
     }
@@ -875,26 +884,42 @@ impl Collapse {
             });
             cursor_y += header_height;
 
-            let full_body_height = item.content.preferred_size().y + body_padding.y * 2.0;
-            let visible_body_height = full_body_height * item.motion.value();
-            item.body_bounds = Rect::from_min_max(
-                Vec2::new(origin.x, cursor_y),
-                Vec2::new(origin.x + width, cursor_y + visible_body_height),
-            );
-            let content_height = (visible_body_height - body_padding.y * 2.0).max(0.0);
-            item.content_bounds = Rect::from_min_max(
-                item.body_bounds.min + body_padding,
-                Vec2::new(
-                    item.body_bounds.max.x - body_padding.x,
-                    item.body_bounds.min.y + body_padding.y + content_height,
-                ),
-            );
-            let content_size = Vec2::new(item.content_bounds.width().max(0.0), content_height);
-            item.content.arrange(Rect::from_min_max(
-                item.content_bounds.min,
-                item.content_bounds.min + content_size,
-            ));
-            cursor_y += visible_body_height;
+            let motion = item.motion.value();
+            if motion <= f32::EPSILON {
+                item.body_bounds = Rect::from_min_max(
+                    Vec2::new(origin.x, cursor_y),
+                    Vec2::new(origin.x + width, cursor_y),
+                );
+                item.content_bounds = Rect::from_min_max(
+                    item.body_bounds.min + body_padding,
+                    Vec2::new(
+                        (item.body_bounds.max.x - body_padding.x)
+                            .max(item.body_bounds.min.x + body_padding.x),
+                        item.body_bounds.min.y + body_padding.y,
+                    ),
+                );
+            } else {
+                let full_body_height = item.content.preferred_size().y + body_padding.y * 2.0;
+                let visible_body_height = full_body_height * motion;
+                item.body_bounds = Rect::from_min_max(
+                    Vec2::new(origin.x, cursor_y),
+                    Vec2::new(origin.x + width, cursor_y + visible_body_height),
+                );
+                let content_height = (visible_body_height - body_padding.y * 2.0).max(0.0);
+                item.content_bounds = Rect::from_min_max(
+                    item.body_bounds.min + body_padding,
+                    Vec2::new(
+                        item.body_bounds.max.x - body_padding.x,
+                        item.body_bounds.min.y + body_padding.y + content_height,
+                    ),
+                );
+                let content_size = Vec2::new(item.content_bounds.width().max(0.0), content_height);
+                item.content.arrange(Rect::from_min_max(
+                    item.content_bounds.min,
+                    item.content_bounds.min + content_size,
+                ));
+                cursor_y += visible_body_height;
+            }
         }
 
         let new_bounds = Rect::from_min_max(origin, Vec2::new(origin.x + width, cursor_y));

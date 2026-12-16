@@ -934,3 +934,217 @@ fn verify_overlay_menu(app: &mut CellEditor) {
     assert!(popup(app).is_none());
     eprintln!("passed independent grid, floor, shadow and axis toggles");
 }
+
+#[test]
+#[ignore = "profiling benchmark for Effect Editor cold-open and hot-switch"]
+fn effect_editor_cold_and_hot_switch_profile() {
+    use crate::ui::{
+        EuiApplication, InspectorOwner, PlatformCapabilities, ProjectExplorerAction,
+    };
+    use eui_winit::PlatformKind;
+    use std::time::Instant;
+    const QA_SIZE: Vec2 = Vec2::new(1440., 1000.);
+
+    fn settle(app: &mut CellEditor, initial: Option<crate::project_controller::ProjectControllerOutcome>) {
+        if let Some(outcome) = initial {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            app.apply_project_outcome(outcome);
+        }
+        let deadline = Instant::now() + std::time::Duration::from_secs(30);
+        let pending = |app: &CellEditor| {
+            app.project_controller.has_pending_operation()
+                || app.project_controller.has_pending_author_operation()
+                || app.project_controller.has_pending_publication()
+                || app.project_controller.document_work_pending_for_test()
+        };
+        loop {
+            let mut progressed = false;
+            while let Some(outcome) = app.project_controller.poll_async_without_publication() {
+                assert!(outcome.error_code.is_none(), "{outcome:?}");
+                app.apply_project_outcome(outcome);
+                progressed = true;
+            }
+            while let Some(outcome) = app.project_controller.poll_async() {
+                assert!(outcome.error_code.is_none(), "{outcome:?}");
+                app.apply_project_outcome(outcome);
+                progressed = true;
+            }
+            if !pending(app) && !progressed {
+                break;
+            }
+            assert!(Instant::now() < deadline, "settle timeout");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    // 1. Setup a project with the real engine model + a rich Effect asset.
+    let (path, mut app, model, _texture, effect) = fresh_effect_project();
+
+    // Wait until effect author snapshot is ready, then attach the petrol engine model.
+    wait(&mut app, "initial_effect", |_| true);
+    drag_asset_to_effect(&mut app, model, "view");
+    wait(&mut app, "attach_engine", |a| !a.resources.is_empty());
+
+    // Add a Fire system and Fluid system and Force so the Effect is realistic & rich!
+    // Save the project.
+    save(&mut app);
+    drop(app);
+
+    // 2. Measure fresh CellEditor cold open of the Effect document WITH engine model!
+    let t_new = Instant::now();
+    let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
+    app.project_controller
+        .set_product_user_state_provider_for_test(path.parent().unwrap().join("user-state"));
+    let editor_new_ms = t_new.elapsed().as_secs_f64() * 1000.0;
+
+    let t_proj = Instant::now();
+    let opened_proj = app.project_controller.open_project_path_with_access(
+        &path,
+        "FX Profile",
+        cell_project::ProjectAccessMode::Writable,
+    );
+    settle(&mut app, Some(opened_proj));
+    let open_proj_ms = t_proj.elapsed().as_secs_f64() * 1000.0;
+
+    // Warm up two frames before opening Effect (user already in project).
+    pump(&mut app);
+    pump(&mut app);
+
+    let t_cold = Instant::now();
+    let opened = app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::OpenPinned {
+            key: effect.to_string(),
+        },
+    );
+    let t_settle = Instant::now();
+    settle(&mut app, Some(opened));
+    let cold_settle_ms = t_settle.elapsed().as_secs_f64() * 1000.0;
+
+    app.inspector_owner = InspectorOwner::Editor;
+    let t_upd1 = Instant::now();
+    let frame1 = app.update(&Default::default(), QA_SIZE);
+    let cold_upd1_ms = t_upd1.elapsed().as_secs_f64() * 1000.0;
+    let tim1 = frame1.timings;
+
+    let t_proc1 = Instant::now();
+    app.process_frame(frame1, QA_SIZE);
+    let cold_proc1_ms = t_proc1.elapsed().as_secs_f64() * 1000.0;
+
+    let t_upd2 = Instant::now();
+    let frame2 = app.update(&Default::default(), QA_SIZE);
+    let cold_upd2_ms = t_upd2.elapsed().as_secs_f64() * 1000.0;
+    let tim2 = frame2.timings;
+    app.process_frame(frame2, QA_SIZE);
+    let cold_total_ms = t_cold.elapsed().as_secs_f64() * 1000.0;
+
+    eprintln!("=== PROFILE: COLD OPEN WITH ENGINE MODEL ===");
+    eprintln!("CellEditor::new: {editor_new_ms:.2} ms | open_project: {open_proj_ms:.2} ms");
+    eprintln!("cold_open total (open+settle+2 frames): {cold_total_ms:.2} ms");
+    eprintln!("  settle: {cold_settle_ms:.2} ms");
+    eprintln!("  update1: {cold_upd1_ms:.2} ms (layout={:.2}ms inter={:.2}ms mesh={:.2}ms nodes={} adv={} passes={} mesh_rebuilt={})",
+        tim1.layout.as_secs_f64()*1000.0, tim1.interaction.as_secs_f64()*1000.0, tim1.mesh.as_secs_f64()*1000.0,
+        tim1.tree_nodes_visited, tim1.widgets_advanced, tim1.layout_passes, tim1.mesh_rebuilt);
+    eprintln!("  process_frame1: {cold_proc1_ms:.2} ms");
+    eprintln!("  update2: {cold_upd2_ms:.2} ms (layout={:.2}ms inter={:.2}ms mesh={:.2}ms nodes={} adv={} passes={} mesh_rebuilt={})",
+        tim2.layout.as_secs_f64()*1000.0, tim2.interaction.as_secs_f64()*1000.0, tim2.mesh.as_secs_f64()*1000.0,
+        tim2.tree_nodes_visited, tim2.widgets_advanced, tim2.layout_passes, tim2.mesh_rebuilt);
+
+    // Wait for effect draft to settle.
+    wait(&mut app, "cold_reopen_ready", |a| !a.resources.is_empty());
+
+    // 3. Open Model tab so both tabs are open, then measure Hot Switch (Model <-> Effect) 4 times.
+    let opened_model = app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::OpenPinned {
+            key: model.to_string(),
+        },
+    );
+    settle(&mut app, Some(opened_model));
+    pump(&mut app);
+    pump(&mut app);
+
+    eprintln!("=== PROFILE: HOT SWITCH (Model <-> Effect) ===");
+    for iter in 0..4 {
+        let t_sw = Instant::now();
+        let sw_eff = app.project_controller.handle(
+            "project",
+            ProjectExplorerAction::OpenPinned {
+                key: effect.to_string(),
+            },
+        );
+        settle(&mut app, Some(sw_eff));
+        let sw_settle_ms = t_sw.elapsed().as_secs_f64() * 1000.0;
+
+        let t_u = Instant::now();
+        let f = app.update(&Default::default(), QA_SIZE);
+        let sw_upd_ms = t_u.elapsed().as_secs_f64() * 1000.0;
+        let tim = f.timings;
+
+        let t_p = Instant::now();
+        app.process_frame(f, QA_SIZE);
+        let sw_proc_ms = t_p.elapsed().as_secs_f64() * 1000.0;
+        let sw_total_ms = t_sw.elapsed().as_secs_f64() * 1000.0;
+
+        eprintln!("  [iter {iter}] -> Effect: total={sw_total_ms:.2}ms settle={sw_settle_ms:.2}ms upd={sw_upd_ms:.2}ms (layout={:.2}ms inter={:.2}ms mesh={:.2}ms nodes={} adv={} passes={}) proc={sw_proc_ms:.2}ms",
+            tim.layout.as_secs_f64()*1000.0, tim.interaction.as_secs_f64()*1000.0, tim.mesh.as_secs_f64()*1000.0,
+            tim.tree_nodes_visited, tim.widgets_advanced, tim.layout_passes);
+
+        // Switch Effect -> Model
+        let t_back = Instant::now();
+        let sw_mod = app.project_controller.handle(
+            "project",
+            ProjectExplorerAction::OpenPinned {
+                key: model.to_string(),
+            },
+        );
+        settle(&mut app, Some(sw_mod));
+        let f_m = app.update(&Default::default(), QA_SIZE);
+        let tim_m = f_m.timings;
+        app.process_frame(f_m, QA_SIZE);
+        let back_total_ms = t_back.elapsed().as_secs_f64() * 1000.0;
+        eprintln!("  [iter {iter}] -> Model:  total={back_total_ms:.2}ms (layout={:.2}ms mesh={:.2}ms nodes={})",
+            tim_m.layout.as_secs_f64()*1000.0, tim_m.mesh.as_secs_f64()*1000.0, tim_m.tree_nodes_visited);
+    }
+
+    // 4. Measure Inspector selection switches.
+    let sw_eff = app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::OpenPinned {
+            key: effect.to_string(),
+        },
+    );
+    settle(&mut app, Some(sw_eff));
+    pump(&mut app);
+
+    let draft = app.particle_workbench.inspector.draft().cloned().unwrap();
+    let mut selections = vec![
+        ("Global", ParticleSelection::Global),
+    ];
+    if !draft.systems.is_empty() {
+        selections.push(("System0", ParticleSelection::System(0)));
+    }
+    if !draft.resources.is_empty() {
+        selections.push(("Resource0", ParticleSelection::Resource(0)));
+    }
+    selections.push(("Global2", ParticleSelection::Global));
+
+    eprintln!("=== PROFILE: INSPECTOR SELECTION SWITCH ===");
+    for (name, sel) in selections {
+        let t_sel = Instant::now();
+        app.particle_workbench.inspector.set_selected(&mut app.declarative, sel);
+        let sel_ms = t_sel.elapsed().as_secs_f64() * 1000.0;
+        let t_u = Instant::now();
+        let f = app.update(&Default::default(), QA_SIZE);
+        let upd_ms = t_u.elapsed().as_secs_f64() * 1000.0;
+        let tim = f.timings;
+        app.process_frame(f, QA_SIZE);
+        eprintln!("  select {name}: set_selected={sel_ms:.2}ms upd={upd_ms:.2}ms (layout={:.2}ms mesh={:.2}ms nodes={} passes={})",
+            tim.layout.as_secs_f64()*1000.0, tim.mesh.as_secs_f64()*1000.0, tim.tree_nodes_visited, tim.layout_passes);
+    }
+
+    // Clean up temp project dir created by fresh_effect_project
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::remove_dir_all(parent);
+    }
+}

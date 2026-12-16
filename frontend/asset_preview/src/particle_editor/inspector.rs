@@ -1431,27 +1431,34 @@ impl ParticleInspector {
     }
 
     fn retire_inputs(&mut self, ui: &mut DeclarativeUi) {
-        self.editing = None;
+        let editing_id = self.editing.take().map(|(id, _, _)| id);
         self.pre_edit_draft = None;
         self.option_generation = self.option_generation.wrapping_add(1);
         if !self.is_mounted(ui.runtime().scene()) {
             return;
         }
-        ui.runtime_mut()
-            .scene_mut()
-            .retire_widget_edit_session(self.systems.name, true);
+        let scene = ui.runtime_mut().scene_mut();
+        scene.retire_widget_edit_session(self.systems.name, true);
+        let focused = scene.focused_widget();
         for (_, id) in &self.numbers {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(*id, |w| {
+            let needs_cancel = editing_id == Some(*id)
+                || focused == Some(*id)
+                || scene
+                    .with_widget(*id, |w| {
+                        w.as_any()
+                            .downcast_ref::<eui::InputNumber>()
+                            .is_some_and(eui::InputNumber::has_unconfirmed_edit)
+                    })
+                    .unwrap_or(false);
+            if needs_cancel {
+                scene.with_widget_mut_preserving_structure(*id, |w| {
                     w.as_any_mut()
                         .downcast_mut::<eui::InputNumber>()
                         .unwrap()
                         .cancel_edit()
                 });
-            ui.runtime_mut()
-                .scene_mut()
-                .retire_widget_edit_session(*id, true);
+                scene.retire_widget_edit_session(*id, true);
+            }
         }
     }
 
@@ -3202,7 +3209,35 @@ impl ParticleInspector {
                 NumField::Transform(..) => transform.is_some(),
                 NumField::Fire(..) => fire,
                 NumField::Fluid(_) => fluid,
-                _ => !fire && !fluid,
+                NumField::DurationTicks | NumField::Seed | NumField::Wind(_) => is_global,
+                NumField::PathP0X
+                | NumField::PathP0Y
+                | NumField::PathP0Z
+                | NumField::PathP1X
+                | NumField::PathP1Y
+                | NumField::PathP1Z
+                | NumField::PathP2X
+                | NumField::PathP2Y
+                | NumField::PathP2Z
+                | NumField::PathP3X
+                | NumField::PathP3Y
+                | NumField::PathP3Z => is_path,
+                NumField::SurfWinStart
+                | NumField::SurfWinEnd
+                | NumField::SurfIntensity
+                | NumField::SurfQuadW
+                | NumField::SurfQuadH => is_surface,
+                NumField::VolExtinction
+                | NumField::VolDensity
+                | NumField::VolNoiseScale
+                | NumField::VolFlowFreq
+                | NumField::VolRed
+                | NumField::VolGreen
+                | NumField::VolBlue
+                | NumField::VolSmoke
+                | NumField::VolSoot
+                | NumField::VolBillow => is_volume,
+                _ => is_emitter,
             };
             if !visible {
                 continue;

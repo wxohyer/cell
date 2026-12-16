@@ -24,6 +24,15 @@ use crate::ActivityIcon;
 use types::side_bar_tab_style;
 use view_stack::SideBarViewStack;
 
+
+fn same_visual_theme(a: &eui::Theme, b: &eui::Theme) -> bool {
+    a.mode == b.mode
+        && a.density == b.density
+        && a.palette == b.palette
+        && a.metrics == b.metrics
+        && a.typography == b.typography
+}
+
 pub struct SideBarHost {
     id: WidgetId,
     pages: Vec<SideBarPageInfo>,
@@ -107,6 +116,7 @@ impl SideBarHost {
             icon,
             movable,
             mut views,
+            applied_theme,
         } = page;
         if let Some(view) = views.first_mut()
             && view.icon.is_none()
@@ -119,7 +129,14 @@ impl SideBarHost {
             .unwrap_or(title);
         let presentation_icon = views.first().and_then(|view| view.icon.clone()).or(icon);
         let mut stack = SideBarViewStack::new(views, self.view_axis);
-        self.theme.apply_to_subtree(&mut stack);
+        if applied_theme
+            .as_ref()
+            .is_some_and(|theme| same_visual_theme(theme, &self.theme))
+        {
+            stack.apply_theme(&self.theme);
+        } else {
+            self.theme.apply_to_subtree(&mut stack);
+        }
         let mut tab = TabPage::new(presentation_title.clone(), stack);
         tab.set_icon(
             presentation_icon
@@ -175,6 +192,7 @@ impl SideBarHost {
             icon: info.icon,
             movable: info.movable,
             views,
+            applied_theme: Some(self.theme),
         })
     }
 

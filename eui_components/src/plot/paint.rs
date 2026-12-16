@@ -135,6 +135,18 @@ impl Plot {
             }
         }
         let hovered_handle = self.hover.and_then(|h| self.point_at(h)).map(|(id, _)| id);
+        // Reserve all handles before placing the first caption, including later points.
+        let mut occupied: Vec<Rect> = self
+            .annotations
+            .iter()
+            .filter_map(|item| {
+                let PlotAnnotation::Point { position, .. } = item else {
+                    return None;
+                };
+                self.world_to_screen(*position)
+                    .map(|p| Rect::from_center_size(p, Vec2::new(17., 17.)))
+            })
+            .collect();
         for a in &self.annotations {
             match a {
                 PlotAnnotation::Point {
@@ -172,13 +184,25 @@ impl Plot {
                                 label.as_str()
                             };
                             if !caption.is_empty() {
-                                r.draw_text(
-                                    p + Vec2::new(8., -18.),
-                                    caption,
-                                    *color,
-                                    12.,
-                                    Some(200.),
-                                );
+                                let size = r
+                                    .layout_text(caption, 13., Vec2::ZERO, Some(200.))
+                                    .bounds
+                                    .size();
+                                if let Some(area) = point_caption(rect, p, size, &occupied) {
+                                    occupied.push(area);
+                                    r.draw_rect(
+                                        area,
+                                        Some(self.style.background.with_alpha(220)),
+                                        None,
+                                    );
+                                    r.draw_text(
+                                        area.min + Vec2::new(3., 2.),
+                                        caption,
+                                        *color,
+                                        13.,
+                                        Some(200.),
+                                    );
+                                }
                             }
                         }
                     }
@@ -358,5 +382,59 @@ fn number(n: f64) -> String {
             .trim_end_matches('0')
             .trim_end_matches('.')
             .to_owned()
+    }
+}
+
+fn point_caption(bounds: Rect, p: Vec2, text: Vec2, occupied: &[Rect]) -> Option<Rect> {
+    let size = text + Vec2::new(6., 4.);
+    let (w, h) = (size.x, size.y);
+    for gap in [10., 10. + h] {
+        for (dx, dy) in [
+            (gap, -h),
+            (-gap - w, -h),
+            (gap, 0.),
+            (-gap - w, 0.),
+            (-w / 2., -gap - h),
+            (-w / 2., gap),
+            (gap, -h / 2.),
+            (-gap - w, -h / 2.),
+        ] {
+            let min = p + Vec2::new(dx, dy);
+            let max = min + size;
+            if min.x >= bounds.min.x
+                && min.y >= bounds.min.y
+                && max.x <= bounds.max.x
+                && max.y <= bounds.max.y
+                && occupied.iter().all(|r| {
+                    r.max.x <= min.x || r.min.x >= max.x || r.max.y <= min.y || r.min.y >= max.y
+                })
+            {
+                return Some(Rect::from_min_max(min, max));
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn nearby_point_captions_avoid_handles_and_stay_in_plot() {
+    let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::new(160., 120.));
+    let points = [
+        Vec2::new(82., 60.),
+        Vec2::new(99., 62.),
+        Vec2::new(159., 119.),
+    ];
+    let mut taken: Vec<_> = points
+        .iter()
+        .map(|p| Rect::from_center_size(*p, Vec2::new(17., 17.)))
+        .collect();
+    for p in points {
+        let area = point_caption(bounds, p, Vec2::new(38., 15.), &taken).unwrap();
+        assert!(area.min.x >= 0. && area.min.y >= 0. && area.max.x <= 160. && area.max.y <= 120.);
+        assert!(taken.iter().all(|r| r.max.x <= area.min.x
+            || r.min.x >= area.max.x
+            || r.max.y <= area.min.y
+            || r.min.y >= area.max.y));
+        taken.push(area);
     }
 }

@@ -1,5 +1,6 @@
 //! Retained controls for a model browser tab. Actions change its preview session.
 mod material_images;
+pub(crate) use material_images::upload_map;
 mod pages;
 mod state;
 pub use crate::model_stage::StageField;

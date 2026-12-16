@@ -14,14 +14,35 @@ use math::core::Affine3d;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParticleTransformTarget {
     Emitter(LocalId),
+    ModelReference(LocalId),
+    PathPoint {
+        path: LocalId,
+        segment: usize,
+        point: usize,
+    },
     FluidBaffle(LocalId),
-    FireObject { system: LocalId, object: LocalId },
+    FireObject {
+        system: LocalId,
+        object: LocalId,
+    },
     Anchor(LocalId),
     Surface(LocalId),
     Volume(LocalId),
 }
 
 impl ParticleTransformTarget {
+    fn reference_model(asset: &EffectAsset, id: &LocalId) -> Option<usize> {
+        if asset.surfaces.iter().any(
+            |s| matches!(&s.geometry, SurfaceGeometry::ModelPrimitive {model,..} if model == id),
+        ) {
+            return None;
+        }
+        asset
+            .resources
+            .iter()
+            .position(|r| &r.id == id && r.kind == cell_3d::effects::ResourceKind::Model)
+    }
+
     pub fn selected(asset: &EffectAsset, selection: &ParticleSelection) -> Option<Self> {
         Some(match *selection {
             ParticleSelection::FluidBaffle(i) => {
@@ -39,12 +60,67 @@ impl ParticleTransformTarget {
                     object: object.id.clone(),
                 }
             }
+            ParticleSelection::Resource(i) => {
+                let id = &asset.resources.get(i)?.id;
+                Self::reference_model(asset, id)?;
+                Self::ModelReference(id.clone())
+            }
             ParticleSelection::Emitter(i) => Self::Emitter(asset.emitter(i)?.id.clone()),
             ParticleSelection::Anchor(i) => Self::Anchor(asset.anchors.get(i)?.id.clone()),
             ParticleSelection::Surface(i) => Self::Surface(asset.surfaces.get(i)?.id.clone()),
             ParticleSelection::Volume(i) => Self::Volume(asset.volumes.get(i)?.id.clone()),
             _ => return None,
         })
+    }
+
+    /// 多个发射器复用一条路径时，作者在第一处绑定中编辑。
+    pub fn path_parent(asset: &EffectAsset, id: &LocalId) -> Option<Affine3d> {
+        let Some(e) = asset.emitters().find(
+            |e| matches!(&e.motion, cell_3d::effects::Motion::Path { path, .. } if path == id),
+        ) else {
+            let pose = asset.anchors.first()?.preview_transform;
+            return Some(Affine3d::from_scale_rotation_translation(
+                pose.scale,
+                pose.rotation,
+                pose.translation,
+            ));
+        };
+        let (local, parent) = Self::Emitter(e.id.clone()).pose(asset)?;
+        Some(
+            parent
+                * Affine3d::from_scale_rotation_translation(
+                    local.scale,
+                    local.rotation,
+                    local.translation,
+                ),
+        )
+    }
+
+    pub fn pick_path_point(
+        asset: &EffectAsset,
+        index: usize,
+        camera: render::three_d::StaticCamera,
+        size: math::Vec2,
+        pointer: math::Vec2,
+    ) -> Option<(usize, usize)> {
+        let path = asset.paths.get(index)?;
+        let parent = Self::path_parent(asset, &path.id)?;
+        let mut best = None;
+        for (segment, points) in path.segments.iter().enumerate() {
+            for (point, &local) in points.iter().enumerate() {
+                let Some((pixel, depth)) =
+                    scene_view::scene_helpers::project(camera, size, parent.transform_point(local))
+                else {
+                    continue;
+                };
+                let delta = pixel - pointer;
+                let distance = delta.x.hypot(delta.y);
+                if distance <= 9. && best.is_none_or(|(d, z, _, _)| (distance, depth) < (d, z)) {
+                    best = Some((distance, depth, segment, point));
+                }
+            }
+        }
+        best.map(|(_, _, s, p)| (s, p))
     }
 
     fn fire_object<'a>(&self, asset: &'a EffectAsset) -> Option<&'a FireObject> {
@@ -62,7 +138,7 @@ impl ParticleTransformTarget {
     }
 
     pub fn can_rotate(&self, asset: &EffectAsset) -> bool {
-        if matches!(self, Self::FluidBaffle(_)) {
+        if matches!(self, Self::FluidBaffle(_) | Self::PathPoint { .. }) {
             return false;
         }
         !matches!(self, Self::FireObject { .. })
@@ -73,6 +149,28 @@ impl ParticleTransformTarget {
 
     pub fn pose(&self, asset: &EffectAsset) -> Option<(EffectTransform, Affine3d)> {
         let (local, anchor) = match self {
+            Self::ModelReference(id) => {
+                let resource = &asset.resources[Self::reference_model(asset, id)?];
+                return Some((
+                    resource.preview_transform.unwrap_or_default(),
+                    Affine3d::IDENTITY,
+                ));
+            }
+            Self::PathPoint {
+                path,
+                segment,
+                point,
+            } => {
+                let value = asset.paths.iter().find(|p| p.id == *path)?;
+                let translation = *value.segments.get(*segment)?.get(*point)?;
+                return Some((
+                    EffectTransform {
+                        translation,
+                        ..Default::default()
+                    },
+                    Self::path_parent(asset, path)?,
+                ));
+            }
             Self::FluidBaffle(id) => {
                 let f = asset
                     .systems
@@ -143,6 +241,42 @@ impl ParticleTransformTarget {
 
     pub fn write_pose(&self, asset: &mut EffectAsset, pose: EffectTransform) -> bool {
         let field = match self {
+            Self::ModelReference(id) => {
+                let Some(index) = Self::reference_model(asset, id) else {
+                    return false;
+                };
+                if pose.validate().is_err() {
+                    return false;
+                }
+                asset.resources[index].preview_transform = Some(pose);
+                return true;
+            }
+            Self::PathPoint {
+                path,
+                segment,
+                point,
+            } => {
+                let Some(index) = asset.paths.iter().position(|p| p.id == *path) else {
+                    return false;
+                };
+                if !pose
+                    .translation
+                    .iter()
+                    .all(|x| (-10000. ..=10000.).contains(x))
+                {
+                    return false;
+                }
+                return pose
+                    .translation
+                    .into_iter()
+                    .enumerate()
+                    .all(|(axis, value)| {
+                        cell_3d::effects::ops::set_path_control_point(
+                            asset, index, *segment, *point, axis, value,
+                        )
+                        .is_ok()
+                    });
+            }
             Self::FluidBaffle(id) => {
                 let Some(f) = asset
                     .systems
@@ -335,6 +469,64 @@ mod tests {
         FluidPreset,
         ops::{self, SystemTemplate},
     };
+
+    #[test]
+    fn pick_respects_bound_emitter_and_camera_origin() {
+        use math::Vec2;
+        let mut asset = ops::ParticlePreset::Fountain.build("curve");
+        let index = ops::add_default_path(&mut asset).unwrap();
+        let id = asset.paths[index].id.clone();
+        asset.anchors[0].preview_transform.translation = [10., 0., 0.];
+        let emitter = asset.emitter_mut(0).unwrap();
+        emitter.motion = cell_3d::effects::Motion::Path {
+            path: id,
+            radius: 0.,
+        };
+        emitter.transform = EffectTransform {
+            translation: [0.2, -0.1, 0.5],
+            ..Default::default()
+        };
+        let camera = render::three_d::StaticCamera {
+            view_projection: std::array::from_fn(|i| {
+                std::array::from_fn(|j| if i == j { 1. } else { 0. })
+            }),
+            origin: [10., 0., 0.],
+            forward: [0., 0., 1.],
+        };
+        let pick = |p| {
+            ParticleTransformTarget::pick_path_point(
+                &asset,
+                index,
+                camera,
+                Vec2::new(200., 200.),
+                p,
+            )
+        };
+        assert_eq!(pick(Vec2::new(121., 110.)), Some((0, 0)));
+        assert_eq!(pick(Vec2::new(160., 30.)), Some((0, 1)));
+        assert_eq!(pick(Vec2::new(100., 100.)), None);
+    }
+
+    #[test]
+    fn shared_path_point_uses_local_position_and_updates_both_segments() {
+        let mut asset = ops::ParticlePreset::Fountain.build("path");
+        let index = ops::add_default_path(&mut asset).unwrap();
+        ops::append_path_segment(&mut asset, index).unwrap();
+        let target = ParticleTransformTarget::PathPoint {
+            path: asset.paths[index].id.clone(),
+            segment: 1,
+            point: 0,
+        };
+        let (mut pose, parent) = target.pose(&asset).unwrap();
+        assert_eq!(parent, Affine3d::IDENTITY);
+        pose.translation = [2., 3., 4.];
+        assert!(target.write_pose(&mut asset, pose));
+        assert_eq!(asset.paths[index].segments[0][3], pose.translation);
+        assert_eq!(asset.paths[index].segments[1][0], pose.translation);
+        pose.translation = [3., 4., f64::NAN];
+        assert!(!target.write_pose(&mut asset, pose));
+        assert_eq!(asset.paths[index].segments[1][0], [2., 3., 4.]);
+    }
 
     #[test]
     fn baffle_transform_respects_anchor_walls_and_identity() {

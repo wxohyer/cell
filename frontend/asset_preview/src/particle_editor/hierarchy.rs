@@ -22,6 +22,8 @@ use std::collections::{BTreeSet, VecDeque};
 pub enum ParticleSelection {
     #[default]
     Global,
+    ForceField,
+    CurveFolder,
     System(usize),
     FireObject(usize, usize),
     FluidBaffle(usize),
@@ -45,6 +47,8 @@ impl ParticleSelection {
     pub fn key(&self, asset: &EffectAsset) -> String {
         match *self {
             Self::Global => "global".into(),
+            Self::ForceField => "field:wind".into(),
+            Self::CurveFolder => "group:paths".into(),
             Self::System(i) => asset
                 .systems
                 .get(i)
@@ -89,6 +93,12 @@ impl ParticleSelection {
     }
 
     pub fn from_key(key: &str, asset: &EffectAsset) -> Option<Self> {
+        if key == "field:wind" {
+            return Some(Self::ForceField);
+        }
+        if key == "group:paths" {
+            return Some(Self::CurveFolder);
+        }
         if key == "global" {
             return Some(Self::Global);
         }
@@ -147,7 +157,7 @@ impl ParticleSelection {
     /// 资产结构变化时，确保选中项依然有效；若无效则回退到首个发射器或全局设置。
     pub fn clamp(&self, asset: &EffectAsset) -> Self {
         match *self {
-            Self::Global => Self::Global,
+            Self::Global | Self::CurveFolder | Self::ForceField => self.clone(),
             Self::System(i) if i < asset.systems.len() => Self::System(i),
             Self::FluidBaffle(i) if asset.systems.get(i).is_some_and(|s| s.fluid().is_some()) => {
                 Self::FluidBaffle(i)
@@ -307,7 +317,9 @@ impl ParticleVisibilityFilter {
         });
         frame
             .particles
-            .retain(|p| self.is_emitter_visible(&p.id.emitter, selected, asset));
+            .retain(|p| if p.id.kind == cell_3d::effects::PATH_RENDER_KIND {
+                !self.solo || matches!(selected,ParticleSelection::Path(i) if asset.paths.get(*i).is_some_and(|path|path.id==p.id.emitter))
+            } else {self.is_emitter_visible(&p.id.emitter, selected, asset)});
         frame
             .surfaces
             .retain(|s| self.is_surface_visible(&s.id, selected, asset));
@@ -331,6 +343,7 @@ pub enum ParticleHierarchyAction {
     ShowAll,
     AddEmitter,
     AddPath,
+    CreateForce(Option<LocalId>, usize),
     AddAnchor,
     SetQuery(String),
     BlueprintReference { key: String, point: Vec2 },
@@ -350,6 +363,7 @@ struct EffectHierarchyDragHost {
     id: WidgetId,
     bounds: math::Rect,
     scroll: ScrollView,
+    menu: eui::ContextMenu,
     drop_geometry: Option<(math::Rect, WidgetId, u64)>,
     drag: Option<EffectDragState>,
     pending_drops: std::rc::Rc<std::cell::RefCell<VecDeque<(String, Vec2)>>>,
@@ -365,6 +379,7 @@ impl EffectHierarchyDragHost {
             id: WidgetId::new_v4(),
             bounds: math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             scroll,
+            menu: eui::ContextMenu::themed(),
             drop_geometry: None,
             drag: None,
             pending_drops,
@@ -404,10 +419,7 @@ impl EffectHierarchyDragHost {
 }
 
 fn rect_contains(rect: math::Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x
-        && point.x <= rect.max.x
-        && point.y >= rect.min.y
-        && point.y <= rect.max.y
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 impl Widget for EffectHierarchyDragHost {
@@ -427,7 +439,7 @@ impl Widget for EffectHierarchyDragHost {
         if self.dirty {
             eui::WidgetInvalidation::Paint
         } else {
-            self.scroll.invalidation()
+            self.scroll.invalidation().max(self.menu.invalidation())
         }
     }
 
@@ -443,6 +455,7 @@ impl Widget for EffectHierarchyDragHost {
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.scroll.mark_clean();
+        self.menu.mark_clean();
     }
 
     fn handle_event(&mut self, ctx: &mut eui::EventContext<'_>, event: &eui::UiEvent) {
@@ -538,10 +551,12 @@ impl Widget for EffectHierarchyDragHost {
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(&self.scroll);
+        visitor(&self.menu);
     }
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(&mut self.scroll);
+        visitor(&mut self.menu);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -568,7 +583,7 @@ struct HierarchySnapshotKey {
     anchors: Vec<String>,
     surfaces: Vec<String>,
     volumes: Vec<String>,
-    resources: Vec<String>,
+    resources: Vec<(String, ResourceKind)>,
     peak: usize,
     query: String,
     visibility: ParticleVisibilityFilter,
@@ -591,6 +606,7 @@ struct TreeSystem {
 pub struct ParticleHierarchyPanel {
     tree: WidgetId,
     drag_host: WidgetId,
+    menu: WidgetId,
     pending_drops: std::rc::Rc<std::cell::RefCell<VecDeque<(String, Vec2)>>>,
     search: WidgetId,
     solo: WidgetId,
@@ -827,13 +843,14 @@ impl ParticleHierarchyPanel {
         let pending_drops = std::rc::Rc::new(std::cell::RefCell::new(VecDeque::new()));
         let drag_host = EffectHierarchyDragHost::new(scroll, pending_drops.clone());
         let drag_host_id = drag_host.id();
+        let menu_id = drag_host.menu.id();
         dock.set_center(drag_host);
-
         (
             Box::new(dock),
             Self {
                 tree: tree_id,
                 drag_host: drag_host_id,
+                menu: menu_id,
                 pending_drops,
                 search: search_id,
                 solo: solo_id,
@@ -855,6 +872,138 @@ impl ParticleHierarchyPanel {
                 last_key: None,
             },
         )
+    }
+
+    pub fn context_action(
+        &self,
+        scene: &mut UiScene,
+        asset: &EffectAsset,
+        action: &UiAction,
+    ) -> Option<ParticleHierarchyAction> {
+        use eui::widgets::MenuItem;
+        if action.source == self.menu {
+            let UiActionValue::Selection {
+                key: Some(UiSelectionKey::StableId(id)),
+                ..
+            } = action.value
+            else {
+                return Some(ParticleHierarchyAction::Handled);
+            };
+            if action.kind != UiActionKind::SelectionChanged || !self.last_key.as_ref()?.writable {
+                return Some(ParticleHierarchyAction::Handled);
+            }
+            let key = scene
+                .with_widget(self.menu, |w| {
+                    w.as_any()
+                        .downcast_ref::<eui::ContextMenu>()?
+                        .key_for(id)
+                        .map(str::to_owned)
+                })
+                .flatten()?;
+            if key == "new-path" {
+                return Some(ParticleHierarchyAction::AddPath);
+            }
+            let (index, target) = key.split_once(':')?;
+            let system = if target.is_empty() {
+                None
+            } else {
+                Some(
+                    asset
+                        .systems
+                        .iter()
+                        .find(|s| s.id.as_str() == target && s.fire().is_some())?
+                        .id
+                        .clone(),
+                )
+            };
+            return Some(ParticleHierarchyAction::CreateForce(
+                system,
+                index.parse().ok()?,
+            ));
+        }
+        if action.source != self.tree || action.kind != UiActionKind::ContextRequested {
+            return None;
+        }
+        let UiActionValue::Selection {
+            key: Some(UiSelectionKey::Text(key)),
+            ..
+        } = &action.value
+        else {
+            return None;
+        };
+        let writable = self.last_key.as_ref()?.writable;
+        let items = match key.as_str() {
+            "group:paths" => {
+                let mut item = MenuItem::new("新建 Bézier 曲线").with_key("new-path");
+                item.enabled = writable
+                    && asset.paths.len() < 8
+                    && asset
+                        .paths
+                        .iter()
+                        .map(|p| p.segments.len() * 4)
+                        .sum::<usize>()
+                        < 256;
+                vec![item]
+            }
+            "field:wind" => {
+                let choices = |target: &str, space: bool| {
+                    ["风", "湍流", "涡旋", "径向"]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, label)| {
+                            let mut item = MenuItem::new(format!("新建{label}力场"))
+                                .with_key(format!("{i}:{target}"));
+                            item.enabled = writable && space;
+                            item
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let mut items = Vec::new();
+                for system in &asset.systems {
+                    if let Some(f) = system.fire() {
+                        items.push(MenuItem::group_heading(&system.name));
+                        items.extend(choices(
+                            system.id.as_str(),
+                            f.objects.len() < MAX_FIRE_OBJECTS,
+                        ));
+                    }
+                }
+                if items.is_empty() {
+                    items.push(MenuItem::group_heading("同时创建烟火模拟"));
+                    items.extend(choices("", asset.systems.len() < MAX_EFFECT_SYSTEMS));
+                }
+                items
+            }
+            _ => return None,
+        };
+        let row = self.resource_row_bounds(scene, key)?;
+        let bounds = scene.root().bounds();
+        scene.with_widget_mut_preserving_structure(self.menu, |w| {
+            if let Some(menu) = w.as_any_mut().downcast_mut::<eui::ContextMenu>()
+                && menu.set_items(items).is_ok()
+            {
+                menu.open_at(Vec2::new(row.min.x + 48., row.max.y), bounds);
+            }
+        });
+        Some(ParticleHierarchyAction::Handled)
+    }
+
+    pub fn resource_row_bounds(&self, scene: &UiScene, key: &str) -> Option<math::Rect> {
+        scene
+            .with_widget(self.drag_host, |w| {
+                let host = w.as_any().downcast_ref::<EffectHierarchyDragHost>()?;
+                let rect = host.tree()?.row_bounds_for_key(key)?;
+                let offset = host.scroll.scroll_offset();
+                let viewport = host.scroll.viewport_rect();
+                let min = rect.min - offset;
+                let max = rect.max - offset;
+                let clipped = math::Rect::from_min_max(
+                    Vec2::new(min.x.max(viewport.min.x), min.y.max(viewport.min.y)),
+                    Vec2::new(max.x.min(viewport.max.x), max.y.min(viewport.max.y)),
+                );
+                (clipped.width() > 0. && clipped.height() > 0.).then_some(clipped)
+            })
+            .flatten()
     }
 
     pub fn tree_id(&self) -> WidgetId {
@@ -1029,7 +1178,7 @@ impl ParticleHierarchyPanel {
             resources: asset
                 .resources
                 .iter()
-                .map(|r| r.id.as_str().to_owned())
+                .map(|r| (r.id.as_str().to_owned(), r.kind))
                 .collect(),
             peak,
             query: self.query.clone(),
@@ -1274,17 +1423,26 @@ fn build_tree_nodes(
     let matches = |label: &str| q.is_empty() || label.to_lowercase().contains(&q);
     let mut roots = Vec::new();
 
-    if matches(&asset.name) || matches("全局") || matches("global") {
-        let mut node = TreeNode::new(format!("{} (全局)", asset.name))
+    if matches("特效") || matches(&asset.name) || matches("全局") || matches("global") {
+        let name = if asset.name == "新建特效" {
+            "特效"
+        } else {
+            asset.name.as_str()
+        };
+        let mut node = TreeNode::new(format!("{name} (全局)"))
             .with_id(eui::virtual_semantics_id(owner, "global"))
             .with_key("global")
             .with_icon(TreeNodeIcon::reference(IconRef::from_static(
                 "cell/resources/particle-system",
             )));
-        node.secondary = Some(format!("{:.2}s", f64::from(asset.duration_ticks) / 120.));
+        node.secondary = Some(format!(
+            "{:.2}s",
+            f64::from(asset.duration_ticks) / f64::from(asset.tick_rate.max(1))
+        ));
         roots.push(node);
     }
 
+    let mut fields = Vec::new();
     for (i, system) in asset.systems.iter().enumerate() {
         let is_fire = system.fire().is_some();
         let fluid = system.fluid();
@@ -1382,6 +1540,15 @@ fn build_tree_nodes(
                     } else {
                         "已停用".into()
                     });
+                    if matches!(object.kind, FireObjectKind::Force(_)) {
+                        row.secondary = Some(if object.enabled {
+                            system.name.clone()
+                        } else {
+                            "已停用".into()
+                        });
+                        fields.push(row);
+                        return None;
+                    }
                     Some(row)
                 })
                 .collect(),
@@ -1421,30 +1588,6 @@ fn build_tree_nodes(
             Some("已停用".into())
         };
         roots.push(row);
-    }
-
-    // Paths group
-    let path_nodes: Vec<TreeNode> = asset
-        .paths
-        .iter()
-        .filter(|p| matches(p.id.as_str()))
-        .map(|p| {
-            let key = format!("path:{}", p.id.as_str());
-            let mut row = TreeNode::new(p.id.as_str())
-                .with_id(eui::virtual_semantics_id(owner, &key))
-                .with_key(&key);
-            row.secondary = Some(format!("{} 段", p.segments.len()));
-            row
-        })
-        .collect();
-    if !path_nodes.is_empty() {
-        roots.push(group_node(
-            owner,
-            "group:paths",
-            "路径",
-            format!("{}/8", asset.paths.len()),
-            path_nodes,
-        ));
     }
 
     // Anchors group
@@ -1550,28 +1693,84 @@ fn build_tree_nodes(
         ));
     }
 
-    // Resources group
-    let res_nodes: Vec<TreeNode> = asset
-        .resources
-        .iter()
-        .filter(|r| matches(r.id.as_str()))
-        .map(|r| {
-            let key = format!("resource:{}", r.id.as_str());
-            let mut row = TreeNode::new(r.id.as_str())
-                .with_id(eui::virtual_semantics_id(owner, &key))
-                .with_key(&key);
-            row.secondary = Some(format!("{:?}", r.kind));
-            row
-        })
-        .collect();
-    if !res_nodes.is_empty() {
-        roots.push(group_node(
-            owner,
-            "group:resources",
-            "资源槽",
-            format!("{}/32", asset.resources.len()),
-            res_nodes,
-        ));
+    let icon = |name| TreeNodeIcon::reference(IconRef::from_static(name));
+    let leaf = |key: String, label: &str, image| {
+        TreeNode::new(label)
+            .with_id(eui::virtual_semantics_id(owner, &key))
+            .with_key(&key)
+            .with_icon(icon(image))
+    };
+    let mut folders = Vec::new();
+    for (key, label, kind) in [
+        ("group:models", "模型", Some(ResourceKind::Model)),
+        ("group:paths", "曲线", None),
+        ("group:textures", "贴图", Some(ResourceKind::Texture)),
+    ] {
+        let all = matches("资源槽") || matches(label) || (kind.is_none() && matches("路径"));
+        let children: Vec<_> = if let Some(kind) = kind {
+            asset
+                .resources
+                .iter()
+                .filter(|r| r.kind == kind && (all || matches(r.id.as_str())))
+                .map(|r| {
+                    let key = format!("resource:{}", r.id.as_str());
+                    let mut row = TreeNode::new(r.id.as_str())
+                        .with_id(eui::virtual_semantics_id(owner, &key))
+                        .with_key(&key);
+                    if kind == ResourceKind::Model {
+                        row = row.with_icon(icon("cell/resources/model"));
+                    }
+                    row
+                })
+                .collect()
+        } else {
+            asset
+                .paths
+                .iter()
+                .filter(|p| all || matches(p.id.as_str()))
+                .map(|p| {
+                    let mut row = leaf(
+                        format!("path:{}", p.id.as_str()),
+                        p.id.as_str(),
+                        "cell/resources/curve-bezier",
+                    );
+                    row.secondary = Some(format!("{} 段", p.segments.len()));
+                    row
+                })
+                .collect()
+        };
+        if !all && children.is_empty() {
+            continue;
+        }
+        let count = children.len();
+        folders.push(
+            group_node(owner, key, label, count.to_string(), children)
+                .with_icon_beside_toggle(icon("cell/navigation/folder")),
+        );
+    }
+    if !folders.is_empty() {
+        roots.push(
+            group_node(
+                owner,
+                "group:resources",
+                "资源槽",
+                format!("{}/32", asset.resources.len()),
+                folders,
+            )
+            .with_icon_beside_toggle(icon("cell/navigation/folder-open")),
+        );
+    }
+    if matches("力场") || matches("全局风力") || !fields.is_empty() {
+        roots.push(
+            group_node(
+                owner,
+                "field:wind",
+                "力场",
+                fields.len().to_string(),
+                fields,
+            )
+            .with_icon_beside_toggle(icon("cell/resources/force-field")),
+        );
     }
 
     roots
@@ -1597,6 +1796,120 @@ fn group_node(
 mod layout_tests {
     use super::*;
     use eui::UiInput;
+
+    #[test]
+    fn resource_and_force_menus_resolve_commands_without_mutating_on_open() {
+        use cell_3d::effects::ops;
+        let mut asset = ops::ParticlePreset::Fountain.build("新建特效");
+        let fire = ops::add_system(&mut asset, SystemTemplate::FireSimulation).unwrap();
+        for selection in [
+            ParticleSelection::ForceField,
+            ParticleSelection::CurveFolder,
+        ] {
+            assert_eq!(selection.clamp(&asset), selection);
+        }
+        let (root, mut panel) = ParticleHierarchyPanel::new();
+        let mut scene = UiScene::from_boxed(root);
+        let size = Vec2::new(270., 800.);
+        scene.update(size, UiInput::default());
+        panel.sync(
+            &mut scene,
+            Some(&asset),
+            &ParticleSelection::Global,
+            &Default::default(),
+            true,
+        );
+        scene.update(size, UiInput::default());
+        for key in [
+            "group:resources",
+            "group:models",
+            "group:paths",
+            "group:textures",
+            "field:wind",
+        ] {
+            assert!(panel.resource_row_bounds(&scene, key).is_some(), "{key}");
+        }
+        for (key, count) in [("group:paths", 1), ("field:wind", 4)] {
+            let action = UiAction::new(panel.tree, UiActionKind::ContextRequested).with_value(
+                UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::Text(key.into())),
+                },
+            );
+            assert_eq!(
+                panel.context_action(&mut scene, &asset, &action),
+                Some(ParticleHierarchyAction::Handled)
+            );
+            let ids = scene
+                .with_widget(panel.menu, |w| {
+                    let menu = w.as_any().downcast_ref::<eui::ContextMenu>().unwrap();
+                    assert!(menu.is_visible());
+                    menu.items()
+                        .iter()
+                        .filter(|i| i.is_actionable())
+                        .map(|i| i.id)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap();
+            assert_eq!(ids.len(), count);
+            for (index, id) in ids.into_iter().enumerate() {
+                let action = UiAction::new(panel.menu, UiActionKind::SelectionChanged).with_value(
+                    UiActionValue::Selection {
+                        index,
+                        key: Some(UiSelectionKey::StableId(id)),
+                    },
+                );
+                let expected = if count == 1 {
+                    ParticleHierarchyAction::AddPath
+                } else {
+                    ParticleHierarchyAction::CreateForce(
+                        Some(asset.systems[fire].id.clone()),
+                        index,
+                    )
+                };
+                assert_eq!(
+                    panel.context_action(&mut scene, &asset, &action),
+                    Some(expected)
+                );
+            }
+            scene.update(size, UiInput::default());
+            let row = scene
+                .with_widget(panel.menu, |w| {
+                    let menu = w.as_any().downcast_ref::<eui::ContextMenu>().unwrap();
+                    menu.item_bounds(if count == 1 { 0 } else { 3 }).unwrap()
+                })
+                .unwrap();
+            let mut commands = Vec::new();
+            for released in [false, true] {
+                let output = scene.update(
+                    size,
+                    UiInput {
+                        pointer: Some(eui::PointerState {
+                            position: (row.min + row.max) * 0.5,
+                            pressed: !released,
+                            released,
+                        }),
+                        pointer_pressed: !released,
+                        ..Default::default()
+                    },
+                );
+                for action in output.actions {
+                    if action.source == panel.menu && action.kind == UiActionKind::SelectionChanged
+                    {
+                        commands.push(panel.context_action(&mut scene, &asset, &action).unwrap());
+                    }
+                }
+            }
+            assert_eq!(
+                commands,
+                [if count == 1 {
+                    ParticleHierarchyAction::AddPath
+                } else {
+                    ParticleHierarchyAction::CreateForce(Some(asset.systems[fire].id.clone()), 2)
+                }]
+            );
+        }
+    }
 
     #[test]
     fn hierarchy_drag_releases_on_captured_host_once_and_cancels_outside() {
@@ -1910,13 +2223,15 @@ mod layout_tests {
                 }
             }
             let toolbar_bottom = buttons.iter().map(|b| b.max.y).fold(0.0_f32, f32::max);
-            let mut scroll_bounds = None;
-            scene.root().visit_all_children(&mut |w| {
-                if w.as_any().is::<ScrollView>() {
-                    scroll_bounds = Some(w.bounds());
-                }
-            });
-            let scroll = scroll_bounds.expect("hierarchy scroll view");
+            let scroll = scene
+                .with_widget(panel.drag_host, |w| {
+                    w.as_any()
+                        .downcast_ref::<EffectHierarchyDragHost>()
+                        .unwrap()
+                        .scroll
+                        .bounds()
+                })
+                .expect("hierarchy scroll view");
             assert!(
                 scroll.min.y >= toolbar_bottom,
                 "scroll overlaps toolbar: {scroll:?} vs toolbar_bottom={toolbar_bottom}"

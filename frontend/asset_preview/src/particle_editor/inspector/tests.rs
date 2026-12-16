@@ -436,3 +436,40 @@ fn fluid_edits_share_the_draft_and_submit_once() {
     );
     assert!(panel.apply(&mut ui).is_none());
 }
+
+#[test]
+fn force_menu_creates_typed_objects_on_the_chosen_system_and_rejects_stale_ids() {
+    let (mut ui, mut panel) = inspector();
+    assert!(panel.create_force(&mut ui, None, 0));
+    let ParticleSelection::FireObject(i, _) = *panel.selected() else {
+        panic!()
+    };
+    let target = panel.draft().unwrap().systems[i].id.clone();
+    for index in 1..4 {
+        assert!(panel.create_force(&mut ui, Some(target.clone()), index));
+    }
+    let draft = panel.draft().unwrap().clone();
+    let objects = &draft.systems[i].fire().unwrap().objects;
+    let names = objects
+        .iter()
+        .filter_map(|object| {
+            let FireObjectKind::Force(force) = &object.kind else {
+                return None;
+            };
+            Some(match force.field {
+                FireForceField::Wind { .. } => "风",
+                FireForceField::Turbulence { .. } => "湍流",
+                FireForceField::Vortex { .. } => "涡旋",
+                FireForceField::Radial { .. } => "径向",
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["风", "湍流", "涡旋", "径向"]);
+    assert!(!panel.create_force(&mut ui, Some(ops::new_local_id("stale")), 0));
+    assert_eq!(panel.draft(), Some(&draft));
+    let document = AssetDocument::new(AssetData::Effect(draft));
+    assert_eq!(
+        AssetDocument::decode(&document.encode().unwrap()).unwrap(),
+        document
+    );
+}

@@ -31,6 +31,7 @@ pub(super) struct ModelPreviewState {
     read: ReadTaskControl,
     interest: ModelPreviewInterest,
     effect_binding: Option<AssetRef>,
+    effect_author_hash: Option<db::BlobId>,
 }
 impl Default for ModelPreviewState {
     fn default() -> Self {
@@ -40,6 +41,7 @@ impl Default for ModelPreviewState {
             read: ReadTaskControl::default(),
             interest: ModelPreviewInterest::default(),
             effect_binding: None,
+            effect_author_hash: None,
         }
     }
 }
@@ -67,6 +69,7 @@ impl ModelPreviewState {
         // Keep in-flight receipts alive until consumed, including across project changes.
         self.interest.reset();
         self.effect_binding = None;
+        self.effect_author_hash = None;
     }
     pub(super) fn is_pending(&self) -> bool {
         self.interest
@@ -91,10 +94,22 @@ impl ProjectController {
         }
     }
     pub fn request_model_preview(&mut self, asset: AssetId) -> bool {
-        self.request_preview_source(asset, None)
+        // 特效工作台与属性表单共享已接受的作者修订。固定版本及其他预览仍按原策略读取。
+        let author = (self.active_document() == Some((asset, EditorKind::Effect))
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.document_session().is_some()))
+        .then_some(AssetRef {
+            asset,
+            revision: None,
+        });
+        // 同一项目修订下也可有不同的内存作者正文，包括撤销或重做后的版本。
+        let hash = author.and_then(|_| self.effect_author.author_hash);
+        self.request_preview_source(asset, author, hash)
     }
     pub(super) fn request_binding_preview(&mut self, reference: AssetRef) {
-        self.request_preview_source(reference.asset, Some(reference));
+        self.request_preview_source(reference.asset, Some(reference), None);
     }
     pub(super) fn binding_preview_data(
         &self,
@@ -110,10 +125,18 @@ impl ProjectController {
             _ => None,
         }
     }
-    fn request_preview_source(&mut self, asset: AssetId, binding: Option<AssetRef>) -> bool {
-        if self.model_previews.effect_binding != binding {
+    fn request_preview_source(
+        &mut self,
+        asset: AssetId,
+        binding: Option<AssetRef>,
+        hash: Option<db::BlobId>,
+    ) -> bool {
+        if self.model_previews.effect_binding != binding
+            || self.model_previews.effect_author_hash != hash
+        {
             self.model_previews.reset();
             self.model_previews.effect_binding = binding;
+            self.model_previews.effect_author_hash = hash;
         }
         if !self.model_previews.interest.request(
             asset,

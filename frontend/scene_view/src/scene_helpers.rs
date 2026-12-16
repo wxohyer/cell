@@ -489,7 +489,8 @@ fn light_axes(world: Affine3d) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
     Some((right, up, forward))
 }
 
-fn project(camera: StaticCamera, size: Vec2, world: [f64; 3]) -> Option<(Vec2, f64)> {
+/// 将世界位置投影到视口局部逻辑坐标并返回深度，裁去相机背面与深度范围外的点。
+pub fn project(camera: StaticCamera, size: Vec2, world: [f64; 3]) -> Option<(Vec2, f64)> {
     let relative = std::array::from_fn::<_, 3, _>(|axis| world[axis] - camera.origin[axis]);
     let clip = std::array::from_fn::<_, 4, _>(|row| {
         camera.view_projection[0][row] as f64 * relative[0]

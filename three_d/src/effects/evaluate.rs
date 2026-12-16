@@ -572,6 +572,45 @@ impl EffectProgram {
                 )?);
             }
         }
+        // Match the editor's active path space. A standalone curve uses the effect origin.
+        for path in &self.asset.paths {
+            let Some(render) = &path.render else { continue };
+            let matrix = self
+                .asset
+                .emitters()
+                .find(|e| matches!(&e.motion, Motion::Path {path: id, ..} if id == &path.id))
+                .map_or_else(
+                    || self.anchor(&self.asset.anchors[0].id, instance),
+                    |e| matrix_mul(self.anchor(&e.anchor, instance), e.transform.matrix()),
+                );
+            let scale = (0..3)
+                .map(|i| matrix[i][0].hypot(matrix[i][1]).hypot(matrix[i][2]))
+                .fold(0., f64::max);
+            for (segment, points) in path.segments.iter().enumerate() {
+                for step in usize::from(segment != 0)..=PATH_RENDER_STEPS {
+                    let local = bezier(points, step as f64 / PATH_RENDER_STEPS as f64);
+                    frame.particles.push(ParticleDraw {
+                        id: ParticleId {
+                            emitter: path.id.clone(),
+                            cycle,
+                            kind: PATH_RENDER_KIND,
+                            index: (segment * PATH_RENDER_STEPS + step) as u32,
+                        },
+                        position: transform_point(matrix, local),
+                        size: render.width * scale,
+                        color: color([1.; 4], instance.tint),
+                        output: EvaluatedOutput {
+                            texture: render.texture.clone(),
+                            blend: BlendMode::Alpha,
+                            intensity: instance.intensity as f32,
+                            uv: Default::default(),
+                            time_seconds: phase / 120.,
+                            frame: None,
+                        },
+                    });
+                }
+            }
+        }
         if frame.particles.len() > MAX_PARTICLES {
             return Err(AssetError::Budget);
         }

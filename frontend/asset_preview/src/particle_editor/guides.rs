@@ -83,6 +83,41 @@ pub(crate) fn build_particle_guides_with_palette(
         });
     };
 
+    // The selected resource is visible as editing guides, even before an emitter binds it.
+    if let ParticleSelection::Path(index) = selected
+        && let Some(path) = asset.paths.get(*index)
+        && let Some(parent) = super::ParticleTransformTarget::path_parent(asset, &path.id)
+    {
+        let line = marker(palette.axis_y, true);
+        let handle = marker(palette.axis_z, true);
+        for segment in &path.segments {
+            let points = segment.map(|p| parent.transform_point(p));
+            for step in 0..=48 {
+                let t = step as f64 / 48.;
+                let q = 1. - t;
+                let p = std::array::from_fn(|i| {
+                    q * q * q * points[0][i]
+                        + 3. * q * q * t * points[1][i]
+                        + 3. * q * t * t * points[2][i]
+                        + t * t * t * points[3][i]
+                });
+                push_dot(p, dot_size * 1.4, line);
+            }
+            for [a, b] in [[0, 1], [3, 2]] {
+                for step in 1..10 {
+                    let t = step as f64 / 10.;
+                    push_dot(
+                        std::array::from_fn(|i| points[a][i] * (1. - t) + points[b][i] * t),
+                        dot_size,
+                        handle,
+                    );
+                }
+                push_dot(points[a], dot_size * 5., line);
+                push_dot(points[b], dot_size * 4., handle);
+            }
+        }
+    }
+
     for (idx, e) in asset.emitters().enumerate() {
         if !visibility.is_emitter_visible(&e.id, selected, asset) {
             continue;

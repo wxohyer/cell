@@ -58,13 +58,14 @@ fn default_effect_document() -> AssetDocument {
     let anchor_id = LocalId::new("origin").expect("valid local id");
     let emitter_id = LocalId::new("emitter_1").expect("valid local id");
     AssetDocument::new(AssetData::Effect(EffectAsset {
-        name: "新建特效".into(),
+        name: "特效".into(),
         profile: "teaching_v1".into(),
         tick_rate: TICK_RATE,
         duration_ticks: 240,
         play_mode: PlayMode::Periodic,
         seed: 1,
         resources: vec![EffectResource {
+            preview_transform: None,
             id: tex_id.clone(),
             kind: ResourceKind::Texture,
             source: EffectResourceSource::Builtin {

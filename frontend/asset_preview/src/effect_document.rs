@@ -43,6 +43,8 @@ pub struct ParticleToolbarState {
 pub struct EffectDocument {
     pub viewport: WidgetId,
     image: ExternalImageId,
+    thumbnail: ExternalImageId,
+    thumbnail_source: std::sync::Weak<cell_3d::asset::DecodedTextureMip>,
     preview: EffectPreview,
     clock: Option<PlaybackGroup>,
     scrub_origin: Option<PlaybackGroup>,
@@ -75,6 +77,8 @@ impl EffectDocument {
             Self {
                 viewport: viewport_id,
                 image,
+                thumbnail: ExternalImageId::new(),
+                thumbnail_source: Default::default(),
                 preview,
                 clock: None,
                 scrub_origin: None,
@@ -508,7 +512,7 @@ impl EffectDocument {
             && snapshot
                 .effects
                 .get(&snapshot.root)
-                .is_some_and(|source| source.resources == effect.resources)
+                .is_some_and(|source| EffectPreview::same_resource_bindings(source, &effect))
         {
             let preserve_camera = self.version == Some(snapshot.root) && !self.preview.is_ready();
             let previous_fit = self.preview.fit_requested;
@@ -663,9 +667,45 @@ impl EffectDocument {
         Ok(false)
     }
 
+    pub fn texture_preview_image(&self) -> Option<ExternalImageId> {
+        self.preview.selected_texture().map(|_| self.thumbnail)
+    }
+
+    fn encode_texture_preview(
+        &mut self,
+        frame: &mut eui_winit::UiGpuFrame<'_>,
+    ) -> Result<(), String> {
+        use std::sync::Arc;
+        const EDGE: u32 = 192;
+        let Some(mip) = self.preview.selected_texture() else {
+            frame.images.unregister(self.thumbnail);
+            self.thumbnail_source = Default::default();
+            return Ok(());
+        };
+        if self.thumbnail_source.as_ptr() == Arc::as_ptr(mip)
+            && frame.images.get(self.thumbnail).is_some()
+        {
+            return Ok(());
+        }
+        frame.images.unregister(self.thumbnail);
+        if !crate::preview_resource_frame::reserve_draw(frame, u64::from(EDGE * EDGE * 4))? {
+            self.feedback = true;
+            return Ok(());
+        }
+        let pixels = crate::model_document::texture_map_thumbnail::<EDGE>(
+            std::slice::from_ref(mip),
+            cell_3d::asset::TextureChannels::Rgba,
+        )
+        .ok_or("无法预览此贴图格式")?;
+        crate::model_controls::upload_map(frame, self.thumbnail, pixels)?;
+        self.thumbnail_source = Arc::downgrade(mip);
+        Ok(())
+    }
+
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
         if !self.preview.is_ready() {
             frame.images.unregister(self.image);
+            frame.images.unregister(self.thumbnail);
             return;
         }
         if !self.active {
@@ -676,6 +716,9 @@ impl EffectDocument {
             .scene()
             .with_widget(self.viewport, |w| w.bounds())
             .unwrap_or(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+        if let Err(error) = self.encode_texture_preview(frame) {
+            self.error = Some(error);
+        }
         self.preview.viewport_palette = scene_view::viewport_palette(&ui.theme());
         if let Err(e) = self.preview.encode(frame, self.image, bounds) {
             self.error = Some(e);
@@ -1133,22 +1176,27 @@ mod tests {
         let (_, mut doc) = EffectDocument::new();
         doc.active = true;
         doc.preview
-            .set_source(crate::effect_preview::tests::fixture())
+            .set_source(crate::effect_preview::tests::reference_fixture())
             .unwrap();
         doc.preview
             .sample(cell_3d::runtime::TimeSample::from_ticks(137.5, 0).unwrap())
             .unwrap();
+        doc.preview
+            .set_visibility_and_selection(Default::default(), ParticleSelection::Resource(0));
         let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::splat(192.));
         crate::preview_resource_frame::settle(&context, images, |frame| {
+            doc.encode_texture_preview(frame)?;
             doc.preview.encode(frame, doc.image, bounds)?;
             Ok(frame.images.get(doc.image).is_some()
                 && doc.gpu_frame_demand() == Default::default())
         });
         assert!(images.get(doc.image).is_some());
+        assert!(images.get(doc.thumbnail).is_some());
         doc.retire_particle_preview(Some("无权读取贴图".into()));
         crate::preview_resource_frame::settle(&context, images, |frame| {
             doc.encode(&ui, frame);
             assert!(frame.images.get(doc.image).is_none());
+            assert!(frame.images.get(doc.thumbnail).is_none());
             Ok(true)
         });
         assert!(pollster::block_on(scope.pop()).is_none());

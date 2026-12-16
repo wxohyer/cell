@@ -563,7 +563,7 @@ impl GpuState {
     fn begin(&mut self, snapshot: &Arc<AssetResourceSnapshot>) -> Result<StaticCamera, String> {
         let source = SnapshotSource {
             snapshot,
-            sphere: &self.sphere,
+            sphere: Some(&self.sphere),
         };
         let limits = ProjectionLimits {
             max_model_nodes: 16_384,
@@ -725,9 +725,17 @@ fn make_target(
 }
 
 /// 借用已授权快照和私有球体的缩略图渲染资源适配器。
-struct SnapshotSource<'a> {
+pub(crate) struct SnapshotSource<'a> {
     snapshot: &'a AssetResourceSnapshot,
-    sphere: &'a sphere::PreviewSphere,
+    sphere: Option<&'a sphere::PreviewSphere>,
+}
+impl<'a> SnapshotSource<'a> {
+    pub(crate) fn scene(snapshot: &'a AssetResourceSnapshot) -> Self {
+        Self {
+            snapshot,
+            sphere: None,
+        }
+    }
 }
 impl SceneRenderSource for SnapshotSource<'_> {
     fn model_owner(&self, version: ResourceVersion) -> Option<SourceModelOwner> {
@@ -742,10 +750,11 @@ impl SceneRenderSource for SnapshotSource<'_> {
         key: &cell_3d::projection::PrimitiveKey,
     ) -> Option<Arc<VerifiedPrimitive>> {
         if self.snapshot.kind == AssetKind::Material
-            && key.model == self.sphere.model.version
-            && key.primitive == self.sphere.model.document.meshes[0].primitives[0].id
+            && let Some(sphere) = self.sphere
+            && key.model == sphere.model.version
+            && key.primitive == sphere.model.document.meshes[0].primitives[0].id
         {
-            return Some(self.sphere.verified.clone());
+            return Some(sphere.verified.clone());
         }
         self.snapshot
             .prepared
@@ -769,8 +778,11 @@ impl SceneRenderSource for SnapshotSource<'_> {
         .then_some(version)
     }
     fn model(&self, version: ResourceVersion) -> Option<&ModelAsset> {
-        if self.snapshot.kind == AssetKind::Material && version == self.sphere.model.version {
-            Some(&self.sphere.model.document)
+        if self.snapshot.kind == AssetKind::Material
+            && let Some(sphere) = self.sphere
+            && version == sphere.model.version
+        {
+            Some(&sphere.model.document)
         } else {
             self.snapshot.models.get(&version).map(AsRef::as_ref)
         }
@@ -783,9 +795,10 @@ impl SceneRenderSource for SnapshotSource<'_> {
     }
     fn block(&self, block: &DataBlock) -> Option<&[u8]> {
         if self.snapshot.kind == AssetKind::Material
-            && block == &self.sphere.model.document.blocks[0]
+            && let Some(sphere) = self.sphere
+            && block == &sphere.model.document.blocks[0]
         {
-            Some(&self.sphere.bytes)
+            Some(&sphere.bytes)
         } else {
             self.snapshot
                 .blocks

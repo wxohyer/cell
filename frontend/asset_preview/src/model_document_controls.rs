@@ -449,7 +449,7 @@ impl ModelDocument {
         };
         let texture = snapshot.textures.get(&version)?;
         let mips = snapshot.prepared.mips(version, texture)?;
-        texture_map_thumbnail(&mips, channels)
+        texture_map_thumbnail::<64>(&mips, channels)
     }
 
     fn camera_values(&self) -> [f64; 5] {
@@ -810,11 +810,10 @@ fn scalar_label(value: f64) -> String {
     }
 }
 
-fn texture_map_thumbnail(
+pub(crate) fn texture_map_thumbnail<const EDGE: u32>(
     mips: &[Arc<DecodedTextureMip>],
     channels: TextureChannels,
 ) -> Option<image::RgbaImage> {
-    const EDGE: u32 = 64;
     let longest = |mip: &DecodedTextureMip| mip.width.max(mip.height);
     let mip = mips
         .iter()

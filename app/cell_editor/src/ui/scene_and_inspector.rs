@@ -383,15 +383,23 @@ impl CellEditor {
             .project_controller
             .scene_drop_target_id()
             .zip(self.scene_drop_bounds());
-        if configuration == self.scene_drop_configuration {
+        let rows = self.particle_resource_drop_rows();
+        let cache = configuration
+            .clone()
+            .or_else(|| rows.first().map(|(_, id, rect)| (id.clone(), *rect)));
+        if cache == self.scene_drop_configuration
+            && rows == self.particle_workbench.resource_drop_rows
+        {
             return;
         }
         let geometry_changed = self
             .scene_drop_configuration
             .as_ref()
-            .zip(configuration.as_ref())
-            .is_some_and(|((_, previous), (_, current))| previous != current);
-        self.scene_drop_configuration = configuration.clone();
+            .zip(cache.as_ref())
+            .is_some_and(|((_, previous), (_, current))| previous != current)
+            || rows != self.particle_workbench.resource_drop_rows;
+        self.particle_workbench.resource_drop_rows = rows.clone();
+        self.scene_drop_configuration = cache;
         let target = configuration.map(|(id, bounds)| eui_components::ProjectBrowserDropTarget {
             id,
             bounds,
@@ -418,6 +426,33 @@ impl CellEditor {
                 .take(65_537)
                 .collect(),
         });
+        let mut targets: Vec<_> = target.into_iter().collect();
+        for (key, id, bounds) in rows {
+            use eui_components::ProjectExplorerItemKind as Kind;
+            let accepted_entries = self
+                .project_controller
+                .model()
+                .items
+                .iter()
+                .filter(|item| match item.kind {
+                    Kind::Model => key != "group:textures",
+                    Kind::Texture => key != "group:models",
+                    _ => false,
+                })
+                .take(65_537)
+                .map(|item| ProjectBrowserEntryRef {
+                    source_id: "project".into(),
+                    entry_key: item.key.clone(),
+                })
+                .collect::<Vec<_>>();
+            if !accepted_entries.is_empty() {
+                targets.push(eui_components::ProjectBrowserDropTarget {
+                    id,
+                    bounds,
+                    accepted_entries,
+                });
+            }
+        }
         // Drop targets contain presentation data, never Widget identities or children.
 
         self.declarative
@@ -433,10 +468,7 @@ impl CellEditor {
                     // queued and still pass the current Scene/geometry checks before writing.
                     browser.cancel_drag();
                 }
-                if browser
-                    .set_drop_targets(target.into_iter().collect())
-                    .is_err()
-                {
+                if browser.set_drop_targets(targets).is_err() {
                     // An oversized or invalid target never leaves a prior scene target active.
                     let _ = browser.set_drop_targets(Vec::new());
                 }
@@ -450,6 +482,10 @@ impl CellEditor {
         target: String,
         position: Vec2,
     ) {
+        if target.starts_with("fx-drop:") {
+            self.handle_particle_resource_drop(source_id, keys, target, position);
+            return;
+        }
         let visible_target = self.scene_drop_bounds().is_some_and(|bounds| {
             position.x.is_finite()
                 && position.y.is_finite()

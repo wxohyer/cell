@@ -26,6 +26,7 @@ mod trace;
 #[path = "model_document_controls.rs"]
 mod controls;
 use controls::DisplayMode;
+pub(crate) use controls::texture_map_thumbnail;
 
 fn studio_background(theme: &eui::Theme) -> math::Color32 {
     scene_view::viewport_palette(theme).studio

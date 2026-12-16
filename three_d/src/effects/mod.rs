@@ -2,7 +2,10 @@
 pub mod behavior;
 mod builtin_textures;
 mod controls;
-pub use controls::{EffectControls, EmitterOverrideFlags, FireEmitterControl, FireSimulationControl, ParticleSystemControl};
+pub use controls::{
+    EffectControls, EmitterOverrideFlags, FireEmitterControl, FireSimulationControl,
+    ParticleSystemControl,
+};
 mod evaluate;
 pub mod fields;
 pub mod fire_object_ops;
@@ -77,6 +80,13 @@ pub struct EffectResource {
     pub id: LocalId,
     pub kind: ResourceKind,
     pub source: EffectResourceSource,
+    /// Editor-only placement of a reference model. Omission denotes identity.
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preview_transform: Option<EffectTransform>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -161,7 +171,24 @@ pub struct EffectAnchor {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct EffectPathRender {
+    pub texture: LocalId,
+    pub width: f64,
+}
+
+/// A distinct draw kind, separate from continuous and burst emissions.
+pub const PATH_RENDER_KIND: u8 = 3;
+pub const PATH_RENDER_STEPS: usize = 48;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EffectPath {
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub render: Option<EffectPathRender>,
     pub id: LocalId,
     pub segments: Vec<[[f64; 3]; 4]>,
 }

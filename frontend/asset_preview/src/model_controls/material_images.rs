@@ -181,7 +181,7 @@ impl ModelControlsPanel {
     }
 }
 
-fn upload_map(
+pub(crate) fn upload_map(
     frame: &mut UiGpuFrame<'_>,
     image: ExternalImageId,
     mut map: image::RgbaImage,

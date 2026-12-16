@@ -757,30 +757,10 @@ impl Control {
                 }
                 (Self::Scope, Force(f)) => f.targets = flag.then(Vec::new),
                 (Self::ForceKind, Force(f)) => {
-                    f.field = match next {
-                        0 => FireForceField::Wind {
-                            direction: [1., 0., 0.],
-                            strength: 1.,
-                        },
-                        1 => FireForceField::Turbulence {
-                            strength: 2.,
-                            scale: 1.,
-                        },
-                        2 => FireForceField::Vortex {
-                            center: [0., 1., 0.],
-                            axis: [0., 1., 0.],
-                            strength: 3.,
-                            radius: 1.,
-                            lift: 1.,
-                            inward: 0.2,
-                        },
-                        3 => FireForceField::Radial {
-                            center: [0., 1., 0.],
-                            strength: 2.,
-                            radius: 1.,
-                        },
-                        _ => return Ok(false),
-                    }
+                    let Some(field) = force_preset(next) else {
+                        return Ok(false);
+                    };
+                    f.field = field;
                 }
                 _ => return Ok(false),
             }
@@ -806,6 +786,33 @@ impl Control {
         }
         Ok(true)
     }
+}
+
+fn force_preset(index: usize) -> Option<FireForceField> {
+    Some(match index {
+        0 => FireForceField::Wind {
+            direction: [1., 0., 0.],
+            strength: 1.,
+        },
+        1 => FireForceField::Turbulence {
+            strength: 2.,
+            scale: 1.,
+        },
+        2 => FireForceField::Vortex {
+            center: [0., 1., 0.],
+            axis: [0., 1., 0.],
+            strength: 3.,
+            radius: 1.,
+            lift: 1.,
+            inward: 0.2,
+        },
+        3 => FireForceField::Radial {
+            center: [0., 1., 0.],
+            strength: 2.,
+            radius: 1.,
+        },
+        _ => return None,
+    })
 }
 
 impl ParticleInspector {
@@ -841,6 +848,40 @@ impl ParticleInspector {
     pub fn add_system(&mut self, ui: &mut DeclarativeUi, template: ops::SystemTemplate) -> bool {
         self.change_structure(ui, |asset, _| {
             ops::add_system(asset, template).map(ParticleSelection::System)
+        })
+    }
+
+    pub fn create_force(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        target: Option<cell_3d::asset::LocalId>,
+        index: usize,
+    ) -> bool {
+        self.change_structure(ui, |asset, _| {
+            let field = force_preset(index).ok_or("未知力场类型")?;
+            let mut next = asset.clone();
+            let i = match target {
+                Some(id) => next
+                    .systems
+                    .iter()
+                    .position(|s| s.id == id && s.fire().is_some())
+                    .ok_or("烟火模拟已失效")?,
+                None => ops::add_system(&mut next, ops::SystemTemplate::FireSimulation)?,
+            };
+            let sim = fire_mut(&mut next, i)?;
+            let label = ["风", "湍流", "涡旋", "径向"][index];
+            let name = (1..=MAX_FIRE_OBJECTS + 1)
+                .map(|n| format!("{label}力场 {n}"))
+                .find(|name| !sim.objects.iter().any(|o| o.name == *name))
+                .ok_or("烟火对象已达上限")?;
+            let mut kind = FireObjectKind::Force(Default::default());
+            if let FireObjectKind::Force(force) = &mut kind {
+                force.field = field;
+            }
+            let object = FireObject::new(ops::new_local_id("fire"), name, kind);
+            let j = fire_object_ops::add(sim, object)?;
+            *asset = next;
+            Ok(ParticleSelection::FireObject(i, j))
         })
     }
 

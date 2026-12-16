@@ -103,6 +103,7 @@ pub fn ensure_builtin_texture_resource(
         asset.resources.iter().map(|r| &r.id),
     );
     asset.resources.push(EffectResource {
+        preview_transform: None,
         id: id.clone(),
         kind: ResourceKind::Texture,
         source: EffectResourceSource::Builtin {
@@ -382,6 +383,7 @@ pub fn add_default_path(asset: &mut EffectAsset) -> Result<usize, String> {
     }
     let id = next_unique_local_id("path", asset.paths.iter().map(|p| &p.id));
     asset.paths.push(EffectPath {
+        render: None,
         id,
         segments: vec![[
             [0., 0., 0.],
@@ -391,6 +393,24 @@ pub fn add_default_path(asset: &mut EffectAsset) -> Result<usize, String> {
         ]],
     });
     Ok(asset.paths.len() - 1)
+}
+
+
+/// Toggle an explicit sprite stroke. Reject budget overflow before changing the draft.
+pub fn toggle_path_render(asset: &mut EffectAsset, index: usize) -> Result<(), String> {
+    let path = asset.paths.get_mut(index).ok_or("曲线不存在")?;
+    if path.render.take().is_some() {
+        return Ok(());
+    }
+    let mut next = asset.clone();
+    let texture = ensure_builtin_texture_resource(&mut next, BUILTIN_SOFT_CIRCLE_TEXTURE)?;
+    next.paths[index].render = Some(EffectPathRender {
+        texture,
+        width: 0.06,
+    });
+    next.validate().map_err(|e| e.to_string())?;
+    *asset = next;
+    Ok(())
 }
 
 /// 在路径末尾追加一段保持 C⁰ 连续的三次贝塞尔段，返回新段索引。
@@ -685,6 +705,7 @@ impl ParticlePreset {
         let name = name.into();
         let origin = LocalId::new("origin").unwrap();
         let make_tex = |slot: &str, builtin: &str| EffectResource {
+            preview_transform: None,
             id: LocalId::new(slot).unwrap(),
             kind: ResourceKind::Texture,
             source: EffectResourceSource::Builtin {
@@ -814,6 +835,7 @@ impl ParticlePreset {
                     resources: vec![make_tex("star_tex", BUILTIN_STAR_GLOW_TEXTURE)],
                     anchors: vec![default_anchor],
                     paths: vec![EffectPath {
+                        render: None,
                         id: path_id.clone(),
                         segments: vec![
                             [[0.9, 0.0, 0.0], [0.9, 0.3, 0.9], [0.0, 0.6, 0.9], [-0.9, 0.9, 0.0]],

@@ -675,3 +675,21 @@ async fn prepare_and_apply_effect(
         },
     }
 }
+
+impl ProjectController {
+    pub fn effect_drop_resource(
+        &self,
+        entry: &ProjectBrowserEntryRef,
+    ) -> Result<(AssetId, AssetKind, String), ProjectControllerOutcome> {
+        let item = self.resolve_entry_snapshot(entry, ProjectControllerErrorCode::StaleEntry)?;
+        match (item.key, item.kind) {
+            (
+                ProjectEntryRef::Asset { id },
+                ProjectEntryKind::Asset {
+                    asset_kind: kind @ (AssetKind::Model | AssetKind::Texture),
+                },
+            ) => Ok((id, kind, item.display_name)),
+            _ => Err(crate::scene_ui::status("请选择项目模型或贴图")),
+        }
+    }
+}

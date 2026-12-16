@@ -150,6 +150,8 @@ pub struct ParticleInspector {
     volume_section: WidgetId,
     info_section: WidgetId,
     info_label: WidgetId,
+    texture_view: WidgetId,
+    texture_row: WidgetId,
     // Select & checkbox & structural action widgets
     play_mode: WidgetId,
     emit_duplicate: WidgetId,
@@ -167,6 +169,7 @@ pub struct ParticleInspector {
     path_seg_add: WidgetId,
     path_seg_remove: WidgetId,
     path_delete: WidgetId,
+    path_render: WidgetId,
     anchor_delete: WidgetId,
     surf_blend: WidgetId,
     vol_quality: WidgetId,
@@ -183,6 +186,7 @@ pub struct ParticleInspector {
     size_key_index: usize,
     color_key_index: usize,
     path_seg_index: usize,
+    path_point_index: usize,
     vol_color_index: usize,
     baseline: Option<Baseline>,
     draft: Option<EffectAsset>,
@@ -429,6 +433,7 @@ impl ParticleInspector {
         let mut path_box = inspector_vbox();
         let [path_seg_add, path_seg_remove, path_delete] =
             add_action_row(&mut path_box, ["+ 追加段", "删除段", "删除路径"]);
+        let [path_render] = add_action_row(&mut path_box, ["添加 Render 组件"]);
         let mut path_body = inspector_vbox();
         let path_segment = add_select_row(&mut path_body, "当前段");
         add_note_row(&mut path_body, "编辑 P0 / P3 自动保持 C⁰ 连续");
@@ -623,6 +628,16 @@ impl ParticleInspector {
         info_body.set_padding(Vec2::new(12., 6.));
         info_body.set_spacing(4.);
         let info_label = info_body.push(inspector_row_label("选中资源详情"));
+        let mut image = eui::ExternalImage::new(eui::ExternalImageId::new());
+        image.set_alt("特效贴图预览");
+        let texture_view = image.id();
+        let mut square = eui::SizeBox::new().with_child(image);
+        square.set_width(Some(168.));
+        square.set_height(Some(168.));
+        square.set_padding(Vec2::ZERO);
+        let mut row = eui::HBox::new();
+        row.push(square);
+        let texture_row = push_vis(&mut info_body, Box::new(row), false);
         let mut info_collapse = inspector_collapse();
         info_collapse
             .add_item(eui::CollapseItem::new("res_info", "资源槽信息", info_body))
@@ -662,6 +677,8 @@ impl ParticleInspector {
                 volume_section,
                 info_section,
                 info_label,
+                texture_view,
+                texture_row,
                 play_mode,
                 emit_duplicate,
                 emit_delete,
@@ -678,6 +695,7 @@ impl ParticleInspector {
                 path_seg_add,
                 path_seg_remove,
                 path_delete,
+                path_render,
                 anchor_delete,
                 surf_blend,
                 vol_quality,
@@ -691,6 +709,7 @@ impl ParticleInspector {
                 size_key_index: 0,
                 color_key_index: 0,
                 path_seg_index: 0,
+                path_point_index: 0,
                 vol_color_index: 0,
                 baseline: None,
                 draft: None,
@@ -943,6 +962,7 @@ impl ParticleInspector {
             self.size_key_index = 0;
             self.color_key_index = 0;
             self.path_seg_index = 0;
+            self.path_point_index = 0;
             self.vol_color_index = 0;
             self.retire_inputs(ui);
             self.refresh(ui);
@@ -991,6 +1011,7 @@ impl ParticleInspector {
             Ok(idx) => {
                 self.selected = ParticleSelection::Path(idx);
                 self.path_seg_index = 0;
+                self.path_point_index = 0;
                 self.retire_inputs(ui);
                 self.mark_dirty();
                 self.refresh(ui);
@@ -1113,6 +1134,43 @@ impl ParticleInspector {
         self.draft.as_ref()
     }
 
+    pub fn transform_target(&self, asset: &EffectAsset) -> Option<super::ParticleTransformTarget> {
+        if let ParticleSelection::Path(index) = self.selected {
+            return Some(super::ParticleTransformTarget::PathPoint {
+                path: asset.paths.get(index)?.id.clone(),
+                segment: self.path_seg_index,
+                point: self.path_point_index,
+            });
+        }
+        super::ParticleTransformTarget::selected(asset, self.selected())
+    }
+
+    pub fn select_path_point(&mut self, ui: &mut DeclarativeUi, segment: usize, point: usize) {
+        self.path_seg_index = segment;
+        self.path_point_index = point;
+        self.refresh(ui);
+    }
+
+    // 刚创建尚未应用的路径仍属于表单草稿，拖动只修改该草稿。
+    pub fn transform_source(
+        &self,
+    ) -> Option<(EffectAuthorVersion, EffectViewLease, &EffectAsset, u64)> {
+        if matches!(self.selected, ParticleSelection::Path(_)) && self.dirty {
+            if !self.preview_authorized || !self.is_writable() || self.editing.is_some() {
+                return None;
+            }
+            let b = self.baseline.as_ref()?;
+            return Some((
+                b.version,
+                b.lease,
+                self.draft.as_ref()?,
+                self.preview_generation,
+            ));
+        }
+        let (v, l, asset) = self.spatial_edit_source()?;
+        Some((v, l, asset, self.preview_generation))
+    }
+
     pub fn spatial_edit_source(
         &self,
     ) -> Option<(EffectAuthorVersion, EffectViewLease, &EffectAsset)> {
@@ -1130,9 +1188,8 @@ impl ParticleInspector {
         lease: EffectViewLease,
         definition: &EffectAsset,
     ) -> Result<Option<EffectAuthorDecision>, String> {
-        let (current_version, current_lease, baseline) = self
-            .spatial_edit_source()
-            .ok_or("粒子变换的作者会话已失效")?;
+        let (current_version, current_lease, baseline, _) =
+            self.transform_source().ok_or("粒子变换的作者会话已失效")?;
         if current_version != version || current_lease != lease {
             return Err("粒子变换的作者版本已变化".into());
         }
@@ -1142,6 +1199,12 @@ impl ParticleInspector {
         definition
             .validate_committed()
             .map_err(|error| error.to_string())?;
+        if self.dirty {
+            self.draft = Some(definition.clone());
+            self.mark_dirty();
+            self.refresh(ui);
+            return Ok(Some(EffectAuthorDecision::Updated));
+        }
         let original_hash = self.baseline.as_ref().unwrap().hash;
         // 视口确认直接进入正式命令，属性草稿及其局部撤销栈不参与。
         self.submitted = true;
@@ -1383,6 +1446,7 @@ impl ParticleInspector {
                         self.size_key_index = 0;
                         self.color_key_index = 0;
                         self.path_seg_index = 0;
+                        self.path_point_index = 0;
                         self.vol_color_index = 0;
                         self.dirty = false;
                         self.submitted = false;
@@ -1484,6 +1548,7 @@ impl ParticleInspector {
                 self.path_seg_add,
                 self.path_seg_remove,
                 self.path_delete,
+                self.path_render,
                 self.anchor_delete,
                 self.surf_blend,
                 self.vol_quality,
@@ -1626,12 +1691,20 @@ impl ParticleInspector {
                     Err(msg) => self.message = Some(msg),
                 }
             }
+        } else if source == self.path_render {
+            if let ParticleSelection::Path(pi) = self.selected {
+                match ops::toggle_path_render(draft, pi) {
+                    Ok(()) => self.mark_dirty(),
+                    Err(msg) => self.message = Some(msg),
+                }
+            }
         } else if source == self.path_delete {
             if let ParticleSelection::Path(pi) = self.selected {
                 match ops::delete_path(draft, pi) {
                     Ok(()) => {
                         self.selected = self.selected.clamp(draft);
                         self.path_seg_index = 0;
+                        self.path_point_index = 0;
                         self.retire_inputs(ui);
                         self.mark_dirty();
                     }
@@ -2450,6 +2523,24 @@ impl ParticleInspector {
         scene.with_widget(self.section_title, |_| ()).is_some()
     }
 
+    pub fn sync_texture_preview(
+        &self,
+        ui: &mut DeclarativeUi,
+        source: Option<eui::ExternalImageId>,
+    ) {
+        let scene = ui.runtime_mut().scene_mut();
+        set_vis(scene, self.texture_row, source.is_some());
+        if let Some(id) = source {
+            scene.with_widget_mut_preserving_structure(self.texture_view, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::ExternalImage>()
+                    .unwrap()
+                    .set_image_id(id);
+            });
+        }
+    }
+
     /// Reproject the current selection and access state when the host remounts this panel.
     pub fn refresh(&self, ui: &mut DeclarativeUi) {
         let scene = ui.runtime_mut().scene_mut();
@@ -2459,7 +2550,10 @@ impl ParticleInspector {
         let enabled = self.is_writable();
         let opt_gen = self.option_generation;
 
-        let is_global = matches!(self.selected, ParticleSelection::Global);
+        let is_global = matches!(
+            self.selected,
+            ParticleSelection::Global | ParticleSelection::ForceField
+        );
         let is_emitter = matches!(self.selected, ParticleSelection::Emitter(_));
         let is_path = matches!(self.selected, ParticleSelection::Path(_));
         let is_anchor = matches!(self.selected, ParticleSelection::Anchor(_));
@@ -2487,6 +2581,8 @@ impl ParticleInspector {
         let title = match (&self.selected, &self.draft) {
             (ParticleSelection::System(_) | ParticleSelection::FireObject(_, _), _) => system_title,
             (ParticleSelection::FluidBaffle(_), _) => "矩形挡板".into(),
+            (ParticleSelection::ForceField, _) => "力场 · 全局风力".into(),
+            (ParticleSelection::CurveFolder, _) => "曲线".into(),
             (ParticleSelection::Global, Some(d)) => format!("全局设置 · {}", d.name),
             (ParticleSelection::Emitter(i), Some(d)) => {
                 d.emitter(*i).map_or("粒子发射器".into(), |e| {
@@ -2714,6 +2810,16 @@ impl ParticleInspector {
                     enabled && p.segments.len() < 16 && total_points + 4 <= 256,
                 );
                 set_btn_enabled(scene, self.path_seg_remove, enabled && p.segments.len() > 1);
+                scene.with_widget_mut_preserving_structure(self.path_render, |w| {
+                    if let Some(btn) = w.as_any_mut().downcast_mut::<eui::Button>() {
+                        btn.set_enabled(enabled);
+                        btn.set_label(if p.render.is_some() {
+                            "移除 Render 组件"
+                        } else {
+                            "添加 Render 组件"
+                        });
+                    }
+                });
                 set_btn_enabled(scene, self.path_delete, enabled);
             }
 
@@ -2786,11 +2892,7 @@ impl ParticleInspector {
                 set_label(
                     scene,
                     self.info_label,
-                    &format!(
-                        "资源槽：{}\n类型：{:?}\n保持原授权资源闭包引用",
-                        r.id.as_str(),
-                        r.kind
-                    ),
+                    &format!("资源槽：{}\n类型：{:?}", r.id.as_str(), r.kind),
                 );
             }
         }

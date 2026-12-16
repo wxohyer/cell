@@ -36,6 +36,7 @@ const PARTICLE_CURVES_PAGE: &str = "particle-curves";
 
 pub(super) struct ParticleWorkbenchDock {
     hierarchy: ParticleHierarchyPanel,
+    pub(super) resource_drop_rows: Vec<(&'static str, String, math::Rect)>,
     inspector: ParticleInspector,
     timeline_id: WidgetId,
     curve_panel: ParticleCurvePanel,
@@ -57,6 +58,8 @@ pub(super) struct ParticleWorkbenchDock {
 }
 
 struct ParticleSpatialDraft {
+    generation: u64,
+    pointer_drag: bool,
     version: EffectAuthorVersion,
     lease: EffectViewLease,
     target: ParticleTransformTarget,
@@ -128,6 +131,7 @@ impl ParticleWorkbenchDock {
 
         Self {
             hierarchy,
+            resource_drop_rows: Vec::new(),
             inspector,
             timeline_id,
             curve_panel,
@@ -542,6 +546,9 @@ impl CellEditor {
         if visual && let Some(effect) = self.editor_documents.active_effect_mut() {
             let candidate = self.particle_workbench.inspector.preview_candidate();
             effect.sync_particle_preview(visibility, selected, candidate, has_draft);
+            self.particle_workbench
+                .inspector
+                .sync_texture_preview(&mut self.declarative, effect.texture_preview_image());
         }
 
         let phase = self
@@ -674,11 +681,9 @@ impl CellEditor {
             }
             let controls = live.host.effect_host.control_overrides(root)?;
             let overridden = match selected {
-                asset_preview::particle_editor::ParticleSelection::Emitter(i) => {
-                    effect_asset
-                        .emitter(*i)
-                        .is_some_and(|e| controls.is_emitter_overridden(&e.id))
-                }
+                asset_preview::particle_editor::ParticleSelection::Emitter(i) => effect_asset
+                    .emitter(*i)
+                    .is_some_and(|e| controls.is_emitter_overridden(&e.id)),
                 asset_preview::particle_editor::ParticleSelection::Anchor(i) => effect_asset
                     .anchors
                     .get(*i)
@@ -691,9 +696,11 @@ impl CellEditor {
                 }
                 asset_preview::particle_editor::ParticleSelection::FireObject(i, j) => {
                     effect_asset.systems.get(*i).is_some_and(|sys| {
-                        sys.fire().and_then(|f| f.objects.get(*j)).is_some_and(|obj| {
-                            controls.is_fire_emitter_overridden(&sys.id, &obj.id)
-                        })
+                        sys.fire()
+                            .and_then(|f| f.objects.get(*j))
+                            .is_some_and(|obj| {
+                                controls.is_fire_emitter_overridden(&sys.id, &obj.id)
+                            })
                     })
                 }
                 _ => false,
@@ -777,16 +784,16 @@ impl CellEditor {
             .as_ref()
             .is_some_and(|draft| {
                 let inspector = &self.particle_workbench.inspector;
-                inspector
-                    .spatial_edit_source()
-                    .is_some_and(|(version, lease, definition)| {
-                        version == draft.version
+                inspector.transform_source().is_some_and(
+                    |(version, lease, definition, generation)| {
+                        generation == draft.generation
+                            && version == draft.version
                             && lease == draft.lease
-                            && ParticleTransformTarget::selected(definition, inspector.selected())
-                                .as_ref()
+                            && inspector.transform_target(definition).as_ref()
                                 == Some(&draft.target)
                             && self.particle_viewport_size(lease.owner) == Some(draft.size)
-                    })
+                    },
+                )
             })
     }
 
@@ -811,13 +818,18 @@ impl CellEditor {
         let inspector = &self.particle_workbench.inspector;
         let Some(target) = inspector
             .draft()
-            .and_then(|asset| ParticleTransformTarget::selected(asset, inspector.selected()))
+            .and_then(|asset| inspector.transform_target(asset))
         else {
             return Ok(false);
         };
-        let (version, lease, baseline) = inspector
-            .spatial_edit_source()
+        let (version, lease, baseline, generation) = inspector
+            .transform_source()
             .ok_or("请确认特效资源可写，并先应用或取消属性面板的草稿")?;
+        if matches!(target, ParticleTransformTarget::PathPoint { .. })
+            && kind != ViewportTransformKind::Move
+        {
+            return Err("曲线控制点仅支持移动".into());
+        }
         if matches!(target, ParticleTransformTarget::FluidBaffle(_))
             && kind == ViewportTransformKind::Rotate
         {
@@ -855,6 +867,8 @@ impl CellEditor {
             transform.constrain(ViewportTransformAxis::Y, true);
         }
         self.particle_workbench.spatial_draft = Some(ParticleSpatialDraft {
+            generation,
+            pointer_drag: false,
             version,
             lease,
             target,
@@ -925,6 +939,48 @@ impl CellEditor {
         true
     }
 
+    fn pick_particle_path_point(&mut self, position: Vec2) -> bool {
+        if self.particle_workbench.spatial_draft.is_some() {
+            return false;
+        }
+        let inspector = &self.particle_workbench.inspector;
+        let asset_preview::particle_editor::ParticleSelection::Path(index) = *inspector.selected()
+        else {
+            return false;
+        };
+        let Some((version, lease, asset, _)) = inspector.transform_source() else {
+            return false;
+        };
+        let Some(size) = self.particle_viewport_size(lease.owner) else {
+            return false;
+        };
+        let Some(camera) = self
+            .editor_documents
+            .active_effect()
+            .and_then(|effect| effect.particle_transform_camera(version, size).ok())
+        else {
+            return false;
+        };
+        let Some((segment, point)) =
+            ParticleTransformTarget::pick_path_point(asset, index, camera, size, position)
+        else {
+            return false;
+        };
+        self.particle_workbench
+            .inspector
+            .select_path_point(&mut self.declarative, segment, point);
+        match self.begin_particle_spatial_draft(ViewportTransformKind::Move) {
+            Ok(true) => {
+                if let Some(draft) = &mut self.particle_workbench.spatial_draft {
+                    draft.pointer_drag = true;
+                }
+            }
+            Ok(false) => return false,
+            Err(error) => self.apply_editor_warning(error),
+        }
+        true
+    }
+
     fn handle_particle_viewport_action(&mut self, asset: db::AssetId, action: &UiAction) -> bool {
         let Some(viewport) = self
             .editor_documents
@@ -944,13 +1000,29 @@ impl CellEditor {
                 } => {
                     self.particle_workbench.pointer = Some(point);
                     if let Some(draft) = &mut self.particle_workbench.spatial_draft {
+                        let confirm = draft.pointer_drag
+                            && matches!(
+                                gesture,
+                                ImageViewportGestureAction::End {
+                                    button: eui::PointerButton::Primary,
+                                    ..
+                                }
+                            );
                         draft.transform.update(point);
+                        if confirm {
+                            return self.confirm_particle_spatial_draft(asset);
+                        }
                         self.preview_particle_spatial_draft();
                         return true;
                     }
                 }
-                ImageViewportGestureAction::Begin { position, .. } => {
+                ImageViewportGestureAction::Begin { position, button } => {
                     self.particle_workbench.pointer = Some(position);
+                    if button == eui::PointerButton::Primary
+                        && self.pick_particle_path_point(position)
+                    {
+                        return true;
+                    }
                 }
                 ImageViewportGestureAction::Cancel => {
                     self.particle_workbench.pointer = None;
@@ -1012,26 +1084,19 @@ impl CellEditor {
         &self,
         sel: &asset_preview::particle_editor::ParticleSelection,
     ) -> Option<blueprint_editor::BindingId> {
-        let effect_asset = self
-            .particle_workbench
-            .inspector
-            .draft()
-            .or_else(|| {
-                self.editor_documents
-                    .active_effect()
-                    .and_then(|effect| effect.particle_preview_asset())
-            })?;
+        let effect_asset = self.particle_workbench.inspector.draft().or_else(|| {
+            self.editor_documents
+                .active_effect()
+                .and_then(|effect| effect.particle_preview_asset())
+        })?;
         let target = match sel {
-            asset_preview::particle_editor::ParticleSelection::Anchor(i) => {
-                effect_asset.anchors.get(*i).map(|a| {
-                    cell_3d::effects::EffectBehaviorTarget::Anchor { id: a.id.clone() }
-                })
-            }
-            asset_preview::particle_editor::ParticleSelection::Emitter(i) => {
-                effect_asset.emitter(*i).map(|e| {
-                    cell_3d::effects::EffectBehaviorTarget::Emitter { id: e.id.clone() }
-                })
-            }
+            asset_preview::particle_editor::ParticleSelection::Anchor(i) => effect_asset
+                .anchors
+                .get(*i)
+                .map(|a| cell_3d::effects::EffectBehaviorTarget::Anchor { id: a.id.clone() }),
+            asset_preview::particle_editor::ParticleSelection::Emitter(i) => effect_asset
+                .emitter(*i)
+                .map(|e| cell_3d::effects::EffectBehaviorTarget::Emitter { id: e.id.clone() }),
             asset_preview::particle_editor::ParticleSelection::System(i) => {
                 effect_asset.systems.get(*i).and_then(|sys| {
                     if sys.particles().is_some() {
@@ -1092,17 +1157,14 @@ impl CellEditor {
         }
     }
 
-    fn apply_effect_blueprint_reference(
-        &mut self,
-        asset: db::AssetId,
-        key: &str,
-        point: Vec2,
-    ) {
+    fn apply_effect_blueprint_reference(&mut self, asset: db::AssetId, key: &str, point: Vec2) {
         let result = (|| -> Result<crate::project_controller::ProjectControllerOutcome, String> {
             let geometry = self
                 .blueprint_views
                 .canvas_geometry()
-                .filter(|g| g.context.asset == asset && g.bounds.width() > 0. && g.bounds.height() > 0.)
+                .filter(|g| {
+                    g.context.asset == asset && g.bounds.width() > 0. && g.bounds.height() > 0.
+                })
                 .ok_or("请先打开当前特效的内嵌蓝图画布")?;
             let effect = self
                 .particle_workbench
@@ -1114,8 +1176,9 @@ impl CellEditor {
                         .and_then(|e| e.particle_preview_asset())
                 })
                 .ok_or("当前特效文档尚未就绪")?;
-            let selection = asset_preview::particle_editor::ParticleSelection::from_key(key, effect)
-                .ok_or("拖入的特效对象已不存在")?;
+            let selection =
+                asset_preview::particle_editor::ParticleSelection::from_key(key, effect)
+                    .ok_or("拖入的特效对象已不存在")?;
             let (semantic_target, label) = match selection {
                 asset_preview::particle_editor::ParticleSelection::Emitter(i) => {
                     let emitter = effect.emitter(i).ok_or("粒子发射器已不存在")?;
@@ -1261,7 +1324,11 @@ impl CellEditor {
         {
             return false;
         }
-        if self.particle_workbench.inspector.is_blueprint_jump_action(action) {
+        if self
+            .particle_workbench
+            .inspector
+            .is_blueprint_jump_action(action)
+        {
             self.jump_to_selected_effect_blueprint_node();
             return true;
         }
@@ -1277,7 +1344,13 @@ impl CellEditor {
                     .active_effect()
                     .and_then(|effect| effect.particle_preview_asset())
             });
-            self.particle_workbench.hierarchy.action(asset_ref, action)
+            let panel = &self.particle_workbench.hierarchy;
+            asset_ref
+                .filter(|_| visual)
+                .and_then(|asset| {
+                    panel.context_action(self.declarative.runtime_mut().scene_mut(), asset, action)
+                })
+                .or_else(|| panel.action(asset_ref, action))
         };
         if let Some(h_act) = hierarchy_action {
             match h_act {
@@ -1343,6 +1416,13 @@ impl CellEditor {
                         .inspector
                         .add_fire_object(&mut self.declarative, kind);
                 }
+                ParticleHierarchyAction::CreateForce(target, index) if visual => {
+                    self.particle_workbench.inspector.create_force(
+                        &mut self.declarative,
+                        target,
+                        index,
+                    );
+                }
                 ParticleHierarchyAction::AddEmitter if visual => {
                     self.particle_workbench
                         .inspector
@@ -1370,6 +1450,7 @@ impl CellEditor {
                 ParticleHierarchyAction::AddSystem(_)
                 | ParticleHierarchyAction::AddFireObject(_)
                 | ParticleHierarchyAction::AddEmitter
+                | ParticleHierarchyAction::CreateForce(_, _)
                 | ParticleHierarchyAction::AddPath
                 | ParticleHierarchyAction::AddAnchor
                 | ParticleHierarchyAction::Handled => {}
@@ -1509,5 +1590,142 @@ impl CellEditor {
         }
         self.sync_particle_workbench();
         Ok(())
+    }
+}
+
+impl CellEditor {
+    pub(super) fn particle_resource_drop_rows(&self) -> Vec<(&'static str, String, math::Rect)> {
+        let dock = &self.particle_workbench;
+        if !dock.attached
+            || !dock.hierarchy_attached
+            || dock.spatial_draft.is_some()
+            || self.author_surface_is_blueprint()
+            || self.particle_trial().is_some()
+        {
+            return vec![];
+        }
+        let Some((version, lease, _)) = dock.inspector.spatial_edit_source() else {
+            return vec![];
+        };
+        let scene = self.declarative.runtime().scene();
+        if self.particle_scope_asset() != Some(version.asset)
+            || scene.with_widget(self.ids.primary_side_bar, |w| {
+                w.as_any()
+                    .downcast_ref::<SideBarHost>()
+                    .and_then(|host| host.active_key())
+                    == Some(PARTICLE_HIERARCHY_PAGE)
+            }) != Some(true)
+            || scene.with_widget(self.ids.workbench, |w| {
+                let layout = w
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .unwrap()
+                    .layout_state();
+                layout.primary_side_bar_visible && !layout.panel_maximized
+            }) != Some(true)
+        {
+            return vec![];
+        }
+        ["group:models", "group:textures", "group:resources"]
+            .into_iter()
+            .filter_map(|key| {
+                let bounds = dock.hierarchy.resource_row_bounds(scene, key)?;
+                let id = format!(
+                    "fx-drop:{}:{}:{}:{}:{}:{key}",
+                    version.project,
+                    version.asset,
+                    version.project_revision.value(),
+                    version.author_revision,
+                    lease.generation
+                );
+                Some((key, id, bounds))
+            })
+            .collect()
+    }
+
+    pub(super) fn handle_particle_resource_drop(
+        &mut self,
+        source_id: String,
+        keys: Vec<String>,
+        target: String,
+        position: Vec2,
+    ) {
+        use cell_3d::effects::{
+            EffectResource, EffectResourceSource, ResourceKind, ops::next_unique_local_id,
+        };
+        let row = self
+            .particle_resource_drop_rows()
+            .into_iter()
+            .find(|(_, id, r)| {
+                *id == target
+                    && position.x >= r.min.x
+                    && position.y >= r.min.y
+                    && position.x < r.max.x
+                    && position.y < r.max.y
+            });
+        let (Some((folder, _, _)), "project", [key]) = (row, source_id.as_str(), keys.as_slice())
+        else {
+            self.apply_editor_warning("请将单个项目模型或贴图拖入当前特效的资源槽");
+            return;
+        };
+        let entry = eui_components::ProjectBrowserEntryRef {
+            source_id,
+            entry_key: key.clone(),
+        };
+        let (asset, kind, name) = match self.project_controller.effect_drop_resource(&entry) {
+            Ok(item) => item,
+            Err(error) => {
+                self.apply_project_outcome(error);
+                return;
+            }
+        };
+        let kind = match kind {
+            db::AssetKind::Model if folder != "group:textures" => ResourceKind::Model,
+            db::AssetKind::Texture if folder != "group:models" => ResourceKind::Texture,
+            _ => {
+                self.apply_editor_warning("资源类型与目录不匹配");
+                return;
+            }
+        };
+        let inspector = &mut self.particle_workbench.inspector;
+        let Some((version, lease, current)) = inspector.spatial_edit_source() else {
+            return;
+        };
+        let source = EffectResourceSource::Asset(cell_3d::asset::AssetRef {
+            asset,
+            revision: None,
+        });
+        if let Some(index) = current
+            .resources
+            .iter()
+            .position(|r| r.kind == kind && r.source == source)
+        {
+            inspector.set_selected(
+                &mut self.declarative,
+                asset_preview::particle_editor::ParticleSelection::Resource(index),
+            );
+            self.show_particle_inspector();
+            return;
+        }
+        let mut definition = current.clone();
+        let prefix = match kind {
+            ResourceKind::Texture => "texture",
+            ResourceKind::Model => "model",
+        };
+        let id = next_unique_local_id(
+            &format!("{prefix}_{name}"),
+            definition.resources.iter().map(|r| &r.id),
+        );
+        definition.resources.push(EffectResource {
+            id,
+            kind,
+            source,
+            preview_transform: None,
+        });
+        match inspector.submit_spatial_edit(&mut self.declarative, version, lease, &definition) {
+            Ok(Some(decision)) => self.dispatch_particle_author_decision(version.asset, decision),
+            Ok(None) => (),
+            Err(error) => self.apply_editor_warning(error),
+        }
     }
 }

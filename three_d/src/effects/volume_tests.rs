@@ -33,6 +33,7 @@ fn asset() -> EffectAsset {
         play_mode: PlayMode::Periodic,
         seed: 53,
         resources: vec![EffectResource {
+            preview_transform: None,
             id: id("mask"),
             kind: ResourceKind::Texture,
             source: EffectResourceSource::Alias {
@@ -47,6 +48,7 @@ fn asset() -> EffectAsset {
             })
             .collect(),
         paths: vec![EffectPath {
+            render: None,
             id: id("duct"),
             segments: vec![[[-0.9, 1., 0.], [-0.3, 1., 0.], [0.3, 1., 0.], [0.9, 1., 0.]]],
         }],

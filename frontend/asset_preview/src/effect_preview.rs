@@ -6,6 +6,7 @@ use crate::particle_editor::{
 };
 #[cfg(test)]
 use cell_3d::asset::*;
+use cell_3d::projection::{ModelProjection, ProjectionLimits, project_static_model_from_asset};
 use cell_3d::{effects::*, projection::WorldBounds, runtime::TimeSample};
 use cell_graphics::paint_image::ExternalImageId;
 use effect_render_shared::{
@@ -57,6 +58,9 @@ pub struct EffectPreview {
     pub guides: bool,
     pub(super) viewport_palette: ViewportPalette,
     source: Option<Arc<AssetResourceSnapshot>>,
+    references: Vec<ModelProjection>,
+    reference_poses: Vec<ReferencePose>,
+    references_dirty: bool,
     program: Option<EffectProgram>,
     spatial_draft: Option<EffectProgram>,
     resources: EffectRenderResources,
@@ -78,6 +82,14 @@ pub struct EffectPreview {
     #[cfg(test)]
     sample_evaluations: u64,
 }
+/// 参考模型的原始姿态与当前应用的编辑变换。
+struct ReferencePose {
+    slot: usize,
+    transform: EffectTransform,
+    bounds: Option<WorldBounds>,
+    rest: Vec<math::core::Affine3d>,
+}
+
 /// 特效预览的共享设备、静态场景及特效渲染器状态，不自行提交。
 struct PreviewGpu {
     device: Arc<wgpu::Device>,
@@ -97,6 +109,9 @@ impl Default for EffectPreview {
             guides: false,
             viewport_palette: ViewportPalette::dark(),
             source: None,
+            references: Vec::new(),
+            reference_poses: Vec::new(),
+            references_dirty: false,
             program: None,
             spatial_draft: None,
             resources: Default::default(),
@@ -163,6 +178,9 @@ impl EffectPreview {
         self.source = None;
         self.sampled = None;
         self.candidate_key = None;
+        self.references.clear();
+        self.reference_poses.clear();
+        self.references_dirty = false;
         self.program = None;
         self.spatial_draft = None;
         self.resources = Default::default();
@@ -202,6 +220,13 @@ impl EffectPreview {
         let bounds = self
             .asset()
             .and_then(|asset| {
+                if let ParticleSelection::Resource(i) = self.selected {
+                    let index = self
+                        .reference_poses
+                        .iter()
+                        .position(|pose| pose.slot == i)?;
+                    return self.references[index].bounds;
+                }
                 if let ParticleSelection::System(i) = self.selected {
                     let system = asset.systems.get(i)?;
                     if let Some(fluid) = system.fluid() {
@@ -258,6 +283,7 @@ impl EffectPreview {
             self.fire.update(active.asset())?;
         }
         self.spatial_draft = program;
+        self.refresh_reference_transforms();
         self.sampled = None;
         self.refresh_guides();
         Ok(())
@@ -287,6 +313,14 @@ impl EffectPreview {
             self.refresh_guides();
         }
     }
+    pub(super) fn selected_texture(&self) -> Option<&Arc<cell_3d::asset::DecodedTextureMip>> {
+        let ParticleSelection::Resource(index) = self.selected else {
+            return None;
+        };
+        let resource = self.asset()?.resources.get(index)?;
+        self.resources.textures.get(&resource.id)
+    }
+
     pub fn is_ready(&self) -> bool {
         self.program.is_some()
     }
@@ -353,11 +387,91 @@ impl EffectPreview {
         {
             self.clear_resources();
         }
+        // Slots used by a surface already draw through the effect renderer.
+        // Only unbound model slots are editor reference geometry.
+        let mut references = Vec::<ModelProjection>::new();
+        let mut poses = Vec::new();
+        let mut limits = ProjectionLimits {
+            max_model_nodes: 16_384,
+            max_depth: 256,
+            max_name_bytes: 1024 * 1024,
+            max_draws: StaticSceneLimits::default().max_draws,
+            ..Default::default()
+        };
+        for (index, slot) in asset.resources.iter().enumerate() {
+            if slot.kind != ResourceKind::Model || asset.surfaces.iter().any(|surface| {
+                matches!(&surface.geometry, SurfaceGeometry::ModelPrimitive { model, .. } if model == &slot.id)
+            }) {
+                continue;
+            }
+            let EffectResourceSource::Asset(reference) = &slot.source else {
+                continue;
+            };
+            let version =
+                resolve(reference, &snapshot.current_versions).ok_or("参考模型版本未解析")?;
+            let model = snapshot.models.get(&version).ok_or("参考模型未加载")?;
+            let projection = project_static_model_from_asset(version, model, limits, &|| false)
+                .map_err(|e| e.to_string())?;
+            limits.max_draws = limits.max_draws.saturating_sub(projection.draws.len());
+            limits.max_model_nodes = limits
+                .max_model_nodes
+                .saturating_sub(projection.model_nodes);
+            poses.push(ReferencePose {
+                slot: index,
+                transform: EffectTransform::default(),
+                bounds: projection.bounds,
+                rest: projection.draws.iter().map(|draw| draw.world).collect(),
+            });
+            references.push(projection);
+        }
+        if !self.references.is_empty() || !references.is_empty() {
+            self.gpu = None;
+        }
+        self.references = references;
+        self.reference_poses = poses;
         self.install_program(program, Some(resources))?;
         self.candidate_key = None;
         self.source = Some(snapshot);
         self.builtin_author = None;
         Ok(metadata)
+    }
+
+    pub(super) fn same_resource_bindings(saved: &EffectAsset, candidate: &EffectAsset) -> bool {
+        saved.resources.len() == candidate.resources.len()
+            && saved
+                .resources
+                .iter()
+                .zip(&candidate.resources)
+                .all(|(a, b)| a.id == b.id && a.kind == b.kind && a.source == b.source)
+    }
+
+    // Always derive from the original pose to avoid drift during long drags and cancellation.
+    fn refresh_reference_transforms(&mut self) {
+        let Some(program) = self.spatial_draft.as_ref().or(self.program.as_ref()) else {
+            return;
+        };
+        for (pose, projection) in self.reference_poses.iter_mut().zip(&mut self.references) {
+            let Some(slot) = program.asset().resources.get(pose.slot) else {
+                continue;
+            };
+            let transform = slot.preview_transform.unwrap_or_default();
+            if pose.transform == transform {
+                continue;
+            }
+            let world = math::core::Affine3d::from_scale_rotation_translation(
+                transform.scale,
+                transform.rotation,
+                transform.translation,
+            );
+            for (draw, rest) in projection.draws.iter_mut().zip(&pose.rest) {
+                draw.world = world * *rest;
+            }
+            projection.bounds = pose
+                .bounds
+                .map(|bounds| transformed_bounds(bounds, transform.matrix()));
+            pose.transform = transform;
+            self.references_dirty = true;
+        }
     }
 
     pub(super) fn uses_builtin_resources(asset: &EffectAsset) -> bool {
@@ -396,6 +510,12 @@ impl EffectPreview {
             .validate_committed()
             .map_err(|error| error.to_string())?;
         let program = asset.compile().map_err(|error| error.to_string())?;
+        if !self.references.is_empty() {
+            self.references.clear();
+            self.reference_poses.clear();
+            self.references_dirty = false;
+            self.gpu = None;
+        }
         let reuse_resources = self.builtin_author.is_some()
             && self
                 .asset()
@@ -430,10 +550,14 @@ impl EffectPreview {
         self.fit_requested |=
             self.bounds.is_none() && bounds.is_some() || !had_fire && self.fire.is_active();
         self.program = Some(program);
+        self.refresh_reference_transforms();
         if let Some(resources) = resources {
             self.resources = resources;
         }
-        self.bounds = bounds;
+        self.bounds = bounds
+            .into_iter()
+            .chain(self.references.iter().filter_map(|p| p.bounds))
+            .reduce(union);
         self.refresh_guides();
         self.sampled = None;
         Ok(())
@@ -468,7 +592,7 @@ impl EffectPreview {
             .effects
             .get(&source.root)
             .ok_or("Effect 预览缺少已授权来源")?;
-        if saved.resources != candidate.resources {
+        if !Self::same_resource_bindings(saved, candidate) {
             return Err("Effect 资源引用已改变，等待重新授权加载；未套用旧纹理".into());
         }
         let program = candidate.compile().map_err(|e| e.to_string())?;
@@ -558,10 +682,10 @@ impl EffectPreview {
     }
     pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         eui_winit::FrameDemand {
-            cpu_preparation_pending: self
-                .gpu
-                .as_ref()
-                .is_some_and(|gpu| gpu.effects.cpu_preparation_pending()),
+            cpu_preparation_pending: self.gpu.as_ref().is_some_and(|gpu| {
+                gpu.effects.cpu_preparation_pending()
+                    || gpu.scene.streamed_cpu_preparation_pending()
+            }),
             budget_deferred: self.deferred
                 || self.gpu.as_ref().is_some_and(|gpu| {
                     gpu.effects.budget_deferred() || gpu.effects.pending_resources() > 0
@@ -633,6 +757,7 @@ impl EffectPreview {
                 self.deferred = true;
                 return Ok(());
             };
+            self.references_dirty = !self.references.is_empty();
             let view = StaticSceneView::try_new(&scene, StaticViewLimits::default())
                 .map_err(|e| e.to_string())?;
             let effects = EffectRenderer::with_consumer(
@@ -652,6 +777,28 @@ impl EffectPreview {
         }
         let (palette, clear) = self.prepare_viewport();
         let gpu = self.gpu.as_mut().unwrap();
+        if !self.references.is_empty() {
+            if self.references_dirty {
+                if !gpu
+                    .scene
+                    .try_update_rigid_model_transforms(&self.references)
+                    .map_err(|error| error.to_string())?
+                {
+                    let source = crate::asset_thumbnail::SnapshotSource::scene(
+                        self.source.as_deref().ok_or("缺少参考模型快照")?,
+                    );
+                    gpu.scene
+                        .begin_streamed_models(&self.references, &source)
+                        .map_err(|error| error.to_string())?;
+                }
+                self.references_dirty = false;
+            }
+            let preparation = crate::preview_resource_frame::prepare(&mut gpu.scene, frame)?;
+            if !preparation.ready {
+                self.deferred = true;
+                return Ok(());
+            }
+        }
         gpu.view.set_viewport_palette(Some(palette));
         let raw = size * frame.scale_factor;
         self.fire.prepare(frame.context)?;

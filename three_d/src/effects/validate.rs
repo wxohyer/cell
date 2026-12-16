@@ -43,13 +43,21 @@ impl EffectTransform {
     }
 }
 impl EffectAsset {
+    fn path_draw_count(&self) -> usize {
+        self.paths
+            .iter()
+            .filter(|p| p.render.is_some())
+            .map(|p| p.segments.len() * PATH_RENDER_STEPS + 1)
+            .sum()
+    }
     /// Conservative simultaneous birth bound used by asset validation and Scene admission.
     pub fn max_particle_candidates(&self) -> AssetResult<usize> {
         self.validate()?;
         Ok(self
             .emitters()
             .map(|e| particle_bound(e, self.duration_ticks, self.play_mode))
-            .sum())
+            .sum::<usize>()
+            + self.path_draw_count())
     }
     pub fn validate_committed(&self) -> AssetResult<()> {
         self.validate()?;
@@ -115,6 +123,13 @@ impl EffectAsset {
         ids(self.surfaces.iter().map(|v| &v.id))?;
         ids(self.volumes.iter().map(|v| &v.id))?;
         for r in &self.resources {
+            if let Some(pose) = r.preview_transform {
+                require(
+                    r.kind == ResourceKind::Model,
+                    "effect model preview placement",
+                )?;
+                pose.validate()?;
+            }
             match &r.source {
                 EffectResourceSource::Alias { alias } => {
                     require(
@@ -137,6 +152,10 @@ impl EffectAsset {
         let mut points = 0;
         for p in &self.paths {
             require((1..=16).contains(&p.segments.len()), "effect path segments")?;
+            if let Some(render) = &p.render {
+                self.resource(&render.texture, ResourceKind::Texture)?;
+                require(range(render.width, 0.001, 100.), "path render width")?;
+            }
             points += p.segments.len() * 4;
             for (i, s) in p.segments.iter().enumerate() {
                 require(
@@ -155,7 +174,7 @@ impl EffectAsset {
         if points > 256 {
             return Err(AssetError::Budget);
         }
-        let mut candidates = 0usize;
+        let mut candidates = self.path_draw_count();
         for e in self.emitters() {
             self.anchor(&e.anchor)?;
             e.transform.validate()?;

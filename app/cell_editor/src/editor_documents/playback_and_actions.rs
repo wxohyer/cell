@@ -285,7 +285,7 @@ impl EditorDocuments {
     }
 
     pub fn release_unused_material_images(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
-        let live_images: std::collections::BTreeSet<_> = self
+        let mut live_images: std::collections::BTreeSet<_> = self
             .records
             .iter()
             .filter(|(key, _)| Some(*key) == self.active.as_ref())
@@ -297,6 +297,10 @@ impl EditorDocuments {
                 }
             })
             .collect();
+        live_images.extend(
+            self.active_effect()
+                .and_then(|effect| effect.texture_preview_image()),
+        );
         for image in self.material_images.difference(&live_images) {
             frame.images.unregister(*image);
         }

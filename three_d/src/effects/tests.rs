@@ -375,3 +375,61 @@ fn mixed_system_samples_bind_by_anchor_id_and_share_phase_appearance_and_wind() 
     a.systems[0].fire_mut().unwrap().anchor = LocalId::new("missing").unwrap();
     assert!(a.compile().is_err());
 }
+
+#[test]
+fn model_preview_placement_is_optional_validated_and_round_trips() {
+    let mut effect = ops::ParticlePreset::Fountain.build("model placement");
+    assert!(
+        serde_json::to_value(&effect.resources[0])
+            .unwrap()
+            .get("preview_transform")
+            .is_none()
+    );
+    let mut pose = EffectTransform::default();
+    pose.translation = [2., 3., -4.];
+    effect.resources[0].preview_transform = Some(pose);
+    assert!(effect.validate().is_err());
+    effect.resources[0].preview_transform = None;
+    effect.resources.push(EffectResource {
+        id: crate::asset::LocalId::new("reference").unwrap(),
+        kind: ResourceKind::Model,
+        source: EffectResourceSource::Alias {
+            alias: "engine".into(),
+        },
+        preview_transform: Some(pose),
+    });
+    effect.validate().unwrap();
+    let encoded = serde_json::to_vec(&effect).unwrap();
+    let restored: EffectAsset = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(restored, effect);
+    pose.scale[1] = 0.;
+    effect.resources.last_mut().unwrap().preview_transform = Some(pose);
+    assert!(effect.validate().is_err());
+}
+
+#[test]
+fn curve_render_is_opt_in_and_counts_shared_endpoints_once() {
+    let mut effect = ops::ParticlePreset::Fountain.build("curve");
+    let i = ops::add_default_path(&mut effect).unwrap();
+    ops::append_path_segment(&mut effect, i).unwrap();
+    let base = effect.max_particle_candidates().unwrap();
+    let draws = |a: &EffectAsset| {
+        sample(&a.compile().unwrap(), 1.)
+            .particles
+            .into_iter()
+            .filter(|p| p.id.kind == PATH_RENDER_KIND)
+            .count()
+    };
+    assert_eq!(draws(&effect), 0);
+    ops::toggle_path_render(&mut effect, i).unwrap();
+    let count = 2 * PATH_RENDER_STEPS + 1;
+    assert_eq!(effect.max_particle_candidates().unwrap(), base + count);
+    assert_eq!(draws(&effect), count);
+    let document = AssetDocument::new(AssetData::Effect(effect.clone()));
+    assert_eq!(
+        AssetDocument::decode(&document.encode().unwrap()).unwrap(),
+        document
+    );
+    ops::toggle_path_render(&mut effect, i).unwrap();
+    assert_eq!(draws(&effect), 0);
+}

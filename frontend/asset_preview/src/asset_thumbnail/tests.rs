@@ -115,7 +115,7 @@ fn source_resolves_exact_pins_without_current_version_fallback() {
     let sphere = sphere::PreviewSphere::new();
     let source = SnapshotSource {
         snapshot: &snapshot,
-        sphere: &sphere,
+        sphere: Some(&sphere),
     };
     let pinned = AssetRef {
         asset: snapshot.root.asset,

@@ -786,7 +786,7 @@ fn mixed_preview_shares_bounds_filters_and_spatial_drafts_across_systems() {
     let source = fixture();
     assert!(
         EffectPreview::default()
-            .set_frozen_builtin_effect(&asset)
+            .set_frozen_builtin_effect(&source.effects[&source.root])
             .is_err()
     );
     let version = crate::effect_author_inspector::EffectAuthorVersion {
@@ -1145,4 +1145,85 @@ fn author_preview_renders_fire_particles_and_water_together() {
         );
     }
     assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+pub(crate) fn reference_fixture() -> Arc<AssetResourceSnapshot> {
+    let mut source = fixture();
+    let snapshot = Arc::make_mut(&mut source);
+    let sphere = crate::asset_thumbnail::sphere::PreviewSphere::new();
+    let version = sphere.model.version;
+    snapshot.prepared = scene_editor::PreparedResources::from_verified(
+        BTreeMap::from([(
+            cell_3d::projection::PrimitiveKey {
+                model: version,
+                primitive: sphere.model.document.meshes[0].primitives[0].id.clone(),
+            },
+            sphere.verified,
+        )]),
+        Default::default(),
+    );
+    snapshot
+        .blocks
+        .insert(sphere.model.document.blocks[0].blob, sphere.bytes);
+    snapshot
+        .models
+        .insert(version, Arc::new(sphere.model.document));
+    snapshot.current_versions.insert(version.asset, version);
+    let asset = Arc::make_mut(snapshot.effects.get_mut(&snapshot.root).unwrap());
+    asset.resources.push(
+        serde_json::from_value(
+            json!({"id":"reference","kind":"model","source":{"asset":version.asset}}),
+        )
+        .unwrap(),
+    );
+    source
+}
+
+#[test]
+fn resource_selection_previews_only_authorized_textures_and_reference_geometry() {
+    let mut preview = EffectPreview::default();
+    preview.set_source(reference_fixture()).unwrap();
+    assert_eq!(preview.references.len(), 1);
+    assert_eq!(preview.references[0].draws.len(), 1);
+    preview.set_visibility_and_selection(Default::default(), ParticleSelection::Resource(0));
+    assert_eq!(preview.selected_texture().unwrap().bytes(), &[255; 4]);
+    preview.set_visibility_and_selection(Default::default(), ParticleSelection::Resource(1));
+    assert!(preview.selected_texture().is_none());
+    preview.frame_selection(Vec2::splat(500.)).unwrap();
+    preview.clear_resources();
+    assert!(preview.references.is_empty());
+    assert!(preview.selected_texture().is_none());
+}
+
+#[test]
+fn reference_model_draft_uses_rest_pose_and_cancel_restores_bounds() {
+    let snapshot = reference_fixture();
+    let original = snapshot.effects[&snapshot.root].as_ref().clone();
+    let mut preview = EffectPreview::default();
+    preview.set_source(snapshot).unwrap();
+    let before = preview.references[0].clone();
+    let mut draft = original.clone();
+    for x in [1., 2., 3.] {
+        draft.resources[1].preview_transform = Some(EffectTransform {
+            translation: [x, 0., 0.],
+            ..Default::default()
+        });
+        assert!(EffectPreview::same_resource_bindings(&original, &draft));
+        preview.set_spatial_draft(Some(&draft)).unwrap();
+        let moved = &preview.references[0];
+        assert_eq!(
+            moved.bounds.unwrap().min[0],
+            before.bounds.unwrap().min[0] + x
+        );
+        assert_eq!(
+            moved.draws[0].world.columns()[3][0],
+            before.draws[0].world.columns()[3][0] + x
+        );
+        assert_eq!(preview.asset(), Some(&original));
+    }
+    preview.set_spatial_draft(None).unwrap();
+    assert_eq!(preview.references[0].bounds, before.bounds);
+    assert_eq!(preview.references[0].draws[0].world, before.draws[0].world);
+    draft.resources[1].source = draft.resources[0].source.clone();
+    assert!(!EffectPreview::same_resource_bindings(&original, &draft));
 }

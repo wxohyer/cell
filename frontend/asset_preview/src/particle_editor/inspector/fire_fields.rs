@@ -124,8 +124,7 @@ fire_fields! { s, a;
     Axis: Force(FireForce { field: Vortex { axis, .. }, .. }) => axis[a],
     Lift: Force(FireForce { field: Vortex { lift, .. }, .. }) => *lift,
     Inward: Force(FireForce { field: Vortex { inward, .. }, .. }) => *inward,
-    ColliderPosition: Collider(c) => c.position[a],
-    ColliderRotation: Collider(c) => c.rotation[a],
+    ColliderRadii: Collider(FireCollider { shape: Shape::Ellipsoid { radii }, .. }) => radii[a],
     ColliderSize: Collider(FireCollider { shape: Shape::Box { size }, .. }) => size[a],
     ColliderRadius: Collider(FireCollider { shape: Shape::Sphere { radius }, .. }) => *radius,
 }

@@ -7,7 +7,7 @@ use cell_3d::{
         EffectAsset, EffectFrame, EffectSystemKind, FireColliderShape, FireObjectKind,
         MAX_EFFECT_EMITTERS, MAX_EFFECT_SYSTEMS, MAX_FIRE_OBJECTS, MAX_FIRE_SYSTEMS,
         MAX_FLUID_SYSTEMS, MAX_PARTICLES, Motion, ResourceKind, SurfaceGeometry,
-        ops::SystemTemplate,
+        ops::{ColliderPrimitive, SystemTemplate},
     },
 };
 use eui::widgets::ScrollView;
@@ -19,6 +19,7 @@ use eui::{
 use math::Vec2;
 use std::collections::{BTreeSet, VecDeque};
 
+const COLLIDER_ELLIPSOID: &str = "cell/resources/mesh-ellipsoid";
 const COLLIDER_BOX: &str = "cell/resources/mesh-box";
 const COLLIDER_SPHERE: &str = "cell/resources/mesh-uv-sphere";
 const FORCE_FOLDER: &str = "cell/resources/force-field";
@@ -547,7 +548,7 @@ pub enum ParticleHierarchyAction {
     AddPath,
     AddNurbs,
     CreateForce(usize),
-    CreateCollider(bool),
+    CreateCollider(ColliderPrimitive),
     AddAnchor,
     SetQuery(String),
     BlueprintReference { key: String, point: Vec2 },
@@ -792,7 +793,7 @@ struct HierarchySnapshotKey {
     surfaces: Vec<String>,
     volumes: Vec<String>,
     resources: Vec<(String, ResourceKind)>,
-    colliders: Vec<(LocalId, String, bool, bool)>,
+    colliders: Vec<(LocalId, String, bool, Option<ColliderPrimitive>)>,
     fields: Vec<(LocalId, String, bool, usize, Option<&'static str>)>,
     peak: usize,
     query: String,
@@ -1116,10 +1117,16 @@ impl ParticleHierarchyPanel {
             if key == "new-nurbs" {
                 return Some(ParticleHierarchyAction::AddNurbs);
             }
-            if matches!(key.as_str(), "collider:box" | "collider:sphere") {
+            if let Some(kind) = key.strip_prefix("collider:") {
+                let primitive = match kind {
+                    "box" => ColliderPrimitive::Box,
+                    "sphere" => ColliderPrimitive::Sphere,
+                    "ellipsoid" => ColliderPrimitive::Ellipsoid,
+                    _ => return None,
+                };
                 return Some(
                     if asset.colliders.len() < cell_3d::effects::MAX_EFFECT_COLLIDERS {
-                        ParticleHierarchyAction::CreateCollider(key == "collider:sphere")
+                        ParticleHierarchyAction::CreateCollider(primitive)
                     } else {
                         ParticleHierarchyAction::Handled
                     },
@@ -1143,6 +1150,7 @@ impl ParticleHierarchyPanel {
             "group:colliders" => [
                 ("新建盒形碰撞体", "collider:box", COLLIDER_BOX),
                 ("新建球形碰撞体", "collider:sphere", COLLIDER_SPHERE),
+                ("新建椭球碰撞体", "collider:ellipsoid", COLLIDER_ELLIPSOID),
             ]
             .into_iter()
             .map(|(title, key, icon)| {
@@ -1348,7 +1356,23 @@ impl ParticleHierarchyPanel {
             .any(|r| r.kind == ResourceKind::Texture);
         let key = HierarchySnapshotKey {
             name: asset.name.clone(),
-            colliders:asset.colliders.iter().map(|o|(o.id.clone(),o.name.clone(),o.enabled,matches!(&o.kind,FireObjectKind::Collider(c) if matches!(c.shape,FireColliderShape::Sphere{..})))).collect(),
+            colliders: asset
+                .colliders
+                .iter()
+                .map(|o| {
+                    (
+                        o.id.clone(),
+                        o.name.clone(),
+                        o.enabled,
+                        match &o.kind {
+                            FireObjectKind::Collider(c) => {
+                                Some(ColliderPrimitive::from_shape(c.shape))
+                            }
+                            _ => None,
+                        },
+                    )
+                })
+                .collect(),
             fields: asset
                 .force_fields
                 .iter()
@@ -1796,7 +1820,8 @@ fn build_tree_nodes(
                         FireObjectKind::Collider(c) => (
                             "碰撞体",
                             match c.shape {
-                                FireColliderShape::Sphere { .. } => "cell/resources/mesh-uv-sphere",
+                                FireColliderShape::Sphere { .. } => COLLIDER_SPHERE,
+                                FireColliderShape::Ellipsoid { .. } => COLLIDER_ELLIPSOID,
                                 FireColliderShape::Box { .. } => "cell/resources/mesh-box",
                             },
                         ),
@@ -2020,6 +2045,7 @@ fn build_tree_nodes(
             let (shape, image) = match c.shape {
                 FireColliderShape::Box { .. } => ("盒体", COLLIDER_BOX),
                 FireColliderShape::Sphere { .. } => ("球体", COLLIDER_SPHERE),
+                FireColliderShape::Ellipsoid { .. } => ("椭球体", COLLIDER_ELLIPSOID),
             };
             if !show_all
                 && !matches(shape)
@@ -2188,7 +2214,7 @@ mod layout_tests {
         );
         for (key, count) in [
             ("group:paths", 2),
-            ("group:colliders", 2),
+            ("group:colliders", 3),
             ("field:wind", 4),
         ] {
             let action = UiAction::new(panel.tree, UiActionKind::ContextRequested).with_value(
@@ -2236,7 +2262,9 @@ mod layout_tests {
                 let expected = match (key, index) {
                     ("group:paths", 0) => ParticleHierarchyAction::AddPath,
                     ("group:paths", 1) => ParticleHierarchyAction::AddNurbs,
-                    ("group:colliders", i) => ParticleHierarchyAction::CreateCollider(i == 1),
+                    ("group:colliders", i) => {
+                        ParticleHierarchyAction::CreateCollider(ColliderPrimitive::ALL[i])
+                    }
                     _ => ParticleHierarchyAction::CreateForce(index),
                 };
                 assert_eq!(
@@ -2276,7 +2304,8 @@ mod layout_tests {
                 commands,
                 [match key {
                     "group:paths" => ParticleHierarchyAction::AddNurbs,
-                    "group:colliders" => ParticleHierarchyAction::CreateCollider(true),
+                    "group:colliders" =>
+                        ParticleHierarchyAction::CreateCollider(ColliderPrimitive::Ellipsoid),
                     _ => ParticleHierarchyAction::CreateForce(2),
                 }]
             );
@@ -2297,7 +2326,9 @@ mod layout_tests {
             preview_transform: None,
         });
         let curve = ParticleSelection::Path(ops::add_scene_path(&mut asset, false).unwrap());
-        let collider = ParticleSelection::Collider(ops::add_collider(&mut asset, false).unwrap());
+        let collider = ParticleSelection::Collider(
+            ops::add_collider(&mut asset, ColliderPrimitive::Box).unwrap(),
+        );
         let items = [model, curve, collider];
         let original = asset.clone();
         let mut filter = ParticleVisibilityFilter::default();
@@ -2470,8 +2501,8 @@ mod layout_tests {
     fn collider_folder_filters_shapes_and_resolves_identity_after_removal() {
         use cell_3d::effects::ops;
         let mut asset = super::super::tests::sample_particle_asset();
-        ops::add_collider(&mut asset, false).unwrap();
-        ops::add_collider(&mut asset, true).unwrap();
+        ops::add_collider(&mut asset, ColliderPrimitive::Box).unwrap();
+        ops::add_collider(&mut asset, ColliderPrimitive::Sphere).unwrap();
         let owner = WidgetId::new_v4();
         let sphere = ParticleSelection::Collider(1).key(&asset);
         let removed = ParticleSelection::Collider(0).key(&asset);

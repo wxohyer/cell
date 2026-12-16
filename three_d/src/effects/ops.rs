@@ -163,12 +163,35 @@ pub fn new_local_id(prefix: &str) -> LocalId {
     .expect("generated ASCII identity")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ColliderPrimitive {
+    Box,
+    Sphere,
+    Ellipsoid,
+}
+
+impl ColliderPrimitive {
+    pub const ALL: [Self; 3] = [Self::Box, Self::Sphere, Self::Ellipsoid];
+    pub fn from_shape(shape: FireColliderShape) -> Self {
+        match shape {
+            FireColliderShape::Box { .. } => Self::Box,
+            FireColliderShape::Sphere { .. } => Self::Sphere,
+            FireColliderShape::Ellipsoid { .. } => Self::Ellipsoid,
+        }
+    }
+}
+
 /// Create an independent resource without adding a fire simulation or physics binding.
-pub fn add_collider(asset: &mut EffectAsset, is_sphere: bool) -> Result<usize, String> {
-    let (name, shape) = if is_sphere {
-        ("球形碰撞体", FireColliderShape::Sphere { radius: 0.5 })
-    } else {
-        ("盒形碰撞体", FireColliderShape::Box { size: [1.; 3] })
+pub fn add_collider(asset: &mut EffectAsset, kind: ColliderPrimitive) -> Result<usize, String> {
+    let (name, shape) = match kind {
+        ColliderPrimitive::Box => ("盒形碰撞体", FireColliderShape::Box { size: [1.; 3] }),
+        ColliderPrimitive::Sphere => ("球形碰撞体", FireColliderShape::Sphere { radius: 0.5 }),
+        ColliderPrimitive::Ellipsoid => (
+            "椭球碰撞体",
+            FireColliderShape::Ellipsoid {
+                radii: [0.75, 0.5, 0.35],
+            },
+        ),
     };
     let collider = FireCollider {
         shape,

@@ -143,6 +143,7 @@ pub(crate) fn snapshot(editor: &FireEditor, id: &str, name: &str) -> Result<Valu
         let (shape, size, radius) = match shape {
             AnalyticCollider::Sphere { radius } => ("sphere", [1.; 3], radius),
             AnalyticCollider::Box { size } => ("box", size, 0.5),
+            AnalyticCollider::Ellipsoid { .. } => bail!("Fire Pro v11 预设不支持椭球碰撞体"),
         };
         Ok(json!({"id":format!("collider-{id}"),"name":name,"shape":shape,"size":size,"radius":radius,
             "position":pose.position,"rotation":pose.rotation.unwrap_or_default().map(f32::to_radians)}))

@@ -187,6 +187,7 @@ pub mod resources {
     pub const MESH_CONE: IconRef = IconRef::from_static("cell/resources/mesh-cone");
     pub const MESH_CYLINDER: IconRef = IconRef::from_static("cell/resources/mesh-cylinder");
     pub const MESH_DISK: IconRef = IconRef::from_static("cell/resources/mesh-disk");
+    pub const MESH_ELLIPSOID: IconRef = IconRef::from_static("cell/resources/mesh-ellipsoid");
     pub const MESH_GRID: IconRef = IconRef::from_static("cell/resources/mesh-grid");
     pub const MESH_PARAMETRIC: IconRef = IconRef::from_static("cell/resources/mesh-parametric");
     pub const MESH_PLANE: IconRef = IconRef::from_static("cell/resources/mesh-plane");
@@ -1479,6 +1480,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/mesh-disk.svg" => {
                 include_bytes!("../packs/cell/assets/resources/mesh-disk.svg")
             }
+            // sha256: b96171e1200b7288496e9aa9cd998d9bcc5fbd621378eadd91328aa80305e291
+            "assets/resources/mesh-ellipsoid.svg" => {
+                include_bytes!("../packs/cell/assets/resources/mesh-ellipsoid.svg")
+            }
             // sha256: 1b950e556c8c59244b7956a82937f86cc3080ce2c915be22d6d9b660f42a96f2
             "assets/resources/mesh-grid.svg" => {
                 include_bytes!("../packs/cell/assets/resources/mesh-grid.svg")
@@ -1698,6 +1703,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 59b5c184852487ff31b36e45c73323d3aa38dfac6bb2e18a5d62f2031559a419
             "assets/resources/variants/16/mesh-disk.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/16/mesh-disk.svg")
+            }
+            // sha256: ade677245c8c742839f6b849869dae1644c67b028aae48293a24f98591048229
+            "assets/resources/variants/16/mesh-ellipsoid.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/mesh-ellipsoid.svg")
             }
             // sha256: d152c424cb407a49596fcfff9d7d77386f874957dc8c11ea56898cce10423fc7
             "assets/resources/variants/16/mesh-grid.svg" => {

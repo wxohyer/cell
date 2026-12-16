@@ -175,14 +175,17 @@ impl FireEmitter {
 }
 
 impl FireCollider {
-    pub(in crate::effects) fn validate(&self) -> AssetResult<()> {
+    pub fn validate(&self) -> AssetResult<()> {
         pose(self.position, self.rotation)?;
+        require(vector(self.scale, 0.001, 1000.), "碰撞体缩放超出范围")?;
+        let valid = |shape| match shape {
+            FireColliderShape::Sphere { radius } => (0.01..=32.0).contains(&radius),
+            FireColliderShape::Ellipsoid { radii } => vector(radii, 0.01, 32.0),
+            FireColliderShape::Box { size } => vector(size, 0.01, 64.0),
+        };
         require(
-            match self.shape {
-                FireColliderShape::Sphere { radius } => (0.01..=32.0).contains(&radius),
-                FireColliderShape::Box { size } => vector(size, 0.01, 64.0),
-            },
-            "烟火碰撞体尺寸越界",
+            valid(self.shape) && valid(self.effective_shape()),
+            "碰撞体尺寸超出范围",
         )
     }
 }

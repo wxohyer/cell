@@ -1,6 +1,7 @@
 use super::super::{hierarchy::FireObjectType, tests::inspector_fixture};
 use super::system_panel::Control;
 use super::*;
+use TransformField::{Position, Rotation, Scale};
 use cell_3d::effects::{FireColliderShape, FireForceField, FireObjectKind, FirePreset};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 
@@ -55,7 +56,11 @@ fn number(
     axis: usize,
     value: f64,
 ) {
-    let source = panel.number_widget(NumField::Fire(key, axis));
+    edit_field(ui, panel, NumField::Fire(key, axis), value);
+}
+
+fn edit_field(ui: &mut DeclarativeUi, panel: &mut ParticleInspector, field: NumField, value: f64) {
+    let source = panel.number_widget(field);
     panel.action(ui, &UiAction::new(source, UiActionKind::EditStarted));
     panel.action(
         ui,
@@ -202,6 +207,9 @@ fn fire_object_fields_and_targets_round_trip_without_retargeting_stale_edits() {
     assert_eq!(e.size[2], 0.75);
     assert_eq!(e.burst.charge.heat, 7.);
     assert!(panel.add_fire_object(&mut ui, FireObjectType::Collider));
+    let target = panel.object_transform().unwrap();
+    assert!(target.can_scale(panel.draft().unwrap()));
+    edit_field(&mut ui, &mut panel, NumField::Transform(Scale, 0), 1.5);
     number(&mut ui, &mut panel, FireField::ColliderSize, 1, 4.);
     select(&mut ui, &mut panel, Control::ColliderShape, 1);
     for action in [UiActionKind::ValueChanged, UiActionKind::Submitted] {
@@ -218,6 +226,7 @@ fn fire_object_fields_and_targets_round_trip_without_retargeting_stale_edits() {
         panic!("collider")
     };
     assert_eq!(c.shape, FireColliderShape::Sphere { radius: 2. });
+    assert_eq!(c.scale, [1.5, 1., 1.]);
     let before = panel.draft().unwrap().clone();
     panel.action(
         &mut ui,
@@ -606,6 +615,110 @@ fn native_path_mode_changes_only_view_state_and_never_writes_baked_segments() {
 }
 
 #[test]
+fn anchor_and_curve_share_local_transform_fields_but_control_points_do_not() {
+    let (mut ui, mut panel) = inspector();
+    panel.set_selected(&mut ui, ParticleSelection::Anchor(0));
+    for curve in [false, true] {
+        if curve {
+            assert!(panel.add_scene_path(&mut ui, false));
+        }
+        let before = panel.draft().unwrap().clone();
+        for (field, value) in [(Position, 2.), (Rotation, 45.), (Scale, 3.)] {
+            edit_field(&mut ui, &mut panel, NumField::Transform(field, 0), value);
+            let read = panel.read_number(NumField::Transform(field, 0)).unwrap();
+            assert!((read - value).abs() < 1e-8);
+        }
+        let (_, _, asset, _) = panel.transform_source().unwrap();
+        let (pose, parent) = panel.transform_target(asset).unwrap().pose(asset).unwrap();
+        assert_eq!(pose.translation[0], 2.);
+        assert_eq!(pose.scale[0], 3.);
+        assert_eq!(
+            parent.transform_point(pose.translation)[0],
+            if curve { 8. } else { 2. }
+        );
+        asset.validate_committed().unwrap();
+        if curve {
+            assert_eq!(asset.paths[0].curve, before.paths[0].curve);
+            assert_eq!(asset.paths[0].segments, before.paths[0].segments);
+            assert!(panel.toggle_path_edit_mode(&mut ui));
+            assert_eq!(panel.read_number(NumField::Transform(Scale, 0)), None);
+            assert!(
+                !panel
+                    .write_number(NumField::Transform(Position, 0), 10.)
+                    .unwrap()
+            );
+            assert!(panel.toggle_path_edit_mode(&mut ui));
+        }
+        assert!(panel.undo(&mut ui));
+        assert_eq!(panel.read_number(NumField::Transform(Scale, 0)), Some(1.));
+        assert!(panel.redo(&mut ui));
+        assert_eq!(panel.read_number(NumField::Transform(Scale, 0)), Some(3.));
+    }
+}
+
+#[test]
+fn ellipsoid_preserves_local_radii_and_transform_across_shape_changes() {
+    let (mut ui, mut panel) = inspector();
+    panel.set_selected(&mut ui, ParticleSelection::ColliderFolder);
+    let create = panel.collider_create[2];
+    panel.action(&mut ui, &UiAction::new(create, UiActionKind::Activated));
+    let target = panel.object_transform().unwrap();
+    let collider = |panel: &ParticleInspector| *target.collider(panel.draft().unwrap()).unwrap();
+    assert!(matches!(
+        collider(&panel).shape,
+        FireColliderShape::Ellipsoid { .. }
+    ));
+    for (axis, radius) in [0.25, 0.5, 1.].into_iter().enumerate() {
+        number(&mut ui, &mut panel, FireField::ColliderRadii, axis, radius);
+    }
+    edit_field(&mut ui, &mut panel, NumField::Transform(Rotation, 1), 120.);
+    edit_field(&mut ui, &mut panel, NumField::Transform(Scale, 0), 3.);
+    edit_field(&mut ui, &mut panel, NumField::Transform(Position, 2), -4.);
+    let c = collider(&panel);
+    assert_eq!(
+        c.shape,
+        FireColliderShape::Ellipsoid {
+            radii: [0.25, 0.5, 1.]
+        }
+    );
+    assert_eq!(
+        c.effective_shape(),
+        FireColliderShape::Ellipsoid {
+            radii: [0.75, 0.5, 1.]
+        }
+    );
+    assert_eq!(c.rotation, [0., 120., 0.]);
+    assert_eq!(c.position[2], -4.);
+    assert_eq!(c.scale, [3., 1., 1.]);
+    select(&mut ui, &mut panel, Control::ColliderShape, 0);
+    assert_eq!(
+        collider(&panel).shape,
+        FireColliderShape::Box {
+            size: [0.5, 1., 2.]
+        }
+    );
+    assert_eq!(
+        panel.read_number(NumField::Fire(FireField::ColliderRadii, 0)),
+        None
+    );
+    select(&mut ui, &mut panel, Control::ColliderShape, 2);
+    assert_eq!(collider(&panel), c);
+    select(&mut ui, &mut panel, Control::ColliderShape, 1);
+    assert_eq!(
+        collider(&panel).shape,
+        FireColliderShape::Sphere { radius: 1. }
+    );
+    assert_eq!(collider(&panel).scale, c.scale);
+    assert!(panel.undo(&mut ui));
+    assert_eq!(collider(&panel), c);
+    let document = AssetDocument::new(AssetData::Effect(panel.draft().unwrap().clone()));
+    assert_eq!(
+        AssetDocument::decode(&document.encode().unwrap()).unwrap(),
+        document
+    );
+}
+
+#[test]
 fn independent_colliders_edit_duplicate_delete_and_reopen_without_a_fire_system() {
     let (mut ui, mut panel) = inspector();
     let systems = panel.draft().unwrap().systems.clone();
@@ -613,8 +726,8 @@ fn independent_colliders_edit_duplicate_delete_and_reopen_without_a_fire_system(
     let create = panel.collider_create[0];
     panel.action(&mut ui, &UiAction::new(create, UiActionKind::Activated));
     assert_eq!(panel.selected(), &ParticleSelection::Collider(0));
-    number(&mut ui, &mut panel, FireField::ColliderPosition, 0, -2.);
-    number(&mut ui, &mut panel, FireField::ColliderRotation, 1, 45.);
+    edit_field(&mut ui, &mut panel, NumField::Transform(Position, 0), -2.);
+    edit_field(&mut ui, &mut panel, NumField::Transform(Rotation, 1), 45.);
     number(&mut ui, &mut panel, FireField::ColliderSize, 2, 4.);
     select(&mut ui, &mut panel, Control::ColliderShape, 1);
     let item = &panel.draft().unwrap().colliders[0];
@@ -672,8 +785,8 @@ fn collider_checkboxes_preserve_disabled_resources_and_support_burst_emitters() 
     use cell_3d::effects::ForceEmitter;
     let (mut ui, mut panel) = inspector();
     assert!(panel.create_force(&mut ui, 0));
-    assert!(panel.create_collider(&mut ui, false));
-    assert!(panel.create_collider(&mut ui, true));
+    assert!(panel.create_collider(&mut ui, ops::ColliderPrimitive::Box));
+    assert!(panel.create_collider(&mut ui, ops::ColliderPrimitive::Sphere));
     assert!(panel.collider_checkbox(0).is_none());
     panel.set_selected(&mut ui, ParticleSelection::Emitter(0));
     assert!(panel.collider_checkbox(2).is_none());
@@ -760,12 +873,12 @@ fn model_transform_fields_share_viewport_draft_and_history() {
     });
     panel.mark_dirty();
     panel.set_selected(&mut ui, ParticleSelection::Resource(index));
-    assert_eq!(panel.read_number(NumField::ModelScale(1)), Some(1.));
-    let target = panel.model_reference().unwrap();
+    assert_eq!(panel.read_number(NumField::Transform(Scale, 1)), Some(1.));
+    let target = panel.object_transform().unwrap();
     for (field, value) in [
-        (NumField::ModelPosition(1), 1.75),
-        (NumField::ModelRotation(1), 120.),
-        (NumField::ModelScale(0), 0.4),
+        (NumField::Transform(Position, 1), 1.75),
+        (NumField::Transform(Rotation, 1), 120.),
+        (NumField::Transform(Scale, 0), 0.4),
     ] {
         let id = panel.number_widget(field);
         panel.action(&mut ui, &UiAction::new(id, UiActionKind::EditStarted));
@@ -796,17 +909,27 @@ fn model_transform_fields_share_viewport_draft_and_history() {
         panel.submit_spatial_edit(&mut ui, version, lease, &next),
         Ok(Some(EffectAuthorDecision::Updated))
     ));
-    assert_eq!(panel.read_number(NumField::ModelPosition(2)), Some(6.));
+    assert_eq!(
+        panel.read_number(NumField::Transform(Position, 2)),
+        Some(6.)
+    );
     assert!(panel.undo(&mut ui));
-    assert_eq!(panel.read_number(NumField::ModelPosition(2)), Some(0.));
+    assert_eq!(
+        panel.read_number(NumField::Transform(Position, 2)),
+        Some(0.)
+    );
     assert!(panel.undo(&mut ui));
-    assert_eq!(panel.read_number(NumField::ModelScale(0)), Some(1.));
+    assert_eq!(panel.read_number(NumField::Transform(Scale, 0)), Some(1.));
     assert!(panel.redo(&mut ui));
-    assert_eq!(panel.read_number(NumField::ModelScale(0)), Some(0.4));
+    assert_eq!(panel.read_number(NumField::Transform(Scale, 0)), Some(0.4));
     panel.set_selected(&mut ui, ParticleSelection::Resource(0));
-    assert!(panel.model_reference().is_none());
-    assert_eq!(panel.read_number(NumField::ModelPosition(1)), None);
-    assert!(!panel.write_number(NumField::ModelScale(0), 1.).unwrap());
+    assert!(panel.object_transform().is_none());
+    assert_eq!(panel.read_number(NumField::Transform(Position, 1)), None);
+    assert!(
+        !panel
+            .write_number(NumField::Transform(Scale, 0), 1.)
+            .unwrap()
+    );
 }
 
 #[test]
@@ -851,7 +974,7 @@ fn delete_selection_protects_shared_slots_and_uses_one_undo_per_object() {
         assert!(panel.undo(&mut ui));
         assert_eq!(panel.draft(), Some(&before));
     }
-    assert!(panel.create_collider(&mut ui, true));
+    assert!(panel.create_collider(&mut ui, ops::ColliderPrimitive::Sphere));
     assert!(panel.create_force(&mut ui, 0));
     assert!(panel.add_system(&mut ui, ops::SystemTemplate::FireSimulation));
     for selection in [
@@ -913,7 +1036,7 @@ fn particle_collision_response_gates_coefficients_and_preserves_draft_history() 
     use NumField::{Friction, Restitution};
     use cell_3d::effects::{CollisionResponse::*, ParticleCollision};
     let (mut ui, mut panel) = inspector();
-    assert!(panel.create_collider(&mut ui, false));
+    assert!(panel.create_collider(&mut ui, ops::ColliderPrimitive::Box));
     panel.set_selected(&mut ui, ParticleSelection::Emitter(0));
     let id = panel.collision_response_select().unwrap();
     let mode = |ui: &mut DeclarativeUi, panel: &mut ParticleInspector, index| {

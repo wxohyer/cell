@@ -126,6 +126,7 @@ impl Default for FireCollider {
         Self {
             position: [0.0, 1.5, 0.0],
             rotation: [0.0; 3],
+            scale: [1.; 3],
             shape: FireColliderShape::Box { size: [1.0; 3] },
         }
     }

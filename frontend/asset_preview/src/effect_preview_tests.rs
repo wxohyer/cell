@@ -1309,13 +1309,15 @@ fn collider_wire_pixels_and_picking_follow_the_same_draft() {
     preview.install_builtin_program(&asset).unwrap();
     let size = Vec2::splat(192.);
     let before = campfire_pixels(&context, images, id, &mut preview);
-    for sphere in [false, true] {
+    for kind in ops::ColliderPrimitive::ALL {
         asset.colliders.clear();
-        ops::add_collider(&mut asset, sphere).unwrap();
+        ops::add_collider(&mut asset, kind).unwrap();
         let FireObjectKind::Collider(c) = &mut asset.colliders[0].kind else {
             unreachable!()
         };
         c.position = [0.; 3];
+        c.rotation = [20., 25., 30.];
+        c.scale = [1.2, 0.8, 1.];
         preview.set_spatial_draft(Some(&asset)).unwrap();
         let after = campfire_pixels(&context, images, id, &mut preview);
         let hits = after

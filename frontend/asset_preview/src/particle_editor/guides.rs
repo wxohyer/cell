@@ -287,7 +287,16 @@ fn fire_outline(kind: &FireObjectKind, mut dot: impl FnMut([f64; 3])) {
             e.size,
         ),
         FireObjectKind::Emitter(e) => (e.position, e.rotation, e.shape, e.radius, e.size),
-        FireObjectKind::Collider(c) => match c.shape {
+        FireObjectKind::Collider(c) => match c.effective_shape() {
+            FireColliderShape::Ellipsoid { radii } => {
+                let Ok(transform) = RigidTransform::euler_xyz(c.position, c.rotation) else {
+                    return;
+                };
+                super::collider_wire::rings(radii, |point, _| {
+                    dot(transform.transform_point(point).map(f64::from))
+                });
+                return;
+            }
             FireColliderShape::Sphere { radius } => {
                 (c.position, c.rotation, FireShape::Sphere, radius, [0.; 3])
             }

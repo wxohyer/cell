@@ -51,6 +51,21 @@ impl Bounds {
     pub fn collider(frame: &ColliderFrame, cell: f32) -> Self {
         match frame {
             ColliderFrame::Sphere { center, radius } => Self::centered(*center, [*radius; 3]),
+            ColliderFrame::Ellipsoid {
+                center,
+                radii,
+                axes,
+            } => Self::centered(
+                *center,
+                // The projection radius on each world axis is the norm of
+                // the corresponding row of R * diag(radii).
+                std::array::from_fn(|axis| {
+                    (0..3)
+                        .map(|i| (axes[i][axis] * radii[i]).powi(2))
+                        .sum::<f32>()
+                        .sqrt()
+                }),
+            ),
             ColliderFrame::Box {
                 center,
                 half_extents,
@@ -265,6 +280,36 @@ fn rasterize(samples: &[SurfaceSample], area: f32, cell: f32) -> Result<Coverage
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotated_ellipsoid_uses_projected_radii_for_tile_bounds() {
+        use crate::library::handles::{AnalyticCollider, Collider, RigidTransform};
+        let pose = RigidTransform::euler_xyz([1., 2., 3.], [0., 0., 45.]).unwrap();
+        let mut collider = Collider::analytic(
+            AnalyticCollider::Ellipsoid {
+                radii: [3., 1., 0.5],
+            },
+            pose,
+        )
+        .unwrap();
+        let bounds = Bounds::collider(&collider.frame(0.1).unwrap(), 0.1);
+        for (axis, extent) in [5_f32.sqrt(), 5_f32.sqrt(), 0.5].into_iter().enumerate() {
+            let origin = pose.position()[axis];
+            assert!((bounds.min[axis] - (origin - extent)).abs() < 1e-5);
+            assert!((bounds.max[axis] - (origin + extent)).abs() < 1e-5);
+        }
+        for invalid in [0., -1., 32.1, f32::NAN] {
+            assert!(
+                Collider::analytic(
+                    AnalyticCollider::Ellipsoid {
+                        radii: [1., invalid, 1.]
+                    },
+                    pose,
+                )
+                .is_err()
+            );
+        }
+    }
 
     #[test]
     fn tile_lists_enforce_budget_before_extending_the_table() {

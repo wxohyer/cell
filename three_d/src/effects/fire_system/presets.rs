@@ -139,6 +139,7 @@ impl FirePreset {
                         FireObjectKind::Collider(FireCollider {
                             position,
                             rotation: [0.0; 3],
+                            scale: [1.; 3],
                             shape: FireColliderShape::Box { size },
                         }),
                     ));

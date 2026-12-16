@@ -109,9 +109,11 @@ impl ParticleSpatialDraft {
             rotation: transform.rotation,
             scale: transform.scale,
         };
-        pose.validate().map_err(|error| error.to_string())?;
+        if !self.target.is_collider(&self.definition) {
+            pose.validate().map_err(|error| error.to_string())?;
+        }
         if !self.target.write_pose(&mut self.definition, pose) {
-            return Err("选中的特效对象已不存在".into());
+            return Err("特效对象已失效或变换超出范围".into());
         }
         Ok(())
     }
@@ -888,7 +890,7 @@ impl CellEditor {
                 | ParticleTransformTarget::Collider(_)
                 | ParticleTransformTarget::Force(_)
         ) {
-            if kind == ViewportTransformKind::Scale {
+            if kind == ViewportTransformKind::Scale && !target.can_scale(baseline) {
                 return Err("请在烟火对象属性中调整尺寸或半径".into());
             }
             if kind == ViewportTransformKind::Rotate && !target.can_rotate(baseline) {
@@ -1064,9 +1066,11 @@ impl CellEditor {
         } else {
             let pose = definition.and_then(|def| match panel.transform_target(def)? {
                 t @ (ParticleTransformTarget::Path(_)
+                | ParticleTransformTarget::Anchor(_)
                 | ParticleTransformTarget::ModelReference(_)
                 | ParticleTransformTarget::Collider(_)
                 | ParticleTransformTarget::Force(_)) => t.pose(def),
+                t @ ParticleTransformTarget::FireObject { .. } if t.can_scale(def) => t.pose(def),
                 _ => None,
             });
             effect.set_particle_gizmo(&mut self.declarative, pose);
@@ -1839,10 +1843,10 @@ impl CellEditor {
                         .inspector
                         .add_fire_object(&mut self.declarative, kind);
                 }
-                ParticleHierarchyAction::CreateCollider(sphere) if visual => {
+                ParticleHierarchyAction::CreateCollider(kind) if visual => {
                     self.particle_workbench
                         .inspector
-                        .create_collider(&mut self.declarative, sphere);
+                        .create_collider(&mut self.declarative, kind);
                 }
                 ParticleHierarchyAction::CreateForce(index) if visual => {
                     self.particle_workbench

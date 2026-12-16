@@ -307,6 +307,35 @@ fn fire_collision_reads_solver_fields() {
     assert!(scene.remove(authored));
     assert!(sample("authored removed", &empty, &mut scene)[0] > 0);
 
+    // Probe 0.2 m above the ellipsoid centre. Only its long axis reaches
+    // this cell. Rotating in place must invalidate the previous solid mask.
+    let center = [0.35, 0.15, 0.35];
+    let ellipsoid = scene
+        .add_collider(
+            Collider::analytic(
+                AnalyticCollider::Ellipsoid {
+                    radii: [0.26, 0.07, 0.1],
+                },
+                RigidTransform::translation(center).unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    assert!(sample("ellipsoid horizontal", &empty, &mut scene)[0] > 0);
+    scene
+        .collider_mut(ellipsoid)
+        .unwrap()
+        .set_transform(RigidTransform::euler_xyz(center, [0., 0., 90.]).unwrap());
+    assert_eq!(sample("ellipsoid vertical", &empty, &mut scene)[0], 0);
+    // Still within the oriented box, but (0.2/0.26)^2 + (0.06/0.07)^2 > 1.
+    scene
+        .collider_mut(ellipsoid)
+        .unwrap()
+        .set_transform(RigidTransform::euler_xyz([0.29, 0.15, 0.35], [0., 0., 90.]).unwrap());
+    assert!(sample("outside curved surface", &empty, &mut scene)[0] > 0);
+    assert!(scene.remove(ellipsoid));
+    assert!(sample("ellipsoid removed", &empty, &mut scene)[0] > 0);
+
     // An independent jet aims at the wall from the negative-X side. Probe cell 4
     // outside the positive-X side so suppression inside a wall alone cannot pass.
     emitter.radius = 0.12;

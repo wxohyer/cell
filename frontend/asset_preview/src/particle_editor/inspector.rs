@@ -6,6 +6,7 @@ mod force_bindings;
 mod system_panel;
 #[cfg(test)]
 mod tests;
+mod transform_fields;
 
 use super::ParticleTransformTarget;
 use super::curve_panel::ParticleCurveAction;
@@ -29,14 +30,13 @@ use fire_fields::FireField;
 use fluid_fields::FluidField;
 use math::{Color32, CornerRadii, Vec2};
 use system_panel::SystemPanel;
+use transform_fields::TransformField;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NumField {
     Fire(FireField, usize),
     Fluid(FluidField),
-    ModelPosition(usize),
-    ModelRotation(usize),
-    ModelScale(usize),
+    Transform(TransformField, usize),
     // Global
     DurationTicks,
     Seed,
@@ -80,13 +80,6 @@ pub(crate) enum NumField {
     PathP3X,
     PathP3Y,
     PathP3Z,
-    // Anchor
-    AnchorTx,
-    AnchorTy,
-    AnchorTz,
-    AnchorSx,
-    AnchorSy,
-    AnchorSz,
     // Surface
     SurfWinStart,
     SurfWinEnd,
@@ -149,7 +142,7 @@ pub struct ParticleInspector {
     systems: SystemPanel,
     global_section: WidgetId,
     collider_folder: WidgetId,
-    collider_create: [WidgetId; 2],
+    collider_create: [WidgetId; 3],
     force_folder: WidgetId,
     force_create: [WidgetId; 4],
     emitter_section: WidgetId,
@@ -164,7 +157,7 @@ pub struct ParticleInspector {
     anchor_section: WidgetId,
     surface_section: WidgetId,
     volume_section: WidgetId,
-    model_section: WidgetId,
+    transform_section: WidgetId,
     info_section: WidgetId,
     info_label: WidgetId,
     texture_view: WidgetId,
@@ -298,8 +291,9 @@ impl ParticleInspector {
         let force_folder = push_vis(&mut root, Box::new(folder), false);
         let mut folder = inspector_vbox();
         add_note_row(&mut folder, "新建的碰撞体独立于烟火模拟。");
-        let collider_create = add_action_row(&mut folder, ["新建盒形碰撞体", "新建球形碰撞体"]);
+        let collider_create = add_action_row(&mut folder, ["新建盒体", "新建球体", "新建椭球体"]);
         let collider_folder = push_vis(&mut root, Box::new(folder), false);
+        let transform_section = transform_fields::section(&mut root, &mut numbers);
         let systems = SystemPanel::new(&mut root, &mut numbers);
 
         // 2. Emitter section
@@ -516,33 +510,6 @@ impl ParticleInspector {
         // 4. Anchor section
         let mut anchor_box = inspector_vbox();
         let [anchor_delete] = add_action_row(&mut anchor_box, ["删除锚点"]);
-        let mut anchor_body = inspector_vbox();
-        add_xyz_row(
-            &mut anchor_body,
-            &mut numbers,
-            "预览位置",
-            fspec(NumField::AnchorTx, -10000., 10000., 0.05, false),
-            fspec(NumField::AnchorTy, -10000., 10000., 0.05, false),
-            fspec(NumField::AnchorTz, -10000., 10000., 0.05, false),
-        );
-        add_xyz_row(
-            &mut anchor_body,
-            &mut numbers,
-            "预览缩放",
-            fspec(NumField::AnchorSx, 0.001, 100., 0.05, false),
-            fspec(NumField::AnchorSy, 0.001, 100., 0.05, false),
-            fspec(NumField::AnchorSz, 0.001, 100., 0.05, false),
-        );
-        let mut anchor_collapse = inspector_collapse();
-        anchor_collapse
-            .add_item(eui::CollapseItem::new(
-                "anchor_xform",
-                "锚点变换",
-                anchor_body,
-            ))
-            .expect("unique section");
-        let _ = anchor_collapse.set_expanded("anchor_xform", true);
-        push_stretch(&mut anchor_box, Box::new(anchor_collapse));
         let anchor_section = push_vis(&mut root, Box::new(anchor_box), false);
 
         // 5. Surface section
@@ -655,33 +622,7 @@ impl ParticleInspector {
         let _ = vol_collapse.set_expanded("vol_color", true);
         let volume_section = push_vis(&mut root, Box::new(vol_collapse), false);
 
-        // 7. Reference model transform and resource summary
-        let mut model_body = inspector_vbox();
-        for (label, field, min, max, step) in [
-            (
-                "位置",
-                NumField::ModelPosition as fn(usize) -> NumField,
-                -10000.,
-                10000.,
-                0.05,
-            ),
-            ("旋转 (°)", NumField::ModelRotation, -360., 360., 1.),
-            ("缩放", NumField::ModelScale, 0.001, 100., 0.05),
-        ] {
-            let [x, y, z] = [0, 1, 2].map(|axis| fspec(field(axis), min, max, step, false));
-            add_xyz_row(&mut model_body, &mut numbers, label, x, y, z);
-        }
-        model_body.push(inspector_note_label("仅影响参考模型在特效视口中的摆放。"));
-        let mut model_panel = inspector_collapse();
-        system_panel::section(
-            &mut model_panel,
-            "model_transform",
-            "变换",
-            model_body,
-            true,
-        );
-        let model_section = push_vis(&mut root, Box::new(model_panel), false);
-
+        // 7. Resource summary
         let mut info_body = eui::VBox::new();
         info_body.set_padding(Vec2::new(12., 6.));
         info_body.set_spacing(4.);
@@ -741,7 +682,7 @@ impl ParticleInspector {
                 anchor_section,
                 surface_section,
                 volume_section,
-                model_section,
+                transform_section,
                 info_section,
                 info_label,
                 texture_view,
@@ -1276,12 +1217,9 @@ impl ParticleInspector {
     }
 
     pub fn transform_target(&self, asset: &EffectAsset) -> Option<super::ParticleTransformTarget> {
-        if let ParticleSelection::Path(index) = self.selected {
-            if !self.path_edit {
-                return Some(super::ParticleTransformTarget::Path(
-                    asset.paths.get(index)?.id.clone(),
-                ));
-            }
+        if self.path_edit
+            && let ParticleSelection::Path(index) = self.selected
+        {
             return Some(super::ParticleTransformTarget::PathPoint {
                 path: asset.paths.get(index)?.id.clone(),
                 segment: self.path_seg_index,
@@ -1324,24 +1262,11 @@ impl ParticleInspector {
         self.refresh(ui);
     }
 
-    fn model_reference(&self) -> Option<ParticleTransformTarget> {
-        if !matches!(self.selected, ParticleSelection::Resource(_)) {
-            return None;
-        }
-        let target = self.transform_target(self.draft.as_ref()?)?;
-        matches!(target, ParticleTransformTarget::ModelReference(_)).then_some(target)
-    }
-
-    // 路径、碰撞体和参考模型仍有表单草稿时，拖动只修改该草稿。
+    // 属性草稿已存在时，物体变换和曲线控制点编辑继续使用同一份草稿。
     pub fn transform_source(
         &self,
     ) -> Option<(EffectAuthorVersion, EffectViewLease, &EffectAsset, u64)> {
-        if self.dirty
-            && (matches!(
-                self.selected,
-                ParticleSelection::Path(_) | ParticleSelection::Collider(_)
-            ) || self.model_reference().is_some())
-        {
+        if self.dirty && (self.path_edit_mode() || self.object_transform().is_some()) {
             if !self.preview_authorized || !self.is_writable() || self.editing.is_some() {
                 return None;
             }
@@ -1766,7 +1691,7 @@ impl ParticleInspector {
             if action.kind == UiActionKind::Activated
                 && self.selected == ParticleSelection::ColliderFolder
             {
-                self.create_collider(ui, index == 1);
+                self.create_collider(ui, ops::ColliderPrimitive::ALL[index]);
             }
             return Some(EffectAuthorDecision::Updated);
         }
@@ -1997,9 +1922,13 @@ impl ParticleInspector {
             }
             if let UiActionValue::Number(value) = action.value {
                 let spec = &self.numbers[pos].0;
+                let (min, max) = match spec.field {
+                    NumField::Transform(field, _) => field.bounds(self.selected_collider()),
+                    _ => (spec.min, spec.max),
+                };
                 if !value.is_finite()
-                    || value < spec.min
-                    || value > spec.max
+                    || value < min
+                    || value > max
                     || (spec.integer && value.fract() != 0.)
                 {
                     self.message = Some("请输入范围内的有限数值".into());
@@ -2266,18 +2195,7 @@ impl ParticleInspector {
     fn read_number(&self, field: NumField) -> Option<f64> {
         let d = self.draft.as_ref()?;
         match field {
-            NumField::ModelPosition(axis)
-            | NumField::ModelRotation(axis)
-            | NumField::ModelScale(axis) => {
-                let (pose, _) = self.model_reference()?.pose(d)?;
-                Some(match field {
-                    NumField::ModelPosition(_) => pose.translation[axis],
-                    NumField::ModelRotation(_) => {
-                        math::core::quaternion_to_euler_xyz_f64(pose.rotation)?[axis].to_degrees()
-                    }
-                    _ => pose.scale[axis],
-                })
-            }
+            NumField::Transform(field, axis) => field.read(&self.object_transform()?, d, axis),
             NumField::Fluid(key) => key.read(d, &self.selected),
             NumField::Fire(key, axis) => key.read(d, &self.selected, axis),
             NumField::DurationTicks => Some(f64::from(d.duration_ticks)),
@@ -2393,26 +2311,6 @@ impl ParticleInspector {
                 let (pt, axis) = path_field_coords(field)?;
                 Some(seg[pt][axis])
             }
-            NumField::AnchorTx
-            | NumField::AnchorTy
-            | NumField::AnchorTz
-            | NumField::AnchorSx
-            | NumField::AnchorSy
-            | NumField::AnchorSz => {
-                let ParticleSelection::Anchor(ai) = self.selected else {
-                    return None;
-                };
-                let a = d.anchors.get(ai)?;
-                Some(match field {
-                    NumField::AnchorTx => a.preview_transform.translation[0],
-                    NumField::AnchorTy => a.preview_transform.translation[1],
-                    NumField::AnchorTz => a.preview_transform.translation[2],
-                    NumField::AnchorSx => a.preview_transform.scale[0],
-                    NumField::AnchorSy => a.preview_transform.scale[1],
-                    NumField::AnchorSz => a.preview_transform.scale[2],
-                    _ => unreachable!(),
-                })
-            }
             NumField::SurfWinStart
             | NumField::SurfWinEnd
             | NumField::SurfIntensity
@@ -2472,48 +2370,18 @@ impl ParticleInspector {
         if !self.number_applicable(field) {
             return Ok(false);
         }
+        let target = matches!(field, NumField::Transform(..))
+            .then(|| self.object_transform())
+            .flatten();
         let Some(d) = self.draft.as_mut() else {
             return Ok(false);
         };
         match field {
-            NumField::ModelPosition(axis)
-            | NumField::ModelRotation(axis)
-            | NumField::ModelScale(axis) => {
-                let Some(target @ ParticleTransformTarget::ModelReference(_)) =
-                    ParticleTransformTarget::selected(d, &self.selected)
-                else {
+            NumField::Transform(field, axis) => {
+                let Some(target) = target else {
                     return Ok(false);
                 };
-                let (mut pose, _) = target.pose(d).ok_or("参考模型不可用")?;
-                let previous = pose;
-                match field {
-                    NumField::ModelPosition(_) => pose.translation[axis] = value,
-                    NumField::ModelRotation(_) => {
-                        // 始终从本次编辑开始时的姿态求角度，避免跨过 90° 后反复分解引入跳变。
-                        let rotation = self
-                            .pre_edit_draft
-                            .as_ref()
-                            .and_then(|asset| target.pose(asset))
-                            .map_or(pose.rotation, |(start, _)| start.rotation);
-                        let mut angles = math::core::quaternion_to_euler_xyz_f64(rotation)
-                            .ok_or("参考模型旋转无效")?;
-                        if (angles[axis].to_degrees() - value).abs() < 1e-10 {
-                            pose.rotation = rotation;
-                        } else {
-                            angles[axis] = value.to_radians();
-                            pose.rotation = math::core::quaternion_from_euler_xyz_f64(angles)
-                                .ok_or("参考模型旋转无效")?;
-                        }
-                    }
-                    _ => pose.scale[axis] = value,
-                }
-                if pose == previous {
-                    return Ok(false);
-                }
-                if !target.write_pose(d, pose) {
-                    return Err("参考模型变换超出范围".into());
-                }
-                Ok(true)
+                field.write(&target, d, self.pre_edit_draft.as_ref(), axis, value)
             }
             NumField::Fluid(key) => key.write(d, &self.selected, value),
             NumField::Fire(key, axis) => Ok(key.write(d, &self.selected, axis, value).is_some()),
@@ -2727,29 +2595,6 @@ impl ParticleInspector {
                 ops::set_path_control_point(d, pi, self.path_seg_index, pt, axis, value)?;
                 Ok(true)
             }
-            NumField::AnchorTx
-            | NumField::AnchorTy
-            | NumField::AnchorTz
-            | NumField::AnchorSx
-            | NumField::AnchorSy
-            | NumField::AnchorSz => {
-                let ParticleSelection::Anchor(ai) = self.selected else {
-                    return Ok(false);
-                };
-                let Some(a) = d.anchors.get_mut(ai) else {
-                    return Ok(false);
-                };
-                match field {
-                    NumField::AnchorTx => a.preview_transform.translation[0] = value,
-                    NumField::AnchorTy => a.preview_transform.translation[1] = value,
-                    NumField::AnchorTz => a.preview_transform.translation[2] = value,
-                    NumField::AnchorSx => a.preview_transform.scale[0] = value,
-                    NumField::AnchorSy => a.preview_transform.scale[1] = value,
-                    NumField::AnchorSz => a.preview_transform.scale[2] = value,
-                    _ => unreachable!(),
-                }
-                Ok(true)
-            }
             NumField::SurfWinStart
             | NumField::SurfWinEnd
             | NumField::SurfIntensity
@@ -2905,6 +2750,11 @@ impl ParticleInspector {
         let is_surface = matches!(self.selected, ParticleSelection::Surface(_));
         let is_volume = matches!(self.selected, ParticleSelection::Volume(_));
         let is_info = matches!(self.selected, ParticleSelection::Resource(_));
+        let transform = self.object_transform();
+        let collider = transform
+            .as_ref()
+            .zip(self.draft.as_ref())
+            .is_some_and(|(target, asset)| target.is_collider(asset));
 
         for (id, visible) in [
             (
@@ -2917,7 +2767,7 @@ impl ParticleInspector {
             (self.anchor_section, is_anchor),
             (self.surface_section, is_surface),
             (self.volume_section, is_volume),
-            (self.model_section, self.model_reference().is_some()),
+            (self.transform_section, transform.is_some()),
             (self.info_section, is_info),
         ] {
             set_vis(scene, id, visible);
@@ -2968,7 +2818,7 @@ impl ParticleInspector {
                 .map_or("体积层".into(), |v| format!("体积 · {}", v.id.as_str())),
             (ParticleSelection::Resource(i), Some(d)) => {
                 d.resources.get(*i).map_or("资源槽".into(), |r| {
-                    if self.model_reference().is_some() {
+                    if transform.is_some() {
                         format!("参考模型 · {}", r.id.as_str())
                     } else {
                         format!("资源 · {}", r.id.as_str())
@@ -3311,7 +3161,16 @@ impl ParticleInspector {
                 set_label(
                     scene,
                     self.info_label,
-                    &format!("资源槽：{}\n类型：{:?}", r.id.as_str(), r.kind),
+                    &format!(
+                        "资源槽：{}\n类型：{:?}{}",
+                        r.id.as_str(),
+                        r.kind,
+                        if transform.is_some() {
+                            "\n变换仅影响参考模型在特效视口中的摆放。"
+                        } else {
+                            ""
+                        }
+                    ),
                 );
             }
         }
@@ -3330,9 +3189,13 @@ impl ParticleInspector {
             .is_some();
         let palette = scene.theme().palette;
         for (spec, id) in &self.numbers {
-            if matches!(spec.field, NumField::Fire(..)) != fire
-                || matches!(spec.field, NumField::Fluid(_)) != fluid
-            {
+            let visible = match spec.field {
+                NumField::Transform(..) => transform.is_some(),
+                NumField::Fire(..) => fire,
+                NumField::Fluid(_) => fluid,
+                _ => !fire && !fluid,
+            };
+            if !visible {
                 continue;
             }
             let val = self.read_number(spec.field);
@@ -3349,6 +3212,10 @@ impl ParticleInspector {
                     input.set_prefix_color(color);
                 }
                 if !input.has_unconfirmed_edit() {
+                    if let NumField::Transform(field, _) = spec.field {
+                        let (min, max) = field.bounds(collider);
+                        input.set_bounds(Some(min), Some(max));
+                    }
                     input.set_value(val.unwrap_or(0.));
                 }
                 input.set_enabled(enabled && val.is_some() && self.number_applicable(spec.field));

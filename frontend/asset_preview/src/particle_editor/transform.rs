@@ -24,8 +24,8 @@ fn curve_handle(curve: &Curve, index: usize, part: usize) -> Option<ParameterHan
 use cell_3d::{
     asset::LocalId,
     effects::{
-        CylinderPivot, EffectAsset, EffectTransform, FireForceField, FireObject, FireObjectKind,
-        SurfaceGeometry,
+        CylinderPivot, EffectAsset, EffectTransform, FireCollider, FireForceField, FireObject,
+        FireObjectKind, SurfaceGeometry,
     },
     projection::WorldBounds,
 };
@@ -68,6 +68,7 @@ impl ParticleTransformTarget {
 
     pub fn selected(asset: &EffectAsset, selection: &ParticleSelection) -> Option<Self> {
         Some(match *selection {
+            ParticleSelection::Path(i) => Self::Path(asset.paths.get(i)?.id.clone()),
             ParticleSelection::Collider(i) => Self::Collider(asset.colliders.get(i)?.id.clone()),
             ParticleSelection::Force(i) => {
                 Self::Force(asset.force_fields.get(i)?.object.id.clone())
@@ -222,6 +223,25 @@ impl ParticleTransformTarget {
             .find(|o| o.id == *object)
     }
 
+    pub(super) fn collider<'a>(&self, asset: &'a EffectAsset) -> Option<&'a FireCollider> {
+        match &self.fire_object(asset)?.kind {
+            FireObjectKind::Collider(collider) => Some(collider),
+            _ => None,
+        }
+    }
+
+    pub fn is_collider(&self, asset: &EffectAsset) -> bool {
+        self.collider(asset).is_some()
+    }
+
+    pub fn can_scale(&self, asset: &EffectAsset) -> bool {
+        match self {
+            Self::Force(_) | Self::PathPoint { .. } => false,
+            Self::FireObject { .. } | Self::Collider(_) => self.is_collider(asset),
+            _ => true,
+        }
+    }
+
     pub fn can_rotate(&self, asset: &EffectAsset) -> bool {
         if matches!(
             self,
@@ -309,12 +329,12 @@ impl ParticleTransformTarget {
                 )
             }
             Self::FireObject { .. } | Self::Collider(_) => {
-                let (position, rotation) = match &self.fire_object(asset)?.kind {
-                    FireObjectKind::Emitter(e) => (e.position, e.rotation),
-                    FireObjectKind::Collider(c) => (c.position, c.rotation),
+                let (position, rotation, scale) = match &self.fire_object(asset)?.kind {
+                    FireObjectKind::Emitter(e) => (e.position, e.rotation, [1.; 3]),
+                    FireObjectKind::Collider(c) => (c.position, c.rotation, c.scale),
                     FireObjectKind::Force(f) => match f.field {
                         FireForceField::Vortex { center, .. }
-                        | FireForceField::Radial { center, .. } => (center, [0.; 3]),
+                        | FireForceField::Radial { center, .. } => (center, [0.; 3], [1.; 3]),
                         _ => return None,
                     },
                 };
@@ -323,7 +343,7 @@ impl ParticleTransformTarget {
                     rotation: math::core::quaternion_from_euler_xyz_f64(
                         rotation.map(|a| f64::from(a).to_radians()),
                     )?,
-                    scale: [1.; 3],
+                    scale: scale.map(f64::from),
                 };
                 let Self::FireObject { system, .. } = self else {
                     return Some((pose, Affine3d::IDENTITY));
@@ -362,6 +382,16 @@ impl ParticleTransformTarget {
     }
 
     pub fn write_pose(&self, asset: &mut EffectAsset, pose: EffectTransform) -> bool {
+        self.write_pose_with_angles(asset, pose, None)
+    }
+
+    // 碰撞体直接保存欧拉角。数字输入保留指定轴角度，移动和缩放不重写等价旋转。
+    pub(super) fn write_pose_with_angles(
+        &self,
+        asset: &mut EffectAsset,
+        pose: EffectTransform,
+        collider_angles: Option<[f32; 3]>,
+    ) -> bool {
         let field = match self {
             Self::Force(id) => {
                 let Some(field) = asset.force_fields.iter_mut().find(|f| f.object.id == *id) else {
@@ -489,7 +519,9 @@ impl ParticleTransformTarget {
                 let Some(angles) = math::core::quaternion_to_euler_xyz_f64(pose.rotation) else {
                     return false;
                 };
-                if pose.scale.iter().any(|v| (v - 1.).abs() > 1e-6) {
+                if !matches!(obj.kind, FireObjectKind::Collider(_))
+                    && pose.scale.iter().any(|v| (v - 1.).abs() > 1e-6)
+                {
                     return false;
                 }
                 let pos = pose.translation.map(|v| v as f32);
@@ -500,8 +532,26 @@ impl ParticleTransformTarget {
                         e.rotation = rot;
                     }
                     FireObjectKind::Collider(c) => {
-                        c.position = pos;
-                        c.rotation = rot;
+                        let rotation = collider_angles.unwrap_or_else(|| {
+                            let previous = math::core::quaternion_from_euler_xyz_f64(
+                                c.rotation.map(|a| f64::from(a).to_radians()),
+                            );
+                            if previous == Some(pose.rotation) {
+                                c.rotation
+                            } else {
+                                rot
+                            }
+                        });
+                        let next = FireCollider {
+                            position: pos,
+                            rotation,
+                            scale: pose.scale.map(|v| v as f32),
+                            ..*c
+                        };
+                        if next.validate().is_err() {
+                            return false;
+                        }
+                        *c = next;
                     }
                     FireObjectKind::Force(f) => match &mut f.field {
                         FireForceField::Vortex { center, .. }
@@ -532,6 +582,9 @@ impl ParticleTransformTarget {
                 .map(|item| &mut item.transform),
         };
         if let Some(field) = field {
+            if pose.validate().is_err() {
+                return false;
+            }
             *field = pose;
             true
         } else {
@@ -738,6 +791,44 @@ mod tests {
         pose.translation = [3., 4., f64::NAN];
         assert!(!target.write_pose(&mut asset, pose));
         assert_eq!(asset.paths[index].segments[1][0], [2., 3., 4.]);
+    }
+
+    #[test]
+    fn collider_scale_uses_local_geometry_and_rejects_invalid_effective_dimensions_atomically() {
+        use cell_3d::effects::FireColliderShape;
+        let mut asset = ops::ParticlePreset::Fountain.build("collider");
+        let index = ops::add_collider(&mut asset, ops::ColliderPrimitive::Ellipsoid).unwrap();
+        let FireObjectKind::Collider(c) = &mut asset.colliders[index].kind else {
+            panic!()
+        };
+        c.shape = FireColliderShape::Ellipsoid {
+            radii: [0.02, 2., 3.],
+        };
+        c.rotation = [22., 120., -150.];
+        let before = *c;
+        let target =
+            ParticleTransformTarget::selected(&asset, &ParticleSelection::Collider(index)).unwrap();
+        assert!(target.can_scale(&asset));
+        let (mut pose, _) = target.pose(&asset).unwrap();
+        pose.scale = [1000., 0.5, 2.];
+        assert!(target.write_pose(&mut asset, pose));
+        let scaled = *target.collider(&asset).unwrap();
+        assert_eq!(scaled.shape, before.shape);
+        assert_eq!(scaled.rotation, before.rotation);
+        assert_eq!(
+            scaled.effective_shape(),
+            FireColliderShape::Ellipsoid {
+                radii: [20., 1., 6.]
+            }
+        );
+        assert_eq!(target.pose(&asset).unwrap().0.scale, pose.scale);
+        for invalid in [0., -0.5, f64::NAN, 16.1] {
+            pose.scale[1] = invalid;
+            pose.translation[0] = 12.;
+            assert!(!target.write_pose(&mut asset, pose));
+            assert_eq!(target.collider(&asset), Some(&scaled));
+        }
+        asset.validate_committed().unwrap();
     }
 
     #[test]

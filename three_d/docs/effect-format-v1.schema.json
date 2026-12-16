@@ -3064,8 +3064,29 @@
           "minItems": 3,
           "maxItems": 3
         },
+        "scale": {
+          "type": "array",
+          "items": { "type": "number", "minimum": 0.001, "maximum": 1000 },
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [1, 1, 1]
+        },
         "shape": {
           "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": { "const": "ellipsoid" },
+                "radii": {
+                  "type": "array",
+                  "items": { "type": "number", "minimum": 0.01, "maximum": 32 },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "required": ["type", "radii"],
+              "additionalProperties": false
+            },
             {
               "type": "object",
               "properties": {

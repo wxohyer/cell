@@ -127,7 +127,9 @@ pub(super) struct Solid {
 
 impl Solid {
     fn new(c: FireCollider) -> Self {
-        let scale = match c.shape {
+        let shape = c.effective_shape();
+        let scale = match shape {
+            FireColliderShape::Ellipsoid { radii } => radii.map(f64::from),
             FireColliderShape::Sphere { radius } => [radius as f64; 3],
             FireColliderShape::Box { size } => size.map(|v| v as f64 * 0.5),
         };
@@ -137,7 +139,7 @@ impl Solid {
             Affine3d::from_scale_rotation_translation(scale, rotation, c.position.map(f64::from));
         Self {
             local: pose.try_inverse().unwrap(),
-            sphere: matches!(c.shape, FireColliderShape::Sphere { .. }),
+            sphere: !matches!(shape, FireColliderShape::Box { .. }),
         }
     }
 
@@ -294,10 +296,55 @@ mod tests {
             .unwrap()
     }
     #[test]
+    fn ellipsoid_contact_uses_rotated_local_radii_and_inverse_transpose_normal() {
+        let mut c = FireCollider {
+            position: [0.; 3],
+            rotation: [0., 0., 90.],
+            scale: [2., 1., 0.5],
+            shape: FireColliderShape::Ellipsoid { radii: [1.; 3] },
+        };
+        let solid = Solid::new(c);
+        let hit = contact(&[solid], [3., 1., 0.], [0., 1., 0.]).unwrap();
+        assert!((hit.point[0] - 0.75_f64.sqrt()).abs() < 1e-8);
+        assert!((hit.normal[1] / hit.normal[0] - 0.25 / hit.point[0]).abs() < 1e-8);
+        assert!(contact(&[solid], [3., 0., 0.51], [-3., 0., 0.51]).is_none());
+        c.shape = FireColliderShape::Sphere { radius: 1. };
+        assert_eq!(solid, Solid::new(c));
+        assert!(matches!(c.shape, FireColliderShape::Sphere { .. }));
+    }
+
+    #[test]
+    fn ellipsoid_codec_validates_local_and_scaled_radii() {
+        let mut c = FireCollider::default();
+        let old = serde_json::to_value(c).unwrap();
+        assert!(old.get("scale").is_none());
+        assert_eq!(serde_json::from_value::<FireCollider>(old).unwrap(), c);
+        c.shape = FireColliderShape::Ellipsoid {
+            radii: [1., 2., 0.5],
+        };
+        c.scale = [2., 3., 1.];
+        c.validate().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<FireCollider>(&serde_json::to_vec(&c).unwrap()).unwrap(),
+            c
+        );
+        for x in [0., -1., f32::NAN, 33.] {
+            c.scale[0] = x;
+            assert!(c.validate().is_err());
+        }
+        c.scale = [1.; 3];
+        c.shape = FireColliderShape::Ellipsoid {
+            radii: [0.5, 0., 1.],
+        };
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
     fn rotated_thin_box_and_sphere_take_nearest_entry() {
         let thin = Solid::new(FireCollider {
             position: [2., 0., 0.],
             rotation: [0., 90., 0.],
+            scale: [1.; 3],
             shape: FireColliderShape::Box {
                 size: [4., 4., 0.02],
             },
@@ -305,6 +352,7 @@ mod tests {
         let sphere = Solid::new(FireCollider {
             position: [5., 0., 0.],
             rotation: [0.; 3],
+            scale: [1.; 3],
             shape: FireColliderShape::Sphere { radius: 1. },
         });
         for pair in [[sphere, thin], [thin, sphere]] {
@@ -331,7 +379,15 @@ mod tests {
         ops::duplicate_emitter(&mut a, 0).unwrap();
         let before = frame(&a);
         for sphere in [false, true] {
-            let i = ops::add_collider(&mut a, sphere).unwrap();
+            let i = ops::add_collider(
+                &mut a,
+                if sphere {
+                    ops::ColliderPrimitive::Sphere
+                } else {
+                    ops::ColliderPrimitive::Box
+                },
+            )
+            .unwrap();
             let FireObjectKind::Collider(c) = &mut a.colliders[i].kind else {
                 unreachable!()
             };
@@ -364,6 +420,7 @@ mod tests {
         let wall = Solid::new(FireCollider {
             position: [1.5, 0., 0.],
             rotation: [0.; 3],
+            scale: [1.; 3],
             shape: FireColliderShape::Box {
                 size: [1., 20., 20.],
             },
@@ -405,6 +462,7 @@ mod tests {
             Solid::new(FireCollider {
                 position: [x, 0., 0.],
                 rotation: [0.; 3],
+                scale: [1.; 3],
                 shape: FireColliderShape::Sphere { radius: 0.5 },
             })
         };
@@ -434,7 +492,7 @@ mod tests {
         e.collision.response = CollisionResponse::Destroy;
         let id = e.id.clone();
         ops::duplicate_emitter(&mut a, 0).unwrap();
-        ops::add_collider(&mut a, true).unwrap();
+        ops::add_collider(&mut a, ops::ColliderPrimitive::Sphere).unwrap();
         let FireObjectKind::Collider(c) = &mut a.colliders[0].kind else {
             unreachable!()
         };
@@ -464,7 +522,7 @@ mod tests {
             system: a.systems[i].id.clone(),
             object: id,
         };
-        let c = ops::add_collider(&mut a, false).unwrap();
+        let c = ops::add_collider(&mut a, ops::ColliderPrimitive::Box).unwrap();
         a.set_collider_selected(c, target.clone(), true).unwrap();
         let f = frame(&a);
         assert_eq!(f.fire.len(), 2);

@@ -520,8 +520,8 @@ fn independent_colliders_round_trip_without_attaching_to_simulations() {
             .is_none()
     );
     let before = effect.clone();
-    let sphere = ops::add_collider(&mut effect, true).unwrap();
-    let cube = ops::add_collider(&mut effect, false).unwrap();
+    let sphere = ops::add_collider(&mut effect, ops::ColliderPrimitive::Sphere).unwrap();
+    let cube = ops::add_collider(&mut effect, ops::ColliderPrimitive::Box).unwrap();
     assert_eq!(effect.systems, before.systems);
     assert_eq!(
         sample(&effect.compile().unwrap(), 60.),
@@ -561,7 +561,7 @@ fn independent_colliders_round_trip_without_attaching_to_simulations() {
     assert!(!copy.enabled);
     let old_id = effect.colliders[sphere].id.clone();
     ops::delete_collider(&mut effect, sphere).unwrap();
-    let next = ops::add_collider(&mut effect, true).unwrap();
+    let next = ops::add_collider(&mut effect, ops::ColliderPrimitive::Sphere).unwrap();
     assert_ne!(effect.colliders[next].id, old_id);
     let system = ops::add_system(&mut effect, ops::SystemTemplate::FireSimulation).unwrap();
     let frame = sample(&effect.compile().unwrap(), 60.);
@@ -577,11 +577,11 @@ fn independent_colliders_round_trip_without_attaching_to_simulations() {
 fn independent_colliders_reject_invalid_hidden_shapes_identity_and_overflow() {
     let mut effect = ops::ParticlePreset::Fountain.build("budget");
     for _ in 0..MAX_EFFECT_COLLIDERS {
-        ops::add_collider(&mut effect, true).unwrap();
+        ops::add_collider(&mut effect, ops::ColliderPrimitive::Sphere).unwrap();
     }
     effect.validate_committed().unwrap();
     let full = effect.clone();
-    assert!(ops::add_collider(&mut effect, false).is_err());
+    assert!(ops::add_collider(&mut effect, ops::ColliderPrimitive::Box).is_err());
     assert!(ops::duplicate_collider(&mut effect, 0).is_err());
     assert!(ops::delete_collider(&mut effect, MAX_EFFECT_COLLIDERS).is_err());
     assert_eq!(effect, full);

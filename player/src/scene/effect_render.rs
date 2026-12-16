@@ -332,7 +332,8 @@ pub fn fire_object_bounds(object: &FireObject) -> Option<WorldBounds> {
         },
         FireObjectKind::Collider(collider) => (
             collider.position,
-            match collider.shape {
+            match collider.effective_shape() {
+                FireColliderShape::Ellipsoid { radii } => radii.into_iter().fold(0., f32::max),
                 FireColliderShape::Sphere { radius } => radius,
                 FireColliderShape::Box { size } => box_radius(size),
             },
@@ -389,4 +390,21 @@ pub fn transformed_bounds(local: WorldBounds, transform: [[f64; 4]; 4]) -> World
         }
     }
     bounds.expect("eight transformed corners")
+}
+
+#[test]
+fn fire_framing_uses_scaled_major_radius_independent_of_rotation() {
+    let object = FireObject::new(
+        LocalId::new("collider").unwrap(),
+        "椭球",
+        FireObjectKind::Collider(FireCollider {
+            shape: FireColliderShape::Sphere { radius: 0.5 },
+            scale: [1., 4., 0.5],
+            position: [1., 2., 3.],
+            rotation: [10., 20., 30.],
+        }),
+    );
+    let bounds = fire_object_bounds(&object).unwrap();
+    assert_eq!(bounds.min, [-1., 0., 1.]);
+    assert_eq!(bounds.max, [3., 4., 5.]);
 }

@@ -4,8 +4,8 @@ use crate::ui::{
 };
 use asset_preview::particle_editor::ParticleSelection;
 use cell_3d::effects::{
-    CollisionResponse, EffectResourceSource, FireForceField, FireObjectKind, ForceEmitter,
-    ResourceKind,
+    CollisionResponse, EffectResourceSource, EffectTransform, FireForceField, FireObjectKind,
+    ForceEmitter, ResourceKind, ops::ColliderPrimitive,
 };
 
 fn wait(app: &mut CellEditor, step: &str, check: impl Fn(&EffectAsset) -> bool) {
@@ -50,20 +50,29 @@ fn translate(
     selection: ParticleSelection,
     position: [f64; 3],
 ) {
+    edit_pose(app, asset, selection, |pose| pose.translation = position);
+}
+
+fn edit_pose(
+    app: &mut CellEditor,
+    asset: db::AssetId,
+    selection: ParticleSelection,
+    edit: impl FnOnce(&mut EffectTransform),
+) {
     let panel = &mut app.particle_workbench.inspector;
     panel.set_selected(&mut app.declarative, selection);
     let (version, lease, a) = panel.spatial_edit_source().unwrap();
     let target = panel.transform_target(a).unwrap();
     let mut next = a.clone();
     let (mut pose, _) = target.pose(a).unwrap();
-    pose.translation = position;
+    edit(&mut pose);
     assert!(target.write_pose(&mut next, pose));
     let decision = panel
         .submit_spatial_edit(&mut app.declarative, version, lease, &next)
         .unwrap()
         .unwrap();
     app.dispatch_particle_author_decision(asset, decision);
-    wait(app, "move", |a| a == &next);
+    wait(app, "object transform", |a| a == &next);
 }
 
 fn edit_native_path(app: &mut CellEditor, effect: db::AssetId, index: usize, is_nurbs: bool) {
@@ -578,9 +587,15 @@ fn particle_acceptance_engine() {
         assert!(!panel.path_edit_mode());
     }
     let systems = panel.draft().unwrap().systems.clone();
-    for sphere in [false, true] {
-        assert!(panel.create_collider(&mut app.declarative, sphere));
+    for (index, kind) in ColliderPrimitive::ALL.into_iter().enumerate() {
+        assert!(panel.create_collider(&mut app.declarative, kind));
+        assert_eq!(panel.selected(), &ParticleSelection::Collider(index));
     }
+    assert!(panel.add_anchor(&mut app.declarative));
+    let anchor = panel.selected().clone();
+    let ParticleSelection::Anchor(anchor_index) = anchor else {
+        panic!("new anchor must be selected");
+    };
     assert!(panel.create_force(&mut app.declarative, 2));
     let field = panel.selected().clone();
     assert_eq!(panel.draft().unwrap().systems, systems);
@@ -599,12 +614,13 @@ fn particle_acceptance_engine() {
         );
     }
     let emitter = ForceEmitter::Particle(panel.draft().unwrap().emitter(0).unwrap().id.clone());
-    assert!(!panel.draft().unwrap().collider_selected(0, &emitter));
-    assert!(!panel.draft().unwrap().collider_selected(1, &emitter));
+    let bindings = |asset: &EffectAsset| [0, 1, 2].map(|i| asset.collider_selected(i, &emitter));
+    assert_eq!(bindings(panel.draft().unwrap()), [false; 3]);
     for (index, checked, expected) in [
-        (0, true, [true, false]),
-        (1, true, [true, true]),
-        (0, false, [false, true]),
+        (0, true, [true, false, false]),
+        (1, true, [true, true, false]),
+        (2, true, [true, true, true]),
+        (0, false, [false, true, true]),
     ] {
         let checkbox = panel.collider_checkbox(index).unwrap();
         panel.action(
@@ -612,14 +628,7 @@ fn particle_acceptance_engine() {
             &UiAction::new(checkbox, eui::UiActionKind::ValueChanged)
                 .with_value(eui::UiActionValue::Bool(checked)),
         );
-        let draft = panel.draft().unwrap();
-        assert_eq!(
-            [
-                draft.collider_selected(0, &emitter),
-                draft.collider_selected(1, &emitter)
-            ],
-            expected,
-        );
+        assert_eq!(bindings(panel.draft().unwrap()), expected);
     }
     assert_eq!(panel.draft().unwrap().systems, systems);
     let response = panel.collision_response_select().unwrap();
@@ -654,14 +663,18 @@ fn particle_acceptance_engine() {
     let systems = draft.systems.clone();
     let decision = panel.apply(&mut app.declarative).unwrap();
     app.dispatch_particle_author_decision(effect, decision);
-    wait(&mut app, "create Bézier, NURBS Path and vortex", |a| {
-        a.paths.len() == 2
-            && a.colliders.len() == 2
-            && !a.collider_selected(0, &emitter)
-            && a.collider_selected(1, &emitter)
-            && a.force_fields.len() == 1
-            && a.systems == systems
-    });
+    wait(
+        &mut app,
+        "create paths, colliders, anchor and vortex",
+        |a| {
+            a.paths.len() == 2
+                && a.colliders.len() == 3
+                && a.anchors.get(anchor_index).is_some()
+                && bindings(a) == [false, true, true]
+                && a.force_fields.len() == 1
+                && a.systems == systems
+        },
+    );
     edit_native_path(&mut app, effect, 0, false);
     edit_native_path(&mut app, effect, 1, true);
     translate(&mut app, effect, field.clone(), [1., 2., 3.]);
@@ -671,6 +684,25 @@ fn particle_acceptance_engine() {
         ParticleSelection::Collider(0),
         [0.5, 1., 0.25],
     );
+    let scale = [1.5, 0.75, 2.];
+    let ellipsoid_position = [-0.5, 1., 0.25];
+    edit_pose(&mut app, effect, ParticleSelection::Collider(2), |pose| {
+        pose.translation = ellipsoid_position;
+        pose.scale = scale;
+    });
+    edit_pose(&mut app, effect, ParticleSelection::Path(0), |pose| {
+        pose.scale = scale;
+    });
+    let anchor_position = [0.5, 0.25, -0.125];
+    edit_pose(
+        &mut app,
+        effect,
+        ParticleSelection::Anchor(anchor_index),
+        |pose| {
+            pose.translation = anchor_position;
+            pose.scale = scale;
+        },
+    );
     let edited = app.particle_workbench.inspector.draft().unwrap().clone();
     use cell_3d::effects::FireColliderShape;
     assert!(
@@ -679,7 +711,19 @@ fn particle_acceptance_engine() {
     assert!(
         matches!(&edited.colliders[1].kind,FireObjectKind::Collider(c) if matches!(c.shape,FireColliderShape::Sphere{..}))
     );
+    let FireObjectKind::Collider(ellipsoid) = &edited.colliders[2].kind else {
+        panic!("the third collider must be an ellipsoid");
+    };
+    assert!(
+        matches!(ellipsoid.shape, FireColliderShape::Ellipsoid { radii } if radii.iter().all(|&radius| radius > 0.))
+    );
+    assert_eq!(ellipsoid.position, ellipsoid_position.map(|v| v as f32));
+    assert_eq!(ellipsoid.scale, scale.map(|v| v as f32));
     assert_eq!(edited.paths[0].transform.translation, [0.25, 0.5, 0.75]);
+    assert_eq!(edited.paths[0].transform.scale, scale);
+    let anchor_pose = edited.anchors[anchor_index].preview_transform;
+    assert_eq!(anchor_pose.translation, anchor_position);
+    assert_eq!(anchor_pose.scale, scale);
     assert_eq!(edited.paths[1].transform.translation, [0.5, 0.125, -0.25]);
     let ParticleSelection::Force(i) = field else {
         panic!()
@@ -704,8 +748,7 @@ fn particle_acceptance_engine() {
         a == &edited
     });
     let reopened = app.particle_workbench.inspector.draft().unwrap();
-    assert!(!reopened.collider_selected(0, &emitter));
-    assert!(reopened.collider_selected(1, &emitter));
+    assert_eq!(bindings(reopened), [false, true, true]);
     assert_eq!(
         reopened.emitter(0).unwrap().collision.response,
         CollisionResponse::Bounce

@@ -12,5 +12,5 @@ Project Browser / Hierarchy 图标设计（替换展开文件夹并新增文件�
 前进、后退、向上、刷新四份操作图标为本项目绘制，替代依赖字体的字符图形。
 这些七份资源不属于上述 Figma 设计归档，来源为本仓库的工作台迁移。
 
-
-特效力场使用的 [fire-wind.svg](../assets/resources/fire-wind.svg) 原样迁自 [Fire Editor 的 Wind](../../../../arena/fire_editor/assets/hierarchy/wind.svg)，保留 [Lucide 许可证](lucide.txt)。四种力场及其创建菜单共用这一符号。
+[fire-wind.svg](../assets/resources/fire-wind.svg) 原样迁自 [Fire Editor 的 Wind](../../../../arena/fire_editor/assets/hierarchy/wind.svg)，保留 [Lucide 许可证](lucide.txt)。
+特效层级和创建菜单使用 Cell 独立绘制的 [风](../assets/resources/force-wind.svg)、[湍流](../assets/resources/force-turbulence.svg)、[涡旋](../assets/resources/force-vortex.svg) 和[径向](../assets/resources/force-radial.svg) 图标，每种都有 16px 和 24px 版本。

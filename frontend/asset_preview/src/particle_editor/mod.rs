@@ -1,6 +1,7 @@
 //! 共用的特效层级、属性、粒子曲线和时间轴。
 pub mod curve_panel;
 pub mod curve_preview;
+mod force_kind;
 pub mod guides;
 pub mod hierarchy;
 pub mod inspector;

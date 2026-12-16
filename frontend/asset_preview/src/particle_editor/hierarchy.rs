@@ -1,4 +1,5 @@
 //! 特效工作台的左侧结构浏览器（Hierarchy）与预览期显隐过滤。
+use super::force_kind::{FORCE_ICONS, FORCE_KINDS, force_icon};
 use crate::fire_effect_preview::{DEBUG_FIELDS, WARMUP};
 use cell_3d::{
     asset::LocalId,
@@ -17,7 +18,7 @@ use eui::{
 use math::Vec2;
 use std::collections::{BTreeSet, VecDeque};
 
-const FORCE_ICON: &str = "cell/resources/fire-wind";
+const FORCE_FOLDER: &str = "cell/resources/force-field";
 
 /// 粒子编辑器当前选中的结构节点。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -602,7 +603,7 @@ struct HierarchySnapshotKey {
     surfaces: Vec<String>,
     volumes: Vec<String>,
     resources: Vec<(String, ResourceKind)>,
-    fields: Vec<(LocalId, String, bool, usize)>,
+    fields: Vec<(LocalId, String, bool, usize, Option<&'static str>)>,
     peak: usize,
     query: String,
     visibility: ParticleVisibilityFilter,
@@ -618,7 +619,7 @@ struct TreeSystem {
     enabled: bool,
     fire: bool,
     fluid: Option<(&'static str, u32, bool)>,
-    children: Vec<(LocalId, String, bool)>,
+    children: Vec<(LocalId, String, bool, Option<&'static str>)>,
 }
 
 /// 特效编辑器左侧结构树面板。
@@ -967,12 +968,12 @@ impl ParticleHierarchyPanel {
                 })
                 .collect()
             }
-            "field:wind" => ["风", "湍流", "涡旋", "径向"]
+            "field:wind" => FORCE_KINDS
                 .into_iter()
                 .enumerate()
                 .map(|(i, label)| {
                     let mut item = MenuItem::new(format!("新建{label}力场"))
-                        .with_icon_ref(IconRef::from_static(FORCE_ICON))
+                        .with_icon_ref(IconRef::from_static(FORCE_ICONS[i]))
                         .with_key(format!("force:{i}"));
                     item.enabled =
                         writable && asset.force_fields.len() < cell_3d::effects::MAX_EFFECT_FORCES;
@@ -1143,6 +1144,7 @@ impl ParticleHierarchyPanel {
                         f.object.name.clone(),
                         f.object.enabled,
                         f.emitters.len(),
+                        force_icon(&f.object.kind),
                     )
                 })
                 .collect(),
@@ -1162,12 +1164,12 @@ impl ParticleHierarchyPanel {
                         EffectSystemKind::ParticleSystem(p) => p
                             .emitters
                             .iter()
-                            .map(|e| (e.id.clone(), emitter_label(e), true))
+                            .map(|e| (e.id.clone(), emitter_label(e), true, None))
                             .collect(),
                         EffectSystemKind::FireSimulation(f) => f
                             .objects
                             .iter()
-                            .map(|o| (o.id.clone(), o.name.clone(), o.enabled))
+                            .map(|o| (o.id.clone(), o.name.clone(), o.enabled, force_icon(&o.kind)))
                             .collect(),
                     },
                 })
@@ -1483,7 +1485,9 @@ fn build_tree_nodes(
             let mut row = TreeNode::new(&f.object.name)
                 .with_id(eui::virtual_semantics_id(owner, &key))
                 .with_key(&key)
-                .with_icon(TreeNodeIcon::reference(IconRef::from_static(FORCE_ICON)));
+                .with_icon(TreeNodeIcon::reference(IconRef::from_static(
+                    force_icon(&f.object.kind).unwrap_or(FORCE_FOLDER),
+                )));
             row.secondary = Some(if !f.object.enabled {
                 "已停用".into()
             } else if f.emitters.is_empty() {
@@ -1569,7 +1573,9 @@ fn build_tree_nodes(
                 .filter_map(|object| {
                     let (label, icon) = match &object.kind {
                         FireObjectKind::Emitter(_) => ("发射器", "cell/resources/fire-emitter"),
-                        FireObjectKind::Force(_) => ("力场", FORCE_ICON),
+                        FireObjectKind::Force(_) => {
+                            ("力场", force_icon(&object.kind).unwrap_or(FORCE_FOLDER))
+                        }
                         FireObjectKind::Collider(c) => (
                             "碰撞体",
                             match c.shape {
@@ -1820,7 +1826,7 @@ fn build_tree_nodes(
                 fields.len().to_string(),
                 fields,
             )
-            .with_icon_beside_toggle(icon(FORCE_ICON)),
+            .with_icon_beside_toggle(icon(FORCE_FOLDER)),
         );
     }
 
@@ -1847,6 +1853,49 @@ fn group_node(
 mod layout_tests {
     use super::*;
     use eui::UiInput;
+
+    #[test]
+    fn changing_only_force_type_refreshes_the_visible_icon() {
+        use super::super::force_kind::force_preset;
+        use cell_3d::effects::{EffectForce, FireForce, FireObject};
+        let mut asset = super::super::tests::sample_particle_asset();
+        let mut object = FireObject::new(
+            cell_3d::effects::ops::new_local_id("force"),
+            "自定义",
+            FireObjectKind::Force(FireForce {
+                field: force_preset(0).unwrap(),
+                targets: None,
+            }),
+        );
+        object.enabled = false;
+        asset.force_fields.push(EffectForce {
+            object,
+            emitters: vec![],
+        });
+        let (root, mut panel) = ParticleHierarchyPanel::new();
+        let mut scene = UiScene::from_boxed(root);
+        scene.update(Vec2::new(270., 800.), UiInput::default());
+        for i in [0, 1, 2, 3, 0] {
+            let FireObjectKind::Force(force) = &mut asset.force_fields[0].object.kind else {
+                unreachable!()
+            };
+            force.field = force_preset(i).unwrap();
+            panel.sync(
+                &mut scene,
+                Some(&asset),
+                &ParticleSelection::Force(0),
+                &Default::default(),
+                true,
+            );
+            scene.with_widget(panel.tree,|w|{
+                let tree=w.as_any().downcast_ref::<TreeView>().unwrap();
+                let folder=tree.roots().iter().find(|r|r.key=="field:wind").unwrap();
+                assert!(matches!(&folder.icon,Some(TreeNodeIcon::Ref(icon)) if icon==&IconRef::from_static(FORCE_FOLDER)));
+                let expected=["cell/resources/force-wind","cell/resources/force-turbulence","cell/resources/force-vortex","cell/resources/force-radial"][i];
+                assert!(matches!(&folder.children[0].icon,Some(TreeNodeIcon::Ref(icon)) if icon==&IconRef::from_static(expected)));
+            }).unwrap();
+        }
+    }
 
     #[test]
     fn resource_and_force_menus_resolve_commands_without_mutating_on_open() {
@@ -1887,7 +1936,7 @@ mod layout_tests {
         );
         let fields = roots.iter().find(|node| node.key == "field:wind").unwrap();
         assert!(
-            matches!(&fields.icon, Some(TreeNodeIcon::Ref(icon)) if icon == &IconRef::from_static("cell/resources/fire-wind"))
+            matches!(&fields.icon, Some(TreeNodeIcon::Ref(icon)) if icon == &IconRef::from_static("cell/resources/force-field"))
         );
         for (key, count) in [("group:paths", 2), ("field:wind", 4)] {
             let action = UiAction::new(panel.tree, UiActionKind::ContextRequested).with_value(
@@ -1905,10 +1954,15 @@ mod layout_tests {
                     let menu = w.as_any().downcast_ref::<eui::ContextMenu>().unwrap();
                     assert!(menu.is_visible());
                     if key == "field:wind" {
-                        for item in menu.items().iter().filter(|item| item.is_actionable()) {
+                        for (index, item) in menu
+                            .items()
+                            .iter()
+                            .filter(|item| item.is_actionable())
+                            .enumerate()
+                        {
                             assert_eq!(
                                 item.icon.as_ref(),
-                                Some(&IconRef::from_static("cell/resources/fire-wind"))
+                                Some(&IconRef::from_static(FORCE_ICONS[index]))
                             );
                         }
                     }

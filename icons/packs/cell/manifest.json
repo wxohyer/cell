@@ -3412,6 +3412,98 @@
       "license": "Cell-owned"
     },
     {
+      "name": "resources/force-wind",
+      "category": "resources",
+      "tags": ["force", "wind", "effect"],
+      "description": "Wind Force",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/force-wind.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/force-wind-16.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/force-turbulence",
+      "category": "resources",
+      "tags": ["force", "turbulence", "effect"],
+      "description": "Turbulence Force",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/force-turbulence.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/force-turbulence-16.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/force-vortex",
+      "category": "resources",
+      "tags": ["force", "vortex", "effect"],
+      "description": "Vortex Force",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/force-vortex.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/force-vortex-16.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/force-radial",
+      "category": "resources",
+      "tags": ["force", "radial", "effect"],
+      "description": "Radial Force",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/force-radial.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [0, 0, 24, 24],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/force-radial-16.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "resources/particle-classic",
       "category": "resources",
       "tags": ["classic", "particle", "effect"],

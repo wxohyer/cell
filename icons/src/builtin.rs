@@ -173,6 +173,10 @@ pub mod resources {
     pub const FIRE_SIMULATION: IconRef = IconRef::from_static("cell/resources/fire-simulation");
     pub const FIRE_WIND: IconRef = IconRef::from_static("cell/resources/fire-wind");
     pub const FORCE_FIELD: IconRef = IconRef::from_static("cell/resources/force-field");
+    pub const FORCE_RADIAL: IconRef = IconRef::from_static("cell/resources/force-radial");
+    pub const FORCE_TURBULENCE: IconRef = IconRef::from_static("cell/resources/force-turbulence");
+    pub const FORCE_VORTEX: IconRef = IconRef::from_static("cell/resources/force-vortex");
+    pub const FORCE_WIND: IconRef = IconRef::from_static("cell/resources/force-wind");
     pub const LIGHT: IconRef = IconRef::from_static("cell/resources/light");
     pub const LIGHT_AREA: IconRef = IconRef::from_static("cell/resources/light-area");
     pub const LIGHT_POINT: IconRef = IconRef::from_static("cell/resources/light-point");
@@ -1402,6 +1406,38 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 3f189cf1a0cce3c13467c5fb8699ee4d07458576c4e2d00a61a88083266dc4c0
             "assets/resources/force-field.svg" => {
                 include_bytes!("../packs/cell/assets/resources/force-field.svg")
+            }
+            // sha256: 1fd47feb9347e29d1e3d03b223a73b6eade67fa42de6e091a05905cdd65c5655
+            "assets/resources/force-radial-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/force-radial-16.svg")
+            }
+            // sha256: b2838a477902ca977a2bd3579e7293a69815384037acf63c028fb38d16130461
+            "assets/resources/force-radial.svg" => {
+                include_bytes!("../packs/cell/assets/resources/force-radial.svg")
+            }
+            // sha256: 0e227189459eec70fe61ff18b8aea7d7ec6a3fb3455d34add10f4199c080f504
+            "assets/resources/force-turbulence-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/force-turbulence-16.svg")
+            }
+            // sha256: 771812a9a2523fe3277de4a186cc3281b3c6bbf0d9e6456d1258eecea4513d6a
+            "assets/resources/force-turbulence.svg" => {
+                include_bytes!("../packs/cell/assets/resources/force-turbulence.svg")
+            }
+            // sha256: ddcf50d5a422a9a7953417631751c11268295448346b1c06a916c4bb32d8ca22
+            "assets/resources/force-vortex-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/force-vortex-16.svg")
+            }
+            // sha256: f772308d361b676bdfbb487c23553a33d649dd8201b358c957bdaab25e6ab624
+            "assets/resources/force-vortex.svg" => {
+                include_bytes!("../packs/cell/assets/resources/force-vortex.svg")
+            }
+            // sha256: 42163e3522b46384d97dc1ec94acc250f5a97dd81e089327befb422d7636e605
+            "assets/resources/force-wind-16.svg" => {
+                include_bytes!("../packs/cell/assets/resources/force-wind-16.svg")
+            }
+            // sha256: 87e01cb4b798d3709a3471ed960936f92a95b09365e20e592331b1c54ca169c3
+            "assets/resources/force-wind.svg" => {
+                include_bytes!("../packs/cell/assets/resources/force-wind.svg")
             }
             // sha256: 3ac35ae3eb58c12ae7365edbb1e66781ee54eede5986353cc7282c2309a2067c
             "assets/resources/light-area.svg" => {

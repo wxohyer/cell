@@ -1,4 +1,5 @@
 //! 系统和烟火对象共用的属性投影。结构变化与字段修改都进入原特效草稿。
+use super::super::force_kind::{FORCE_KINDS, force_index, force_preset};
 use super::super::hierarchy::FireObjectType;
 use super::fire_fields::fire_mut;
 use super::fluid_fields::FluidPanel;
@@ -813,43 +814,6 @@ impl Control {
         }
         Ok(true)
     }
-}
-
-const FORCE_KINDS: [&str; 4] = ["风", "湍流", "涡旋", "径向"];
-fn force_index(field: FireForceField) -> usize {
-    match field {
-        FireForceField::Wind { .. } => 0,
-        FireForceField::Turbulence { .. } => 1,
-        FireForceField::Vortex { .. } => 2,
-        FireForceField::Radial { .. } => 3,
-    }
-}
-
-fn force_preset(index: usize) -> Option<FireForceField> {
-    Some(match index {
-        0 => FireForceField::Wind {
-            direction: [1., 0., 0.],
-            strength: 1.,
-        },
-        1 => FireForceField::Turbulence {
-            strength: 2.,
-            scale: 1.,
-        },
-        2 => FireForceField::Vortex {
-            center: [0., 1., 0.],
-            axis: [0., 1., 0.],
-            strength: 3.,
-            radius: 1.,
-            lift: 1.,
-            inward: 0.2,
-        },
-        3 => FireForceField::Radial {
-            center: [0., 1., 0.],
-            strength: 2.,
-            radius: 1.,
-        },
-        _ => return None,
-    })
 }
 
 impl ParticleInspector {

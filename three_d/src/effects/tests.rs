@@ -610,3 +610,33 @@ fn independent_colliders_reject_invalid_hidden_shapes_identity_and_overflow() {
     effect.colliders[1].kind = FireObjectKind::Force(FireForce::default());
     assert!(effect.validate().is_err());
 }
+
+#[test]
+fn delete_resource_guards_both_surface_slots() {
+    let mut effect = asset();
+    let model = LocalId::new("reference").unwrap();
+    effect.resources.push(EffectResource {
+        id: model.clone(),
+        kind: ResourceKind::Model,
+        source: EffectResourceSource::Alias {
+            alias: "engine".into(),
+        },
+        preview_transform: None,
+    });
+    effect.surfaces[0].geometry = SurfaceGeometry::ModelPrimitive {
+        model,
+        node: LocalId::new("part").unwrap(),
+        primitive: LocalId::new("mesh").unwrap(),
+    };
+    effect.validate().unwrap();
+    let before = effect.clone();
+    let texture = effect
+        .resources
+        .iter()
+        .position(|r| r.id == effect.surfaces[0].output.texture)
+        .unwrap();
+    let index = effect.resources.len() - 1;
+    assert!(ops::delete_resource(&mut effect, texture).is_err());
+    assert!(ops::delete_resource(&mut effect, index).is_err());
+    assert_eq!(effect, before);
+}

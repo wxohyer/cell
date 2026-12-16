@@ -78,6 +78,7 @@ fn default_effect_document() -> AssetDocument {
         }],
         force_fields: Vec::new(),
         colliders: Vec::new(),
+        collider_bindings: Vec::new(),
         paths: Vec::new(),
         wind: Default::default(),
         systems: vec![EffectSystem::initial_particles(vec![Emitter {
@@ -148,6 +149,7 @@ fn effect_shell(effect: &EffectAsset) -> EffectAsset {
         paths: effect.paths.clone(),
         force_fields: effect.force_fields.clone(),
         colliders: effect.colliders.clone(),
+        collider_bindings: effect.collider_bindings.clone(),
         systems: effect.systems.clone(),
         surfaces: effect.surfaces.clone(),
         volumes: effect.volumes.clone(),
@@ -1360,6 +1362,23 @@ pub fn effect_import_candidate(
 mod author_tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn effect_shell_preserves_explicit_collider_bindings() {
+        use cell_3d::effects::{ForceEmitter, ops};
+
+        let asset = cell_id::SystemIdGenerator.generate();
+        let AssetData::Effect(mut effect) = default_effect_document().data else {
+            unreachable!()
+        };
+        let target = ForceEmitter::Particle(effect.emitter(0).unwrap().id.clone());
+        let index = ops::add_collider(&mut effect, true).unwrap();
+        effect.set_collider_selected(index, target, true).unwrap();
+        let group = encode_effect_shell_group(asset, &effect).unwrap();
+        let reopened = decode_effect_shell_group(asset, &group).unwrap();
+        assert_eq!(reopened, effect);
+        reopened.validate().unwrap();
+    }
 
     #[test]
     fn effect_unchanged_definition_is_no_op_and_changed_definition_has_complete_reverse_diff() {

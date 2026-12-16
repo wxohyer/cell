@@ -94,6 +94,7 @@ impl Default for EffectInstance {
 pub struct EffectProgram {
     asset: EffectAsset,
     paths: BTreeMap<LocalId, Arc<CompiledPath>>,
+    solids: BTreeMap<LocalId, Arc<[collision_groups::Solid]>>,
     forces: BTreeMap<LocalId, Arc<[FireForceField]>>,
     fire: Vec<(LocalId, bool, Arc<FireSimulationDefinition>)>,
     fluid: Vec<(LocalId, Arc<FluidSystemDefinition>)>,
@@ -132,6 +133,7 @@ impl EffectAsset {
             }
         }
         Ok(EffectProgram {
+            solids: self.particle_solids(),
             forces: bindings
                 .into_iter()
                 .map(|(id, fields)| (id, fields.into()))
@@ -140,13 +142,11 @@ impl EffectAsset {
             fire: self
                 .systems
                 .iter()
-                .filter_map(|s| {
-                    s.fire().map(|definition| {
-                        let projected = self
-                            .fire_with_forces(&s.id, definition)
-                            .unwrap_or_else(|| definition.clone());
-                        (s.id.clone(), s.enabled, Arc::new(projected))
-                    })
+                .enumerate()
+                .flat_map(|(index, s)| {
+                    self.projected_fire_groups(index)
+                        .into_iter()
+                        .map(move |layer| (s.id.clone(), s.enabled, Arc::new(layer.into_owned())))
                 })
                 .collect(),
             fluid: self
@@ -415,6 +415,7 @@ impl EffectProgram {
                 lifetime_ticks: effective_lifetime,
                 matrix,
                 wind: effective_wind,
+                solids: self.solids.get(&e.id).cloned(),
                 forces: self.forces.get(&e.id).cloned(),
                 motion: effective_motion,
                 velocity_override,
@@ -702,6 +703,7 @@ pub struct ParticleTrack {
     lifetime_ticks: [u32; 2],
     matrix: [[f64; 4]; 4],
     wind: EffectWind,
+    solids: Option<Arc<[collision_groups::Solid]>>,
     forces: Option<Arc<[FireForceField]>>,
     motion: Motion,
     velocity_override: Option<[f64; 3]>,
@@ -725,6 +727,30 @@ impl ParticleTrack {
     }
 
     fn sample(&self, kind: u8, index: u32, age: f64, u: f64) -> [f64; 3] {
+        let Some(solids) = &self.solids else {
+            return self.free_position(kind, index, age, u);
+        };
+        // Fixed lifetime knots keep contacts stable across seeks and trail samples.
+        // Sweep each chord, including thin obstacles between adjacent knots.
+        let lifetime = f64::from(self.lifetime(kind, index));
+        let mut start = self.free_position(kind, index, 0., 0.);
+        for step in 1..=16 {
+            let fraction = f64::from(step) / 16.;
+            let end = self.free_position(kind, index, lifetime * fraction, fraction);
+            if let Some((t, hit)) = collision_groups::contact(solids, start, end)
+                && f64::from(step - 1) + t <= u * 16.
+            {
+                return hit;
+            }
+            if fraction >= u {
+                break;
+            }
+            start = end;
+        }
+        self.free_position(kind, index, age, u)
+    }
+
+    fn free_position(&self, kind: u8, index: u32, age: f64, u: f64) -> [f64; 3] {
         let mut position = self.base_position(kind, index, age, u);
         let Some(fields) = &self.forces else {
             return position;

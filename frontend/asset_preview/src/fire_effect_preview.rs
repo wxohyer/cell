@@ -1,4 +1,4 @@
-//! 特效文档的可丢弃烟火投影。系统身份决定场的复用，文档的播放头决定目标步。
+//! 特效文档的可丢弃烟火投影。系统身份和发射器集合决定场的复用，文档的播放头决定目标步。
 use crate::particle_editor::{ParticleSelection, ParticleVisibilityFilter};
 use cell_3d::{asset::LocalId, display::QualityProfile, effects::*, runtime::PlaybackGroup};
 use cell_fire::library::{
@@ -220,13 +220,21 @@ impl FireEffectPreview {
     }
 
     pub(super) fn set_warmup(&mut self, index: usize, choice: usize) {
-        if choice < WARMUP.len()
-            && let Some(layer) = self.layers.iter_mut().find(|l| l.index == index)
-            && layer.view.warmup != choice
+        if choice >= WARMUP.len() {
+            return;
+        }
+        let mut changed = false;
+        for layer in self
+            .layers
+            .iter_mut()
+            .filter(|l| l.index == index && l.view.warmup != choice)
         {
+            changed = true;
             layer.view.warmup = choice;
             layer.restart = true;
             layer.checkpoint = None;
+        }
+        if changed {
             self.suspend();
         }
     }
@@ -244,37 +252,48 @@ impl FireEffectPreview {
             QualityProfile::Balanced => "中",
             QualityProfile::Low => "低",
         };
-        let target = layer.target(clock);
-        let warm = u64::from(WARMUP[layer.view.warmup].0);
-        let stage = if warm > 0 && (layer.restart || layer.tick < warm) {
-            "预热"
-        } else if layer.restart || layer.tick != target {
-            "重算"
-        } else {
-            "模拟"
-        };
-        let mut info = format!(
-            "{} · {quality}档 · {stage} {}/{target} 步",
-            DEBUG_FIELDS[layer.view.debug_index].1, layer.tick
-        );
-        if let Some(stats) = layer
-            .gpu
-            .as_ref()
-            .and_then(|(_, gpu)| gpu.stats(&layer.scene))
-        {
+        let layers = self.layers.iter().filter(|l| l.index == index);
+        let count = layers.clone().count();
+        let mut info = String::new();
+        for (i, layer) in layers.enumerate() {
+            if count > 1 {
+                if i > 0 {
+                    info.push('\n');
+                }
+                info.push_str(&format!("第 {} 组 · ", i + 1));
+            }
+            let target = layer.target(clock);
+            let warm = u64::from(WARMUP[layer.view.warmup].0);
+            let stage = if warm > 0 && (layer.restart || layer.tick < warm) {
+                "预热"
+            } else if layer.restart || layer.tick != target {
+                "重算"
+            } else {
+                "模拟"
+            };
             info.push_str(&format!(
-                " · {} 体素{} · {:.1} MiB",
-                stats.active_voxels,
-                if stats.grid_limited {
-                    "（网格受限）"
-                } else {
-                    ""
-                },
-                stats.estimated_memory_bytes as f64 / 1048576.
+                "{} · {quality}档 · {stage} {}/{target} 步",
+                DEBUG_FIELDS[layer.view.debug_index].1, layer.tick
             ));
-        }
-        if let Some(ms) = layer.step_ms {
-            info.push_str(&format!(" · CPU {ms:.2} ms/步"));
+            if let Some(stats) = layer
+                .gpu
+                .as_ref()
+                .and_then(|(_, gpu)| gpu.stats(&layer.scene))
+            {
+                info.push_str(&format!(
+                    " · {} 体素{} · {:.1} MiB",
+                    stats.active_voxels,
+                    if stats.grid_limited {
+                        "（网格受限）"
+                    } else {
+                        ""
+                    },
+                    stats.estimated_memory_bytes as f64 / 1048576.
+                ));
+            }
+            if let Some(ms) = layer.step_ms {
+                info.push_str(&format!(" · CPU {ms:.2} ms/步"));
+            }
         }
         Some(info)
     }
@@ -303,14 +322,19 @@ impl FireEffectPreview {
     }
 
     pub(super) fn toggle_fire_ignition(&mut self, index: usize) -> Result<(), String> {
-        if let Some(layer) = self.layers.iter_mut().find(|layer| layer.index == index) {
+        let mut replacements = Vec::new();
+        for layer in self.layers.iter_mut().filter(|layer| layer.index == index) {
             // 仅切换源，已发射的火焰和烟雾仍可继续流动。再点火会重新触发一次爆发。
-            layer.scene = build_scene_with_ignition(
+            let scene = build_scene_with_ignition(
                 &layer.settings,
                 layer.scene.grid().seed,
                 layer.view.extinguished,
                 layer.wind,
             )?;
+            replacements.push((layer, scene));
+        }
+        for (layer, scene) in replacements {
+            layer.scene = scene;
             layer.checkpoint = None;
             layer.view.extinguished = !layer.view.extinguished;
             layer.view.apply(&mut layer.scene);
@@ -319,23 +343,24 @@ impl FireEffectPreview {
     }
 
     pub(super) fn toggle_fire_bricks(&mut self, index: usize) {
-        if let Some(layer) = self.layers.iter_mut().find(|layer| layer.index == index) {
+        for layer in self.layers.iter_mut().filter(|layer| layer.index == index) {
             layer.view.bricks = !layer.view.bricks;
             layer.view.apply(&mut layer.scene);
         }
     }
 
     pub(super) fn set_debug(&mut self, index: usize, choice: usize) {
-        if choice < DEBUG_FIELDS.len()
-            && let Some(layer) = self.layers.iter_mut().find(|l| l.index == index)
-        {
+        if choice >= DEBUG_FIELDS.len() {
+            return;
+        }
+        for layer in self.layers.iter_mut().filter(|l| l.index == index) {
             layer.view.debug_index = choice;
             layer.view.apply(&mut layer.scene);
         }
     }
 
     pub(super) fn cycle_fire_debug(&mut self, index: usize) {
-        if let Some(layer) = self.layers.iter_mut().find(|layer| layer.index == index) {
+        for layer in self.layers.iter_mut().filter(|layer| layer.index == index) {
             layer.view.debug_index = (layer.view.debug_index + 1) % DEBUG_FIELDS.len();
             layer.view.apply(&mut layer.scene);
         }
@@ -348,51 +373,59 @@ impl FireEffectPreview {
             if !system.enabled {
                 continue;
             }
-            let Some(projected) = asset.projected_fire(index) else {
-                continue;
-            };
-            let settings = projected.as_ref();
-            let local_to_world = asset
-                .anchors
+            // 分组或合并时继承系统视图设置，模拟场只能按发射器集合复用。
+            let view = self
+                .layers
                 .iter()
-                .find(|a| a.id == settings.anchor)
-                .ok_or("烟火锚点不存在")?
-                .preview_transform
-                .matrix();
-            let wind = asset
-                .wind
-                .in_local_space(local_to_world)
-                .map_err(|e| e.to_string())?;
-            let previous = self.layers.iter().find(|layer| layer.id == system.id);
-            let view = previous.map(|layer| layer.view).unwrap_or_default();
-            let reuse = previous.is_some_and(|layer| {
-                layer.scene.grid() == grid(settings, asset.seed)
-                    && layer.settings.grid.max_voxels == settings.grid.max_voxels
-            });
-            let scene = if !reuse
-                || previous.is_some_and(|layer| layer.wind != wind)
-                || previous.is_some_and(|layer| layer.settings.objects != settings.objects)
-            {
-                Some(build_scene_with_ignition(
-                    settings,
-                    asset.seed,
-                    !view.extinguished,
+                .find(|layer| layer.id == system.id)
+                .map(|layer| layer.view)
+                .unwrap_or_default();
+            for projected in asset.projected_fire_groups(index) {
+                let settings = projected.as_ref();
+                let local_to_world = asset
+                    .anchors
+                    .iter()
+                    .find(|a| a.id == settings.anchor)
+                    .ok_or("烟火锚点不存在")?
+                    .preview_transform
+                    .matrix();
+                let wind = asset
+                    .wind
+                    .in_local_space(local_to_world)
+                    .map_err(|e| e.to_string())?;
+                let previous = self.layers.iter().find(|layer| {
+                    layer.id == system.id && layer.settings.same_emitter_set(settings)
+                });
+
+                let reuse = previous.is_some_and(|layer| {
+                    layer.scene.grid() == grid(settings, asset.seed)
+                        && layer.settings.grid.max_voxels == settings.grid.max_voxels
+                });
+                let scene = if !reuse
+                    || previous.is_some_and(|layer| layer.wind != wind)
+                    || previous.is_some_and(|layer| layer.settings.objects != settings.objects)
+                {
+                    Some(build_scene_with_ignition(
+                        settings,
+                        asset.seed,
+                        !view.extinguished,
+                        wind,
+                    )?)
+                } else {
+                    options(settings).validate().map_err(|e| e.to_string())?;
+                    None
+                };
+                updates.push((
+                    index,
+                    system,
+                    projected,
+                    reuse,
+                    scene,
+                    view,
+                    local_to_world,
                     wind,
-                )?)
-            } else {
-                options(settings).validate().map_err(|e| e.to_string())?;
-                None
-            };
-            updates.push((
-                index,
-                system,
-                projected,
-                reuse,
-                scene,
-                view,
-                local_to_world,
-                wind,
-            ));
+                ));
+            }
         }
 
         let mut layers = Vec::with_capacity(updates.len());
@@ -402,7 +435,9 @@ impl FireEffectPreview {
                 let slot = self
                     .layers
                     .iter()
-                    .position(|layer| layer.id == system.id)
+                    .position(|layer| {
+                        layer.id == system.id && layer.settings.same_emitter_set(settings)
+                    })
                     .unwrap();
                 let mut layer = self.layers.swap_remove(slot);
                 if layer.settings != *settings
@@ -613,7 +648,11 @@ impl FireEffectPreview {
     }
 
     pub(super) fn status(&self) -> String {
-        let count = self.layers.iter().filter(|layer| layer.visible).count();
+        let count = self
+            .layers
+            .chunk_by(|a, b| a.index == b.index)
+            .filter(|group| group[0].visible)
+            .count();
         if count == 0 {
             return String::new();
         }
@@ -902,5 +941,83 @@ mod tests {
             preview.cycle_fire_debug(1);
         }
         assert_eq!(preview.fire_view_state(1), Some((false, true, "正常")));
+    }
+
+    #[test]
+    fn collider_groups_share_view_controls_but_reuse_only_matching_emitter_fields() {
+        let mut asset = ops::ParticlePreset::Fountain.build("独立碰撞预览");
+        let index = ops::add_system(&mut asset, ops::SystemTemplate::FireSimulation).unwrap();
+        let collider = ops::add_collider(&mut asset, true).unwrap();
+        let system = &mut asset.systems[index];
+        let id = system.id.clone();
+        let fire = system.fire_mut().unwrap();
+        let mut second = fire.objects[0].clone();
+        second.id = LocalId::new("second_emitter").unwrap();
+        second.name = "另一个发射器".to_string();
+        let target = ForceEmitter::Fire {
+            system: id,
+            object: second.id.clone(),
+        };
+        fire.objects.push(second);
+        let mut preview = FireEffectPreview::default();
+        preview.update(&asset).unwrap();
+        assert_eq!(preview.layers.len(), 1);
+        preview.set_warmup(index, 1);
+        preview.set_debug(index, 2);
+        preview.toggle_fire_bricks(index);
+        preview.toggle_fire_ignition(index).unwrap();
+        asset
+            .set_collider_selected(collider, target.clone(), true)
+            .unwrap();
+        preview.update(&asset).unwrap();
+        assert_eq!(preview.layers.len(), 2);
+        assert!(preview.status().contains("1 个烟火模拟"));
+        for layer in &preview.layers {
+            assert!(layer.view.bricks && layer.view.extinguished);
+            assert_eq!((layer.view.warmup, layer.view.debug_index), (1, 2));
+        }
+        preview.toggle_fire_bricks(index);
+        preview.toggle_fire_ignition(index).unwrap();
+        preview.set_debug(index, 3);
+        preview.cycle_fire_debug(index);
+        preview.set_warmup(index, 2);
+        for layer in &mut preview.layers {
+            assert!(!layer.view.bricks && !layer.view.extinguished);
+            assert_eq!((layer.view.warmup, layer.view.debug_index), (2, 4));
+            assert!(layer.restart);
+            layer.tick = if layer
+                .settings
+                .objects
+                .iter()
+                .any(|o| matches!(&o.kind, FireObjectKind::Collider(_)))
+            {
+                12
+            } else {
+                5
+            };
+        }
+        preview.layers.reverse();
+        preview.update(&asset).unwrap();
+        let mut ticks = Vec::new();
+        for layer in &preview.layers {
+            ticks.push(layer.tick);
+            assert_eq!(
+                layer.tick == 12,
+                layer
+                    .settings
+                    .objects
+                    .iter()
+                    .any(|o| matches!(&o.kind, FireObjectKind::Collider(_)))
+            );
+        }
+        ticks.sort_unstable();
+        assert_eq!(ticks, vec![5, 12]);
+        asset
+            .set_collider_selected(collider, target, false)
+            .unwrap();
+        preview.update(&asset).unwrap();
+        assert_eq!(preview.layers.len(), 1);
+        assert_eq!(preview.layers[0].tick, 0);
+        assert_eq!(preview.layers[0].view.warmup, 2);
     }
 }

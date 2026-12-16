@@ -49,6 +49,7 @@ fn asset() -> EffectAsset {
             .collect(),
         force_fields: Vec::new(),
         colliders: Vec::new(),
+        collider_bindings: Vec::new(),
         paths: vec![EffectPath {
             transform: EffectTransform::default(),
             curve: None,
@@ -446,4 +447,12 @@ fn heap_accounting_charges_reserved_nested_buffers_after_clear() {
     draw.flows[0].nodes.clear();
     draw.occluders[0].profile.clear();
     assert_eq!(draw.direct_heap_bytes().unwrap(), reserved);
+}
+
+#[test]
+fn delete_resource_preserves_volume_mask() {
+    let mut effect = asset();
+    let before = effect.clone();
+    assert!(ops::delete_resource(&mut effect, 0).is_err());
+    assert_eq!(effect, before);
 }

@@ -118,10 +118,10 @@ impl EffectAsset {
         result
     }
 
-    pub(super) fn copy_force_target(&mut self, old: &ForceEmitter, new: ForceEmitter) {
-        for field in &mut self.force_fields {
-            if field.emitters.contains(old) {
-                field.emitters.push(new.clone());
+    pub(super) fn copy_emitter_target(&mut self, old: &ForceEmitter, new: ForceEmitter) {
+        for targets in self.emitter_lists_mut() {
+            if targets.contains(old) {
+                targets.push(new.clone());
             }
         }
     }

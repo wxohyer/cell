@@ -92,10 +92,10 @@ impl FireRayBudget {
 }
 
 /// Dynamic simulation/emitter parameter changes hot-update the live field in place
-/// without rebuilding the sparse voxel grid. Only grid topology or seed changes rebuild.
+/// without rebuilding the sparse voxel grid. Grid topology, seed or emitter membership changes rebuild the field.
 fn same_field(a: &FireDraw, b: &FireDraw) -> bool {
     std::sync::Arc::ptr_eq(&a.definition, &b.definition)
-        || a.definition.grid == b.definition.grid
+        || (a.definition.grid == b.definition.grid && a.definition.same_emitter_set(&b.definition))
 }
 
 /// Per-field fixed-step origin. Only a presentation receipt can rebase an

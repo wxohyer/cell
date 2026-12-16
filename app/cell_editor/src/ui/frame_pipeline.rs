@@ -426,7 +426,13 @@ impl CellEditor {
             self.refresh_scene_ui();
         }
         let focused = self.declarative.runtime().scene().focused_widget();
-        if self.delete_requested(input)
+        let delete = self.delete_requested(input) && focused.is_some();
+        let particle_delete = delete
+            && !input.cancel_requested()
+            && input.window_focused() != Some(false)
+            && self.handle_particle_delete();
+        if delete
+            && !particle_delete
             && self.author_target().is_none()
             && self.editor_documents.scene_curve_control_mode().is_none()
             && focused
@@ -438,7 +444,7 @@ impl CellEditor {
             Some(ProjectBrowserShortcut::Rename)
         } else if self.duplicate_requested(input) {
             Some(ProjectBrowserShortcut::Duplicate)
-        } else if self.delete_requested(input) {
+        } else if self.delete_requested(input) && !particle_delete {
             Some(ProjectBrowserShortcut::Delete)
         } else {
             None

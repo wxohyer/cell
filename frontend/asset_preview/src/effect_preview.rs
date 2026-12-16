@@ -1,4 +1,5 @@
 //! 窗口持有的不可变特效资源与采样帧组合。
+mod model_pick;
 use crate::fire_effect_preview::{FireEffectPreview, MAX_SIZE};
 use crate::particle_editor::{
     ParticleSelection, ParticleTransformTarget, ParticleVisibilityFilter,
@@ -65,6 +66,7 @@ pub struct EffectPreview {
     references: Vec<ModelProjection>,
     reference_poses: Vec<ReferencePose>,
     references_dirty: bool,
+    drawn_camera: Option<(cell_3d::picking::PickCamera, [f32; 2])>,
     program: Option<EffectProgram>,
     spatial_draft: Option<EffectProgram>,
     resources: EffectRenderResources,
@@ -119,6 +121,7 @@ impl Default for EffectPreview {
             references: Vec::new(),
             reference_poses: Vec::new(),
             references_dirty: false,
+            drawn_camera: None,
             program: None,
             spatial_draft: None,
             resources: Default::default(),
@@ -185,6 +188,7 @@ impl EffectPreview {
         self.source = None;
         self.sampled = None;
         self.candidate_key = None;
+        self.drawn_camera = None;
         self.references.clear();
         self.reference_poses.clear();
         self.references_dirty = false;
@@ -371,15 +375,6 @@ impl EffectPreview {
             .effects
             .get(&snapshot.root)
             .ok_or("特效描述不在授权快照中")?;
-        let program = asset.compile().map_err(|e| e.to_string())?;
-        let resources = build_render_resources(
-            asset,
-            |r| resolve(r, &snapshot.current_versions),
-            |v| snapshot.textures.get(&v).map(AsRef::as_ref),
-            |v| snapshot.models.get(&v).map(AsRef::as_ref),
-            |b| snapshot.blocks.get(&b.blob).map(AsRef::as_ref),
-            &snapshot.prepared,
-        )?;
         let metadata = (
             f64::from(asset.duration_ticks) / 120.,
             asset.play_mode == PlayMode::Periodic,
@@ -394,6 +389,27 @@ impl EffectPreview {
         {
             self.clear_resources();
         }
+        self.install_authorized_asset(&snapshot, asset)?;
+        self.candidate_key = None;
+        self.source = Some(snapshot);
+        self.builtin_author = None;
+        Ok(metadata)
+    }
+
+    fn install_authorized_asset(
+        &mut self,
+        snapshot: &AssetResourceSnapshot,
+        asset: &EffectAsset,
+    ) -> Result<(), String> {
+        let program = asset.compile().map_err(|e| e.to_string())?;
+        let resources = build_render_resources(
+            asset,
+            |r| resolve(r, &snapshot.current_versions),
+            |v| snapshot.textures.get(&v).map(AsRef::as_ref),
+            |v| snapshot.models.get(&v).map(AsRef::as_ref),
+            |b| snapshot.blocks.get(&b.blob).map(AsRef::as_ref),
+            &snapshot.prepared,
+        )?;
         // Slots used by a surface already draw through the effect renderer.
         // Only unbound model slots are editor reference geometry.
         let mut references = Vec::<ModelProjection>::new();
@@ -431,25 +447,21 @@ impl EffectPreview {
             });
             references.push(projection);
         }
-        if !self.references.is_empty() || !references.is_empty() {
-            self.gpu = None;
-        }
-        self.references = references;
-        self.reference_poses = poses;
-        self.install_program(program, Some(resources))?;
-        self.candidate_key = None;
-        self.source = Some(snapshot);
-        self.builtin_author = None;
-        Ok(metadata)
+        self.install_program(program, Some(resources), Some((references, poses)))
+    }
+
+    // A draft can remove slots, but cannot acquire a new dependency, change a pin
+    // or reorder the saved slots. The complete source remains available for undo.
+    fn authorized_resource_subset(saved: &EffectAsset, candidate: &EffectAsset) -> bool {
+        let mut slots = saved.resources.iter();
+        candidate.resources.iter().all(|slot| {
+            slots.any(|s| s.id == slot.id && s.kind == slot.kind && s.source == slot.source)
+        })
     }
 
     pub(super) fn same_resource_bindings(saved: &EffectAsset, candidate: &EffectAsset) -> bool {
         saved.resources.len() == candidate.resources.len()
-            && saved
-                .resources
-                .iter()
-                .zip(&candidate.resources)
-                .all(|(a, b)| a.id == b.id && a.kind == b.kind && a.source == b.source)
+            && Self::authorized_resource_subset(saved, candidate)
     }
 
     // Always derive from the original pose to avoid drift during long drags and cancellation.
@@ -477,6 +489,7 @@ impl EffectPreview {
                 .bounds
                 .map(|bounds| transformed_bounds(bounds, transform.matrix()));
             pose.transform = transform;
+            self.drawn_camera = None;
             self.references_dirty = true;
         }
     }
@@ -517,12 +530,6 @@ impl EffectPreview {
             .validate_committed()
             .map_err(|error| error.to_string())?;
         let program = asset.compile().map_err(|error| error.to_string())?;
-        if !self.references.is_empty() {
-            self.references.clear();
-            self.reference_poses.clear();
-            self.references_dirty = false;
-            self.gpu = None;
-        }
         let reuse_resources = self.builtin_author.is_some()
             && self
                 .asset()
@@ -539,13 +546,14 @@ impl EffectPreview {
                 &Default::default(),
             )?)
         };
-        self.install_program(program, resources)
+        self.install_program(program, resources, Some(Default::default()))
     }
 
     fn install_program(
         &mut self,
         program: EffectProgram,
         resources: Option<EffectRenderResources>,
+        references: Option<(Vec<ModelProjection>, Vec<ReferencePose>)>,
     ) -> Result<(), String> {
         let bounds = program_bounds(&program, resources.as_ref().unwrap_or(&self.resources))?;
         let asset = program.asset();
@@ -556,6 +564,15 @@ impl EffectPreview {
         self.spatial_draft = None;
         self.fit_requested |=
             self.bounds.is_none() && bounds.is_some() || !had_fire && self.fire.is_active();
+        if let Some((models, poses)) = references {
+            if !self.references.is_empty() || !models.is_empty() {
+                self.gpu = None;
+            }
+            self.drawn_camera = None;
+            self.references_dirty = false;
+            self.references = models;
+            self.reference_poses = poses;
+        }
         self.program = Some(program);
         self.refresh_reference_transforms();
         if let Some(resources) = resources {
@@ -578,7 +595,11 @@ impl EffectPreview {
         candidate: &EffectAsset,
     ) -> Result<(), String> {
         let key = (version, generation);
-        if self.candidate_key == Some(key) {
+        if self.candidate_key == Some(key)
+            && self
+                .asset()
+                .is_some_and(|active| Self::same_resource_bindings(active, candidate))
+        {
             return Ok(());
         }
         if self.builtin_author == Some(version) {
@@ -599,11 +620,19 @@ impl EffectPreview {
             .effects
             .get(&source.root)
             .ok_or("Effect 预览缺少已授权来源")?;
-        if !Self::same_resource_bindings(saved, candidate) {
+        if !Self::authorized_resource_subset(saved, candidate) {
             return Err("Effect 资源引用已改变，等待重新授权加载；未套用旧纹理".into());
         }
-        let program = candidate.compile().map_err(|e| e.to_string())?;
-        self.install_program(program, None)?;
+        if self
+            .asset()
+            .is_some_and(|active| Self::same_resource_bindings(active, candidate))
+        {
+            let program = candidate.compile().map_err(|e| e.to_string())?;
+            self.install_program(program, None, None)?;
+        } else {
+            let snapshot = Arc::clone(source);
+            self.install_authorized_asset(&snapshot, candidate)?;
+        }
         self.candidate_key = Some(key);
         Ok(())
     }
@@ -700,6 +729,21 @@ impl EffectPreview {
             ..Default::default()
         }
     }
+    pub(super) fn pick_wire(&self, position: Vec2, size: Vec2) -> Option<usize> {
+        if !self.guides {
+            return None;
+        }
+        let program = self.spatial_draft.as_ref().or(self.program.as_ref())?;
+        crate::particle_editor::collider_wire::pick_collider_wire(
+            program.asset(),
+            &self.selected,
+            &self.visibility,
+            self.orbit.camera(size).ok()?,
+            size,
+            position,
+        )
+    }
+
     fn curve_mesh(
         state: Option<&(ParticleTransformTarget, Option<Vec2>)>,
         program: Option<&EffectProgram>,
@@ -752,6 +796,7 @@ impl EffectPreview {
         if let Some(gpu) = &mut self.gpu {
             gpu.fluid.mark_encoded(false);
         }
+        self.drawn_camera = None;
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. {
             return Ok(());
@@ -876,15 +921,33 @@ impl EffectPreview {
             camera,
             size,
         );
-        let editor = curve_mesh
-            .as_ref()
-            .or(move_mesh.as_ref())
-            .filter(|mesh| !mesh.vertices.is_empty())
-            .map(|mesh| StaticEditorOverlay {
-                transforms: &transforms,
-                highlights: None,
-                gizmo: Some(mesh),
-            });
+        // Draw object wires first. Preserve the complete active tool even at the
+        // overlay budget, and never submit an incomplete triangle.
+        let mut overlay = GizmoMesh::default();
+        if self.guides
+            && let Some(program) = self.spatial_draft.as_ref().or(self.program.as_ref())
+        {
+            crate::particle_editor::collider_wire::append_collider_wire(
+                &mut overlay,
+                program.asset(),
+                &self.selected,
+                &self.visibility,
+                camera,
+                size,
+                palette,
+            );
+        }
+        if let Some(mut handles) = curve_mesh.or(move_mesh) {
+            overlay
+                .vertices
+                .truncate(MAX_GIZMO_VERTICES.saturating_sub(handles.vertices.len()));
+            overlay.vertices.append(&mut handles.vertices);
+        }
+        let editor = (!overlay.vertices.is_empty()).then_some(StaticEditorOverlay {
+            transforms: &transforms,
+            highlights: None,
+            gizmo: Some(&overlay),
+        });
         let environment = (self.ground || editor.is_some()).then(|| {
             let mut e = StaticEnvironment::editor(size, self.orbit.distance());
             e.sky = false;
@@ -1044,6 +1107,15 @@ impl EffectPreview {
             gpu.runtime_fire.mark_encoded(result.is_ok());
         }
         gpu.fluid.mark_encoded(result.is_ok());
+        if result.is_ok() && !self.references.is_empty() {
+            self.drawn_camera = Some((
+                cell_3d::picking::PickCamera {
+                    view_projection: camera.view_projection,
+                    origin: camera.origin,
+                },
+                [size.x, size.y],
+            ));
+        }
         self.playback.encoded = result.is_ok() && (self.fire.is_active() || fluid);
         if !self.playback.encoded {
             self.playback = Default::default();

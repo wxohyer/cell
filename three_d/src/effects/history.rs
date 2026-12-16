@@ -188,7 +188,8 @@ pub fn diff_effect_assets(before: &EffectAsset, after: &EffectAsset) -> EffectAs
         // Emitter edits have their own summary. Compare the parent and order of
         // surviving emitters so a move cannot disappear from the structural diff.
         forces_changed: before.force_fields != after.force_fields,
-        colliders_changed: before.colliders != after.colliders,
+        colliders_changed: before.colliders != after.colliders
+            || before.collider_bindings != after.collider_bindings,
         systems_changed: before.systems.len() != after.systems.len()
             || before.systems.iter().zip(&after.systems).any(|(a, b)| {
                 a.id != b.id

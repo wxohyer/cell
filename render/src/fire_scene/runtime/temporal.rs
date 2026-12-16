@@ -110,7 +110,12 @@ impl Frame {
         self.stats
             .layers
             .iter()
-            .position(|s| s.instance == layer.instance && s.system == layer.draw.system)
+            .zip(&self.records)
+            .position(|(s, r)| {
+                s.instance == layer.instance
+                    && s.system == layer.draw.system
+                    && r.draw.definition.same_emitter_set(&layer.draw.definition)
+            })
     }
 
     fn find(&self, layer: &Layer) -> Option<(&Record, &FireLayerStats)> {
@@ -141,11 +146,16 @@ impl Frame {
         }
         let mut moving = self.camera != previous.camera;
         for (r, s) in self.records.iter().zip(&self.stats.layers) {
-            let Some((last, old)) = previous
-                .records
-                .iter()
-                .zip(&previous.stats.layers)
-                .find(|(_, old)| old.system == s.system && old.instance == s.instance)
+            let Some((last, old)) =
+                previous
+                    .records
+                    .iter()
+                    .zip(&previous.stats.layers)
+                    .find(|(record, old)| {
+                        old.system == s.system
+                            && old.instance == s.instance
+                            && record.draw.definition.same_emitter_set(&r.draw.definition)
+                    })
             else {
                 return Some("topology");
             };
@@ -567,12 +577,8 @@ impl History {
                 if !l.draw.particle_tracks.is_empty() {
                     bytes += cell_fire::engine::sparse_fluid::particle_advection::MAX_GPU_BYTES;
                 }
-                if let Some(s) = frame
-                    .stats
-                    .layers
-                    .iter_mut()
-                    .find(|s| s.instance == l.instance && s.system == l.draw.system)
-                {
+                if let Some(index) = frame.index(l) {
+                    let s = &mut frame.stats.layers[index];
                     s.active_bricks =
                         stats.active_voxels / (l.scene.grid().brick_size as u64).pow(3);
                     s.grid_limited = stats.grid_limited;

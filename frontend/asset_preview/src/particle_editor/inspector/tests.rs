@@ -666,3 +666,244 @@ fn independent_colliders_edit_duplicate_delete_and_reopen_without_a_fire_system(
         document
     );
 }
+
+#[test]
+fn collider_checkboxes_preserve_disabled_resources_and_support_burst_emitters() {
+    use cell_3d::effects::ForceEmitter;
+    let (mut ui, mut panel) = inspector();
+    assert!(panel.create_force(&mut ui, 0));
+    assert!(panel.create_collider(&mut ui, false));
+    assert!(panel.create_collider(&mut ui, true));
+    assert!(panel.collider_checkbox(0).is_none());
+    panel.set_selected(&mut ui, ParticleSelection::Emitter(0));
+    assert!(panel.collider_checkbox(2).is_none());
+    let toggle = |ui: &mut DeclarativeUi, panel: &mut ParticleInspector, index, checked| {
+        let id = panel.collider_checkbox(index).unwrap();
+        panel.action(
+            ui,
+            &UiAction::new(id, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(checked)),
+        );
+    };
+    let state = |ui: &DeclarativeUi, panel: &ParticleInspector, index| {
+        ui.runtime()
+            .scene()
+            .with_widget(panel.collider_checkbox(index).unwrap(), |w| {
+                let cb = w.as_any().downcast_ref::<eui::Checkbox>().unwrap();
+                (
+                    cb.is_checked(),
+                    cb.is_enabled(),
+                    cb.label().contains("已停用"),
+                )
+            })
+            .unwrap()
+    };
+    for index in 0..2 {
+        toggle(&mut ui, &mut panel, index, true);
+    }
+    panel.set_selected(&mut ui, ParticleSelection::Collider(1));
+    panel.action(
+        &mut ui,
+        &UiAction::new(panel.systems.enabled, UiActionKind::ValueChanged)
+            .with_value(UiActionValue::Bool(false)),
+    );
+    panel.set_selected(&mut ui, ParticleSelection::Emitter(0));
+    assert_eq!(state(&ui, &panel, 1), (true, true, true));
+    let asset = panel.draft().unwrap();
+    let particle = ForceEmitter::Particle(asset.emitter(0).unwrap().id.clone());
+    assert!(asset.collider_selected(0, &particle));
+    assert!(asset.collider_selected(1, &particle));
+    assert!(asset.force_fields[0].emitters.is_empty());
+    assert!(panel.add_system(&mut ui, ops::SystemTemplate::FireSimulation));
+    let ParticleSelection::System(i) = *panel.selected() else {
+        panic!()
+    };
+    panel.set_selected(&mut ui, ParticleSelection::FireObject(i, 0));
+    assert_eq!(state(&ui, &panel, 0), (false, true, false));
+    toggle(&mut ui, &mut panel, 0, true);
+    select(&mut ui, &mut panel, Control::Mode, 1);
+    assert_eq!(state(&ui, &panel, 0), (true, true, false));
+    toggle(&mut ui, &mut panel, 1, true);
+    let asset = panel.draft().unwrap();
+    let system = &asset.systems[i];
+    let fire = ForceEmitter::Fire {
+        system: system.id.clone(),
+        object: system.fire().unwrap().objects[0].id.clone(),
+    };
+    assert!(asset.collider_selected(0, &fire));
+    assert!(asset.collider_selected(1, &fire));
+    let doc = AssetDocument::new(AssetData::Effect(asset.clone()));
+    assert_eq!(AssetDocument::decode(&doc.encode().unwrap()).unwrap(), doc);
+    toggle(&mut ui, &mut panel, 0, false);
+    assert!(!panel.draft().unwrap().collider_selected(0, &fire));
+    assert!(panel.draft().unwrap().collider_selected(0, &particle));
+    assert!(panel.undo(&mut ui));
+    assert!(panel.draft().unwrap().collider_selected(0, &fire));
+    assert!(panel.redo(&mut ui));
+    assert!(!panel.draft().unwrap().collider_selected(0, &fire));
+}
+
+#[test]
+fn model_transform_fields_share_viewport_draft_and_history() {
+    use cell_3d::asset::{AssetRef, LocalId};
+    use cell_3d::effects::{EffectResource, EffectResourceSource};
+    let (mut ui, mut panel) = inspector();
+    let draft = panel.draft.as_mut().unwrap();
+    let index = draft.resources.len();
+    draft.resources.push(EffectResource {
+        id: LocalId::new("reference_box").unwrap(),
+        kind: ResourceKind::Model,
+        source: EffectResourceSource::Asset(AssetRef {
+            asset: SystemIdGenerator.generate(),
+            revision: None,
+        }),
+        preview_transform: None,
+    });
+    panel.mark_dirty();
+    panel.set_selected(&mut ui, ParticleSelection::Resource(index));
+    assert_eq!(panel.read_number(NumField::ModelScale(1)), Some(1.));
+    let target = panel.model_reference().unwrap();
+    for (field, value) in [
+        (NumField::ModelPosition(1), 1.75),
+        (NumField::ModelRotation(1), 120.),
+        (NumField::ModelScale(0), 0.4),
+    ] {
+        let id = panel.number_widget(field);
+        panel.action(&mut ui, &UiAction::new(id, UiActionKind::EditStarted));
+        panel.action(
+            &mut ui,
+            &UiAction::new(id, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Number(value * 0.9)),
+        );
+        assert!(panel.transform_source().is_none());
+        panel.action(
+            &mut ui,
+            &UiAction::new(id, UiActionKind::EditConfirmed)
+                .with_value(UiActionValue::Number(value)),
+        );
+    }
+    let (version, lease, asset, _) = panel.transform_source().unwrap();
+    let (mut pose, _) = target.pose(asset).unwrap();
+    assert_eq!(pose.translation, [0., 1.75, 0.]);
+    assert_eq!(pose.scale, [0.4, 1., 1.]);
+    assert_eq!(
+        pose.rotation,
+        math::core::quaternion_from_euler_xyz_f64([0., 120_f64.to_radians(), 0.]).unwrap()
+    );
+    let mut next = asset.clone();
+    pose.translation[2] = 6.;
+    assert!(target.write_pose(&mut next, pose));
+    assert!(matches!(
+        panel.submit_spatial_edit(&mut ui, version, lease, &next),
+        Ok(Some(EffectAuthorDecision::Updated))
+    ));
+    assert_eq!(panel.read_number(NumField::ModelPosition(2)), Some(6.));
+    assert!(panel.undo(&mut ui));
+    assert_eq!(panel.read_number(NumField::ModelPosition(2)), Some(0.));
+    assert!(panel.undo(&mut ui));
+    assert_eq!(panel.read_number(NumField::ModelScale(0)), Some(1.));
+    assert!(panel.redo(&mut ui));
+    assert_eq!(panel.read_number(NumField::ModelScale(0)), Some(0.4));
+    panel.set_selected(&mut ui, ParticleSelection::Resource(0));
+    assert!(panel.model_reference().is_none());
+    assert_eq!(panel.read_number(NumField::ModelPosition(1)), None);
+    assert!(!panel.write_number(NumField::ModelScale(0), 1.).unwrap());
+}
+
+#[test]
+fn delete_selection_protects_shared_slots_and_uses_one_undo_per_object() {
+    use ParticleSelection::*;
+    use cell_3d::asset::{AssetRef, LocalId};
+    use cell_3d::effects::{EffectResource, EffectResourceSource};
+    let (mut ui, mut panel) = inspector();
+    let initial = panel.draft().unwrap().clone();
+    for selection in [
+        Global,
+        ForceField,
+        CurveFolder,
+        ColliderFolder,
+        Resource(0),
+        Anchor(0),
+    ] {
+        panel.set_selected(&mut ui, selection);
+        assert!(!panel.delete_selection(&mut ui));
+        assert_eq!(panel.draft(), Some(&initial));
+    }
+    assert!(!panel.has_unconfirmed_draft());
+    for kind in [ResourceKind::Model, ResourceKind::Texture] {
+        let draft = panel.draft.as_mut().unwrap();
+        let index = draft.resources.len();
+        draft.resources.push(EffectResource {
+            id: LocalId::new(&format!("unused_{index}")).unwrap(),
+            kind,
+            source: EffectResourceSource::Asset(AssetRef {
+                asset: SystemIdGenerator.generate(),
+                revision: None,
+            }),
+            preview_transform: None,
+        });
+        panel.mark_dirty();
+        panel.set_selected(&mut ui, Resource(index));
+        let before = panel.draft().unwrap().clone();
+        assert!(panel.delete_selection(&mut ui));
+        assert_eq!(panel.draft().unwrap().resources.len(), index);
+        assert_eq!(panel.selected(), &Global);
+        assert!(!panel.delete_selection(&mut ui));
+        assert!(panel.undo(&mut ui));
+        assert_eq!(panel.draft(), Some(&before));
+    }
+    assert!(panel.create_collider(&mut ui, true));
+    assert!(panel.create_force(&mut ui, 0));
+    assert!(panel.add_system(&mut ui, ops::SystemTemplate::FireSimulation));
+    for selection in [
+        Force(0),
+        Collider(0),
+        FireObject(1, 0),
+        System(1),
+        Emitter(0),
+    ] {
+        panel.set_selected(&mut ui, selection);
+        let before = panel.draft().unwrap().clone();
+        assert!(panel.delete_selection(&mut ui));
+        assert_ne!(panel.draft(), Some(&before));
+        panel.draft().unwrap().validate().unwrap();
+        assert!(panel.undo(&mut ui));
+        assert_eq!(panel.draft(), Some(&before));
+    }
+    panel.set_selected(&mut ui, Emitter(0));
+    panel.writable = false;
+    assert!(!panel.delete_selection(&mut ui));
+    assert_eq!(panel.draft().unwrap().emitter_count(), 1);
+}
+
+#[test]
+fn delete_in_curve_edit_mode_removes_only_one_vertex_and_preserves_minimum() {
+    let (mut ui, mut panel) = inspector();
+    assert!(panel.add_scene_path(&mut ui, true));
+    let before = panel.draft().unwrap().clone();
+    assert!(panel.toggle_path_edit_mode(&mut ui));
+    let ids = |asset: &EffectAsset| {
+        asset.paths[0].curve.as_ref().unwrap().splines[0]
+            .points
+            .iter()
+            .map(|p| p.id)
+            .collect::<Vec<_>>()
+    };
+    let mut expected = ids(&before);
+    expected.remove(1);
+    panel.select_path_point(&mut ui, 1, 0);
+    assert!(panel.delete_selection(&mut ui));
+    assert!(panel.path_edit_mode());
+    assert_eq!(ids(panel.draft().unwrap()), expected);
+    assert!(panel.undo(&mut ui));
+    assert_eq!(panel.draft(), Some(&before));
+    while ids(panel.draft().unwrap()).len() > 2 {
+        assert!(panel.delete_selection(&mut ui));
+    }
+    let minimal = panel.draft().unwrap().clone();
+    assert!(!panel.delete_selection(&mut ui));
+    assert_eq!(panel.draft(), Some(&minimal));
+    assert!(panel.toggle_path_edit_mode(&mut ui));
+    assert!(panel.delete_selection(&mut ui));
+    assert!(panel.draft().unwrap().paths.is_empty());
+    assert_eq!(panel.selected(), &ParticleSelection::CurveFolder);
+}

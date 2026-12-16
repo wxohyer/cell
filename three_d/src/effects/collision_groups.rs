@@ -1,0 +1,305 @@
+//! One smoke grid can only have one solid mask. Keep distinct selections in
+//! separate grids without changing the system IDs used by playback controls.
+use super::*;
+use crate::asset::{AssetError, AssetResult};
+use math::core::{Affine3d, quaternion_from_euler_xyz_f64};
+use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
+
+impl FireSimulationDefinition {
+    pub fn same_emitter_set(&self, other: &Self) -> bool {
+        fn sources(sim: &FireSimulationDefinition) -> impl Iterator<Item = &LocalId> {
+            sim.objects
+                .iter()
+                .filter(|o| matches!(o.kind, FireObjectKind::Emitter(_)))
+                .map(|o| &o.id)
+        }
+        sources(self).count() == sources(other).count()
+            && sources(self).all(|id| sources(other).any(|candidate| candidate == id))
+    }
+}
+
+impl EffectAsset {
+    pub(super) fn validate_collision_groups(&self) -> AssetResult<()> {
+        let mut count = 0;
+        for i in 0..self.systems.len() {
+            let layers = self.projected_fire_groups(i);
+            count += layers.len();
+            if count > MAX_FIRE_SYSTEMS {
+                return Err(AssetError::Invalid(
+                    "烟火碰撞组合超出流场数量上限，请合并发射器的碰撞选择",
+                ));
+            }
+            for layer in layers {
+                if let Cow::Owned(sim) = layer {
+                    sim.validate()?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn projected_fire_groups(&self, index: usize) -> Vec<Cow<'_, FireSimulationDefinition>> {
+        let Some(source) = self.projected_fire(index) else {
+            return vec![];
+        };
+        let system = &self.systems[index].id;
+        let mut groups = BTreeMap::<Vec<usize>, Vec<&LocalId>>::new();
+        for obj in &source.objects {
+            if matches!(obj.kind, FireObjectKind::Emitter(_)) {
+                let target = ForceEmitter::Fire {
+                    system: system.clone(),
+                    object: obj.id.clone(),
+                };
+                let selected = self
+                    .colliders
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, c)| {
+                        (c.enabled && self.collider_selected(i, &target)).then_some(i)
+                    })
+                    .collect();
+                groups.entry(selected).or_default().push(&obj.id);
+            }
+        }
+        if groups.keys().all(Vec::is_empty) {
+            return vec![source];
+        }
+        groups
+            .into_iter()
+            .map(|(selected, ids)| {
+                let mut layer = source.as_ref().clone();
+                layer.objects.retain_mut(|obj| match &mut obj.kind {
+                    FireObjectKind::Emitter(_) => ids.contains(&&obj.id),
+                    FireObjectKind::Force(FireForce {
+                        targets: Some(targets),
+                        ..
+                    }) => {
+                        targets.retain(|id| ids.contains(&id));
+                        !targets.is_empty()
+                    }
+                    _ => true,
+                });
+                for i in selected {
+                    let mut collider = self.colliders[i].clone();
+                    if layer.objects.iter().any(|o| o.id == collider.id) {
+                        collider.id = ops::next_unique_local_id(
+                            "effect_collider",
+                            layer.objects.iter().map(|o| &o.id),
+                        );
+                    }
+                    layer.objects.push(collider);
+                }
+                Cow::Owned(layer)
+            })
+            .collect()
+    }
+
+    pub(super) fn particle_solids(&self) -> BTreeMap<LocalId, Arc<[Solid]>> {
+        let mut result = BTreeMap::<LocalId, Vec<Solid>>::new();
+        for binding in &self.collider_bindings {
+            let Some(obj) = self
+                .colliders
+                .iter()
+                .find(|o| o.enabled && o.id == binding.collider)
+            else {
+                continue;
+            };
+            let FireObjectKind::Collider(c) = obj.kind else {
+                continue;
+            };
+            let solid = Solid::new(c);
+            for target in &binding.emitters {
+                if let ForceEmitter::Particle(id) = target {
+                    result.entry(id.clone()).or_default().push(solid);
+                }
+            }
+        }
+        result.into_iter().map(|(id, v)| (id, v.into())).collect()
+    }
+}
+
+// Transform to a unit sphere or [-1,1] box once per compiled binding.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Solid {
+    local: Affine3d,
+    sphere: bool,
+}
+
+impl Solid {
+    fn new(c: FireCollider) -> Self {
+        let scale = match c.shape {
+            FireColliderShape::Sphere { radius } => [radius as f64; 3],
+            FireColliderShape::Box { size } => size.map(|v| v as f64 * 0.5),
+        };
+        let rotation =
+            quaternion_from_euler_xyz_f64(c.rotation.map(|r| f64::from(r).to_radians())).unwrap();
+        let pose =
+            Affine3d::from_scale_rotation_translation(scale, rotation, c.position.map(f64::from));
+        Self {
+            local: pose.try_inverse().unwrap(),
+            sphere: matches!(c.shape, FireColliderShape::Sphere { .. }),
+        }
+    }
+
+    // First entering fraction. A particle born inside may exit freely.
+    fn entry(&self, start: [f64; 3], end: [f64; 3]) -> Option<f64> {
+        let p = self.local.transform_point(start);
+        let d = self
+            .local
+            .transform_vector(std::array::from_fn(|i| end[i] - start[i]));
+        if self.sphere {
+            let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            let b = dot(p, d);
+            let c = dot(p, p) - 1.;
+            let disc = b * b - dot(d, d) * c;
+            if b >= 0. || c < 0. || disc < 0. {
+                return None;
+            }
+            let t = c / (-b + disc.sqrt());
+            return (t <= 1.).then_some(t);
+        }
+        let (mut near, mut far) = (f64::NEG_INFINITY, 1_f64);
+        for i in 0..3 {
+            if d[i] == 0. {
+                if p[i].abs() > 1. {
+                    return None;
+                }
+                continue;
+            }
+            let a = (-1. - p[i]) / d[i];
+            let b = (1. - p[i]) / d[i];
+            near = near.max(a.min(b));
+            far = far.min(a.max(b));
+            if near > far {
+                return None;
+            }
+        }
+        (near >= 0.).then_some(near)
+    }
+}
+
+pub(super) fn contact(solids: &[Solid], start: [f64; 3], end: [f64; 3]) -> Option<(f64, [f64; 3])> {
+    let t = solids
+        .iter()
+        .filter_map(|s| s.entry(start, end))
+        .min_by(f64::total_cmp)?;
+    Some((
+        t,
+        std::array::from_fn(|i| start[i] + (end[i] - start[i]) * t),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::TimeSample;
+    fn frame(asset: &EffectAsset) -> EffectFrame {
+        asset
+            .compile()
+            .unwrap()
+            .evaluate(
+                TimeSample::from_ticks(60., 0).unwrap(),
+                &EffectInstance::default(),
+            )
+            .unwrap()
+    }
+    #[test]
+    fn rotated_thin_box_and_sphere_take_nearest_entry() {
+        let thin = Solid::new(FireCollider {
+            position: [2., 0., 0.],
+            rotation: [0., 90., 0.],
+            shape: FireColliderShape::Box {
+                size: [4., 4., 0.02],
+            },
+        });
+        let sphere = Solid::new(FireCollider {
+            position: [5., 0., 0.],
+            rotation: [0.; 3],
+            shape: FireColliderShape::Sphere { radius: 1. },
+        });
+        for pair in [[sphere, thin], [thin, sphere]] {
+            let (_, p) = contact(&pair, [0.; 3], [100., 0., 0.]).unwrap();
+            assert!((p[0] - 1.99).abs() < 1e-6);
+        }
+        assert!(sphere.entry([5., 0., 0.], [7., 0., 0.]).is_none());
+        assert!(sphere.entry([0., 2., 0.], [9., 2., 0.]).is_none());
+        assert_eq!(sphere.entry([0.; 3], [8., 0., 0.]), Some(0.5));
+    }
+
+    #[test]
+    fn selected_particles_stop_while_siblings_continue() {
+        let mut a = ops::ParticlePreset::Fountain.build("particle");
+        let e = a.emitter_mut(0).unwrap();
+        e.transform = EffectTransform::default();
+        e.lifetime_ticks = [120; 2];
+        e.motion = Motion::Ballistic {
+            speed: [10.; 2],
+            cone_degrees: 0.,
+            acceleration: [0.; 3],
+        };
+        let id = e.id.clone();
+        ops::duplicate_emitter(&mut a, 0).unwrap();
+        let before = frame(&a);
+        for sphere in [false, true] {
+            let i = ops::add_collider(&mut a, sphere).unwrap();
+            let FireObjectKind::Collider(c) = &mut a.colliders[i].kind else {
+                unreachable!()
+            };
+            c.position = [0., 0., if sphere { 1.5 } else { 3.5 }];
+            a.set_collider_selected(i, ForceEmitter::Particle(id.clone()), true)
+                .unwrap();
+        }
+        let after = frame(&a);
+        assert_eq!(after, frame(&a));
+        assert!(
+            after
+                .particles
+                .iter()
+                .any(|p| p.id.emitter == id && (p.position[2] - 1.).abs() < 1e-6)
+        );
+        assert!(
+            after
+                .particles
+                .iter()
+                .any(|p| p.id.emitter != id && p.position[2] > 3.)
+        );
+        for c in &mut a.colliders {
+            c.enabled = false
+        }
+        assert_eq!(frame(&a), before);
+    }
+
+    #[test]
+    fn fire_split_respects_budget_and_recombines() {
+        let mut a = ops::ParticlePreset::Fountain.build("fire");
+        let i = ops::add_system(&mut a, ops::SystemTemplate::FireSimulation).unwrap();
+        let id = LocalId::new("second").unwrap();
+        fire_object_ops::duplicate_in_effect(&mut a, i, 0, id.clone()).unwrap();
+        let target = ForceEmitter::Fire {
+            system: a.systems[i].id.clone(),
+            object: id,
+        };
+        let c = ops::add_collider(&mut a, false).unwrap();
+        a.set_collider_selected(c, target.clone(), true).unwrap();
+        let f = frame(&a);
+        assert_eq!(f.fire.len(), 2);
+        for layer in f.fire {
+            let objects = &layer.definition.objects;
+            assert_eq!(
+                objects.len(),
+                if objects[0].id.as_str() == "second" {
+                    2
+                } else {
+                    1
+                }
+            );
+        }
+        a.set_collider_selected(c, target.clone(), false).unwrap();
+        assert_eq!(frame(&a).fire.len(), 1);
+        for _ in 1..MAX_FIRE_SYSTEMS {
+            ops::add_system(&mut a, ops::SystemTemplate::FireSimulation).unwrap();
+        }
+        assert!(a.set_collider_selected(c, target, true).is_err());
+        assert!(a.collider_bindings.is_empty());
+    }
+}

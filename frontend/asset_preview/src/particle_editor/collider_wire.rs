@@ -1,0 +1,277 @@
+//! 独立碰撞体的显示和拾取共用同一组逻辑像素线段。
+use super::{ParticleSelection, ParticleVisibilityFilter};
+use cell_3d::effects::{EffectAsset, FireColliderShape, FireObjectKind};
+use cell_fire::library::handles::RigidTransform;
+use math::Vec2;
+use render::three_d::{GizmoMesh, GizmoVertex, MAX_GIZMO_VERTICES, StaticCamera, ViewportPalette};
+use scene_view::scene_helpers::project;
+
+const HIT_RADIUS: f32 = 6.;
+const RING_STEPS: usize = 48;
+
+fn segments(
+    asset: &EffectAsset,
+    selected: &ParticleSelection,
+    visibility: &ParticleVisibilityFilter,
+    camera: StaticCamera,
+    size: Vec2,
+    mut visit: impl FnMut(usize, bool, Vec2, Vec2, f64, f64),
+) {
+    if !(size.x > 0. && size.y > 0.) {
+        return;
+    }
+    for (index, object) in asset.colliders.iter().enumerate() {
+        let active = *selected == ParticleSelection::Collider(index);
+        if !active && (!object.enabled || visibility.solo) {
+            continue;
+        }
+        let FireObjectKind::Collider(collider) = &object.kind else {
+            continue;
+        };
+        let Ok(transform) = RigidTransform::euler_xyz(collider.position, collider.rotation) else {
+            continue;
+        };
+        let mut edge = |from, to| {
+            let a = transform.transform_point(from).map(f64::from);
+            let b = transform.transform_point(to).map(f64::from);
+            let Some(((a, za), (b, zb))) = project_edge(camera, size, a, b) else {
+                return;
+            };
+            let length = (b - a).length_squared();
+            if length.is_finite() && length >= 1e-8 {
+                visit(index, active, a, b, za, zb);
+            }
+        };
+        match collider.shape {
+            FireColliderShape::Box { size } => {
+                let corner = |bits: usize| {
+                    std::array::from_fn(|i| size[i] * if bits & (1 << i) == 0 { -0.5 } else { 0.5 })
+                };
+                for bits in 0..8 {
+                    for axis in [1, 2, 4] {
+                        if bits & axis == 0 {
+                            edge(corner(bits), corner(bits | axis));
+                        }
+                    }
+                }
+            }
+            FireColliderShape::Sphere { radius } => {
+                for axis in 0..3 {
+                    let point = |step: usize| {
+                        let (s, c) =
+                            (std::f32::consts::TAU * step as f32 / RING_STEPS as f32).sin_cos();
+                        let mut p = [0.; 3];
+                        p[axis] = radius * c;
+                        p[(axis + 1) % 3] = radius * s;
+                        p
+                    };
+                    let mut prev = point(0);
+                    for k in 1..=RING_STEPS {
+                        let next = point(k % RING_STEPS);
+                        edge(prev, next);
+                        prev = next;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 在透视除法前裁剪近、远面，避免镜头靠近时整条边消失。
+fn project_edge(
+    camera: StaticCamera,
+    size: Vec2,
+    a: [f64; 3],
+    b: [f64; 3],
+) -> Option<((Vec2, f64), (Vec2, f64))> {
+    let limits = |p: [f64; 3]| {
+        let clip = |row: usize| {
+            let m = camera.view_projection;
+            (0..3).fold(m[3][row] as f64, |v, i| {
+                v + (p[i] - camera.origin[i]) * m[i][row] as f64
+            })
+        };
+        let z = clip(2);
+        [z, clip(3) - z]
+    };
+    let (mut start, mut end) = (0_f64, 1_f64);
+    for (u, v) in limits(a).into_iter().zip(limits(b)) {
+        if u < 0. && v < 0. {
+            return None;
+        }
+        if u < 0. {
+            start = start.max(u / (u - v) + 1e-10);
+        }
+        if v < 0. {
+            end = end.min(u / (u - v) - 1e-10);
+        }
+    }
+    if start >= end {
+        return None;
+    }
+    let at = |t| {
+        project(
+            camera,
+            size,
+            std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t),
+        )
+    };
+    Some((at(start)?, at(end)?))
+}
+
+pub fn append_collider_wire(
+    mesh: &mut GizmoMesh,
+    asset: &EffectAsset,
+    selected: &ParticleSelection,
+    visibility: &ParticleVisibilityFilter,
+    camera: StaticCamera,
+    size: Vec2,
+    palette: ViewportPalette,
+) {
+    segments(
+        asset,
+        selected,
+        visibility,
+        camera,
+        size,
+        |_, active, a, b, _, _| {
+            if mesh.vertices.len() + 6 > MAX_GIZMO_VERTICES {
+                return;
+            }
+            let color = ViewportPalette::linear(if active {
+                palette.selection
+            } else {
+                palette.axis_x
+            });
+            let delta = b - a;
+            let normal =
+                Vec2::new(-delta.y, delta.x).normalize_or_zero() * if active { 1.1 } else { 0.75 };
+            for p in [
+                a - normal,
+                a + normal,
+                b + normal,
+                a - normal,
+                b + normal,
+                b - normal,
+            ] {
+                mesh.vertices.push(GizmoVertex {
+                    position: [p.x, p.y],
+                    color,
+                });
+            }
+        },
+    );
+}
+
+pub fn pick_collider_wire(
+    asset: &EffectAsset,
+    selected: &ParticleSelection,
+    visibility: &ParticleVisibilityFilter,
+    camera: StaticCamera,
+    size: Vec2,
+    pointer: Vec2,
+) -> Option<usize> {
+    let mut nearest = None;
+    segments(
+        asset,
+        selected,
+        visibility,
+        camera,
+        size,
+        |index, _, a, b, za, zb| {
+            let delta = b - a;
+            let t = ((pointer - a).dot(delta) / delta.length_squared()).clamp(0., 1.);
+            let distance = (pointer - (a + delta * t)).length_squared();
+            let hit = (distance, za + (zb - za) * f64::from(t), index);
+            if distance <= HIT_RADIUS * HIT_RADIUS && nearest.is_none_or(|prev| hit < prev) {
+                nearest = Some(hit);
+            }
+        },
+    );
+    nearest.map(|(_, _, index)| index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_3d::effects::ops;
+    fn camera() -> StaticCamera {
+        StaticCamera {
+            view_projection: [
+                [1., 0., 0., 0.],
+                [0., 1., 0., 0.],
+                [0., 0., 1., 0.],
+                [0., 0., 0., 1.],
+            ],
+            origin: [0.; 3],
+            forward: [0., 0., 1.],
+        }
+    }
+
+    #[test]
+    fn box_and_sphere_use_logical_pixel_strokes_and_pick_radius() {
+        for sphere in [false, true] {
+            let mut asset = ops::ParticlePreset::Fountain.build("线框测试");
+            let index = ops::add_collider(&mut asset, sphere).unwrap();
+            let FireObjectKind::Collider(c) = &mut asset.colliders[index].kind else {
+                panic!()
+            };
+            c.position = [0., 0., 0.5];
+            let selected = ParticleSelection::Global;
+            let filter = ParticleVisibilityFilter::default();
+            for size in [Vec2::splat(400.), Vec2::splat(800.)] {
+                let mut mesh = GizmoMesh::default();
+                append_collider_wire(
+                    &mut mesh,
+                    &asset,
+                    &selected,
+                    &filter,
+                    camera(),
+                    size,
+                    ViewportPalette::dark(),
+                );
+                for edge in mesh.vertices.chunks_exact(6) {
+                    let [x, y] = edge[0].position;
+                    let [u, v] = edge[1].position;
+                    assert!(((x - u).hypot(y - v) - 1.5).abs() < 0.001);
+                }
+                assert!(!mesh.vertices.is_empty());
+                let pick = |offset| {
+                    pick_collider_wire(
+                        &asset,
+                        &selected,
+                        &filter,
+                        camera(),
+                        size,
+                        Vec2::new(size.x * 0.75 + offset, size.y * 0.5),
+                    )
+                };
+                assert_eq!(pick(5.), Some(index));
+                assert_eq!(pick(7.), None);
+            }
+            asset.colliders[index].enabled = false;
+            let size = Vec2::splat(400.);
+            let pick = |selected| {
+                pick_collider_wire(
+                    &asset,
+                    &selected,
+                    &filter,
+                    camera(),
+                    size,
+                    Vec2::new(300., 200.),
+                )
+            };
+            assert_eq!(pick(ParticleSelection::Global), None);
+            assert_eq!(pick(ParticleSelection::Collider(index)), Some(index));
+        }
+    }
+
+    #[test]
+    fn wire_clips_both_depth_planes_and_ignores_fully_hidden_segments() {
+        let size = Vec2::splat(300.);
+        let ((a, _), (b, _)) = project_edge(camera(), size, [-1., 0., -1.], [1., 0., 2.]).unwrap();
+        assert!((a.x - 100.).abs() < 0.001);
+        assert!((b.x - 200.).abs() < 0.001);
+        assert!(project_edge(camera(), size, [0., 0., -1.], [1., 0., -0.1]).is_none());
+    }
+}

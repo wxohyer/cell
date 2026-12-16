@@ -3,7 +3,9 @@ use crate::ui::{
     scene_drop_tests::drag_asset_to_effect, scene_tests::particle_acceptance_tests::*,
 };
 use asset_preview::particle_editor::ParticleSelection;
-use cell_3d::effects::{EffectResourceSource, FireForceField, FireObjectKind, ResourceKind};
+use cell_3d::effects::{
+    EffectResourceSource, FireForceField, FireObjectKind, ForceEmitter, ResourceKind,
+};
 
 fn wait(app: &mut CellEditor, step: &str, check: impl Fn(&EffectAsset) -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
@@ -282,6 +284,134 @@ fn edit_native_path(app: &mut CellEditor, effect: db::AssetId, index: usize, is_
     );
 }
 
+fn select_viewport_resources(app: &mut CellEditor, asset: db::AssetId, model_index: usize) {
+    use asset_preview::particle_editor::{
+        ParticleVisibilityFilter, collider_wire::append_collider_wire,
+    };
+    use eui_components::{ImageViewportAction, ViewportNavigationAction};
+    use render::three_d::{GizmoMesh, ViewportPalette};
+
+    let (version, lease, definition) = app
+        .particle_workbench
+        .inspector
+        .spatial_edit_source()
+        .unwrap();
+    let definition = definition.clone();
+    let size = app.particle_viewport_size(lease.owner).unwrap();
+    let frame_selection = |app: &mut CellEditor, selection| {
+        app.particle_workbench
+            .inspector
+            .set_selected(&mut app.declarative, selection);
+        app.sync_particle_workbench();
+        assert!(
+            app.editor_documents
+                .active_effect_mut()
+                .unwrap()
+                .action(
+                    &mut app.declarative,
+                    &mut app.project_controller,
+                    asset,
+                    &ViewportNavigationAction::FrameSelection.to_ui(lease.owner),
+                )
+                .unwrap()
+        );
+        app.particle_workbench
+            .inspector
+            .set_selected(&mut app.declarative, ParticleSelection::Global);
+        app.sync_particle_workbench();
+    };
+    let activate = |app: &mut CellEditor, position, expected| {
+        assert!(!app.particle_workbench.inspector.path_edit_mode());
+        assert_ne!(app.particle_workbench.inspector.selected(), &expected);
+        let button = eui::PointerButton::Primary;
+        for gesture in [
+            ImageViewportGestureAction::Begin { button, position },
+            ImageViewportGestureAction::End { button, position },
+        ] {
+            app.handle_particle_viewport_action(asset, &gesture.to_ui(lease.owner));
+        }
+        assert!(app.handle_particle_viewport_action(
+            asset,
+            &ImageViewportAction::Activate(position).to_ui(lease.owner),
+        ));
+        let panel = &app.particle_workbench.inspector;
+        assert_eq!(panel.selected(), &expected);
+        assert_eq!(
+            panel.transform_target(panel.draft().unwrap()),
+            ParticleTransformTarget::selected(&definition, &expected),
+        );
+        assert_eq!(panel.draft(), Some(&definition));
+    };
+    let model = ParticleSelection::Resource(model_index);
+    frame_selection(app, model.clone());
+    let preview = app.editor_documents.active_effect().unwrap();
+    let point = [0., -0.08, 0.08, -0.16, 0.16]
+        .into_iter()
+        .flat_map(|y| [0., -0.08, 0.08, -0.16, 0.16].map(move |x| Vec2::new(x, y)))
+        .map(|offset| Vec2::new(size.x * (0.5 + offset.x), size.y * (0.5 + offset.y)))
+        .find(|&point| {
+            preview.pick_particle_model(point, size) == Some(model_index)
+                && preview.pick_particle_resource(point, size) == Some(model.clone())
+        })
+        .expect("a projected point on the framed reference model");
+    activate(app, point, model);
+
+    let collider = ParticleSelection::Collider(0);
+    frame_selection(app, collider.clone());
+    let preview = app.editor_documents.active_effect().unwrap();
+    let camera = preview.particle_transform_camera(version, size).unwrap();
+    let mut mesh = GizmoMesh::default();
+    append_collider_wire(
+        &mut mesh,
+        &definition,
+        &ParticleSelection::Global,
+        &ParticleVisibilityFilter::default(),
+        camera,
+        size,
+        ViewportPalette::default(),
+    );
+    let point = mesh
+        .vertices
+        .chunks_exact(6)
+        .map(|line| {
+            let a = line[0].position;
+            let b = line[2].position;
+            Vec2::new((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5)
+        })
+        .find(|&point| preview.pick_particle_resource(point, size) == Some(collider.clone()))
+        .expect("a projected point on a visible collider edge");
+    activate(app, point, collider.clone());
+
+    let tree = app.particle_workbench.hierarchy.tree_id();
+    for focus in [tree, lease.owner] {
+        app.particle_workbench
+            .inspector
+            .set_selected(&mut app.declarative, collider.clone());
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .request_focus(focus);
+        pump(app);
+        assert_eq!(
+            app.declarative.runtime().scene().focused_widget(),
+            Some(focus)
+        );
+        assert!(app.handle_particle_delete());
+        let panel = &mut app.particle_workbench.inspector;
+        let draft = panel.draft().unwrap();
+        assert_eq!(draft.colliders.len(), definition.colliders.len() - 1);
+        assert!(
+            draft
+                .colliders
+                .iter()
+                .all(|item| item.id != definition.colliders[0].id)
+        );
+        assert!(panel.undo(&mut app.declarative));
+        assert_eq!(panel.draft(), Some(&definition));
+        app.sync_particle_workbench();
+    }
+}
+
 #[test]
 #[ignore = "requires CELL_FX_QA_GLB; creates an isolated native acceptance project"]
 fn particle_acceptance_engine() {
@@ -354,11 +484,36 @@ fn particle_acceptance_engine() {
             usize::from(checked)
         );
     }
+    let emitter = ForceEmitter::Particle(panel.draft().unwrap().emitter(0).unwrap().id.clone());
+    assert!(!panel.draft().unwrap().collider_selected(0, &emitter));
+    assert!(!panel.draft().unwrap().collider_selected(1, &emitter));
+    for (index, checked, expected) in [
+        (0, true, [true, false]),
+        (1, true, [true, true]),
+        (0, false, [false, true]),
+    ] {
+        let checkbox = panel.collider_checkbox(index).unwrap();
+        panel.action(
+            &mut app.declarative,
+            &UiAction::new(checkbox, eui::UiActionKind::ValueChanged)
+                .with_value(eui::UiActionValue::Bool(checked)),
+        );
+        let draft = panel.draft().unwrap();
+        assert_eq!(
+            [
+                draft.collider_selected(0, &emitter),
+                draft.collider_selected(1, &emitter)
+            ],
+            expected,
+        );
+    }
     let decision = panel.apply(&mut app.declarative).unwrap();
     app.dispatch_particle_author_decision(effect, decision);
     wait(&mut app, "create Bézier, NURBS Path and vortex", |a| {
         a.paths.len() == 2
             && a.colliders.len() == 2
+            && !a.collider_selected(0, &emitter)
+            && a.collider_selected(1, &emitter)
             && a.force_fields.len() == 1
             && a.systems == systems
     });
@@ -395,6 +550,7 @@ fn particle_acceptance_engine() {
             .count(),
         1
     );
+    select_viewport_resources(&mut app, effect, model_index);
     save(&mut app);
     drop(app);
     let mut app = reopen_effect_project(&path, effect);
@@ -402,6 +558,8 @@ fn particle_acceptance_engine() {
         a == &edited
     });
     let reopened = app.particle_workbench.inspector.draft().unwrap();
+    assert!(!reopened.collider_selected(0, &emitter));
+    assert!(reopened.collider_selected(1, &emitter));
     assert_eq!(
         reopened.paths[0].curve.as_ref().unwrap().splines[0].point_count(),
         3

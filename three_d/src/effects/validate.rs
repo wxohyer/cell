@@ -138,6 +138,8 @@ impl EffectAsset {
         ids(self.anchors.iter().map(|v| &v.id))?;
         ids(self.paths.iter().map(|v| &v.id))?;
         ids(self.emitters().map(|v| &v.id))?;
+        self.validate_collider_bindings()?;
+        self.validate_collision_groups()?;
         ids(self.surfaces.iter().map(|v| &v.id))?;
         ids(self.volumes.iter().map(|v| &v.id))?;
         for r in &self.resources {

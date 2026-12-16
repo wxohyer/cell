@@ -799,7 +799,9 @@ fn finish_hits(mut hits: Vec<PickHit>, max_hits: usize) -> Result<PickResult, Pi
     Ok(PickResult { hits })
 }
 
-pub(crate) fn ray_triangle(
+/// Intersect both faces. Returns (ray parameter, barycentric u, barycentric v, front face).
+/// Transform the direction without normalizing to compare distances across scaled instances.
+pub fn ray_triangle(
     origin: [f64; 3],
     direction: [f64; 3],
     a: [f64; 3],
@@ -855,7 +857,8 @@ fn world_bounds(world: Affine3d, bounds: Bounds) -> Option<[[f64; 3]; 2]> {
         .then_some([min, max])
 }
 
-fn aabb_hit(bounds: [[f64; 3]; 2], ray: PickRay) -> bool {
+/// Test a forward ray against a closed axis-aligned box given as [minimum, maximum].
+pub fn aabb_hit(bounds: [[f64; 3]; 2], ray: PickRay) -> bool {
     let [min, max] = bounds;
     let mut near: f64 = 0.;
     let mut far = f64::INFINITY;

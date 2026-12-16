@@ -176,6 +176,28 @@ impl EffectDocument {
         }
     }
 
+    /// Pick an editor-only reference in viewport-local logical pixels.
+    pub fn pick_particle_model(&self, position: Vec2, size: Vec2) -> Option<usize> {
+        if !self.active || !self.preview.is_ready() {
+            return None;
+        }
+        self.preview.pick_reference(position, size)
+    }
+
+    /// A wire only claims clicks near its visible strokes, leaving models inside selectable.
+    pub fn pick_particle_resource(&self, position: Vec2, size: Vec2) -> Option<ParticleSelection> {
+        if !self.active || !self.preview.is_ready() {
+            return None;
+        }
+        self.preview
+            .pick_wire(position, size)
+            .map(ParticleSelection::Collider)
+            .or_else(|| {
+                self.pick_particle_model(position, size)
+                    .map(ParticleSelection::Resource)
+            })
+    }
+
     /// Picks the gizmo last encoded for the viewport's local logical coordinates.
     pub fn pick_particle_gizmo(&self, position: Vec2) -> Option<ViewportTransformAxis> {
         if !self.active || !self.preview.is_ready() {
@@ -1280,6 +1302,7 @@ mod tests {
         let asset = EffectAsset {
             force_fields: Vec::new(),
             colliders: Vec::new(),
+            collider_bindings: Vec::new(),
             name: "Test".into(),
             profile: "teaching_v1".into(),
             tick_rate: cell_3d::effects::TICK_RATE,

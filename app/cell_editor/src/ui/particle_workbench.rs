@@ -57,6 +57,7 @@ pub(super) struct ParticleWorkbenchDock {
     active_asset: Option<db::AssetId>,
     spatial_draft: Option<ParticleSpatialDraft>,
     pointer: Option<Vec2>,
+    handle_press: bool,
     last_synced_blueprint_binding: Option<blueprint_editor::BindingId>,
 }
 
@@ -181,6 +182,7 @@ impl ParticleWorkbenchDock {
             active_asset: None,
             spatial_draft: None,
             pointer: None,
+            handle_press: false,
             last_synced_blueprint_binding: None,
         }
     }
@@ -458,6 +460,7 @@ impl CellEditor {
         let Some(asset) = self.particle_scope_asset() else {
             self.cancel_particle_spatial_draft();
             self.particle_workbench.pointer = None;
+            self.particle_workbench.handle_press = false;
             self.set_particle_workbench_context(false);
             self.set_particle_inspector_context(false);
             self.set_particle_hierarchy_context(false);
@@ -471,6 +474,7 @@ impl CellEditor {
         if self.particle_workbench.active_asset != Some(asset) {
             self.cancel_particle_spatial_draft();
             self.particle_workbench.pointer = None;
+            self.particle_workbench.handle_press = false;
             self.park_particle_panel();
             self.particle_workbench.visibility = ParticleVisibilityFilter::default();
             self.particle_workbench.active_asset = Some(asset);
@@ -483,6 +487,7 @@ impl CellEditor {
         if !visual {
             self.cancel_particle_spatial_draft();
             self.particle_workbench.pointer = None;
+            self.particle_workbench.handle_press = false;
         }
 
         if let Some((version, lease, result)) = self.project_controller.take_effect_author_receipt()
@@ -789,6 +794,7 @@ impl CellEditor {
     pub(super) fn interrupt_particle_input(&mut self) {
         self.cancel_particle_spatial_draft();
         self.particle_workbench.pointer = None;
+        self.particle_workbench.handle_press = false;
         if self.particle_workbench.attached {
             if let Some(effect) = self.editor_documents.active_effect_mut() {
                 effect.finish_particle_scrub(true);
@@ -1110,6 +1116,38 @@ impl CellEditor {
         Ok(())
     }
 
+    /// The same editor.delete intent is shared with Scene and Project Browser.
+    /// Only the focused effect tree or viewport may consume it.
+    pub(super) fn handle_particle_delete(&mut self) -> bool {
+        let scene = self.declarative.runtime().scene();
+        let Some(focus) = scene.focused_widget() else {
+            return false;
+        };
+        let dock = &self.particle_workbench;
+        if !dock.attached
+            || self.particle_scope_asset().is_none()
+            || self.author_surface_is_blueprint()
+            || !self.editor_area_visible()
+            || self.application_run_ui.running()
+            || self.preview_error.is_some()
+            || scene.overlay_keyboard_owned()
+            || (focus != dock.hierarchy.tree_id() && Some(focus) != dock.inspector.owner())
+        {
+            return false;
+        }
+        // Backspace edits the transform's numeric input while a modal tool owns it.
+        if dock.spatial_draft.is_none()
+            && dock.inspector.is_writable()
+            && self
+                .particle_workbench
+                .inspector
+                .delete_selection(&mut self.declarative)
+        {
+            self.sync_particle_workbench();
+        }
+        true
+    }
+
     pub(super) fn handle_particle_curve_shortcuts(&mut self, input: &eui::UiInputFrame) -> bool {
         use input::{UiInputEventKind, UiInputKey};
         let panel = &self.particle_workbench.inspector;
@@ -1210,7 +1248,7 @@ impl CellEditor {
         handled
     }
 
-    fn pick_particle_path_point(&mut self, position: Vec2) -> bool {
+    fn begin_particle_handle_drag(&mut self, position: Vec2) -> bool {
         if self.particle_workbench.spatial_draft.is_some() {
             return false;
         }
@@ -1331,6 +1369,8 @@ impl CellEditor {
                 }
                 ImageViewportGestureAction::Begin { position, button } => {
                     self.particle_workbench.pointer = Some(position);
+                    self.particle_workbench.handle_press =
+                        self.particle_workbench.spatial_draft.is_some();
                     if let Some(draft) = self.particle_workbench.spatial_draft.as_mut()
                         && let Some((_, pixel, _)) = &mut draft.curve_modal
                     {
@@ -1343,13 +1383,15 @@ impl CellEditor {
                         }
                     }
                     if button == eui::PointerButton::Primary
-                        && self.pick_particle_path_point(position)
+                        && self.begin_particle_handle_drag(position)
                     {
+                        self.particle_workbench.handle_press = true;
                         return true;
                     }
                 }
                 ImageViewportGestureAction::Cancel => {
                     self.particle_workbench.pointer = None;
+                    self.particle_workbench.handle_press = false;
                     return self.cancel_particle_spatial_draft();
                 }
             }
@@ -1392,6 +1434,28 @@ impl CellEditor {
                 self.apply_editor_warning(error);
                 true
             });
+        }
+        // Use the viewport's click intent so orbit drags never select through a model.
+        // A handle may have committed on release just before this activation.
+        if let Some(ViewportIntent::Activate(position)) =
+            ImageViewportAction::from_ui(action, viewport).map(|a| a.intent())
+        {
+            if std::mem::take(&mut self.particle_workbench.handle_press)
+                || self.particle_workbench.spatial_draft.is_some()
+                || self.particle_workbench.inspector.path_edit_mode()
+            {
+                return true;
+            }
+            if let Some(selection) = self.editor_documents.active_effect().and_then(|effect| {
+                effect.pick_particle_resource(position, self.particle_viewport_size(viewport)?)
+            }) {
+                self.particle_workbench
+                    .inspector
+                    .set_selected(&mut self.declarative, selection);
+                self.show_particle_inspector();
+                self.sync_particle_workbench();
+                return true;
+            }
         }
         // 变换冻结视角；小键盘输入数值时产生的同批导航意图也在此消费。
         self.particle_workbench.spatial_draft.is_some()

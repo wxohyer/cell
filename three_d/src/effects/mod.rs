@@ -1,7 +1,10 @@
 //! 有界特效作者数据及解析层求值。
 pub mod behavior;
 mod builtin_textures;
+mod collider_bindings;
+mod collision_groups;
 mod controls;
+pub use collider_bindings::ColliderBinding;
 pub use controls::{
     EffectControls, EmitterOverrideFlags, FireEmitterControl, FireSimulationControl,
     ParticleSystemControl,
@@ -58,6 +61,8 @@ pub struct EffectAsset {
     /// Standalone resources only. Never implicitly attach them to a simulation.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub colliders: Vec<FireObject>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collider_bindings: Vec<ColliderBinding>,
     pub systems: Vec<EffectSystem>,
     pub surfaces: Vec<Surface>,
     /// An omitted collection means no volume layers. Explicit null is invalid.

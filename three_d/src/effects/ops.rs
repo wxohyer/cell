@@ -113,6 +113,40 @@ pub fn ensure_builtin_texture_resource(
     Ok(id)
 }
 
+/// Remove only the effect-local slot. Project assets and other slots remain intact.
+pub fn delete_resource(asset: &mut EffectAsset, index: usize) -> Result<(), String> {
+    let id = &asset.resources.get(index).ok_or("资源槽不存在")?.id;
+    let owner = if asset.emitters().any(|e| &e.output.texture == id) {
+        Some("发射器")
+    } else if asset
+        .paths
+        .iter()
+        .any(|p| p.render.as_ref().is_some_and(|r| &r.texture == id))
+    {
+        Some("曲线渲染组件")
+    } else if asset.surfaces.iter().any(|s| {
+        &s.output.texture == id
+            || matches!(&s.geometry, SurfaceGeometry::ModelPrimitive { model, .. } if model == id)
+    }) {
+        Some("表面")
+    } else if asset.volumes.iter().any(|v| &v.mask.texture == id) {
+        Some("体积遮罩")
+    } else {
+        None
+    };
+    if let Some(owner) = owner {
+        return Err(format!("该资源仍被{owner}引用，请先解除引用"));
+    }
+
+    // Validate with the same rules as reopen, without cloning the attached graph.
+    let removed = asset.resources.remove(index);
+    if let Err(error) = asset.validate() {
+        asset.resources.insert(index, removed);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
 /// Fresh identity for a user-created object. Name reuse after deletion must not
 /// reattach a stale behavior or a pending viewport edit to the new object.
 pub fn new_local_id(prefix: &str) -> LocalId {
@@ -190,7 +224,8 @@ pub fn delete_collider(asset: &mut EffectAsset, index: usize) -> Result<(), Stri
     if index >= asset.colliders.len() {
         return Err("碰撞体不存在".into());
     }
-    asset.colliders.remove(index);
+    let removed = asset.colliders.remove(index);
+    asset.collider_bindings.retain(|b| b.collider != removed.id);
     Ok(())
 }
 
@@ -299,12 +334,11 @@ pub fn duplicate_system(asset: &mut EffectAsset, index: usize) -> Result<usize, 
         for emitter in &mut p.emitters {
             let old = ForceEmitter::Particle(emitter.id.clone());
             emitter.id = new_local_id("emitter");
-            draft.copy_force_target(&old, ForceEmitter::Particle(emitter.id.clone()));
+            draft.copy_emitter_target(&old, ForceEmitter::Particle(emitter.id.clone()));
         }
     } else if copy.fire().is_some() {
-        for field in &mut draft.force_fields {
-            let added = field
-                .emitters
+        for targets in draft.emitter_lists_mut() {
+            let added = targets
                 .iter()
                 .filter_map(|target| match target {
                     ForceEmitter::Fire { system, object } if *system == asset.systems[index].id => {
@@ -316,7 +350,7 @@ pub fn duplicate_system(asset: &mut EffectAsset, index: usize) -> Result<usize, 
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            field.emitters.extend(added);
+            targets.extend(added);
         }
     }
     draft.systems.push(copy);
@@ -341,14 +375,15 @@ pub fn delete_system(asset: &mut EffectAsset, index: usize) -> Result<(), String
     }
     let mut draft = asset.clone();
     let removed = draft.systems.remove(index);
-    for field in &mut draft.force_fields {
-        field.emitters.retain(|target| match target {
+    for targets in draft.emitter_lists_mut() {
+        targets.retain(|target| match target {
             ForceEmitter::Particle(id) => !removed
                 .particles()
                 .is_some_and(|p| p.emitters.iter().any(|e| e.id == *id)),
             ForceEmitter::Fire { system, .. } => *system != removed.id,
         });
     }
+    draft.collider_bindings.retain(|b| !b.emitters.is_empty());
     draft.validate_behavior().map_err(|e| e.to_string())?;
     *asset = draft;
     Ok(())
@@ -454,7 +489,7 @@ pub fn duplicate_emitter(asset: &mut EffectAsset, index: usize) -> Result<usize,
     let new = ForceEmitter::Particle(cloned.id.clone());
     let next = index - local + emitters.len();
     emitters.push(cloned);
-    asset.copy_force_target(&old, new);
+    asset.copy_emitter_target(&old, new);
     Ok(next)
 }
 
@@ -466,7 +501,7 @@ pub fn delete_emitter(asset: &mut EffectAsset, index: usize) -> Result<(), Strin
         .unwrap()
         .emitters
         .remove(local);
-    draft.remove_force_target(&ForceEmitter::Particle(removed.id));
+    draft.remove_emitter_target(&ForceEmitter::Particle(removed.id));
     draft.validate_behavior().map_err(|e| e.to_string())?;
     *asset = draft;
     Ok(())
@@ -988,6 +1023,7 @@ impl ParticlePreset {
                 anchors: vec![default_anchor],
                 force_fields: Vec::new(),
                 colliders: Vec::new(),
+                collider_bindings: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
@@ -1053,6 +1089,7 @@ impl ParticlePreset {
                 anchors: vec![default_anchor],
                 force_fields: Vec::new(),
                 colliders: Vec::new(),
+                collider_bindings: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
@@ -1123,6 +1160,7 @@ impl ParticlePreset {
                     anchors: vec![default_anchor],
                     force_fields: Vec::new(),
                     colliders: Vec::new(),
+                    collider_bindings: Vec::new(),
                     paths: vec![EffectPath {
                         transform: EffectTransform::default(),
                         curve: None,
@@ -1208,6 +1246,7 @@ impl ParticlePreset {
                 anchors: vec![default_anchor],
                 force_fields: Vec::new(),
                 colliders: Vec::new(),
+                collider_bindings: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
@@ -1281,6 +1320,7 @@ impl ParticlePreset {
                 }],
                 force_fields: Vec::new(),
                 colliders: Vec::new(),
+                collider_bindings: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
@@ -1354,6 +1394,7 @@ impl ParticlePreset {
                 anchors: vec![default_anchor],
                 force_fields: Vec::new(),
                 colliders: Vec::new(),
+                collider_bindings: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![
@@ -1447,6 +1488,48 @@ impl ParticlePreset {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_resource_removes_only_unused_slots_and_rolls_back_errors() {
+        let mut effect = ParticlePreset::Fountain.build("slots");
+        let before = effect.clone();
+        assert!(delete_resource(&mut effect, usize::MAX).is_err());
+        assert!(delete_resource(&mut effect, 0).is_err());
+        assert_eq!(effect, before);
+        let mut copy = effect.resources[0].clone();
+        copy.id = new_local_id("texture");
+        effect.resources.insert(0, copy);
+        effect.resources.push(EffectResource {
+            id: new_local_id("model"),
+            kind: ResourceKind::Model,
+            source: EffectResourceSource::Alias {
+                alias: "model".into(),
+            },
+            preview_transform: Some(EffectTransform::default()),
+        });
+        effect.duration_ticks = 0;
+        let invalid = effect.clone();
+        assert!(delete_resource(&mut effect, 0).is_err());
+        assert_eq!(effect, invalid);
+        effect.duration_ticks = before.duration_ticks;
+        delete_resource(&mut effect, 0).unwrap();
+        delete_resource(&mut effect, before.resources.len()).unwrap();
+        assert_eq!(effect, before);
+    }
+
+    #[test]
+    fn delete_resource_preserves_path_render_texture_until_detached() {
+        let mut effect = ParticlePreset::Fountain.build("curve");
+        let path = add_default_path(&mut effect).unwrap();
+        toggle_path_render(&mut effect, path).unwrap();
+        let id = &effect.paths[path].render.as_ref().unwrap().texture;
+        let index = effect.resources.iter().position(|r| &r.id == id).unwrap();
+        let before = effect.clone();
+        assert!(delete_resource(&mut effect, index).is_err());
+        assert_eq!(effect, before);
+        toggle_path_render(&mut effect, path).unwrap();
+        delete_resource(&mut effect, index).unwrap();
+    }
 
     #[test]
     fn all_builtin_textures_decode_deterministically_with_transparent_border() {

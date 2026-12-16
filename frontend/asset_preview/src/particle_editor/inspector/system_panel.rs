@@ -35,7 +35,8 @@ pub(super) enum Control {
 
 pub(super) struct SystemPanel {
     common: WidgetId,
-    pub(super) bindings: force_bindings::ForceBindings,
+    pub(super) bindings: force_bindings::BindingList,
+    pub(super) collider_bindings: force_bindings::BindingList,
     pub(super) fluid: FluidPanel,
     order: WidgetId,
     pub(super) up: WidgetId,
@@ -339,7 +340,11 @@ impl SystemPanel {
         b.collider(root);
         Self {
             common,
-            bindings: force_bindings::ForceBindings::new(root),
+            bindings: force_bindings::BindingList::new(root, force_bindings::BindingKind::Force),
+            collider_bindings: force_bindings::BindingList::new(
+                root,
+                force_bindings::BindingKind::Collider,
+            ),
             fluid,
             order,
             up,
@@ -369,6 +374,7 @@ impl SystemPanel {
         ]
         .contains(&source)
             || self.bindings.index(source).is_some()
+            || self.collider_bindings.index(source).is_some()
             || self.fluid.owns(source)
             || self.controls.iter().any(|&(_, id)| id == source)
     }
@@ -380,6 +386,7 @@ impl SystemPanel {
     ) -> String {
         self.fluid.refresh(scene, inspector);
         self.bindings.refresh(scene, inspector);
+        self.collider_bindings.refresh(scene, inspector);
         set_vis(
             scene,
             self.order,
@@ -853,7 +860,7 @@ impl Control {
 
 impl ParticleInspector {
     /// 结构编辑保留原作者基线，确认时与其它字段一起提交。
-    fn change_structure(
+    pub(super) fn change_structure(
         &mut self,
         ui: &mut DeclarativeUi,
         change: impl FnOnce(&mut EffectAsset, &ParticleSelection) -> Result<ParticleSelection, String>,
@@ -956,7 +963,11 @@ impl ParticleInspector {
 
     pub(super) fn system_action(&mut self, ui: &mut DeclarativeUi, action: &UiAction) {
         if let Some(index) = self.systems.bindings.index(action.source) {
-            self.toggle_force(ui, index, action);
+            self.toggle_binding(ui, force_bindings::BindingKind::Force, index, action);
+            return;
+        }
+        if let Some(index) = self.systems.collider_bindings.index(action.source) {
+            self.toggle_binding(ui, force_bindings::BindingKind::Collider, index, action);
             return;
         }
         if self.systems.fluid.owns(action.source) {
@@ -1016,59 +1027,44 @@ impl ParticleInspector {
                 return;
             }
         }
-        if action.kind == UiActionKind::Activated
-            && [self.systems.duplicate, self.systems.delete].contains(&source)
-        {
-            let duplicate = source == self.systems.duplicate;
+        if action.kind == UiActionKind::Activated && source == self.systems.delete {
+            self.delete_selection(ui);
+            return;
+        }
+        if action.kind == UiActionKind::Activated && source == self.systems.duplicate {
             self.change_structure(ui, |asset, _| {
                 if let Some(index) = collider {
-                    if duplicate {
-                        return ops::duplicate_collider(asset, index)
-                            .map(ParticleSelection::Collider);
-                    }
-                    ops::delete_collider(asset, index)?;
-                    return Ok(ParticleSelection::ColliderFolder);
+                    return ops::duplicate_collider(asset, index).map(ParticleSelection::Collider);
                 }
                 if let Some(index) = independent {
                     let mut next = asset.force_fields.get(index).ok_or("力场已失效")?.clone();
-                    if duplicate {
-                        if asset.force_fields.len() >= MAX_EFFECT_FORCES {
-                            return Err("力场数量已达上限".into());
-                        }
-                        next.object.id = ops::new_local_id("force");
-                        next.object.name = (1..=MAX_EFFECT_FORCES)
-                            .map(|n| format!("力场副本 {n}"))
-                            .find(|name| {
-                                !asset
-                                    .force_fields
-                                    .iter()
-                                    .any(|force| force.object.name == *name)
-                            })
-                            .ok_or("力场数量已达上限")?;
-                        asset.force_fields.push(next);
-                        return Ok(ParticleSelection::Force(asset.force_fields.len() - 1));
+                    if asset.force_fields.len() >= MAX_EFFECT_FORCES {
+                        return Err("力场数量已达上限".into());
                     }
-                    asset.force_fields.remove(index);
-                    return Ok(ParticleSelection::ForceField);
+                    next.object.id = ops::new_local_id("force");
+                    next.object.name = (1..=MAX_EFFECT_FORCES)
+                        .map(|n| format!("力场副本 {n}"))
+                        .find(|name| {
+                            !asset
+                                .force_fields
+                                .iter()
+                                .any(|force| force.object.name == *name)
+                        })
+                        .ok_or("力场数量已达上限")?;
+                    asset.force_fields.push(next);
+                    return Ok(ParticleSelection::Force(asset.force_fields.len() - 1));
                 }
                 let (i, object) = target.ok_or("系统已失效")?;
                 if let Some(j) = object {
-                    if duplicate {
-                        let next = fire_object_ops::duplicate_in_effect(
-                            asset,
-                            i,
-                            j,
-                            ops::new_local_id("fire"),
-                        )?;
-                        return Ok(ParticleSelection::FireObject(i, next));
-                    }
-                    fire_object_ops::delete_in_effect(asset, i, j)?;
-                    Ok(ParticleSelection::System(i))
-                } else if duplicate {
-                    ops::duplicate_system(asset, i).map(ParticleSelection::System)
+                    let next = fire_object_ops::duplicate_in_effect(
+                        asset,
+                        i,
+                        j,
+                        ops::new_local_id("fire"),
+                    )?;
+                    Ok(ParticleSelection::FireObject(i, next))
                 } else {
-                    ops::delete_system(asset, i)?;
-                    Ok(ParticleSelection::Global)
+                    ops::duplicate_system(asset, i).map(ParticleSelection::System)
                 }
             });
             return;

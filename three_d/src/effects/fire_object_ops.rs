@@ -126,7 +126,7 @@ pub fn duplicate_in_effect(
         |sim| duplicate(sim, index, id),
         |draft, old| {
             if let super::ForceEmitter::Fire { system, .. } = &old {
-                draft.copy_force_target(
+                draft.copy_emitter_target(
                     &old,
                     super::ForceEmitter::Fire {
                         system: system.clone(),
@@ -148,7 +148,7 @@ pub fn delete_in_effect(
         system,
         index,
         |sim| delete(sim, index),
-        |draft, old| draft.remove_force_target(&old),
+        |draft, old| draft.remove_emitter_target(&old),
     )
 }
 

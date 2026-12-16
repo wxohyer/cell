@@ -1189,8 +1189,11 @@ fn resource_selection_previews_only_authorized_textures_and_reference_geometry()
     assert_eq!(preview.selected_texture().unwrap().bytes(), &[255; 4]);
     preview.set_visibility_and_selection(Default::default(), ParticleSelection::Resource(1));
     assert!(preview.selected_texture().is_none());
-    preview.frame_selection(Vec2::splat(500.)).unwrap();
+    let size = Vec2::splat(500.);
+    preview.frame_selection(size).unwrap();
+    assert_eq!(preview.pick_reference(size * 0.5, size), Some(1));
     preview.clear_resources();
+    assert_eq!(preview.pick_reference(size * 0.5, size), None);
     assert!(preview.references.is_empty());
     assert!(preview.selected_texture().is_none());
 }
@@ -1270,4 +1273,123 @@ fn curve_overlay_tracks_the_frame_camera_and_picking_after_navigation() {
         assert_ne!(previous.as_ref(), Some(&mesh));
         previous = Some(mesh);
     }
+}
+
+#[test]
+#[ignore = "requires native GPU readback"]
+fn collider_wire_pixels_and_picking_follow_the_same_draft() {
+    let context = simulation_context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let id = ExternalImageId::new();
+    let mut preview = EffectPreview::default();
+    let mut asset = ops::ParticlePreset::Fountain.build("wire");
+    preview.ground = false;
+    preview.guides = true;
+    preview.install_builtin_program(&asset).unwrap();
+    let size = Vec2::splat(192.);
+    let before = campfire_pixels(&context, images, id, &mut preview);
+    for sphere in [false, true] {
+        asset.colliders.clear();
+        ops::add_collider(&mut asset, sphere).unwrap();
+        let FireObjectKind::Collider(c) = &mut asset.colliders[0].kind else {
+            unreachable!()
+        };
+        c.position = [0.; 3];
+        preview.set_spatial_draft(Some(&asset)).unwrap();
+        let after = campfire_pixels(&context, images, id, &mut preview);
+        let hits = after
+            .chunks_exact(4)
+            .zip(before.chunks_exact(4))
+            .enumerate()
+            .filter(|(i, (a, b))| {
+                a != b
+                    && preview.pick_wire(Vec2::new((i % 192) as f32, (i / 192) as f32), size)
+                        == Some(0)
+            })
+            .count();
+        assert!(hits > 10, "wire hits {hits}");
+        preview.set_spatial_draft(None).unwrap();
+        assert_eq!(preview.pick_wire(size * 0.5, size), None);
+        assert_eq!(campfire_pixels(&context, images, id, &mut preview), before);
+    }
+}
+
+#[test]
+fn deleted_slots_reindex_model_picking_and_restore_texture_and_model_on_undo() {
+    let mut source = reference_fixture();
+    let snapshot = Arc::make_mut(&mut source);
+    let saved = Arc::make_mut(snapshot.effects.get_mut(&snapshot.root).unwrap());
+    let mut extra = saved.resources[0].clone();
+    extra.id = LocalId::new("extra").unwrap();
+    let extra_id = extra.id.clone();
+    saved.resources.insert(0, extra);
+    let original = saved.clone();
+    let version = crate::effect_author_inspector::EffectAuthorVersion {
+        project: source.project,
+        asset: source.root.asset,
+        project_revision: source.project_revision,
+        author_revision: 1,
+    };
+    let mut preview = EffectPreview::default();
+    preview.set_source(source.clone()).unwrap();
+    let size = Vec2::splat(500.);
+    preview.set_visibility_and_selection(Default::default(), ParticleSelection::Resource(2));
+    preview.frame_selection(size).unwrap();
+    assert_eq!(preview.pick_reference(size * 0.5, size), Some(2));
+
+    let mut draft = original.clone();
+    ops::delete_resource(&mut draft, 0).unwrap();
+    preview.set_author_candidate(version, 1, &draft).unwrap();
+    assert_eq!(preview.pick_reference(size * 0.5, size), Some(1));
+    assert!(!preview.resources.textures.contains_key(&extra_id));
+    preview.set_visibility_and_selection(Default::default(), ParticleSelection::Resource(1));
+    assert!(preview.selected_texture().is_none());
+
+    ops::delete_resource(&mut draft, 1).unwrap();
+    preview.set_author_candidate(version, 2, &draft).unwrap();
+    preview.set_source(source.clone()).unwrap();
+    assert_eq!(preview.pick_reference(size * 0.5, size), None);
+    assert!(preview.reference_poses.is_empty());
+    assert_eq!(preview.asset(), Some(&draft));
+    assert_eq!(source.effects[&source.root].as_ref(), &original);
+
+    // An undo can re-present the baseline under the same preview generation.
+    preview.set_author_candidate(version, 2, &original).unwrap();
+    assert_eq!(preview.pick_reference(size * 0.5, size), Some(2));
+    preview.set_visibility_and_selection(Default::default(), ParticleSelection::Resource(0));
+    assert_eq!(preview.selected_texture().unwrap().bytes(), &[255; 4]);
+    assert!(preview.resources.textures.contains_key(&extra_id));
+}
+
+#[test]
+fn deleted_slot_subset_cannot_change_identity_kind_order_or_pin() {
+    let source = reference_fixture();
+    let saved = source.effects[&source.root].as_ref();
+    let mut subset = saved.clone();
+    ops::delete_resource(&mut subset, 1).unwrap();
+    assert!(EffectPreview::authorized_resource_subset(saved, &subset));
+    assert!(!EffectPreview::same_resource_bindings(saved, &subset));
+    let mut reordered = saved.clone();
+    reordered.resources.swap(0, 1);
+    assert!(!EffectPreview::authorized_resource_subset(
+        saved, &reordered
+    ));
+    let mut changed = subset.clone();
+    changed.resources[0].kind = ResourceKind::Model;
+    assert!(!EffectPreview::authorized_resource_subset(saved, &changed));
+    let mut changed = subset.clone();
+    changed.resources[0].id = LocalId::new("other").unwrap();
+    assert!(!EffectPreview::authorized_resource_subset(saved, &changed));
+    let EffectResourceSource::Asset(pin) = &mut subset.resources[0].source else {
+        panic!()
+    };
+    pin.revision = None;
+    assert!(!EffectPreview::authorized_resource_subset(saved, &subset));
+    let mut duplicate = saved.clone();
+    duplicate.resources.push(saved.resources[1].clone());
+    assert!(!EffectPreview::authorized_resource_subset(
+        saved, &duplicate
+    ));
 }

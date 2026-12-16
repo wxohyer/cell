@@ -1,4 +1,5 @@
 //! 特效属性表单。系统、烟火对象与粒子共用临时草稿和一次应用的命令边界。
+mod deletion;
 mod fire_fields;
 mod fluid_fields;
 mod force_bindings;
@@ -6,6 +7,7 @@ mod system_panel;
 #[cfg(test)]
 mod tests;
 
+use super::ParticleTransformTarget;
 use super::curve_panel::ParticleCurveAction;
 use super::hierarchy::ParticleSelection;
 use crate::effect_author_inspector::{
@@ -32,6 +34,9 @@ use system_panel::SystemPanel;
 pub(crate) enum NumField {
     Fire(FireField, usize),
     Fluid(FluidField),
+    ModelPosition(usize),
+    ModelRotation(usize),
+    ModelScale(usize),
     // Global
     DurationTicks,
     Seed,
@@ -157,6 +162,7 @@ pub struct ParticleInspector {
     anchor_section: WidgetId,
     surface_section: WidgetId,
     volume_section: WidgetId,
+    model_section: WidgetId,
     info_section: WidgetId,
     info_label: WidgetId,
     texture_view: WidgetId,
@@ -647,7 +653,33 @@ impl ParticleInspector {
         let _ = vol_collapse.set_expanded("vol_color", true);
         let volume_section = push_vis(&mut root, Box::new(vol_collapse), false);
 
-        // 7. Info section (Resource summary)
+        // 7. Reference model transform and resource summary
+        let mut model_body = inspector_vbox();
+        for (label, field, min, max, step) in [
+            (
+                "位置",
+                NumField::ModelPosition as fn(usize) -> NumField,
+                -10000.,
+                10000.,
+                0.05,
+            ),
+            ("旋转 (°)", NumField::ModelRotation, -360., 360., 1.),
+            ("缩放", NumField::ModelScale, 0.001, 100., 0.05),
+        ] {
+            let [x, y, z] = [0, 1, 2].map(|axis| fspec(field(axis), min, max, step, false));
+            add_xyz_row(&mut model_body, &mut numbers, label, x, y, z);
+        }
+        model_body.push(inspector_note_label("仅影响参考模型在特效视口中的摆放。"));
+        let mut model_panel = inspector_collapse();
+        system_panel::section(
+            &mut model_panel,
+            "model_transform",
+            "变换",
+            model_body,
+            true,
+        );
+        let model_section = push_vis(&mut root, Box::new(model_panel), false);
+
         let mut info_body = eui::VBox::new();
         info_body.set_padding(Vec2::new(12., 6.));
         info_body.set_spacing(4.);
@@ -707,6 +739,7 @@ impl ParticleInspector {
                 anchor_section,
                 surface_section,
                 volume_section,
+                model_section,
                 info_section,
                 info_label,
                 texture_view,
@@ -1252,11 +1285,24 @@ impl ParticleInspector {
         self.refresh(ui);
     }
 
-    // 刚创建尚未应用的路径仍属于表单草稿，拖动只修改该草稿。
+    fn model_reference(&self) -> Option<ParticleTransformTarget> {
+        if !matches!(self.selected, ParticleSelection::Resource(_)) {
+            return None;
+        }
+        let target = self.transform_target(self.draft.as_ref()?)?;
+        matches!(target, ParticleTransformTarget::ModelReference(_)).then_some(target)
+    }
+
+    // 路径、碰撞体和参考模型仍有表单草稿时，拖动只修改该草稿。
     pub fn transform_source(
         &self,
     ) -> Option<(EffectAuthorVersion, EffectViewLease, &EffectAsset, u64)> {
-        if matches!(self.selected, ParticleSelection::Path(_)) && self.dirty {
+        if self.dirty
+            && (matches!(
+                self.selected,
+                ParticleSelection::Path(_) | ParticleSelection::Collider(_)
+            ) || self.model_reference().is_some())
+        {
             if !self.preview_authorized || !self.is_writable() || self.editing.is_some() {
                 return None;
             }
@@ -1818,21 +1864,10 @@ impl ParticleInspector {
                     Err(msg) => self.message = Some(msg),
                 }
             }
-        } else if source == self.emit_delete {
-            if let ParticleSelection::Emitter(ei) = self.selected {
-                let parent = draft.emitter_system(ei);
-                match ops::delete_emitter(draft, ei) {
-                    Ok(()) => {
-                        self.selected = parent.map(ParticleSelection::System).unwrap_or_default();
-                        self.burst_index = 0;
-                        self.size_key_index = 0;
-                        self.color_key_index = 0;
-                        self.retire_inputs(ui);
-                        self.mark_dirty();
-                    }
-                    Err(msg) => self.message = Some(msg),
-                }
-            }
+        } else if source == self.emit_delete
+            && matches!(self.selected, ParticleSelection::Emitter(_))
+        {
+            self.delete_selection(ui);
         } else if source == self.burst_add {
             if let ParticleSelection::Emitter(ei) = self.selected
                 && let Some(e) = draft.emitter_mut(ei)
@@ -1888,31 +1923,12 @@ impl ParticleInspector {
                     Err(msg) => self.message = Some(msg),
                 }
             }
-        } else if source == self.path_delete {
-            if let ParticleSelection::Path(pi) = self.selected {
-                match ops::delete_path(draft, pi) {
-                    Ok(()) => {
-                        self.selected = self.selected.clamp(draft);
-                        self.path_edit = false;
-                        self.path_seg_index = 0;
-                        self.path_point_index = 0;
-                        self.retire_inputs(ui);
-                        self.mark_dirty();
-                    }
-                    Err(msg) => self.message = Some(msg),
-                }
-            }
-        } else if source == self.anchor_delete {
-            if let ParticleSelection::Anchor(ai) = self.selected {
-                match ops::delete_anchor(draft, ai) {
-                    Ok(()) => {
-                        self.selected = self.selected.clamp(draft);
-                        self.retire_inputs(ui);
-                        self.mark_dirty();
-                    }
-                    Err(msg) => self.message = Some(msg),
-                }
-            }
+        } else if (source == self.path_delete
+            && matches!(self.selected, ParticleSelection::Path(_)))
+            || (source == self.anchor_delete
+                && matches!(self.selected, ParticleSelection::Anchor(_)))
+        {
+            self.delete_selection(ui);
         }
     }
 
@@ -2217,6 +2233,18 @@ impl ParticleInspector {
     fn read_number(&self, field: NumField) -> Option<f64> {
         let d = self.draft.as_ref()?;
         match field {
+            NumField::ModelPosition(axis)
+            | NumField::ModelRotation(axis)
+            | NumField::ModelScale(axis) => {
+                let (pose, _) = self.model_reference()?.pose(d)?;
+                Some(match field {
+                    NumField::ModelPosition(_) => pose.translation[axis],
+                    NumField::ModelRotation(_) => {
+                        math::core::quaternion_to_euler_xyz_f64(pose.rotation)?[axis].to_degrees()
+                    }
+                    _ => pose.scale[axis],
+                })
+            }
             NumField::Fluid(key) => key.read(d, &self.selected),
             NumField::Fire(key, axis) => key.read(d, &self.selected, axis),
             NumField::DurationTicks => Some(f64::from(d.duration_ticks)),
@@ -2408,6 +2436,45 @@ impl ParticleInspector {
             return Ok(false);
         };
         match field {
+            NumField::ModelPosition(axis)
+            | NumField::ModelRotation(axis)
+            | NumField::ModelScale(axis) => {
+                let Some(target @ ParticleTransformTarget::ModelReference(_)) =
+                    ParticleTransformTarget::selected(d, &self.selected)
+                else {
+                    return Ok(false);
+                };
+                let (mut pose, _) = target.pose(d).ok_or("参考模型不可用")?;
+                let previous = pose;
+                match field {
+                    NumField::ModelPosition(_) => pose.translation[axis] = value,
+                    NumField::ModelRotation(_) => {
+                        // 始终从本次编辑开始时的姿态求角度，避免跨过 90° 后反复分解引入跳变。
+                        let rotation = self
+                            .pre_edit_draft
+                            .as_ref()
+                            .and_then(|asset| target.pose(asset))
+                            .map_or(pose.rotation, |(start, _)| start.rotation);
+                        let mut angles = math::core::quaternion_to_euler_xyz_f64(rotation)
+                            .ok_or("参考模型旋转无效")?;
+                        if (angles[axis].to_degrees() - value).abs() < 1e-10 {
+                            pose.rotation = rotation;
+                        } else {
+                            angles[axis] = value.to_radians();
+                            pose.rotation = math::core::quaternion_from_euler_xyz_f64(angles)
+                                .ok_or("参考模型旋转无效")?;
+                        }
+                    }
+                    _ => pose.scale[axis] = value,
+                }
+                if pose == previous {
+                    return Ok(false);
+                }
+                if !target.write_pose(d, pose) {
+                    return Err("参考模型变换超出范围".into());
+                }
+                Ok(true)
+            }
             NumField::Fluid(key) => key.write(d, &self.selected, value),
             NumField::Fire(key, axis) => Ok(key.write(d, &self.selected, axis, value).is_some()),
             NumField::DurationTicks => {
@@ -2795,6 +2862,7 @@ impl ParticleInspector {
             (self.anchor_section, is_anchor),
             (self.surface_section, is_surface),
             (self.volume_section, is_volume),
+            (self.model_section, self.model_reference().is_some()),
             (self.info_section, is_info),
         ] {
             set_vis(scene, id, visible);
@@ -2843,10 +2911,15 @@ impl ParticleInspector {
                 .volumes
                 .get(*i)
                 .map_or("体积层".into(), |v| format!("体积 · {}", v.id.as_str())),
-            (ParticleSelection::Resource(i), Some(d)) => d
-                .resources
-                .get(*i)
-                .map_or("资源槽".into(), |r| format!("资源 · {}", r.id.as_str())),
+            (ParticleSelection::Resource(i), Some(d)) => {
+                d.resources.get(*i).map_or("资源槽".into(), |r| {
+                    if self.model_reference().is_some() {
+                        format!("参考模型 · {}", r.id.as_str())
+                    } else {
+                        format!("资源 · {}", r.id.as_str())
+                    }
+                })
+            }
             _ => "特效属性".into(),
         };
         set_label(scene, self.section_title, &title);
@@ -3096,7 +3169,22 @@ impl ParticleInspector {
                         });
                     }
                 });
-                set_btn_enabled(scene, self.path_delete, enabled);
+                scene.with_widget_mut_preserving_structure(self.path_delete, |w| {
+                    let btn = w.as_any_mut().downcast_mut::<eui::Button>().unwrap();
+                    btn.set_label(if self.path_edit {
+                        "删除控制点"
+                    } else {
+                        "删除曲线"
+                    });
+                    btn.set_enabled(
+                        enabled
+                            && (!self.path_edit
+                                || p.curve
+                                    .as_ref()
+                                    .and_then(|c| c.splines.first())
+                                    .is_some_and(|s| s.point_count() > 2)),
+                    );
+                });
             }
 
             // Anchor delete button

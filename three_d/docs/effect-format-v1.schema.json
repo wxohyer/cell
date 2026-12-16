@@ -902,9 +902,68 @@
       "required": [],
       "additionalProperties": false
     },
+    "emitterTargets": {
+      "type": "array",
+      "maxItems": 136,
+      "uniqueItems": true,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "particle": {
+                "$ref": "#/$defs/localId"
+              }
+            },
+            "required": [
+              "particle"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "fire": {
+                "type": "object",
+                "properties": {
+                  "system": {
+                    "$ref": "#/$defs/localId"
+                  },
+                  "object": {
+                    "$ref": "#/$defs/localId"
+                  }
+                },
+                "required": [
+                  "system",
+                  "object"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "fire"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
     "effect": {
       "type": "object",
       "properties": {
+        "collider_bindings": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "properties": {
+              "collider": { "$ref": "#/$defs/localId" },
+              "emitters": { "$ref": "#/$defs/emitterTargets", "minItems": 1 }
+            },
+            "required": ["collider", "emitters"],
+            "additionalProperties": false
+          }
+        },
         "colliders": {
           "type": "array",
           "maxItems": 32,
@@ -950,52 +1009,7 @@
                   }
                 ]
               },
-              "emitters": {
-                "type": "array",
-                "maxItems": 136,
-                "uniqueItems": true,
-                "items": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "particle": {
-                          "$ref": "#/$defs/localId"
-                        }
-                      },
-                      "required": [
-                        "particle"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "fire": {
-                          "type": "object",
-                          "properties": {
-                            "system": {
-                              "$ref": "#/$defs/localId"
-                            },
-                            "object": {
-                              "$ref": "#/$defs/localId"
-                            }
-                          },
-                          "required": [
-                            "system",
-                            "object"
-                          ],
-                          "additionalProperties": false
-                        }
-                      },
-                      "required": [
-                        "fire"
-                      ],
-                      "additionalProperties": false
-                    }
-                  ]
-                }
-              }
+              "emitters": { "$ref": "#/$defs/emitterTargets" }
             },
             "required": [
               "object",

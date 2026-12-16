@@ -1243,6 +1243,12 @@ fn eval_bezier_segment(before: TimelineFloatKey, after: TimelineFloatKey, t: f64
     let mut p1 = [before.handle_right[0].max(p0[0]), before.handle_right[1]];
     let mut p2 = [after.handle_left[0].min(p3[0]), after.handle_left[1]];
 
+    // A flat hold must stay exact even for range-checked Blueprint inputs.
+    // The four Bernstein weights can otherwise sum to slightly more than one.
+    if p0[1] == p1[1] && p1[1] == p2[1] && p2[1] == p3[1] {
+        return p0[1];
+    }
+
     let span = p3[0] - p0[0];
     let d1 = p1[0] - p0[0];
     let d2 = p3[0] - p2[0];
@@ -1495,6 +1501,21 @@ mod tests {
             let v = reparsed.tracks[0].sample_float(i as f64 + 0.5).unwrap();
             assert!(v.is_finite(), "mode {:?} sampled non-finite", all_modes[i]);
         }
+    }
+
+    #[test]
+    fn bezier_hold_preserves_exact_normalized_endpoint() {
+        let mut keys = [
+            TimelineFloatKey::bezier(2.0, 1.0),
+            TimelineFloatKey::bezier(8.0, 1.0),
+        ];
+        keys[0].handle_right = [4.0, 1.0];
+        keys[1].handle_left = [6.0, 1.0];
+        for step in 240..=960 {
+            assert_eq!(sample_float_keys(&keys, step as f64 / 120.0), 1.0);
+        }
+        keys[0].handle_right[1] = 2.0;
+        assert!(sample_float_keys(&keys, 5.0) > 1.0);
     }
 
     #[test]

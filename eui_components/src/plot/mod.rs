@@ -2,10 +2,11 @@
 //! Blueprint integration belongs to the external UI adapter; this module has no VM dependency.
 use eui::WidgetSurface;
 use eui::layout::{LayoutSupport, MeasureInput};
+use eui::widgets::UiPropertyValue;
 use eui::{
-    EventContext, FocusPolicy, LayoutConstraints, PointerButton, PointerEventKind, Renderer,
-    StrokeStyle, UiActionKind, UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, Widget,
-    WidgetId, WidgetInvalidation, WidgetSemantics,
+    CursorIcon, EventContext, FocusPolicy, LayoutConstraints, PointerButton, PointerEventKind,
+    Renderer, StrokeStyle, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase,
+    UiFocusEventKind, UiKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
 };
 use math::plot::{FunctionSampler, SamplingConfig, clip_plot_line};
 pub use math::plot::{PlotPoint, Sample, SampledCurve, SamplingError};
@@ -163,11 +164,39 @@ struct TraceSeries {
     color: Color32,
     curve: Arc<SampledCurve>,
 }
-#[derive(Clone, Copy)]
+/// Only points opt in. The ID is independent of the user-facing caption.
+fn drag_label(label: &str) -> Option<(&str, &str)> {
+    let rest = label.strip_prefix("@drag:")?;
+    let (id, caption) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    (!id.is_empty()).then_some((id, caption.trim_start()))
+}
+
+struct GrabbedPoint {
+    id: String,
+    start: PlotPoint,
+    last: PlotPoint,
+    rect: Rect,
+}
+impl GrabbedPoint {
+    fn request(&mut self, ctx: &mut EventContext<'_>, point: PlotPoint) {
+        if point == self.last || !point.x.is_finite() || !point.y.is_finite() {
+            return;
+        }
+        self.last = point;
+        ctx.emit_action_value(
+            UiActionKind::Moved,
+            UiActionValue::Property {
+                key: self.id.clone(),
+                value: UiPropertyValue::Vector2([point.x, point.y]),
+            },
+        );
+    }
+}
 struct Drag {
     origin: Vec2,
     initial: PlotView,
     button: PointerButton,
+    point: Option<GrabbedPoint>,
 }
 /// Plot is usable without a project, player, Blueprint, GPU image or domain model.
 /// Trusted callbacks run only in update_frame; rendering consumes finite cached segments.
@@ -857,15 +886,41 @@ impl Plot {
         ctx.emit_action(UiActionKind::ViewChanged);
         ctx.request_paint();
     }
+    fn point_at(&self, cursor: Vec2) -> Option<(&str, PlotPoint)> {
+        let rect = self.plot_rect();
+        // The last painted handle wins only when distances tie.
+        self.annotations
+            .iter()
+            .rev()
+            .filter_map(|annotation| {
+                let PlotAnnotation::Point {
+                    position, label, ..
+                } = annotation
+                else {
+                    return None;
+                };
+                let (id, _) = drag_label(label)?;
+                let screen = self.world_to_screen(*position)?;
+                let distance = (screen - cursor).length_squared();
+                (contains(rect, screen) && distance <= 12. * 12.)
+                    .then_some((distance, id, *position))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id, start)| (id, start))
+    }
     fn cancel(&mut self, ctx: &mut EventContext<'_>) {
         if let Some(d) = self.drag.take() {
-            if self.mode == PlotViewMode::Autonomous {
+            if let Some(mut point) = d.point {
+                point.request(ctx, point.start);
+                ctx.set_cursor_icon(CursorIcon::Default);
+            } else if self.mode == PlotViewMode::Autonomous {
                 let _ = self.install_view(d.initial);
             }
             self.pending_view = None;
             ctx.release_pointer();
             ctx.emit_action(UiActionKind::Cancelled);
             ctx.request_paint();
+            ctx.stop_propagation();
         }
     }
 }
@@ -925,42 +980,92 @@ impl Widget for Plot {
                 self.cancel(ctx)
             }
             UiEventKind::Pointer(p) => match p.kind {
-                PointerEventKind::Down
-                    if contains(self.plot_rect(), p.position)
-                        && self.pan_axes != PlotAxes::None =>
-                {
+                PointerEventKind::Down if contains(self.plot_rect(), p.position) => {
                     if self.drag.is_none() {
+                        let point = if p.button == PointerButton::Primary {
+                            self.point_at(p.position).map(|(id, start)| GrabbedPoint {
+                                id: id.to_owned(),
+                                start,
+                                last: start,
+                                rect: self.plot_rect(),
+                            })
+                        } else {
+                            None
+                        };
+                        if point.is_none() && self.pan_axes == PlotAxes::None {
+                            return;
+                        }
+                        if point.is_some() {
+                            ctx.set_cursor_icon(CursorIcon::Grabbing);
+                        }
                         self.drag = Some(Drag {
                             origin: p.position,
                             initial: self.view,
                             button: p.button,
+                            point,
                         });
+                        self.hover = None;
+                        ctx.request_paint();
                         ctx.capture_pointer();
                         ctx.request_focus();
                         ctx.emit_action(UiActionKind::Pressed);
                     }
                     ctx.stop_propagation();
                 }
-                PointerEventKind::Move | PointerEventKind::Up if let Some(d) = self.drag => {
+                PointerEventKind::Move | PointerEventKind::Up
+                    if let Some(mut d) = self.drag.take() =>
+                {
                     if p.kind == PointerEventKind::Up && p.button != d.button {
+                        self.drag = Some(d);
                         ctx.stop_propagation();
                         return;
                     }
-                    let changed = self
-                        .pan_candidate(d.initial, p.position - d.origin)
-                        .and_then(|v| self.request_view(v));
-                    let candidate = self.pending_view.unwrap_or(self.view);
-                    if changed == Ok(true) {
-                        self.emit_view(ctx, candidate);
+                    if let Some(point) = &mut d.point {
+                        if p.kind == PointerEventKind::Move {
+                            ctx.set_cursor_icon(CursorIcon::Grabbing);
+                        }
+                        if d.initial != self.view || point.rect != self.plot_rect() {
+                            self.drag = Some(d);
+                            self.cancel(ctx);
+                            return;
+                        }
+                        // Keep the initial grab offset even as the host replaces annotations.
+                        if let (Some(start), Some(current)) = (
+                            self.screen_to_world(d.origin),
+                            self.screen_to_world(p.position),
+                        ) {
+                            point.request(
+                                ctx,
+                                PlotPoint::new(
+                                    (point.start.x + (current.x - start.x))
+                                        .clamp(self.view.x[0], self.view.x[1]),
+                                    (point.start.y + (current.y - start.y))
+                                        .clamp(self.view.y[0], self.view.y[1]),
+                                ),
+                            );
+                        }
+                    } else {
+                        let changed = self
+                            .pan_candidate(d.initial, p.position - d.origin)
+                            .and_then(|v| self.request_view(v));
+                        let candidate = self.pending_view.unwrap_or(self.view);
+                        if changed == Ok(true) {
+                            self.emit_view(ctx, candidate);
+                        }
                     }
                     if p.kind == PointerEventKind::Up {
-                        self.drag = None;
                         ctx.release_pointer();
                         ctx.emit_action(UiActionKind::Released);
+                        ctx.request_paint();
+                    } else {
+                        self.drag = Some(d);
                     }
                     ctx.stop_propagation();
                 }
                 PointerEventKind::Move if contains(self.plot_rect(), p.position) => {
+                    if self.point_at(p.position).is_some() {
+                        ctx.set_cursor_icon(CursorIcon::Pointer);
+                    }
                     self.hover = Some(p.position);
                     self.dirty = true;
                     ctx.request_paint();
@@ -1045,8 +1150,10 @@ impl Widget for Plot {
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
             focus_policy: FocusPolicy::Strong,
+            escape_cancels_pointer_capture: true,
             layout_support: LayoutSupport::Slot,
-            needs_frame: self.notify_view || self.series.iter().any(|s| s.visible && s.job.is_some()),
+            needs_frame: self.notify_view
+                || self.series.iter().any(|s| s.visible && s.job.is_some()),
             ..eui::WidgetPolicy::DEFAULT
         }
     }

@@ -48,9 +48,11 @@ impl FontAtlas {
             cursor_x: 0,
             cursor_y: 0,
             row_height: 0,
+            row_start: 0,
             glyphs: HashMap::new(),
             measurement,
             scale_factor: 1.0,
+            reduced_zoom_quality: false,
             texture_state,
             limits: FontAtlasLimits::default(),
             glyph_rasterizations: 0,
@@ -108,6 +110,26 @@ impl FontAtlas {
     #[doc(hidden)]
     pub fn record_error(&self, error: FontLoadError) {
         self.measurement.record_error(error);
+    }
+
+    /// Maximum physical ppem for scalable canvas text. Ordinary text keeps its
+    /// requested resolution. A DPI change starts a fresh, full-quality atlas.
+    pub fn zoom_raster_limit(&self) -> f32 {
+        if self.reduced_zoom_quality {
+            64.0
+        } else {
+            128.0
+        }
+    }
+
+    /// One quality fallback per device scale, only between rejected frames.
+    pub fn reduce_zoom_quality(&mut self) -> bool {
+        if self.reduced_zoom_quality {
+            return false;
+        }
+        self.reduced_zoom_quality = true;
+        self.trim_glyph_cache();
+        true
     }
 
     /// 显式空闲/退役操作；此前保留的布局会在新 epoch 下重建。

@@ -184,6 +184,44 @@ impl EuiApplication for CellEditor {
         self.retire_unconfirmed_author_drafts_for_font_failure();
         self.retire_font_failed_runtime_surface();
         self.application_run_ui.status = format!("运行视图字体准备失败：{error}");
+        self.font_recovery = if error == eui::FontLoadError::AtlasCapacity
+            && self.font_recovery == FontRecovery::Ready
+        {
+            FontRecovery::Requested
+        } else {
+            FontRecovery::AwaitingNormalFrame
+        };
+    }
+
+    fn ui_preparation_recovery_frame(&mut self, size: Vec2) -> Option<FrameOutput> {
+        if self.font_recovery != FontRecovery::Requested {
+            return None;
+        }
+        self.font_recovery = FontRecovery::AwaitingNormalFrame;
+        let font = self.runtime().font_atlas();
+        // Host already retired the failed input batch. Repaint the current
+        // widget tree only, never run update or dispatch a Project command.
+        self.invalidate_detached_ui_surface_residency();
+        self.runtime_mut()
+            .scene_mut()
+            .invalidate_surface_residency();
+        font.borrow_mut().trim_glyph_cache();
+        let mut mesh = self.runtime_mut().render(size);
+        if font.borrow().last_error() == Some(eui::FontLoadError::AtlasCapacity)
+            && font.borrow_mut().reduce_zoom_quality()
+        {
+            font.borrow_mut().take_error();
+            self.runtime_mut().retire_display_input();
+            self.runtime_mut()
+                .scene_mut()
+                .invalidate_surface_residency();
+            mesh = self.runtime_mut().render(size);
+        }
+        if font.borrow().last_error().is_none() {
+            self.font_recovery = FontRecovery::Repainted;
+        }
+        // The Host consumes any final error and rejects the entire candidate.
+        Some(FrameOutput::new(mesh, true))
     }
     fn suspended_ui_window_focus(&mut self, focused: bool) {
         self.declarative
@@ -595,6 +633,27 @@ impl EuiApplication for CellEditor {
             .is_some_and(|live| live.host.accept_gpu_surface(image, generation, ready))
     }
     fn gpu_frame_presented(&mut self) {
+        match self.font_recovery {
+            FontRecovery::Repainted => {
+                self.font_recovery = FontRecovery::AwaitingNormalFrame;
+                let message = if self.runtime().font_atlas().borrow().zoom_raster_limit() < 128.0 {
+                    "已重建字体缓存并降低放大文字的采样精度。"
+                } else {
+                    "已重建字体缓存，可以继续编辑。"
+                };
+                self.application_run_ui.status = message.into();
+                self.show_project_message(
+                    "font-capacity",
+                    message,
+                    eui::MessageKind::Warning,
+                    false,
+                );
+            }
+            // A normal presentation must succeed before another recovery, so
+            // content generated only during update cannot cause a retry loop.
+            FontRecovery::AwaitingNormalFrame => self.font_recovery = FontRecovery::Ready,
+            _ => {}
+        }
         if self.editor_area_visible() {
             self.editor_documents
                 .gpu_frame_presented(self.declarative.runtime().scene().is_window_focused());

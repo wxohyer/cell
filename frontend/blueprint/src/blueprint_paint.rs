@@ -66,6 +66,7 @@ pub(crate) fn draw_zoomed_text(
         return;
     }
     let raster_scale = canvas_scale.log2().round().exp2().clamp(0.125, 8.0);
+    let raster_scale = renderer.zoom_text_lod(base_font_size, raster_scale);
     let desired_font_size = base_font_size * canvas_scale;
     renderer.draw_text_with_raster_lod(
         origin,

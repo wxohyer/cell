@@ -98,7 +98,9 @@ fn font_fault(app: &mut CellEditor) {
 fn material_font_failure_retires_only_preview_draft_without_author_write() {
     use asset_preview::material_overlay::MaterialPreviewSourceKind;
     let (_dir, controller, asset) =
-        crate::project_controller::tests::material_author_tests::fixture("FontFailureMaterial");
+        crate::project_controller::tests::material_author_tests::editable_fixture(
+            "FontFailureMaterial",
+        );
     let session = controller.automation_session().unwrap();
     let mut app = CellEditor::new();
     app.project_controller = controller;
@@ -135,6 +137,11 @@ fn material_font_failure_retires_only_preview_draft_without_author_write() {
         MaterialPreviewSourceKind::Draft
     );
     font_fault(&mut app);
+    let output = app
+        .ui_preparation_recovery_frame(Vec2::new(1440., 900.))
+        .unwrap();
+    assert!(output.mesh_changed && !output.mesh.glyphs.is_empty());
+    assert_eq!(app.runtime().font_atlas().borrow().last_error(), None);
     assert_eq!(
         app.inspector_host
             .material
@@ -157,18 +164,20 @@ fn material_font_failure_retires_only_preview_draft_without_author_write() {
         .generation,
         head
     );
-    assert_eq!(
-        author(&mut app, &session, asset).document.bytes,
-        before.document.bytes
-    );
+    assert_eq!(author(&mut app, &session, asset), before);
     assert!(!app.project_controller.has_pending_author_operation());
 }
 
 #[test]
 fn recipe_font_failure_retires_only_preview_draft_without_author_write() {
     use asset_preview::render_recipe_inspector::RecipeCandidateKind;
+    // Exposure only requires a fresh recipe, not imported HDR/model assets.
+    let (dir, controller) =
+        crate::project_controller::tests::session_controller_fixture("FontFailureRecipe");
     let (_dir, controller, asset) =
-        crate::project_controller::tests::render_recipe_author_tests::fixture("FontFailureRecipe");
+        crate::project_controller::tests::render_recipe_author_tests::create_recipe(
+            dir, controller,
+        );
     let session = controller.automation_session().unwrap();
     let mut app = CellEditor::new();
     app.project_controller = controller;
@@ -194,6 +203,11 @@ fn recipe_font_failure_retires_only_preview_draft_without_author_write() {
         RecipeCandidateKind::Draft
     );
     font_fault(&mut app);
+    let output = app
+        .ui_preparation_recovery_frame(Vec2::new(1440., 900.))
+        .unwrap();
+    assert!(output.mesh_changed && !output.mesh.glyphs.is_empty());
+    assert_eq!(app.runtime().font_atlas().borrow().last_error(), None);
     assert_eq!(
         app.recipe_inspector.preview_candidate().unwrap().kind,
         RecipeCandidateKind::Author
@@ -217,4 +231,59 @@ fn recipe_font_failure_retires_only_preview_draft_without_author_write() {
         before.document.bytes
     );
     assert!(!app.project_controller.has_pending_author_operation());
+}
+
+#[test]
+fn atlas_capacity_rebuilds_editor_without_replaying_input_or_repeating_failed_frames() {
+    let mut app = CellEditor::new();
+    let size = Vec2::new(1440., 900.);
+    let frame = app.update(&Default::default(), size);
+    app.process_frame(frame, size);
+    let font = app.runtime().font_atlas();
+    let old_epoch = font.borrow().texture_version().content_epoch;
+    font_fault(&mut app);
+    let output = app.ui_preparation_recovery_frame(size).unwrap();
+    assert!(output.mesh_changed && !output.mesh.glyphs.is_empty());
+    assert_eq!(font.borrow().last_error(), None);
+    assert_ne!(font.borrow().texture_version().content_epoch, old_epoch);
+    assert_eq!(
+        output.mesh.font_mapping,
+        Some(font.borrow().texture_version().mapping())
+    );
+    assert!(app.ui_preparation_recovery_frame(size).is_none());
+    app.gpu_frame_presented();
+    assert!(app.application_run_ui.status.contains("重建字体缓存"));
+    let frame = app.update(&Default::default(), size);
+    let normal = app.process_frame(frame, size);
+    assert!(!normal.mesh.glyphs.is_empty());
+    assert_eq!(font.borrow().last_error(), None);
+    app.gpu_frame_presented();
+    font_fault(&mut app);
+    assert!(app.ui_preparation_recovery_frame(size).is_some());
+    app.gpu_frame_presented();
+    font_fault(&mut app);
+    assert!(app.ui_preparation_recovery_frame(size).is_none());
+}
+
+#[test]
+fn persistent_capacity_pressure_is_bounded_and_other_errors_are_not_swallowed() {
+    let mut app = CellEditor::new();
+    let size = Vec2::new(1440., 900.);
+    let font = app.runtime().font_atlas();
+    font.borrow_mut().trim_glyph_cache();
+    let mut limits = font.borrow().limits();
+    limits.max_glyphs = 1;
+    font.borrow_mut().set_limits(limits).unwrap();
+    font_fault(&mut app);
+    app.ui_preparation_recovery_frame(size).unwrap();
+    assert_eq!(
+        font.borrow().last_error(),
+        Some(eui::FontLoadError::AtlasCapacity)
+    );
+    assert_eq!(font.borrow().zoom_raster_limit(), 64.);
+    assert!(app.ui_preparation_recovery_frame(size).is_none());
+
+    let mut app = CellEditor::new();
+    app.ui_preparation_failed(eui::FontLoadError::Allocation);
+    assert!(app.ui_preparation_recovery_frame(size).is_none());
 }

@@ -56,6 +56,21 @@ Plot尺寸始终来自Slot，不随自然函数范围撑宽父布局；世界f64
 拖动结束使用释放时最终坐标，Escape/失焦恢复手势开始视图。Page Up/Down等键盘导航
 提供无需鼠标的入口；Home复位。
 
+### 可拖动的标记点
+
+在 `PlotAnnotation::Point` 的标签中写 `@drag:sample 采样点`，图面只显示“采样点”。
+第一个空白字符之前的 `sample` 是稳定标识，每个可拖点应使用不同标识。
+省略空白和后续文字可得到无标题的可拖点。普通点、水平线和竖线仍是只读注解。
+
+点标签按实测文本尺寸在绘图区内排列，避开标记点和已放置的点标签。空间不足时隐藏无法放下的文字，保留点及其命中区域。
+
+主指针按下时优先捕获距离不超过 12 个逻辑像素的最近可拖点。平移锁定时仍可拖点。
+移动与释放按初始抓取偏移计算世界坐标，限制在当前绘图区，坐标不变时不重复发送。
+动作是 `UiActionKind::Moved`，载荷为 `UiActionValue::Property`，其中 `key` 是标识，
+`value` 是 `UiPropertyValue::Vector2([x, y])`。Escape、失焦或指针取消时，已移动的点
+会发回起始坐标。Plot 不写入注解，宿主负责约束和回显。Cell 运行时通过
+`plot.point_dragged(id, x, y)` 将请求交给蓝图处理，课堂运行中的拖动不更改作者文档。
+
 正式作者绑定见[Plot绑定](../../ui/docs/plot-bindings.md)，蓝图运行桥接见
 [Player适配](../../player/docs/plot-runtime.md)；职责边界见
 [批准设计](../../docs/architecture/blueprint-plot-design.md)。

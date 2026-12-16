@@ -437,6 +437,9 @@ impl<'a> Renderer<'a> {
             capture.index_start,
             capture.glyph_start,
         );
+        if self.font_error().is_some() {
+            return self.rejected_capture();
+        }
         sampling::finalize_mesh(
             mesh,
             self.font.texture_version(),
@@ -455,6 +458,15 @@ impl<'a> Renderer<'a> {
         capture.forced_portal_root = self.forced_portal_root;
         paint(&mut capture);
         capture.into_mesh()
+    }
+
+    // Even an empty failed capture depends on this epoch. Otherwise a retained
+    // layer could mistake missing text for a successful text-free drawing.
+    pub(super) fn rejected_capture(&self) -> UiMesh {
+        UiMesh {
+            font_mapping: Some(self.font.texture_version().mapping()),
+            ..Default::default()
+        }
     }
 
     /// 在源坐标中绘制保留几何，再平移到 `viewport`。

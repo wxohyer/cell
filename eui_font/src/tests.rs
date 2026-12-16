@@ -1511,3 +1511,43 @@ mod uv_streaming_tests {
         assert!(atlas.glyphs.is_empty());
     }
 }
+
+#[test]
+fn growing_shelves_use_both_axes_without_overwriting_live_texels() {
+    let mut atlas = FontAtlas::with_manager(FontManager::empty());
+    let metrics = GlyphBitmapMetrics {
+        width: 255,
+        height: 255,
+    };
+    let epoch = atlas.texture_version().content_epoch;
+    let mut positions = Vec::new();
+    for index in 1..=16 {
+        let key = GlyphKey {
+            font_id: 0,
+            source: uuid::Uuid::nil(),
+            collection_index: 0,
+            glyph_index: index,
+            instance: InstanceKey::new(16.0, &[], true).unwrap(),
+        };
+        atlas
+            .insert_glyph(key.clone(), &metrics, &vec![index as u8; 255 * 255])
+            .unwrap();
+        let uv = atlas.glyphs[&key].uv_min;
+        positions.push((
+            (uv.x * atlas.width as f32) as usize,
+            (uv.y * atlas.height as f32) as usize,
+        ));
+    }
+    assert_eq!(atlas.texture_dimensions(), (1024, 1024));
+    assert_eq!(atlas.texture_version().content_epoch, epoch);
+    assert_eq!(positions[8], (512, 0));
+    assert_eq!(positions[10], (512, 256));
+    for (i, (x, y)) in positions.into_iter().enumerate() {
+        assert_eq!(atlas.atlas[y * 1024 + x], (i + 1) as u8);
+        assert_eq!(atlas.atlas[(y + 254) * 1024 + x + 254], (i + 1) as u8);
+        assert_eq!(atlas.atlas[y * 1024 + x + 255], 0);
+    }
+    atlas.trim_glyph_cache();
+    let next = atlas.plan_glyph(10, 10).unwrap();
+    assert_eq!((next.x, next.y, next.row_start), (0, 0, 0));
+}

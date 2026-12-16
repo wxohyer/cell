@@ -901,7 +901,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.app.gpu_surface_unavailable();
             return Err(HostRenderError::Surface(error));
         }
-        self.complete_font_recovery();
+        if window_presented {
+            self.complete_font_recovery();
+        }
         if window_presented && input_trace::InputTrace::enabled() {
             log::debug!(target: "cell_input_trace", "stage=frame_submitted window={:?} cpu_batch={:?} actual_ui_mesh_batch={:?} frame={} latest_input_hint={:?} ui_preparation_complete={} retained_old_ui_possible={} mono_ms={:.3} input_to_visible=unproven claim=queue_present_not_display_scanout", self.window.id(), self.input_trace.batch, self.mesh_provenance.prepared_batch(), self.input_trace.frame, self.input_trace.last_input_batch, self.has_uploaded_mesh, !self.has_uploaded_mesh, frame_time_seconds() * 1000.0);
         }

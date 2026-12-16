@@ -45,11 +45,24 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     pub(super) fn try_font_recovery(&mut self) {
-        if !self.ui_font_preparation.begin_recovery() {
-            return;
-        }
-        let Some(output) = self.app.ui_preparation_recovery_frame(self.logical_size) else {
-            return;
+        let resources = self.bootstrap.context.device_resources();
+        let had_pending_frames = resources.has_pending_frames();
+        let (mesh, retry) = if self.ui_font_preparation.deferred_upload.is_some() {
+            if had_pending_frames || !resources.budget().is_valid() {
+                return;
+            }
+            (
+                self.ui_font_preparation.deferred_upload.take().unwrap(),
+                true,
+            )
+        } else {
+            if !self.ui_font_preparation.begin_recovery() {
+                return;
+            }
+            let Some(output) = self.app.ui_preparation_recovery_frame(self.logical_size) else {
+                return;
+            };
+            (output.mesh, false)
         };
         if let Some(error) = self.take_font_error(None) {
             self.reject_font_candidate(error);
@@ -60,16 +73,26 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             &self.bootstrap.context,
             &self.app.runtime().font_atlas(),
             &self.app.runtime().image_atlas(),
-            Some(output.mesh.as_ref()),
+            Some(mesh.as_ref()),
         ) {
             Ok(()) => {
+                self.ui_preparation_retry.prepared();
                 self.has_uploaded_mesh = true;
                 self.mesh_provenance.observe_cpu(true, None);
                 self.mesh_provenance.preparation_succeeded();
                 self.ui_font_preparation.replacement_prepared();
             }
             Err(error) => {
-                // This is not an ordinary content retry: input remains suspended.
+                // Wait for outstanding submissions once. Reuse exactly this
+                // candidate, without repeating cleanup or dispatching input.
+                self.ui_preparation_retry
+                    .rejected(error, had_pending_frames && !retry);
+                if self.ui_preparation_retry.pending() {
+                    self.ui_font_preparation.deferred_upload = Some(mesh);
+                    #[cfg(target_arch = "wasm32")]
+                    self.arm_resource_completion_wake();
+                    return;
+                }
                 log::error!("UI failure status frame could not be prepared: {error}");
             }
         }
@@ -83,6 +106,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             return;
         }
         self.input.retire_content_input();
+        // Resume normal scheduling (including IME, messages and animations)
+        // only after a coherent replacement has actually reached the window.
+        self.window.request_redraw();
         self.clipboard.publish(self.app.clipboard_context());
         if let Some(title) = self.ui_font_previous_title.take() {
             self.window.set_title(&title);

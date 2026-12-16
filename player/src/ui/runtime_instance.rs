@@ -66,6 +66,7 @@ pub enum RuntimeUiEventKind {
     ValueChanged,
     Submitted,
     PlotViewRequested,
+    PlotPointDragged,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuntimeUiEvent {
@@ -74,6 +75,7 @@ pub struct RuntimeUiEvent {
     pub value: Option<UiValue>,
     pub sensitive: bool,
     pub plot_view: Option<cell_ui_eui::plot::View>,
+    pub plot_point: Option<cell_ui_eui::plot::PointDrag>,
 }
 pub struct RuntimeUiFrame {
     pub frame: UiFrame,
@@ -1519,6 +1521,19 @@ impl<R: Clone> RuntimeUiInstance<R> {
                     };
                     continue;
                 }
+                if state.tag == "Plot" && action.kind == UiActionKind::Moved {
+                    if let Some(point) = cell_ui_eui::plot::point_drag_intent(action) {
+                        events.push(RuntimeUiEvent {
+                            source: node,
+                            kind: RuntimeUiEventKind::PlotPointDragged,
+                            value: None,
+                            sensitive: state.sensitive || action.sensitive,
+                            plot_view: None,
+                            plot_point: Some(point),
+                        });
+                    }
+                    continue;
+                }
                 if action.kind == UiActionKind::ViewChanged && state.tag == "Plot" {
                     if let Some(view) = self
                         .built
@@ -1535,6 +1550,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
                             value: None,
                             sensitive: false,
                             plot_view: Some(view),
+                            plot_point: None,
                         });
                     }
                     continue;
@@ -1575,6 +1591,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
                     value: if sensitive { None } else { value },
                     sensitive,
                     plot_view: None,
+                    plot_point: None,
                 });
             }
         }

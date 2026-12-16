@@ -2,6 +2,32 @@
 
 use super::*;
 
+fn point_drag_values(
+    point: &cell_ui_eui::plot::PointDrag,
+    parameters: &[EntryPort],
+    values: &mut NamedValues,
+) -> Result<()> {
+    let [id, x, y] = parameters else {
+        return Err(RuntimeUiHostError::InvalidValue);
+    };
+    if id.name != "id"
+        || id.ty != ValueType::Str
+        || x.name != "x"
+        || x.ty != ValueType::Float
+        || y.name != "y"
+        || y.ty != ValueType::Float
+        || point.id.is_empty()
+        || !point.x.is_finite()
+        || !point.y.is_finite()
+    {
+        return Err(RuntimeUiHostError::InvalidValue);
+    }
+    values.insert(id.id, Value::Str(point.id.clone()));
+    values.insert(x.id, Value::Float(point.x));
+    values.insert(y.id, Value::Float(point.y));
+    Ok(())
+}
+
 impl RuntimeUiHost {
     pub fn synchronize_gate(&mut self, state: RunState) -> Result<()> {
         let gate = if state == RunState::Paused {
@@ -122,6 +148,7 @@ impl RuntimeUiHost {
             RuntimeUiEventKind::Activated => "ui.activate",
             RuntimeUiEventKind::ValueChanged => "ui.value_changed",
             RuntimeUiEventKind::Submitted => "ui.submitted",
+            RuntimeUiEventKind::PlotPointDragged => "plot.point_dragged",
             RuntimeUiEventKind::PlotViewRequested => return Err(RuntimeUiHostError::InvalidValue),
         };
         let target = LocalSource {
@@ -134,10 +161,18 @@ impl RuntimeUiHost {
             .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
         let mut values = NamedValues::new();
         for route in routes {
+            if event.sensitive && !route.parameters.is_empty() {
+                return Err(RuntimeUiHostError::SensitiveValueUnsupported);
+            }
+            if event.kind == RuntimeUiEventKind::PlotPointDragged {
+                let point = event
+                    .plot_point
+                    .as_ref()
+                    .ok_or(RuntimeUiHostError::InvalidValue)?;
+                point_drag_values(point, &route.parameters, &mut values)?;
+                continue;
+            }
             for parameter in route.parameters {
-                if event.sensitive {
-                    return Err(RuntimeUiHostError::SensitiveValueUnsupported);
-                }
                 if parameter.name != "value" {
                     return Err(RuntimeUiHostError::InvalidValue);
                 }
@@ -531,4 +566,35 @@ pub(super) fn check_args(spec: &HostOperationSpec, args: &HostValues) -> Result<
         return Err(RuntimeUiHostError::InvalidValue);
     }
     Ok(())
+}
+
+#[test]
+fn plot_point_dragged_maps_coordinates_to_exact_typed_ports() {
+    let point = cell_ui_eui::plot::PointDrag {
+        id: "control".into(),
+        x: -1.25,
+        y: 2.5,
+    };
+    let mut ports = [
+        ("id", ValueType::Str),
+        ("x", ValueType::Float),
+        ("y", ValueType::Float),
+    ]
+    .map(|(name, ty)| EntryPort {
+        id: SystemIdGenerator.generate(),
+        name: name.into(),
+        ty,
+    });
+    let mut values = NamedValues::new();
+    point_drag_values(&point, &ports, &mut values).unwrap();
+    assert_eq!(values[&ports[0].id], Value::Str("control".into()));
+    assert_eq!(values[&ports[1].id], Value::Float(-1.25));
+    assert_eq!(values[&ports[2].id], Value::Float(2.5));
+    values.clear();
+    ports[2].ty = ValueType::Int;
+    assert_eq!(
+        point_drag_values(&point, &ports, &mut values),
+        Err(RuntimeUiHostError::InvalidValue)
+    );
+    assert!(values.is_empty());
 }

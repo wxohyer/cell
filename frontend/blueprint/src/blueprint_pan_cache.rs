@@ -223,6 +223,9 @@ impl PanCache {
         input_icons: Option<&BTreeMap<NodeId, eui::IconRef>>,
         variable_titles: Option<&Arc<VariableAccessTitles>>,
     ) -> bool {
+        if r.font_error().is_some() {
+            return false;
+        }
         // 更大文档沿用仅处理可见内容的路径，不分配无界缓存。
         if document.nodes.len() > 1024
             || document.connections.len() > 4096
@@ -407,7 +410,9 @@ impl PanCache {
             self.selected = selected.to_vec();
             self.scale = scale;
             self.icons = r.icon_paint_stamp();
-            self.rejected = bytes > self.byte_budget;
+            // 全图捕获可能为视口外节点准备字形。失败后绝不缓存空节点，
+            // 让下一次无输入重画直接绘制可见区域，保留宿主的整帧错误。
+            self.rejected = bytes > self.byte_budget || r.font_error().is_some();
             if self.rejected {
                 // 平移遇到已拒绝投影时直接回退，不应先重复重建该投影。
                 self.mesh = Arc::default();

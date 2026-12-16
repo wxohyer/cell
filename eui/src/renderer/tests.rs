@@ -943,3 +943,35 @@ mod uv_streaming_atomic_tests {
         }
     }
 }
+
+#[test]
+fn rejected_captures_expire_after_trim_even_without_any_glyph_quads() {
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    let start = renderer.begin_capture();
+    renderer
+        .font
+        .record_error(crate::FontLoadError::AtlasCapacity);
+    let a = renderer.end_capture(start);
+    let b = renderer.capture_unclipped(|_| {});
+    assert!(a.is_empty() && b.is_empty());
+    assert_eq!(font.take_error(), Some(crate::FontLoadError::AtlasCapacity));
+    font.trim_glyph_cache();
+    let renderer = Renderer::new(&mut font, None);
+    assert!(!renderer.mesh_is_reusable(&a));
+    assert!(!renderer.mesh_is_reusable(&b));
+}
+
+#[test]
+fn zoom_lod_tracks_device_density_and_reuses_samples_until_the_next_dpi_change() {
+    let mut font = FontAtlas::default();
+    font.set_scale_factor(2.);
+    let renderer = Renderer::new(&mut font, None);
+    assert_eq!(renderer.zoom_text_lod(14.5, 8.), 4.);
+    assert_eq!(renderer.zoom_text_lod(14.5, 0.5), 0.5);
+    assert!(font.reduce_zoom_quality());
+    assert!(!font.reduce_zoom_quality());
+    assert_eq!(Renderer::new(&mut font, None).zoom_text_lod(14.5, 8.), 2.);
+    font.set_scale_factor(1.);
+    assert_eq!(Renderer::new(&mut font, None).zoom_text_lod(14.5, 8.), 8.);
+}

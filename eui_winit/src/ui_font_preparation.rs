@@ -4,6 +4,7 @@
 pub(super) struct UiFontPreparation {
     error: Option<eui::FontLoadError>,
     recovery_attempted: bool,
+    pub(super) deferred_upload: Option<eui::SharedUiMesh>,
     replacement_prepared: bool,
 }
 impl UiFontPreparation {
@@ -21,6 +22,7 @@ impl UiFontPreparation {
     pub(super) fn reject(&mut self, error: eui::FontLoadError) -> bool {
         let first = self.error.is_none();
         self.error = Some(error);
+        self.deferred_upload = None;
         self.replacement_prepared = false;
         first
     }

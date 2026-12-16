@@ -66,6 +66,53 @@ fn event_schema_is_typed_and_based_on_real_widget_capabilities() {
 }
 
 #[test]
+fn plot_point_dragged_requires_a_plot_and_preserves_the_unbound_signature() {
+    let (_, _, mut document, node) = fixture();
+    let event = "plot.point_dragged";
+    let target = UiBehaviorTarget::Widget { node };
+    let host = UiBehaviorHost {
+        asset: None,
+        document: &document,
+    };
+    assert!(host.event_schema(event, Some(&target)).is_err());
+    document.nodes.get_mut(&node).unwrap().tag = "Plot".into();
+    let host = UiBehaviorHost {
+        asset: None,
+        document: &document,
+    };
+    assert!(UI_HOST_EVENTS.contains(&event));
+    assert!(host.event_schema(event, None).is_err());
+    let schema = host.event_schema(event, Some(&target)).unwrap();
+    assert_eq!(
+        schema
+            .iter()
+            .map(|p| (p.name.as_str(), p.data_type))
+            .collect::<Vec<_>>(),
+        [
+            ("id", PinType::String),
+            ("x", PinType::Number),
+            ("y", PinType::Number)
+        ]
+    );
+    let mut ids = SequenceIdGenerator::new(1_024_000);
+    let mut ports = schema
+        .into_iter()
+        .map(|p| PortDeclaration {
+            id: ids.generate(),
+            name: p.name,
+            data_type: p.data_type,
+        })
+        .collect::<Vec<_>>();
+    host.validate_unbound_event(event, &ports).unwrap();
+    assert!(
+        host.validate_unbound_event("plot.viewport_changed", &ports)
+            .is_err()
+    );
+    ports[0].data_type = PinType::Name;
+    assert!(host.validate_unbound_event(event, &ports).is_err());
+}
+
+#[test]
 fn runtime_event_capabilities_distinguish_protected_values_without_changing_ports() {
     fn runtime_flags(document: &LayoutDocument, target: UiNodeId) -> Vec<(String, bool, String)> {
         let SemanticValue::List(entries) = event_capabilities(document, Some(target)) else {

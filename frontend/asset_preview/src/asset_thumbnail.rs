@@ -277,7 +277,7 @@ impl AssetThumbnailHost {
                     project_thumbnail_scene(&pending.snapshot, &state.sphere)?;
                 let source = SnapshotSource {
                     snapshot: &pending.snapshot,
-                    sphere: &state.sphere,
+                    sphere: Some(&state.sphere),
                 };
                 match ThumbnailPathTrace::start(
                     &projection,

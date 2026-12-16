@@ -284,19 +284,48 @@ impl EditorDocuments {
         changed
     }
 
-    pub fn release_unused_material_images(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
-        let mut live_images: std::collections::BTreeSet<_> = self
-            .records
-            .iter()
-            .filter(|(key, _)| Some(*key) == self.active.as_ref())
-            .filter_map(|(_, record)| {
-                if let Surface::Preview(document) = &record.surface {
-                    document.image()
-                } else {
-                    None
-                }
-            })
-            .collect();
+    pub fn release_unused_material_images(
+        &mut self,
+        visible: &[String],
+        frame: &mut eui_winit::UiGpuFrame<'_>,
+    ) {
+        // One warm target per 3D editor kind, besides all visible split views.
+        // Reuse the registry allocations only while their documents remain open.
+        let mut live_images = std::collections::BTreeSet::new();
+        let mut warm = [None; 4];
+        let stats = frame.images.stats();
+        let retain = stats.images < 48 && stats.bytes < 192 * 1024 * 1024;
+        for (key, record) in &self.records {
+            let image = match &record.surface {
+                Surface::Preview(doc) => doc.image(),
+                Surface::Scene(doc) => Some(doc.image),
+                _ => None,
+            };
+            let Some(image) = image else { continue };
+            let active = self.active.as_ref() == Some(key);
+            if active || visible.contains(key) {
+                live_images.insert(image);
+            }
+            let slot = match record.kind {
+                EditorKind::Model => 0,
+                EditorKind::Effect => 1,
+                EditorKind::Scene => 2,
+                EditorKind::Prefab => 3,
+                _ => continue,
+            };
+            if active
+                || (retain
+                    && warm[slot].is_none()
+                    && self.material_images.contains(&image)
+                    && frame
+                        .images
+                        .get(image)
+                        .is_some_and(|t| t.estimated_bytes() <= 16 * 1024 * 1024))
+            {
+                warm[slot] = Some(image);
+            }
+        }
+        live_images.extend(warm.into_iter().flatten());
         live_images.extend(
             self.active_effect()
                 .and_then(|effect| effect.texture_preview_image()),
@@ -312,11 +341,12 @@ impl EditorDocuments {
         ui: &DeclarativeUi,
         frame: &mut eui_winit::UiGpuFrame<'_>,
     ) -> Result<bool, String> {
-        self.release_unused_material_images(frame);
+        let visible = self.visible_keys(ui);
+        self.release_unused_material_images(&visible, frame);
         #[cfg(feature = "pathtrace")]
         self.retire_recipe_trace_receipts();
         let mut encoded = false;
-        for key in self.visible_keys(ui) {
+        for key in visible {
             if let Some(record) = self.records.get_mut(&key) {
                 if record.spatial_logic_active() {
                     let mut bp_frame =
@@ -329,7 +359,9 @@ impl EditorDocuments {
                             scale_factor: frame.scale_factor,
                         };
                     if let Some(logic) = record.spatial.as_ref().and_then(|s| s.logic.as_ref()) {
-                        encoded |= logic.views.encode_grid(ui.runtime().scene(), &mut bp_frame)?;
+                        encoded |= logic
+                            .views
+                            .encode_grid(ui.runtime().scene(), &mut bp_frame)?;
                     }
                     continue;
                 }

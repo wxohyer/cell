@@ -22,8 +22,26 @@ impl CellEditor {
         self.poll_runtime_breakpoint_binding();
         self.poll_runtime_debugger();
         self.poll_blueprint_breakpoints();
-        self.prepare_ui_test_geometry(size);
-        self.refresh_ui_test_layer_context();
+        // Ordinary 3D tabs have no runtime input fence. Arrange them once in
+        // update_with_input_filter, preserving pre-input geometry for live runs.
+        let spatial_tab = matches!(
+            self.project_controller.active_document(),
+            Some((
+                _,
+                EditorKind::Scene | EditorKind::Prefab | EditorKind::Model | EditorKind::Effect
+            ))
+        );
+        if spatial_tab
+            && self.application_run_ui.ui_test_window.is_none()
+            && self.application_run_ui.preparing.is_none()
+            && self.application_run_ui.shared.borrow().is_none()
+            && self.application_run_ui.view.is_none()
+        {
+            self.sync_ui_test_layer_context();
+        } else {
+            self.prepare_ui_test_geometry(size);
+            self.refresh_ui_test_layer_context();
+        }
         self.poll_shared_event_navigation();
         self.poll_blueprint_reference_navigation();
         self.poll_workbench_layout();

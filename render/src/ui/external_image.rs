@@ -19,6 +19,27 @@ use crate::core::{
 };
 use cell_graphics::paint_image::ExternalImageId;
 
+/// Evidence that an exclusive producer's previous draw was queued on this device.
+/// The UI samples the same target in queue order. A dropped encoder, a replacement
+/// target or a device change must force a draw. This never owns the target.
+pub struct QueuedImage {
+    target: std::sync::Weak<ExternalImageTarget>,
+    queued: Arc<std::sync::atomic::AtomicBool>,
+}
+impl QueuedImage {
+    pub fn record(target: &Arc<ExternalImageTarget>, pins: &mut FramePins) -> Self {
+        Self {
+            target: Arc::downgrade(target),
+            queued: pins.queued.get_or_insert_with(Default::default).clone(),
+        }
+    }
+
+    pub fn matches(&self, target: &Arc<ExternalImageTarget>) -> bool {
+        self.queued.load(std::sync::atomic::Ordering::Acquire)
+            && self.target.ptr_eq(&Arc::downgrade(target))
+    }
+}
+
 /// Color representation returned by the underlying texture fetch. Most producers
 /// use linear premultiplied values (including hardware-decoded sRGB textures).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

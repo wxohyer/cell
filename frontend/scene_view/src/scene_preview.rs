@@ -141,8 +141,22 @@ struct PendingGpuScene {
     source: Option<Arc<SceneResourceSnapshot>>,
     effects: cell_player::scene::scene_effects::SceneEffectsFrame,
 }
+#[derive(PartialEq)]
+struct ScenePicture {
+    source: GpuPreparationKey,
+    camera: StaticCamera,
+    orbit: OrbitCamera,
+    environment: StaticEnvironment,
+    plan: render::three_d::ResolvedRenderPlan,
+    palette: ViewportPalette,
+    selected: Option<SceneEntityId>,
+    hovered: Option<SceneEntityId>,
+    helpers: render::three_d::GizmoMesh,
+}
+
 /// 视图持有的 renderer、GPU 准备/接受状态及资源缓存，借用 Host 设备编码而不提交队列。
 struct PreviewGpu {
+    picture: Option<(ScenePicture, render::ui::external_image::QueuedImage)>,
     scope: Option<(db::ProjectId, db::AssetId)>,
     device: Arc<wgpu::Device>,
     renderer: StaticSceneRenderer,
@@ -225,7 +239,9 @@ impl ScenePreview {
     }
 
     /// 捕获最后成功编码的完整图像，不捕获待处理导航请求。
-    pub fn capture_editor_view(&self) -> Result<cell_player::scene::camera::EditorViewSnapshot, String> {
+    pub fn capture_editor_view(
+        &self,
+    ) -> Result<cell_player::scene::camera::EditorViewSnapshot, String> {
         self.gpu
             .as_ref()
             .and_then(|gpu| gpu.presented_frame)
@@ -725,7 +741,8 @@ impl ScenePreview {
         if self.clock_source == Some(key) && self.playback.is_some() {
             return Ok(());
         }
-        let duration = cell_player::scene::scene_effects::group_duration(snapshot, self.playback_clip);
+        let duration =
+            cell_player::scene::scene_effects::group_duration(snapshot, self.playback_clip);
         if duration <= 0. {
             return Ok(());
         }
@@ -956,6 +973,7 @@ impl ScenePreview {
             )
             .map_err(|e| e.to_string())?;
             self.gpu = Some(PreviewGpu {
+                picture: None,
                 scope,
                 device,
                 effects_renderer,
@@ -1378,6 +1396,41 @@ impl ScenePreview {
         helper_mesh
             .vertices
             .extend_from_slice(&self.interaction.mesh.vertices);
+        // Hover picking and tool geometry must run even on an unchanged image.
+        // Never skip simulation progression, a pending resource handoff or a draft.
+        let picture = (inputs.is_empty()
+            && display_projection.gaussians.is_empty()
+            && parameter_preview.is_none()
+            && gpu.pending_scene.is_none()
+            && !waiting_for_maps
+            && gpu.requested_gpu_key == Some(key)
+            && gpu.prepared_evaluation_revision == key.evaluation_revision
+            && gpu.prepared_demand.is_some_and(|d| d.covers(plan.demand)))
+        .then(|| ScenePicture {
+            source: key,
+            camera,
+            orbit: self.orbit,
+            environment,
+            plan: plan.clone(),
+            palette: self.palette,
+            selected: self.selected,
+            hovered: self.hovered,
+            helpers: helper_mesh.clone(),
+        });
+        if let (Some(current), Some((prior, queued))) = (&picture, &gpu.picture)
+            && current == prior
+            && queued.matches(&target)
+            && Arc::ptr_eq(&gpu.presented_projection, &display_projection)
+        {
+            gpu.presented_frame = Some(PresentedFrame {
+                camera,
+                logical_size: size,
+                focus: self.orbit.focus(),
+                editor_view,
+            });
+            return Ok(true);
+        }
+        gpu.picture = None;
         let overlay = render::three_d::StaticEditorOverlay {
             highlights: Some(&highlights),
             transforms: &no_overrides,
@@ -1415,16 +1468,16 @@ impl ScenePreview {
             != gaussian_key
         {
             gpu.gaussian_source = match gpu.accepted_source.as_ref() {
-                Some(source) => merged_gaussian_cloud(source, &gpu.ready_projection)?.map(
-                    |cloud| {
+                Some(source) => {
+                    merged_gaussian_cloud(source, &gpu.ready_projection)?.map(|cloud| {
                         (
                             source.project_revision,
                             source.author_revision,
                             gpu.prepared_evaluation_revision,
                             cloud,
                         )
-                    },
-                ),
+                    })
+                }
                 None => None,
             };
             gpu.gaussian_renderer.cancel_streamed();
@@ -1581,6 +1634,12 @@ impl ScenePreview {
         gpu.fire.mark_encoded(result.is_ok());
         gpu.fluid.mark_encoded(result.is_ok());
         if result.is_ok() {
+            gpu.picture = picture.map(|key| {
+                (
+                    key,
+                    render::ui::external_image::QueuedImage::record(&target, frame.pins),
+                )
+            });
             gpu.presented_projection = display_projection;
             gpu.presented_source = gpu.accepted_source.clone();
             gpu.presented_frame = Some(PresentedFrame {

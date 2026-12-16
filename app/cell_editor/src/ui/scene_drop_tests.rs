@@ -1175,3 +1175,234 @@ pub(super) fn drag_asset_to_effect(app: &mut CellEditor, asset: db::AssetId, key
     let frame = release_frame_sized(app, &mut input, destination, size);
     app.process_frame(frame, size);
 }
+
+/// Measure CPU readiness and offscreen GPU preparation separately using one device.
+#[test]
+#[ignore = "set CELL_FX_QA_GLB to a GLB with a prefab"]
+fn engine_editor_switch_latency() {
+    use crate::ui::scene_tests::particle_acceptance_tests::{
+        fresh_effect_project_with_prefab, pump, save,
+    };
+    use std::time::{Duration, Instant};
+    let (_path, mut app, model, _, effect, prefab) = fresh_effect_project_with_prefab();
+    let wait = |app: &mut CellEditor, id| {
+        let start = Instant::now();
+        let mut frames = 0;
+        let mut peak = Duration::ZERO;
+        loop {
+            let t = Instant::now();
+            pump(app);
+            peak = peak.max(t.elapsed());
+            frames += 1;
+            let ready = if id == model {
+                app.project_controller.model_preview_data(id).is_some()
+                    && app.editor_documents.model_preview_ready(id)
+            } else if id == effect {
+                app.editor_documents.active_effect()
+                    .and_then(|e| e.particle_preview_asset())
+                    .is_some_and(|a| a.resources.iter().any(|r| {
+                        matches!(&r.source, cell_3d::effects::EffectResourceSource::Asset(x) if x.asset == model)
+                    }))
+            } else {
+                app.project_controller.scene_snapshot().is_some_and(|s| {
+                    s.scene_asset == id
+                        && s.current_versions.contains_key(&model)
+                        && !s.projection.draws.is_empty()
+                        && s.projection
+                            .draws
+                            .iter()
+                            .all(|draw| s.draw_resources_are_ready(draw))
+                })
+            };
+            if ready {
+                return (frames, peak.as_secs_f64() * 1000.);
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(90),
+                "timeout {id} {:?} {:?}",
+                app.project_controller.active_document(),
+                app.project_controller.model_preview_error(id)
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    for _ in 0..3 {
+        pump(&mut app);
+    }
+    drag_asset_to_effect(&mut app, model, "view");
+    wait(&mut app, effect);
+    save(&mut app);
+    let scene = create_scene(&mut app);
+    save(&mut app);
+    open_scene(&mut app, scene);
+    eprintln!("ENGINE model={model} prefab={prefab} scene={scene} effect={effect}");
+    let target = app.project_controller.scene_drop_target_id().unwrap();
+    let outcome = app
+        .project_controller
+        .scene_drop_resource(&target, entry(prefab));
+    settle(&mut app, Some(outcome));
+    save(&mut app);
+    wait(&mut app, scene);
+    const WIDTH: u32 = 1440;
+    const HEIGHT: u32 = 1000;
+    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+    use std::sync::Arc;
+    let context = pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .unwrap();
+        eprintln!("adapter {:?}", adapter.get_info().name);
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let ctx = render::RenderContext::new(
+            instance,
+            device,
+            queue,
+            None,
+            Some(wgpu::SurfaceConfiguration {
+                color_space: wgpu::SurfaceColorSpace::Auto,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: FORMAT,
+                width: WIDTH,
+                height: HEIGHT,
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+                view_formats: vec![],
+            }),
+        );
+        ctx
+    });
+    let ctx = &context;
+    let mut gpu = render::UiMeshRenderer::new_with_format(ctx, FORMAT);
+    gpu.update_viewport(ctx, WIDTH, HEIGHT);
+    let mut prepare = |app: &mut CellEditor| {
+        let uploads =
+            render::core::upload_scheduler::UploadScheduler::shared(ctx.device_resources())
+                .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let mut bytes = 0;
+        let mut dynamic = 0;
+        let mut prepared_frames = 0usize;
+        loop {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Workbench GPU preparation did not settle"
+            );
+            let mut encoder =
+                ctx.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("CellEditor visual preparation frame"),
+                    });
+            let mut pins = ctx.device_resources().new_frame().unwrap();
+            let mut budget =
+                render::core::frame_resources::FrameResourceBudget::new(Default::default());
+            app.encode_gpu_frame(&mut eui_winit::UiGpuFrame {
+                resources: &mut budget,
+                context: ctx,
+                encoder: &mut encoder,
+                pins: &mut pins,
+                images: gpu.external_images_mut(),
+                logical_size: SIZE,
+                physical_size: (WIDTH, HEIGHT),
+                scale_factor: 1.,
+            });
+            dynamic += budget.stats().dynamic_upload_reserved_bytes;
+            uploads.collect_completed();
+            let cap = budget.begin_upload_pump().unwrap();
+            let report = uploads.pump(cap).unwrap();
+            bytes += report.payload_bytes;
+            budget
+                .finish_upload_pump(
+                    report.staging_bytes,
+                    report.payload_bytes,
+                    report.blocked.is_some(),
+                )
+                .unwrap();
+            ctx.device_resources()
+                .submit_tracked(encoder.finish(), pins)
+                .unwrap();
+            ctx.device()
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(Duration::from_secs(20)),
+                })
+                .unwrap();
+            uploads.collect_completed();
+            prepared_frames += 1;
+            let demand = app.gpu_frame_demand();
+            // The final upload can complete before the first nonempty draw.
+            // Do not count that partial frame as a finished switch.
+            let rendered = if let Some(doc) = app.editor_documents.active_model_mut() {
+                gpu.external_images_mut().get(doc.image()).is_some()
+            } else if let Some(doc) = app.editor_documents.active_effect() {
+                gpu.external_images_mut().get(doc.image()).is_some()
+            } else {
+                app.editor_documents.rendered_spatial_mesh_for_test()
+            };
+            if rendered
+                && prepared_frames >= 2
+                && !demand.cpu_preparation_pending
+                && !demand.budget_deferred
+                && uploads.work_status().queued_jobs == 0
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        (prepared_frames, bytes, dynamic)
+    };
+    let mut pages = [
+        ("model", model),
+        ("effect", effect),
+        ("scene", scene),
+        ("prefab", prefab),
+    ];
+    if std::env::var_os("CELL_SWITCH_REVERSE").is_some() {
+        pages.reverse();
+    }
+    // After the first circuit, each block of three circuits exercises all
+    // twelve directed transitions once, including scene -> model and prefab -> effect.
+    let mut previous = "cold";
+    for round in 0..7 {
+        let order = match round % 3 {
+            2 => [1, 0, 2, 1],
+            0 if round > 0 => [3, 2, 0, 3],
+            _ => [0, 1, 2, 3],
+        };
+        for index in order {
+            let (label, id) = pages[index];
+            let start = Instant::now();
+            let opened = app.project_controller.handle(
+                "project",
+                ProjectExplorerAction::OpenPinned {
+                    key: id.to_string(),
+                },
+            );
+            assert!(opened.error_code.is_none(), "{opened:?}");
+            app.apply_project_outcome(opened);
+            let open = start.elapsed().as_secs_f64() * 1000.;
+            let (frames, peak) = wait(&mut app, id);
+            let cpu = start.elapsed().as_secs_f64() * 1000.;
+            let (passes, bytes, dynamic) = prepare(&mut app);
+            eprintln!(
+                "SWITCH {round} {label} {:.2} open={open:.2} peak={peak:.2} frames={frames} cpu={cpu:.2} passes={passes} upload={bytes} dynamic={dynamic} from={previous}",
+                start.elapsed().as_secs_f64() * 1000.
+            );
+            previous = label;
+            settle(&mut app, None);
+            pump(&mut app);
+        }
+    }
+}

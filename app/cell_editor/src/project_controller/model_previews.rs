@@ -18,7 +18,34 @@ const MESH_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_ANIMATIONS: usize = 128;
 const MAX_IMPORT_RECORDS: usize = 32;
 
+// Keep only weak pointers. Closing the last view releases the heavy snapshot.
+// A new request still has to pass the normal metadata gate and authorization.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PreviewBasis {
+    session: u64,
+    project: db::ProjectId,
+    revision: ProjectRevision,
+    model: AssetRef,
+    cursor: Option<cell_project::ProjectEditCursor>,
+    author_hash: Option<db::BlobId>,
+}
+
+enum LivePreview {
+    Mesh(std::sync::Weak<ModelPreviewData>),
+    Effect(std::sync::Weak<AssetResourceSnapshot>),
+}
+
+impl LivePreview {
+    fn upgrade(&self) -> Option<Arc<ModelPreviewData>> {
+        match self {
+            Self::Mesh(data) => data.upgrade(),
+            Self::Effect(data) => Some(Arc::new(ModelPreviewData::Effect(data.upgrade()?))),
+        }
+    }
+}
+
 struct PreviewEvent {
+    basis: Option<PreviewBasis>,
     key: PreviewKey,
     result: Result<Arc<ModelPreviewData>, PreviewReadError>,
 }
@@ -26,6 +53,7 @@ fn checkpoint(context: &OperationContext) -> Result<(), PreviewReadError> {
     context.check(0).map_err(|_| PreviewReadError::Cancelled)
 }
 pub(super) struct ModelPreviewState {
+    live: Vec<(PreviewBasis, LivePreview)>,
     tasks: ProjectTaskHost<PreviewEvent>,
     pending: Option<PreviewKey>,
     read: ReadTaskControl,
@@ -36,6 +64,7 @@ pub(super) struct ModelPreviewState {
 impl Default for ModelPreviewState {
     fn default() -> Self {
         Self {
+            live: Vec::new(),
             tasks: ProjectTaskHost::new(),
             pending: None,
             read: ReadTaskControl::default(),
@@ -65,6 +94,10 @@ impl ModelPreviewState {
     }
 
     pub(super) fn reset(&mut self) {
+        self.live.clear();
+        self.release_interest();
+    }
+    fn release_interest(&mut self) {
         self.read.cancel();
         // Keep in-flight receipts alive until consumed, including across project changes.
         self.interest.reset();
@@ -85,12 +118,15 @@ impl ModelPreviewState {
 impl ProjectController {
     pub fn clear_model_preview(&mut self) {
         if self.model_previews.interest.wanted().is_some() {
-            self.model_previews.reset();
+            self.model_previews.release_interest();
         }
     }
     pub(super) fn forget_model_preview(&mut self, asset: AssetId) {
+        self.model_previews
+            .live
+            .retain(|(basis, _)| basis.model.asset != asset);
         if self.model_previews.interest.wanted() == Some(asset) {
-            self.model_previews.reset();
+            self.model_previews.release_interest();
         }
     }
     pub fn request_model_preview(&mut self, asset: AssetId) -> bool {
@@ -134,7 +170,7 @@ impl ProjectController {
         if self.model_previews.effect_binding != binding
             || self.model_previews.effect_author_hash != hash
         {
-            self.model_previews.reset();
+            self.model_previews.release_interest();
             self.model_previews.effect_binding = binding;
             self.model_previews.effect_author_hash = hash;
         }
@@ -150,6 +186,9 @@ impl ProjectController {
         true
     }
     pub fn retry_model_preview(&mut self, asset: AssetId) -> bool {
+        self.model_previews
+            .live
+            .retain(|(basis, _)| basis.model.asset != asset);
         if self.model_previews.interest.wanted() != Some(asset) {
             return self.request_model_preview(asset);
         }
@@ -310,6 +349,60 @@ impl ProjectController {
             }
         }
     }
+    fn preview_basis(&self, key: PreviewKey) -> Option<PreviewBasis> {
+        let author = key.model.revision.is_none();
+        let cursor = if author {
+            Some(self.session.as_ref()?.author_cursor().ok()??)
+        } else {
+            None
+        };
+        Some(PreviewBasis {
+            session: self.session_binding_generation,
+            project: key.project,
+            revision: key.project_revision,
+            model: key.model,
+            cursor,
+            author_hash: if author {
+                Some(self.model_previews.effect_author_hash?)
+            } else {
+                None
+            },
+        })
+    }
+
+    fn authorize_live_preview(
+        session: &ProjectSessionHandle,
+        basis: PreviewBasis,
+        data: &ModelPreviewData,
+    ) -> bool {
+        let (snapshot, clips) = match data {
+            ModelPreviewData::Mesh {
+                snapshot,
+                animations,
+            } => (snapshot, animations.as_slice()),
+            ModelPreviewData::Effect(snapshot) => (snapshot, &[][..]),
+            _ => return false,
+        };
+        let mut ids = BTreeSet::from([basis.model.asset]);
+        ids.extend(
+            snapshot
+                .models
+                .keys()
+                .chain(snapshot.materials.keys())
+                .chain(snapshot.textures.keys())
+                .chain(snapshot.effects.keys())
+                .map(|v| v.asset),
+        );
+        ids.extend(clips.iter().map(|clip| clip.version.asset));
+        session
+            .authorize_asset_views(
+                basis.project,
+                &ids.into_iter().collect::<Vec<_>>(),
+                basis.revision,
+            )
+            .is_ok()
+    }
+
     fn start_model_preview(&mut self) -> bool {
         if !self.model_preview_read_admitted()
             || self.model_previews.interest.data().is_some()
@@ -328,6 +421,18 @@ impl ProjectController {
         let Some(session) = self.session.clone() else {
             return false;
         };
+        let basis = self.preview_basis(key);
+        if let Some(basis) = basis
+            && let Some(data) = self
+                .model_previews
+                .live
+                .iter()
+                .find(|(saved, _)| *saved == basis)
+                .and_then(|(_, live)| live.upgrade())
+            && Self::authorize_live_preview(&session, basis, &data)
+        {
+            return self.model_previews.interest.install(key, data);
+        }
         self.model_previews.pending = Some(key);
         let context = self
             .model_previews
@@ -337,6 +442,7 @@ impl ProjectController {
         let cache = self.resource_cache.clone();
         match self.model_previews.tasks.dispatch(move || async move {
             PreviewEvent {
+                basis,
                 key,
                 result: load_preview_with_cache(session, key, context, Some(cache)).await,
             }
@@ -376,6 +482,28 @@ impl ProjectController {
                 {
                     match event.result {
                         Ok(data) => {
+                            if let Some(basis) = event.basis {
+                                let live = match data.as_ref() {
+                                    ModelPreviewData::Mesh { .. } => {
+                                        Some(LivePreview::Mesh(Arc::downgrade(&data)))
+                                    }
+                                    ModelPreviewData::Effect(snapshot) => {
+                                        Some(LivePreview::Effect(Arc::downgrade(snapshot)))
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(live) = live {
+                                    let entries = &mut self.model_previews.live;
+                                    entries.retain(|(old, _)| {
+                                        old.revision == basis.revision
+                                            && old.model.asset != basis.model.asset
+                                    });
+                                    if entries.len() >= 8 {
+                                        entries.remove(0);
+                                    }
+                                    entries.push((basis, live));
+                                }
+                            }
                             self.model_previews.interest.install(event.key, data);
                         }
                         Err(error) => self.model_previews.read_failed(error),
@@ -1288,6 +1416,14 @@ mod tests {
         assert_eq!(snapshot.root.asset, asset);
         assert_eq!(snapshot.materials.len(), 2);
         assert!(animations.is_empty());
+        controller.clear_model_preview();
+        assert!(controller.model_preview_data(asset).is_none());
+        controller.request_model_preview(asset);
+        let restored = wait_preview(&mut controller, asset);
+        assert!(Arc::ptr_eq(&data, &restored));
+        controller.forget_model_preview(asset);
+        controller.request_model_preview(asset);
+        assert!(!Arc::ptr_eq(&data, &wait_preview(&mut controller, asset)));
         controller.handle(
             "project",
             ProjectExplorerAction::OpenPinned {

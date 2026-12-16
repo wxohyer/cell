@@ -96,8 +96,21 @@ struct ReferencePose {
     rest: Vec<math::core::Affine3d>,
 }
 
+#[derive(PartialEq)]
+struct EffectPicture {
+    camera: StaticCamera,
+    size: Vec2,
+    palette: ViewportPalette,
+    clear: [f64; 4],
+    quality: cell_3d::display::QualityProfile,
+    ground: bool,
+    guides: bool,
+    overlay: GizmoMesh,
+}
+
 /// 特效预览的共享设备、静态场景及特效渲染器状态，不自行提交。
 struct PreviewGpu {
+    picture: Option<(EffectPicture, render::ui::external_image::QueuedImage)>,
     device: Arc<wgpu::Device>,
     scene: StaticSceneRenderer,
     view: StaticSceneView,
@@ -180,6 +193,12 @@ impl EffectPreview {
         self.frame = sample;
         self.sampled = None;
         true
+    }
+
+    pub(super) fn has_source(&self, snapshot: &Arc<AssetResourceSnapshot>) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|s| Arc::ptr_eq(s, snapshot))
     }
 
     pub fn clear_resources(&mut self) {
@@ -300,6 +319,9 @@ impl EffectPreview {
         Ok(())
     }
     fn refresh_guides(&mut self) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.picture = None;
+        }
         if let Some(program) = self.spatial_draft.as_ref().or(self.program.as_ref()) {
             self.fire
                 .set_visibility(program.asset(), &self.visibility, &self.selected);
@@ -360,11 +382,7 @@ impl EffectPreview {
         &mut self,
         snapshot: Arc<AssetResourceSnapshot>,
     ) -> Result<(f64, bool), String> {
-        if self
-            .source
-            .as_ref()
-            .is_some_and(|s| Arc::ptr_eq(s, &snapshot))
-        {
+        if self.has_source(&snapshot) {
             let a = self.program.as_ref().ok_or("特效尚未编译")?.asset();
             return Ok((
                 f64::from(a.duration_ticks) / 120.,
@@ -623,6 +641,16 @@ impl EffectPreview {
         if !Self::authorized_resource_subset(saved, candidate) {
             return Err("Effect 资源引用已改变，等待重新授权加载；未套用旧纹理".into());
         }
+        // Remounting the inspector renews its generation even if its complete
+        // authorized draft and the compiled program are identical.
+        if self
+            .candidate_key
+            .is_some_and(|(prior, _)| prior == version)
+            && self.asset() == Some(candidate)
+        {
+            self.candidate_key = Some(key);
+            return Ok(());
+        }
         if self
             .asset()
             .is_some_and(|active| Self::same_resource_bindings(active, candidate))
@@ -657,6 +685,9 @@ impl EffectPreview {
         self.visibility
             .filter_frame(&mut frame, &self.selected, program.asset());
         let count = frame.particles.len();
+        if let Some(gpu) = &mut self.gpu {
+            gpu.picture = None;
+        }
         self.frame = frame;
         self.sampled = Some((time, count));
         Ok(count)
@@ -843,6 +874,7 @@ impl EffectPreview {
             )
             .map_err(|e| e.to_string())?;
             self.gpu = Some(PreviewGpu {
+                picture: None,
                 device,
                 scene,
                 view,
@@ -855,6 +887,7 @@ impl EffectPreview {
         let gpu = self.gpu.as_mut().unwrap();
         if !self.references.is_empty() {
             if self.references_dirty {
+                gpu.picture = None;
                 if !gpu
                     .scene
                     .try_update_rigid_model_transforms(&self.references)
@@ -943,6 +976,42 @@ impl EffectPreview {
                 .truncate(MAX_GIZMO_VERTICES.saturating_sub(handles.vertices.len()));
             overlay.vertices.append(&mut handles.vertices);
         }
+        // Reuse only an identical evaluated sample. Fire and fluid own separate
+        // presentation histories and must always pass through their renderers.
+        let picture = (self.sampled.is_some()
+            && !self.frozen
+            && !self.fire.is_active()
+            && self.frame.fire.is_empty()
+            && self.frame.fluid.is_empty()
+            && !self.references.is_empty()
+            && !gpu.fluid.needs_redraw())
+        .then(|| EffectPicture {
+            camera,
+            size,
+            palette,
+            clear,
+            quality: self.fire.quality(),
+            ground: self.ground,
+            guides: self.guides,
+            overlay: overlay.clone(),
+        });
+        if let (Some(current), Some((old, queued)), Some(target)) =
+            (&picture, &gpu.picture, frame.images.get(image))
+            && current == old
+            && target.size() == (width, height)
+            && queued.matches(target)
+        {
+            self.drawn_gizmo = gizmo;
+            self.drawn_camera = Some((
+                cell_3d::picking::PickCamera {
+                    view_projection: camera.view_projection,
+                    origin: camera.origin,
+                },
+                [size.x, size.y],
+            ));
+            return Ok(());
+        }
+        gpu.picture = None;
         let editor = (!overlay.vertices.is_empty()).then_some(StaticEditorOverlay {
             transforms: &transforms,
             highlights: None,
@@ -1108,6 +1177,12 @@ impl EffectPreview {
         }
         gpu.fluid.mark_encoded(result.is_ok());
         if result.is_ok() && !self.references.is_empty() {
+            gpu.picture = picture.map(|key| {
+                (
+                    key,
+                    render::ui::external_image::QueuedImage::record(&target, frame.pins),
+                )
+            });
             self.drawn_camera = Some((
                 cell_3d::picking::PickCamera {
                     view_projection: camera.view_projection,

@@ -930,3 +930,52 @@ fn model_lighting_changes_rig_environment_and_surface_without_reloading_geometry
     );
     assert_eq!(preview.resource_update_generation(), generation);
 }
+
+#[test]
+#[ignore = "requires a real GPU"]
+fn queued_mesh_reuses_pixels_but_dropped_or_replaced_images_redraw() {
+    let context = context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let image = ExternalImageId::new();
+    let snapshot = mesh_snapshot(false);
+    let source = ModelPreviewSource::Mesh(&snapshot);
+    let mut preview = ModelPreview::default();
+    let (_, original) = pixels(&context, images, &mut preview, image, source, None);
+    let discard = |preview: &mut ModelPreview, images: &mut ExternalImageRegistry| {
+        let mut resources =
+            render::core::frame_resources::FrameResourceBudget::new(Default::default());
+        let mut encoder = context.device().create_command_encoder(&Default::default());
+        let mut pins = context.device_resources().new_frame().unwrap();
+        let size = Vec2::splat(EDGE as f32);
+        preview
+            .encode(
+                &mut UiGpuFrame {
+                    resources: &mut resources,
+                    context: &context,
+                    encoder: &mut encoder,
+                    pins: &mut pins,
+                    images,
+                    logical_size: size,
+                    physical_size: (EDGE, EDGE),
+                    scale_factor: 1.,
+                },
+                image,
+                Rect::from_min_max(Vec2::ZERO, size),
+                Some(source),
+                None,
+            )
+            .unwrap();
+        resources.stats().dynamic_upload_reserved_bytes
+    };
+    assert_eq!(discard(&mut preview, images), 0);
+    preview.set_exposure(0.25);
+    assert!(discard(&mut preview, images) > 0);
+    assert!(discard(&mut preview, images) > 0);
+    let (_, darker) = pixels(&context, images, &mut preview, image, source, None);
+    assert!(changed(&original, &darker) > 0);
+    assert_eq!(discard(&mut preview, images), 0);
+    images.unregister(image);
+    assert!(discard(&mut preview, images) > 0);
+}

@@ -101,7 +101,22 @@ impl Default for ModelPreview {
     }
 }
 /// 模型/Gaussian 预览的设备域、渲染器、视图及已准备来源状态。
+#[derive(PartialEq)]
+struct MeshPicture {
+    orbit: OrbitCamera,
+    size: Vec2,
+    quality: QualityProfile,
+    palette: Option<ViewportPalette>,
+    exposure: f32,
+    intensity: f32,
+    environment: Option<StudioEnvironment>,
+    lighting: Option<usize>,
+    panorama: Option<[u8; 32]>,
+    fill: f32,
+}
+
 struct PreviewGpu {
+    picture: Option<(MeshPicture, render::ui::external_image::QueuedImage)>,
     device: Arc<wgpu::Device>,
     scope: (db::ProjectId, db::AssetId),
     renderer: StaticSceneRenderer,
@@ -385,6 +400,7 @@ impl ModelPreview {
             )
             .map_err(|e| e.to_string())?;
             self.gpu = Some(PreviewGpu {
+                picture: None,
                 device,
                 scope,
                 renderer,
@@ -449,6 +465,7 @@ impl ModelPreview {
             gpu.view.release_model_cache();
         }
         if resources_changed || gpu.pose_key != pose_key {
+            gpu.picture = None;
             let mut projections = Vec::with_capacity(1 + prepared.stage_parts.len());
             match &prepared.subject {
                 Subject::Mesh { model, rest, .. } => projections.push(match animation {
@@ -523,6 +540,35 @@ impl ModelPreview {
         } else {
             QualityProfile::Low
         };
+        // Only the regular mesh view owns this output exclusively. Pose and
+        // resource updates above invalidate it even if the camera did not move.
+        let picture = (shading.is_none()
+            && self.recipe.is_none()
+            && matches!(source, ModelPreviewSource::Mesh(_)))
+        .then_some(MeshPicture {
+            orbit: self.orbit,
+            size,
+            quality,
+            palette,
+            exposure: self.exposure,
+            intensity: self.light_intensity,
+            environment: self.environment,
+            lighting: self.lighting_index,
+            panorama: self
+                .lighting_image
+                .as_ref()
+                .map(|map| map.prepared().digest()),
+            fill: self.studio_fill,
+        });
+        if let (Some(key), Some((old, queued)), Some(target)) =
+            (&picture, &gpu.picture, frame.images.get(image))
+            && key == old
+            && target.size() == dimensions
+            && queued.matches(target)
+        {
+            return Ok(());
+        }
+        gpu.picture = None;
         gpu.view.set_raster_quality(quality);
         gpu.view.set_mesh_preview_shading(shading);
         gpu.view.set_viewport_palette(palette);
@@ -715,8 +761,7 @@ impl ModelPreview {
                 )
                 .map_err(|error| error.to_string())
         } else if batch_model {
-            return gpu
-                .renderer
+            gpu.renderer
                 .encode_batched_model(
                     &mut gpu.view,
                     frame.encoder,
@@ -729,16 +774,26 @@ impl ModelPreview {
                     frame.resources,
                     frame.pins,
                 )
-                .map_err(|error| error.to_string());
+                .map_err(|error| error.to_string())
         } else {
             gpu.renderer
                 .encode(&mut gpu.view, frame.encoder, &target, camera, clear)
                 .map_err(|error| error.to_string())
         };
-        gpu.renderer
-            .pin_frame(frame.pins)
-            .map_err(|e| e.to_string())?;
-        gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        if !batch_model {
+            gpu.renderer
+                .pin_frame(frame.pins)
+                .map_err(|e| e.to_string())?;
+            gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        }
+        if result.is_ok() {
+            gpu.picture = picture.map(|key| {
+                (
+                    key,
+                    render::ui::external_image::QueuedImage::record(&target, frame.pins),
+                )
+            });
+        }
         result
     }
 }

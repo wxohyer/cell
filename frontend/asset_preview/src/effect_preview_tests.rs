@@ -282,6 +282,14 @@ fn unchanged_effect_sample_reuses_frame_but_complete_time_and_source_changes_eva
         .sample(TimeSample::from_ticks(138.5, 5).unwrap())
         .unwrap();
     assert_eq!(preview.sample_evaluations, 5);
+    preview.set_author_candidate(version, 2, &saved).unwrap();
+    preview
+        .sample(TimeSample::from_ticks(138.5, 5).unwrap())
+        .unwrap();
+    assert_eq!(
+        preview.sample_evaluations, 5,
+        "remounting the same author version keeps its sample"
+    );
     preview.set_source(Arc::new((*source).clone())).unwrap();
     preview
         .sample(TimeSample::from_ticks(138.5, 5).unwrap())

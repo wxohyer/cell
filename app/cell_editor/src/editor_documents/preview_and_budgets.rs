@@ -284,6 +284,23 @@ impl EditorDocuments {
     }
 
     #[cfg(test)]
+    pub(crate) fn rendered_spatial_mesh_for_test(&self) -> bool {
+        let Some(doc) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get(key))
+            .and_then(|record| record.surface.scene())
+        else {
+            return false;
+        };
+        !doc.preview.gpu_resources_pending_for_test()
+            && doc
+                .preview
+                .last_encoded_stats()
+                .is_some_and(|stats| stats.triangles > 0)
+    }
+
+    #[cfg(test)]
     pub fn model_preview_ready(&self, asset: AssetId) -> bool {
         self.records.values().any(|record| {
             record.asset == asset

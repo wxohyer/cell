@@ -294,6 +294,8 @@ pub struct Reservation {
 }
 
 pub struct FramePins {
+    // Created only for frames that produce reusable external images.
+    pub(crate) queued: Option<Arc<std::sync::atomic::AtomicBool>>,
     inner: Arc<Ledger>,
     resources: BTreeMap<(ConsumerId, PhysicalKey), ResourceLease>,
     physical: BTreeMap<PhysicalKey, PhysicalLease>,
@@ -868,6 +870,7 @@ impl FramePins {
         valid(&lock(&budget.inner.state))?;
         Ok(Self {
             inner: budget.inner.clone(),
+            queued: None,
             resources: BTreeMap::new(),
             physical: BTreeMap::new(),
         })

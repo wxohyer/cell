@@ -56,7 +56,12 @@ pub(in crate::ui) fn reopen_effect_project(path: &Path, effect: db::AssetId) -> 
     app
 }
 
-fn import(app: &mut CellEditor, bytes: Vec<u8>, name: String, kind: db::AssetKind) -> db::AssetId {
+fn import(
+    app: &mut CellEditor,
+    bytes: Vec<u8>,
+    name: String,
+    kind: db::AssetKind,
+) -> (db::AssetId, db::AssetId) {
     // Give the two drag subjects their own visible browser folder. The GLB
     // importer still publishes all dependencies together with their original IDs.
     use cell_id::IdGeneratorExt;
@@ -103,11 +108,23 @@ fn import(app: &mut CellEditor, bytes: Vec<u8>, name: String, kind: db::AssetKin
     let imported =
         controller.consume_automation_result(project, controller.automation_generation(), receipt);
     settle(app, Some(imported));
-    id
+    (id, converted.prefab)
 }
 
 pub(in crate::ui) fn fresh_effect_project()
 -> (PathBuf, CellEditor, db::AssetId, db::AssetId, db::AssetId) {
+    let (path, app, model, texture, effect, _) = fresh_effect_project_with_prefab();
+    (path, app, model, texture, effect)
+}
+
+pub(in crate::ui) fn fresh_effect_project_with_prefab() -> (
+    PathBuf,
+    CellEditor,
+    db::AssetId,
+    db::AssetId,
+    db::AssetId,
+    db::AssetId,
+) {
     let source = PathBuf::from(
         std::env::var_os("CELL_FX_QA_GLB").expect("set CELL_FX_QA_GLB to the engine GLB"),
     );
@@ -127,13 +144,13 @@ pub(in crate::ui) fn fresh_effect_project()
             path.to_string_lossy().into_owned(),
         ));
     settle(&mut app, Some(outcome));
-    let model = import(
+    let (model, prefab) = import(
         &mut app,
         std::fs::read(&source).unwrap(),
         source.file_name().unwrap().to_string_lossy().into_owned(),
         db::AssetKind::Model,
     );
-    let texture = import(
+    let (texture, _) = import(
         &mut app,
         checker_glb(),
         "FX-checker.glb".into(),
@@ -143,7 +160,7 @@ pub(in crate::ui) fn fresh_effect_project()
         crate::ui::blueprint_tests::create_asset(&mut app, ProjectAssetTemplate::ParticleSystem);
     save(&mut app);
     open_effect(&mut app, effect);
-    (path, app, model, texture, effect)
+    (path, app, model, texture, effect, prefab)
 }
 
 // Generate a distinctive new checker image, embedded on a triangle so the normal

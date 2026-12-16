@@ -285,8 +285,12 @@ impl AllocationTransaction<'_> {
         if !self.owner.budget.is_valid() {
             return Err(ResourceBudgetError::DeviceLost);
         }
+        let queued = pins.queued.clone();
         let receipt = pins.submit()?;
         let index = self.owner.queue.submit([command]);
+        if let Some(queued) = queued {
+            queued.store(true, std::sync::atomic::Ordering::Release);
+        }
         self.owner
             .queue
             .on_submitted_work_done(frame_submission_completion(receipt));

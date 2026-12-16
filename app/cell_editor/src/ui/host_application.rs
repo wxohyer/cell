@@ -658,7 +658,8 @@ impl EuiApplication for CellEditor {
                 Err(error) => self.set_scene_preview_error(Some(error)),
             }
         } else {
-            self.editor_documents.release_unused_material_images(frame);
+            self.editor_documents
+                .release_unused_material_images(&[], frame);
         }
         self.encode_model_material_images(frame);
         if self.thumbnail_activity.allows_background_work()

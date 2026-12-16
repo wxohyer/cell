@@ -53,6 +53,8 @@ pub struct EffectDocument {
     thumbnail: ExternalImageId,
     thumbnail_source: std::sync::Weak<cell_3d::asset::DecodedTextureMip>,
     preview: EffectPreview,
+    // While the reopened tab awaits a new lease, its old frame cannot be sampled.
+    suspended_preview: Option<Box<EffectPreview>>,
     clock: Option<PlaybackGroup>,
     scrub_origin: Option<PlaybackGroup>,
     version: Option<ResourceVersion>,
@@ -87,6 +89,7 @@ impl EffectDocument {
                 thumbnail: ExternalImageId::new(),
                 thumbnail_source: Default::default(),
                 preview,
+                suspended_preview: None,
                 clock: None,
                 scrub_origin: None,
                 version: None,
@@ -482,6 +485,18 @@ impl EffectDocument {
                 self.particle_draft_dirty = false;
                 self.particle_transform_feedback = None;
                 let _ = self.preview.set_spatial_draft(None);
+                if self.preview.is_ready() && self.preview.builtin_author.is_none() {
+                    self.preview.suspend_gpu_preparation();
+                    let mut idle = EffectPreview::default();
+                    idle.orbit = self.preview.orbit;
+                    idle.fit_requested = self.preview.fit_requested;
+                    idle.ground = self.preview.ground;
+                    idle.guides = self.preview.guides;
+                    idle.white_background = self.preview.white_background;
+                    idle.viewport_palette = self.preview.viewport_palette;
+                    self.suspended_preview =
+                        Some(Box::new(std::mem::replace(&mut self.preview, idle)));
+                }
             }
             self.author_generation = self.author_generation.wrapping_add(1);
         }
@@ -551,6 +566,7 @@ impl EffectDocument {
         if let Some((version, effect)) = &author
             && EffectPreview::uses_builtin_resources(effect)
         {
+            self.suspended_preview = None;
             self.sync_builtin_particle_author(*version, effect);
             return;
         }
@@ -578,6 +594,15 @@ impl EffectDocument {
                 .get(&snapshot.root)
                 .is_some_and(|source| EffectPreview::same_resource_bindings(source, &effect))
         {
+            if let Some(mut suspended) = self.suspended_preview.take()
+                && suspended.has_source(snapshot)
+            {
+                suspended.viewport_palette = self.preview.viewport_palette;
+                suspended.guides = self.preview.guides;
+                suspended.ground = self.preview.ground;
+                suspended.white_background = self.preview.white_background;
+                self.preview = *suspended;
+            }
             let preserve_camera = self.version == Some(snapshot.root) && !self.preview.is_ready();
             let previous_fit = self.preview.fit_requested;
             match self.preview.set_source(snapshot.clone()) {
@@ -604,6 +629,9 @@ impl EffectDocument {
     }
 
     fn retire_particle_preview(&mut self, error: Option<String>) {
+        if error.is_some() {
+            self.suspended_preview = None;
+        }
         // Keep the clock and camera for a retry of this version, but never sample
         // a previous texture set while waiting for the current authorization.
         if self.preview.is_ready() {

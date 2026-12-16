@@ -109,6 +109,9 @@ impl CellEditor {
     pub(super) fn refresh_ui_test_layer_context(&mut self) {
         let size = self.declarative.runtime().scene().root().bounds().size();
         self.prepare_ui_test_geometry(size);
+        self.sync_ui_test_layer_context();
+    }
+    pub(super) fn sync_ui_test_layer_context(&mut self) {
         let body = self
             .declarative
             .runtime()

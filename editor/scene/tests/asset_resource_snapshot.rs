@@ -115,6 +115,7 @@ impl Port {
                 }],
                 lighting: None,
                 skinning: None,
+                thumbnail_view: Default::default(),
             })),
             vec![],
             true,

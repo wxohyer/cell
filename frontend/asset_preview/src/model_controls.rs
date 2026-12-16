@@ -69,6 +69,7 @@ enum Binding {
     Button(ModelControlAction),
     CameraHeading,
     CameraCaption(usize),
+    ThumbnailView,
     Scalar(Scalar),
     Choice(TraceField),
     TraceProgress,
@@ -103,6 +104,10 @@ impl Binding {
             ) if n.is_finite() => s.action(*n as f32),
             (Self::Choice(field), SelectionChanged, UiActionValue::Selection { index, .. }) => {
                 ModelControlAction::TraceChoice(field, *index)
+            }
+            (Self::ThumbnailView, SelectionChanged, UiActionValue::Selection { index, .. }) => {
+                cell_3d::asset::ModelThumbnailView::from_index(*index)
+                    .map_or(ModelControlAction::Handled, ModelControlAction::ThumbnailView)
             }
             (Self::Speed, SelectionChanged, UiActionValue::Selection { index, .. }) => SPEEDS
                 .get(*index)
@@ -507,6 +512,16 @@ impl ModelControlsPanel {
                             .downcast_mut::<eui::Select>()
                             .unwrap()
                             .set_selected(Some(state.trace_choice(field)));
+                    });
+                }
+                if matches!(binding, Binding::ThumbnailView)
+                    && details.thumbnail_view != self.details.thumbnail_view
+                {
+                    scene.with_widget_mut_preserving_structure(id, |w| {
+                        w.as_any_mut()
+                            .downcast_mut::<eui::Select>()
+                            .unwrap()
+                            .set_selected(Some(details.thumbnail_view.index()));
                     });
                 }
                 if let Binding::Scalar(scalar) = binding {

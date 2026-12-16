@@ -2,7 +2,7 @@
 use crate::model_lighting::{SkyField, SkySettings, is_builtin_panorama};
 use crate::model_stage::{self, STAGE_COUNT, StageField, StageParameters, StageSurface};
 use cell_3d::{
-    asset::{TextureChannels, TextureUsage},
+    asset::{ModelThumbnailView, TextureChannels, TextureUsage},
     projection::ResourceVersion,
 };
 use eui::ExternalImageId;
@@ -56,6 +56,8 @@ pub enum CameraField {
 
 pub(crate) const CAMERA_PRESETS: [(&str, f64, f64); 3] =
     [("正面", 0., 0.), ("四分之三", 45., 18.), ("右侧", 90., 0.)];
+pub(crate) const THUMBNAIL_VIEW_CHOICES: [&str; 6] =
+    ["正面", "四分之三", "右侧", "左侧", "背面", "顶视"];
 
 impl CameraField {
     pub(super) fn range_and_step(self, ranges: [(f32, f32); 2]) -> ((f32, f32), f32) {
@@ -86,6 +88,7 @@ pub enum ModelControlAction {
     CameraPreset(usize),
     ResetCamera,
     Camera(CameraField, f32),
+    ThumbnailView(ModelThumbnailView),
     Exposure(f32),
     Rotation(f32),
     Intensity(f32),
@@ -307,6 +310,7 @@ pub struct ModelControlDetails {
     pub looping: bool,
     pub camera: [f32; 5],
     pub camera_range: [(f32, f32); 2],
+    pub thumbnail_view: ModelThumbnailView,
     pub exposure: f32,
     pub rotation: f32,
     pub intensity: f32,

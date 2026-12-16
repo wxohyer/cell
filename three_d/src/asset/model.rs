@@ -106,6 +106,48 @@ pub struct ModelMesh {
     pub id: LocalId,
     pub primitives: Vec<MeshPrimitive>,
 }
+/// Preferred camera viewpoint for Project Browser model thumbnails.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelThumbnailView {
+    #[default]
+    Front,
+    ThreeQuarter,
+    Right,
+    Left,
+    Back,
+    Top,
+}
+impl ModelThumbnailView {
+    pub const ALL: [Self; 6] = [
+        Self::Front,
+        Self::ThreeQuarter,
+        Self::Right,
+        Self::Left,
+        Self::Back,
+        Self::Top,
+    ];
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Front => 0,
+            Self::ThreeQuarter => 1,
+            Self::Right => 2,
+            Self::Left => 3,
+            Self::Back => 4,
+            Self::Top => 5,
+        }
+    }
+
+    pub fn from_index(index: usize) -> Option<Self> {
+        Self::ALL.get(index).copied()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelAsset {
@@ -124,6 +166,9 @@ pub struct ModelAsset {
     /// Optional skinning. Mesh JOINTS/WEIGHTS bind to this stable skeleton identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skinning: Option<crate::skinning::SkinnedModel>,
+    /// Optional preferred Project Browser thumbnail viewpoint (defaults to Front).
+    #[serde(default, skip_serializing_if = "ModelThumbnailView::is_default")]
+    pub thumbnail_view: ModelThumbnailView,
 }
 impl ModelAsset {
     pub fn validate(&self) -> AssetResult<()> {
@@ -501,5 +546,55 @@ impl MeshPrimitive {
             result.push((v, Usage::Weights));
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_model(thumbnail_view: ModelThumbnailView) -> ModelAsset {
+        ModelAsset {
+            coordinates: CoordinateSystem::RightHandedYUpMeters,
+            blocks: Vec::new(),
+            nodes: vec![ModelNode {
+                id: LocalId::new("root").unwrap(),
+                name: "Root".into(),
+                parent: None,
+                transform: Transform::default(),
+                mesh: None,
+            }],
+            meshes: Vec::new(),
+            material_slots: Vec::new(),
+            lighting: None,
+            skinning: None,
+            thumbnail_view,
+        }
+    }
+
+    #[test]
+    fn model_thumbnail_view_serde_preserves_backward_compatibility() {
+        let default_model = sample_model(ModelThumbnailView::Front);
+        let default_json = serde_json::to_string(&default_model).unwrap();
+        assert!(
+            !default_json.contains("thumbnail_view"),
+            "default Front view should be omitted from serialized JSON: {default_json}"
+        );
+
+        let decoded_legacy: ModelAsset = serde_json::from_str(&default_json).unwrap();
+        assert_eq!(decoded_legacy.thumbnail_view, ModelThumbnailView::Front);
+
+        for (expected_index, view) in ModelThumbnailView::ALL.into_iter().enumerate() {
+            assert_eq!(view.index(), expected_index);
+            assert_eq!(ModelThumbnailView::from_index(expected_index), Some(view));
+            let model = sample_model(view);
+            let encoded = serde_json::to_string(&model).unwrap();
+            let decoded: ModelAsset = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded.thumbnail_view, view);
+        }
+        assert_eq!(ModelThumbnailView::from_index(ModelThumbnailView::ALL.len()), None);
+
+        let three_quarter = serde_json::to_string(&sample_model(ModelThumbnailView::ThreeQuarter)).unwrap();
+        assert!(three_quarter.contains("\"thumbnail_view\":\"three_quarter\""));
     }
 }

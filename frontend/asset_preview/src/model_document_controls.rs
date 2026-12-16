@@ -373,6 +373,9 @@ impl ModelDocument {
                     range.1 = range.1.max(*value);
                 }
                 details.exposure = self.exposure;
+                if let Some(model) = self.hierarchy_model() {
+                    details.thumbnail_view = model.thumbnail_view;
+                }
             }
             ControlTab::Light => {
                 details.exposure = self.exposure;

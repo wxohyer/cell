@@ -258,6 +258,7 @@ fn model_document(material: AssetRef, origin: [f64; 3]) -> (AssetDocument, Vec<u
             }],
             lighting: None,
             skinning: None,
+            thumbnail_view: Default::default(),
         })),
         geometry,
     )

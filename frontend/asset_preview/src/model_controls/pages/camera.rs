@@ -34,6 +34,14 @@ impl Page<'_> {
         block(&mut self.body, summary, 39.);
 
         self.group("观察机位", true, |page| page.camera_cards(selected));
+        self.group("缩略图", true, |page| {
+            page.select(
+                "缩略图视角",
+                &THUMBNAIL_VIEW_CHOICES,
+                page.data.thumbnail_view.index(),
+                Binding::ThumbnailView,
+            );
+        });
         self.group("镜头", true, |page| {
             page.camera_parameter(
                 "垂直视场角（°）",

@@ -264,6 +264,7 @@ fn cube() -> (ModelAsset, Vec<u8>) {
         material_slots: vec![],
         lighting: None,
         skinning: None,
+        thumbnail_view: Default::default(),
     };
     model
         .validate()

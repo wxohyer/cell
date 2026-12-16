@@ -106,6 +106,7 @@ fn tiny_model() -> (ModelAsset, Vec<u8>) {
         material_slots: vec![],
         lighting: None,
         skinning: None,
+        thumbnail_view: Default::default(),
     };
     model.validate().unwrap();
     AssetDocument::new(AssetData::Model(model.clone()))

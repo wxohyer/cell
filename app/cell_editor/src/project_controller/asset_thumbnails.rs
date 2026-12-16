@@ -1874,4 +1874,109 @@ mod tests {
         assert!(controller.asset_thumbnails.read_in_flight());
         controller.asset_thumbnails.cancel_read();
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn set_model_thumbnail_view_persists_view_preserves_blobs_and_advances_revision() {
+        use cell_3d::asset::{AssetData, AssetDocument, ModelThumbnailView};
+
+        let (_project_dir, mut controller) = controller_fixture("ThumbnailViewSwitch");
+        import_thumbnail_fixture(&mut controller, "Cube.glb");
+        let asset = controller.material_preview_models()[0].0;
+
+        let catalog_before = controller.current_catalog().unwrap();
+        let rev_before = catalog_before.current_revision(asset).unwrap().clone();
+        let aux_blobs_before: Vec<_> = rev_before
+            .blobs
+            .iter()
+            .filter(|blob| blob.role != "content")
+            .cloned()
+            .collect();
+        assert!(
+            !aux_blobs_before.is_empty(),
+            "imported GLB model must carry auxiliary geometry blobs"
+        );
+
+        let read_model = |controller: &ProjectController, revision: AssetRevisionId| {
+            let session = controller.session.as_ref().unwrap();
+            let blob = pollster::block_on(session.read_resource_blob(
+                cell_project::ProjectResourceBlobRequest {
+                    project: session.manifest().project_id,
+                    asset,
+                    revision,
+                    role: "content".into(),
+                    max_bytes: 8 * 1024 * 1024,
+                    expected_project_revision: None,
+                },
+                cell_storage::OperationContext::default(),
+            ))
+            .unwrap();
+            let AssetDocument {
+                data: AssetData::Model(model),
+                ..
+            } = AssetDocument::decode(&blob.bytes).unwrap()
+            else {
+                panic!("expected model document");
+            };
+            model
+        };
+
+        let model_before = read_model(&controller, rev_before.id);
+        assert_eq!(model_before.thumbnail_view, ModelThumbnailView::Front);
+
+        let outcome =
+            controller.set_model_thumbnail_view(asset, &model_before, ModelThumbnailView::Top);
+        assert!(
+            outcome.error_code.is_none(),
+            "set_model_thumbnail_view failed: {outcome:?}"
+        );
+        let results = drain_scene_tasks(&mut controller, outcome);
+        assert!(
+            results.iter().all(|result| result.error_code.is_none()),
+            "drain set_model_thumbnail_view: {results:?}"
+        );
+
+        let catalog_after = controller.current_catalog().unwrap();
+        let rev_after = catalog_after.current_revision(asset).unwrap().clone();
+        assert_ne!(
+            rev_after.id, rev_before.id,
+            "thumbnail_view update must advance AssetRevisionId to invalidate caches"
+        );
+        let aux_blobs_after: Vec<_> = rev_after
+            .blobs
+            .iter()
+            .filter(|blob| blob.role != "content")
+            .cloned()
+            .collect();
+        assert_eq!(
+            aux_blobs_after, aux_blobs_before,
+            "auxiliary geometry blobs must be preserved across thumbnail_view updates"
+        );
+
+        let model_after = read_model(&controller, rev_after.id);
+        assert_eq!(model_after.thumbnail_view, ModelThumbnailView::Top);
+
+        // Tampering with a geometry block descriptor must still be rejected.
+        let mut tampered = model_after.clone();
+        tampered.blocks[0].len += 4;
+        let tampered_bytes = AssetDocument::new(AssetData::Model(tampered))
+            .encode()
+            .unwrap();
+        let rejected = controller.execute(
+            ProjectCommand::ReplaceAssetContent {
+                asset,
+                role: "content".into(),
+                bytes: tampered_bytes,
+            },
+            "Tampered blob manifest",
+            CommandCompletionEffects::default(),
+        );
+        let rejected_results = drain_scene_tasks(&mut controller, rejected);
+        assert!(
+            rejected_results
+                .iter()
+                .any(|result| result.error_code.is_some()),
+            "mismatched geometry blob manifest must be rejected: {rejected_results:?}"
+        );
+    }
 }

@@ -294,6 +294,7 @@ impl<S: AsyncStorage> Session<S> {
             } => "project.resource.rename",
             ProjectCommand::ImportDocumentResources { .. } => "project.resource.import",
             ProjectCommand::SetEntrypoint { .. } => "project.resource.set_entrypoint",
+            ProjectCommand::ReplaceAssetContent { .. } => "project.domain.edit",
             ProjectCommand::SaveAll => "project.domain.commit",
             _ => {
                 return Err(port(
@@ -332,7 +333,9 @@ impl<S: AsyncStorage> Session<S> {
         let mut created = None;
         let saving = matches!(
             command,
-            ProjectCommand::SaveAll | ProjectCommand::ImportDocumentResources { .. }
+            ProjectCommand::SaveAll
+                | ProjectCommand::ImportDocumentResources { .. }
+                | ProjectCommand::ReplaceAssetContent { .. }
         );
         let changes = match command {
             ProjectCommand::CreateAsset { parent, name, kind } => {
@@ -521,6 +524,25 @@ impl<S: AsyncStorage> Session<S> {
                         &manifest
                             .document_folder_paths()
                             .map_err(|error| port(operation, invalid(error)))?,
+                        segment_namespace,
+                        &mut segment,
+                        &mut budget,
+                        &mut requirements,
+                    )
+                    .await
+                    .map_err(|error| port(operation, error))?;
+                resource_segments = segments;
+                changes
+            }
+            ProjectCommand::ReplaceAssetContent { asset, role, bytes } => {
+                let (changes, segments) = self
+                    .prepare_replace_raw_content(
+                        &reader,
+                        &head,
+                        &mut next,
+                        asset,
+                        &role,
+                        bytes,
                         segment_namespace,
                         &mut segment,
                         &mut budget,

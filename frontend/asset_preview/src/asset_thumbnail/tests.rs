@@ -266,7 +266,11 @@ fn gpu_thumbnail_host_reuses_device_and_renders_distinct_materials_and_models() 
                 .count()
                 > 1000
         );
-        assert!(image.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+        let chunks = image.pixels.as_chunks::<4>().0;
+        // 透明背景：四角像素透明，主体球体像素不透明。
+        assert_eq!(chunks[0][3], 0);
+        assert_eq!(chunks[(THUMBNAIL_EDGE - 1) as usize][3], 0);
+        assert!(chunks.iter().filter(|p| p[3] == 255).count() > 1000);
     }
     host.start(key(&blue), Arc::clone(&blue)).unwrap();
     let blue_image = wait(&mut host).result.unwrap();
@@ -370,6 +374,11 @@ fn thumbnail_queue_requires_device_and_cancel_releases_pending_gate() {
         key: request.clone(),
         snapshot,
         camera: None,
+        #[cfg(feature = "pathtrace")]
+        pathtrace: None,
+        #[cfg(feature = "pathtrace")]
+        use_raster_fallback: false,
+        readback_premultiplied: false,
         mapping: None,
         cancelled: None,
         completed: None,
@@ -790,4 +799,93 @@ fn subsurface_preview_sphere_is_the_same_canonical_closed_shell() {
     };
     let prepared = prepare::prepare(&source).unwrap();
     assert!(prepared.features().has_subsurface);
+}
+
+#[test]
+fn thumbnail_profile_is_v2_for_transparent_pathtrace() {
+    assert_eq!(THUMBNAIL_PROFILE, 2);
+    assert_eq!(BACKGROUND, [0.0, 0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn unpremultiply_rgba8_restores_straight_srgb_and_clears_transparent_pixels() {
+    let mut pixels = vec![
+        120, 80, 40, 0, // fully transparent -> RGB cleared to 0
+        200, 100, 50, 255, // fully opaque -> unchanged
+        100, 50, 25, 128, // ~50% premultiplied -> ~200, 100, 50
+        255, 255, 255, 128, // clamped to 255
+    ];
+    unpremultiply_rgba8(&mut pixels);
+    assert_eq!(&pixels[0..4], &[0, 0, 0, 0]);
+    assert_eq!(&pixels[4..8], &[200, 100, 50, 255]);
+    assert_eq!(&pixels[8..12], &[199, 100, 50, 128]);
+    assert_eq!(&pixels[12..16], &[255, 255, 255, 128]);
+}
+
+#[test]
+#[cfg(feature = "pathtrace")]
+fn pathtrace_thumbnail_settings_and_studio_rig_enable_transparent_background() {
+    let settings = thumbnail_trace_settings();
+    assert_eq!(settings.background_mode, 4);
+    assert!(settings.hide_rect_lights_from_camera);
+    assert!(settings.adaptive_background);
+    assert_eq!(
+        settings.sampling,
+        cell_3d::render_recipe::RecipeSampling::Sobol4
+    );
+
+    let bounds = WorldBounds {
+        min: [-1.0, -1.0, -1.0],
+        max: [1.0, 1.0, 1.0],
+    };
+    let lights = thumbnail_studio_lights(bounds).unwrap();
+    assert_eq!(lights.len(), 3);
+
+    let env = thumbnail_studio_environment().unwrap();
+    assert_eq!(env.width, 256);
+    assert_eq!(env.height, 128);
+    assert_eq!(env.pixels.len(), 256 * 128);
+}
+
+
+#[test]
+fn thumbnail_camera_views_are_distinct_and_default_is_front_perspective() {
+    assert_eq!(ModelThumbnailView::default(), ModelThumbnailView::Front);
+    let bounds = WorldBounds {
+        min: [-1.0, -1.0, -1.0],
+        max: [1.0, 1.0, 1.0],
+    };
+    let size = math::Vec2::splat(THUMBNAIL_EDGE as f32);
+    let mut directions = Vec::new();
+    for view in ModelThumbnailView::ALL {
+        let mut orbit = OrbitCamera::default();
+        apply_thumbnail_camera_view(&mut orbit, view);
+        orbit.fit(Some(bounds), size).unwrap();
+        let cam = orbit.camera(size).unwrap();
+        assert_eq!(orbit.projection(), CameraProjection::Perspective);
+        directions.push((view, cam.forward));
+    }
+    // Front looks from +Z toward origin (forward = [0, 0, -1])
+    let front_fwd = directions[0].1;
+    assert!(
+        front_fwd[0].abs() < 1e-3 && front_fwd[1].abs() < 1e-3 && front_fwd[2] < -0.99,
+        "unexpected front forward vector: {:?}",
+        front_fwd
+    );
+    // All 6 viewpoints must produce distinct camera look directions
+    for i in 0..directions.len() {
+        for j in (i + 1)..directions.len() {
+            let a = directions[i].1;
+            let b = directions[j].1;
+            let dist_sq = (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2);
+            assert!(
+                dist_sq > 1e-2,
+                "{:?} and {:?} produced nearly identical camera directions: {:?} vs {:?}",
+                directions[i].0,
+                directions[j].0,
+                a,
+                b
+            );
+        }
+    }
 }

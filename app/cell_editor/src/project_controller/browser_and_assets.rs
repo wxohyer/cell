@@ -785,6 +785,36 @@ impl ProjectController {
         )
     }
 
+    pub(crate) fn set_model_thumbnail_view(
+        &mut self,
+        asset: AssetId,
+        current: &cell_3d::asset::ModelAsset,
+        view: cell_3d::asset::ModelThumbnailView,
+    ) -> ProjectControllerOutcome {
+        if current.thumbnail_view == view {
+            return ProjectControllerOutcome::default();
+        }
+        let mut updated = current.clone();
+        updated.thumbnail_view = view;
+        let bytes = match cell_3d::asset::AssetDocument::new(cell_3d::asset::AssetData::Model(
+            updated,
+        ))
+        .encode()
+        {
+            Ok(bytes) => bytes,
+            Err(error) => return outcome(format!("编码模型缩略图设置失败：{error}")),
+        };
+        self.execute(
+            ProjectCommand::ReplaceAssetContent {
+                asset,
+                role: "content".into(),
+                bytes,
+            },
+            "更新模型缩略图视角",
+            CommandCompletionEffects::default(),
+        )
+    }
+
     pub(super) fn execute_drop(
         &mut self,
         source_id: &str,

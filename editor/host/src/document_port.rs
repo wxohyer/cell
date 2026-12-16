@@ -339,10 +339,16 @@ impl SelectedDocumentPort {
             return;
         }
         for change in &result.diff.changes {
-            if let cell_project::ProjectChange::EntryCreated { entry } = change
-                && let ProjectEntryRef::Asset { id } = entry.key
-            {
-                // Seed only this entry so browser refresh can show it immediately.
+            let asset_id = match change {
+                cell_project::ProjectChange::EntryCreated { entry } => match entry.key {
+                    ProjectEntryRef::Asset { id } => Some(id),
+                    _ => None,
+                },
+                cell_project::ProjectChange::AssetRevisionChanged { asset, .. } => Some(*asset),
+                _ => None,
+            };
+            if let Some(id) = asset_id {
+                // Seed or refresh this entry so browser refresh can show it immediately.
                 // Projection failure leaves the accepted receipt and page refresh intact.
                 let _ = self
                     .read_asset_metadata(self.manifest().project_id, id, result.revision)
@@ -1016,6 +1022,7 @@ fn is_project_command(command: &ProjectCommand) -> bool {
                 ..
             }
             | ProjectCommand::SetEntrypoint { .. }
+            | ProjectCommand::ReplaceAssetContent { .. }
     )
 }
 

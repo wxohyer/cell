@@ -429,6 +429,7 @@ fn insert_test_model(
                         scale: transform.scale,
                     },
                 }],
+                thumbnail_view: Default::default(),
             },
         }),
     );

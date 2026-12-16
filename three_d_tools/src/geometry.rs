@@ -297,6 +297,7 @@ pub(crate) async fn convert<S: BlobSink>(
         nodes: Vec::new(),
         meshes: Vec::new(),
         material_slots: Vec::new(),
+        thumbnail_view: Default::default(),
     };
     for (index, parent) in &selected.nodes {
         let node = parsed.document.nodes().nth(*index).unwrap();

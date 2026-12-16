@@ -121,6 +121,7 @@ fn model(
         material_slots: vec![],
         lighting: None,
         skinning: None,
+        thumbnail_view: Default::default(),
     };
     model.validate()?;
     Ok(ModelFixture {

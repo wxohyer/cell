@@ -81,6 +81,7 @@ fn fixture() -> (
         material_slots: vec![],
         lighting: None,
         skinning: None,
+        thumbnail_view: Default::default(),
     };
     model.validate().unwrap();
     let model_hash = BlobId::for_bytes(&serde_json::to_vec(&model).unwrap());

@@ -421,7 +421,7 @@ fn render_extent((width, height): (u32, u32)) -> (u32, u32) {
     )
 }
 
-fn trace_camera(
+pub(crate) fn trace_camera(
     orbit: OrbitCamera,
     source_origin: [f64; 3],
     prepared: &PreparedScene,

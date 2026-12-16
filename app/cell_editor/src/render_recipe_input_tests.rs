@@ -196,6 +196,7 @@ fn model_document(material: AssetRef) -> (AssetDocument, Vec<u8>) {
             }],
             lighting: None,
             skinning: None,
+            thumbnail_view: Default::default(),
         })),
         geometry,
     )

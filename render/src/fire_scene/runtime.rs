@@ -18,6 +18,9 @@ use cell_fire::library::fire_simulation::{FIXED_DT, FireSimulation};
 use cell_fire::library::scene_volume_renderer::joint::JointVolumeRenderer;
 use std::sync::Arc;
 
+mod path_progress;
+use path_progress::ProgressHistory;
+
 mod particles;
 pub use particles::ParticleProjection;
 
@@ -34,6 +37,7 @@ struct Layer {
     draw: FireDraw,
     scene: FireSimulation,
     paths: FirePathBindings,
+    progress: ProgressHistory,
     gpu: FirePreview,
     lights: Option<PackedLights>,
     bodies: Arc<SceneBodies>,
@@ -95,7 +99,7 @@ impl FireRayBudget {
 /// Dynamic simulation/emitter parameter changes hot-update the live field in place
 /// without rebuilding the sparse voxel grid. Grid topology, seed or emitter membership changes rebuild the field.
 fn same_field(a: &FireDraw, b: &FireDraw) -> bool {
-    a.path_sampler == b.path_sampler
+    a.path_sampler.same_paths(&b.path_sampler)
         && (std::sync::Arc::ptr_eq(&a.definition, &b.definition)
             || (a.definition.grid == b.definition.grid
                 && a.definition.same_emitter_set(&b.definition)))
@@ -176,6 +180,7 @@ impl Layer {
             )?;
             self.collisions = CollisionHistory::default();
             self.flow.reset_history();
+            self.progress = ProgressHistory::default();
             self.run = None;
             self.step = 0;
         }
@@ -190,11 +195,13 @@ impl Layer {
                 .step(&self.bodies, self.draw.local_to_world, self.scene.grid(), 0);
         }
         for _ in 0..count {
-            self.paths.configure_step(
+            let (sampler, previous) = self.progress.interval(&self.draw, &target, self.step);
+            self.paths.configure_between(
                 &mut self.scene,
-                &self.draw.path_sampler,
+                sampler,
                 Some(u64::from(self.step)),
                 true,
+                previous,
             )?;
             let mut boundaries = self.collisions.step(
                 &self.bodies,
@@ -217,6 +224,7 @@ impl Layer {
             self.flow
                 .step(&self.gpu, &self.draw, target.ticks, self.step);
         }
+        self.progress.record(&self.draw, &target, self.step);
         // Even the final step must be drawn once if a seek ended on a paused frame.
         let readback = self.flow.capture(&self.gpu);
         Ok(count != 0 || readback)
@@ -353,6 +361,7 @@ impl SceneFireRenderer {
                         draw: draw.clone(),
                         scene,
                         paths,
+                        progress: ProgressHistory::default(),
                         gpu,
                         lights: None,
                         bodies: self.bodies.clone(),

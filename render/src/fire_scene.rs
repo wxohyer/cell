@@ -294,6 +294,17 @@ impl FirePathBindings {
         elapsed: Option<u64>,
         ignition: bool,
     ) -> Result<(), String> {
+        self.configure_between(scene, sampler, elapsed, ignition, None)
+    }
+
+    fn configure_between(
+        &self,
+        scene: &mut FireSimulation,
+        sampler: &FirePathSampler,
+        elapsed: Option<u64>,
+        ignition: bool,
+        previous: Option<(&FirePathSampler, f64)>,
+    ) -> Result<(), String> {
         let step = elapsed.map_or(0, |step| step.saturating_add(1));
         if let Some((color, brightness)) = sampler.appearance(step) {
             let mut options = scene.options();
@@ -302,9 +313,12 @@ impl FirePathBindings {
             scene.configure(options).map_err(|e| e.to_string())?;
         }
         for (object, id) in &self.moving {
-            let (position, radius, active) = sampler
-                .sample(object, elapsed.unwrap_or_default())
-                .ok_or("烟火路径采样与当前发射器不匹配")?;
+            let at = elapsed.unwrap_or_default();
+            let (position, radius, active) = match previous {
+                Some((start, alpha)) => sampler.sample_between(start, object, at, alpha),
+                None => sampler.sample(object, at),
+            }
+            .ok_or("烟火路径采样与当前发射器不匹配")?;
             // Keep the current effective emission and velocity, including Blueprint overrides.
             let mut source = scene.emitter_preview(*id).ok_or("烟火路径发射器不存在")?;
             source.position = position;

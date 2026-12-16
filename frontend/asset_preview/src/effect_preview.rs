@@ -90,6 +90,7 @@ pub struct EffectPreview {
 }
 /// 参考模型的原始姿态与当前应用的编辑变换。
 struct ReferencePose {
+    visible: bool,
     slot: usize,
     transform: EffectTransform,
     bounds: Option<WorldBounds>,
@@ -323,6 +324,17 @@ impl EffectPreview {
             gpu.picture = None;
         }
         if let Some(program) = self.spatial_draft.as_ref().or(self.program.as_ref()) {
+            for pose in &mut self.reference_poses {
+                let visible = self.visibility.is_visible(
+                    &ParticleSelection::Resource(pose.slot),
+                    &self.selected,
+                    program.asset(),
+                );
+                if pose.visible != visible {
+                    pose.visible = visible;
+                    self.references_dirty = true;
+                }
+            }
             self.fire
                 .set_visibility(program.asset(), &self.visibility, &self.selected);
             (self.guide_frame, self.guide_resources) = build_particle_guides_with_palette(
@@ -458,6 +470,7 @@ impl EffectPreview {
                 .max_model_nodes
                 .saturating_sub(projection.model_nodes);
             poses.push(ReferencePose {
+                visible: true,
                 slot: index,
                 transform: EffectTransform::default(),
                 bounds: projection.bounds,
@@ -888,16 +901,30 @@ impl EffectPreview {
         if !self.references.is_empty() {
             if self.references_dirty {
                 gpu.picture = None;
+                // Keep the authorized projections intact for undo, picking and changes of Solo.
+                let visible: std::borrow::Cow<'_, [ModelProjection]> =
+                    if self.reference_poses.iter().all(|p| p.visible) {
+                        std::borrow::Cow::Borrowed(&self.references)
+                    } else {
+                        std::borrow::Cow::Owned(
+                            self.references
+                                .iter()
+                                .zip(&self.reference_poses)
+                                .filter(|(_, pose)| pose.visible)
+                                .map(|(model, _)| model.clone())
+                                .collect(),
+                        )
+                    };
                 if !gpu
                     .scene
-                    .try_update_rigid_model_transforms(&self.references)
+                    .try_update_rigid_model_transforms(&visible)
                     .map_err(|error| error.to_string())?
                 {
                     let source = crate::asset_thumbnail::SnapshotSource::scene(
                         self.source.as_deref().ok_or("缺少参考模型快照")?,
                     );
                     gpu.scene
-                        .begin_streamed_models(&self.references, &source)
+                        .begin_streamed_models(&visible, &source)
                         .map_err(|error| error.to_string())?;
                 }
                 self.references_dirty = false;

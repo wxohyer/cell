@@ -492,6 +492,12 @@ impl CellEditor {
 
         if let Some((version, lease, result)) = self.project_controller.take_effect_author_receipt()
         {
+            if !matches!(result, EffectSubmissionResult::Applied)
+                && let Some(effect) = self.editor_documents.active_effect_mut()
+                && effect.particle_author_lease() == lease
+            {
+                effect.cancel_transform_handoff();
+            }
             self.particle_workbench.inspector.complete(
                 &mut self.declarative,
                 version,
@@ -998,6 +1004,9 @@ impl CellEditor {
                         );
                     }
                     if let Some(effect) = self.editor_documents.active_effect_mut() {
+                        if let EffectAuthorDecision::Apply(request) = &decision {
+                            effect.begin_transform_handoff(request.version);
+                        }
                         let _ = effect.preview_particle_transform(
                             self.particle_workbench
                                 .inspector
@@ -1029,6 +1038,13 @@ impl CellEditor {
             .as_ref()
             .map(|d| &d.definition)
             .or_else(|| panel.preview_candidate().map(|(_, _, d)| d));
+        if definition.is_none() && panel.path_edit_mode() {
+            return;
+        }
+        let definition = definition.filter(|def| {
+            dock.visibility
+                .is_visible(panel.selected(), panel.selected(), def)
+        });
         if panel.path_edit_mode() {
             let target = definition
                 .and_then(|def| panel.transform_target(def))
@@ -1151,12 +1167,6 @@ impl CellEditor {
     pub(super) fn handle_particle_curve_shortcuts(&mut self, input: &eui::UiInputFrame) -> bool {
         use input::{UiInputEventKind, UiInputKey};
         let panel = &self.particle_workbench.inspector;
-        if !matches!(
-            panel.selected(),
-            asset_preview::particle_editor::ParticleSelection::Path(_)
-        ) {
-            return false;
-        }
         let Some(asset) = self.particle_scope_asset() else {
             return false;
         };
@@ -1165,7 +1175,6 @@ impl CellEditor {
             || !self.editor_area_visible()
             || self.application_run_ui.running()
             || self.preview_error.is_some()
-            || !panel.is_writable()
             || self.declarative.runtime().scene().overlay_keyboard_owned()
             || (focus.is_some()
                 && focus != panel.owner()
@@ -1185,6 +1194,23 @@ impl CellEditor {
             };
             let mods = event.modifiers;
             if mods.command || mods.control || mods.alt {
+                continue;
+            }
+            if !mods.shift
+                && matches!(key, UiInputKey::Character(ch) if ch == "/")
+                && self.particle_workbench.spatial_draft.is_none()
+            {
+                self.particle_workbench.visibility.toggle_solo();
+                self.sync_particle_workbench();
+                return true;
+            }
+            let panel = &self.particle_workbench.inspector;
+            if !panel.is_writable()
+                || !matches!(
+                    panel.selected(),
+                    asset_preview::particle_editor::ParticleSelection::Path(_)
+                )
+            {
                 continue;
             }
             if *key == UiInputKey::Tab && !mods.shift {
@@ -1279,6 +1305,13 @@ impl CellEditor {
         let Some((version, lease, asset, _)) = inspector.transform_source() else {
             return false;
         };
+        if !self.particle_workbench.visibility.is_visible(
+            inspector.selected(),
+            inspector.selected(),
+            asset,
+        ) {
+            return false;
+        }
         let Some(size) = self.particle_viewport_size(lease.owner) else {
             return false;
         };
@@ -1692,6 +1725,9 @@ impl CellEditor {
                 if let Err(error) =
                     PreviewProjectPort::apply_effect_author(&mut self.project_controller, *request)
                 {
+                    if let Some(effect) = self.editor_documents.active_effect_mut() {
+                        effect.cancel_transform_handoff();
+                    }
                     self.particle_workbench.inspector.complete(
                         &mut self.declarative,
                         version,
@@ -1788,8 +1824,7 @@ impl CellEditor {
                     self.particle_workbench.visibility.toggle_key(&key);
                 }
                 ParticleHierarchyAction::ToggleSolo => {
-                    self.particle_workbench.visibility.solo =
-                        !self.particle_workbench.visibility.solo;
+                    self.particle_workbench.visibility.toggle_solo();
                 }
                 ParticleHierarchyAction::ShowAll => {
                     self.particle_workbench.visibility = ParticleVisibilityFilter::default();

@@ -166,6 +166,40 @@ fn edit_native_path(app: &mut CellEditor, effect: db::AssetId, index: usize, is_
             .0,
         version
     );
+    let moved_pointer = position + Vec2::new(9., -5.);
+    for gesture in [
+        ImageViewportGestureAction::Begin { button, position },
+        ImageViewportGestureAction::Update {
+            button,
+            position: moved_pointer,
+        },
+    ] {
+        assert!(app.handle_particle_viewport_action(effect, &gesture.to_ui(lease.owner)));
+    }
+    let moved = app
+        .particle_workbench
+        .spatial_draft
+        .as_ref()
+        .unwrap()
+        .definition
+        .clone();
+    assert_ne!(moved, def);
+    assert!(
+        app.handle_particle_viewport_action(
+            effect,
+            &ImageViewportGestureAction::End {
+                button,
+                position: moved_pointer
+            }
+            .to_ui(lease.owner),
+        )
+    );
+    wait(app, "viewport control-point move", |asset| asset == &moved);
+    let panel = &app.particle_workbench.inspector;
+    assert!(panel.path_edit_mode());
+    assert!(matches!(panel.transform_target(panel.draft().unwrap()),
+        Some(ParticleTransformTarget::PathPoint { segment, point: 0, .. }) if segment == point));
+
     let local_position = if is_nurbs {
         [0., 0.25, 0.125]
     } else {
@@ -287,6 +321,80 @@ fn edit_native_path(app: &mut CellEditor, effect: db::AssetId, index: usize, is_
             point: 0,
         })
     );
+    assert!(panel.path_edit_mode());
+    press(app, input::UiInputKey::Tab);
+    let panel = &app.particle_workbench.inspector;
+    assert!(!panel.path_edit_mode());
+    assert_eq!(panel.selected(), &ParticleSelection::Path(index));
+    assert_eq!(panel.draft(), Some(&candidate));
+}
+
+fn verify_particle_solo(app: &mut CellEditor, model_index: usize) {
+    let panel = &app.particle_workbench.inspector;
+    let (_, lease, asset) = panel.spatial_edit_source().unwrap();
+    let asset = asset.clone();
+    let tree = app.particle_workbench.hierarchy.tree_id();
+    let model = ParticleSelection::Resource(model_index);
+    let curve = ParticleSelection::Path(0);
+    let emitter = ParticleSelection::Emitter(0);
+    let original = app.particle_workbench.visibility.clone();
+    let visibility = &mut app.particle_workbench.visibility;
+    visibility
+        .hidden_models
+        .insert(asset.resources[model_index].id.clone());
+    visibility.hidden_paths.insert(asset.paths[0].id.clone());
+    let hidden = visibility.clone();
+    let slash = |app: &mut CellEditor| {
+        let mut input = input::UiInputCollector::default();
+        input.key_input(input::UiInputKey::Character("/".into()), true, false);
+        assert!(app.handle_particle_curve_shortcuts(&input.next_frame_with_delta(None, 0.)));
+    };
+    for (focus, selection, other) in [(lease.owner, &model, &curve), (tree, &curve, &model)] {
+        app.particle_workbench
+            .inspector
+            .set_selected(&mut app.declarative, selection.clone());
+        app.sync_particle_workbench();
+        app.declarative
+            .runtime_mut()
+            .scene_mut()
+            .request_focus(focus);
+        pump(app);
+        assert_eq!(
+            app.declarative.runtime().scene().focused_widget(),
+            Some(focus)
+        );
+        assert!(
+            !app.particle_workbench
+                .visibility
+                .is_visible(selection, selection, &asset)
+        );
+        assert!(
+            app.particle_workbench
+                .visibility
+                .is_visible(&emitter, selection, &asset)
+        );
+        slash(app);
+        let solo = &app.particle_workbench.visibility;
+        assert!(solo.solo);
+        assert!(solo.is_visible(selection, selection, &asset));
+        assert!(!solo.is_visible(other, selection, &asset));
+        assert!(!solo.is_visible(&emitter, selection, &asset));
+        slash(app);
+        assert_eq!(app.particle_workbench.visibility, hidden);
+        assert!(
+            !app.particle_workbench
+                .visibility
+                .is_visible(selection, selection, &asset)
+        );
+        assert!(
+            app.particle_workbench
+                .visibility
+                .is_visible(&emitter, selection, &asset)
+        );
+        assert_eq!(app.particle_workbench.inspector.draft(), Some(&asset));
+    }
+    app.particle_workbench.visibility = original;
+    app.sync_particle_workbench();
 }
 
 fn select_viewport_resources(app: &mut CellEditor, asset: db::AssetId, model_index: usize) {
@@ -586,6 +694,7 @@ fn particle_acceptance_engine() {
             .count(),
         1
     );
+    verify_particle_solo(&mut app, model_index);
     select_viewport_resources(&mut app, effect, model_index);
     save(&mut app);
     drop(app);

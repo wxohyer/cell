@@ -22,7 +22,7 @@ fn segments(
     }
     for (index, object) in asset.colliders.iter().enumerate() {
         let active = *selected == ParticleSelection::Collider(index);
-        if !active && (!object.enabled || visibility.solo) {
+        if !visibility.is_visible(&ParticleSelection::Collider(index), selected, asset) {
             continue;
         }
         let FireObjectKind::Collider(collider) = &object.kind else {
@@ -263,6 +263,45 @@ mod tests {
             };
             assert_eq!(pick(ParticleSelection::Global), None);
             assert_eq!(pick(ParticleSelection::Collider(index)), Some(index));
+        }
+    }
+
+    #[test]
+    fn hidden_selected_collider_is_neither_drawn_nor_pickable_until_solo() {
+        let mut asset = ops::ParticlePreset::Fountain.build("wire");
+        let index = ops::add_collider(&mut asset, true).unwrap();
+        let FireObjectKind::Collider(c) = &mut asset.colliders[index].kind else {
+            panic!()
+        };
+        c.position = [0., 0., 0.5];
+        let selected = ParticleSelection::Collider(index);
+        let size = Vec2::splat(400.);
+        let mut filter = ParticleVisibilityFilter::default();
+        assert!(filter.toggle_key(&selected.key(&asset)));
+        for visible in [false, true, false] {
+            let mut mesh = GizmoMesh::default();
+            append_collider_wire(
+                &mut mesh,
+                &asset,
+                &selected,
+                &filter,
+                camera(),
+                size,
+                ViewportPalette::dark(),
+            );
+            assert_eq!(!mesh.vertices.is_empty(), visible);
+            assert_eq!(
+                pick_collider_wire(
+                    &asset,
+                    &selected,
+                    &filter,
+                    camera(),
+                    size,
+                    Vec2::new(300., 200.)
+                ),
+                visible.then_some(index)
+            );
+            filter.toggle_solo();
         }
     }
 

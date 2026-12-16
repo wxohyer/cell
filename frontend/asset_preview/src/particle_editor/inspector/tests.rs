@@ -1003,3 +1003,111 @@ fn particle_collision_response_gates_coefficients_and_preserves_draft_history() 
     mode(&mut ui, &mut panel, 2);
     assert_eq!(current(&panel), slide);
 }
+
+#[test]
+fn curve_edit_survives_spatial_submission_author_gaps_and_reordering() {
+    use std::sync::Arc;
+    let (mut ui, mut panel, mut author, mut lease) = inspector_fixture();
+    let mut asset = super::super::tests::sample_particle_asset();
+    ops::add_scene_path(&mut asset, false).unwrap();
+    ops::add_scene_path(&mut asset, true).unwrap();
+    let mut sync = |ui: &mut DeclarativeUi,
+                    panel: &mut ParticleInspector,
+                    asset: &EffectAsset,
+                    lease: EffectViewLease| {
+        author.document.bytes = Arc::new(
+            AssetDocument::new(AssetData::Effect(asset.clone()))
+                .encode()
+                .unwrap(),
+        )
+        .into();
+        author.document.revision += 1;
+        panel.sync(
+            ui,
+            Some(EffectAuthorFrame {
+                project: author.project,
+                asset: author.asset,
+                project_revision: author.project_revision,
+                lease,
+                author: Some(&author),
+                writable: true,
+                pending: false,
+                unknown: false,
+                error: None,
+            }),
+        );
+    };
+    sync(&mut ui, &mut panel, &asset, lease);
+    panel.set_selected(&mut ui, ParticleSelection::Path(0));
+    assert!(panel.toggle_path_edit_mode(&mut ui));
+    panel.select_path_point(&mut ui, 1, 2);
+    let target = panel.transform_target(&asset).unwrap();
+    let handle = target.active_handle(&asset).unwrap();
+    let (version, _, _, _) = panel.transform_source().unwrap();
+    let mut pose = target.pose(&asset).unwrap().0;
+    pose.translation[1] += 0.25;
+    assert!(target.write_pose(&mut asset, pose));
+    assert!(matches!(
+        panel.submit_spatial_edit(&mut ui, version, lease, &asset),
+        Ok(Some(EffectAuthorDecision::Apply(_)))
+    ));
+    panel.complete(&mut ui, version, lease, EffectSubmissionResult::Applied);
+    panel.sync(&mut ui, None);
+    assert!(panel.path_edit_mode());
+    assert!(!panel.is_writable());
+    assert!(panel.preview_candidate().is_none());
+    lease.generation += 1;
+    sync(&mut ui, &mut panel, &asset, lease);
+    assert_eq!(panel.transform_target(&asset), Some(target));
+    assert!(panel.path_edit_mode());
+    asset.paths.swap(0, 1);
+    asset.paths[1].curve.as_mut().unwrap().splines[0].switch_direction();
+    ops::sync_scene_path(&mut asset, 1).unwrap();
+    sync(&mut ui, &mut panel, &asset, lease);
+    assert_eq!(panel.selected(), &ParticleSelection::Path(1));
+    assert_eq!(
+        panel
+            .transform_target(&asset)
+            .unwrap()
+            .active_handle(&asset),
+        Some(handle)
+    );
+    let before = asset.clone();
+    ops::delete_path(&mut asset, 1).unwrap();
+    sync(&mut ui, &mut panel, &asset, lease);
+    assert!(!panel.path_edit_mode());
+    sync(&mut ui, &mut panel, &before, lease);
+    assert!(!panel.path_edit_mode());
+    panel.set_selected(&mut ui, ParticleSelection::Path(1));
+    assert!(panel.toggle_path_edit_mode(&mut ui));
+    lease.owner = WidgetId::new_v4();
+    sync(&mut ui, &mut panel, &before, lease);
+    assert!(!panel.path_edit_mode());
+}
+
+#[test]
+fn curve_draft_undo_redo_keeps_the_selected_nurbs_control_until_tab() {
+    let (mut ui, mut panel) = inspector();
+    assert!(panel.add_scene_path(&mut ui, true));
+    assert!(panel.toggle_path_edit_mode(&mut ui));
+    panel.select_path_point(&mut ui, 1, 0);
+    let (version, lease, asset, _) = panel.transform_source().unwrap();
+    let target = panel.transform_target(asset).unwrap();
+    let mut next = asset.clone();
+    let mut pose = target.pose(asset).unwrap().0;
+    pose.translation[1] += 0.1;
+    assert!(target.write_pose(&mut next, pose));
+    assert!(matches!(
+        panel.submit_spatial_edit(&mut ui, version, lease, &next),
+        Ok(Some(EffectAuthorDecision::Updated))
+    ));
+    assert!(panel.undo(&mut ui));
+    assert_eq!(
+        panel.transform_target(panel.draft().unwrap()),
+        Some(target.clone())
+    );
+    assert!(panel.redo(&mut ui));
+    assert_eq!(panel.transform_target(panel.draft().unwrap()), Some(target));
+    assert!(panel.toggle_path_edit_mode(&mut ui));
+    assert!(!panel.path_edit_mode());
+}

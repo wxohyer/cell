@@ -1196,21 +1196,58 @@ impl ParticleInspector {
             .unwrap_or_default()
     }
 
+    // 路径与控制点均可能被重排。先从上一帧（包括已提交的挤出结果）取稳定身份，
+    // 再定位新索引；仅旧版分段路径没有点 ID，沿用仍然有效的段号。
+    fn restore_selection(&mut self, next: &EffectAsset) {
+        let selection = self.selection_in(next);
+        let location = self
+            .path_edit_mode()
+            .then(|| {
+                let ParticleSelection::Path(index) = selection else {
+                    return None;
+                };
+                let path = next.paths.get(index)?;
+                let old = self.submitted_pose.as_deref().or(self.draft.as_ref())?;
+                let target = self.transform_target(old)?;
+                if let Some(curve) = &path.curve {
+                    let spline = curve.splines.first()?;
+                    let id = target.active_handle(old)?.point_id()?;
+                    if let Some(i) = spline.bezier_points.iter().position(|p| p.id == id) {
+                        return Some((i, self.path_point_index.min(2)));
+                    }
+                    if let Some(i) = spline.points.iter().position(|p| p.id == id) {
+                        return Some((i, 0));
+                    }
+                    // 撤销挤出时选中的新点已不存在，退回相邻控制点。
+                    Some((
+                        self.path_seg_index
+                            .min(spline.point_count().checked_sub(1)?),
+                        0,
+                    ))
+                } else {
+                    Some((
+                        self.path_seg_index.min(path.segments.len().checked_sub(1)?),
+                        self.path_point_index.min(3),
+                    ))
+                }
+            })
+            .flatten();
+        self.selected = selection;
+        self.path_edit = location.is_some();
+        (self.path_seg_index, self.path_point_index) = location.unwrap_or_default();
+    }
+
     fn sync_from_history(&mut self, ui: &mut DeclarativeUi) {
         self.retire_inputs(ui);
         if let Some(history) = &self.history {
             let current = history.current().clone();
-            let selection = self.selection_in(&current);
-            self.path_edit &= selection == self.selected;
-            self.selected = selection;
             self.dirty = history.is_dirty();
+            self.restore_selection(&current);
             self.draft = Some(current);
         }
         self.burst_index = 0;
         self.size_key_index = 0;
         self.color_key_index = 0;
-        self.path_seg_index = 0;
-        self.path_point_index = 0;
         self.message = None;
         self.preview_generation = self.preview_generation.wrapping_add(1);
         self.option_generation = self.option_generation.wrapping_add(1);
@@ -1446,19 +1483,18 @@ impl ParticleInspector {
     }
 
     fn cancel_draft(&mut self, ui: &mut DeclarativeUi) {
-        self.path_edit = false;
         self.retire_inputs(ui);
         if let Some(history) = self.history.as_mut() {
             history.revert_to_baseline();
         }
-        if let Some(b) = &self.baseline {
-            self.selected = self.selection_in(&b.definition);
+        let restored = self.baseline.as_ref().map(|b| b.definition.clone());
+        if let Some(asset) = &restored {
+            self.restore_selection(asset);
         }
-        self.draft = self.baseline.as_ref().map(|b| b.definition.clone());
+        self.draft = restored;
         self.burst_index = 0;
         self.size_key_index = 0;
         self.color_key_index = 0;
-        self.path_seg_index = 0;
         self.dirty = false;
         self.message = None;
         self.preview_generation = self.preview_generation.wrapping_add(1);
@@ -1501,8 +1537,10 @@ impl ParticleInspector {
         parked: &mut Option<Box<ParticleTabState>>,
     ) {
         let Some(frame) = frame else {
-            let changed = self.preview_authorized || self.writable || self.path_edit;
-            self.path_edit = false;
+            // 提交、撤销或重做换代期间可能短暂无作者帧。冻结写入与预览，
+            // 保留同文档的视图状态；真正离开文档由 suspend_tab/retire 处理。
+            let changed = self.preview_authorized || self.writable || (!visual && self.path_edit);
+            self.path_edit &= visual;
             self.preview_authorized = false;
             self.writable = false;
             if changed {
@@ -1522,7 +1560,14 @@ impl ParticleInspector {
             content_changed = true;
         }
         self.unknown = frame.unknown;
-        if !visual {
+        if !visual
+            || self.baseline.as_ref().is_some_and(|base| {
+                base.version.project != frame.project
+                    || base.version.asset != frame.asset
+                    || base.lease.owner != frame.lease.owner
+            })
+        {
+            content_changed |= self.path_edit;
             self.path_edit = false;
         }
         self.writable = visual && frame.writable;
@@ -1585,32 +1630,18 @@ impl ParticleInspector {
                         } else {
                             ParticleSelection::Global
                         };
-                        self.selected = if self.baseline.as_ref().is_some_and(|b| {
-                            b.version.project == version.project && b.version.asset == version.asset
+                        if self.baseline.as_ref().is_some_and(|b| {
+                            b.version.project == version.project
+                                && b.version.asset == version.asset
+                                && b.lease.owner == frame.lease.owner
                         }) {
-                            let selection = self.selection_in(&definition);
-                            if selection != self.selected {
-                                self.path_edit = false;
-                            }
-                            selection
+                            self.restore_selection(&definition);
                         } else {
+                            self.selected = initial_sel;
                             self.path_edit = false;
-                            initial_sel
-                        };
-                        // Keep a selected Scene handle only when both path and point
-                        // identities still match after the project acknowledges the edit.
-                        let keep_handle = self.path_edit_mode()
-                            && self
-                                .submitted_pose
-                                .as_deref()
-                                .or(self.draft.as_ref())
-                                .is_some_and(|old| {
-                                    self.transform_target(old).is_some_and(|target| {
-                                        target.active_handle(old).is_some_and(|h| {
-                                            target.active_handle(&definition) == Some(h)
-                                        })
-                                    })
-                                });
+                            self.path_seg_index = 0;
+                            self.path_point_index = 0;
+                        }
                         self.draft = Some(definition.clone());
                         self.history = Some(ParticleDraftHistory::new(definition.clone()));
                         self.baseline = Some(Baseline {
@@ -1624,10 +1655,6 @@ impl ParticleInspector {
                         self.burst_index = 0;
                         self.size_key_index = 0;
                         self.color_key_index = 0;
-                        if !keep_handle {
-                            self.path_seg_index = 0;
-                            self.path_point_index = 0;
-                        }
                         self.vol_color_index = 0;
                         self.dirty = false;
                         self.submitted_pose = None;
@@ -1636,11 +1663,13 @@ impl ParticleInspector {
                         self.message = None;
                     }
                     Ok(_) => {
+                        self.path_edit = false;
                         self.baseline = None;
                         self.draft = None;
                         self.history = None;
                     }
                     Err(error) => {
+                        self.path_edit = false;
                         self.baseline = None;
                         self.draft = None;
                         self.history = None;

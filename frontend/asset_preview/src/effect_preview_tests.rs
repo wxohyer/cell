@@ -1401,3 +1401,40 @@ fn deleted_slot_subset_cannot_change_identity_kind_order_or_pin() {
         saved, &duplicate
     ));
 }
+
+#[test]
+#[ignore = "requires native GPU readback"]
+fn model_eye_and_solo_change_pixels_and_picking_together() {
+    let context = simulation_context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let id = ExternalImageId::new();
+    let mut preview = EffectPreview::default();
+    preview.ground = false;
+    preview.set_source(reference_fixture()).unwrap();
+    let size = Vec2::splat(192.);
+    let selected = ParticleSelection::Resource(1);
+    let mut filter = ParticleVisibilityFilter::default();
+    let key = selected.key(preview.asset().unwrap());
+    let mut render = |preview: &mut EffectPreview, filter: &ParticleVisibilityFilter| {
+        preview.set_visibility_and_selection(filter.clone(), selected.clone());
+        preview.frame_selection(size).unwrap();
+        preview.fit_requested = false;
+        preview
+            .sample(TimeSample::from_ticks(0., 0).unwrap())
+            .unwrap();
+        campfire_pixels(&context, images, id, preview)
+    };
+    let shown = render(&mut preview, &filter);
+    assert_eq!(preview.pick_reference(size * 0.5, size), Some(1));
+    assert!(filter.toggle_key(&key));
+    let hidden = render(&mut preview, &filter);
+    assert!(shown != hidden);
+    assert_eq!(preview.pick_reference(size * 0.5, size), None);
+    filter.toggle_solo();
+    assert!(render(&mut preview, &filter) == shown);
+    assert_eq!(preview.pick_reference(size * 0.5, size), Some(1));
+    filter.toggle_solo();
+    assert!(render(&mut preview, &filter) == hidden);
+}

@@ -423,7 +423,7 @@ impl SceneFireRenderer {
         }
         // A non-luminous grid still receives directional and neighbouring fire light.
         let emits = |layer: &Layer| {
-            let light = layer.draw.definition.lighting;
+            let light = layer.scene.options().lighting;
             light.illuminate_scene
                 && light.intensity > 0.
                 && layer.draw.tint[3] > 0.
@@ -453,7 +453,7 @@ impl SceneFireRenderer {
                 layer.step != 0
                     && !layer.rewind()
                     && layer.draw.tint[3] > 0.
-                    && layer.draw.definition.smoke.density > 0.
+                    && layer.scene.options().smoke.density > 0.
             });
             for layer in &mut self.layers {
                 let draw = &layer.draw;
@@ -464,7 +464,7 @@ impl SceneFireRenderer {
                     .smoke_slot()
                     .filter(|_| draw.definition.smoke.shadow_density > 0.);
                 let slot = caster_slot.filter(|_| has_fire_light);
-                let receives = draw.definition.smoke.density > 0.;
+                let receives = layer.scene.options().smoke.density > 0.;
                 let mut own_batch = None;
                 let mut medium = 0;
                 // Surface shadows have their own admission and slot numbering.
@@ -502,7 +502,18 @@ impl SceneFireRenderer {
                         let lights = layer
                             .lights
                             .get_or_insert_with(|| PackedLights::new(context.device()));
-                        let batch = packer.encode(context, encoder, lights, sums, camera, draw)?;
+                        let batch = packer.pack(
+                            context,
+                            encoder,
+                            lights,
+                            sums,
+                            camera,
+                            super::lighting::LightSource {
+                                local_to_world: draw.local_to_world,
+                                tint: draw.tint,
+                                intensity: layer.scene.options().lighting.intensity,
+                            },
+                        )?;
                         own_batch = Some(view.gpu_light_batches.len());
                         view.gpu_light_batches.push(batch);
                     }

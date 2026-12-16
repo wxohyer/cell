@@ -162,7 +162,7 @@ impl CellEditor {
             let playing = effect.is_playing()
                 && self.declarative.runtime().scene().is_window_focused()
                 && (self.audio_preview.playing_effect(effect.viewport)
-                    || !effect.simulation_pending());
+                    || effect.soundtrack_ready());
             let loop_duration = effect
                 .particle_toolbar_state()
                 .looping

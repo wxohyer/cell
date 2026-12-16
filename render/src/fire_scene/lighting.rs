@@ -5,7 +5,6 @@ use crate::{
     fire_preview::FirePreview,
     three_d::{GpuLightBatch, StaticCamera, StaticSceneView},
 };
-use cell_3d::effects::FireDraw;
 use cell_fire::library::{
     fire_simulation::FireSimulation,
     scene_lights::{FIXED_LIGHTS, LightSums},
@@ -94,30 +93,7 @@ impl LightPacker {
         )
     }
 
-    pub(super) fn encode(
-        &self,
-        context: &RenderContext<'_>,
-        encoder: &mut wgpu::CommandEncoder,
-        lights: &mut PackedLights,
-        sums: LightSums,
-        camera: StaticCamera,
-        draw: &FireDraw,
-    ) -> Result<GpuLightBatch, String> {
-        self.pack(
-            context,
-            encoder,
-            lights,
-            sums,
-            camera,
-            LightSource {
-                local_to_world: draw.local_to_world,
-                tint: draw.tint,
-                intensity: draw.definition.lighting.intensity,
-            },
-        )
-    }
-
-    fn pack(
+    pub(super) fn pack(
         &self,
         context: &RenderContext<'_>,
         encoder: &mut wgpu::CommandEncoder,
@@ -193,10 +169,10 @@ impl LightPacker {
     }
 }
 
-struct LightSource {
-    local_to_world: [[f64; 4]; 4],
-    tint: [f32; 4],
-    intensity: f32,
+pub(super) struct LightSource {
+    pub(super) local_to_world: [[f64; 4]; 4],
+    pub(super) tint: [f32; 4],
+    pub(super) intensity: f32,
 }
 
 /// One per preview view/device. Reuses the runtime light reduction and packing

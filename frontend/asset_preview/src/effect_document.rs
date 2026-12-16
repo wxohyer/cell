@@ -265,6 +265,11 @@ impl EffectDocument {
         self.particle_transform_feedback = Some(message);
     }
 
+    /// Wait for the first rendered field before handing playback to the audio clock.
+    pub fn soundtrack_ready(&self) -> bool {
+        !self.simulation_pending() && self.preview.fire.ready_for_audio()
+    }
+
     pub fn simulation_pending(&self) -> bool {
         self.preview.fluid_pending()
             || self

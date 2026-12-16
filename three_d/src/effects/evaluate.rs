@@ -1149,6 +1149,7 @@ pub struct FirePathSampler {
     looping: bool,
     timed: BTreeMap<LocalId, ([u32; 2], [f32; 3], f32)>,
     ramp: Option<(FireColorRamp, [f32; 3], f32)>,
+    stages: Vec<FireStage>,
     sources: BTreeMap<LocalId, (FirePathMotion, f32, Arc<CompiledPath>)>,
 }
 impl FirePathSampler {
@@ -1192,13 +1193,24 @@ impl FirePathSampler {
                 Some((o.id.clone(), (e.emission_window?, e.position, e.radius)))
             })
             .collect();
-        if timed.is_empty() && sources.is_empty() && definition.color_ramp.is_none() {
+        if timed.is_empty()
+            && sources.is_empty()
+            && definition.color_ramp.is_none()
+            && definition.stages.is_empty()
+        {
             return Self::default();
         }
         Self {
             duration: asset.duration_ticks,
             looping: asset.play_mode == PlayMode::Periodic,
             timed,
+            stages: if definition.stages.is_empty() {
+                Vec::new()
+            } else {
+                std::iter::once(FireStage::initial(definition))
+                    .chain(definition.stages.iter().copied())
+                    .collect()
+            },
             ramp: definition
                 .color_ramp
                 .map(|r| (r, definition.flame.color, definition.flame.brightness)),
@@ -1206,9 +1218,25 @@ impl FirePathSampler {
         }
     }
     pub fn is_empty(&self) -> bool {
-        self.timed.is_empty() && self.sources.is_empty() && self.ramp.is_none()
+        self.timed.is_empty()
+            && self.sources.is_empty()
+            && self.ramp.is_none()
+            && self.stages.is_empty()
     }
+    pub fn stage(&self, step: u64) -> Option<FireStage> {
+        let tick = self.tick(step) as u32;
+        let index = self.stages.partition_point(|s| s.tick <= tick);
+        let previous = *self.stages.get(index.checked_sub(1)?)?;
+        Some(match self.stages.get(index) {
+            Some(next) => previous.interpolate(*next, tick),
+            None => previous,
+        })
+    }
+
     pub fn appearance(&self, step: u64) -> Option<([f32; 3], f32)> {
+        if let Some(stage) = self.stage(step) {
+            return Some((stage.color, stage.brightness));
+        }
         let (ramp, base, brightness) = self.ramp?;
         let [a, b] = ramp.window.map(f64::from);
         let u = ((self.tick(step) - a) / (b - a)).clamp(0., 1.) as f32;

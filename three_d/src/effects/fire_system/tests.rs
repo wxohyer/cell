@@ -272,3 +272,40 @@ fn moving_fire_collider_and_ramp_round_trip_and_follow_the_same_clock() {
     asset.colliders[i].motion.as_mut().unwrap().progress[1] = 1.2;
     assert!(asset.validate().is_err());
 }
+
+#[test]
+fn shared_fire_stages_sample_exact_ticks_and_reject_ambiguous_tracks() {
+    use crate::effects::{FirePathSampler, PlayMode};
+    let mut doc = AssetDocument::decode(include_bytes!("../fixtures/campfire.fx")).unwrap();
+    let AssetData::Effect(asset) = &mut doc.data else {
+        unreachable!()
+    };
+    asset.duration_ticks = 960;
+    asset.play_mode = PlayMode::Periodic;
+    let d = asset.systems[0].fire_mut().unwrap();
+    let base = FireStage::initial(d);
+    let cold = FireStage {
+        tick: 240,
+        brightness: 0.1,
+        ..base
+    };
+    let hot = FireStage {
+        tick: 480,
+        brightness: 1.1,
+        ..base
+    };
+    d.stages = vec![cold, hot];
+    let sample = FirePathSampler::new(asset, asset.systems[0].fire().unwrap());
+    assert_eq!(sample.stage(120), Some(cold));
+    assert!((sample.stage(180).unwrap().brightness - 0.6).abs() < 1e-5);
+    assert_eq!(sample.stage(240), Some(hot));
+    assert_eq!(sample.stage(480), Some(base));
+    asset.validate().unwrap();
+    let mut bad = asset.clone();
+    bad.systems[0].fire_mut().unwrap().stages.push(hot);
+    assert!(bad.validate().is_err());
+    bad.systems[0].fire_mut().unwrap().stages[2].tick = 961;
+    assert!(bad.validate().is_err());
+    let encoded = doc.encode().unwrap();
+    assert_eq!(AssetDocument::decode(&encoded).unwrap(), doc);
+}

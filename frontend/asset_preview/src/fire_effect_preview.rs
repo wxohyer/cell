@@ -204,13 +204,7 @@ impl FireLayer {
             self.step_ms = None;
             changed = true;
         }
-        // During continuous soundtrack playback, sample the latest source
-        // and collider poses within the existing two-step GPU budget. Manual
-        // seeks and prewarming still replay every step.
-        if realtime && self.tick >= warm && self.caught_up {
-            self.tick = self.tick.max(target.saturating_sub(2));
-        }
-        let count = (target - self.tick).min(2) as u32;
+        let count = steps_due(self.tick, target, realtime && self.tick >= warm);
         if count > 0 {
             let start = Instant::now();
             for _ in 0..count {
@@ -227,10 +221,14 @@ impl FireLayer {
                     self.scene.grid(),
                     &mut boundaries,
                 )?;
-                gpu.step_with(&mut self.scene, |scene, solver| {
-                    scene.update_with_boundaries(FIXED_DT, solver, &boundaries)
-                })
-                .map_err(|e| e.to_string())?;
+                let advanced = gpu
+                    .step_with(&mut self.scene, |scene, solver| {
+                        scene.update_with_boundaries(FIXED_DT, solver, &boundaries)
+                    })
+                    .map_err(|e| e.to_string())?;
+                if !advanced {
+                    return Err("烟火求解器未完成固定步".into());
+                }
                 self.tick += 1;
             }
             self.step_ms = Some(start.elapsed().as_secs_f64() * 1000. / f64::from(count));
@@ -605,6 +603,19 @@ impl FireEffectPreview {
         }
     }
 
+    pub(super) fn ready_for_audio(&self) -> bool {
+        !self.is_active()
+            || self
+                .layers
+                .iter()
+                .filter(|layer| layer.visible)
+                .all(|layer| {
+                    layer.publishable()
+                        && layer.tick > 0
+                        && layer.gpu.as_ref().is_some_and(|(_, gpu)| gpu.is_prepared())
+                })
+    }
+
     pub(super) fn is_active(&self) -> bool {
         !self.unsupported && self.layers.iter().any(|layer| layer.visible)
     }
@@ -661,7 +672,7 @@ impl FireEffectPreview {
     pub(super) fn lights_references(&self) -> bool {
         self.is_active()
             && self.layers.iter().any(|layer| {
-                let light = layer.settings.lighting;
+                let light = layer.scene.options().lighting;
                 layer.visible && light.illuminate_scene && light.intensity > 0.
             })
     }
@@ -791,6 +802,13 @@ fn bursts(settings: &FireSimulationDefinition) -> impl Iterator<Item = (&LocalId
         })
 }
 
+// Bound GPU submissions per layer and presentation. Outstanding steps carry
+// over: the field cursor only advances after a real solver step.
+fn steps_due(tick: u64, target: u64, realtime: bool) -> u32 {
+    let budget = if realtime { 8 } else { 2 };
+    target.saturating_sub(tick).min(budget) as u32
+}
+
 fn fixed_steps(seconds: f64) -> u64 {
     (seconds / FIXED_DT + 1e-9).floor() as u64
 }
@@ -798,6 +816,23 @@ fn fixed_steps(seconds: f64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_soundtrack_frames_preserve_every_source_and_boundary_step() {
+        let mut tick = 228;
+        let mut sampled = Vec::new();
+        // A slow presentation crosses a short emission window, then the
+        // following frame finishes the remaining work at the same target.
+        for (target, expected) in [(234, 234), (246, 242), (246, 246)] {
+            let count = steps_due(tick, target, true);
+            sampled.extend(tick..tick + u64::from(count));
+            tick += u64::from(count);
+            assert_eq!(tick, expected);
+        }
+        assert_eq!(sampled, (228..246).collect::<Vec<_>>());
+        assert_eq!(steps_due(246, 246, true), 0);
+        assert_eq!(steps_due(0, 480, false), 2);
+    }
 
     #[test]
     fn moving_fire_rebinds_on_edits_and_only_warms_stationary_sources() {
@@ -996,6 +1031,23 @@ mod tests {
     }
 
     #[test]
+    fn soundtrack_waits_only_for_visible_supported_fields() {
+        let mut preview = FireEffectPreview::default();
+        assert!(preview.ready_for_audio());
+        preview
+            .update(&crate::effect_preview::tests::mixed_effect())
+            .unwrap();
+        assert!(!preview.ready_for_audio());
+        preview.unsupported = true;
+        assert!(preview.ready_for_audio());
+        preview.unsupported = false;
+        for layer in &mut preview.layers {
+            layer.visible = false;
+        }
+        assert!(preview.ready_for_audio());
+    }
+
+    #[test]
     fn only_visible_luminous_systems_enable_reference_lighting() {
         let mut asset = crate::effect_preview::tests::mixed_effect();
         for system in &mut asset.systems {
@@ -1010,6 +1062,14 @@ mod tests {
         light.illuminate_scene = true;
         light.intensity = 1.;
         preview.update(&asset).unwrap();
+        assert!(preview.lights_references());
+        // A live transition can override lighting without editing the asset.
+        let mut options = preview.layers[0].scene.options();
+        options.lighting.intensity = 0.;
+        preview.layers[0].scene.configure(options).unwrap();
+        assert!(!preview.lights_references());
+        options.lighting.intensity = 1.;
+        preview.layers[0].scene.configure(options).unwrap();
         assert!(preview.lights_references());
         preview.layers[0].visible = false;
         assert!(!preview.lights_references());

@@ -137,6 +137,12 @@ impl EffectAsset {
                         "fire cue exceeds duration",
                     )?;
                 }
+                if let Some(last) = fire.stages.last() {
+                    require(
+                        last.tick <= self.duration_ticks,
+                        "fire stage exceeds duration",
+                    )?;
+                }
                 if let Some(ramp) = fire.color_ramp {
                     self.window(ramp.window)?;
                 }

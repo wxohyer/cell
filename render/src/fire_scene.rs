@@ -276,9 +276,21 @@ impl FirePathBindings {
         elapsed: Option<u64>,
         ignition: bool,
     ) -> Result<(), String> {
-        if let Some((color, brightness)) =
-            sampler.appearance(elapsed.map_or(0, |step| step.saturating_add(1)))
-        {
+        let step = elapsed.map_or(0, |step| step.saturating_add(1));
+        if let Some(stage) = sampler.stage(step) {
+            let mut options = scene.options();
+            options.flame.color = stage.color;
+            options.flame.brightness = stage.brightness;
+            options.flame.lifespan = stage.lifespan;
+            options.flame.cooling = stage.cooling;
+            options.flame.expansion_rate = stage.expansion_rate;
+            options.flame.smoke_rate = stage.smoke_rate;
+            options.smoke.color = stage.smoke_color;
+            options.smoke.density = stage.density;
+            options.smoke.dissipation = stage.dissipation;
+            options.lighting.intensity = stage.intensity;
+            scene.configure(options).map_err(|e| e.to_string())?;
+        } else if let Some((color, brightness)) = sampler.appearance(step) {
             let mut options = scene.options();
             options.flame.color = color;
             options.flame.brightness = brightness;

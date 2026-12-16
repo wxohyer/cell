@@ -7,7 +7,8 @@ use std::{cell::RefCell, collections::VecDeque};
 
 const FONT_SIZE: f32 = 24.;
 const TEXT_SIZE: f32 = 14.;
-const PADDING: f32 = 8.;
+const PADDING: f32 = 6.;
+const AUTO_MIN_WIDTH: f32 = 160.;
 
 // 连线和命中也会在 Renderer 之外查询宽度。以逻辑字号测量，避免缩放改变节点和端点。
 thread_local! {
@@ -21,13 +22,19 @@ impl BlueprintPaint {
         (20. + eui::widgets::widget::estimate_text_size(label, 12.).x).max(30.)
     }
 
+    pub(super) fn formula_output_width(label: &str) -> f32 {
+        eui::widgets::widget::estimate_text_size(label, 12.)
+            .x
+            .ceil()
+    }
+
     // 两侧保留同宽的引脚列，鼠标移入显示数值按钮时公式不跳动。
     fn formula_margin(node: &BlueprintNode) -> f32 {
         (0..node.pin_count())
             .filter_map(|i| node.pin(i))
             .map(|pin| match pin.direction {
                 PinDirection::Input => Self::formula_chip_x(&pin.label) + Self::FORMULA_CHIP_WIDTH,
-                PinDirection::Output => 12. + pin.label.chars().count() as f32 * 12. * 0.78,
+                PinDirection::Output => 12. + Self::formula_output_width(&pin.label),
             })
             .fold(24., f32::max)
             .ceil()
@@ -67,7 +74,13 @@ impl BlueprintPaint {
     }
 
     fn formula_width(node: &BlueprintNode, natural: Vec2, margin: f32) -> f32 {
-        node.size.x.max(natural.x.ceil() + 2. * (margin + PADDING))
+        // 模板宽度表示自动排版，只有自定义宽度才作为作者指定的下限。
+        let minimum = if node.size.x == node.template.default_size_array()[0] {
+            AUTO_MIN_WIDTH
+        } else {
+            node.size.x
+        };
+        minimum.max(natural.x.ceil() + 2. * (margin + PADDING))
     }
 
     fn formula_layout(node: &BlueprintNode) -> (Vec2, Rect) {
@@ -242,7 +255,7 @@ mod tests {
         let id = graph.add_node(NodeTemplate::MathExpression, Vec2::new(45., 15.));
         let node = graph.node_mut(id).unwrap();
         let authored = node.size;
-        assert_eq!(BlueprintPaint::projected_size(node).x, authored.x);
+        assert!(BlueprintPaint::projected_size(node).x < authored.x);
         assert!(BlueprintPaint::projected_size(node).y < authored.y);
         for source in [
             "y=a+b+a+b+a+b+a+b+a+b",
@@ -264,6 +277,24 @@ mod tests {
             }
             assert_eq!(node.size, authored);
         }
+    }
+
+    #[test]
+    fn math_expression_short_comparison_is_compact_and_respects_manual_width() {
+        let mut graph = blueprint_editor::BlueprintEditor::new();
+        let id = graph.add_node(NodeTemplate::MathExpression, Vec2::ZERO);
+        let node = graph.node_mut(id).unwrap();
+        node.property = NodeProperty::Text("x<0".into());
+        node.dynamic_pins = MathExpression::parse("x<0").unwrap().pin_definitions();
+        let size = BlueprintPaint::projected_size(node);
+        assert!((160.0..=172.0).contains(&size.x));
+        let area = BlueprintPaint::formula_rect(node);
+        assert!(
+            area.min.x >= BlueprintPaint::formula_chip_x("x") + BlueprintPaint::FORMULA_CHIP_WIDTH
+        );
+        assert_eq!(BlueprintPaint::pin_offset(node, 1).unwrap().x, size.x);
+        node.size.x = 230.;
+        assert_eq!(BlueprintPaint::projected_size(node).x, 230.);
     }
 
     #[test]

@@ -285,10 +285,14 @@ impl VisibleNode<'_> {
                     );
                 }
                 PinDirection::Output => {
-                    let approximate_width = pin.label.chars().count() as f32 * font_size * 0.78;
+                    let inset = if node.template == NodeTemplate::MathExpression {
+                        (12. + BlueprintPaint::formula_output_width(&pin.label)) * scale
+                    } else {
+                        10. * scale + pin.label.chars().count() as f32 * font_size * 0.78
+                    };
                     draw_zoomed_text(
                         renderer,
-                        Vec2::new(center.x - 10.0 * scale - approximate_width, label_y),
+                        Vec2::new(center.x - inset, label_y),
                         pin.label.as_ref(),
                         colors.palette.text,
                         12.0,

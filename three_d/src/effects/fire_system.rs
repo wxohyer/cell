@@ -20,26 +20,12 @@ pub struct FireSimulationDefinition {
     pub flame: FireFlame,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_ramp: Option<FireColorRamp>,
-    /// Ordered targets for the same grid. Tick zero uses the base settings.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub stages: Vec<FireStage>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cue: Option<FireCue>,
     pub smoke: FireSmoke,
     pub motion: FireMotion,
     pub fuel: FireFuel,
     pub lighting: FireLighting,
     pub rendering: FireRendering,
     pub objects: Vec<FireObject>,
-}
-
-/// Visual preview callout, in effect ticks.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FireCue {
-    pub tick: u32,
-    pub duration_ticks: u32,
-    pub label: String,
 }
 
 /// Whole-volume transition in linear light, expressed in effect ticks.
@@ -49,60 +35,6 @@ pub struct FireColorRamp {
     pub window: [u32; 2],
     pub color: [f32; 3],
     pub brightness: f32,
-}
-
-/// Interpolated simulation and shading parameters. Does not recreate the field.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FireStage {
-    pub tick: u32,
-    pub color: [f32; 3],
-    pub brightness: f32,
-    pub lifespan: f32,
-    pub cooling: f32,
-    pub expansion_rate: f32,
-    pub smoke_rate: f32,
-    pub smoke_color: [f32; 3],
-    pub density: f32,
-    pub dissipation: f32,
-    pub intensity: f32,
-}
-
-impl FireStage {
-    pub(super) fn initial(d: &FireSimulationDefinition) -> Self {
-        Self {
-            tick: 0,
-            color: d.flame.color,
-            brightness: d.flame.brightness,
-            lifespan: d.flame.lifespan,
-            cooling: d.flame.cooling,
-            expansion_rate: d.flame.expansion_rate,
-            smoke_rate: d.flame.smoke_rate,
-            smoke_color: d.smoke.color,
-            density: d.smoke.density,
-            dissipation: d.smoke.dissipation,
-            intensity: d.lighting.intensity,
-        }
-    }
-    pub(super) fn interpolate(self, end: Self, tick: u32) -> Self {
-        let u = (tick - self.tick) as f32 / (end.tick - self.tick) as f32;
-        let t = u * u * (3. - 2. * u);
-        let mix = |a: f32, b: f32| a * (1. - t) + b * t;
-        let rgb = |a: [f32; 3], b: [f32; 3]| std::array::from_fn(|i| mix(a[i], b[i]));
-        Self {
-            tick,
-            color: rgb(self.color, end.color),
-            brightness: mix(self.brightness, end.brightness),
-            lifespan: mix(self.lifespan, end.lifespan),
-            cooling: mix(self.cooling, end.cooling),
-            expansion_rate: mix(self.expansion_rate, end.expansion_rate),
-            smoke_rate: mix(self.smoke_rate, end.smoke_rate),
-            smoke_color: rgb(self.smoke_color, end.smoke_color),
-            density: mix(self.density, end.density),
-            dissipation: mix(self.dissipation, end.dissipation),
-            intensity: mix(self.intensity, end.intensity),
-        }
-    }
 }
 
 impl FireSimulationDefinition {

@@ -39,6 +39,10 @@ impl EuiApplication for CellEditor {
         self.project_settings.set_completion_waker(wake.clone());
         self.audio_inspector.set_completion_waker(wake.clone());
         self.effect_audio.set_completion_waker(wake.clone());
+        self.particle_workbench
+            .logic
+            .tasks
+            .set_completion_waker(Some(wake.clone()));
         self.behavior_reuse.set_completion_waker(wake.clone());
         #[cfg(feature = "memory-first-authoring")]
         self.recovery_prompt.set_waker(wake.clone());
@@ -413,6 +417,7 @@ impl EuiApplication for CellEditor {
         self.audio_preview.needs_frame(&self.audio_device)
             || self.audio_inspector.needs_frame()
             || self.effect_audio.needs_frame()
+            || self.particle_workbench.logic.tasks.is_pending()
             || self.blueprint_navigation.tasks.is_pending()
             || self.blueprint_navigation.selecting_pending()
             || self.shared_event_navigation.tasks.is_pending()

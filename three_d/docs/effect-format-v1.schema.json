@@ -2417,43 +2417,7 @@
     },
     "fireSimulation": {
       "type": "object",
-      "not": {
-        "required": ["color_ramp", "stages"],
-        "properties": { "stages": { "minItems": 1 } }
-      },
       "properties": {
-        "cue": {
-          "type": "object",
-          "properties": {
-            "tick": { "type": "integer", "minimum": 0, "maximum": 7199 },
-            "duration_ticks": { "type": "integer", "minimum": 1, "maximum": 7200 },
-            "label": { "type": "string", "minLength": 1, "maxLength": 128 }
-          },
-          "required": ["tick", "duration_ticks", "label"],
-          "additionalProperties": false
-        },
-        "stages": {
-          "type": "array",
-          "maxItems": 32,
-          "items": {
-            "type": "object",
-            "properties": {
-              "tick": {"type": "integer", "minimum": 1, "maximum": 7200},
-              "color": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "minimum": 0, "maximum": 1}},
-              "brightness": {"type": "number", "minimum": 0, "maximum": 20},
-              "lifespan": {"type": "number", "minimum": 0.01, "maximum": 5},
-              "cooling": {"type": "number", "minimum": 0, "maximum": 20},
-              "expansion_rate": {"type": "number", "minimum": 0, "maximum": 20},
-              "smoke_rate": {"type": "number", "minimum": 0, "maximum": 20},
-              "smoke_color": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "minimum": 0, "maximum": 1}},
-              "density": {"type": "number", "minimum": 0, "maximum": 20},
-              "dissipation": {"type": "number", "minimum": 0, "maximum": 20},
-              "intensity": {"type": "number", "minimum": 0, "maximum": 20}
-            },
-            "required": ["tick", "color", "brightness", "lifespan", "cooling", "expansion_rate", "smoke_rate", "smoke_color", "density", "dissipation", "intensity"],
-            "additionalProperties": false
-          }
-        },
         "color_ramp": {
           "type": "object",
           "properties": {

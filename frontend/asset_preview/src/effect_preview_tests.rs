@@ -1685,3 +1685,35 @@ fn soundtrack_clock_tracks_slow_frames_without_resetting_simulation() {
     preview.suspend_presentation();
     assert!(preview.soundtrack_cursor.is_none());
 }
+
+#[test]
+fn local_behavior_seek_and_wrap_use_the_same_controls_without_changing_author() {
+    let asset = mixed_effect();
+    let mut view = EffectPreview::default();
+    view.install_builtin_program(&asset).unwrap();
+    let mut colors = Vec::new();
+    for color in [[0., 0.5, 1.], [1., 0.25, 0.]] {
+        let mut controls = EffectControls::default();
+        controls
+            .set_fire_simulation_flame_color(&asset, &asset.systems[1].id, color)
+            .unwrap();
+        colors.push(controls);
+    }
+    view.set_behavior_samples(Some(colors.into()));
+    let first = TimeSample::from_ticks(0., 0).unwrap();
+    let next = TimeSample::from_ticks(2., 1).unwrap();
+    view.sample_at_phase(next, 1. / 60.).unwrap();
+    assert_eq!(view.frame.fire[0].definition.flame.color, [1., 0.25, 0.]);
+    view.sample_at_phase(first, 0.).unwrap();
+    assert_eq!(view.frame.fire[0].definition.flame.color, [0., 0.5, 1.]);
+    let wrapped = TimeSample::from_ticks(f64::from(asset.duration_ticks) + 2., 2).unwrap();
+    view.sample_at_phase(wrapped, 1. / 60.).unwrap();
+    assert_eq!(view.frame.fire[0].definition.flame.color, [1., 0.25, 0.]);
+    assert_eq!(view.asset(), Some(&asset));
+    view.set_behavior_samples(None);
+    view.sample_at_phase(wrapped, 1. / 60.).unwrap();
+    assert_eq!(
+        view.frame.fire[0].definition.flame.color,
+        asset.systems[1].fire().unwrap().flame.color
+    );
+}

@@ -15,8 +15,6 @@ impl Default for FireSimulationDefinition {
                 ground: true,
             },
             color_ramp: None,
-            stages: Vec::new(),
-            cue: None,
             flame: FireFlame {
                 lifespan: 0.65,
                 heat_rate: 3.0,

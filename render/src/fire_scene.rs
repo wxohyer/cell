@@ -217,12 +217,30 @@ pub fn build_scene_with_ignition(
 /// row indices: disabled objects, bursts and colliders change allocation order.
 #[derive(Default)]
 pub struct FirePathBindings {
+    bursts: Vec<(LocalId, ObjectId)>,
     moving: Vec<(LocalId, ObjectId)>,
     only_moving: bool,
     solids: Vec<(LocalId, Collider, [f32; 3], [f32; 3])>,
 }
 
 impl FirePathBindings {
+    /// Restoring a solver configuration discards pending impulses. Emit just
+    /// newly enabled burst sources, preserving the field and existing sources.
+    pub fn trigger_new_bursts(
+        &self,
+        previous: &Self,
+        scene: &mut FireSimulation,
+    ) -> Result<(), String> {
+        for (source, handle) in &self.bursts {
+            if !previous.bursts.iter().any(|(id, _)| id == source) {
+                scene
+                    .trigger_emitter_burst(*handle)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn only_moving(&self) -> bool {
         self.only_moving
     }
@@ -277,20 +295,7 @@ impl FirePathBindings {
         ignition: bool,
     ) -> Result<(), String> {
         let step = elapsed.map_or(0, |step| step.saturating_add(1));
-        if let Some(stage) = sampler.stage(step) {
-            let mut options = scene.options();
-            options.flame.color = stage.color;
-            options.flame.brightness = stage.brightness;
-            options.flame.lifespan = stage.lifespan;
-            options.flame.cooling = stage.cooling;
-            options.flame.expansion_rate = stage.expansion_rate;
-            options.flame.smoke_rate = stage.smoke_rate;
-            options.smoke.color = stage.smoke_color;
-            options.smoke.density = stage.density;
-            options.smoke.dissipation = stage.dissipation;
-            options.lighting.intensity = stage.intensity;
-            scene.configure(options).map_err(|e| e.to_string())?;
-        } else if let Some((color, brightness)) = sampler.appearance(step) {
+        if let Some((color, brightness)) = sampler.appearance(step) {
             let mut options = scene.options();
             options.flame.color = color;
             options.flame.brightness = brightness;
@@ -343,6 +348,7 @@ pub fn build_scene_with_paths(
                 if !emission_on {
                     scene.emitter_mut(id).ok_or("烟火发射器不存在")?.stop();
                 } else if preview.burst_mode {
+                    paths.bursts.push((object.id.clone(), id));
                     scene.trigger_emitter_burst(id).map_err(|e| e.to_string())?;
                 }
                 if !preview.burst_mode {

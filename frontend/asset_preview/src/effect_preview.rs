@@ -84,6 +84,7 @@ pub struct EffectPreview {
     deferred: bool,
     candidate_key: Option<(crate::effect_author_inspector::EffectAuthorVersion, u64)>,
     pub(super) builtin_author: Option<crate::effect_author_inspector::EffectAuthorVersion>,
+    behavior: Option<Arc<[EffectControls]>>,
     sampled: Option<(TimeSample, f64, usize)>,
     visibility: ParticleVisibilityFilter,
     selected: ParticleSelection,
@@ -160,6 +161,7 @@ impl Default for EffectPreview {
             deferred: false,
             candidate_key: None,
             builtin_author: None,
+            behavior: None,
             sampled: None,
             visibility: ParticleVisibilityFilter::default(),
             selected: ParticleSelection::Global,
@@ -781,6 +783,16 @@ impl EffectPreview {
         self.candidate_key = Some(key);
         Ok(())
     }
+    pub(super) fn set_behavior_samples(&mut self, samples: Option<Arc<[EffectControls]>>) -> bool {
+        if self.behavior.is_none() && samples.is_none() {
+            return false;
+        }
+        self.behavior = samples;
+        self.sampled = None;
+        self.fire.restart_playback();
+        true
+    }
+
     pub fn sample(&mut self, time: TimeSample) -> Result<usize, String> {
         self.sample_at_phase(time, time.seconds())
     }
@@ -805,9 +817,23 @@ impl EffectPreview {
         {
             self.sample_evaluations += 1;
         }
-        let mut frame = program
-            .evaluate(time, &EffectInstance::default())
+        let mut frame = if let Some(controls) = self
+            .behavior
+            .as_ref()
+            .and_then(|samples| samples.get((phase * 60. + 1e-7).floor() as usize))
+        {
+            // Each cached run begins at local zero. Burst timestamps and rate
+            // histories must sample that same origin after a natural wrap.
+            let local = TimeSample::from_ticks(
+                phase * f64::from(program.asset().tick_rate),
+                time.request_generation,
+            )
             .map_err(|e| e.to_string())?;
+            program.evaluate_controlled(local, &EffectInstance::default(), controls)
+        } else {
+            program.evaluate(time, &EffectInstance::default())
+        }
+        .map_err(|e| e.to_string())?;
         self.visibility
             .filter_frame(&mut frame, &self.selected, program.asset());
         let count = frame.particles.len();
@@ -877,9 +903,16 @@ impl EffectPreview {
         if elapsed > 0. {
             clock.advance(elapsed).map_err(|e| e.to_string())?;
         }
-        let fire_changed = self
-            .fire
-            .presented(now, foreground, clock, audio.is_some())?;
+        let fire_changed = self.fire.presented(
+            now,
+            foreground,
+            clock,
+            audio.is_some(),
+            self.spatial_draft
+                .as_ref()
+                .or(self.program.as_ref())
+                .zip(self.behavior.as_deref()),
+        )?;
         Ok(elapsed > 0. || fire_changed || replaying)
     }
 

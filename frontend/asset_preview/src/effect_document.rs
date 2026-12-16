@@ -156,6 +156,16 @@ impl EffectDocument {
         }
     }
 
+    pub fn set_behavior_samples(
+        &mut self,
+        samples: Option<std::sync::Arc<[cell_3d::effects::EffectControls]>>,
+    ) {
+        if self.preview.set_behavior_samples(samples) {
+            self.sample();
+            self.feedback = true;
+        }
+    }
+
     pub fn particle_preview_asset(&self) -> Option<&EffectAsset> {
         self.preview.asset()
     }
@@ -291,23 +301,6 @@ impl EffectDocument {
             return 0.;
         }
         (c.phase_seconds() / duration).clamp(0., 1.)
-    }
-
-    /// The callout follows the visible simulation even while the playhead is paused.
-    pub fn active_cue_label(&self) -> Option<&str> {
-        let asset = self.particle_preview_asset()?;
-        let now = (self.particle_phase() * f64::from(asset.duration_ticks) + 1e-8).floor() as u32;
-        asset
-            .systems
-            .iter()
-            .enumerate()
-            .find_map(|(index, system)| {
-                let cue = system.fire()?.cue.as_ref()?;
-                (system.enabled
-                    && self.fire_view_state(index)?.0
-                    && (cue.tick..cue.tick.saturating_add(cue.duration_ticks)).contains(&now))
-                .then_some(cue.label.as_str())
-            })
     }
 
     /// 按系统身份保留的本地诊断开关，不影响定义、命令或作者历史。

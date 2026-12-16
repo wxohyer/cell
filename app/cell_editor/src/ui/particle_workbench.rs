@@ -38,6 +38,7 @@ const PARTICLE_TIMELINE_PAGE: &str = "particle-timeline";
 const PARTICLE_CURVES_PAGE: &str = "particle-curves";
 
 pub(super) struct ParticleWorkbenchDock {
+    pub(super) logic: super::effect_logic_preview::LogicPreview,
     hierarchy: ParticleHierarchyPanel,
     pub(super) resource_drop_rows: Vec<(&'static str, String, math::Rect)>,
     inspector: ParticleInspector,
@@ -165,6 +166,7 @@ impl ParticleWorkbenchDock {
             .with_movable(false);
 
         Self {
+            logic: Default::default(),
             hierarchy,
             resource_drop_rows: Vec::new(),
             inspector,

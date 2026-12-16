@@ -147,6 +147,7 @@ impl CellEditor {
     }
 
     pub(super) fn sync_effect_audio(&mut self) {
+        self.sync_effect_logic_preview();
         if let Some(effect) = self.editor_documents.active_effect_mut() {
             effect.set_soundtrack_cursor(None);
         }
@@ -162,7 +163,8 @@ impl CellEditor {
             let playing = effect.is_playing()
                 && self.declarative.runtime().scene().is_window_focused()
                 && (self.audio_preview.playing_effect(effect.viewport)
-                    || effect.soundtrack_ready());
+                    || (!self.particle_workbench.logic.tasks.is_pending()
+                        && effect.soundtrack_ready()));
             let loop_duration = effect
                 .particle_toolbar_state()
                 .looping

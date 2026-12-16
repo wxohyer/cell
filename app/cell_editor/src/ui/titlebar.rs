@@ -977,30 +977,7 @@ impl CellEditor {
         })
     }
 
-    // Keep the popup on the effect clock even when paused, scrubbing or replaying slowly.
-    fn sync_effect_cue(&mut self) -> bool {
-        const KEY: &str = "effect-preview-cue";
-        let label = self
-            .editor_documents
-            .active_effect()
-            .filter(|_| !self.application_run_ui.running() && self.editor_area_visible())
-            .and_then(|effect| effect.active_cue_label());
-        if self.effect_cue_label.as_deref() == label {
-            return false;
-        }
-        self.effect_cue_label = label.map(str::to_owned);
-        if let Some(text) = self.effect_cue_label.clone() {
-            self.show_project_message(KEY, text, eui::MessageKind::Info, true);
-        } else {
-            self.with_project_messages(|messages| {
-                messages.destroy(Some(KEY));
-            });
-        }
-        true
-    }
-
     pub(super) fn sync_editor_titlebar(&mut self) -> bool {
-        let cue_changed = self.sync_effect_cue();
         let controls = self
             .application_run_ui
             .graph_trial_canvas
@@ -1027,7 +1004,6 @@ impl CellEditor {
                         .set_exclusive_layout_controls(controls);
                 });
         }
-        let controls_changed = controls_changed || cue_changed;
         if let Some(document) = self.editor_documents.active_model_mut() {
             let owner = document.image();
             if self.model_titlebar_owner == Some(owner) {

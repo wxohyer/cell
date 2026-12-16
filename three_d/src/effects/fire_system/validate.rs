@@ -19,39 +19,6 @@ fn pose(position: [f32; 3], rotation: [f32; 3]) -> AssetResult<()> {
 
 impl FireSimulationDefinition {
     pub fn validate(&self) -> AssetResult<()> {
-        if let Some(cue) = &self.cue {
-            require(
-                cue.duration_ticks > 0 && text_valid(&cue.label, 128),
-                "invalid fire cue",
-            )?;
-        }
-        require(
-            self.stages.len() <= 32 && (self.stages.is_empty() || self.color_ramp.is_none()),
-            "invalid fire stage track",
-        )?;
-        let mut last = 0;
-        for s in &self.stages {
-            require(
-                s.tick > last
-                    && s.tick <= 7200
-                    && vector(s.color, 0., 1.)
-                    && vector(s.smoke_color, 0., 1.)
-                    && (0.01..=5.).contains(&s.lifespan)
-                    && [
-                        s.brightness,
-                        s.cooling,
-                        s.expansion_rate,
-                        s.smoke_rate,
-                        s.density,
-                        s.dissipation,
-                        s.intensity,
-                    ]
-                    .into_iter()
-                    .all(|v| (0. ..=20.).contains(&v)),
-                "invalid fire stage",
-            )?;
-            last = s.tick;
-        }
         if let Some(ramp) = self.color_ramp {
             require(
                 ramp.window[0] < ramp.window[1]

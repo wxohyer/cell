@@ -377,6 +377,7 @@ impl SceneFireRenderer {
                         .scene
                         .restore_preview_configuration(&updated.preview_configuration())
                         .map_err(|e| e.to_string())?;
+                    paths.trigger_new_bursts(&layer.paths, &mut layer.scene)?;
                     layer.paths = paths;
                     layer.paths.configure_step(
                         &mut layer.scene,

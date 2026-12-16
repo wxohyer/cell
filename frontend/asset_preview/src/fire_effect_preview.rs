@@ -63,7 +63,9 @@ struct FireRun {
     origin_seconds: f64,
 }
 
+type Behavior<'a> = (&'a EffectProgram, &'a [EffectControls]);
 struct FireLayer {
+    live: Option<Arc<FireSimulationDefinition>>,
     id: LocalId,
     index: usize,
     visible: bool,
@@ -154,7 +156,12 @@ impl FireLayer {
     }
 
     // 只有已提交的帧能切换求解器，快照与活动场从不共享可写纹理。
-    fn advance_to(&mut self, clock: &PlaybackGroup, realtime: bool) -> Result<(u32, bool), String> {
+    fn advance_to(
+        &mut self,
+        clock: &PlaybackGroup,
+        realtime: bool,
+        behavior: Option<Behavior<'_>>,
+    ) -> Result<(u32, bool), String> {
         let (target, run) = self.playback(clock);
         let warm = self.warmup_steps();
         let (_, gpu) = self.gpu.as_mut().ok_or("烟火 GPU 尚未就绪")?;
@@ -170,7 +177,9 @@ impl FireLayer {
                 &self.sampler,
             )?;
             self.paths = paths;
-            if !clock.playing
+            self.live = None;
+            if behavior.is_none()
+                && !clock.playing
                 && !self.restart
                 && self.checkpoint.is_none()
                 && gpu
@@ -208,6 +217,62 @@ impl FireLayer {
         if count > 0 {
             let start = Instant::now();
             for _ in 0..count {
+                if let Some((program, samples)) = behavior {
+                    let tick = self.tick.saturating_sub(warm) * 2;
+                    let duration = u64::from(program.asset().duration_ticks);
+                    let local = if clock.looping {
+                        tick % duration
+                    } else {
+                        tick.min(duration)
+                    };
+                    let time = cell_3d::runtime::TimeSample::from_ticks(local as f64, 0)
+                        .map_err(|e| e.to_string())?;
+                    let controls = samples
+                        .get((local / 2) as usize)
+                        .ok_or("蓝图采样时长与预览不匹配")?;
+                    let frame = program
+                        .evaluate_controlled(time, &EffectInstance::default(), controls)
+                        .map_err(|e| e.to_string())?;
+                    let draw = frame.fire.into_iter().find(|d| {
+                        d.system == self.id && d.definition.same_emitter_set(&self.settings)
+                    });
+                    let previous = self.live.as_deref().unwrap_or(&self.settings);
+                    let current =
+                        draw.as_ref()
+                            .map(|d| d.definition.clone())
+                            .unwrap_or_else(|| {
+                                let mut silent = self.settings.clone();
+                                for obj in &mut silent.objects {
+                                    if matches!(obj.kind, FireObjectKind::Emitter(_)) {
+                                        obj.enabled = false;
+                                    }
+                                }
+                                Arc::new(silent)
+                            });
+                    if let Some(draw) = draw {
+                        self.sampler = draw.path_sampler;
+                        self.local_to_world = draw.local_to_world;
+                        self.wind = draw.local_wind;
+                    }
+                    if current.objects != previous.objects || self.live.is_none() {
+                        let (updated, paths) = build_scene_with_paths(
+                            &current,
+                            self.scene.grid().seed,
+                            !self.view.extinguished,
+                            self.wind,
+                            &self.sampler,
+                        )?;
+                        self.scene
+                            .restore_preview_configuration(&updated.preview_configuration())
+                            .map_err(|e| e.to_string())?;
+                        paths.trigger_new_bursts(&self.paths, &mut self.scene)?;
+                        self.paths = paths;
+                    }
+                    let mut next = options(&current);
+                    next.rendering = self.scene.options().rendering;
+                    self.scene.configure(next).map_err(|e| e.to_string())?;
+                    self.live = Some(current);
+                }
                 self.paths.configure_step(
                     &mut self.scene,
                     &self.sampler,
@@ -553,6 +618,7 @@ impl FireEffectPreview {
             } else {
                 let (scene, paths) = scene.expect("新网格已准备好场景");
                 FireLayer {
+                    live: None,
                     id: system.id.clone(),
                     index,
                     visible: true,
@@ -729,6 +795,7 @@ impl FireEffectPreview {
         foreground: bool,
         clock: &PlaybackGroup,
         realtime: bool,
+        behavior: Option<Behavior<'_>>,
     ) -> Result<bool, String> {
         if !self.is_active() {
             return Ok(false);
@@ -736,7 +803,7 @@ impl FireEffectPreview {
         let mut changed = false;
         let mut steps = 0;
         for layer in self.layers.iter_mut().filter(|l| l.visible) {
-            let (count, replaced) = layer.advance_to(clock, realtime)?;
+            let (count, replaced) = layer.advance_to(clock, realtime, behavior)?;
             changed |= replaced;
             steps = steps.max(count);
         }

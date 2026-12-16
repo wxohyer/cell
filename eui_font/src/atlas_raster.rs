@@ -12,6 +12,7 @@ impl AtlasRasterTarget<'_> {
             cursor_x: self.atlas.cursor_x,
             cursor_y: self.atlas.cursor_y,
             row_height: self.atlas.row_height,
+            row_start: self.atlas.row_start,
             journal_start: self.journal.len(),
         }
     }
@@ -69,6 +70,7 @@ impl AtlasRasterTarget<'_> {
         self.atlas.cursor_x = checkpoint.cursor_x;
         self.atlas.cursor_y = checkpoint.cursor_y;
         self.atlas.row_height = checkpoint.row_height;
+        self.atlas.row_start = checkpoint.row_start;
     }
 }
 impl RasterBatchTarget for AtlasRasterTarget<'_> {
@@ -196,6 +198,7 @@ impl FontAtlas {
         }
 
         self.scale_factor = scale_factor;
+        self.reduced_zoom_quality = false;
         self.measurement.set_scale(scale_factor);
         self.clear_glyph_cache();
         true
@@ -397,63 +400,58 @@ impl FontAtlas {
         }
         let width = u32::try_from(width).map_err(|_| FontLoadError::AtlasCapacity)?;
         let height = u32::try_from(height).map_err(|_| FontLoadError::AtlasCapacity)?;
-        let mut x = self.cursor_x;
-        let mut y = self.cursor_y;
-        let mut row_height = self.row_height;
-        if width == 0 || height == 0 {
-            return Ok(GlyphPlacement {
-                x,
-                y,
-                row_height,
-                width,
-                height,
-                target_width: self.width,
-                target_height: self.height,
-            });
-        }
-        let target_width = self.width.max(
-            width
-                .checked_add(1)
-                .ok_or(FontLoadError::AtlasCapacity)?
-                .checked_next_power_of_two()
-                .ok_or(FontLoadError::AtlasCapacity)?,
-        );
-        if x.checked_add(width)
-            .is_none_or(|right| right >= target_width)
-        {
-            x = 0;
-            y = y
-                .checked_add(row_height)
-                .ok_or(FontLoadError::AtlasCapacity)?;
-            row_height = 0;
-        }
-        let required_height = y
-            .checked_add(height)
-            .and_then(|value| value.checked_add(1))
-            .ok_or(FontLoadError::AtlasCapacity)?;
-        let target_height = self.height.max(
-            required_height
-                .checked_next_power_of_two()
-                .ok_or(FontLoadError::AtlasCapacity)?,
-        );
-        let bytes = (target_width as usize)
-            .checked_mul(target_height as usize)
-            .ok_or(FontLoadError::AtlasCapacity)?;
-        if target_width > self.limits.max_dimension
-            || target_height > self.limits.max_dimension
-            || bytes > self.limits.max_bytes
-        {
-            return Err(FontLoadError::AtlasCapacity);
-        }
-        Ok(GlyphPlacement {
-            x,
-            y,
-            row_height,
+        let mut placement = GlyphPlacement {
+            x: self.cursor_x,
+            y: self.cursor_y,
+            row_height: self.row_height,
+            row_start: self.row_start,
             width,
             height,
-            target_width,
-            target_height,
-        })
+            target_width: self.width,
+            target_height: self.height,
+        };
+        if width == 0 || height == 0 {
+            return Ok(placement);
+        }
+        // Dimensions are bounded by set_limits (8192), including the one-pixel gutter.
+        let (w, h) = (width + 1, height + 1);
+        if placement.x + w > self.width {
+            placement.x = self.row_start;
+            placement.y += self.row_height;
+            placement.row_height = 0;
+        }
+        if placement.x + w <= self.width && placement.y + h <= self.height {
+            return Ok(placement);
+        }
+
+        // Grow into a disjoint strip. Restarting at its top/left uses the new
+        // pixels without relocating any glyph referenced by a retained mesh.
+        let mut candidates = [(0, self.height), (self.width, 0)];
+        if self.width < self.height {
+            candidates.swap(0, 1);
+        }
+        if self.cursor_x == 0 && self.cursor_y == 0 && self.row_height == 0 {
+            candidates[0] = (0, 0);
+        }
+        for (x, y) in candidates {
+            let target_width = self.width.max((x + w).next_power_of_two());
+            let target_height = self.height.max((y + h).next_power_of_two());
+            if target_width <= self.limits.max_dimension
+                && target_height <= self.limits.max_dimension
+                && target_width as usize * target_height as usize <= self.limits.max_bytes
+            {
+                return Ok(GlyphPlacement {
+                    x,
+                    y,
+                    row_start: x,
+                    row_height: 0,
+                    target_width,
+                    target_height,
+                    ..placement
+                });
+            }
+        }
+        Err(FontLoadError::AtlasCapacity)
     }
 
     pub(super) fn commit_glyph(
@@ -467,6 +465,7 @@ impl FontAtlas {
             x,
             y,
             row_height,
+            row_start,
             width,
             height,
             target_width,
@@ -514,6 +513,7 @@ impl FontAtlas {
         self.cursor_x = x + width + 1;
         self.cursor_y = y;
         self.row_height = row_height.max(height + 1);
+        self.row_start = row_start;
         self.texture_state.write(TextureDirtyRegion {
             x,
             y,
@@ -573,6 +573,7 @@ impl FontAtlas {
         self.cursor_x = 0;
         self.cursor_y = 0;
         self.row_height = 0;
+        self.row_start = 0;
         self.glyphs.clear();
         self.texture_state
             .invalidate_coordinates(self.width, self.height, true);

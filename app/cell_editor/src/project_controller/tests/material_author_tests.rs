@@ -33,6 +33,33 @@ pub(crate) fn fixture(name: &str) -> (tempfile::TempDir, ProjectController, Asse
     read(&mut controller, asset);
     (dir, controller, asset)
 }
+#[cfg(feature = "memory-authoring-test")]
+pub(crate) fn editable_fixture(name: &str) -> (tempfile::TempDir, ProjectController, AssetId) {
+    let (dir, mut controller) = session_controller_fixture(name);
+    // A standalone material needs no scene, prefab or model imports.
+    let session = controller.session.clone().unwrap();
+    let cursor = session.edit_cursor().unwrap();
+    let (prepared, asset, _) =
+        super::super::material_previews::tests::prepare_preview_resources(&mut controller, false);
+    let result =
+        pollster::block_on(session.accept_prepared_session_edit(prepared, cursor)).unwrap();
+    assert_eq!(
+        result.status,
+        cell_project::ProjectSessionEditStatus::AcceptedInSession,
+        "{result:?}"
+    );
+    controller.refresh();
+    let project = controller.current_project_id().unwrap();
+    let initial = controller.open_document(project, asset);
+    let outcomes = drain_scene_tasks(&mut controller, initial);
+    assert!(
+        outcomes.iter().all(|r| r.error_code.is_none()),
+        "{outcomes:?}"
+    );
+    read(&mut controller, asset);
+    (dir, controller, asset)
+}
+
 fn read(controller: &mut ProjectController, asset: AssetId) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while controller

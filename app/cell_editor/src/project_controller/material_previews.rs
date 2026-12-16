@@ -610,7 +610,7 @@ async fn load_preview_with_cache(
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::{controller_fixture, drain_scene_tasks};
     use super::*;
     use cell_3d::asset::{
@@ -671,9 +671,25 @@ mod tests {
     }
 
     fn import_resources(controller: &mut ProjectController) -> (AssetId, AssetId) {
+        let (prepared, material, model) = prepare_preview_resources(controller, true);
+        let session = controller.session.clone().unwrap();
+        let result = pollster::block_on(session.apply_prepared(prepared)).unwrap();
+        assert!(matches!(result.status, ProjectCommandStatus::Applied));
+        controller.refresh();
+        (material, model.unwrap())
+    }
+
+    pub(in crate::project_controller) fn prepare_preview_resources(
+        controller: &mut ProjectController,
+        with_model: bool,
+    ) -> (
+        cell_project::ProjectPreparedCommand,
+        AssetId,
+        Option<AssetId>,
+    ) {
         let session = controller.session.clone().unwrap();
         let revision = controller.image_authority_for_test().0;
-        let (material, model) = pollster::block_on(async {
+        pollster::block_on(async {
             let run = session
                 .begin_import(
                     ImportBudget::default(),
@@ -724,6 +740,7 @@ mod tests {
             let graph = ImportCandidateGraph {
                 assets: drafts
                     .into_iter()
+                    .filter(|(_, kind, _)| with_model || *kind != AssetKind::Model)
                     .map(|(name, kind, draft)| ImportCandidateAsset {
                         key: CandidateAssetKey::new(name).unwrap(),
                         kind,
@@ -757,15 +774,13 @@ mod tests {
             let material = prepared.preview().imported_assets
                 [&CandidateAssetKey::new("Preview.cellmaterial").unwrap()]
                 .asset;
-            let model = prepared.preview().imported_assets
-                [&CandidateAssetKey::new("Preview.cellmodel").unwrap()]
-                .asset;
-            let result = session.apply_prepared(prepared).await.unwrap();
-            assert!(matches!(result.status, ProjectCommandStatus::Applied));
-            (material, model)
-        });
-        controller.refresh();
-        (material, model)
+            let model = prepared
+                .preview()
+                .imported_assets
+                .get(&CandidateAssetKey::new("Preview.cellmodel").unwrap())
+                .map(|record| record.asset);
+            (prepared, material, model)
+        })
     }
 
     fn wait_preview(controller: &mut ProjectController, asset: AssetId) {

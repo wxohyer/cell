@@ -337,7 +337,17 @@ struct EditorInputState {
     duplicate: bool,
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum FontRecovery {
+    #[default]
+    Ready,
+    Requested,
+    Repainted,
+    AwaitingNormalFrame,
+}
+
 pub struct CellEditor {
+    font_recovery: FontRecovery,
     status_fps: Option<status_fps::FrameRate>,
     realtime_rendering: crate::editor_documents::RealtimeRendering,
     render_quality: crate::global_preferences::RenderQuality,

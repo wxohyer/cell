@@ -128,7 +128,14 @@ macOS故障提示使用原窗口的原生标题；Overlay窗口临时显示原�
 既有完整恢复候选实际呈现成功后才恢复原chrome。窗口未恢复时保持提示可见，关闭时不额外访问
 或重建原生窗口。该适配不激活应用、不改变Input、不创建阻塞alert或新窗口。
 不以take_error清空诊断当作恢复成功，也不销毁在途旧GPU帧。Cell使用该hook停止失败Run并呈现状态；
-Editor的已接受项目命令和保存回执仍通过原服务入口消费。实现及验收见
+Editor的已接受项目命令和保存回执仍通过原服务入口消费。
+
+[Cell Editor](../app/cell_editor/src/ui/host_application.rs) 仅对 `AtlasCapacity` 自动清理图集并重画当前控件树。
+若仍超限，缩放文字的采样上限在当前设备倍率下降至每 em 64 个物理像素，再重画一次。恢复不重放输入。
+若在途 GPU 帧占满提交槽，Host 可等待其退役后用同一恢复网格重试一次上传。完整呈现后恢复输入并请求常规帧，
+Editor 通过 Message 提示。再次自动恢复前必须先成功呈现常规帧。持续超限或其他错误保留窗口故障提示。
+
+实现及验收见
 [运行资源与启动性能实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-runtime-performance-progress.md)。
 
 ## 剪贴板

@@ -212,6 +212,8 @@ struct GlyphPlacement {
     x: u32,
     y: u32,
     row_height: u32,
+    // 当前可写区域的左边界。横向扩容后只在新增列中换行。
+    row_start: u32,
     width: u32,
     height: u32,
     target_width: u32,
@@ -393,10 +395,13 @@ pub struct FontAtlas {
     cursor_x: u32,
     cursor_y: u32,
     row_height: u32,
+    // 当前可写区域的左边界。横向扩容后只在新增列中换行。
+    row_start: u32,
     glyphs: HashMap<GlyphKey, GlyphInfo>,
     measurement: LogicalMeasurementService,
     /// 逻辑像素到设备像素的倍率。字形按设备像素栅格化，但布局仍使用逻辑像素。
     scale_factor: f32,
+    reduced_zoom_quality: bool,
     texture_state: TextureState,
     limits: FontAtlasLimits,
     glyph_rasterizations: u64,
@@ -420,6 +425,8 @@ struct AtlasGlyphCheckpoint {
     cursor_x: u32,
     cursor_y: u32,
     row_height: u32,
+    // 当前可写区域的左边界。横向扩容后只在新增列中换行。
+    row_start: u32,
     journal_start: usize,
 }
 /// 本轮临时字形的 token 与放置矩形，用于失败时撤回新 key 和清零像素。

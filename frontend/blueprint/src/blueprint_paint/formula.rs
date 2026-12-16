@@ -195,6 +195,7 @@ impl FormulaDisplay {
         if let Some(formula) = self.0.borrow_mut().as_mut() {
             // 与节点文字一样只用离散字号，连续缩放不创建无限多种字形。
             let lod = scale.log2().round().exp2().clamp(0.5, 4.);
+            let lod = renderer.zoom_text_lod(FONT_SIZE, lod);
             let mut style = formula.style().clone();
             style.color = color;
             style.font_size = FONT_SIZE * lod;

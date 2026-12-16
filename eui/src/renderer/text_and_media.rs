@@ -194,6 +194,17 @@ impl<'a> Renderer<'a> {
         layout
     }
 
+    /// 选择不超过设备像素预算的二次幂采样档位。调用方仍按原比例绘制几何。
+    pub fn zoom_text_lod(&self, base_size: f32, desired_lod: f32) -> f32 {
+        let limit = self.font.zoom_raster_limit() / (base_size * self.font.scale_factor());
+        desired_lod.min(limit.log2().floor().exp2())
+    }
+
+    /// 获取本轮字体准备错误，不消费宿主的错误锁存。
+    pub fn font_error(&self) -> Option<crate::FontLoadError> {
+        self.font.last_error()
+    }
+
     /// 以 `font_size` 绘制文本，并以可复用细节层级栅格化字形。
     ///
     /// 几何、换行和裁剪保持最终逻辑坐标；调用方只量化图集采样字号。
@@ -359,7 +370,7 @@ impl<'a> Renderer<'a> {
     /// 消费绘制器并完成采样坐标；字体准备锁存出错时整体返回空网格供宿主退役候选。
     pub fn into_mesh(self) -> UiMesh {
         if self.font.last_error().is_some() {
-            return UiMesh::default();
+            return self.rejected_capture();
         }
         sampling::finalize_mesh(
             self.builder.finish(),

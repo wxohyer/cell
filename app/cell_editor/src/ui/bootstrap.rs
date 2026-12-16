@@ -373,6 +373,7 @@ impl CellEditor {
             scene_parameter_draft: None,
             author_publication_quiet: recovery_integration::AuthorPublicationQuiet::default(),
             scene_parameter_blocked: false,
+            font_recovery: Default::default(),
             application_run_ui: Default::default(),
             project_settings: Default::default(),
             project_switch: None,

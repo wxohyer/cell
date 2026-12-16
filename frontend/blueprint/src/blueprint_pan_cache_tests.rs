@@ -185,20 +185,106 @@ fn variable_rename_refreshes_only_the_bound_node_meshes() {
 
 #[test]
 fn continuous_zoom_keeps_blueprint_glyph_atlas_bounded() {
-    let document = graph(100);
+    use blueprint_editor::{NodeProperty, PinDefinition, PinDirection, PinType};
+
+    let mut document = BlueprintEditor::new();
+    for (index, (template, title)) in [
+        (NodeTemplate::FunctionEntry, "带符号项"),
+        (NodeTemplate::Branch, "分支"),
+        (NodeTemplate::MathExpression, "比较输入"),
+        (NodeTemplate::FormatText, "Format Text"),
+        (NodeTemplate::SetVariable, "设置局部变量"),
+        (NodeTemplate::GetVariable, "读取局部变量"),
+        (NodeTemplate::Return, "带符号项"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = document.add_node(template, Vec2::new(index as f32 * 250., 0.));
+        let node = document.node_mut(id).unwrap();
+        node.title = title.into();
+        match template {
+            NodeTemplate::FunctionEntry => node.dynamic_pins.push(PinDefinition::new(
+                "x",
+                "输入数值 x",
+                PinType::Number,
+                PinDirection::Output,
+            )),
+            NodeTemplate::Return => node.dynamic_pins.push(PinDefinition::new(
+                "term",
+                "执行项",
+                PinType::Text,
+                PinDirection::Input,
+            )),
+            NodeTemplate::MathExpression => node.property = NodeProperty::Text("x < 0".into()),
+            _ => {}
+        }
+    }
+    let document = Arc::new(document);
     let mut font = FontAtlas::default();
+    font.set_scale_factor(2.);
     let mut cache = PanCache::default();
-    for step in 0..=240 {
+    let mut frame = |step: u16, font: &mut FontAtlas| {
         let t = step as f32 / 240.;
         let scale = 0.1 * (8.0_f32 / 0.1).powf(t);
-        let mut renderer = Renderer::new(&mut font, None);
+        let mut renderer = Renderer::new(font, None);
         assert!(cache.prepare_selection(&mut renderer, &document, 3, &[], scale));
+        assert_eq!(
+            font.last_error(),
+            None,
+            "Blueprint glyph preparation failed at {scale:.2}× zoom"
+        );
+    };
+    for step in 0..=240 {
+        frame(step, &mut font);
     }
-    let (_, height) = font.texture_dimensions();
+    let (width, height) = font.texture_dimensions();
     assert!(
-        height <= 8192,
-        "continuous Blueprint zoom grew the shared glyph atlas to {height}px"
+        width * height <= 512 * 2048,
+        "continuous Blueprint zoom grew the shared glyph atlas to {width}×{height}"
     );
+    let rasterizations = font.glyph_rasterizations();
+    assert!(rasterizations > 0);
+    for step in (0..=240).rev().chain(0..=240) {
+        frame(step, &mut font);
+    }
+    assert_eq!(font.glyph_rasterizations(), rasterizations);
+    assert_eq!(font.texture_dimensions(), (width, height));
+    assert!(!cache.mesh.glyphs.is_empty());
+}
+
+#[test]
+fn glyph_atlas_capacity_rejects_partial_pan_cache_and_recovers_on_zoom() {
+    let document = graph(1);
+    let mut cache = PanCache::default();
+    let mut font = FontAtlas::default();
+    font.set_limits(eui::FontAtlasLimits {
+        max_glyphs: 1,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut renderer = Renderer::new(&mut font, None);
+    assert!(!cache.paint(
+        &mut renderer,
+        &document,
+        3,
+        None,
+        viewport(),
+        (Vec2::ZERO, 1.)
+    ));
+    let rejected = renderer.into_mesh();
+    assert!(rejected.vertices.is_empty() && rejected.glyphs.is_empty());
+    assert_eq!(font.take_error(), Some(eui::FontLoadError::AtlasCapacity));
+
+    font.trim_glyph_cache();
+    font.set_limits(eui::FontAtlasLimits::default()).unwrap();
+    let mut renderer = Renderer::new(&mut font, None);
+    assert!(!cache.prepare_selection(&mut renderer, &document, 3, &[], 1.));
+    assert!(cache.prepare_selection(&mut renderer, &document, 3, &[], 1.5));
+    assert!(!cache.mesh.glyphs.is_empty());
+    assert!(cache.prepare_selection(&mut renderer, &document, 3, &[], 1.5));
+    assert_eq!(cache.hits, 1);
+    assert_eq!(font.last_error(), None);
 }
 
 #[test]

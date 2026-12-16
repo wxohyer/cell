@@ -76,11 +76,19 @@ pub(crate) fn fixture(name: &str) -> (tempfile::TempDir, ProjectController, Asse
             .iter()
             .all(|result| result.error_code.is_none())
     );
+    create_recipe(dir, controller)
+}
+
+pub(crate) fn create_recipe(
+    dir: tempfile::TempDir,
+    mut controller: ProjectController,
+) -> (tempfile::TempDir, ProjectController, AssetId) {
+    let project = controller.current_project_id().unwrap();
     let initial = controller.create_asset(None, ProjectAssetTemplate::RenderRecipe);
+    let outcomes = drain_scene_tasks(&mut controller, initial);
     assert!(
-        drain_scene_tasks(&mut controller, initial)
-            .iter()
-            .all(|result| result.error_code.is_none())
+        outcomes.iter().all(|result| result.error_code.is_none()),
+        "{outcomes:?}"
     );
     let asset = controller
         .current_catalog()

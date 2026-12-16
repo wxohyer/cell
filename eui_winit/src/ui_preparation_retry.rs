@@ -24,7 +24,6 @@ impl UiPreparationRetry {
             );
     }
 
-    #[cfg(any(test, target_arch = "wasm32"))]
     pub(super) fn pending(&self) -> bool {
         self.pending
     }

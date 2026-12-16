@@ -248,9 +248,26 @@ pub struct ParticleVisibilityFilter {
     pub hidden_paths: BTreeSet<LocalId>,
     pub hidden_colliders: BTreeSet<LocalId>,
     pub solo: bool,
+    // 辅助分类仅影响视口绘制与拾取，独立于对象眼睛和作品画面。
+    pub hide_emitters: bool,
+    pub hide_colliders: bool,
+    pub hide_curves: bool,
+    pub hide_forces: bool,
+    pub hide_anchors: bool,
 }
 
 impl ParticleVisibilityFilter {
+    pub fn show_all_objects(&mut self) {
+        self.solo = false;
+        self.hidden_systems.clear();
+        self.hidden_emitters.clear();
+        self.hidden_surfaces.clear();
+        self.hidden_volumes.clear();
+        self.hidden_models.clear();
+        self.hidden_paths.clear();
+        self.hidden_colliders.clear();
+    }
+
     /// Solo follows selection and overlays the per-item eyes without rewriting them.
     pub fn toggle_solo(&mut self) {
         self.solo = !self.solo;
@@ -271,7 +288,35 @@ impl ParticleVisibilityFilter {
             }
     }
 
+    /// 视口辅助和对应编辑手柄共用此判定。Solo 只覆盖单项眼睛。
     pub fn is_visible(
+        &self,
+        item: &ParticleSelection,
+        selected: &ParticleSelection,
+        asset: &EffectAsset,
+    ) -> bool {
+        use ParticleSelection::*;
+        let hidden = match *item {
+            Emitter(_) => self.hide_emitters,
+            Collider(_) | FluidBaffle(_) => self.hide_colliders,
+            Path(_) => self.hide_curves,
+            Force(_) => self.hide_forces,
+            Anchor(_) => self.hide_anchors,
+            FireObject(i, j) => asset
+                .systems
+                .get(i)
+                .and_then(|s| s.fire()?.objects.get(j))
+                .is_some_and(|o| match &o.kind {
+                    FireObjectKind::Emitter(_) => self.hide_emitters,
+                    FireObjectKind::Collider(_) => self.hide_colliders,
+                    FireObjectKind::Force(_) => self.hide_forces,
+                }),
+            _ => false,
+        };
+        !hidden && self.is_layer_visible(item, selected, asset)
+    }
+
+    fn is_layer_visible(
         &self,
         item: &ParticleSelection,
         selected: &ParticleSelection,
@@ -1914,7 +1959,7 @@ fn build_tree_nodes(
                         let item = ParticleSelection::Resource(i);
                         row = eye(
                             row.with_icon(icon("cell/resources/model")),
-                            visibility.is_visible(&item, selected, asset),
+                            visibility.is_layer_visible(&item, selected, asset),
                             "模型",
                             true,
                         );
@@ -1942,7 +1987,7 @@ fn build_tree_nodes(
                     let item = ParticleSelection::Path(i);
                     let mut row = eye(
                         leaf(item.key(asset), p.id.as_str(), icon),
-                        visibility.is_visible(&item, selected, asset),
+                        visibility.is_layer_visible(&item, selected, asset),
                         "曲线",
                         true,
                     );
@@ -1986,7 +2031,7 @@ fn build_tree_nodes(
             let item = ParticleSelection::Collider(i);
             let mut row = eye(
                 leaf(item.key(asset), &object.name, image),
-                visibility.is_visible(&item, selected, asset),
+                visibility.is_layer_visible(&item, selected, asset),
                 "碰撞体",
                 true,
             );
@@ -2271,6 +2316,12 @@ mod layout_tests {
                     .unwrap()
             };
             let visible = row(&filter);
+            let overlay = ParticleVisibilityFilter {
+                hide_curves: true,
+                hide_colliders: true,
+                ..filter.clone()
+            };
+            assert!(row(&overlay).same_row_action(&visible));
             assert!(filter.toggle_key(&key));
             assert!(!row(&filter).same_row_action(&visible));
             assert!(!filter.is_visible(item, item, &asset));
@@ -2294,6 +2345,68 @@ mod layout_tests {
             &ParticleSelection::Global,
             &asset
         ));
+    }
+
+    #[test]
+    fn guide_categories_hide_shapes_and_handles_without_filtering_the_effect() {
+        use super::super::{force_kind::force_preset, guides::build_particle_guides_with_palette};
+        use cell_3d::{
+            effects::{EffectForce, FireForce, FireObject, ops},
+            runtime::TimeSample,
+        };
+        let mut asset = ops::ParticlePreset::Fountain.build("guides");
+        let fire = ops::add_system(&mut asset, SystemTemplate::FireSimulation).unwrap();
+        asset.force_fields.push(EffectForce {
+            object: FireObject::new(
+                ops::new_local_id("force"),
+                "涡旋",
+                FireObjectKind::Force(FireForce {
+                    field: force_preset(2).unwrap(),
+                    targets: None,
+                }),
+            ),
+            emitters: vec![],
+        });
+        let selected = ParticleSelection::Global;
+        let guides = |filter: &ParticleVisibilityFilter| {
+            build_particle_guides_with_palette(
+                &asset,
+                None,
+                &selected,
+                render::three_d::ViewportPalette::dark(),
+                filter,
+            )
+            .0
+            .particles
+            .len()
+        };
+        let mut filter = ParticleVisibilityFilter::default();
+        let all = guides(&filter);
+        filter.hide_emitters = true;
+        let fields = guides(&filter);
+        assert!(fields < all && fields > asset.anchors.len());
+        for item in [
+            ParticleSelection::Emitter(0),
+            ParticleSelection::FireObject(fire, 0),
+        ] {
+            assert!(!filter.is_visible(&item, &item, &asset));
+        }
+        filter.hide_forces = true;
+        assert_eq!(guides(&filter), asset.anchors.len());
+        assert!(!filter.is_visible(&ParticleSelection::Force(0), &selected, &asset));
+        filter.hide_anchors = true;
+        assert_eq!(guides(&filter), 0);
+        assert!(!filter.is_visible(&ParticleSelection::Anchor(0), &selected, &asset));
+
+        let mut frame = asset
+            .compile()
+            .unwrap()
+            .evaluate(TimeSample::from_ticks(60., 0).unwrap(), &Default::default())
+            .unwrap();
+        assert!(!frame.particles.is_empty() && !frame.fire.is_empty());
+        let original = frame.clone();
+        filter.filter_frame(&mut frame, &selected, &asset);
+        assert_eq!(frame, original);
     }
 
     #[test]
@@ -2329,6 +2442,16 @@ mod layout_tests {
             .particles
         };
         let mut filter = ParticleVisibilityFilter::default();
+        let rendered = frame(&filter);
+        let strokes = guides(&filter);
+        filter.hide_emitters = true;
+        assert_eq!(guides(&filter), strokes);
+        filter.hide_curves = true;
+        assert!(!filter.is_visible(&selected, &selected, &asset));
+        assert_eq!(guides(&filter).len(), asset.anchors.len());
+        assert_eq!(frame(&filter), rendered);
+        filter.hide_curves = false;
+        filter.hide_emitters = false;
         assert!(filter.toggle_key(&selected.key(&asset)));
         let particles = frame(&filter);
         assert!(!particles.is_empty());

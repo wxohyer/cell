@@ -471,6 +471,8 @@ fn particle_viewport_rethemes_paused_draft_and_respects_white_background() {
     preview.sample(time).unwrap();
     let frame = preview.frame.clone();
 
+    assert!(preview.ground && !preview.floor);
+    preview.floor = true;
     preview.viewport_palette = dark;
     let (palette, dark_clear) = preview.prepare_viewport();
     assert_eq!(palette, dark);
@@ -505,6 +507,7 @@ fn particle_viewport_rethemes_paused_draft_and_respects_white_background() {
     preview.white_background = false;
     preview.ground = false;
     assert_eq!(preview.prepare_viewport(), (dark, dark_clear));
+    assert!(preview.floor);
     assert_eq!(preview.guide_frame, dark_guides);
     preview.sample(time).unwrap();
     assert_eq!(preview.sample_evaluations, 1);
@@ -1400,6 +1403,70 @@ fn deleted_slot_subset_cannot_change_identity_kind_order_or_pin() {
     assert!(!EffectPreview::authorized_resource_subset(
         saved, &duplicate
     ));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires native GPU readback"]
+fn paused_reference_preview_repaints_floor_and_grid_independently() {
+    let context = simulation_context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let id = ExternalImageId::new();
+    let mut preview = EffectPreview::default();
+    preview.set_source(reference_fixture()).unwrap();
+    preview
+        .sample(TimeSample::from_ticks(0., 0).unwrap())
+        .unwrap();
+    let mut draw = |preview: &mut EffectPreview, grid, floor| {
+        preview.ground = grid;
+        preview.floor = floor;
+        let pixels = campfire_pixels(&context, ui.external_images_mut(), id, preview);
+        assert!(preview.gpu.as_ref().unwrap().picture.is_some());
+        pixels
+    };
+    for palette in [ViewportPalette::light(), ViewportPalette::dark()] {
+        preview.viewport_palette = palette;
+        let bare = draw(&mut preview, false, false);
+        let floor = draw(&mut preview, false, true);
+        let both = draw(&mut preview, true, true);
+        let grid = draw(&mut preview, true, false);
+        let matches =
+            |pixel: &[u8], color: [u8; 4]| pixel.iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 2);
+        let floor_pixels = bare
+            .chunks_exact(4)
+            .zip(floor.chunks_exact(4))
+            .filter(|(a, b)| {
+                matches(a, palette.particle.to_rgba()) && matches(b, palette.ground.to_rgba())
+            })
+            .count();
+        // Only the unfaded, uncovered part of this model view is exactly ground-colored.
+        let pixel_count = bare.len() / 4;
+        assert!(
+            floor_pixels > pixel_count / 100,
+            "floor pixels: {floor_pixels}"
+        );
+        let changed = bare
+            .chunks_exact(4)
+            .zip(floor.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            changed > pixel_count / 10,
+            "floor coverage: {changed}/{pixel_count}"
+        );
+        for (a, b) in [(&floor, &both), (&bare, &grid), (&grid, &both)] {
+            assert!(
+                a.chunks_exact(4)
+                    .zip(b.chunks_exact(4))
+                    .filter(|(a, b)| a != b)
+                    .count()
+                    > 100
+            );
+        }
+        assert_eq!(draw(&mut preview, false, false), bare);
+    }
+    assert_eq!(preview.sample_evaluations, 1);
 }
 
 #[test]

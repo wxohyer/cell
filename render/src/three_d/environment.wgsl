@@ -3,7 +3,7 @@ struct Environment {
     view_projection: mat4x4<f32>,
     plane_uv: array<vec4<f32>, 3>,
     grid: vec4<f32>,
-    phase: vec4<f32>,
+    phase: vec4<f32>, // plane fill flag, reserved, plane offset, minimum LOD
     axes: vec4<f32>, // axis coordinates, horizon/ground coverage weights
     viewport: vec4<f32>,
     grid_levels: array<vec4<f32>, 22>,
@@ -151,8 +151,16 @@ struct GridOutput { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f
     let ray = ray_at(position);
     let distance = length(ray.near - world(p));
     // Derivatives are complete. Reject sky/out-of-range pixels before local LOD work.
-    if env.grid.z < 0.5 || abs(homogeneous.z) < 1e-30 || !(clip.w > 0. && depth >= 0. && depth <= 1. && distance < env.grid.y) {
+    let fill = env.phase.x > 0.5;
+    if (!fill && env.grid.z < 0.5) || abs(homogeneous.z) < 1e-30 || !(clip.w > 0. && depth >= 0. && depth <= 1. && distance < env.grid.y) {
         discard;
+    }
+    let fade = 1. - smoothstep(env.grid.y * 0.25, env.grid.y, distance);
+    var base = vec4<f32>(0.);
+    if fill {
+        let color = select(linear(env.ground.rgb), env.ground.rgb, env.style.w > 0.5);
+        base = vec4<f32>(color, 1.) * fade;
+        if env.grid.z < 0.5 { return GridOutput(base, depth); }
     }
     let physical = footprint(dx, dy);
     let logical = footprint(dx * env.viewport.z, dy * env.viewport.w);
@@ -174,12 +182,12 @@ struct GridOutput { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f
     premultiplied = u_color * axes.y + premultiplied * (1. - axes.y);
     alpha = axes.y + alpha * (1. - axes.y);
 
-    let fade = 1. - smoothstep(env.grid.y * 0.25, env.grid.y, distance);
     var coverage = fade;
     if env.axes.z != 1. || env.axes.w != 1. {
         let down = -normalize(ray.far - ray.near).y;
         let weight = mix(env.axes.z, env.axes.w, smoothstep(0., 0.8, down));
         coverage /= mix(weight, 1., alpha * fade);
     }
-    return GridOutput(vec4<f32>(premultiplied * coverage, alpha * coverage), depth);
+    let lines = vec4<f32>(premultiplied * coverage, alpha * coverage);
+    return GridOutput(lines + base * (1. - lines.a), depth);
 }

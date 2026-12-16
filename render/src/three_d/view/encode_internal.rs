@@ -80,7 +80,7 @@ impl StaticSceneRenderer {
             && (overlay.is_some()
                 || linear_overlay.is_some()
                 || depth_overlay.is_some()
-                || environment.is_some_and(|v| v.grid))
+                || environment.is_some_and(|v| v.grid || v.plane_fill))
         {
             return Err(StaticRenderError::Unsupported(
                 "fitted preview with editor/grid/effect overlay",
@@ -456,7 +456,7 @@ impl StaticSceneRenderer {
             .then(|| self.auxiliary_pipeline(6, 0))
             .transpose()?;
         let grid_pipeline = environment
-            .is_some_and(|v| v.grid)
+            .is_some_and(|v| v.grid || v.plane_fill)
             .then(|| self.auxiliary_pipeline(6, 1))
             .transpose()?;
         let gizmo_pipeline = (gizmo_bytes > 0)

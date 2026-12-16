@@ -14,13 +14,15 @@ pub enum GridPlane {
     Yz,
 }
 
-/// Sky and reference lines only: the grid is not an opaque floor or a Scene entity.
+/// Sky and depth-tested reference plane. Neither the lines nor the fill write depth.
 /// `spacing` is the minimum continuous hierarchy scale in metres. Each line family can
 /// select coarser decimal levels from its projected footprint. Line widths use logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StaticEnvironment {
     pub sky: bool,
     pub grid: bool,
+    /// Fill the reference plane with the ground color, independently of grid lines.
+    pub plane_fill: bool,
     pub plane: GridPlane,
     pub spacing: f64,
     pub fade_distance: f64,
@@ -37,6 +39,7 @@ impl StaticEnvironment {
         Self {
             sky: true,
             grid: true,
+            plane_fill: false,
             plane: GridPlane::Xz,
             spacing,
             fade_distance: (observation_distance * 40.).clamp(1., 1e12),
@@ -108,6 +111,7 @@ impl StaticEnvironment {
             .then(|| plane_homography(camera.view_projection, u, v, normal, plane_distance))
             .flatten();
         let grid_visible = self.grid && plane_uv.is_some();
+        let fill_visible = self.plane_fill && plane_uv.is_some();
         let result = EnvironmentUniform {
             inverse: inverse.to_cols_array_2d(),
             view_projection: camera.view_projection,
@@ -119,7 +123,7 @@ impl StaticEnvironment {
                 plane,
             ],
             phase: [
-                0.,
+                if fill_visible { 1. } else { 0. },
                 0.,
                 plane_distance.clamp(-1e20, 1e20) as f32,
                 minimum_lod as f32,
@@ -439,16 +443,33 @@ mod tests {
     }
 
     #[test]
-    fn edge_on_plane_disables_only_grid_and_preserves_valid_sky() {
+    fn reference_plane_fill_and_lines_are_independent() {
+        let size = Vec2::new(800., 600.);
+        let camera = OrbitCamera::default().camera(size).unwrap();
+        let mut env = StaticEnvironment::editor(size, 5.);
+        assert!(env.grid && !env.plane_fill);
+        for (grid, fill) in [(false, false), (true, false), (false, true), (true, true)] {
+            env.grid = grid;
+            env.plane_fill = fill;
+            let uniform = env.prepare(camera, (800, 600)).unwrap();
+            assert_eq!(uniform.grid[2] > 0.5, grid);
+            assert_eq!(uniform.phase[0] > 0.5, fill);
+        }
+    }
+
+    #[test]
+    fn edge_on_plane_disables_lines_and_fill_and_preserves_valid_sky() {
         let size = Vec2::new(800., 600.);
         let camera = StaticCamera {
             view_projection: Mat4::IDENTITY.to_cols_array_2d(),
             origin: [0.; 3],
             forward: [0., 0., -1.],
         };
-        let settings = StaticEnvironment::editor(size, 5.);
+        let mut settings = StaticEnvironment::editor(size, 5.);
+        settings.plane_fill = true;
         let result = settings.prepare(camera, (800, 600)).unwrap();
         assert_eq!(result.grid[2], 0.);
+        assert_eq!(result.phase[0], 0.);
         assert!(
             bytemuck::cast_slice::<EnvironmentUniform, f32>(&[result])
                 .iter()

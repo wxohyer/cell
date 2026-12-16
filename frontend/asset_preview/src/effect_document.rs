@@ -30,6 +30,7 @@ pub enum ParticleCommand {
     ToggleLoop,
     ToggleGuides,
     ToggleGround,
+    ToggleFloor,
     ToggleWhiteBackground,
     FitView,
     RetryPreview,
@@ -42,6 +43,7 @@ pub struct ParticleToolbarState {
     pub looping: bool,
     pub guides: bool,
     pub ground: bool,
+    pub floor: bool,
     pub white_background: bool,
     pub ready: bool,
 }
@@ -52,6 +54,8 @@ pub struct EffectDocument {
     image: ExternalImageId,
     thumbnail: ExternalImageId,
     thumbnail_source: std::sync::Weak<cell_3d::asset::DecodedTextureMip>,
+    grid_enabled: bool,
+    floor_enabled: bool,
     preview: EffectPreview,
     // While the reopened tab awaits a new lease, its old frame cannot be sampled.
     suspended_preview: Option<Box<EffectPreview>>,
@@ -91,6 +95,8 @@ impl EffectDocument {
                 image,
                 thumbnail: ExternalImageId::new(),
                 thumbnail_source: Default::default(),
+                grid_enabled: preview.ground,
+                floor_enabled: preview.floor,
                 preview,
                 suspended_preview: None,
                 clock: None,
@@ -306,7 +312,8 @@ impl EffectDocument {
             playing: playing && self.preview.is_ready(),
             looping,
             guides: self.preview.guides,
-            ground: self.preview.ground,
+            ground: self.grid_enabled,
+            floor: self.floor_enabled,
             white_background: self.preview.white_background,
             ready: self.preview.is_ready(),
         }
@@ -398,9 +405,16 @@ impl EffectDocument {
             }
             ParticleCommand::ToggleGuides => {
                 self.preview.guides = !self.preview.guides;
+                self.preview.ground = self.preview.guides && self.grid_enabled;
+                self.preview.floor = self.preview.guides && self.floor_enabled;
             }
             ParticleCommand::ToggleGround => {
-                self.preview.ground = !self.preview.ground;
+                self.grid_enabled = !self.grid_enabled;
+                self.preview.ground = self.preview.guides && self.grid_enabled;
+            }
+            ParticleCommand::ToggleFloor => {
+                self.floor_enabled = !self.floor_enabled;
+                self.preview.floor = self.preview.guides && self.floor_enabled;
             }
             ParticleCommand::ToggleWhiteBackground => {
                 self.preview.white_background = !self.preview.white_background;
@@ -507,6 +521,7 @@ impl EffectDocument {
                     idle.orbit = self.preview.orbit;
                     idle.fit_requested = self.preview.fit_requested;
                     idle.ground = self.preview.ground;
+                    idle.floor = self.preview.floor;
                     idle.guides = self.preview.guides;
                     idle.white_background = self.preview.white_background;
                     idle.viewport_palette = self.preview.viewport_palette;
@@ -631,6 +646,7 @@ impl EffectDocument {
                 suspended.viewport_palette = self.preview.viewport_palette;
                 suspended.guides = self.preview.guides;
                 suspended.ground = self.preview.ground;
+                suspended.floor = self.preview.floor;
                 suspended.white_background = self.preview.white_background;
                 self.preview = *suspended;
             }
@@ -1110,6 +1126,27 @@ mod tests {
         assert!(doc.live_fire_playing());
         assert_eq!(doc.particle_preview_asset(), Some(&before));
         assert!(!doc.has_unconfirmed_author_draft());
+    }
+
+    #[test]
+    fn overlay_master_preserves_grid_and_floor_choices() {
+        let definition = cell_3d::asset::AssetDocument::new(cell_3d::asset::AssetData::Effect(
+            crate::effect_preview::tests::mixed_effect(),
+        ))
+        .encode()
+        .unwrap();
+        let (mut port, mut ui) = unsaved_effect(definition);
+        let asset = port.author.asset;
+        let (_, mut doc) = EffectDocument::new();
+        doc.sync(&mut ui, &mut port, asset, true);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleFloor);
+        assert!(doc.preview.ground && doc.preview.floor);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleGuides);
+        assert!(!doc.preview.ground && !doc.preview.floor);
+        assert!(doc.particle_toolbar_state().floor);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleGround);
+        doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleGuides);
+        assert!(!doc.preview.ground && doc.preview.floor);
     }
 
     #[test]

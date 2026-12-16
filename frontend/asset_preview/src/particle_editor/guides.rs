@@ -87,7 +87,7 @@ pub(crate) fn build_particle_guides_with_palette(
     // controls the editor stroke, independently of the runtime Render component.
     for (index, path) in asset.paths.iter().enumerate() {
         let active = *selected == ParticleSelection::Path(index);
-        if !visibility.is_path_visible(&path.id, selected, asset)
+        if !visibility.is_visible(&ParticleSelection::Path(index), selected, asset)
             || (!active
                 && (path.render.is_some()
                     || asset.emitters().any(
@@ -144,7 +144,9 @@ pub(crate) fn build_particle_guides_with_palette(
 
         match &e.motion {
             Motion::Path { path, .. } => {
-                if visibility.is_path_visible(path, selected, asset)
+                // A bound path is a curve guide even when emitter shapes are hidden.
+                if !visibility.hide_curves
+                    && visibility.is_path_visible(path, selected, asset)
                     && let Some(p) = asset.paths.iter().find(|p| p.id == *path)
                 {
                     let color = marker(palette.axis_y, is_selected);
@@ -164,6 +166,7 @@ pub(crate) fn build_particle_guides_with_palette(
                     }
                 }
             }
+            Motion::Ballistic { .. } if visibility.hide_emitters => continue,
             Motion::Ballistic { cone_degrees, .. } => {
                 let color = marker(palette.axis_z, is_selected);
                 // Emitter origin
@@ -197,8 +200,8 @@ pub(crate) fn build_particle_guides_with_palette(
             continue;
         }
         if let Some(f) = system.fluid()
-            && f.baffle_enabled
             && *selected == ParticleSelection::FluidBaffle(i)
+            && visibility.is_visible(selected, selected, asset)
             && let Some(anchor) = asset.anchors.iter().find(|a| a.id == f.anchor)
         {
             let matrix = anchor.preview_transform.matrix();

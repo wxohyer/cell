@@ -43,7 +43,7 @@ pub(super) struct ParticleWorkbenchDock {
     inspector: ParticleInspector,
     timeline_id: WidgetId,
     curve_panel: ParticleCurvePanel,
-    visibility: ParticleVisibilityFilter,
+    pub(super) visibility: ParticleVisibilityFilter,
     attached: bool,
     hierarchy_attached: bool,
     detached_hierarchy: Option<SideBarPage>,
@@ -1827,7 +1827,7 @@ impl CellEditor {
                     self.particle_workbench.visibility.toggle_solo();
                 }
                 ParticleHierarchyAction::ShowAll => {
-                    self.particle_workbench.visibility = ParticleVisibilityFilter::default();
+                    self.particle_workbench.visibility.show_all_objects();
                 }
                 ParticleHierarchyAction::AddSystem(template) if visual => {
                     self.particle_workbench
@@ -1970,6 +1970,44 @@ impl CellEditor {
         false
     }
 
+    pub(super) fn toggle_particle_overlay(
+        &mut self,
+        option: crate::titlebar_toolbar::OverlayOption,
+    ) {
+        use crate::titlebar_toolbar::OverlayOption::*;
+        let Some((asset, EditorKind::Effect)) = self.project_controller.active_document() else {
+            return;
+        };
+        let Some(effect) = self
+            .editor_documents
+            .active_effect_mut()
+            .filter(|e| e.is_particle_mode())
+        else {
+            return;
+        };
+        let v = &mut self.particle_workbench.visibility;
+        let command = match option {
+            Grid => Some(ParticleCommand::ToggleGround),
+            Floor => Some(ParticleCommand::ToggleFloor),
+            WhiteBackground => Some(ParticleCommand::ToggleWhiteBackground),
+            _ => None,
+        };
+        if let Some(cmd) = command {
+            effect.apply_particle_command(&mut self.project_controller, asset, cmd);
+        } else {
+            let flag = match option {
+                Emitters => &mut v.hide_emitters,
+                Colliders => &mut v.hide_colliders,
+                Curves => &mut v.hide_curves,
+                Forces => &mut v.hide_forces,
+                Anchors => &mut v.hide_anchors,
+                _ => unreachable!(),
+            };
+            *flag = !*flag;
+        }
+        self.sync_particle_workbench();
+    }
+
     pub(super) fn handle_particle_titlebar_action(
         &mut self,
         command: PrimaryAction,
@@ -1991,8 +2029,7 @@ impl CellEditor {
             PrimaryAction::ParticleNextFrame => Some(ParticleCommand::StepNext),
             PrimaryAction::ParticleLoop => Some(ParticleCommand::ToggleLoop),
             PrimaryAction::ParticleGuides => Some(ParticleCommand::ToggleGuides),
-            PrimaryAction::ParticleGround => Some(ParticleCommand::ToggleGround),
-            PrimaryAction::ParticleWhiteBg => Some(ParticleCommand::ToggleWhiteBackground),
+
             PrimaryAction::ParticleFitView => Some(ParticleCommand::FitView),
             _ => None,
         };

@@ -277,8 +277,16 @@ mod tests {
         let selected = ParticleSelection::Collider(index);
         let size = Vec2::splat(400.);
         let mut filter = ParticleVisibilityFilter::default();
-        assert!(filter.toggle_key(&selected.key(&asset)));
-        for visible in [false, true, false] {
+        let key = selected.key(&asset);
+        assert!(filter.toggle_key(&key));
+        for (solo, hide_category, visible) in [
+            (false, false, false),
+            (true, false, true),
+            (true, true, false),
+            (false, false, false),
+        ] {
+            filter.solo = solo;
+            filter.hide_colliders = hide_category;
             let mut mesh = GizmoMesh::default();
             append_collider_wire(
                 &mut mesh,
@@ -301,7 +309,6 @@ mod tests {
                 ),
                 visible.then_some(index)
             );
-            filter.toggle_solo();
         }
     }
 

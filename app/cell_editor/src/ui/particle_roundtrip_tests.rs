@@ -530,6 +530,7 @@ fn select_viewport_resources(app: &mut CellEditor, asset: db::AssetId, model_ind
 fn particle_acceptance_engine() {
     let (path, mut app, model, texture, effect) = fresh_effect_project();
     wait(&mut app, "fresh", |_| true);
+    verify_overlay_menu(&mut app);
     let contains = |a: &EffectAsset, id| {
         a.resources.iter().any(
             |r| matches!(&r.source,EffectResourceSource::Asset(reference) if reference.asset==id),
@@ -729,4 +730,68 @@ fn particle_acceptance_engine() {
             .texture_preview_image()
             .is_some()
     );
+}
+
+fn verify_overlay_menu(app: &mut CellEditor) {
+    use eui_winit::EuiApplication;
+    let toolbar = app.editor_titlebar.as_ref().unwrap().0;
+    let scene = app.declarative.runtime().scene();
+    let id = scene
+        .with_widget(toolbar, |w| {
+            w.as_any()
+                .downcast_ref::<crate::titlebar_toolbar::TitlebarToolbar>()
+                .unwrap()
+                .action_id(PrimaryAction::ParticleOptions)
+                .unwrap()
+        })
+        .unwrap();
+    let button = scene.with_widget(id, |w| w.bounds()).unwrap();
+    let click = |app: &mut CellEditor, point: Vec2| {
+        let mut input = input::UiInputCollector::default();
+        input.pointer_moved(point);
+        let size = Vec2::new(1440., 1000.);
+        for down in [true, false] {
+            if down {
+                input.primary_pressed();
+            } else {
+                input.primary_released();
+            }
+            let frame = app.update(&input.next_frame_with_delta(None, 0.), size);
+            app.process_frame(frame, size);
+        }
+        pump(app);
+    };
+    let popup = |app: &CellEditor| {
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |w| {
+                w.as_overlay()
+                    .unwrap()
+                    .overlay_descriptor()
+                    .map(|d| d.bounds)
+            })
+            .unwrap()
+    };
+    click(app, (button.min + button.max) * 0.5);
+    let bounds = popup(app).expect("overlay options open");
+    let grid = bounds.min + Vec2::new(42., 18.);
+    for expected in [false, true] {
+        click(app, grid);
+        assert_eq!(
+            app.editor_documents
+                .active_effect()
+                .unwrap()
+                .particle_toolbar_state()
+                .ground,
+            expected
+        );
+        assert!(
+            popup(app).is_some(),
+            "toggling a layer leaves the menu open"
+        );
+    }
+    click(app, bounds.min - Vec2::new(20., 0.));
+    assert!(popup(app).is_none());
+    eprintln!("passed overlay dropdown and repeated grid toggle");
 }

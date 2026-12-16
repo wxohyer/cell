@@ -280,6 +280,7 @@ fn environment() -> StaticEnvironment {
     StaticEnvironment {
         sky: false,
         grid: true,
+        plane_fill: false,
         plane: GridPlane::Xz,
         spacing: 1.,
         fade_distance: 500.,

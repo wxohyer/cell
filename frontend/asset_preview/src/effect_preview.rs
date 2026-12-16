@@ -55,7 +55,10 @@ impl SimulationPlayback {
 pub struct EffectPreview {
     pub orbit: OrbitCamera,
     pub fit_requested: bool,
+    /// 参考网格和坐标轴。
     pub ground: bool,
+    /// XZ 参考平面底色，独立于网格。
+    pub floor: bool,
     pub white_background: bool,
     pub guides: bool,
     pub(super) viewport_palette: ViewportPalette,
@@ -104,7 +107,7 @@ struct EffectPicture {
     palette: ViewportPalette,
     clear: [f64; 4],
     quality: cell_3d::display::QualityProfile,
-    ground: bool,
+    environment: Option<StaticEnvironment>,
     guides: bool,
     overlay: GizmoMesh,
 }
@@ -125,6 +128,7 @@ impl Default for EffectPreview {
             orbit: Default::default(),
             fit_requested: true,
             ground: true,
+            floor: false,
             white_background: false,
             guides: false,
             viewport_palette: ViewportPalette::dark(),
@@ -1003,6 +1007,14 @@ impl EffectPreview {
                 .truncate(MAX_GIZMO_VERTICES.saturating_sub(handles.vertices.len()));
             overlay.vertices.append(&mut handles.vertices);
         }
+        let environment = (self.ground || self.floor || !overlay.vertices.is_empty()).then(|| {
+            StaticEnvironment {
+                sky: false,
+                grid: self.ground,
+                plane_fill: self.floor,
+                ..StaticEnvironment::editor(size, self.orbit.distance())
+            }
+        });
         // Reuse only an identical evaluated sample. Fire and fluid own separate
         // presentation histories and must always pass through their renderers.
         let picture = (self.sampled.is_some()
@@ -1018,7 +1030,7 @@ impl EffectPreview {
             palette,
             clear,
             quality: self.fire.quality(),
-            ground: self.ground,
+            environment,
             guides: self.guides,
             overlay: overlay.clone(),
         });
@@ -1043,12 +1055,6 @@ impl EffectPreview {
             transforms: &transforms,
             highlights: None,
             gizmo: Some(&overlay),
-        });
-        let environment = (self.ground || editor.is_some()).then(|| {
-            let mut e = StaticEnvironment::editor(size, self.orbit.distance());
-            e.sky = false;
-            e.grid = self.ground;
-            e
         });
         let dynamic = gpu
             .scene

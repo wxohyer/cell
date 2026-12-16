@@ -1,10 +1,10 @@
 //! Window-local presentation only. Every mounted toolbar is bound to one immutable owner.
-use eui::{WidgetExt, WidgetSurface};
 use eui::{
     Button, EventContext, IconRequestCollector, LayoutConstraints, Renderer, StrokeStyle,
     TextInput, Theme, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase,
     Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
 };
+use eui::{WidgetExt, WidgetSurface};
 use math::{Color32, CornerRadii, Rect, Vec2};
 
 use crate::editor_registry::EditorKind;
@@ -85,8 +85,7 @@ pub(crate) enum PrimaryAction {
     ParticleRedo,
     ParticleCancelDraft,
     ParticleGuides,
-    ParticleGround,
-    ParticleWhiteBg,
+    ParticleOptions,
     ParticleFitView,
 }
 
@@ -102,7 +101,33 @@ pub(crate) enum ToolbarGroup {
 pub(crate) enum ToolbarCommand {
     Primary(PrimaryAction),
     SetZoom(f32),
+    ToggleOverlay(OverlayOption),
     SetCanvasSize(ui_editor_frontend::author_view::UiCanvasSizeMode),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OverlayOption {
+    Grid,
+    Floor,
+    Emitters,
+    Colliders,
+    Curves,
+    Forces,
+    Anchors,
+    WhiteBackground,
+}
+
+impl OverlayOption {
+    const ITEMS: [(Self, &'static str, &'static str); 8] = [
+        (Self::Grid, "grid", "网格"),
+        (Self::Floor, "floor", "地面"),
+        (Self::Emitters, "emitters", "发射器形状"),
+        (Self::Colliders, "colliders", "碰撞体"),
+        (Self::Curves, "curves", "曲线辅助线"),
+        (Self::Forces, "forces", "力场"),
+        (Self::Anchors, "anchors", "锚点"),
+        (Self::WhiteBackground, "white", "白色背景"),
+    ];
 }
 
 pub(crate) const UI_CANVAS_SIZE_PRESETS: &[(
@@ -188,6 +213,7 @@ pub(crate) struct ActionPresentation {
     pub enabled: bool,
     pub selected: bool,
     pub icon_only: bool,
+    pub overlays: Option<[bool; 8]>,
     pub visible: bool,
 }
 
@@ -218,16 +244,35 @@ struct ActionButton {
 }
 impl ActionButton {
     fn new(presentation: ActionPresentation) -> Self {
-        let button = Button::new(&presentation.label)
-            .with_icon_ref(cell_icons::IconRef::from_static(presentation.icon));
-        let dropdown = (presentation.action == PrimaryAction::UiCanvasSize).then(|| {
+        let mut button = Button::new(&presentation.label);
+        if presentation.action != PrimaryAction::ParticleGuides {
+            button = button.with_icon_ref(cell_icons::IconRef::from_static(presentation.icon));
+        }
+        let dropdown = if presentation.action == PrimaryAction::ParticleOptions {
             let mut dropdown = eui::Dropdown::new("");
             dropdown.set_placement(eui::DropdownPlacement::BottomLeft);
-            for &(key, label, _) in UI_CANVAS_SIZE_PRESETS {
-                let _ = dropdown.push(eui::MenuEntry::item(key, label));
+            dropdown.set_close_on_select(false);
+            dropdown.menu_mut().set_selectable(false);
+            for (option, key, label) in OverlayOption::ITEMS {
+                if matches!(
+                    option,
+                    OverlayOption::Emitters | OverlayOption::WhiteBackground
+                ) {
+                    dropdown.push(eui::MenuEntry::Divider).unwrap();
+                }
+                dropdown.push(eui::MenuEntry::item(key, label)).unwrap();
             }
-            dropdown
-        });
+            Some(dropdown)
+        } else {
+            (presentation.action == PrimaryAction::UiCanvasSize).then(|| {
+                let mut dropdown = eui::Dropdown::new("");
+                dropdown.set_placement(eui::DropdownPlacement::BottomLeft);
+                for &(key, label, _) in UI_CANVAS_SIZE_PRESETS {
+                    let _ = dropdown.push(eui::MenuEntry::item(key, label));
+                }
+                dropdown
+            })
+        };
         let mut result = Self {
             button,
             dropdown,
@@ -257,12 +302,22 @@ impl ActionButton {
             self.theme.palette.text
         };
         style.hover.background = self.theme.palette.elevated;
+        style.hover.text_color = style.normal.text_color;
+        style.focus.text_color = style.normal.text_color;
+        style.pressed.text_color = style.normal.text_color;
         style.disabled.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
         style.disabled.text_color = self.theme.palette.muted;
         self.button
             .set_enabled(self.presentation.visible && self.presentation.enabled);
         if let Some(dropdown) = &mut self.dropdown {
             dropdown.apply_theme(&self.theme);
+            if let Some(flags) = self.presentation.overlays {
+                for ((_, key, _), enabled) in OverlayOption::ITEMS.into_iter().zip(flags) {
+                    dropdown
+                        .menu_mut()
+                        .set_item_extra(key, enabled.then(|| "✓".into()));
+                }
+            }
             dropdown.set_disabled(!self.presentation.enabled);
             let dstyle = dropdown.style_mut();
             dstyle.popup_min_width = 188.;
@@ -292,7 +347,7 @@ impl ActionButton {
             });
     }
     fn description(&self) -> String {
-        if self.dropdown.is_some() {
+        if self.presentation.action == PrimaryAction::UiCanvasSize {
             format!("切换画布尺寸 · {}", self.presentation.label)
         } else {
             self.presentation.label.clone()
@@ -334,6 +389,24 @@ impl Widget for ActionButton {
             );
         }
         self.button.render(renderer);
+        if self.presentation.action == PrimaryAction::ParticleGuides {
+            let bounds = self.button.bounds();
+            let c = (bounds.min + bounds.max) * 0.5;
+            let scale = (bounds.size().x / 28.).min(1.);
+            let ink = if self.presentation.selected {
+                self.theme.palette.accent
+            } else {
+                self.theme.palette.text
+            };
+            let offset = Vec2::new(2.65, -2.65) * scale;
+            renderer.draw_circle(
+                c - offset,
+                5.3 * scale,
+                None,
+                Some(StrokeStyle::new(ink, 1.45 * scale)),
+            );
+            renderer.draw_circle(c + offset, 5.55 * scale, Some(ink), None);
+        }
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if let Some(dropdown) = &mut self.dropdown {
@@ -380,22 +453,24 @@ impl Widget for ActionButton {
             },
             layout_support: eui::LayoutSupport::Slot,
             activation_focus_policy: {
-
-        // The command decides whether to cancel, reject or retain an author buffer
-        // before transferring focus. Pointer/AX activation must not submit on blur.
-        eui::ActivationFocusPolicy::Preserve
-    
-},
+                // The command decides whether to cancel, reject or retain an author buffer
+                // before transferring focus. Pointer/AX activation must not submit on blur.
+                eui::ActivationFocusPolicy::Preserve
+            },
             enabled: self.button.is_enabled(),
             needs_frame: self.button.needs_frame(),
             ..eui::WidgetPolicy::DEFAULT
         }
     }
     fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
-        self.dropdown.is_some().then_some(self as &dyn eui::OverlayWidget)
+        self.dropdown
+            .is_some()
+            .then_some(self as &dyn eui::OverlayWidget)
     }
     fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
-        self.dropdown.is_some().then_some(self as &mut dyn eui::OverlayWidget)
+        self.dropdown
+            .is_some()
+            .then_some(self as &mut dyn eui::OverlayWidget)
     }
     fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
         Some(self)
@@ -668,13 +743,32 @@ impl TitlebarToolbar {
             .buttons
             .iter()
             .find(|b| b.id() == action.source && b.presentation.visible)?;
+        if button.presentation.action == PrimaryAction::ParticleOptions {
+            let (UiActionKind::Activated, UiActionValue::Text(key)) = (&action.kind, &action.value)
+            else {
+                return None;
+            };
+            return OverlayOption::ITEMS
+                .into_iter()
+                .find(|(_, k, _)| button.presentation.enabled && *k == key)
+                .map(|(option, _, _)| {
+                    (
+                        ToolbarCommand::ToggleOverlay(option),
+                        self.model.owner.clone(),
+                    )
+                });
+        }
         match (&action.kind, &action.value) {
             (UiActionKind::Activated, UiActionValue::Text(key))
                 if button.presentation.enabled
                     && button.presentation.action == PrimaryAction::UiCanvasSize =>
             {
-                canvas_size_preset_mode(key)
-                    .map(|mode| (ToolbarCommand::SetCanvasSize(mode), self.model.owner.clone()))
+                canvas_size_preset_mode(key).map(|mode| {
+                    (
+                        ToolbarCommand::SetCanvasSize(mode),
+                        self.model.owner.clone(),
+                    )
+                })
             }
             (UiActionKind::Activated, _) if button.presentation.enabled => Some((
                 ToolbarCommand::Primary(button.presentation.action),
@@ -792,6 +886,29 @@ impl Widget for TitlebarToolbar {
                 Rect::from_min_max(
                     Vec2::new(x, self.bounds.min.y + 6.),
                     Vec2::new(x + 1., self.bounds.max.y - 6.),
+                ),
+                Some(self.theme.palette.border),
+                None,
+            );
+        }
+        if let Some(pair) = self.buttons.windows(2).find(|pair| {
+            pair[0].presentation.action == PrimaryAction::ParticleGuides
+                && pair[1].presentation.action == PrimaryAction::ParticleOptions
+                && pair.iter().all(|b| b.presentation.visible)
+        }) {
+            let left = pair[0].bounds();
+            let right = pair[1].bounds();
+            renderer.draw_rounded_rect(
+                Rect::from_min_max(left.min, right.max),
+                CornerRadii::same(5.),
+                Some(self.theme.palette.field),
+                Some(StrokeStyle::new(self.theme.palette.border, 1.)),
+            );
+            let x = (left.max.x + right.min.x) * 0.5;
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(x, left.min.y + 4.),
+                    Vec2::new(x + 1., left.max.y - 4.),
                 ),
                 Some(self.theme.palette.border),
                 None,
@@ -1074,12 +1191,12 @@ impl eui::WidgetSurface for TitlebarToolbar {
         let show_preset = compact && extra > 0. && width >= desired + extra;
         let action_width = action_width + if show_preset { extra } else { 0. };
         let desired_status = status_slot_width(&self.model.status);
-        self.status_width =
-            if desired_status > 0. && width >= action_width + desired_status + 104. {
-                desired_status
-            } else {
-                0.
-            };
+        self.status_width = if desired_status > 0. && width >= action_width + desired_status + 104.
+        {
+            desired_status
+        } else {
+            0.
+        };
         self.name_width = (width - action_width - self.status_width - 12.).clamp(0., 160.);
         let mut x = bounds.min.x + self.name_width + if self.name_width > 0. { 12. } else { 0. };
         self.separators.clear();
@@ -1225,7 +1342,9 @@ fn shorten(text: &str, width: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::{BoundedSemanticsWidget, SemanticsAction, SemanticsActionRequest, UiRuntime, UiScene};
+    use eui::{
+        BoundedSemanticsWidget, SemanticsAction, SemanticsActionRequest, UiRuntime, UiScene,
+    };
 
     fn zoom_model() -> ToolbarModel {
         let mut model = model(0);
@@ -1311,6 +1430,7 @@ mod tests {
             enabled: true,
             selected: false,
             icon_only: action != PrimaryAction::UiPreview,
+            overlays: None,
             visible: true,
         })
         .collect();
@@ -1636,6 +1756,7 @@ mod tests {
                         enabled: true,
                         selected: surface == UiAuthorSurface::Logic,
                         icon_only: false,
+                        overlays: None,
                         visible: true,
                         group: ToolbarGroup::Runtime,
                     },
@@ -1706,11 +1827,40 @@ mod tests {
                 enabled: true,
                 selected: false,
                 icon_only: false,
+                overlays: None,
                 visible: true,
             })
             .collect(),
         }
     }
+    #[test]
+    fn particle_overlay_menu_refreshes_checks_without_closing_or_remounting() {
+        let mut model = model(1);
+        let item = &mut model.actions[0];
+        item.action = PrimaryAction::ParticleOptions;
+        item.overlays = Some([true; 8]);
+        let mut toolbar = TitlebarToolbar::new(model.clone());
+        let id = toolbar.buttons[0].id();
+        let dropdown = toolbar.buttons[0].dropdown.as_mut().unwrap();
+        dropdown.set_open(true);
+        assert_eq!(dropdown.menu().item_extra("floor"), Some("✓"));
+        for (option, key, _) in OverlayOption::ITEMS {
+            let action = UiAction::new(id, UiActionKind::Activated)
+                .with_value(UiActionValue::Text(key.into()));
+            assert_eq!(
+                toolbar.action(&action),
+                Some((ToolbarCommand::ToggleOverlay(option), model.owner.clone()))
+            );
+        }
+        model.actions[0].overlays.as_mut().unwrap()[1] = false;
+        toolbar.sync(model);
+        let dropdown = toolbar.buttons[0].dropdown.as_ref().unwrap();
+        assert!(dropdown.is_open());
+        assert_eq!(dropdown.id(), id);
+        assert_eq!(dropdown.menu().item_extra("floor"), None);
+        assert_eq!(dropdown.menu().item_extra("grid"), Some("✓"));
+    }
+
     #[test]
     fn canvas_preset_caption_is_inside_the_menu_button_when_space_permits() {
         let mut model = zoom_model();

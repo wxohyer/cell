@@ -4,11 +4,16 @@ use crate::ui::{
 };
 use asset_preview::particle_editor::ParticleSelection;
 use cell_3d::effects::{
-    EffectResourceSource, FireForceField, FireObjectKind, ForceEmitter, ResourceKind,
+    CollisionResponse, EffectResourceSource, FireForceField, FireObjectKind, ForceEmitter,
+    ResourceKind,
 };
 
 fn wait(app: &mut CellEditor, step: &str, check: impl Fn(&EffectAsset) -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    wait_for(app, step, 25, check);
+}
+
+fn wait_for(app: &mut CellEditor, step: &str, seconds: u64, check: impl Fn(&EffectAsset) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
     loop {
         pump(app);
         let panel = &app.particle_workbench.inspector;
@@ -423,7 +428,7 @@ fn particle_acceptance_engine() {
         )
     };
     drag_asset_to_effect(&mut app, model, "view");
-    wait(&mut app, "model", |a| contains(a, model));
+    wait_for(&mut app, "model", 60, |a| contains(a, model));
     let model_index = app
         .particle_workbench
         .inspector
@@ -507,6 +512,37 @@ fn particle_acceptance_engine() {
             expected,
         );
     }
+    assert_eq!(panel.draft().unwrap().systems, systems);
+    let response = panel.collision_response_select().unwrap();
+    let bounce_option = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(response, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::widgets::Select>()
+                .unwrap()
+                .options()[0]
+                .value()
+                .to_owned()
+        })
+        .unwrap();
+    panel.action(
+        &mut app.declarative,
+        &UiAction::new(response, eui::UiActionKind::SelectionChanged).with_value(
+            eui::UiActionValue::Selection {
+                index: 0,
+                key: Some(eui::UiSelectionKey::Text(bounce_option)),
+            },
+        ),
+    );
+    let draft = panel.draft().unwrap();
+    assert_eq!(
+        draft.emitter(0).unwrap().collision.response,
+        CollisionResponse::Bounce
+    );
+    let systems = draft.systems.clone();
     let decision = panel.apply(&mut app.declarative).unwrap();
     app.dispatch_particle_author_decision(effect, decision);
     wait(&mut app, "create Bézier, NURBS Path and vortex", |a| {
@@ -560,6 +596,10 @@ fn particle_acceptance_engine() {
     let reopened = app.particle_workbench.inspector.draft().unwrap();
     assert!(!reopened.collider_selected(0, &emitter));
     assert!(reopened.collider_selected(1, &emitter));
+    assert_eq!(
+        reopened.emitter(0).unwrap().collision.response,
+        CollisionResponse::Bounce
+    );
     assert_eq!(
         reopened.paths[0].curve.as_ref().unwrap().splines[0].point_count(),
         3

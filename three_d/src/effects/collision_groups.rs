@@ -147,6 +147,13 @@ impl Solid {
         let d = self
             .local
             .transform_vector(std::array::from_fn(|i| end[i] - start[i]));
+        // The final, fractional lifetime step may end on a face to within a
+        // few ulps. Bound the tolerance in unit space even for very fast rays.
+        let speed = d.into_iter().map(f64::abs).fold(0., f64::max);
+        if speed == 0. {
+            return None;
+        }
+        let limit = 1. + 1e-12 / speed;
         if self.sphere {
             let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
             let b = dot(p, d);
@@ -156,9 +163,9 @@ impl Solid {
                 return None;
             }
             let t = c / (-b + disc.sqrt());
-            return (t <= 1.).then_some(t);
+            return (t <= limit).then_some(t.min(1.));
         }
-        let (mut near, mut far) = (f64::NEG_INFINITY, 1_f64);
+        let (mut near, mut far) = (f64::NEG_INFINITY, limit);
         for i in 0..3 {
             if d[i] == 0. {
                 if p[i].abs() > 1. {
@@ -174,19 +181,102 @@ impl Solid {
                 return None;
             }
         }
-        (near >= 0.).then_some(near)
+        (near >= 0.).then_some(near.min(1.))
     }
 }
 
-pub(super) fn contact(solids: &[Solid], start: [f64; 3], end: [f64; 3]) -> Option<(f64, [f64; 3])> {
-    let t = solids
+type Point = [f64; 3];
+
+struct Contact {
+    t: f64,
+    point: Point,
+    normal: Point,
+}
+
+fn contact(solids: &[Solid], start: Point, end: Point) -> Option<Contact> {
+    let (t, solid) = solids
         .iter()
-        .filter_map(|s| s.entry(start, end))
-        .min_by(f64::total_cmp)?;
-    Some((
+        .filter_map(|s| Some((s.entry(start, end)?, s)))
+        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+    let point = std::array::from_fn(|i| start[i] + (end[i] - start[i]) * t);
+    let mut local = solid.local.transform_point(point);
+    if !solid.sphere {
+        let axis = (0..3)
+            .max_by(|&a, &b| local[a].abs().total_cmp(&local[b].abs()))
+            .unwrap();
+        let sign = local[axis].signum();
+        local = [0.; 3];
+        local[axis] = sign;
+    }
+    // Normals transform by the transpose of world-to-unit, including box aspect ratio.
+    let columns = solid.local.columns();
+    let n: Point = std::array::from_fn(|i| evaluate::dot(columns[i], local));
+    let length = evaluate::dot(n, n).sqrt();
+    Some(Contact {
         t,
-        std::array::from_fn(|i| start[i] + (end[i] - start[i]) * t),
-    ))
+        point,
+        normal: n.map(|x| x / length),
+    })
+}
+
+/// Reconstruct from fixed lifetime knots, so random seeks and trail samples
+/// see exactly the same impulses. Velocity is displacement per knot interval.
+pub(super) fn sample_motion(
+    solids: &[Solid],
+    settings: ParticleCollision,
+    u: f64,
+    free: impl Fn(f64) -> Point,
+) -> Option<Point> {
+    const STEPS: usize = 16;
+    let mut base = free(0.);
+    let mut position = base;
+    let mut impulse = [0.; 3];
+    let mut collided = false;
+    let mut hits_left = 16;
+    for step in 0..STEPS {
+        let next = free((step + 1) as f64 / STEPS as f64);
+        let delta: Point = std::array::from_fn(|i| next[i] - base[i]);
+        let mut velocity: Point = std::array::from_fn(|i| delta[i] + impulse[i]);
+        let span = (u * STEPS as f64 - step as f64).min(1.);
+        let mut remaining = span;
+        while remaining > 0. {
+            let end = std::array::from_fn(|i| position[i] + velocity[i] * remaining);
+            let Some(hit) = contact(solids, position, end) else {
+                position = end;
+                break;
+            };
+            match settings.response {
+                CollisionResponse::Destroy => return None,
+                CollisionResponse::Stick => return Some(hit.point),
+                _ if hits_left == 0 => return Some(hit.point),
+                _ => {}
+            }
+            hits_left -= 1;
+            collided = true;
+            let bounce = if settings.response == CollisionResponse::Bounce {
+                settings.restitution
+            } else {
+                0.
+            };
+            let vn = evaluate::dot(velocity, hit.normal);
+            velocity = std::array::from_fn(|i| {
+                let normal = vn * hit.normal[i];
+                (velocity[i] - normal) * (1. - settings.friction) - normal * bounce
+            });
+            impulse = std::array::from_fn(|i| velocity[i] - delta[i]);
+            // Keep the next sweep outside, including grazing contacts on a rotated face.
+            position = std::array::from_fn(|i| hit.point[i] + hit.normal[i] * 1e-9);
+            remaining *= 1. - hit.t;
+        }
+        if span < 1. {
+            break;
+        }
+        base = next;
+        if !collided {
+            position = base;
+        }
+    }
+    Some(if collided { position } else { free(u) })
 }
 
 #[cfg(test)]
@@ -218,7 +308,7 @@ mod tests {
             shape: FireColliderShape::Sphere { radius: 1. },
         });
         for pair in [[sphere, thin], [thin, sphere]] {
-            let (_, p) = contact(&pair, [0.; 3], [100., 0., 0.]).unwrap();
+            let p = contact(&pair, [0.; 3], [100., 0., 0.]).unwrap().point;
             assert!((p[0] - 1.99).abs() < 1e-6);
         }
         assert!(sphere.entry([5., 0., 0.], [7., 0., 0.]).is_none());
@@ -267,6 +357,101 @@ mod tests {
             c.enabled = false
         }
         assert_eq!(frame(&a), before);
+    }
+
+    #[test]
+    fn responses_preserve_the_remaining_time_and_change_only_the_expected_velocity() {
+        let wall = Solid::new(FireCollider {
+            position: [1.5, 0., 0.],
+            rotation: [0.; 3],
+            shape: FireColliderShape::Box {
+                size: [1., 20., 20.],
+            },
+        });
+        let sample = |response, restitution, friction, u| {
+            sample_motion(
+                &[wall],
+                ParticleCollision {
+                    response,
+                    restitution,
+                    friction,
+                },
+                u,
+                |t| [4. * t, 2. * t, 0.],
+            )
+        };
+        use CollisionResponse::*;
+        for (mode, r, f, x, y) in [
+            (Stick, 1., 0., 1., 0.5),
+            (Slide, 1., 0., 1., 2.),
+            (Slide, 0., 1., 1., 0.5),
+            (Bounce, 0.5, 0.25, -0.5, 1.625),
+            (Bounce, 1., 1., -2., 0.5),
+            (Bounce, 0., 0., 1., 2.),
+        ] {
+            let p = sample(mode, r, f, 1.).unwrap();
+            assert!(
+                (p[0] - x).abs() < 1e-7 && (p[1] - y).abs() < 1e-7,
+                "{mode:?} {p:?}"
+            );
+        }
+        assert!(sample(Destroy, 0., 0., 0.25).is_none());
+        assert_eq!(sample(Destroy, 0., 0., 0.125), Some([0.5, 0.25, 0.]));
+    }
+
+    #[test]
+    fn bounce_can_reach_a_second_solid_within_the_same_step() {
+        let ball = |x| {
+            Solid::new(FireCollider {
+                position: [x, 0., 0.],
+                rotation: [0.; 3],
+                shape: FireColliderShape::Sphere { radius: 0.5 },
+            })
+        };
+        let settings = ParticleCollision {
+            response: CollisionResponse::Bounce,
+            restitution: 1.,
+            friction: 0.,
+        };
+        let sample = |u| {
+            sample_motion(&[ball(1.5), ball(-1.5)], settings, u, |t| [64. * t, 0., 0.]).unwrap()[0]
+        };
+        assert!(sample(0.0625).abs() < 1e-7);
+        assert!((sample(0.03125)).abs() < 1e-7);
+        assert!(sample(0.0625).abs() < 1e-7);
+    }
+
+    #[test]
+    fn destroy_removes_draws_only_from_bound_emitter() {
+        let mut a = ops::ParticlePreset::Fountain.build("destroy");
+        let e = a.emitter_mut(0).unwrap();
+        e.transform = EffectTransform::default();
+        e.motion = Motion::Ballistic {
+            speed: [10.; 2],
+            cone_degrees: 0.,
+            acceleration: [0.; 3],
+        };
+        e.collision.response = CollisionResponse::Destroy;
+        let id = e.id.clone();
+        ops::duplicate_emitter(&mut a, 0).unwrap();
+        ops::add_collider(&mut a, true).unwrap();
+        let FireObjectKind::Collider(c) = &mut a.colliders[0].kind else {
+            unreachable!()
+        };
+        c.position = [0., 0., 1.5];
+        let before = frame(&a);
+        a.set_collider_selected(0, ForceEmitter::Particle(id.clone()), true)
+            .unwrap();
+        let after = frame(&a);
+        assert!(after.particles.len() < before.particles.len());
+        assert_eq!(
+            after.particles,
+            before
+                .particles
+                .into_iter()
+                .filter(|p| p.id.emitter != id || p.position[2] < 1.)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]

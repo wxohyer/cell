@@ -640,3 +640,79 @@ fn delete_resource_guards_both_surface_slots() {
     assert!(ops::delete_resource(&mut effect, index).is_err());
     assert_eq!(effect, before);
 }
+
+#[test]
+fn particle_collision_defaults_preserve_legacy_emitters_and_partial_config() {
+    let effect = asset();
+    let emitter = effect.emitter(0).unwrap();
+    assert_eq!(
+        emitter.collision,
+        ParticleCollision {
+            response: CollisionResponse::Stick,
+            restitution: 0.5,
+            friction: 0.2
+        }
+    );
+    let mut json = serde_json::to_value(emitter).unwrap();
+    assert!(json.get("collision").is_none());
+    json["collision"] = serde_json::json!({"response":"bounce"});
+    let edited: Emitter = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(
+        edited.collision,
+        ParticleCollision {
+            response: CollisionResponse::Bounce,
+            ..Default::default()
+        }
+    );
+    for invalid in [
+        serde_json::Value::Null,
+        serde_json::json!({"response":"unknown"}),
+        serde_json::json!({"friction":null}),
+        serde_json::json!({"extra":false}),
+    ] {
+        json["collision"] = invalid;
+        assert!(serde_json::from_value::<Emitter>(json.clone()).is_err());
+    }
+}
+
+#[test]
+fn particle_collision_round_trip_and_diff_only_the_edited_emitter() {
+    let original = ops::ParticlePreset::Fountain.build("collision");
+    let id = original.emitter(0).unwrap().id.as_str().to_owned();
+    for (response, label) in [
+        (CollisionResponse::Stick, "stick"),
+        (CollisionResponse::Bounce, "bounce"),
+        (CollisionResponse::Slide, "slide"),
+        (CollisionResponse::Destroy, "destroy"),
+    ] {
+        let mut changed = original.clone();
+        changed.emitter_mut(0).unwrap().collision = ParticleCollision {
+            response,
+            restitution: 1.,
+            friction: 0.,
+        };
+        changed.validate_committed().unwrap();
+        let diff = diff_effect_assets(&original, &changed);
+        assert_eq!(diff.emitters_modified, std::slice::from_ref(&id));
+        assert!(!diff.colliders_changed && !diff.systems_changed);
+        let json = serde_json::to_value(changed.emitter(0).unwrap()).unwrap();
+        assert_eq!(json["collision"]["response"], label);
+        let doc = AssetDocument::new(AssetData::Effect(changed));
+        assert_eq!(doc, AssetDocument::decode(&doc.encode().unwrap()).unwrap());
+    }
+}
+
+#[test]
+fn particle_collision_rejects_invalid_coefficients_even_without_bindings() {
+    let mut effect = ops::ParticlePreset::Fountain.build("collision");
+    for value in [-0.01, 1.01, f64::INFINITY, f64::NAN] {
+        for (restitution, friction) in [(value, 0.2), (0.5, value)] {
+            effect.emitter_mut(0).unwrap().collision = ParticleCollision {
+                restitution,
+                friction,
+                ..Default::default()
+            };
+            assert!(effect.validate().is_err());
+        }
+    }
+}

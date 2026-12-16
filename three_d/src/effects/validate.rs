@@ -214,6 +214,10 @@ impl EffectAsset {
             e.transform.validate()?;
             self.window(e.window)?;
             require(
+                range(e.collision.restitution, 0., 1.) && range(e.collision.friction, 0., 1.),
+                "particle collision restitution and friction must be in [0, 1]",
+            )?;
+            require(
                 e.rate_per_second <= 4096 && e.bursts.len() <= 16,
                 "effect emission range",
             )?;

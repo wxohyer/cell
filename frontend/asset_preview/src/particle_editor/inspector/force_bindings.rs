@@ -1,6 +1,67 @@
 //! 发射器按当前选择反查独立力场和碰撞体。
 use super::*;
-use cell_3d::effects::{FireObjectKind, ForceEmitter, MAX_EFFECT_COLLIDERS, MAX_EFFECT_FORCES};
+use cell_3d::effects::{
+    CollisionResponse, FireObjectKind, ForceEmitter, MAX_EFFECT_COLLIDERS, MAX_EFFECT_FORCES,
+};
+
+const RESPONSES: [(CollisionResponse, &str); 4] = [
+    (CollisionResponse::Bounce, "反弹"),
+    (CollisionResponse::Slide, "滑动"),
+    (CollisionResponse::Stick, "停留"),
+    (CollisionResponse::Destroy, "销毁"),
+];
+
+struct CollisionControls {
+    section: WidgetId,
+    response: WidgetId,
+}
+
+impl CollisionControls {
+    fn new(body: &mut eui::VBox, numbers: &mut Vec<(FieldSpec, WidgetId)>) -> Self {
+        let mut group = inspector_vbox();
+        let response = add_select_row(&mut group, "碰撞响应");
+        for (label, field) in [
+            ("反弹系数", NumField::Restitution),
+            ("摩擦系数", NumField::Friction),
+        ] {
+            add_num_row(
+                &mut group,
+                numbers,
+                label,
+                fspec(field, 0., 1., 0.01, false),
+                None,
+            );
+        }
+        Self {
+            section: push_vis(body, Box::new(group), false),
+            response,
+        }
+    }
+    fn refresh(&self, scene: &mut eui::UiScene, inspector: &ParticleInspector) {
+        let Some(response) = inspector.collision_response() else {
+            set_vis(scene, self.section, false);
+            return;
+        };
+        set_vis(scene, self.section, true);
+        let generation = inspector.option_generation;
+        let options = RESPONSES
+            .iter()
+            .enumerate()
+            .map(|(i, (_, label))| eui::SelectOption::new(format!("{generation}:{i}"), *label))
+            .collect();
+        let selected = RESPONSES
+            .iter()
+            .position(|&(value, _)| value == response)
+            .map(|i| format!("{generation}:{i}"));
+        set_select(
+            scene,
+            self.response,
+            options,
+            selected.as_deref(),
+            inspector.is_writable(),
+        );
+    }
+}
 
 fn emitter(asset: &EffectAsset, selection: &ParticleSelection) -> Option<(ForceEmitter, bool)> {
     match *selection {
@@ -35,16 +96,23 @@ pub(super) struct BindingList {
     kind: BindingKind,
     section: WidgetId,
     hint: WidgetId,
+    collision: Option<CollisionControls>,
     rows: Vec<(WidgetId, WidgetId)>,
 }
 
 impl BindingList {
-    pub(super) fn new(root: &mut eui::VBox, kind: BindingKind) -> Self {
+    pub(super) fn new(
+        root: &mut eui::VBox,
+        kind: BindingKind,
+        numbers: &mut Vec<(FieldSpec, WidgetId)>,
+    ) -> Self {
         let (key, title, limit) = match kind {
             BindingKind::Force => ("force_bindings", "作用力场", MAX_EFFECT_FORCES),
             BindingKind::Collider => ("collider_bindings", "碰撞体", MAX_EFFECT_COLLIDERS),
         };
         let mut body = inspector_vbox();
+        let collision = matches!(kind, BindingKind::Collider)
+            .then(|| CollisionControls::new(&mut body, numbers));
         let hint = body.push(inspector_note_label(""));
         let rows = (0..limit)
             .map(|_| {
@@ -66,8 +134,15 @@ impl BindingList {
             kind,
             section,
             hint,
+            collision,
             rows,
         }
+    }
+
+    pub(super) fn owns_response(&self, source: WidgetId) -> bool {
+        self.collision
+            .as_ref()
+            .is_some_and(|c| c.response == source)
     }
 
     pub(super) fn index(&self, source: WidgetId) -> Option<usize> {
@@ -87,6 +162,9 @@ impl BindingList {
             return;
         };
         set_vis(scene, self.section, true);
+        if let Some(controls) = &self.collision {
+            controls.refresh(scene, inspector);
+        }
         set_label(
             scene,
             self.hint,
@@ -135,6 +213,48 @@ impl BindingList {
 }
 
 impl ParticleInspector {
+    fn collision_response(&self) -> Option<CollisionResponse> {
+        let ParticleSelection::Emitter(index) = self.selected else {
+            return None;
+        };
+        Some(self.draft.as_ref()?.emitter(index)?.collision.response)
+    }
+
+    pub fn collision_response_select(&self) -> Option<WidgetId> {
+        self.collision_response()?;
+        Some(self.systems.collider_bindings.collision.as_ref()?.response)
+    }
+
+    pub(super) fn number_applicable(&self, field: NumField) -> bool {
+        match field {
+            NumField::Restitution => self.collision_response() == Some(CollisionResponse::Bounce),
+            NumField::Friction => matches!(
+                self.collision_response(),
+                Some(CollisionResponse::Bounce | CollisionResponse::Slide)
+            ),
+            _ => true,
+        }
+    }
+
+    pub(super) fn change_collision_response(&mut self, ui: &mut DeclarativeUi, action: &UiAction) {
+        let ParticleSelection::Emitter(index) = self.selected else {
+            return;
+        };
+        let Some(&(response, _)) = system_panel::selection_index(action, self.option_generation)
+            .and_then(|i| RESPONSES.get(i))
+        else {
+            return;
+        };
+        if self.editing.is_some() || self.collision_response() == Some(response) {
+            return;
+        }
+        if let Some(emitter) = self.draft.as_mut().and_then(|a| a.emitter_mut(index)) {
+            emitter.collision.response = response;
+            self.mark_dirty();
+            self.refresh(ui);
+        }
+    }
+
     /// 返回当前发射器上的力场复选框，供宿主定位与交互验收。
     pub fn force_checkbox(&self, index: usize) -> Option<WidgetId> {
         let asset = self.draft.as_ref()?;

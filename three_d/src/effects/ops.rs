@@ -439,6 +439,7 @@ pub fn add_system_emitter(asset: &mut EffectAsset, system_index: usize) -> Resul
         .and_then(EffectSystem::particles_mut)
         .ok_or("请选择粒子系统")?;
     system.emitters.push(Emitter {
+        collision: ParticleCollision::default(),
         id,
         anchor,
         transform: EffectTransform::default(),
@@ -1027,6 +1028,7 @@ impl ParticlePreset {
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
+                    collision: ParticleCollision::default(),
                     id: LocalId::new("water_jet").unwrap(),
                     anchor: origin,
                     transform: EffectTransform::default(),
@@ -1093,6 +1095,7 @@ impl ParticlePreset {
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
+                    collision: ParticleCollision::default(),
                     id: LocalId::new("sparks").unwrap(),
                     anchor: origin,
                     transform: EffectTransform::default(),
@@ -1183,6 +1186,7 @@ impl ParticlePreset {
                     }],
                     wind: Default::default(),
                     systems: vec![EffectSystem::initial_particles(vec![Emitter {
+                        collision: ParticleCollision::default(),
                         id: LocalId::new("orbit_stars").unwrap(),
                         anchor: origin,
                         transform: EffectTransform::default(),
@@ -1250,6 +1254,7 @@ impl ParticlePreset {
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
+                    collision: ParticleCollision::default(),
                     id: LocalId::new("smoke_plume").unwrap(),
                     anchor: origin,
                     transform: EffectTransform::default(),
@@ -1324,6 +1329,7 @@ impl ParticlePreset {
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
+                    collision: ParticleCollision::default(),
                     id: LocalId::new("snow_flakes").unwrap(),
                     anchor: origin,
                     transform: EffectTransform::default(),
@@ -1399,6 +1405,7 @@ impl ParticlePreset {
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![
                     Emitter {
+                        collision: ParticleCollision::default(),
                         id: LocalId::new("pulse_ring").unwrap(),
                         anchor: origin.clone(),
                         transform: EffectTransform::default(),
@@ -1440,6 +1447,7 @@ impl ParticlePreset {
                         ],
                     },
                     Emitter {
+                        collision: ParticleCollision::default(),
                         id: LocalId::new("core_flash").unwrap(),
                         anchor: origin,
                         transform: EffectTransform::default(),

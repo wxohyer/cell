@@ -229,6 +229,41 @@ pub struct CurveKey<T> {
 pub enum ParticleSpace {
     AnchorLocal,
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CollisionResponse {
+    #[default]
+    Stick,
+    Bounce,
+    Slide,
+    Destroy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ParticleCollision {
+    pub response: CollisionResponse,
+    pub restitution: f64,
+    pub friction: f64,
+}
+
+impl Default for ParticleCollision {
+    fn default() -> Self {
+        Self {
+            response: CollisionResponse::Stick,
+            restitution: 0.5,
+            friction: 0.2,
+        }
+    }
+}
+
+impl ParticleCollision {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Emitter {
@@ -241,6 +276,8 @@ pub struct Emitter {
     pub bursts: Vec<Burst>,
     pub lifetime_ticks: [u32; 2],
     pub motion: Motion,
+    #[serde(default, skip_serializing_if = "ParticleCollision::is_default")]
+    pub collision: ParticleCollision,
     pub output: EffectOutput,
     pub size_over_life: Vec<CurveKey<f64>>,
     pub color_over_life: Vec<CurveKey<[f64; 4]>>,

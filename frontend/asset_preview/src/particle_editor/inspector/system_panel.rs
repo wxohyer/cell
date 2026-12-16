@@ -340,10 +340,15 @@ impl SystemPanel {
         b.collider(root);
         Self {
             common,
-            bindings: force_bindings::BindingList::new(root, force_bindings::BindingKind::Force),
+            bindings: force_bindings::BindingList::new(
+                root,
+                force_bindings::BindingKind::Force,
+                b.numbers,
+            ),
             collider_bindings: force_bindings::BindingList::new(
                 root,
                 force_bindings::BindingKind::Collider,
+                b.numbers,
             ),
             fluid,
             order,
@@ -374,6 +379,7 @@ impl SystemPanel {
         ]
         .contains(&source)
             || self.bindings.index(source).is_some()
+            || self.collider_bindings.owns_response(source)
             || self.collider_bindings.index(source).is_some()
             || self.fluid.owns(source)
             || self.controls.iter().any(|&(_, id)| id == source)
@@ -962,6 +968,10 @@ impl ParticleInspector {
     }
 
     pub(super) fn system_action(&mut self, ui: &mut DeclarativeUi, action: &UiAction) {
+        if self.systems.collider_bindings.owns_response(action.source) {
+            self.change_collision_response(ui, action);
+            return;
+        }
         if let Some(index) = self.systems.bindings.index(action.source) {
             self.toggle_binding(ui, force_bindings::BindingKind::Force, index, action);
             return;

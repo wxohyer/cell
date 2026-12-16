@@ -415,6 +415,7 @@ impl EffectProgram {
                 lifetime_ticks: effective_lifetime,
                 matrix,
                 wind: effective_wind,
+                collision: e.collision,
                 solids: self.solids.get(&e.id).cloned(),
                 forces: self.forces.get(&e.id).cloned(),
                 motion: effective_motion,
@@ -678,7 +679,9 @@ impl EffectProgram {
         let scale = (0..3)
             .map(|i| matrix[i][0].hypot(matrix[i][1]).hypot(matrix[i][2]))
             .fold(0., f64::max);
-        let position = track.sample(kind, index, effective_age, u);
+        let Some(position) = track.sample(kind, index, effective_age, u) else {
+            return;
+        };
         frame.particles.push(ParticleDraw {
             id: ParticleId {
                 emitter: e.id.clone(),
@@ -703,6 +706,7 @@ pub struct ParticleTrack {
     lifetime_ticks: [u32; 2],
     matrix: [[f64; 4]; 4],
     wind: EffectWind,
+    collision: ParticleCollision,
     solids: Option<Arc<[collision_groups::Solid]>>,
     forces: Option<Arc<[FireForceField]>>,
     motion: Motion,
@@ -723,31 +727,23 @@ impl ParticleTrack {
         if id.emitter != self.emitter || !(0.0..lifetime).contains(&age) {
             return None;
         }
-        Some(self.sample(id.kind, id.index, age, age / lifetime))
+        self.sample(id.kind, id.index, age, age / lifetime)
     }
 
-    fn sample(&self, kind: u8, index: u32, age: f64, u: f64) -> [f64; 3] {
+    fn sample(&self, kind: u8, index: u32, age: f64, u: f64) -> Option<[f64; 3]> {
         let Some(solids) = &self.solids else {
-            return self.free_position(kind, index, age, u);
+            return Some(self.free_position(kind, index, age, u));
         };
-        // Fixed lifetime knots keep contacts stable across seeks and trail samples.
-        // Sweep each chord, including thin obstacles between adjacent knots.
         let lifetime = f64::from(self.lifetime(kind, index));
-        let mut start = self.free_position(kind, index, 0., 0.);
-        for step in 1..=16 {
-            let fraction = f64::from(step) / 16.;
-            let end = self.free_position(kind, index, lifetime * fraction, fraction);
-            if let Some((t, hit)) = collision_groups::contact(solids, start, end)
-                && f64::from(step - 1) + t <= u * 16.
-            {
-                return hit;
-            }
-            if fraction >= u {
-                break;
-            }
-            start = end;
-        }
-        self.free_position(kind, index, age, u)
+        collision_groups::sample_motion(solids, self.collision, u, |fraction| {
+            // Preserve the exact input age before contact, without a divide/multiply round trip.
+            let tick = if fraction == u {
+                age
+            } else {
+                lifetime * fraction
+            };
+            self.free_position(kind, index, tick, fraction)
+        })
     }
 
     fn free_position(&self, kind: u8, index: u32, age: f64, u: f64) -> [f64; 3] {

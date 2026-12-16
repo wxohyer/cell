@@ -644,9 +644,35 @@
         }
       ]
     },
+    "particleCollision": {
+      "type": "object",
+      "properties": {
+        "response": {
+          "type": "string",
+          "enum": ["stick", "bounce", "slide", "destroy"],
+          "default": "stick"
+        },
+        "restitution": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.5
+        },
+        "friction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.2
+        }
+      },
+      "additionalProperties": false
+    },
     "emitter": {
       "type": "object",
       "properties": {
+        "collision": {
+          "$ref": "#/$defs/particleCollision"
+        },
         "id": {
           "$ref": "#/$defs/localId"
         },

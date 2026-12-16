@@ -907,3 +907,99 @@ fn delete_in_curve_edit_mode_removes_only_one_vertex_and_preserves_minimum() {
     assert!(panel.draft().unwrap().paths.is_empty());
     assert_eq!(panel.selected(), &ParticleSelection::CurveFolder);
 }
+
+#[test]
+fn particle_collision_response_gates_coefficients_and_preserves_draft_history() {
+    use NumField::{Friction, Restitution};
+    use cell_3d::effects::{CollisionResponse::*, ParticleCollision};
+    let (mut ui, mut panel) = inspector();
+    assert!(panel.create_collider(&mut ui, false));
+    panel.set_selected(&mut ui, ParticleSelection::Emitter(0));
+    let id = panel.collision_response_select().unwrap();
+    let mode = |ui: &mut DeclarativeUi, panel: &mut ParticleInspector, index| {
+        let event = option(panel, id, index);
+        panel.action(ui, &event);
+    };
+    let enabled = |ui: &DeclarativeUi, panel: &ParticleInspector| {
+        [Restitution, Friction].map(|field| {
+            ui.runtime()
+                .scene()
+                .with_widget(panel.number_widget(field), |w| {
+                    w.as_any()
+                        .downcast_ref::<eui::InputNumber>()
+                        .unwrap()
+                        .is_enabled()
+                })
+                .unwrap()
+        })
+    };
+    let edit = |ui: &mut DeclarativeUi, panel: &mut ParticleInspector, field, value| {
+        let source = panel.number_widget(field);
+        panel.action(ui, &UiAction::new(source, UiActionKind::EditStarted));
+        panel.action(
+            ui,
+            &UiAction::new(source, UiActionKind::EditConfirmed)
+                .with_value(UiActionValue::Number(value)),
+        );
+    };
+    let current = |panel: &ParticleInspector| panel.draft().unwrap().emitter(0).unwrap().collision;
+    assert_eq!(
+        current(&panel),
+        ParticleCollision {
+            response: Stick,
+            restitution: 0.5,
+            friction: 0.2
+        }
+    );
+    assert_eq!(enabled(&ui, &panel), [false, false]);
+    let stale = option(&panel, id, 3);
+    mode(&mut ui, &mut panel, 0);
+    panel.action(&mut ui, &stale);
+    assert_eq!(current(&panel).response, Bounce);
+    assert_eq!(enabled(&ui, &panel), [true, true]);
+    edit(&mut ui, &mut panel, Restitution, 1.);
+    edit(&mut ui, &mut panel, Friction, 0.);
+    edit(&mut ui, &mut panel, Restitution, 1.01);
+    edit(&mut ui, &mut panel, Friction, -0.01);
+    assert_eq!(
+        current(&panel),
+        ParticleCollision {
+            response: Bounce,
+            restitution: 1.,
+            friction: 0.
+        }
+    );
+    mode(&mut ui, &mut panel, 1);
+    assert_eq!(enabled(&ui, &panel), [false, true]);
+    edit(&mut ui, &mut panel, Restitution, 0.1);
+    edit(&mut ui, &mut panel, Friction, 0.75);
+    let slide = ParticleCollision {
+        response: Slide,
+        restitution: 1.,
+        friction: 0.75,
+    };
+    assert_eq!(current(&panel), slide);
+    mode(&mut ui, &mut panel, 3);
+    assert_eq!(enabled(&ui, &panel), [false, false]);
+    edit(&mut ui, &mut panel, Friction, 0.5);
+    assert_eq!(
+        current(&panel),
+        ParticleCollision {
+            response: Destroy,
+            ..slide
+        }
+    );
+    assert!(panel.undo(&mut ui));
+    assert_eq!(current(&panel), slide);
+    assert!(panel.undo(&mut ui));
+    assert_eq!(current(&panel).friction, 0.);
+    assert!(panel.redo(&mut ui));
+    assert_eq!(current(&panel), slide);
+    let doc = AssetDocument::new(AssetData::Effect(panel.draft().unwrap().clone()));
+    assert_eq!(AssetDocument::decode(&doc.encode().unwrap()).unwrap(), doc);
+    assert!(panel.add_system(&mut ui, ops::SystemTemplate::FireSimulation));
+    panel.set_selected(&mut ui, ParticleSelection::FireObject(1, 0));
+    assert!(panel.collision_response_select().is_none());
+    mode(&mut ui, &mut panel, 2);
+    assert_eq!(current(&panel), slide);
+}

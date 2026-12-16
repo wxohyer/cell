@@ -82,6 +82,7 @@ fn default_effect_document() -> AssetDocument {
         paths: Vec::new(),
         wind: Default::default(),
         systems: vec![EffectSystem::initial_particles(vec![Emitter {
+            collision: ParticleCollision::default(),
             id: emitter_id,
             anchor: anchor_id,
             transform: EffectTransform::default(),

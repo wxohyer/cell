@@ -45,6 +45,8 @@ pub(crate) enum NumField {
     EmitWinStart,
     EmitWinEnd,
     EmitRate,
+    Restitution,
+    Friction,
     EmitLifeMin,
     EmitLifeMax,
     EmitTx,
@@ -1941,7 +1943,9 @@ impl ParticleInspector {
         let baseline = self.baseline.as_ref()?;
         let key = (action.source, baseline.version, baseline.lease);
         if action.kind == UiActionKind::EditStarted {
-            if self.read_number(self.numbers[pos].0.field).is_none() {
+            if !self.number_applicable(self.numbers[pos].0.field)
+                || self.read_number(self.numbers[pos].0.field).is_none()
+            {
                 return Some(EffectAuthorDecision::Updated);
             }
             self.editing = Some(key);
@@ -2253,6 +2257,8 @@ impl ParticleInspector {
             NumField::EmitWinStart
             | NumField::EmitWinEnd
             | NumField::EmitRate
+            | NumField::Restitution
+            | NumField::Friction
             | NumField::EmitLifeMin
             | NumField::EmitLifeMax
             | NumField::EmitTx
@@ -2281,6 +2287,8 @@ impl ParticleInspector {
                     NumField::EmitWinStart => Some(f64::from(e.window[0])),
                     NumField::EmitWinEnd => Some(f64::from(e.window[1])),
                     NumField::EmitRate => Some(f64::from(e.rate_per_second)),
+                    NumField::Restitution => Some(e.collision.restitution),
+                    NumField::Friction => Some(e.collision.friction),
                     NumField::EmitLifeMin => Some(f64::from(e.lifetime_ticks[0])),
                     NumField::EmitLifeMax => Some(f64::from(e.lifetime_ticks[1])),
                     NumField::EmitTx => Some(e.transform.translation[0]),
@@ -2432,6 +2440,9 @@ impl ParticleInspector {
     }
 
     fn write_number(&mut self, field: NumField, value: f64) -> Result<bool, String> {
+        if !self.number_applicable(field) {
+            return Ok(false);
+        }
         let Some(d) = self.draft.as_mut() else {
             return Ok(false);
         };
@@ -2492,6 +2503,8 @@ impl ParticleInspector {
             NumField::EmitWinStart
             | NumField::EmitWinEnd
             | NumField::EmitRate
+            | NumField::Restitution
+            | NumField::Friction
             | NumField::EmitLifeMin
             | NumField::EmitLifeMax
             | NumField::EmitTx
@@ -2526,6 +2539,19 @@ impl ParticleInspector {
                     NumField::EmitWinEnd => {
                         e.window[1] = value as u32;
                         Ok(true)
+                    }
+                    NumField::Restitution | NumField::Friction => {
+                        if !(0. ..=1.).contains(&value) {
+                            return Err("碰撞系数应在 0 到 1 之间".into());
+                        }
+                        let slot = if field == NumField::Restitution {
+                            &mut e.collision.restitution
+                        } else {
+                            &mut e.collision.friction
+                        };
+                        let changed = *slot != value;
+                        *slot = value;
+                        Ok(changed)
                     }
                     NumField::EmitRate => {
                         e.rate_per_second = value as u32;
@@ -3296,7 +3322,7 @@ impl ParticleInspector {
                 if !input.has_unconfirmed_edit() {
                     input.set_value(val.unwrap_or(0.));
                 }
-                input.set_enabled(enabled && val.is_some());
+                input.set_enabled(enabled && val.is_some() && self.number_applicable(spec.field));
             });
         }
 

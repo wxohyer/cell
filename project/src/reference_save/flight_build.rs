@@ -413,8 +413,7 @@ impl ReferenceSaveFlight {
                 )?,
             "Save tail preserves M paths",
         )?;
-        let selected_resource_catalog_ref = paths.selected.clone();
-        let selected_resource_catalog = selected_resource_catalog_ref.clone();
+        let selected_resource_catalog = paths.selected.clone();
         let selected_resource_catalog_value: db::ResourceCatalog = refs::read_mixed(
             storage,
             &objects,
@@ -545,18 +544,12 @@ impl ReferenceSaveFlight {
         }
         let folders = live.runtime.folders.clone();
         let folders_ref = live.runtime.folders_ref.clone();
-        let selected_folders =
-            if live.runtime.selected_folders.is_some() || binding.folders.is_some() {
-                Some(selected_folders_ref.clone())
-            } else {
-                None
-            };
+        let selected_folders = Some(selected_folders_ref.clone());
         let folder_value = super::super::reference_folders::resolve_folders(
             storage,
             &objects,
             project,
             folders.as_ref(),
-            &catalog,
             author_catalog.as_ref(),
             b,
         )
@@ -577,7 +570,6 @@ impl ReferenceSaveFlight {
             &objects,
             project,
             selected_folders.as_ref(),
-            &selected_resource_catalog_ref,
             selected_resource_catalog_value.as_ref(),
             b,
         )
@@ -586,16 +578,7 @@ impl ReferenceSaveFlight {
             selected_directories.reference == selected_folders_ref,
             "Save selected folders exact selected paths source",
         )?;
-        let selected_folders_value: refs::Folders = refs::read_mixed(
-            storage,
-            &objects,
-            &selected_folders_ref,
-            project,
-            refs::Role::Folders,
-            b,
-        )
-        .await?;
-        let selected_folders_value = Arc::new(selected_folders_value);
+        let selected_folders_value = Arc::new(selected_directories.value);
         let folders_value = live.runtime.folders_value.clone();
         let selected_settings_value: db::ProjectSettings = refs::read_mixed(
             storage,

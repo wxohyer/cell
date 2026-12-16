@@ -226,7 +226,8 @@ async fn create_folder(
     expected.sort();
     assert_eq!(after.folders, expected);
     assert_ne!(after.source_token, before.source_token);
-    assert!(after.explicit_root);
+    assert_ne!(after.folders_token, before.folders_token);
+    assert_eq!(after.archive_token, before.archive_token);
     assert!(after.author_dirty_vs_selected);
     (result, query)
 }
@@ -246,9 +247,10 @@ async fn compare_sources(s: &ProjectSessionHandle, expected: &[ProjectFoldersSou
     for (a, e) in actual.iter().zip(expected) {
         assert_eq!(a.coverage, ProjectFoldersCoverage::FoldersOnly);
         assert_eq!(a.folders, e.folders);
+        assert_eq!(a.deleted_subtrees, e.deleted_subtrees);
         assert_eq!(a.source_token, e.source_token);
-        assert_eq!(a.explicit_root, e.explicit_root);
-        assert_eq!(a.seed_catalog_token, e.seed_catalog_token);
+        assert_eq!(a.folders_token, e.folders_token);
+        assert_eq!(a.archive_token, e.archive_token);
         assert_eq!(a.author_dirty_vs_selected, e.author_dirty_vs_selected);
     }
 }
@@ -503,7 +505,7 @@ async fn rejects_case() {
     let rejects = vec![
         relocate(&[&deep_source], folder(&deep_destination)),
         rename("Missing", "No"),
-        rename("Graphs", "RenamedGraphs"),
+        rename("Graphs", "Other"),
         relocate(&[], folder("Destination")),
         ProjectCommand::MoveEntries {
             targets: vec![folder("Other")],
@@ -525,13 +527,13 @@ async fn rejects_case() {
         },
         ProjectCommand::RenameEntry {
             target: ProjectEntryRef::Asset { id: asset },
-            name: "Changed.bp".into(),
+            name: "../Changed.bp".into(),
         },
         ProjectCommand::MoveEntries {
             targets: vec![folder("Other"), ProjectEntryRef::Asset { id: asset }],
             destination: folder("Destination"),
         },
-        relocate(&["Graphs"], folder("Destination")),
+        relocate(&["Graphs", "Parent"], folder("Destination")),
     ];
     for command in rejects {
         let sources = same_folders_sources(&s).await;
@@ -556,6 +558,78 @@ async fn rejects_case() {
         assert_eq!(s.history_state().unwrap(), history);
         assert_eq!(body(&s, asset).await, before_body);
     }
+    let original = s.current_catalog().unwrap();
+    let original_folders = same_folders_sources(&s).await;
+    let renamed = edit(
+        &s,
+        ProjectCommand::RenameEntry {
+            target: ProjectEntryRef::Asset { id: asset },
+            name: "Changed.bp".into(),
+        },
+    )
+    .await;
+    assert_eq!(
+        renamed.changes,
+        vec![ProjectChange::EntryRenamed {
+            target: ProjectEntryRef::Asset { id: asset },
+            before: original.assets[&asset].display_name.clone(),
+            after: "Changed.bp".into(),
+        }]
+    );
+    assert_eq!(
+        s.current_catalog().unwrap().assets[&asset].path.as_str(),
+        "Graphs/Changed.bp"
+    );
+    compare_sources(&s, &original_folders).await;
+    edit(&s, ProjectCommand::Undo).await;
+    assert_eq!(s.current_catalog().unwrap().assets, original.assets);
+
+    // The two assets follow the renamed root in the same transaction as an empty sibling.
+    let renamed = edit(&s, rename("Graphs", "RenamedGraphs")).await;
+    assert_eq!(
+        renamed.changes,
+        vec![ProjectChange::EntryRenamed {
+            target: folder("Graphs"),
+            before: "Graphs".into(),
+            after: "RenamedGraphs".into(),
+        }]
+    );
+    let moved = edit(
+        &s,
+        relocate(&["RenamedGraphs", "Other"], folder("Destination")),
+    )
+    .await;
+    assert_eq!(moved.history.undo_len, renamed.history.undo_len + 1);
+    assert_eq!(
+        moved.changes,
+        ["RenamedGraphs", "Other"].map(|name| ProjectChange::EntryMoved {
+            target: folder(name),
+            before_parent: Some(root.clone()),
+            after_parent: Some(folder("Destination")),
+        })
+    );
+    let moved_catalog = s.current_catalog().unwrap();
+    for (id, record) in &original.assets {
+        let leaf = record.path.as_str().strip_prefix("Graphs/").unwrap();
+        assert_eq!(
+            moved_catalog.assets[id].path.as_str(),
+            format!("Destination/RenamedGraphs/{leaf}")
+        );
+    }
+    assert_eq!(moved_catalog.revisions, original.revisions);
+    let undo = edit(&s, ProjectCommand::Undo).await;
+    assert_eq!(
+        undo.changes,
+        ["RenamedGraphs", "Other"].map(|name| ProjectChange::EntryMoved {
+            target: folder(&format!("Destination/{name}")),
+            before_parent: Some(folder("Destination")),
+            after_parent: Some(root.clone()),
+        })
+    );
+    edit(&s, ProjectCommand::Undo).await;
+    compare_sources(&s, &original_folders).await;
+    assert_eq!(s.current_catalog().unwrap().assets, original.assets);
+    assert_eq!(body(&s, asset).await, before_body);
     // MoveEntries is the existing atomic batch; each subtree retains its full suffix.
     let result = edit(
         &s,

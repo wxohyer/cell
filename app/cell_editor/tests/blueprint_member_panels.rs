@@ -291,6 +291,23 @@ fn wait_for(
     }
 }
 
+// Each member debug fixture performs one edit before launching the graph.
+fn document_recovery_synced(app: &CellEditor) -> bool {
+    visible_labels(app).starts_with("Workbench 文档恢复已同步 · ")
+}
+
+fn undo_node_edit(app: &mut CellEditor, input: &mut UiInputCollector) {
+    // The hierarchy can reflect Accepted before the history command is available.
+    wait_for(app, input, "node history ready", |app| {
+        app.native_menu_groups()
+            .into_iter()
+            .flat_map(|group| group.items)
+            .find(|item| item.command == "edit.undo")
+            .map_or_else(|| document_recovery_synced(app), |item| item.enabled)
+    });
+    assert!(app.handle_native_menu_command("edit.undo"));
+}
+
 fn click(app: &mut CellEditor, input: &mut UiInputCollector, name: &str) {
     let node = control(app, name)
         .unwrap_or_else(|| panic!("missing control {name}\n{}", visible_labels(app)));
@@ -400,6 +417,17 @@ fn check_variable_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
         find_semantic(app, |node| {
             if name == "类型" {
                 node.semantics.role == SemanticsRole::ComboBox
+                    && app.runtime().scene().with_widget(node.id, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<eui::Select>()
+                            .is_some_and(|select| {
+                                select
+                                    .options()
+                                    .iter()
+                                    .any(|option| option.label() == "Vector3")
+                            })
+                    }) == Some(true)
             } else {
                 node.semantics.role == SemanticsRole::TextInput
                     && node.semantics.label.as_deref() == Some(name)
@@ -652,12 +680,18 @@ fn check_variable_drop(app: &mut CellEditor, input: &mut UiInputCollector, varia
             select_tree_row(app, input, name);
             assert!(app.handle_native_menu_command("edit.duplicate"));
             wait_for(app, input, "two bound Get nodes", |app| {
-                ready(app) && tree_rows(app, name).len() == 2
+                tree_rows(app, name).len() == 2
+                    && control(app, "撤销").is_some_and(|node| node.enabled)
             });
-            click(app, input, "撤销");
+            undo_node_edit(app, input);
             wait_for(app, input, "undo only the duplicate", |app| {
-                ready(app) && tree_rows(app, name).len() == 1
+                tree_rows(app, name).len() == 1
             });
+            // Selecting a node in the hierarchy opens its inspector.
+            if control(app, "新建变量").is_none() {
+                click(app, input, "变量");
+            }
+            wait_for(app, input, "variable panel restored", ready);
         }
         click(app, input, "撤销");
         wait_for(app, input, "one Undo removes only the new node", clear);
@@ -696,10 +730,7 @@ fn edit_function_text(
             && !node.semantics.read_only
             && node.semantics.value.as_deref() == Some(initial)
             && (!initial.is_empty()
-                || matches!(
-                    node.semantics.label.as_deref(),
-                    Some("函数名" | "输入任务名")
-                ))
+                || matches!(node.semantics.label.as_deref(), Some("函数名" | "名称")))
     })
     .unwrap_or_else(|| {
         panic!(
@@ -946,13 +977,13 @@ fn node_copy_paste_and_duplicate_use_workbench_commands() {
     assert!(count(&app, 1));
     clipboard(&mut app, &mut input, "edit.paste", Some(fragment));
     wait_for(&mut app, &mut input, "pasted integer", |app| count(app, 2));
-    click(&mut app, &mut input, "撤销");
+    undo_node_edit(&mut app, &mut input);
     wait_for(&mut app, &mut input, "undo paste", |app| count(app, 1));
     select_tree_row(&mut app, &mut input, "整数常量");
     assert!(app.handle_native_menu_command("edit.duplicate"));
     wait_for(&mut app, &mut input, "duplicated integer", |app| {
         count(app, 2)
     });
-    click(&mut app, &mut input, "撤销");
+    undo_node_edit(&mut app, &mut input);
     wait_for(&mut app, &mut input, "undo duplicate", |app| count(app, 1));
 }

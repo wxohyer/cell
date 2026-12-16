@@ -777,6 +777,51 @@ async fn birth_joint_folder_archive_first_save_case() {
     assert_eq!(restored_b.saved_revision, None);
     assert_eq!(publication_flags(&s), (false, true, true));
 }
+async fn copy_capacity_case() {
+    let backend = Backend::new();
+    let provider = backend.provider().await;
+    let s = backend.create(&provider, true).await;
+    let original = s.current_catalog().unwrap();
+    let source = *original.assets.keys().next().unwrap();
+    let document = body(&s, source).await;
+    // Grow in bounded two-owner transactions so the per-command work budget
+    // does not mask the separate limit on active owners.
+    for count in (2..16).step_by(2) {
+        let before = s.current_catalog().unwrap();
+        assert_eq!(before.assets.len(), count);
+        let depth = s.history_state().unwrap().undo_len;
+        let copied = edit(
+            &s,
+            ProjectCommand::DuplicateAssets {
+                assets: original.assets.keys().copied().collect(),
+                destination: root(&s),
+            },
+        )
+        .await;
+        assert_eq!(copied.history.undo_len, depth + 1);
+        let current = s.current_catalog().unwrap();
+        assert_eq!(current.assets.len(), count + 2);
+        for (id, record) in &before.assets {
+            assert_eq!(&current.assets[id], record);
+        }
+    }
+    let full = s.current_catalog().unwrap();
+    assert_eq!(full.assets.len(), 16);
+    rejection(
+        &s,
+        ProjectCommand::DuplicateAssets {
+            assets: vec![source],
+            destination: root(&s),
+        },
+        ProjectErrorCode::BudgetExceeded,
+    )
+    .await;
+    assert_eq!(body(&s, source).await, document);
+    edit(&s, ProjectCommand::Undo).await;
+    assert_eq!(s.current_catalog().unwrap().assets.len(), 14);
+    edit(&s, ProjectCommand::Redo).await;
+    assert_eq!(s.current_catalog().unwrap().assets, full.assets);
+}
 async fn copy_main_selection_and_physical_republish_case() {
     for saved_source in [false, true] {
         let backend = Backend::new();
@@ -803,15 +848,6 @@ async fn copy_main_selection_and_physical_republish_case() {
         )
         .await;
         let copied = s.current_catalog().unwrap();
-        rejection(
-            &s,
-            ProjectCommand::DuplicateAssets {
-                assets: vec![a],
-                destination: root(&s),
-            },
-            ProjectErrorCode::BudgetExceeded,
-        )
-        .await;
         let b = *copied
             .assets
             .keys()
@@ -1050,6 +1086,16 @@ fn integrated_birth_joint_folder_archive_first_save_and_permanent_identity() {
 #[wasm_bindgen_test::wasm_bindgen_test(async)]
 async fn integrated_birth_joint_folder_archive_first_save_and_permanent_identity() {
     birth_joint_folder_archive_first_save_case().await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn integrated_copy_active_owner_limit_and_atomic_undo() {
+    pollster::block_on(copy_capacity_case());
+}
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test::wasm_bindgen_test(async)]
+async fn integrated_copy_active_owner_limit_and_atomic_undo() {
+    copy_capacity_case().await;
 }
 #[cfg(not(target_arch = "wasm32"))]
 #[test]

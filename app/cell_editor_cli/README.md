@@ -374,9 +374,9 @@ R4B1 的 `project folders --file REQUEST.json` 使用同一 typed
 `project_folders_source` 读取，命名 body 的 query 必须明确给出原 project、
 expected_revision、expected_cursor；不会补成最新版本。连接模式命名读取为 Author，
 独立 `--project PATH --source saved project folders` 为 SelectedSaved；Published 只用
-raw typed source request。结果保 source/token、explicit_root、旧seed的Catalog token与
-`coverage:folders_only`，不能作为完整Saved Explorer或资源路径历史快照。explicit_root
-只表示显式引用，不能据此认定pending目录已耐久。
+raw typed source request。结果保留 source/token 和
+`coverage:folders_only`。目录查询仅覆盖显式目录根，不能据此认定待写入目录已耐久，
+也不能作为完整的 Saved Explorer 或资源路径历史快照。
 
 R4B3响应增加`deleted_subtrees`（空时可省略），每项包含原`root`与完整`folders`。
 `source_token`同时覆盖活动路径和删除记录，`folders_only`仅代表这个目录域bundle，

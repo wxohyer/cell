@@ -281,7 +281,8 @@ async fn create_folder(
     expected.sort();
     assert_eq!(after.folders, expected);
     assert_ne!(after.source_token, before.source_token);
-    assert!(after.explicit_root);
+    assert_ne!(after.folders_token, before.folders_token);
+    assert_eq!(after.archive_token, before.archive_token);
     assert!(after.author_dirty_vs_selected);
     (result, query)
 }
@@ -301,9 +302,10 @@ async fn compare_sources(s: &ProjectSessionHandle, expected: &[ProjectFoldersSou
     for (a, e) in actual.iter().zip(expected) {
         assert_eq!(a.coverage, ProjectFoldersCoverage::FoldersOnly);
         assert_eq!(a.folders, e.folders);
+        assert_eq!(a.deleted_subtrees, e.deleted_subtrees);
         assert_eq!(a.source_token, e.source_token);
-        assert_eq!(a.explicit_root, e.explicit_root);
-        assert_eq!(a.seed_catalog_token, e.seed_catalog_token);
+        assert_eq!(a.folders_token, e.folders_token);
+        assert_eq!(a.archive_token, e.archive_token);
         assert_eq!(a.author_dirty_vs_selected, e.author_dirty_vs_selected);
     }
 }
@@ -313,7 +315,13 @@ async fn empty_case() {
     let s = backend.create(&provider, false).await;
     let initial = same_folders_sources(&s).await;
     assert_eq!(initial[0].folders.len(), 13);
-    assert!(initial.iter().all(|v| v.explicit_root));
+    for source in &initial {
+        assert_eq!(source.folders, initial[0].folders);
+        assert_eq!(source.folders_token, initial[0].folders_token);
+        assert_eq!(source.archive_token, initial[0].archive_token);
+        assert!(source.deleted_subtrees.is_empty());
+        assert!(!source.author_dirty_vs_selected);
+    }
     let caps = s
         .query_effective_capabilities(ProjectEffectiveCapabilitiesQuery {
             project: s.manifest().project_id,
@@ -331,18 +339,12 @@ async fn empty_case() {
         .find(|c| c.tag == "create_folder")
         .unwrap();
     assert!(create.implemented && create.authorized && create.supported);
-    // R4B2 extends these producers to pure folder subtrees only.
-    for tag in ["rename_entry", "move_entries"] {
-        assert!(
-            caps.commands
-                .iter()
-                .find(|c| c.tag == tag)
-                .unwrap()
-                .implemented
-        );
-    }
-    // R4B3 enables delete/restore for the same asset-free folder profile.
-    for tag in ["delete_entries", "restore_entries"] {
+    for tag in [
+        "rename_entry",
+        "move_entries",
+        "delete_entries",
+        "restore_entries",
+    ] {
         assert!(
             caps.commands
                 .iter()

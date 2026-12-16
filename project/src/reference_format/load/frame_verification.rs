@@ -46,11 +46,6 @@ pub(super) async fn verify_frame<S: AsyncStorage>(
         before.root.selected_settings.is_none() || after.root.selected_settings.is_some(),
         "ordinary WAL cannot remove explicit Settings selection",
     )?;
-    require(
-        (before.root.folders.is_none() || after.root.folders.is_some())
-            && (before.root.selected_folders.is_none() || after.root.selected_folders.is_some()),
-        "ordinary WAL cannot remove explicit Folders roots",
-    )?;
 
     let terminal: TerminalResult =
         codec::read(storage, &frame.terminal, project, Role::TerminalResult, b).await?;
@@ -379,8 +374,7 @@ pub(super) async fn verify_frame<S: AsyncStorage>(
                         && before.root.settings == *before_settings
                         && after.root.settings == *before_settings
                         && before.folders == *source
-                        && after.root.folders.as_ref() == Some(target)
-                        && after.root.selected_folders.is_some()
+                        && after.folders == *target
                         && before.selected_folders == after.selected_folders
                         && before.root.selected_resource_catalog
                             == after.root.selected_resource_catalog
@@ -391,16 +385,6 @@ pub(super) async fn verify_frame<S: AsyncStorage>(
                         && same_index(&before.root.saved, &after.root.saved)
                         && same_index(&before.root.images, &after.root.images),
                     "Folders WAL exact endpoints and unchanged metadata/owner selections",
-                )?;
-                // 只有首个目录命令可以把旧 seed 物化为显式根。
-                require(
-                    before.root.selected_folders == after.root.selected_folders
-                        || (before.root.folders.is_none()
-                            && before.root.selected_folders.is_none()
-                            && matches!(frame.kind, WalKind::Execute)
-                            && after.root.selected_folders.as_ref()
-                                == Some(&before.selected_folders)),
-                    "Folders WAL exact selected root shape",
                 )?;
                 let expected = if undo {
                     entry.reverse_changes()

@@ -88,18 +88,13 @@ pub(super) fn boxed_cold_state_future<'a, F: std::future::Future>(
     Ok(Box::pin(create(b)))
 }
 
-// Some 经实际 CAS 读取，None 仅产生规范的旧 seed 地址。
-// 调用方只能将 Some 分支加入已验证字节库存。
 pub(in super::super) async fn read_folders<S: AsyncStorage>(
     storage: &S,
     project: db::ProjectId,
-    reference: Option<&ObjectRef>,
+    reference: &ObjectRef,
     catalog: &db::ResourceCatalog,
     b: &mut Budget,
-) -> Result<(
-    crate::history::reference_folders::DecodedFolderState,
-    ObjectRef,
-)> {
+) -> Result<crate::history::reference_folders::DecodedFolderState> {
     read_folders_with_pending(storage, None, project, reference, catalog, b).await
 }
 
@@ -107,25 +102,13 @@ pub(super) async fn read_folders_with_pending<S: AsyncStorage>(
     storage: &S,
     pending: Option<&ObjectBatch>,
     project: db::ProjectId,
-    reference: Option<&ObjectRef>,
+    reference: &ObjectRef,
     catalog: &db::ResourceCatalog,
     b: &mut Budget,
-) -> Result<(
-    crate::history::reference_folders::DecodedFolderState,
-    ObjectRef,
-)> {
-    let value = match reference {
-        Some(reference) => {
-            codec::read_with_pending(storage, pending, reference, project, Role::Folders, b).await?
-        }
-        None => crate::history::reference_folders::seed(catalog, b)?,
-    };
-    let state = crate::history::reference_folders::validate_state(&value, catalog, b)?;
-    let effective = match reference {
-        Some(reference) => reference.clone(),
-        None => crate::history::reference_folders::computed_ref(project, &value, b)?,
-    };
-    Ok((state, effective))
+) -> Result<crate::history::reference_folders::DecodedFolderState> {
+    let value =
+        codec::read_with_pending(storage, pending, reference, project, Role::Folders, b).await?;
+    crate::history::reference_folders::validate_state(&value, catalog, b)
 }
 
 // Legacy roots had a single immutable Settings identity. New roots always carry

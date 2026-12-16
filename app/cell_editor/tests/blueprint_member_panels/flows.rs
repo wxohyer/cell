@@ -252,6 +252,7 @@ fn function_debug() {
     click(&mut app, &mut input, "确认修改");
     wait_for(&mut app, &mut input, "renamed function", |a| {
         function_row(a, "PassThrough", "非纯函数")
+            && document_recovery_synced(a)
             && control(a, "调试当前图").is_some_and(|n| n.enabled)
     });
     click(&mut app, &mut input, "调试当前图");
@@ -328,7 +329,7 @@ fn debug_new_member(test: &str, create: &str, member: &str, kind: &str) {
     edit_function_text(&mut app, &mut input, "", member);
     click(&mut app, &mut input, "创建");
     wait_for(&mut app, &mut input, "created member implementation", |a| {
-        function_row(a, member, kind) && enabled(a, "打开实现图")
+        function_row(a, member, kind) && enabled(a, "打开实现图") && document_recovery_synced(a)
     });
     click(&mut app, &mut input, "打开实现图");
     let graph_suffix = format!(" · {member}");

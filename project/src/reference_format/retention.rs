@@ -576,9 +576,11 @@ async fn published_versions<S: AsyncStorage>(
             settings.name == catalog.project_name,
             "retention published settings identity",
         )?;
-        let _ =
-            super::load::read_folders(storage, project, published.folders.as_ref(), &catalog, b)
-                .await?;
+        let folders = published
+            .folders
+            .as_ref()
+            .ok_or_else(|| invalid("Published Folders missing"))?;
+        super::load::read_folders(storage, project, folders, &catalog, b).await?;
         let owners = Index::load(storage, &published.owners, project, b).await?;
         require(
             owners.len() == catalog.assets.len() as u64,

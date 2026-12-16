@@ -75,8 +75,6 @@ async fn assert_cold(f: &Fixture) {
         assert_eq!(actual.source_token, expected.source_token);
         assert_eq!(actual.folders_token, expected.folders_token);
         assert_eq!(actual.archive_token, expected.archive_token);
-        assert_eq!(actual.explicit_root, expected.explicit_root);
-        assert_eq!(actual.seed_catalog_token, expected.seed_catalog_token);
         assert_eq!(
             actual.author_dirty_vs_selected,
             expected.author_dirty_vs_selected
@@ -200,6 +198,36 @@ async fn history_move(f: &mut Fixture, undo: bool) -> ProjectSessionEditResult {
     );
     result
 }
+#[test]
+fn folders_query_rejects_missing_roots_even_with_a_valid_catalog() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let runtime = f.session.reference.as_mut().unwrap();
+        runtime.folders = None;
+        runtime.selected_folders = None;
+        for source in [
+            ProjectFoldersSource::Author,
+            ProjectFoldersSource::SelectedSaved,
+        ] {
+            let error = f
+                .session
+                .query_project_folders_source(
+                    &f.principal,
+                    &ProjectFoldersSourceQuery {
+                        project: f.session.state.catalog.project_id,
+                        expected_revision: f.session.revision(),
+                        expected_cursor: f.session.edit_cursor(),
+                        source,
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, crate::ProjectErrorCode::InvalidRequest);
+            assert!(error.message.contains("explicit Folders root required"));
+        }
+    });
+}
+
 #[test]
 fn folders_frozen_n_tail_m_checkpoint_and_preserve_keep_exact_sources_history() {
     pollster::block_on(async {

@@ -73,13 +73,12 @@ nested需先父后子。旧事务wrapper仍保时间策略，目录reference eff
 
 Folders v1完整路径向量严格排序且唯一；总2048项含默认目录、UTF-8合计1MiB、
 单path1024字节、512段，Role编码8MiB。解码先以目录专用lexical profile截断超大项数，
-再预留typed节点开销，沿原总预算读取、编码和重放；显式Some先实际CAS读取再记verified。
+再预留typed节点开销，沿原总预算读取、编码和重放；先从 CAS 读取并验证目录对象，再记为已验证。
 这是当前有限集合，不是P4分页容量结论。
 
 StateRoot独立Author/SelectedSaved根，PublishedCommit持实际目录；terminal snapshot、
-WAL/CP与latest Save proof均保这组身份。旧None只是该层实际Catalog的标准/父目录seed，
-查询不写原项目，不提供CAS存在信用；首次目录effect所用before seed须真实入批次声明。
-新初始化与目录演化显式Some，后继不得用None抹选择。
+WAL/CP与latest Save proof均保这组身份。所有目录根都必须显式提供，缺失时拒绝读取或恢复。
+目录查询直接读取对应根，不从 Catalog 推算。
 
 仅目录dirty的SaveAll也真实发布并记目录选择Diff和冻结时间；Settings/Document scope
 不隐式发布目录。Settings-only遇dirty目录不虚升全项目前缀，独立fullyPublished仍检查
@@ -100,12 +99,12 @@ Future+PinBox大小（≤32KiB）收work/stage/resident，再构造/分配；后
 
 ## R4B2：纯空子树改名和移动
 
-默认目录仅初始化/旧None作seed。显式作者folders投影严格从集合出发，空标准目录也
+标准目录仅在初始化时创建。显式作者folders投影严格从集合出发，空标准目录也
 可改名/移动，不按默认表补回旧路径。Folder-only原targets整批先验，循环/重叠/冲突/
 含资产拒绝后再构候选；原Clock策略留在旧wrapper，reference/cold共用纯候选。
 每个实际变化根使用原EntryRenamed/EntryMoved表示整棵子树prefix；完整SetFolder与
 before/after roots核所有后代，反向事件用新路径。未变化根不产生事件，整批No-op用
-ResultOnly且旧None不升级，不改作者cursor/history；结果事实仍按原CID合同保留。
+ResultOnly，不改作者cursor/history；结果事实仍按原CID合同保留。
 
 Save不能把warm durable-history cache当frozen N库存。最终Save对完整可达历史节点
 metadata作有界fresh投影（最多1999节点），独立batch经merge_charged组装且最终D

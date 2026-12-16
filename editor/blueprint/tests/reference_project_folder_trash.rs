@@ -226,7 +226,8 @@ async fn create_folder(
     expected.sort();
     assert_eq!(after.folders, expected);
     assert_ne!(after.source_token, before.source_token);
-    assert!(after.explicit_root);
+    assert_ne!(after.folders_token, before.folders_token);
+    assert_eq!(after.archive_token, before.archive_token);
     assert!(after.author_dirty_vs_selected);
     (result, query)
 }
@@ -248,8 +249,8 @@ async fn compare_sources(s: &ProjectSessionHandle, expected: &[ProjectFoldersSou
         assert_eq!(a.folders, e.folders);
         assert_eq!(a.deleted_subtrees, e.deleted_subtrees);
         assert_eq!(a.source_token, e.source_token);
-        assert_eq!(a.explicit_root, e.explicit_root);
-        assert_eq!(a.seed_catalog_token, e.seed_catalog_token);
+        assert_eq!(a.folders_token, e.folders_token);
+        assert_eq!(a.archive_token, e.archive_token);
         assert_eq!(a.author_dirty_vs_selected, e.author_dirty_vs_selected);
     }
 }
@@ -501,17 +502,18 @@ async fn conflicts_case() {
     ] {
         create_folder(&s, parent, name).await;
     }
-    let asset = *s.current_catalog().unwrap().assets.keys().next().unwrap();
+    let catalog = s.current_catalog().unwrap();
+    let asset = *catalog.assets.keys().next().unwrap();
     let original_body = body(&s, asset).await;
     for command in [
         delete(&[]),
         delete(&["Parent", "Parent"]),
         delete(&["Parent", "Parent/Child"]),
         delete(&["Other", "Missing"]),
-        delete(&["Graphs"]),
+        delete(&["Graphs", "Missing"]),
         restore(&["Missing"]),
         ProjectCommand::DeleteEntries {
-            targets: vec![folder("Other"), ProjectEntryRef::Asset { id: asset }],
+            targets: vec![folder("Graphs"), ProjectEntryRef::Asset { id: asset }],
         },
         ProjectCommand::DeleteEntries {
             targets: vec![ProjectEntryRef::Project {
@@ -522,6 +524,84 @@ async fn conflicts_case() {
         reject(&s, command).await;
         assert_eq!(body(&s, asset).await, original_body);
     }
+    // Disjoint roots can be deleted together. A folder and its own asset overlap.
+    let before = same_folders_sources(&s).await;
+    let targets = vec![folder("Other"), ProjectEntryRef::Asset { id: asset }];
+    let mixed = edit(
+        &s,
+        ProjectCommand::DeleteEntries {
+            targets: targets.clone(),
+        },
+    )
+    .await;
+    assert_eq!(
+        mixed.changes,
+        targets
+            .into_iter()
+            .map(|target| ProjectChange::EntryRemoved { target })
+            .collect::<Vec<_>>()
+    );
+    let remaining = s.current_catalog().unwrap();
+    assert_eq!(remaining.assets.len(), 1);
+    assert!(remaining.retired_assets.contains_key(&asset));
+    assert_eq!(
+        folders(&s, ProjectFoldersSource::Author)
+            .await
+            .deleted_subtrees,
+        vec![tomb("Other", &["Other"])]
+    );
+    edit(&s, ProjectCommand::Undo).await;
+    compare_sources(&s, &before).await;
+    assert_eq!(s.current_catalog().unwrap().assets, catalog.assets);
+
+    let deleted = edit(&s, delete(&["Graphs"])).await;
+    assert_eq!(
+        deleted.changes,
+        vec![ProjectChange::EntryRemoved {
+            target: folder("Graphs")
+        }]
+    );
+    assert!(s.current_catalog().unwrap().assets.is_empty());
+    let archive = s
+        .query_project_resource_archive_source(ProjectResourceArchiveSourceQuery {
+            project: s.manifest().project_id,
+            expected_revision: s.current_project_revision().unwrap(),
+            expected_cursor: s.edit_cursor().unwrap(),
+            source: ProjectResourceArchiveSource::Author,
+        })
+        .await
+        .unwrap();
+    assert_eq!(archive.entries.len(), 1);
+    let subtree = &archive.entries[0];
+    assert_eq!(subtree.target, folder("Graphs"));
+    assert_eq!(subtree.folders, vec![db::AssetPath::new("Graphs").unwrap()]);
+    assert_eq!(subtree.assets.len(), 2);
+    for entry in &subtree.assets {
+        assert_eq!(entry.path, catalog.assets[&entry.asset].path);
+        assert_eq!(
+            entry.display_name,
+            catalog.assets[&entry.asset].display_name
+        );
+    }
+    reject(
+        &s,
+        ProjectCommand::RestoreEntries {
+            targets: vec![ProjectEntryRef::Asset { id: asset }],
+        },
+    )
+    .await;
+    let undo = edit(&s, ProjectCommand::Undo).await;
+    compare_sources(&s, &before).await;
+    assert_eq!(s.current_catalog().unwrap().assets, catalog.assets);
+    assert_eq!(
+        edit(&s, ProjectCommand::Redo).await.changes,
+        deleted.changes
+    );
+    assert_eq!(edit(&s, restore(&["Graphs"])).await.changes, undo.changes);
+    compare_sources(&s, &before).await;
+    assert_eq!(s.current_catalog().unwrap().assets, catalog.assets);
+    assert_eq!(body(&s, asset).await, original_body);
+
     edit(&s, delete(&["Parent/Child"])).await;
     edit(&s, delete(&["Parent"])).await;
     assert_eq!(

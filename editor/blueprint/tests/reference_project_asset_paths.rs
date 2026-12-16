@@ -109,7 +109,11 @@ async fn edit(s: &ProjectSessionHandle, command: ProjectCommand) -> ProjectSessi
         .await
         .unwrap();
     assert_eq!(result.command_id, id);
-    assert_eq!(result.status, ProjectSessionEditStatus::AcceptedInSession, "{result:?}");
+    assert_eq!(
+        result.status,
+        ProjectSessionEditStatus::AcceptedInSession,
+        "{result:?}"
+    );
     assert_eq!(result.from, from);
     assert_eq!(result.to.seq, from.seq + 1);
     result
@@ -215,9 +219,7 @@ async fn paths(
     assert_eq!(v.revision, s.current_project_revision().unwrap());
     assert_eq!(v.cursor, s.edit_cursor().unwrap());
     assert_eq!(v.source, source);
-    if source != ProjectAssetPathsSource::SelectedSaved {
-        assert!(v.explicit_root);
-    }
+    assert!(v.explicit_root);
     assert_eq!(v.read_only, source != ProjectAssetPathsSource::Author);
     assert!(v.records.windows(2).all(|w| w[0].asset < w[1].asset));
     v
@@ -554,16 +556,16 @@ async fn conflicts_case() {
         (
             ProjectCommand::RenameEntry {
                 target: folder("Graphs"),
-                name: "WithAssets".into(),
+                name: "Destination".into(),
             },
-            ProjectErrorCode::Unsupported,
+            ProjectErrorCode::PathConflict,
         ),
         (
             ProjectCommand::MoveEntries {
-                targets: vec![folder("Graphs")],
+                targets: vec![folder("Graphs"), folder("Missing")],
                 destination: folder("Destination"),
             },
-            ProjectErrorCode::Unsupported,
+            ProjectErrorCode::TargetNotFound,
         ),
         (
             relocate(
@@ -576,6 +578,48 @@ async fn conflicts_case() {
         ),
     ] {
         unchanged(&s, cmd, Some(code)).await;
+    }
+    // A single folder edit rewrites both owner paths, leaving saved sources untouched.
+    let original = sources(&s).await;
+    for (command, prefix) in [
+        (
+            ProjectCommand::RenameEntry {
+                target: folder("Graphs"),
+                name: "WithAssets".into(),
+            },
+            "WithAssets",
+        ),
+        (
+            ProjectCommand::MoveEntries {
+                targets: vec![folder("Graphs")],
+                destination: folder("Destination"),
+            },
+            "Destination/Graphs",
+        ),
+    ] {
+        let depth = s.history_state().unwrap().undo_len;
+        let result = edit(&s, command).await;
+        assert_eq!(result.history.undo_len, depth + 1);
+        let current = sources(&s).await;
+        let mut expected = original[0].records.clone();
+        assert_eq!(expected.len(), 2);
+        for record in &mut expected {
+            let leaf = record.path.as_str().strip_prefix("Graphs/").unwrap();
+            record.path = db::AssetPath::new(format!("{prefix}/{leaf}")).unwrap();
+        }
+        assert_eq!(current[0].records, expected);
+        assert!(current[0].author_dirty_vs_selected);
+        for index in [1, 2] {
+            assert_eq!(current[index].catalog_token, original[index].catalog_token);
+            assert_eq!(current[index].records, original[index].records);
+        }
+        assert_eq!(body(&s, a).await, before_a);
+        assert_eq!(body(&s, b).await, before_b);
+        edit(&s, ProjectCommand::Undo).await;
+        let restored = paths(&s, ProjectAssetPathsSource::Author).await;
+        assert_eq!(restored.records, original[0].records);
+        assert_eq!(restored.source_token, original[0].source_token);
+        assert!(!restored.author_dirty_vs_selected);
     }
     // Cross-owner collision after a successful first source: no partial batch write.
     edit(&s, relocate(&[a], folder("Destination"))).await;
@@ -652,7 +696,7 @@ async fn assert_revision_layers(
             .unwrap()
             .saved_revision,
         published_pin,
-        "legacy Saved asset metadata explicitly reads Published, independently of logical selection"
+        "Saved asset metadata reads Published independently of logical selection"
     );
 }
 async fn assert_published_domain(

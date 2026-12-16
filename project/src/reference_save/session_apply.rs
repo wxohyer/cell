@@ -516,7 +516,6 @@ impl ReferenceSaveFlight {
             selected_resource_catalog_ref: event.facts.selected_resource_catalog.clone(),
             selected_resource_catalog_value: event.selected_resource_catalog_value.clone(),
             folders: event.facts.folders.clone(),
-            selected_folders: event.facts.selected_folders.clone(),
             folders_ref: event.folders_ref.clone(),
             selected_folders_ref: event.selected_folders_ref.clone(),
             sequence: event.sequence,

@@ -1,5 +1,7 @@
 //! A real full author query must project typed FieldId map keys without panicking.
 //! These retained descriptors exercise query authority, not guest installation.
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use blueprint_definition::{function_library::*, *};
 use blueprint_editor::{function_library, public_interface, *};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
@@ -180,7 +182,7 @@ impl Fixture {
         let mut ids = SequenceIdGenerator::new(seed);
         let project = ids.generate();
         let asset = ids.generate();
-        let adapter = BlueprintProjectAdapter::new();
+        let adapter = format_environment::prepared_adapter();
         let mut document = decode_program(&adapter.create_document(asset).unwrap()).unwrap();
         let mut definition = document.attachment.inline_definition().unwrap().clone();
         let library = library();
@@ -301,7 +303,7 @@ impl Fixture {
     fn query(&self) -> SemanticSnapshot {
         // This is the real complete Adapter query used before Project filters a
         // scoped/paginated request; all descendant nodes and metadata are built.
-        BlueprintProjectAdapter::new()
+        format_environment::prepared_adapter()
             .query_snapshot_with_project(self.project, self.asset, &self.bytes, 7)
             .unwrap()
     }

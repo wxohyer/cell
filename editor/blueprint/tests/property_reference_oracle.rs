@@ -1,4 +1,6 @@
 //! 独立完整领域 reducer 对照；本文件不把编辑器投影当作作者事实。
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use blueprint_editor::*;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::ProjectDomainAdapter;
@@ -9,7 +11,7 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 
 fn fixture(template: NodeTemplate) -> (db::AssetId, BlueprintProgramDocument, NodeId) {
     let asset = SystemIdGenerator.generate();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let mut doc = decode_program(&adapter.create_document(asset).unwrap()).unwrap();
     let mut node = NodeData::new(SystemIdGenerator.generate(), template);
     if template == NodeTemplate::Float {
@@ -276,7 +278,7 @@ fn every_allowed_property_matches_complete_reducer_and_inverse() {
     ] {
         let (asset, doc, node) = fixture(template);
         let before = encode_program(&doc).unwrap();
-        let adapter = BlueprintProjectAdapter::new();
+        let adapter = format_environment::prepared_adapter();
         let state = adapter.open_working_state(asset, &before).unwrap().unwrap();
         let req = request(asset, &doc, node, field, value);
         assert!(
@@ -324,7 +326,7 @@ fn every_allowed_property_matches_complete_reducer_and_inverse() {
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn exact_same_value_proof_is_ephemeral_and_signed_zero_is_authored() {
     let (asset, doc, node) = fixture(NodeTemplate::Float);
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let before = encode_program(&doc).unwrap();
     let state = adapter.open_working_state(asset, &before).unwrap().unwrap();
     for value in [0., -0.] {
@@ -396,7 +398,7 @@ fn exact_same_value_proof_is_ephemeral_and_signed_zero_is_authored() {
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn exact_value_type_and_full_identity_rejections_preserve_root() {
     let (asset, doc, node) = fixture(NodeTemplate::Float);
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let before = encode_program(&doc).unwrap();
     let state = adapter.open_working_state(asset, &before).unwrap().unwrap();
     let valid = request(
@@ -505,7 +507,7 @@ fn revision_ceiling_allows_only_validated_exact_noop() {
         NodeTemplate::PrintString,
     ] {
         let (asset, doc, node) = fixture(template);
-        let adapter = BlueprintProjectAdapter::new();
+        let adapter = format_environment::prepared_adapter();
         let before = encode_program(&doc).unwrap();
         let state = adapter.open_working_state(asset, &before).unwrap().unwrap();
         let n = doc

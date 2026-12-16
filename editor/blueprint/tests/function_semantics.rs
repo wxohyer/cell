@@ -180,14 +180,14 @@ impl Fixture {
 }
 
 #[test]
-fn existing_declarations_default_to_impure_public_and_protected_is_rejected() {
+fn interface_declarations_require_explicit_purity_and_visibility() {
     let fixture = Fixture::new();
     let mut json = serde_json::to_value(&fixture.definition.interfaces[0]).unwrap();
-    json.as_object_mut().unwrap().remove("purity");
-    json.as_object_mut().unwrap().remove("visibility");
-    let declaration: InterfaceDeclaration = serde_json::from_value(json.clone()).unwrap();
-    assert_eq!(declaration.purity, FunctionPurity::Impure);
-    assert_eq!(declaration.visibility, InterfaceVisibility::Public);
+    for field in ["purity", "visibility"] {
+        let mut incomplete = json.clone();
+        incomplete.as_object_mut().unwrap().remove(field).unwrap();
+        assert!(serde_json::from_value::<InterfaceDeclaration>(incomplete).is_err());
+    }
     json["visibility"] = "protected".into();
     assert!(serde_json::from_value::<InterfaceDeclaration>(json).is_err());
     let text = serde_json::to_string(&fixture.definition.interfaces[0]).unwrap();

@@ -357,6 +357,8 @@ fn descriptor_uses_real_canonical_codec_and_does_not_invent_body_ownership() {
     assert_eq!(
         d.operations,
         &[
+            "blueprint.organize",
+            "behavior.function_extract",
             "blueprint.node_create",
             "blueprint.input_event_create",
             "blueprint.key_event_create",

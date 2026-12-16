@@ -156,7 +156,7 @@ fn exercise(test: &str, case: Case) {
         }
     });
     if matches!(case, Case::Unbounded) {
-        click(&mut app, &mut input, "堆栈");
+        click(&mut app, &mut input, "堆栈 64");
         wait_for(&mut app, &mut input, "recursive call stack", |a| {
             visible_labels(a).contains("#1 · Factorial")
         });

@@ -219,14 +219,15 @@ fn check_workbench() {
         secondary(app, |side| side.active_key() == Some("debugger"))
             && label(app, "未运行").is_some()
     });
-    for name in ["变量", "监视 (Watch)", "断点", "调用堆栈"] {
-        let header = find_semantic(&app, |node| {
-            node.semantics.role == SemanticsRole::Button
+    let stack = control(&app, "堆栈").expect("offline stack tab");
+    for name in ["变量", "监视", "堆栈", "断点", "现场"] {
+        let tab = find_semantic(&app, |node| {
+            node.owner == stack.owner
+                && node.semantics.role == SemanticsRole::Tab
                 && node.semantics.label.as_deref() == Some(name)
-                && node.semantics.expanded.is_some()
         })
-        .unwrap_or_else(|| panic!("missing debugger header {name}"));
-        assert_eq!(header.semantics.expanded, Some(true), "{name}");
+        .unwrap_or_else(|| panic!("missing debugger tab {name}"));
+        assert_eq!(tab.semantics.selected, Some(name == "变量"), "{name}");
     }
 
     click(&mut app, &mut input, "调试当前图");
@@ -397,11 +398,12 @@ fn visible_labels(app: &CellEditor) -> String {
 fn check_variable_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
     fn field(app: &CellEditor, name: &str) -> Option<SemanticsNode> {
         find_semantic(app, |node| {
-            node.semantics.label.as_deref() == Some(name)
-                && matches!(
-                    node.semantics.role,
-                    SemanticsRole::TextInput | SemanticsRole::ComboBox
-                )
+            if name == "类型" {
+                node.semantics.role == SemanticsRole::ComboBox
+            } else {
+                node.semantics.role == SemanticsRole::TextInput
+                    && node.semantics.label.as_deref() == Some(name)
+            }
         })
     }
     fn set(app: &mut CellEditor, input: &mut UiInputCollector, name: &str, value: &str) {
@@ -455,7 +457,7 @@ fn check_variable_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
         let ready = |app: &CellEditor| control(app, create).is_some_and(|node| node.enabled);
         wait_for(app, input, "variable commands ready", ready);
         click(app, input, create);
-        set(app, input, "名称", "Position");
+        set(app, input, "变量名", "Position");
         set(app, input, "类型", "Vector3");
         set(app, input, "默认值", "1, 2, 3");
         click(app, input, "创建");
@@ -476,9 +478,9 @@ fn check_variable_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
             },
             0,
         );
-        set(app, input, "名称", "Offset");
+        set(app, input, "变量名", "Offset");
         set(app, input, "默认值", "4, 5, 6");
-        click(app, input, "确认修改");
+        click(app, input, "确认");
         wait_for(app, input, "rename preserved variable identity", |app| {
             row(app, "Position").is_none()
                 && row(app, "Offset").is_some_and(|node| {
@@ -522,7 +524,7 @@ fn check_variable_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
     // The document template supplies this nominal structure. Exercise the real
     // type picker and verify the accepted default uses the W component.
     click(app, input, "新建变量");
-    set(app, input, "名称", "Rotation");
+    set(app, input, "变量名", "Rotation");
     set(app, input, "类型", "Quaternion");
     click(app, input, "创建");
     wait_for(app, input, "accepted identity quaternion", |app| {
@@ -696,7 +698,7 @@ fn edit_function_text(
             && (!initial.is_empty()
                 || matches!(
                     node.semantics.label.as_deref(),
-                    Some("名称" | "输入函数名" | "输入任务名")
+                    Some("函数名" | "输入任务名")
                 ))
     })
     .unwrap_or_else(|| {
@@ -708,14 +710,17 @@ fn edit_function_text(
     apply_function_action(app, input, field, SemanticsAction::SetValue(text.into()));
 }
 
-fn function_row(app: &CellEditor, name: &str, kind: &str) -> bool {
+fn declaration_row(app: &CellEditor, name: &str, kind: &str) -> Option<SemanticsNode> {
     let expected = format!("类型: {kind}");
     find_semantic(app, |node| {
         node.semantics.role == SemanticsRole::TreeItem
             && node.semantics.label.as_deref() == Some(name)
             && node.semantics.value.as_deref() == Some(expected.as_str())
     })
-    .is_some()
+}
+
+fn function_row(app: &CellEditor, name: &str, kind: &str) -> bool {
+    declaration_row(app, name, kind).is_some()
 }
 
 fn check_function_tree(app: &mut CellEditor, input: &mut UiInputCollector) {
@@ -933,10 +938,7 @@ fn node_copy_paste_and_duplicate_use_workbench_commands() {
         );
     }
     let (mut app, mut input) = open_blueprint();
-    let count = |app: &CellEditor, n| {
-        tree_rows(app, "整数常量").len() == n
-            && control(app, "新建变量").is_some_and(|node| node.enabled)
-    };
+    let count = |app: &CellEditor, n| tree_rows(app, "整数常量").len() == n;
     wait_for(&mut app, &mut input, "source integer", |app| count(app, 1));
     select_tree_row(&mut app, &mut input, "整数常量");
     let fragment = clipboard(&mut app, &mut input, "edit.copy", None).expect("copied fragment");

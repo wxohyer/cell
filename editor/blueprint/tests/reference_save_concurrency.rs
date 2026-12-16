@@ -13,13 +13,12 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     thread::JoinHandle,
     time::Duration,
 };
 
-const ROOT: &str = "/Volumes/App/codex/cell-large-document-p2-p3-20261025";
 const PROFILE: &str = "qa.reference-save-concurrency.v1";
 const HEAD: &str = ".cell/HEAD.json";
 const MAX_BODY: usize = 32 * 1024 * 1024;
@@ -27,7 +26,7 @@ type Session = ProjectResourceSession<GatedFs, SystemIdGenerator>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Point {
-    PreparingObjectRead,
+    PreparingSegmentRead,
     BeforeHeadWrite,
     AfterHeadDelegate,
 }
@@ -117,14 +116,17 @@ impl GatedFs {
         )
     }
 }
+// Frozen save preparation reads immutable records by range from the selected pack.
+// Keep both the pause and the injected error on this same pre-publication I/O.
+fn is_project_segment(path: &VirtualPath) -> bool {
+    path.scheme() == StorageScheme::Project && path.path().starts_with(".cell/segments/")
+}
+
 impl Storage for GatedFs {
     fn capabilities(&self, s: StorageScheme) -> Result<StorageCapabilities, StorageError> {
         self.fs.capabilities(s)
     }
     fn read(&self, p: &VirtualPath, c: &OperationContext) -> Result<Vec<u8>, StorageError> {
-        if p.path().starts_with(".cell/objects/") {
-            self.gate.boundary(Point::PreparingObjectRead, p);
-        }
         self.fs.read(p, c)
     }
     fn read_range(
@@ -133,6 +135,9 @@ impl Storage for GatedFs {
         r: ByteRange,
         c: &OperationContext,
     ) -> Result<Vec<u8>, StorageError> {
+        if is_project_segment(p) {
+            self.gate.boundary(Point::PreparingSegmentRead, p);
+        }
         self.fs.read_range(p, r, c)
     }
     fn write_atomic(
@@ -398,7 +403,10 @@ async fn move_to(
 }
 impl Fixture {
     async fn new(case: &str) -> Self {
-        let parent = PathBuf::from(ROOT).join("p3-new-format/save-concurrency-tests");
+        Self::with_root(case).await.0
+    }
+    async fn with_root(case: &str) -> (Self, PathBuf) {
+        let parent = std::env::temp_dir().join("cell-reference-save-concurrency");
         std::fs::create_dir_all(&parent).unwrap();
         let nonce: ProjectCommandId = SystemIdGenerator.generate();
         let directory = parent.join(format!("{case}-{nonce}"));
@@ -466,7 +474,7 @@ impl Fixture {
         // source from Fs, not just inspect an already-resident object cache.
         let session = guarded_open(&root, project, storage.clone()).await;
         assert!(session.state().working_copies[&a].dirty);
-        Self {
+        let fixture = Self {
             session,
             storage,
             principal,
@@ -474,7 +482,8 @@ impl Fixture {
             b,
             initial_a,
             initial_b,
-        }
+        };
+        (fixture, root)
     }
     fn save_request(&self, label: &str) -> ProjectCommandRequest {
         request(
@@ -543,7 +552,7 @@ fn actual_preparing_poll_accepts_tail_but_saves_only_frozen_n_k() {
             .prepare(&original, ProjectSessionSaveHistory::Preserve)
             .await;
         let frozen = f.session.freeze_prepared_session_save(plan).unwrap();
-        f.storage.gate.arm(Point::PreparingObjectRead);
+        f.storage.gate.arm(Point::PreparingSegmentRead);
         let storage = f.storage.clone();
         let worker = Worker::spawn(storage.gate.clone(), move || {
             pollster::block_on(frozen.publish(&storage))
@@ -792,106 +801,27 @@ fn confirmed_worker_lost_host_completion_resumes_original_candidate_without_repu
     });
 }
 // R3-A1仅公有ProjectSession/Command与真实Fs；不使用cell_project cfgtest probes。
-use std::sync::atomic::AtomicU64;
+const PREPARING_FAULT: &str = "Blueprint save preparation packed record read";
 
-async fn fixture_r3a(case: &str) -> (Fixture, PathBuf) {
-    let parent = PathBuf::from(ROOT).join("p3-r3a-publication/tests/blueprint-fs");
-    std::fs::create_dir_all(&parent).unwrap();
-    let nonce: ProjectCommandId = SystemIdGenerator.generate();
-    let directory = parent.join(format!("{case}-{nonce}"));
-    std::fs::create_dir(&directory).unwrap();
-    let root = directory.join("formal.cell");
-    println!("reference Save real Fs root={}", root.display());
-    let provider = DesktopProjectStoreProvider::with_user_state_root(directory.join("user-state"));
-    provider
-        .register_domain_adapters(vec![Arc::new(BlueprintProjectAdapter::new())])
-        .unwrap();
-    provider
-        .register_creation_template(Arc::new(
-            BlueprintCreationTemplate::new(
-                PROFILE,
-                ["A.bp", "B.bp"]
-                    .into_iter()
-                    .map(|path| ProjectTemplateAsset {
-                        kind: db::AssetKind::Blueprint,
-                        path: db::AssetPath::new(path).unwrap(),
-                        display_name: path.into(),
-                    })
-                    .collect(),
-            )
-            .unwrap(),
-        ))
-        .unwrap();
-    let created = ProjectLifecycleCommands::trusted_local(&provider)
-        .execute(ProjectLifecycleRequest::create_with_profile(
-            ProjectCreateRequest {
-                name: "Actual Save concurrency".into(),
-                locator: Some(ProjectLocator::DesktopPath(root.clone())),
-            },
-            PROFILE.into(),
-        ))
-        .await
-        .into_session()
-        .unwrap();
-    let catalog = created.current_catalog().unwrap();
-    let a = catalog
-        .assets
-        .values()
-        .find(|a| a.path.as_str() == "A.bp")
-        .unwrap()
-        .id;
-    let b = catalog
-        .assets
-        .values()
-        .find(|a| a.path.as_str() == "B.bp")
-        .unwrap()
-        .id;
-    let principal = principal_from_our_formal_baseline(&catalog);
-    let project = catalog.project_id;
-    drop(created);
-    drop(provider); // Do not keep the Provider's original real lease alive.
-    let storage = GatedFs::new(&root);
-    let mut session = guarded_open(&root, project, storage.clone()).await;
-    let initial_a = body(&session, &principal, a).await;
-    let initial_b = body(&session, &principal, b).await;
-    move_to(&mut session, &principal, a, [96., 48.]).await;
-    let n = session.edit_cursor();
-    assert_eq!(session.flush_recovery().await.unwrap(), n.seq);
-    drop(session);
-    // Cold backend state ensures Preparing must actually fetch its frozen
-    // source from Fs, not just inspect an already-resident object cache.
-    let session = guarded_open(&root, project, storage.clone()).await;
-    assert!(session.state().working_copies[&a].dirty);
-    let fixture = Fixture {
-        session,
-        storage,
-        principal,
-        a,
-        b,
-        initial_a,
-        initial_b,
-    };
-    (fixture, root)
-}
-
-#[derive(Clone)]
 struct PreparingReadFault {
     inner: GatedFs,
-    fail_path: Arc<Mutex<bool>>,
-    injected: Arc<AtomicU64>,
-    writes: Arc<AtomicU64>,
+    fail_first: bool,
+    segment_reads: AtomicU64,
+    writes: AtomicU64,
 }
 impl PreparingReadFault {
-    fn new(inner: GatedFs) -> Self {
+    fn new(inner: GatedFs, fail_first: bool) -> Self {
         Self {
             inner,
-            fail_path: Arc::new(Mutex::new(false)),
-            injected: Arc::new(AtomicU64::new(0)),
-            writes: Arc::new(AtomicU64::new(0)),
+            fail_first,
+            segment_reads: AtomicU64::new(0),
+            writes: AtomicU64::new(0),
         }
     }
-    fn arm(&self) {
-        *self.fail_path.lock().unwrap() = true;
+    fn assert_failed_before_publication(&self) {
+        assert!(self.fail_first);
+        assert_eq!(self.segment_reads.load(Ordering::SeqCst), 1);
+        assert_eq!(self.writes.load(Ordering::SeqCst), 0);
     }
 }
 impl Storage for PreparingReadFault {
@@ -906,15 +836,6 @@ impl Storage for PreparingReadFault {
         p: &VirtualPath,
         c: &OperationContext,
     ) -> std::result::Result<Vec<u8>, StorageError> {
-        let mut armed = self.fail_path.lock().unwrap();
-        if *armed && p.path().starts_with(".cell/objects/") {
-            *armed = false;
-            self.injected.fetch_add(1, Ordering::SeqCst);
-            return Err(StorageError::InjectedFailure(
-                "R3 actual Blueprint Preparing object before real read delegate",
-            ));
-        }
-        drop(armed);
         self.inner.read(p, c)
     }
     fn read_range(
@@ -923,6 +844,12 @@ impl Storage for PreparingReadFault {
         r: ByteRange,
         c: &OperationContext,
     ) -> std::result::Result<Vec<u8>, StorageError> {
+        if is_project_segment(p)
+            && self.segment_reads.fetch_add(1, Ordering::SeqCst) == 0
+            && self.fail_first
+        {
+            return Err(StorageError::InjectedFailure(PREPARING_FAULT));
+        }
         self.inner.read_range(p, r, c)
     }
     fn write_atomic(
@@ -975,10 +902,22 @@ impl Storage for PreparingReadFault {
     }
 }
 
+fn assert_preparing_read_error(result: &ProjectCommandResult) {
+    assert_ne!(result.status, ProjectCommandStatus::Applied);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == ProjectErrorCode::OperationFailed
+                && d.message.contains(PREPARING_FAULT)),
+        "{result:?}"
+    );
+}
+
 #[test]
 fn actual_blueprint_known_failed_lost_completion_redelivers_original_error_without_writes() {
     pollster::block_on(async {
-        let (mut f, root) = fixture_r3a("knownfailed-lost").await;
+        let (mut f, root) = Fixture::with_root("knownfailed-lost").await;
         let original = f.save_request("R3 original known failure");
         let plan = f
             .prepare(&original, ProjectSessionSaveHistory::Checkpoint)
@@ -986,11 +925,9 @@ fn actual_blueprint_known_failed_lost_completion_redelivers_original_error_witho
         let frozen = f.session.freeze_prepared_session_save(plan).unwrap();
         let before = snapshot(&f.session);
         let saved_before = saved(&f.session, &f.principal, f.a).await;
-        let wrapper = PreparingReadFault::new(f.storage.clone());
-        wrapper.arm();
+        let wrapper = PreparingReadFault::new(f.storage.clone(), true);
         let completed = frozen.publish(&wrapper).await;
-        assert_eq!(wrapper.injected.load(Ordering::SeqCst), 1);
-        assert_eq!(wrapper.writes.load(Ordering::SeqCst), 0);
+        wrapper.assert_failed_before_publication();
         assert_eq!(snapshot(&f.session), before);
         drop(completed);
         let resume = f
@@ -1002,9 +939,8 @@ fn actual_blueprint_known_failed_lost_completion_redelivers_original_error_witho
             .session
             .complete_session_save(frozen.publish(&wrapper).await);
         assert_eq!(result.command.command_id, original.command_id);
-        assert_ne!(result.command.status, ProjectCommandStatus::Applied);
-        assert_eq!(wrapper.injected.load(Ordering::SeqCst), 1);
-        assert_eq!(wrapper.writes.load(Ordering::SeqCst), 0);
+        assert_preparing_read_error(&result.command);
+        wrapper.assert_failed_before_publication();
         assert_eq!(snapshot(&f.session), before);
         assert_eq!(saved(&f.session, &f.principal, f.a).await, saved_before);
         assert_eq!(body(&f.session, &f.principal, f.b).await, f.initial_b);
@@ -1019,13 +955,13 @@ fn actual_blueprint_known_failed_lost_completion_redelivers_original_error_witho
 fn actual_blueprint_foreign_success_and_error_completed_save_preserve_both_sessions() {
     pollster::block_on(async {
         for fail in [false, true] {
-            let (mut owner, owner_root) = fixture_r3a(if fail {
+            let (mut owner, owner_root) = Fixture::with_root(if fail {
                 "foreign-error-owner"
             } else {
                 "foreign-ok-owner"
             })
             .await;
-            let (mut receiver, receiver_root) = fixture_r3a(if fail {
+            let (mut receiver, receiver_root) = Fixture::with_root(if fail {
                 "foreign-error-receiver"
             } else {
                 "foreign-ok-receiver"
@@ -1037,12 +973,11 @@ fn actual_blueprint_foreign_success_and_error_completed_save_preserve_both_sessi
                 .prepare(&original, ProjectSessionSaveHistory::Checkpoint)
                 .await;
             let frozen = owner.session.freeze_prepared_session_save(plan).unwrap();
-            let wrapper = PreparingReadFault::new(owner.storage.clone());
-            if fail {
-                wrapper.arm();
-            }
+            let wrapper = PreparingReadFault::new(owner.storage.clone(), fail);
             let completed = frozen.publish(&wrapper).await;
-            assert_eq!(wrapper.injected.load(Ordering::SeqCst), u64::from(fail));
+            if fail {
+                wrapper.assert_failed_before_publication();
+            }
             let owner_before = snapshot(&owner.session);
             let receiver_before = snapshot(&receiver.session);
             let receiver_saved = saved(&receiver.session, &receiver.principal, receiver.a).await;
@@ -1074,7 +1009,8 @@ fn actual_blueprint_foreign_success_and_error_completed_save_preserve_both_sessi
                 .complete_session_save(frozen.publish(&wrapper).await);
             assert_eq!(result.command.command_id, original.command_id);
             if fail {
-                assert_ne!(result.command.status, ProjectCommandStatus::Applied);
+                assert_preparing_read_error(&result.command);
+                wrapper.assert_failed_before_publication();
             } else {
                 assert_eq!(result.command.status, ProjectCommandStatus::Applied);
             }
@@ -1261,86 +1197,6 @@ async fn verify_post_completion_cold(
     );
 }
 // R3-A2真实Blueprint/Provider/Fs公有Core门与真实NativePort health门；不使用私有probe。
-async fn fixture_a2_native(case: &str) -> (Fixture, PathBuf) {
-    let parent = PathBuf::from(ROOT).join("p3-r3a2-fence-budget/tests/blueprint-fs");
-    std::fs::create_dir_all(&parent).unwrap();
-    let nonce: ProjectCommandId = SystemIdGenerator.generate();
-    let directory = parent.join(format!("{case}-{nonce}"));
-    std::fs::create_dir(&directory).unwrap();
-    let root = directory.join("formal.cell");
-    println!("reference Save real Fs root={}", root.display());
-    let provider = DesktopProjectStoreProvider::with_user_state_root(directory.join("user-state"));
-    provider
-        .register_domain_adapters(vec![Arc::new(BlueprintProjectAdapter::new())])
-        .unwrap();
-    provider
-        .register_creation_template(Arc::new(
-            BlueprintCreationTemplate::new(
-                PROFILE,
-                ["A.bp", "B.bp"]
-                    .into_iter()
-                    .map(|path| ProjectTemplateAsset {
-                        kind: db::AssetKind::Blueprint,
-                        path: db::AssetPath::new(path).unwrap(),
-                        display_name: path.into(),
-                    })
-                    .collect(),
-            )
-            .unwrap(),
-        ))
-        .unwrap();
-    let created = ProjectLifecycleCommands::trusted_local(&provider)
-        .execute(ProjectLifecycleRequest::create_with_profile(
-            ProjectCreateRequest {
-                name: "Actual Save concurrency".into(),
-                locator: Some(ProjectLocator::DesktopPath(root.clone())),
-            },
-            PROFILE.into(),
-        ))
-        .await
-        .into_session()
-        .unwrap();
-    let catalog = created.current_catalog().unwrap();
-    let a = catalog
-        .assets
-        .values()
-        .find(|a| a.path.as_str() == "A.bp")
-        .unwrap()
-        .id;
-    let b = catalog
-        .assets
-        .values()
-        .find(|a| a.path.as_str() == "B.bp")
-        .unwrap()
-        .id;
-    let principal = principal_from_our_formal_baseline(&catalog);
-    let project = catalog.project_id;
-    drop(created);
-    drop(provider); // Do not keep the Provider's original real lease alive.
-    let storage = GatedFs::new(&root);
-    let mut session = guarded_open(&root, project, storage.clone()).await;
-    let initial_a = body(&session, &principal, a).await;
-    let initial_b = body(&session, &principal, b).await;
-    move_to(&mut session, &principal, a, [96., 48.]).await;
-    let n = session.edit_cursor();
-    assert_eq!(session.flush_recovery().await.unwrap(), n.seq);
-    drop(session);
-    // Cold backend state ensures Preparing must actually fetch its frozen
-    // source from Fs, not just inspect an already-resident object cache.
-    let session = guarded_open(&root, project, storage.clone()).await;
-    assert!(session.state().working_copies[&a].dirty);
-    let fixture = Fixture {
-        session,
-        storage,
-        principal,
-        a,
-        b,
-        initial_a,
-        initial_b,
-    };
-    (fixture, root)
-}
-
 struct A2ActualLeaseOwner {
     project: db::ProjectId,
     lease: Mutex<Option<ProjectWriteLease>>,
@@ -1386,7 +1242,7 @@ impl A2ActualLeaseOwner {
     }
 }
 async fn fixture_a2_backend(case: &str) -> (Fixture, PathBuf, Arc<A2ActualLeaseOwner>) {
-    let (f, root) = fixture_a2_native(case).await;
+    let (f, root) = Fixture::with_root(case).await;
     let Fixture {
         session,
         storage,
@@ -1657,7 +1513,7 @@ fn actual_blueprint_unknown_save_real_lease_release_preserves_core_recovery_clas
 fn actual_blueprint_foreign_head_keeps_original_save_plan_then_recovers_and_cold_reopens() {
     pollster::block_on(async {
         let (mut f, root, owner) = fixture_a2_backend("foreign-head-owner").await;
-        let (donor, donor_root) = fixture_a2_native("foreign-head-donor").await;
+        let (donor, donor_root) = Fixture::with_root("foreign-head-donor").await;
         let original = f.save_request("A2 BP original foreign head");
         let expected = f.session.edit_cursor();
         let before = snapshot(&f.session);
@@ -1755,7 +1611,7 @@ fn actual_blueprint_foreign_head_keeps_original_save_plan_then_recovers_and_cold
 #[test]
 fn actual_desktop_port_observes_native_lease_health_failure_as_faulted_session() {
     pollster::block_on(async {
-        let (fixture, root) = fixture_a2_native("native-port-health").await;
+        let (fixture, root) = Fixture::with_root("native-port-health").await;
         let project = fixture.session.state().catalog.project_id;
         drop(fixture); // 释放原真实writer，接着仅正式Provider打开一个writer。
         let provider = DesktopProjectStoreProvider::with_user_state_root(

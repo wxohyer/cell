@@ -235,13 +235,9 @@ fn function_debug() {
     }
     let (mut app, mut input) = open_blueprint();
     wait_for(&mut app, &mut input, "Identity declaration", |a| {
-        label(a, "Identity").is_some()
+        function_row(a, "Identity", "非纯函数")
     });
-    let row = find_semantic(&app, |n| {
-        n.semantics.role == SemanticsRole::TreeItem
-            && n.semantics.label.as_deref() == Some("Identity")
-    })
-    .unwrap();
+    let row = declaration_row(&app, "Identity", "非纯函数").unwrap();
     // Single click selects the declaration without navigating away from the caller.
     input.pointer_moved((row.bounds.min + row.bounds.max) * 0.5);
     input.primary_pressed();
@@ -255,7 +251,8 @@ fn function_debug() {
     edit_function_text(&mut app, &mut input, "Identity", "PassThrough");
     click(&mut app, &mut input, "确认修改");
     wait_for(&mut app, &mut input, "renamed function", |a| {
-        label(a, "PassThrough").is_some() && control(a, "调试当前图").is_some_and(|n| n.enabled)
+        function_row(a, "PassThrough", "非纯函数")
+            && control(a, "调试当前图").is_some_and(|n| n.enabled)
     });
     click(&mut app, &mut input, "调试当前图");
     wait_for(&mut app, &mut input, "pause", |a| {
@@ -273,22 +270,22 @@ fn function_debug() {
             break;
         }
     }
-    wait_for(
-        &mut app,
-        &mut input,
-        "callee argument and caller stack",
-        |a| {
-            let log = visible_labels(a);
-            log.contains("#1 · PassThrough")
-                && log.contains("#2 · main")
-                && log.contains("TreeItem Operand")
-                && log.contains("当前值: 42")
-        },
-    );
+    wait_for(&mut app, &mut input, "callee argument", |a| {
+        tree_rows(a, "Operand").iter().any(|row| {
+            row.semantics
+                .value
+                .as_deref()
+                .is_some_and(|v| v.ends_with("当前值: 42"))
+        })
+    });
+    click(&mut app, &mut input, "堆栈 2");
+    wait_for(&mut app, &mut input, "callee and caller stack", |a| {
+        let log = visible_labels(a);
+        log.contains("#1 · PassThrough") && log.contains("#2 · main")
+    });
     click(&mut app, &mut input, "步出");
     wait_for(&mut app, &mut input, "caller restored", |a| {
-        let log = visible_labels(a);
-        log.contains("#1 · main") && !log.contains("TreeItem Operand")
+        control(a, "堆栈 1").is_some() && visible_labels(a).contains("#1 · main")
     });
     click(&mut app, &mut input, "继续运行");
     wait_for(&mut app, &mut input, "function result", |a| {
@@ -351,9 +348,11 @@ fn debug_new_member(test: &str, create: &str, member: &str, kind: &str) {
     click(&mut app, &mut input, "调试当前图");
     let member_frame = format!("#1 · {member} · 帧");
     wait_for(&mut app, &mut input, "paused in the selected member", |a| {
-        label(a, "已暂停").is_some()
-            && enabled(a, "继续运行")
-            && visible_labels(a).contains(&member_frame)
+        label(a, "已暂停").is_some() && enabled(a, "继续运行") && enabled(a, "堆栈 1")
+    });
+    click(&mut app, &mut input, "堆栈 1");
+    wait_for(&mut app, &mut input, "selected implementation frame", |a| {
+        visible_labels(a).contains(&member_frame)
     });
     click(&mut app, &mut input, "继续运行");
     wait_for(&mut app, &mut input, "member invocation completed", |a| {

@@ -109,7 +109,7 @@ async fn edit(s: &ProjectSessionHandle, command: ProjectCommand) -> ProjectSessi
         .await
         .unwrap();
     assert_eq!(result.command_id, id);
-    assert_eq!(result.status, ProjectSessionEditStatus::AcceptedInSession);
+    assert_eq!(result.status, ProjectSessionEditStatus::AcceptedInSession, "{result:?}");
     assert_eq!(result.from, from);
     assert_eq!(result.to.seq, from.seq + 1);
     result
@@ -285,7 +285,7 @@ async fn unchanged(
         .await;
     let result = result.expect("formal accept must return its typed terminal result");
     assert_eq!(result.from, cursor);
-    assert_eq!(result.to, cursor);
+    assert_eq!(result.to, cursor, "{result:?}");
     assert!(result.changes.is_empty());
     if let Some(code) = expect {
         let expected_status = if code == ProjectErrorCode::Unsupported {

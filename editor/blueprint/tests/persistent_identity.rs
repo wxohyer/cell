@@ -1,6 +1,8 @@
 #[path = "support/current.rs"]
 mod current;
-use blueprint_editor::{BlueprintEditor, BlueprintProjectAdapter, NodeTemplate};
+#[path = "support/format_environment.rs"]
+mod format_environment;
+use blueprint_editor::{BlueprintEditor, NodeTemplate};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::ProjectDomainAdapter;
 use current::*;
@@ -8,7 +10,7 @@ use math::Vec2;
 
 #[test]
 fn data_only_blueprint_can_be_saved_and_reopened_before_it_can_run() {
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let mut graph = BlueprintEditor::new();
     let node = graph.add_node(NodeTemplate::Boolean, Vec2::new(30., 40.));
     let bytes = adapter.encode(&graph).unwrap();
@@ -25,7 +27,7 @@ fn data_only_blueprint_can_be_saved_and_reopened_before_it_can_run() {
 
 #[test]
 fn node_and_dynamic_pin_identity_survive_reopen_and_change_on_branching() {
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let mut editor = BlueprintEditor::new();
     let format = editor.add_node(NodeTemplate::FormatText, Vec2::ZERO);
     let print = editor.add_node(NodeTemplate::PrintString, Vec2::ZERO);
@@ -56,7 +58,7 @@ fn semantic_argument_resize_preserves_output_and_rejects_removed_or_foreign_pins
     };
     let mut ids = SequenceIdGenerator::new(70_000);
     let asset: db::AssetId = ids.generate();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let mut graph = BlueprintEditor::new();
     let begin = graph.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
     let format = graph.add_node(NodeTemplate::FormatText, Vec2::ZERO);

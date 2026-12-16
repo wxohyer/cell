@@ -1,3 +1,5 @@
+#[path = "support/format_environment.rs"]
+mod format_environment;
 use blueprint_editor::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
@@ -42,50 +44,29 @@ fn a_logic_only_graph_has_a_non_mutating_default_view() {
 }
 
 #[test]
-fn retired_node_layout_is_rejected_without_rewriting_original_bytes() {
+fn program_roundtrip_preserves_presentation_and_rejects_unknown_node_fields() {
     let mut ids = SequenceIdGenerator::new(9_101_000);
     let asset = ids.generate();
     use cell_project::ProjectDomainAdapter;
-    let initial = BlueprintProjectAdapter::new()
+    let initial = format_environment::prepared_adapter()
         .create_document(asset)
         .unwrap();
     let mut document = decode_program(&initial).unwrap();
-    let definition = document
-        .attachment
-        .source
-        .inline_definition()
-        .unwrap()
-        .clone();
-    let mut definition = definition;
-    for graph in &mut definition.graphs {
-        for node in &graph.data.nodes {
-            graph
-                .data
-                .presentation
-                .nodes
-                .insert(node.id, NodePresentation::for_node(node, [0., 0.]));
-        }
-    }
-    if let BehaviorSource::Inline { definition: stored } = &mut document.attachment.source {
-        **stored = definition;
-    }
+    let BehaviorSource::Inline { definition } = &mut document.attachment.source else {
+        panic!("expected inline starter");
+    };
+    let graph = &mut definition.graphs[0].data;
+    let node = &graph.nodes[0];
+    graph
+        .presentation
+        .nodes
+        .insert(node.id, NodePresentation::for_node(node, [128., 64.]));
     let bytes = encode_program(&document).unwrap();
-    let mut legacy: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    let graph = &mut legacy["attachment"]["source"]["definition"]["graphs"][0]["data"];
-    assert!(graph.is_object());
-    let presentation = graph
-        .as_object_mut()
-        .unwrap()
-        .remove("presentation")
-        .unwrap();
-    for node in graph["nodes"].as_array_mut().unwrap() {
-        let id = node["id"].as_str().unwrap().to_owned();
-        node["position"] = presentation["nodes"][&id]["position"].clone();
-        node["size"] = presentation["nodes"][&id]["size"].clone();
-    }
-    let original = serde_json::to_vec(&legacy).unwrap();
-    let backup = original.clone();
-    assert!(decode_program(&original).is_err());
-    assert_eq!(original, backup);
     assert_eq!(decode_program(&bytes).unwrap(), document);
+
+    let mut invalid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let node = &mut invalid["attachment"]["source"]["definition"]["graphs"][0]["data"]["nodes"][0];
+    assert!(node.is_object());
+    node["unexpected"] = true.into();
+    assert!(decode_program(&serde_json::to_vec(&invalid).unwrap()).is_err());
 }

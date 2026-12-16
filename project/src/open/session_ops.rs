@@ -199,14 +199,18 @@ impl DesktopProjectSession {
         let workspace = open_workspace_read(root.as_ref(), read_admission.as_ref())?;
         // The bootstrap only discovers identity and topology. Own the shared
         // project mount before reading HEAD or preparing any physical write.
-        let storage = match access_mode {
+        let mount = || match access_mode {
             ProjectAccessMode::Writable => DesktopFsStorage::builder()
                 .mount(StorageScheme::Project, workspace.layout().root())
-                .build()?,
+                .build(),
             ProjectAccessMode::ReadOnly => DesktopFsStorage::builder()
                 .mount_read_only(StorageScheme::Project, workspace.layout().root())
-                .build()?,
+                .build(),
         };
+        #[cfg(feature = "memory-first-authoring")]
+        let storage = post_save_gc::open_mount(workspace.layout().root(), mount)?;
+        #[cfg(not(feature = "memory-first-authoring"))]
+        let storage = mount()?;
         let before_manifest = read_open_image(
             &workspace.layout().manifest_path(),
             crate::ProjectReadAdmissionPhase::WorkspaceManifestBytes,

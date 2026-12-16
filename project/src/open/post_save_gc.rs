@@ -42,6 +42,8 @@ struct WorkerState {
 }
 
 struct Worker {
+    // Never held during inventory, backoff or while waiting for a live reader.
+    mount_handoff: Mutex<()>,
     state: Mutex<WorkerState>,
     changed: Condvar,
 }
@@ -92,6 +94,7 @@ pub(crate) fn schedule(root: &Path, request: CollectionRequest) {
     }
     let root = root.to_owned();
     let worker = Arc::new(Worker {
+        mount_handoff: Mutex::new(()),
         state: Mutex::new(WorkerState {
             latest: request,
             draining: false,
@@ -141,11 +144,42 @@ fn run(root: PathBuf, worker: Arc<Worker>) {
     }
 }
 
-fn exclusive_access(
+/// A just-closed session may have handed its directory to our collector.
+/// Synchronize only a contended mount, never a writer claim or a project command.
+pub(super) fn open_mount(
+    root: &Path,
+    mount: impl Fn() -> Result<DesktopFsStorage, StorageError>,
+) -> Result<DesktopFsStorage, StorageError> {
+    let canonical = match mount() {
+        Err(error @ StorageError::MountBusy(StorageScheme::Project)) => {
+            root.canonicalize().map_err(|_| error)?
+        }
+        result => return result,
+    };
+    let worker = workers()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&canonical)
+        .cloned();
+    // The worker may already have retired since the failed mount. In either
+    // case make one nonblocking OS lock attempt, preserving external contention.
+    let _handoff = worker
+        .as_ref()
+        .map(|w| w.mount_handoff.lock().unwrap_or_else(|e| e.into_inner()));
+    mount()
+}
+
+// Field order releases the writer and exclusive mount before waking openers.
+struct CollectionAccess<'a> {
+    maintenance: ProjectObjectMaintenance,
+    _handoff: std::sync::MutexGuard<'a, ()>,
+}
+
+fn exclusive_access<'a>(
     root: &Path,
     request: &CollectionRequest,
-    worker: &Worker,
-) -> Result<Option<ProjectObjectMaintenance>, String> {
+    worker: &'a Worker,
+) -> Result<Option<CollectionAccess<'a>>, String> {
     let mut retried_on_exit = false;
     loop {
         let state = worker.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -153,7 +187,19 @@ fn exclusive_access(
             return Ok(None);
         }
         drop(state);
-        match ProjectObjectMaintenance::try_acquire(root, &request.mount) {
+        let access = {
+            let handoff = worker
+                .mount_handoff
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            ProjectObjectMaintenance::try_acquire(root, &request.mount).map(|maintenance| {
+                CollectionAccess {
+                    maintenance,
+                    _handoff: handoff,
+                }
+            })
+        };
+        match access {
             Ok(guard) => return Ok(Some(guard)),
             Err(ProjectObjectLeaseError::Busy)
                 if worker.wait_for_access(request, &mut retried_on_exit) =>
@@ -208,7 +254,7 @@ fn collect(root: &Path, request: &CollectionRequest, worker: &Worker) -> Result<
                         return Ok(());
                     };
                     let head = pollster::block_on(reference_collection_head(
-                        guard.storage(),
+                        guard.maintenance.storage(),
                         request.project,
                         request.generation,
                     ))
@@ -221,16 +267,17 @@ fn collect(root: &Path, request: &CollectionRequest, worker: &Worker) -> Result<
                 }
             }
         };
-        let Some(mut protected) = exclusive_access(root, request, worker)? else {
+        let Some(mut access) = exclusive_access(root, request, worker)? else {
             return Ok(());
         };
+        let protected = &mut access.maintenance;
         let published = protected
             .with_publication_storage(|storage| pollster::block_on(inventory.publish(storage)))
             .map_err(|e| e.to_string())?;
         let head = match published {
             Ok(head) => head,
             Err(error) if error.code == crate::ProjectErrorCode::RevisionConflict => {
-                drop(protected);
+                drop(access);
                 if worker.replan(request, &mut retried_on_exit) {
                     continue 'plan;
                 }

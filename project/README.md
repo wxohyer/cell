@@ -101,6 +101,13 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 旧 P1 的迁移注册表、升级、回退和半态恢复入口均已退役；其实际范围保留在
 [历史验证记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p1-progress.md)。
 
+## 桌面项目保存后的对象回收
+
+启用 `memory-first-authoring` 时，桌面项目会话关闭后，后台回收可能取得目录独占锁。
+重新打开同一项目时，若共享挂载遇到本进程的回收独占阶段，打开方等待该阶段释放写租约和
+目录锁，再尝试一次共享挂载。盘点和等待读者退出期间不持有交接锁。其他进程仍占用目录时，
+打开方返回 `LeaseBusy`。写租约检查和项目命令不参与重试。
+
 ## Publication 对象无损精简
 
 以下是既有 `ProjectPublisher` 的私有对象兼容合同，不是 v3 文档段格式。

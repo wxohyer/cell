@@ -100,6 +100,7 @@ fn fixture_with_trace_preference(enabled: bool) -> (DeclarativeUi, ModelDocument
         root: m.model.version,
         kind: db::AssetKind::Model,
         effects: Default::default(),
+        model_animations: Default::default(),
         models: BTreeMap::from([(m.model.version, Arc::new(m.model.document.clone()))]),
         materials: Default::default(),
         textures: Default::default(),

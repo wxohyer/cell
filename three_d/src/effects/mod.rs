@@ -100,6 +100,13 @@ pub struct EffectResource {
         skip_serializing_if = "Option::is_none"
     )]
     pub preview_transform: Option<EffectTransform>,
+    /// Exact clip for a model in the Effect workbench. Never drives a Scene Animator.
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preview_animation: Option<AssetRef>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

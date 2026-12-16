@@ -42,6 +42,7 @@ fn model() -> Arc<AssetResourceSnapshot> {
         root: m.model.version,
         kind: db::AssetKind::Model,
         effects: Default::default(),
+        model_animations: Default::default(),
         models: BTreeMap::from([(m.model.version, Arc::new(m.model.document.clone()))]),
         materials: BTreeMap::from([(
             mat,

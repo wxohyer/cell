@@ -66,6 +66,7 @@ fn default_effect_document() -> AssetDocument {
         seed: 1,
         resources: vec![EffectResource {
             preview_transform: None,
+            preview_animation: None,
             id: tex_id.clone(),
             kind: ResourceKind::Texture,
             source: EffectResourceSource::Builtin {
@@ -319,9 +320,24 @@ fn effect_references(document: &AssetDocument) -> Vec<ProjectDomainAssetReferenc
         })
         .collect();
     if let AssetData::Effect(effect) = &document.data {
+        references.extend(preview_animation_references(effect));
         references.extend(effect_behavior::attachment_references(effect));
     }
     references
+}
+
+fn preview_animation_references(
+    effect: &EffectAsset,
+) -> impl Iterator<Item = ProjectDomainAssetReference> + '_ {
+    effect
+        .resources
+        .iter()
+        .filter_map(|resource| resource.preview_animation)
+        .map(|clip| ProjectDomainAssetReference {
+            asset: clip.asset,
+            pinned_revision: clip.revision,
+            expected_kind: Some(AssetKind::Animation),
+        })
 }
 
 fn effect_visual_references(
@@ -1057,6 +1073,20 @@ impl ProjectDomainAdapter for EffectAdapter {
                 });
             }
         }
+        for reference in preview_animation_references(effect) {
+            let Some(d) = descriptors.get(reference.asset, reference.pinned_revision) else {
+                missing.push(reference);
+                continue;
+            };
+            if d.kind != AssetKind::Animation
+                || !matches!(
+                    AssetDocument::decode(&d.bytes).map_err(invalid)?.data,
+                    AssetData::Animation(_)
+                )
+            {
+                return Err(invalid("Effect preview clip must be an Animation"));
+            }
+        }
         let visual_check = if !missing.is_empty() {
             ProjectDomainRelationCheck::Require(missing)
         } else {
@@ -1363,6 +1393,108 @@ pub fn effect_import_candidate(
 mod author_tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn preview_animation_survives_effect_command_pages_and_exact_copy() {
+        use cell_3d::asset::{AssetRef, LocalId};
+        use cell_3d::effects::{EffectResource, ResourceKind};
+
+        let mut ids = SequenceIdGenerator::new(882_200);
+        let owner = ids.generate();
+        let kind = effect_asset_kind();
+        let model = AssetRef {
+            asset: ids.generate(),
+            revision: None,
+        };
+        let clip = AssetRef {
+            asset: ids.generate(),
+            revision: Some(ids.generate()),
+        };
+        let mut document = default_effect_document();
+        let AssetData::Effect(effect) = &mut document.data else {
+            unreachable!()
+        };
+        effect.resources.push(EffectResource {
+            id: LocalId::new("reference").unwrap(),
+            kind: ResourceKind::Model,
+            source: EffectResourceSource::Asset(model),
+            preview_transform: None,
+            preview_animation: None,
+        });
+        let adapter = EffectAdapter::new();
+        let before = document.encode().unwrap();
+        let pages = adapter
+            .encode_document_pages(owner, &kind, &before)
+            .unwrap();
+        let opened = adapter.open_document_pages(owner, &kind, &pages).unwrap();
+        let AssetData::Effect(effect) = &mut document.data else {
+            unreachable!()
+        };
+        effect.resources.last_mut().unwrap().preview_animation = Some(clip);
+        let after = document.encode().unwrap();
+        let request = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: effect_root_ref(owner),
+            operation: n("effect.replace_document"),
+            expected_revision: Some(7),
+            dry_run: false,
+            arguments: BTreeMap::from([(
+                n("effect.document"),
+                SemanticValue::Text(String::from_utf8(after.clone()).unwrap()),
+            )]),
+        };
+        let edit = adapter
+            .prepare_document_page_edit(owner, 7, &opened, &pages, &request)
+            .unwrap();
+        assert_eq!(opened.encode(), before);
+        assert_eq!(edit.candidate.encode(), after);
+        assert!(!edit.result.diff.changes.is_empty());
+        assert!(!edit.result.reverse_diff.changes.is_empty());
+        let mut updated = pages;
+        let (index, replacement) = edit.replacement.unwrap();
+        updated.groups[index] = replacement;
+        let reopened = adapter.open_document_pages(owner, &kind, &updated).unwrap();
+        assert_eq!(reopened.encode(), after);
+        let references = adapter.referenced_assets(&after).unwrap();
+        assert_eq!(reopened.referenced_assets(), references);
+        assert_eq!(edit.candidate.referenced_assets(), references);
+        assert!(references.contains(&ProjectDomainAssetReference {
+            asset: clip.asset,
+            pinned_revision: clip.revision,
+            expected_kind: Some(AssetKind::Animation),
+        }));
+        assert_eq!(
+            adapter
+                .validate_relations(owner, &after, &Default::default())
+                .unwrap(),
+            ProjectDomainRelationCheck::Require(references)
+        );
+
+        let destination = ids.generate();
+        let copied_clip = ids.generate();
+        let copied_revision = ids.generate();
+        let mut identities = ProjectDocumentIdentityMap {
+            assets: BTreeMap::from([(clip.asset, copied_clip)]),
+            ..Default::default()
+        };
+        assert!(
+            adapter
+                .duplicate_document_with_identities(owner, destination, &after, &identities)
+                .is_err()
+        );
+        identities
+            .revisions
+            .insert((clip.asset, clip.revision.unwrap()), copied_revision);
+        let copied = adapter
+            .duplicate_document_with_identities(owner, destination, &after, &identities)
+            .unwrap();
+        let copied_refs = adapter.referenced_assets(&copied).unwrap();
+        assert!(copied_refs.contains(&ProjectDomainAssetReference {
+            asset: copied_clip,
+            pinned_revision: Some(copied_revision),
+            expected_kind: Some(AssetKind::Animation),
+        }));
+    }
 
     #[test]
     fn effect_shell_preserves_explicit_collider_bindings() {

@@ -94,7 +94,7 @@ impl EffectDocument {
         let mut preview = EffectPreview::default();
         preview.guides = true;
         preview.floor = true;
-        preview.shadows = true;
+        preview.shadows = false;
         preview.axes = true;
 
         (
@@ -146,6 +146,7 @@ impl EffectDocument {
         visual: bool,
     ) {
         inspector.sync_tab(ui, frame, visual, &mut self.parked_particle);
+        inspector.sync_model_animations(ui, self.preview.source.as_ref());
     }
 
     pub fn particle_author_lease(&self) -> EffectViewLease {
@@ -769,7 +770,7 @@ impl EffectDocument {
             } else {
                 clock.sample()
             };
-            match self.preview.sample(sample) {
+            match self.preview.sample_at_phase(sample, clock.phase_seconds()) {
                 Ok(count) => {
                     self.particles = count;
                     self.error = None;
@@ -1162,18 +1163,18 @@ mod tests {
         let asset = port.author.asset;
         let (_, mut doc) = EffectDocument::new();
         doc.sync(&mut ui, &mut port, asset, true);
-        assert!(doc.preview.ground && doc.preview.floor && doc.preview.shadows);
+        assert!(doc.preview.ground && doc.preview.floor && !doc.preview.shadows);
         doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleFloor);
-        assert!(doc.preview.ground && !doc.preview.floor && doc.preview.shadows);
+        assert!(doc.preview.ground && !doc.preview.floor && !doc.preview.shadows);
         doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleFloor);
         doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleShadows);
-        assert!(doc.preview.ground && doc.preview.floor && !doc.preview.shadows);
+        assert!(doc.preview.ground && doc.preview.floor && doc.preview.shadows);
         doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleGuides);
-        assert!(!doc.preview.ground && !doc.preview.floor);
+        assert!(!doc.preview.ground && !doc.preview.floor && !doc.preview.shadows);
         assert!(doc.particle_toolbar_state().floor);
         doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleGround);
         doc.apply_particle_command(&mut port, asset, ParticleCommand::ToggleGuides);
-        assert!(!doc.preview.ground && doc.preview.floor && !doc.preview.shadows);
+        assert!(!doc.preview.ground && doc.preview.floor && doc.preview.shadows);
     }
 
     #[test]

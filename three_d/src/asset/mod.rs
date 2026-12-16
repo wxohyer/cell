@@ -211,6 +211,8 @@ impl AssetDocument {
         }
         Ok(())
     }
+    /// Descriptor graph for resource loading. The Effect project adapter adds
+    /// workbench-only clip dependencies to its authoring graph separately.
     pub fn references(&self) -> Vec<(AssetRef, AssetKind)> {
         match &self.data {
             AssetData::Model(v) => v
@@ -352,6 +354,9 @@ impl AssetDocument {
         // Author behavior attachment is compiled into a separate runtime program/binding chunk.
         if let AssetData::Effect(effect) = &mut frozen.data {
             effect.attachment = None;
+            for resource in &mut effect.resources {
+                resource.preview_animation = None;
+            }
         }
         Ok(frozen)
     }
@@ -396,6 +401,11 @@ impl AssetDocument {
             AssetData::Effect(v) => {
                 // Reject every unsupported pinned remap before changing any resource slot.
                 for r in &v.resources {
+                    if r.preview_animation
+                        .is_some_and(|clip| assets.contains_key(&clip.asset))
+                    {
+                        return Err(AssetError::Invalid("pinned copy requires revision mapping"));
+                    }
                     if let crate::effects::EffectResourceSource::Asset(reference) = r.source
                         && reference.revision.is_some()
                         && assets.contains_key(&reference.asset)

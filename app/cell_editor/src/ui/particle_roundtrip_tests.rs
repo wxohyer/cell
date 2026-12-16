@@ -534,8 +534,85 @@ fn select_viewport_resources(app: &mut CellEditor, asset: db::AssetId, model_ind
     }
 }
 
+fn model_animation_options(
+    app: &mut CellEditor,
+    model_index: usize,
+) -> (
+    eui::WidgetId,
+    Vec<eui::widgets::SelectOption>,
+    Option<usize>,
+) {
+    let panel = &mut app.particle_workbench.inspector;
+    panel.set_selected(
+        &mut app.declarative,
+        ParticleSelection::Resource(model_index),
+    );
+    let widget = panel.model_animation_select();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        pump(app);
+        let options = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(widget, |widget| {
+                let select = widget
+                    .as_any()
+                    .downcast_ref::<eui::widgets::Select>()
+                    .unwrap();
+                (select.options().to_vec(), select.selected())
+            });
+        if let Some((options, selected)) = options
+            && options.len() > 1
+        {
+            let mut labels: Vec<_> = options[1..].iter().map(|option| option.label()).collect();
+            labels.sort_unstable();
+            assert_eq!(
+                labels,
+                ["Compression", "Cycle_720", "Exhaust", "Intake", "Power"]
+            );
+            return (widget, options, selected);
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "imported engine animation options did not load"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn select_model_animation(app: &mut CellEditor, effect: db::AssetId, model_index: usize) {
+    let (widget, options, selected) = model_animation_options(app, model_index);
+    assert_eq!(selected, Some(0));
+    let accepted = app.particle_workbench.inspector.draft().unwrap();
+    assert!(accepted.resources[model_index].preview_animation.is_none());
+    let index = options
+        .iter()
+        .position(|option| option.label() == "Power")
+        .unwrap();
+    assert!(app.handle_particle_workbench_action(
+        &UiAction::new(widget, eui::UiActionKind::SelectionChanged).with_value(
+            eui::UiActionValue::Selection {
+                index,
+                key: Some(eui::UiSelectionKey::Text(options[index].value().to_owned())),
+            },
+        ),
+    ));
+    let panel = &mut app.particle_workbench.inspector;
+    let clip = panel.draft().unwrap().resources[model_index]
+        .preview_animation
+        .expect("the model references the selected animation");
+    assert!(clip.revision.is_some());
+    assert!(panel.has_unconfirmed_draft());
+    let decision = panel.apply(&mut app.declarative).unwrap();
+    app.dispatch_particle_author_decision(effect, decision);
+    wait_for(app, "selected engine animation", 60, |asset| {
+        asset.resources[model_index].preview_animation == Some(clip)
+    });
+}
+
 #[test]
-#[ignore = "requires CELL_FX_QA_GLB; creates an isolated native acceptance project"]
+#[ignore = "requires CELL_FX_QA_GLB pointing to the five-clip engine; creates an isolated native acceptance project"]
 fn particle_acceptance_engine() {
     let (path, mut app, model, texture, effect) = fresh_effect_project();
     wait(&mut app, "fresh", |_| true);
@@ -741,12 +818,16 @@ fn particle_acceptance_engine() {
     );
     verify_particle_solo(&mut app, model_index);
     select_viewport_resources(&mut app, effect, model_index);
+    select_model_animation(&mut app, effect, model_index);
+    let edited = app.particle_workbench.inspector.draft().unwrap().clone();
     save(&mut app);
     drop(app);
     let mut app = reopen_effect_project(&path, effect);
     wait(&mut app, "reopen exact author and preview", |a| {
         a == &edited
     });
+    let (_, options, selected) = model_animation_options(&mut app, model_index);
+    assert_eq!(options[selected.unwrap()].label(), "Power");
     let reopened = app.particle_workbench.inspector.draft().unwrap();
     assert_eq!(bindings(reopened), [false, true, true]);
     assert_eq!(
@@ -819,7 +900,16 @@ fn verify_overlay_menu(app: &mut CellEditor) {
     click(app, (button.min + button.max) * 0.5);
     let bounds = popup(app).expect("overlay options open");
     let style = eui::MenuStyle::from_theme(&eui::Theme::default());
-    let mut expected = [true; 4];
+    let mut expected = [true, true, false, true];
+    let state = app
+        .editor_documents
+        .active_effect()
+        .unwrap()
+        .particle_toolbar_state();
+    assert_eq!(
+        [state.ground, state.floor, state.shadows, state.axes],
+        expected
+    );
     for index in [0, 1, 2, 3, 1, 2, 3, 0] {
         let y = style.padding.y
             + style.item_height * 0.5

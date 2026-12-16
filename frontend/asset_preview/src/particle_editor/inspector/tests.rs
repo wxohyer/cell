@@ -870,6 +870,7 @@ fn model_transform_fields_share_viewport_draft_and_history() {
             revision: None,
         }),
         preview_transform: None,
+        preview_animation: None,
     });
     panel.mark_dirty();
     panel.set_selected(&mut ui, ParticleSelection::Resource(index));
@@ -963,6 +964,7 @@ fn delete_selection_protects_shared_slots_and_uses_one_undo_per_object() {
                 revision: None,
             }),
             preview_transform: None,
+            preview_animation: None,
         });
         panel.mark_dirty();
         panel.set_selected(&mut ui, Resource(index));

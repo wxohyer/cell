@@ -94,6 +94,7 @@ pub(crate) fn fixture() -> (
         root,
         kind: db::AssetKind::Material,
         effects: Default::default(),
+        model_animations: Default::default(),
         models: BTreeMap::new(),
         materials: BTreeMap::from([(root, material.clone())]),
         textures,

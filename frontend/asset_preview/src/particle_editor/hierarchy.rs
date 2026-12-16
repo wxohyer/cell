@@ -2324,6 +2324,7 @@ mod layout_tests {
                 alias: "preview".into(),
             },
             preview_transform: None,
+            preview_animation: None,
         });
         let curve = ParticleSelection::Path(ops::add_scene_path(&mut asset, false).unwrap());
         let collider = ParticleSelection::Collider(

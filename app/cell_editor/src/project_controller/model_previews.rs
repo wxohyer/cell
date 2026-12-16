@@ -745,6 +745,7 @@ async fn load_preview_with_cache(
                 .with_budget(DESCRIPTOR_BYTES + 96 * 1024 * 1024),
         };
         let demand = cell_3d::display::ResourceDemand::FULL;
+        let mut baselines = std::collections::BTreeMap::new();
         let snapshot = if session.document_session().is_some() {
             use crate::run_input::{RunInputLimits, RunReadPolicy, resolve_asset};
             let limits = request.limits;
@@ -790,6 +791,17 @@ async fn load_preview_with_cache(
                 input.root,
                 true,
             )?;
+            // Clean author descriptors get private preview identities. Only a
+            // clean saved baseline may authorize its original import record.
+            for (&view, origin) in &reader.versions {
+                let frozen = &input.assets[origin];
+                if frozen.kind == AssetKind::Model
+                    && !frozen.dirty
+                    && let Some(revision) = frozen.saved_revision
+                {
+                    baselines.insert(view, revision);
+                }
+            }
             // Only the frozen reader can assign a disposable version to an
             // author document, including one which has never been saved.
             let version = reader
@@ -819,6 +831,38 @@ async fn load_preview_with_cache(
             )
             .await?
         };
+        let mut snapshot = snapshot;
+        // Use the same import provenance and authorization as the standalone viewer.
+        // Share one descriptor budget across the entire effect, including import records.
+        let mut remaining = DESCRIPTOR_BYTES;
+        for &model in snapshot.models.keys() {
+            let model_key = PreviewKey {
+                model: AssetRef {
+                    asset: model.asset,
+                    revision: Some(baselines.get(&model).copied().unwrap_or(model.revision)),
+                },
+                ..key
+            };
+            let clips = match load_animations_with_budget(
+                &session,
+                model_key,
+                &catalog,
+                &context,
+                &mut remaining,
+            )
+            .await
+            {
+                Ok(clips) => clips,
+                // A missing or oversized optional import record must not retire
+                // the authorized static model or interrupt particle playback.
+                Err(PreviewReadError::Failed(_)) => continue,
+                Err(other) => return Err(other),
+            };
+            snapshot.model_animations.insert(
+                model,
+                clips.into_iter().map(|a| (a.version, a.clip)).collect(),
+            );
+        }
         ModelPreviewData::Effect(Arc::new(snapshot))
     } else {
         let extension = crate::editor_registry::gaussian_extension(asset.path.as_str())
@@ -900,6 +944,17 @@ async fn load_animations(
     catalog: &db::ResourceCatalog,
     context: &OperationContext,
 ) -> Result<Vec<ModelPreviewAnimation>, PreviewReadError> {
+    let mut remaining = DESCRIPTOR_BYTES;
+    load_animations_with_budget(session, key, catalog, context, &mut remaining).await
+}
+
+async fn load_animations_with_budget(
+    session: &ProjectSessionHandle,
+    key: PreviewKey,
+    catalog: &db::ResourceCatalog,
+    context: &OperationContext,
+    budget: &mut u64,
+) -> Result<Vec<ModelPreviewAnimation>, PreviewReadError> {
     checkpoint(context)?;
     // Only an exact generated baseline associates clips with a model. Paths and names are
     // never identities, and edited/new model versions must not inherit an old rig's clips.
@@ -919,7 +974,7 @@ async fn load_animations(
             }
         }
     }
-    let mut budget = DESCRIPTOR_BYTES;
+
     let mut versions = BTreeSet::new();
     for id in records {
         checkpoint(context)?;
@@ -936,7 +991,7 @@ async fn load_animations(
                 asset: id,
                 revision,
             },
-            &mut budget,
+            budget,
             context,
         )
         .await?;
@@ -967,7 +1022,7 @@ async fn load_animations(
     }
     let mut result = Vec::new();
     for version in versions {
-        let bytes = read_header(session, key, catalog, version, &mut budget, context).await?;
+        let bytes = read_header(session, key, catalog, version, budget, context).await?;
         let document = AssetDocument::decode(&bytes).map_err(|e| e.to_string())?;
         document.validate().map_err(|e| e.to_string())?;
         let AssetData::Animation(clip) = document.data else {

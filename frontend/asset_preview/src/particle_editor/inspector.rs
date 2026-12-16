@@ -3,6 +3,7 @@ mod deletion;
 mod fire_fields;
 mod fluid_fields;
 mod force_bindings;
+mod model_animation;
 mod system_panel;
 #[cfg(test)]
 mod tests;
@@ -158,6 +159,7 @@ pub struct ParticleInspector {
     surface_section: WidgetId,
     volume_section: WidgetId,
     transform_section: WidgetId,
+    model_animation: model_animation::ModelAnimationPanel,
     info_section: WidgetId,
     info_label: WidgetId,
     texture_view: WidgetId,
@@ -294,6 +296,7 @@ impl ParticleInspector {
         let collider_create = add_action_row(&mut folder, ["新建盒体", "新建球体", "新建椭球体"]);
         let collider_folder = push_vis(&mut root, Box::new(folder), false);
         let transform_section = transform_fields::section(&mut root, &mut numbers);
+        let model_animation = model_animation::ModelAnimationPanel::new(&mut root);
         let systems = SystemPanel::new(&mut root, &mut numbers);
 
         // 2. Emitter section
@@ -683,6 +686,7 @@ impl ParticleInspector {
                 surface_section,
                 volume_section,
                 transform_section,
+                model_animation,
                 info_section,
                 info_label,
                 texture_view,
@@ -1368,6 +1372,7 @@ impl ParticleInspector {
     }
 
     pub fn retire(&mut self, ui: &mut DeclarativeUi) {
+        self.model_animation.source = Default::default();
         self.path_edit = false;
         self.preview_authorized = false;
         self.baseline = None;
@@ -1719,6 +1724,7 @@ impl ParticleInspector {
         let is_known = num_pos.is_some()
             || [
                 self.play_mode,
+                self.model_animation.select,
                 self.emit_duplicate,
                 self.emit_delete,
                 self.emit_anchor,
@@ -1967,7 +1973,9 @@ impl ParticleInspector {
             return;
         };
 
-        if action.source == self.play_mode {
+        if action.source == self.model_animation.select {
+            self.select_model_animation(value);
+        } else if action.source == self.play_mode {
             draft.play_mode = if value == "once" {
                 PlayMode::Once
             } else {
@@ -2773,6 +2781,7 @@ impl ParticleInspector {
             set_vis(scene, id, visible);
         }
 
+        self.refresh_model_animation(scene);
         let system_title = self.systems.refresh(scene, self);
         let title = match (&self.selected, &self.draft) {
             (

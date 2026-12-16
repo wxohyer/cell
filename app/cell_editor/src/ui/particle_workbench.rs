@@ -2214,6 +2214,7 @@ impl CellEditor {
             kind,
             source,
             preview_transform: None,
+            preview_animation: None,
         });
         match inspector.submit_spatial_edit(&mut self.declarative, version, lease, &definition) {
             Ok(Some(decision)) => self.dispatch_particle_author_decision(version.asset, decision),

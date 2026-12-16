@@ -85,6 +85,7 @@ pub(crate) fn fixture() -> Arc<AssetResourceSnapshot> {
         root,
         kind: scene_editor::effect_asset_kind(),
         effects: BTreeMap::from([(root, Arc::new(effect))]),
+        model_animations: Default::default(),
         models: Default::default(),
         materials: Default::default(),
         textures: BTreeMap::from([(texture_version, Arc::new(texture))]),
@@ -397,6 +398,7 @@ fn builtin_campfire_fixture() -> Arc<AssetResourceSnapshot> {
         root,
         kind: scene_editor::effect_asset_kind(),
         effects: BTreeMap::from([(root, Arc::new(effect))]),
+        model_animations: Default::default(),
         models: Default::default(),
         materials: Default::default(),
         textures: Default::default(),
@@ -1556,4 +1558,110 @@ fn model_eye_and_solo_change_pixels_and_picking_together() {
     assert_eq!(preview.pick_reference(size * 0.5, size), Some(1));
     filter.toggle_solo();
     assert!(render(&mut preview, &filter) == hidden);
+}
+
+fn animated_reference() -> (Arc<AssetResourceSnapshot>, ResourceVersion) {
+    use cell_3d::animation::{
+        AnimationAsset, AnimationChannel, AnimationClip, Interpolation, NodeAnimationTrack,
+    };
+    let mut source = reference_fixture();
+    let snapshot = Arc::make_mut(&mut source);
+    let (&model, data) = snapshot.models.first_key_value().unwrap();
+    let version = ResourceVersion {
+        asset: SystemIdGenerator.generate(),
+        revision: SystemIdGenerator.generate(),
+    };
+    let clip = AnimationClip {
+        name: "Move".into(),
+        duration: 1.,
+        tracks: vec![NodeAnimationTrack {
+            node: data.nodes[0].id.clone(),
+            translation: Some(AnimationChannel {
+                interpolation: Interpolation::Linear,
+                components: 3,
+                times: vec![0., 1.],
+                values: vec![0., 0., 0., 2., 0., 0.],
+                in_tangents: None,
+                out_tangents: None,
+            }),
+            rotation: None,
+            scale: None,
+        }],
+    };
+    snapshot
+        .model_animations
+        .insert(model, vec![(version, Arc::new(AnimationAsset { clip }))]);
+    (source, version)
+}
+
+#[test]
+fn reference_clip_follows_playhead_without_accumulating_placement() {
+    let (source, version) = animated_reference();
+    let mut draft = source.effects[&source.root].as_ref().clone();
+    let mut view = EffectPreview::default();
+    view.set_source(source).unwrap();
+    let x = |v: &EffectPreview| v.references[0].bounds.unwrap().min[0];
+    let rest = x(&view);
+    draft.resources[1].preview_transform = Some(EffectTransform {
+        translation: [3., 0., 0.],
+        ..Default::default()
+    });
+    draft.resources[1].preview_animation = Some(AssetRef {
+        asset: version.asset,
+        revision: Some(version.revision),
+    });
+    view.set_spatial_draft(Some(&draft)).unwrap();
+    let sample = TimeSample::from_ticks(420., 1).unwrap();
+    for (phase, offset) in [
+        (0., 3.),
+        (0.5, 4.),
+        (0.5, 4.),
+        (1.5, 5.),
+        (0.25, 3.5),
+        (0., 3.),
+    ] {
+        view.sample_at_phase(sample, phase).unwrap();
+        assert!((x(&view) - rest - offset).abs() < 1e-5);
+    }
+    view.sample_at_phase(sample, 0.5).unwrap();
+    view.set_spatial_draft(None).unwrap();
+    view.sample_at_phase(sample, 0.5).unwrap();
+    assert_eq!(x(&view), rest);
+}
+
+#[test]
+#[ignore = "requires native GPU readback"]
+fn reference_clip_repaints_and_rewinds_at_fixed_simulation_time() {
+    let (mut source, version) = animated_reference();
+    let snapshot = Arc::make_mut(&mut source);
+    let effect = Arc::make_mut(snapshot.effects.get_mut(&snapshot.root).unwrap());
+    effect.resources[1].preview_animation = Some(AssetRef {
+        asset: version.asset,
+        revision: Some(version.revision),
+    });
+    let context = simulation_context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let id = ExternalImageId::new();
+    let mut view = EffectPreview::default();
+    view.set_source(source).unwrap();
+    view.set_visibility_and_selection(Default::default(), ParticleSelection::Resource(1));
+    view.frame_selection(Vec2::splat(192.)).unwrap();
+    view.fit_requested = false;
+    let mut draw = |phase| {
+        view.sample_at_phase(TimeSample::from_ticks(0., 1).unwrap(), phase)
+            .unwrap();
+        campfire_pixels(&context, ui.external_images_mut(), id, &mut view)
+    };
+    let start = draw(0.);
+    let moved = draw(0.5);
+    assert!(
+        start
+            .chunks_exact(4)
+            .zip(moved.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count()
+            > 100
+    );
+    assert!(start == draw(0.));
 }

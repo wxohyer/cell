@@ -274,6 +274,7 @@ fn material() -> Arc<AssetResourceSnapshot> {
         project_revision: cell_project::ProjectRevision::INITIAL,
         root,
         kind: db::AssetKind::Material,
+        model_animations: Default::default(),
         models: BTreeMap::new(),
         materials: BTreeMap::from([(
             root,

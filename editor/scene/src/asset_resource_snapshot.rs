@@ -36,6 +36,9 @@ pub struct AssetResourceSnapshot {
     pub root: ResourceVersion,
     pub kind: AssetKind,
     pub effects: BTreeMap<ResourceVersion, Arc<cell_3d::effects::EffectAsset>>,
+    /// Host-authorized preview clips grouped by exact imported model baseline.
+    pub model_animations:
+        BTreeMap<ResourceVersion, Vec<(ResourceVersion, Arc<cell_3d::animation::AnimationAsset>)>>,
     pub models: BTreeMap<ResourceVersion, Arc<ModelAsset>>,
     pub materials: BTreeMap<ResourceVersion, Arc<MaterialAsset>>,
     pub textures: BTreeMap<ResourceVersion, Arc<TextureAsset>>,
@@ -182,6 +185,7 @@ impl AssetResourceSnapshot {
             root,
             kind,
             effects: BTreeMap::new(),
+            model_animations: BTreeMap::new(),
             models: BTreeMap::new(),
             materials: BTreeMap::new(),
             textures: BTreeMap::new(),

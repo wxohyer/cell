@@ -123,6 +123,8 @@ little-endian half通道拒绝NaN／Infinity；与RGBA8共享同一Blob、typed�
 几何、相位曲线和表现参数属于项目，生产内核不包含具体课件的阶段或模型身份。
 [EffectAsset](src/effects/mod.rs) 的 `systems` 可以同时包含多个 [ParticleSystem、FireSimulation 和 FluidSystem](src/effects/systems.rs)。
 资源槽、路径、锚点、时钟和种子归特效容器所有。系统和对象的新增使用 `cell_id` 的 `system-generator` 生成身份，复制系统会重新分配粒子发射器 ID。
+来源为项目 Model 的资源槽可选填 `preview_animation`，引用工作台预览用的精确 Animation 版本。
+未选择时省略该字段。项目适配器维护引用与复制映射，运行描述移除该字段，Scene 动画仍由 Animator 驱动。
 [烟火定义](src/effects/fire_system.rs) 独立保存模拟、渲染参数和有序对象。每个系统最多 32 个对象和 262,144 个体素。
 [工作台](../frontend/asset_preview/README.md) 负责将定义投影到 `cell_fire`，求解器和 GPU 资源不进入作品文档。
 [浅水定义](src/effects/fluid_system.rs) 记录初始水位、注排水、挡板、扰动和预热等参数，示例见[水面波纹](src/effects/fixtures/shallow-water.fx)。

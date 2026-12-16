@@ -2,7 +2,7 @@
 //! 相机、灯光和动画采样均为可丢弃视图状态，不是作者状态。
 use crate::material_preview::geometry;
 mod lighting;
-mod pose;
+pub(crate) mod pose;
 use crate::model_lighting::ModelEnvironment;
 use crate::model_stage::{SURFACE_ROUGHNESS, StageSurface, linear_surface_color};
 #[cfg(any(test, feature = "gpu-acceptance"))]

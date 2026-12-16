@@ -143,6 +143,14 @@ impl EffectAsset {
         ids(self.surfaces.iter().map(|v| &v.id))?;
         ids(self.volumes.iter().map(|v| &v.id))?;
         for r in &self.resources {
+            if let Some(animation) = r.preview_animation {
+                require(
+                    r.kind == ResourceKind::Model
+                        && matches!(r.source, EffectResourceSource::Asset(_))
+                        && animation.revision.is_some(),
+                    "effect preview animation requires an asset model and an exact clip revision",
+                )?;
+            }
             if let Some(pose) = r.preview_transform {
                 require(
                     r.kind == ResourceKind::Model,

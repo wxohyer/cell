@@ -397,6 +397,7 @@ fn model_preview_placement_is_optional_validated_and_round_trips() {
             alias: "engine".into(),
         },
         preview_transform: Some(pose),
+        preview_animation: None,
     });
     effect.validate().unwrap();
     let encoded = serde_json::to_vec(&effect).unwrap();
@@ -405,6 +406,65 @@ fn model_preview_placement_is_optional_validated_and_round_trips() {
     pose.scale[1] = 0.;
     effect.resources.last_mut().unwrap().preview_transform = Some(pose);
     assert!(effect.validate().is_err());
+}
+
+#[test]
+fn model_preview_animation_is_exact_optional_and_excluded_from_runtime() {
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    let mut ids = SequenceIdGenerator::new(771_000);
+    let model = AssetRef {
+        asset: ids.generate(),
+        revision: Some(ids.generate()),
+    };
+    let clip = AssetRef {
+        asset: ids.generate(),
+        revision: Some(ids.generate()),
+    };
+    let mut effect = ops::ParticlePreset::Fountain.build("preview animation");
+    let mut resource = serde_json::to_value(&effect.resources[0]).unwrap();
+    assert!(resource.get("preview_animation").is_none());
+    resource["preview_animation"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<EffectResource>(resource).is_err());
+    effect.resources[0].preview_animation = Some(clip);
+    assert!(effect.validate().is_err());
+    effect.resources[0].preview_animation = None;
+    effect.resources.push(EffectResource {
+        id: LocalId::new("reference").unwrap(),
+        kind: ResourceKind::Model,
+        source: EffectResourceSource::Alias {
+            alias: "engine".into(),
+        },
+        preview_transform: None,
+        preview_animation: Some(clip),
+    });
+    assert!(effect.validate().is_err());
+    let index = effect.resources.len() - 1;
+    effect.resources[index].source = EffectResourceSource::Asset(model);
+    effect.resources[index].preview_animation = Some(AssetRef {
+        revision: None,
+        ..clip
+    });
+    assert!(effect.validate().is_err());
+    effect.resources[index].preview_animation = None;
+    let runtime = AssetDocument::new(AssetData::Effect(effect.clone()));
+    effect.resources[index].preview_animation = Some(clip);
+    effect.validate_committed().unwrap();
+    let mut author = AssetDocument::new(AssetData::Effect(effect));
+    let original = author.encode().unwrap();
+    assert_eq!(AssetDocument::decode(&original).unwrap(), author);
+    assert_eq!(author.references(), vec![(model, db::AssetKind::Model)]);
+    assert_eq!(
+        author
+            .freeze_runtime_references(&Default::default())
+            .unwrap(),
+        runtime
+    );
+    assert!(
+        author
+            .remap_assets(&[(clip.asset, ids.generate())].into())
+            .is_err()
+    );
+    assert_eq!(author.encode().unwrap(), original);
 }
 
 #[test]
@@ -622,6 +682,7 @@ fn delete_resource_guards_both_surface_slots() {
             alias: "engine".into(),
         },
         preview_transform: None,
+        preview_animation: None,
     });
     effect.surfaces[0].geometry = SurfaceGeometry::ModelPrimitive {
         model,

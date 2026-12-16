@@ -114,6 +114,7 @@ fn mesh_snapshot(skinned: bool) -> Arc<AssetResourceSnapshot> {
         project_revision: cell_project::ProjectRevision::INITIAL,
         root: mesh.model.version,
         kind: db::AssetKind::Model,
+        model_animations: Default::default(),
         models: BTreeMap::from([(mesh.model.version, Arc::new(mesh.model.document.clone()))]),
         materials: BTreeMap::from([(
             material,

@@ -235,10 +235,15 @@ impl AnimationClip {
             {
                 return Err(AnimationError::InvalidClip);
             }
-            for channel in [&track.translation, &track.rotation, &track.scale]
-                .into_iter()
-                .flatten()
-            {
+            for (channel, width) in [
+                (&track.translation, 3),
+                (&track.rotation, 4),
+                (&track.scale, 3),
+            ] {
+                let Some(channel) = channel else { continue };
+                if channel.components != width {
+                    return Err(AnimationError::InvalidChannel);
+                }
                 channel.validate()?;
                 if channel.times.last().copied().unwrap_or(0.) > self.duration + f64::EPSILON {
                     return Err(AnimationError::InvalidClip);
@@ -575,6 +580,25 @@ mod tests {
             out_tangents: Some(vec![0.; 6]),
         };
         assert_eq!(cubic.sample(0.5).unwrap(), vec![5., 10., 15.]);
+    }
+
+    #[test]
+    fn node_channels_reject_wrong_width_before_sampling() {
+        let mut short = channel(Interpolation::Linear);
+        short.components = 2;
+        short.values.truncate(4);
+        short.validate().unwrap();
+        let mut invalid = clip(short);
+        assert_eq!(
+            invalid.sample(0., rest),
+            Err(AnimationError::InvalidChannel)
+        );
+        let track = &mut invalid.tracks[0];
+        track.scale = track.translation.take();
+        assert_eq!(invalid.validate(), Err(AnimationError::InvalidChannel));
+        invalid.tracks[0].scale = None;
+        invalid.tracks[0].rotation = Some(channel(Interpolation::Linear));
+        assert_eq!(invalid.validate(), Err(AnimationError::InvalidChannel));
     }
 
     #[test]

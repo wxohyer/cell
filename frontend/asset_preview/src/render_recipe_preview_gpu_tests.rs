@@ -149,6 +149,7 @@ pub(super) fn hdr(base: &Arc<RecipePreviewData>) -> Arc<RecipePreviewData> {
         root: version,
         kind: db::AssetKind::Texture,
         effects: Default::default(),
+        model_animations: Default::default(),
         models: Default::default(),
         materials: Default::default(),
         textures: BTreeMap::from([(version, Arc::new(t.clone()))]),

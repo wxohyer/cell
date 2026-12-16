@@ -104,6 +104,7 @@ pub fn ensure_builtin_texture_resource(
     );
     asset.resources.push(EffectResource {
         preview_transform: None,
+        preview_animation: None,
         id: id.clone(),
         kind: ResourceKind::Texture,
         source: EffectResourceSource::Builtin {
@@ -1021,6 +1022,7 @@ impl ParticlePreset {
         let origin = LocalId::new("origin").unwrap();
         let make_tex = |slot: &str, builtin: &str| EffectResource {
             preview_transform: None,
+            preview_animation: None,
             id: LocalId::new(slot).unwrap(),
             kind: ResourceKind::Texture,
             source: EffectResourceSource::Builtin {
@@ -1537,6 +1539,7 @@ mod tests {
                 alias: "model".into(),
             },
             preview_transform: Some(EffectTransform::default()),
+            preview_animation: None,
         });
         effect.duration_ticks = 0;
         let invalid = effect.clone();

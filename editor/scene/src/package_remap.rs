@@ -61,6 +61,9 @@ pub(crate) fn asset_document_exact_resources(
                 {
                     remap(reference)?;
                 }
+                if let Some(clip) = &mut resource.preview_animation {
+                    remap(clip)?;
+                }
             }
         }
         cell_3d::asset::AssetData::Texture(_) | cell_3d::asset::AssetData::Animation(_) => {}

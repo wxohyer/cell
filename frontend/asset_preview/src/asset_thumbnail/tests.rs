@@ -14,6 +14,7 @@ fn material_snapshot(color: [f64; 4], seed: u128) -> Arc<AssetResourceSnapshot> 
         project_revision: cell_project::ProjectRevision::INITIAL,
         root,
         kind: AssetKind::Material,
+        model_animations: Default::default(),
         models: BTreeMap::new(),
         materials: BTreeMap::from([(
             root,

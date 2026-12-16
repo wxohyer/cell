@@ -34,6 +34,7 @@ fn asset() -> EffectAsset {
         seed: 53,
         resources: vec![EffectResource {
             preview_transform: None,
+            preview_animation: None,
             id: id("mask"),
             kind: ResourceKind::Texture,
             source: EffectResourceSource::Alias {

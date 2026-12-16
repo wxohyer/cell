@@ -103,6 +103,19 @@
     "resource": {
       "type": "object",
       "properties": {
+        "preview_animation": {
+          "description": "Exact Animation clip used only in the Effect workbench.",
+          "$ref": "#/$defs/assetRef",
+          "properties": {
+            "revision": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "revision"
+          ]
+        },
         "preview_transform": {
           "$ref": "#/$defs/transform"
         },
@@ -152,6 +165,18 @@
               "$ref": "#/$defs/assetRef"
             }
           ]
+        }
+      },
+      "dependentSchemas": {
+        "preview_animation": {
+          "properties": {
+            "kind": {
+              "const": "model"
+            },
+            "source": {
+              "$ref": "#/$defs/assetRef"
+            }
+          }
         }
       },
       "required": [

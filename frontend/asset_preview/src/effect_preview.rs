@@ -67,7 +67,7 @@ pub struct EffectPreview {
     pub(super) gizmo_pose: Option<(EffectTransform, Affine3d)>,
     pub(super) curve_gizmo: Option<(ParticleTransformTarget, Option<Vec2>)>,
     pub(super) drawn_gizmo: Option<ViewportMoveGizmo>,
-    source: Option<Arc<AssetResourceSnapshot>>,
+    pub(super) source: Option<Arc<AssetResourceSnapshot>>,
     references: Vec<ModelProjection>,
     reference_poses: Vec<ReferencePose>,
     references_dirty: bool,
@@ -84,7 +84,7 @@ pub struct EffectPreview {
     deferred: bool,
     candidate_key: Option<(crate::effect_author_inspector::EffectAuthorVersion, u64)>,
     pub(super) builtin_author: Option<crate::effect_author_inspector::EffectAuthorVersion>,
-    sampled: Option<(TimeSample, usize)>,
+    sampled: Option<(TimeSample, f64, usize)>,
     visibility: ParticleVisibilityFilter,
     selected: ParticleSelection,
     playback: SimulationPlayback,
@@ -100,6 +100,8 @@ struct ReferencePose {
     transform: EffectTransform,
     bounds: Option<WorldBounds>,
     rest: Vec<math::core::Affine3d>,
+    sampled_clip: Option<(cell_3d::projection::ResourceVersion, f64)>,
+    limits: ProjectionLimits,
 }
 
 #[derive(PartialEq)]
@@ -471,6 +473,7 @@ impl EffectPreview {
             let version =
                 resolve(reference, &snapshot.current_versions).ok_or("参考模型版本未解析")?;
             let model = snapshot.models.get(&version).ok_or("参考模型未加载")?;
+            let pose_limits = limits;
             let projection = project_static_model_from_asset(version, model, limits, &|| false)
                 .map_err(|e| e.to_string())?;
             limits.max_draws = limits.max_draws.saturating_sub(projection.draws.len());
@@ -480,6 +483,8 @@ impl EffectPreview {
             poses.push(ReferencePose {
                 visible: true,
                 slot: index,
+                sampled_clip: None,
+                limits: pose_limits,
                 transform: EffectTransform::default(),
                 bounds: projection.bounds,
                 rest: projection.draws.iter().map(|draw| draw.world).collect(),
@@ -501,6 +506,80 @@ impl EffectPreview {
     pub(super) fn same_resource_bindings(saved: &EffectAsset, candidate: &EffectAsset) -> bool {
         saved.resources.len() == candidate.resources.len()
             && Self::authorized_resource_subset(saved, candidate)
+    }
+
+    // The simulation may use unbounded ticks for periodic pre-roll. The model
+    // follows the visible playhead instead, even when seeking backwards.
+    fn sample_references(&mut self, phase: f64) -> Result<(), String> {
+        let Some(source) = &self.source else {
+            return Ok(());
+        };
+        let Some(program) = self.spatial_draft.as_ref().or(self.program.as_ref()) else {
+            return Ok(());
+        };
+        let mut changes = Vec::new();
+        let mut draws = 0usize;
+        for (index, (pose, projection)) in self
+            .reference_poses
+            .iter()
+            .zip(&self.references)
+            .enumerate()
+        {
+            let version = projection.model;
+            let clip = program
+                .asset()
+                .resources
+                .get(pose.slot)
+                .and_then(|slot| slot.preview_animation)
+                .and_then(|selected| {
+                    source
+                        .model_animations
+                        .get(&version)?
+                        .iter()
+                        .find(|(id, _)| {
+                            id.asset == selected.asset && Some(id.revision) == selected.revision
+                        })
+                });
+            let key = clip.map(|(id, a)| (*id, phase.clamp(0., a.clip.duration)));
+            if pose.sampled_clip == key {
+                draws += projection.draws.len();
+                continue;
+            }
+            let model = source.models.get(&version).ok_or("缺少参考模型")?;
+            let next = match (clip, key) {
+                (Some((_, a)), Some((_, seconds))) => {
+                    crate::model_preview::pose::project_asset_pose(
+                        version,
+                        model,
+                        &a.clip,
+                        seconds,
+                        pose.limits,
+                    )?
+                }
+                _ => project_static_model_from_asset(version, model, pose.limits, &|| false)
+                    .map_err(|e| e.to_string())?,
+            };
+            draws += next.draws.len();
+            changes.push((index, key, next));
+        }
+        if draws > StaticSceneLimits::default().max_draws {
+            return Err("参考模型动画超出绘制预算".into());
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        for (index, key, next) in changes {
+            let pose = &mut self.reference_poses[index];
+            pose.sampled_clip = key;
+            pose.bounds = next.bounds;
+            pose.rest = next.draws.iter().map(|draw| draw.world).collect();
+            pose.transform = EffectTransform::default();
+            self.references[index] = next;
+        }
+        self.references_dirty = true;
+        self.drawn_camera = None;
+        self.refresh_reference_transforms();
+        Ok(())
     }
 
     // Always derive from the original pose to avoid drift during long drags and cancellation.
@@ -686,8 +765,17 @@ impl EffectPreview {
         Ok(())
     }
     pub fn sample(&mut self, time: TimeSample) -> Result<usize, String> {
-        if let Some((sample, count)) = self.sampled
+        self.sample_at_phase(time, time.seconds())
+    }
+
+    pub(super) fn sample_at_phase(
+        &mut self,
+        time: TimeSample,
+        phase: f64,
+    ) -> Result<usize, String> {
+        if let Some((sample, previous_phase, count)) = self.sampled
             && sample == time
+            && previous_phase == phase
         {
             return Ok(count);
         }
@@ -709,8 +797,9 @@ impl EffectPreview {
         if let Some(gpu) = &mut self.gpu {
             gpu.picture = None;
         }
+        self.sample_references(phase)?;
         self.frame = frame;
-        self.sampled = Some((time, count));
+        self.sampled = Some((time, phase, count));
         Ok(count)
     }
     pub(super) fn has_simulation(&self) -> bool {

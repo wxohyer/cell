@@ -160,6 +160,7 @@ impl Frame {
                 return Some("topology");
             };
             if r.draw.definition != last.draw.definition
+                || r.draw.path_sampler != last.draw.path_sampler
                 || r.draw.seed != last.draw.seed
                 || r.draw.tint != last.draw.tint
                 || r.visible != last.visible
@@ -405,6 +406,7 @@ impl History {
                 r.draw.cycle == layer.draw.cycle
                     && r.draw.seed == layer.draw.seed
                     && r.draw.definition == layer.draw.definition
+                    && r.draw.path_sampler == layer.draw.path_sampler
             });
             // Never feed the joint reduction back into LOD. In particular a
             // stationary redraw must not progressively lower its own budget.

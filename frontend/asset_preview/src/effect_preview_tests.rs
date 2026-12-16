@@ -1101,6 +1101,7 @@ fn author_preview_renders_fire_particles_and_water_together() {
     let water = ops::add_system(&mut asset, ops::SystemTemplate::FluidSystem).unwrap();
     let water_anchor = LocalId::new("test-basin").unwrap();
     asset.anchors.push(EffectAnchor {
+        display_name: None,
         id: water_anchor.clone(),
         preview_transform: EffectTransform {
             translation: [0.75, -0.4, 0.2],

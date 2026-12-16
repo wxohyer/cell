@@ -146,3 +146,71 @@ fn surface_sampling_budget_counts_scoped_force_visits() {
     }
     assert!(matches!(sim.validate(), Err(AssetError::Budget)));
 }
+
+#[test]
+fn fire_motion_uses_curve_transform_and_tapers_at_fixed_steps() {
+    use crate::effects::{FirePathSampler, ops};
+    let mut doc = AssetDocument::decode(include_bytes!("../fixtures/campfire.fx")).unwrap();
+    let AssetData::Effect(asset) = &mut doc.data else {
+        unreachable!()
+    };
+    let index = ops::add_scene_path(asset, false).unwrap();
+    let path = &mut asset.paths[index];
+    path.transform.translation = [1., 2., 3.];
+    let origin = path.segments[0][0];
+    let path_id = path.id.clone();
+    let object = &mut asset.systems[0].fire_mut().unwrap().objects[0];
+    let FireObjectKind::Emitter(e) = &mut object.kind else {
+        unreachable!()
+    };
+    e.shape = FireShape::Sphere;
+    e.radius = 0.25;
+    object.motion = Some(FirePathMotion {
+        path: path_id,
+        window: [12, 132],
+        progress: Vec::new(),
+        end_scale: 0.4,
+    });
+    let object_id = object.id.clone();
+    let sampler = FirePathSampler::new(asset, asset.systems[0].fire().unwrap());
+    let at = |step| sampler.sample(&object_id, step).unwrap();
+    assert!(!at(5).2);
+    assert!(at(6).2);
+    assert_eq!(
+        at(6).0,
+        std::array::from_fn(|i| (origin[i] + (i + 1) as f64) as f32)
+    );
+    assert_eq!(at(6).1, 0.25);
+    assert!((at(36).1 - 0.175).abs() < 1e-6);
+    assert!((at(66).1 - 0.1).abs() < 1e-6);
+    assert!(!at(66).2);
+    assert_eq!(at(6), at(6 + u64::from(asset.duration_ticks) / 2));
+    assert!(ops::delete_path(asset, index).is_err());
+    assert_eq!(AssetDocument::decode(&doc.encode().unwrap()).unwrap(), doc);
+    let AssetData::Effect(asset) = &mut doc.data else {
+        unreachable!()
+    };
+    let object = &mut asset.systems[0].fire_mut().unwrap().objects[0];
+    let FireObjectKind::Emitter(e) = &mut object.kind else {
+        unreachable!()
+    };
+    e.shape = FireShape::Disk;
+    object.motion.as_mut().unwrap().progress = vec![0., 0.25, 1.];
+    asset.validate().unwrap();
+    let disk = FirePathSampler::new(asset, asset.systems[0].fire().unwrap());
+    assert_eq!(disk.sample(&object_id, 36).unwrap().0, at(21).0);
+    asset.systems[0].fire_mut().unwrap().objects[0]
+        .motion
+        .as_mut()
+        .unwrap()
+        .progress[1] = 2.;
+    assert!(asset.validate().is_err());
+    asset.systems[0].fire_mut().unwrap().objects[0]
+        .motion
+        .as_mut()
+        .unwrap()
+        .progress
+        .clear();
+    asset.paths.clear();
+    assert!(asset.validate().is_err());
+}

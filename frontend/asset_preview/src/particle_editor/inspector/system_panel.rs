@@ -26,6 +26,7 @@ pub(super) enum Control {
     LightGrid,
     Filter,
     Mode,
+    EmitterPath,
     EmitterShape,
     ColliderShape,
     ForceKind,
@@ -58,6 +59,7 @@ enum Group {
     Simulation,
     Fuel,
     Emitter,
+    PathMotion,
     Continuous,
     SphereRadius,
     BoxSize,
@@ -202,6 +204,9 @@ impl Builder<'_> {
         use FireField::*;
         let mut body = inspector_vbox();
         self.select(&mut body, "发射模式", Control::Mode);
+        self.select(&mut body, "绑定曲线", Control::EmitterPath);
+        let motion = fire_motion::fields(self.numbers);
+        self.group(&mut body, Group::PathMotion, motion);
         self.vector(&mut body, "位置", Position, -100., 100., 0.01);
         let mut continuous = inspector_vbox();
         self.vector(&mut continuous, "旋转（度）", Rotation, -360., 360., 1.);
@@ -492,7 +497,7 @@ impl SystemPanel {
             set_vis(
                 scene,
                 id,
-                system.is_none_or(|s| s.fluid().is_none()) && group.visible(sim, kind),
+                system.is_none_or(|s| s.fluid().is_none()) && group.visible(sim, item),
             );
         }
         if system.is_none()
@@ -541,7 +546,10 @@ impl SystemPanel {
                         .iter()
                         .enumerate()
                         .map(|(i, a)| {
-                            eui::SelectOption::new(format!("{generation}:{i}"), a.id.as_str())
+                            eui::SelectOption::new(
+                                format!("{generation}:{i}"),
+                                a.display_name.as_deref().unwrap_or(a.id.as_str()),
+                            )
                         })
                         .collect();
                     let selected = asset
@@ -550,6 +558,12 @@ impl SystemPanel {
                         .position(|a| a.id == s.anchor)
                         .map(|i| format!("{generation}:{i}"));
                     set_select(scene, id, options, selected.as_deref(), writable);
+                } else if control == Control::EmitterPath {
+                    if let Some(object) =
+                        item.filter(|o| matches!(o.kind, FireObjectKind::Emitter(_)))
+                    {
+                        fire_motion::refresh(scene, id, asset, object, generation, writable);
+                    }
                 } else if control == Control::Target {
                     if let Some(FireObjectKind::Force(f)) = kind
                         && let Some(ids) = &f.targets
@@ -632,12 +646,9 @@ impl Group {
         )
     }
 
-    fn visible(
-        self,
-        sim: Option<&FireSimulationDefinition>,
-        kind: Option<&FireObjectKind>,
-    ) -> bool {
+    fn visible(self, sim: Option<&FireSimulationDefinition>, item: Option<&FireObject>) -> bool {
         use FireObjectKind::*;
+        let kind = item.map(|o| &o.kind);
         match (self, kind) {
             (Self::Particles, None) => sim.is_none(),
             (Self::Simulation, None) => sim.is_some(),
@@ -645,6 +656,7 @@ impl Group {
             (Self::Emitter, Some(Emitter(_)))
             | (Self::Force, Some(Force(_)))
             | (Self::Collider, Some(Collider(_))) => true,
+            (Self::PathMotion, Some(Emitter(_))) => item.is_some_and(|o| o.motion.is_some()),
             (Self::Continuous, Some(Emitter(e))) => !e.burst_mode,
             (Self::Burst, Some(Emitter(e))) => e.burst_mode,
             (Self::BoxSize, Some(Emitter(e))) => e.shape == FireShape::Box,
@@ -851,7 +863,12 @@ impl Control {
             };
             match (self, &mut item.kind) {
                 (Self::Velocity, Emitter(e)) => e.velocity = flag.then(Default::default),
-                (Self::EmitterShape, Emitter(e)) => e.shape = SHAPES[next],
+                (Self::EmitterShape, Emitter(e)) => {
+                    e.shape = SHAPES[next];
+                    if !matches!(e.shape, FireShape::Sphere | FireShape::Disk) {
+                        item.motion = None;
+                    }
+                }
                 (Self::Scope, Force(f)) => f.targets = flag.then(Vec::new),
                 (Self::ColliderShape | Self::ForceKind, kind) => {
                     return self.edit_independent(kind, next);
@@ -1192,7 +1209,13 @@ impl ParticleInspector {
                 control.edit_independent(&mut force.object.kind, next)
             } else {
                 let Some((i, object)) = target else { return };
-                if control == Control::Mode {
+                if control == Control::EmitterPath {
+                    let Some(j) = object else { return };
+                    if self.editing.is_some() || action.kind != UiActionKind::SelectionChanged {
+                        return;
+                    }
+                    Ok(fire_motion::bind(asset, i, j, next))
+                } else if control == Control::Mode {
                     let Some(j) = object else { return };
                     if next > 1 {
                         return;

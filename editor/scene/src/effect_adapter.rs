@@ -65,6 +65,7 @@ fn default_effect_document() -> AssetDocument {
         play_mode: PlayMode::Periodic,
         seed: 1,
         resources: vec![EffectResource {
+            display_name: None,
             preview_transform: None,
             preview_animation: None,
             id: tex_id.clone(),
@@ -74,6 +75,7 @@ fn default_effect_document() -> AssetDocument {
             },
         }],
         anchors: vec![EffectAnchor {
+            display_name: None,
             id: anchor_id.clone(),
             preview_transform: EffectTransform::default(),
         }],
@@ -83,6 +85,7 @@ fn default_effect_document() -> AssetDocument {
         paths: Vec::new(),
         wind: Default::default(),
         systems: vec![EffectSystem::initial_particles(vec![Emitter {
+            display_name: None,
             collision: ParticleCollision::default(),
             id: emitter_id,
             anchor: anchor_id,
@@ -1415,6 +1418,7 @@ mod author_tests {
             unreachable!()
         };
         effect.resources.push(EffectResource {
+            display_name: None,
             id: LocalId::new("reference").unwrap(),
             kind: ResourceKind::Model,
             source: EffectResourceSource::Asset(model),

@@ -196,6 +196,13 @@ pub struct VolumeLight {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProceduralGasVolume {
+    /// Optional author label. References always use the stable local ID.
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display_name: Option<String>,
     pub id: LocalId,
     pub anchor: LocalId,
     pub transform: EffectTransform,

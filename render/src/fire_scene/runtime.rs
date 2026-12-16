@@ -1,8 +1,8 @@
 //! Scene、Prefab 和运行视图共用的烟火呈现状态。只消费已接受的机械帧，
 //! 只有收到该次呈现回执后才允许提交求解器命令。
-use super::build_scene_with_ignition;
 use super::collisions::{CollisionHistory, SceneBodies};
 use super::lighting::{LightPacker, PackedLights};
+use super::{FirePathBindings, build_scene_with_paths};
 use crate::{
     RenderContext,
     effects::EffectRenderInput,
@@ -33,6 +33,7 @@ struct Layer {
     instance: u64,
     draw: FireDraw,
     scene: FireSimulation,
+    paths: FirePathBindings,
     gpu: FirePreview,
     lights: Option<PackedLights>,
     bodies: Arc<SceneBodies>,
@@ -94,8 +95,10 @@ impl FireRayBudget {
 /// Dynamic simulation/emitter parameter changes hot-update the live field in place
 /// without rebuilding the sparse voxel grid. Grid topology, seed or emitter membership changes rebuild the field.
 fn same_field(a: &FireDraw, b: &FireDraw) -> bool {
-    std::sync::Arc::ptr_eq(&a.definition, &b.definition)
-        || (a.definition.grid == b.definition.grid && a.definition.same_emitter_set(&b.definition))
+    a.path_sampler == b.path_sampler
+        && (std::sync::Arc::ptr_eq(&a.definition, &b.definition)
+            || (a.definition.grid == b.definition.grid
+                && a.definition.same_emitter_set(&b.definition)))
 }
 
 /// Per-field fixed-step origin. Only a presentation receipt can rebase an
@@ -164,11 +167,12 @@ impl Layer {
         if self.rewind() {
             self.gpu.reset(&mut self.scene).map_err(|e| e.to_string())?;
             // Reset clears pending bursts. Recreate their initial state on every replay.
-            self.scene = build_scene_with_ignition(
+            (self.scene, self.paths) = build_scene_with_paths(
                 &self.draw.definition,
                 self.draw.seed,
                 true,
                 self.draw.local_wind,
+                &self.draw.path_sampler,
             )?;
             self.collisions = CollisionHistory::default();
             self.flow.reset_history();
@@ -186,6 +190,12 @@ impl Layer {
                 .step(&self.bodies, self.draw.local_to_world, self.scene.grid(), 0);
         }
         for _ in 0..count {
+            self.paths.configure_step(
+                &mut self.scene,
+                &self.draw.path_sampler,
+                Some(u64::from(self.step)),
+                true,
+            )?;
             let boundaries = self.collisions.step(
                 &self.bodies,
                 self.draw.local_to_world,
@@ -318,11 +328,12 @@ impl SceneFireRenderer {
                 }) {
                     self.layers.swap_remove(i)
                 } else {
-                    let scene = build_scene_with_ignition(
+                    let (scene, paths) = build_scene_with_paths(
                         &draw.definition,
                         draw.seed,
                         true,
                         draw.local_wind,
+                        &draw.path_sampler,
                     )?;
                     let gpu = FirePreview::new(
                         context.device(),
@@ -335,6 +346,7 @@ impl SceneFireRenderer {
                         instance,
                         draw: draw.clone(),
                         scene,
+                        paths,
                         gpu,
                         lights: None,
                         bodies: self.bodies.clone(),
@@ -348,16 +360,24 @@ impl SceneFireRenderer {
                 if draw.local_wind != layer.draw.local_wind
                     || layer.draw.definition.objects != draw.definition.objects
                 {
-                    let updated = build_scene_with_ignition(
+                    let (updated, paths) = build_scene_with_paths(
                         &draw.definition,
                         draw.seed,
                         true,
                         draw.local_wind,
+                        &draw.path_sampler,
                     )?;
                     layer
                         .scene
                         .restore_preview_configuration(&updated.preview_configuration())
                         .map_err(|e| e.to_string())?;
+                    layer.paths = paths;
+                    layer.paths.configure_step(
+                        &mut layer.scene,
+                        &draw.path_sampler,
+                        Some(u64::from(layer.step.saturating_sub(1))),
+                        true,
+                    )?;
                 }
                 if layer.draw.definition.lighting != draw.definition.lighting
                     || layer.draw.definition.smoke != draw.definition.smoke

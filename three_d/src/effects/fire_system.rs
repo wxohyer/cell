@@ -141,6 +141,12 @@ pub struct FireObject {
     pub name: String,
     pub enabled: bool,
     pub kind: FireObjectKind,
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub motion: Option<FirePathMotion>,
 }
 
 impl FireObject {
@@ -150,6 +156,7 @@ impl FireObject {
             name: name.into(),
             enabled: true,
             kind,
+            motion: None,
         }
     }
 }
@@ -318,4 +325,16 @@ impl FireSimulationDefinition {
             }
         }
     }
+}
+
+/// Continuous sphere or disk driven by a shared curve in the simulation's local frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirePathMotion {
+    pub path: LocalId,
+    pub window: [u32; 2],
+    pub end_scale: f32,
+    /// Uniform time samples of normalized arc distance, e.g. from a model clip.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub progress: Vec<f32>,
 }

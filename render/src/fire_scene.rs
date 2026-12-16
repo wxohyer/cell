@@ -1,7 +1,9 @@
 //! 将已授权的烟火作者定义投影为求解器配置。运行时句柄只在当前场景内有效。
+use cell_3d::asset::LocalId;
 use cell_3d::effects::{
     EffectWind, FireBrickSize, FireColliderShape, FireEmission, FireEmitter, FireForceField,
-    FireGridDivisor, FireObjectKind, FireReconstructionFilter, FireShape, FireSimulationDefinition,
+    FireGridDivisor, FireObjectKind, FirePathSampler, FireReconstructionFilter, FireShape,
+    FireSimulationDefinition,
 };
 use cell_fire::{
     engine::{
@@ -10,7 +12,9 @@ use cell_fire::{
     },
     library::{
         fire_simulation::FireSimulation,
-        handles::{AnalyticCollider, Collider, EmitterPreview, EmitterShape, RigidTransform},
+        handles::{
+            AnalyticCollider, Collider, EmitterPreview, EmitterShape, ObjectId, RigidTransform,
+        },
         options::{
             Emission, EmitterOptions, ExplosionOptions, FlameOptions, ForceField, ForceOptions,
             GridOptions, LightingOptions, MotionOptions, ReconstructionFilter, RenderingOptions,
@@ -205,10 +209,62 @@ pub fn build_scene_with_ignition(
     emission_on: bool,
     wind: EffectWind,
 ) -> Result<FireSimulation, String> {
+    build_scene_with_paths(definition, seed, emission_on, wind, &Default::default())
+        .map(|(scene, _)| scene)
+}
+
+/// Handles belong to a particular solver configuration. Never infer them from
+/// row indices: disabled objects, bursts and colliders change allocation order.
+#[derive(Default)]
+pub struct FirePathBindings {
+    moving: Vec<(LocalId, ObjectId)>,
+    only_moving: bool,
+}
+
+impl FirePathBindings {
+    pub fn only_moving(&self) -> bool {
+        self.only_moving
+    }
+
+    /// Apply the left endpoint of one 60 Hz interval. None is pre-roll:
+    /// stationary sources can warm the volume, moving sources stay off.
+    pub fn configure_step(
+        &self,
+        scene: &mut FireSimulation,
+        sampler: &FirePathSampler,
+        elapsed: Option<u64>,
+        ignition: bool,
+    ) -> Result<(), String> {
+        for (object, id) in &self.moving {
+            let (position, radius, active) = sampler
+                .sample(object, elapsed.unwrap_or_default())
+                .ok_or("烟火路径采样与当前发射器不匹配")?;
+            // Keep the current effective emission and velocity, including Blueprint overrides.
+            let mut source = scene.emitter_preview(*id).ok_or("烟火路径发射器不存在")?;
+            source.position = position;
+            source.options.radius = radius;
+            source.options.active = ignition && elapsed.is_some() && active;
+            scene
+                .configure_emitter_preview(*id, source)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+pub fn build_scene_with_paths(
+    definition: &FireSimulationDefinition,
+    seed: u32,
+    emission_on: bool,
+    wind: EffectWind,
+    sampler: &FirePathSampler,
+) -> Result<(FireSimulation, FirePathBindings), String> {
     definition.validate().map_err(|e| e.to_string())?;
     let mut scene = FireSimulation::new(grid(definition, seed), options(definition))
         .map_err(|e| e.to_string())?;
     let mut emitters = BTreeMap::new();
+    let mut paths = FirePathBindings::default();
+    let mut has_stationary = false;
     // 先记录所有启用的发射器句柄，确保局部力场可向后引用。
     let enabled = || definition.objects.iter().filter(|object| object.enabled);
     for object in enabled() {
@@ -230,6 +286,11 @@ pub fn build_scene_with_ignition(
                 }
                 if !preview.burst_mode {
                     emitters.insert(&object.id, id);
+                }
+                if object.motion.is_some() {
+                    paths.moving.push((object.id.clone(), id));
+                } else {
+                    has_stationary = true;
                 }
             }
             FireObjectKind::Collider(value) => {
@@ -281,7 +342,9 @@ pub fn build_scene_with_ignition(
             )
             .map_err(|e| e.to_string())?;
     }
-    Ok(scene)
+    paths.only_moving = !has_stationary && !paths.moving.is_empty();
+    paths.configure_step(&mut scene, sampler, Some(0), emission_on)?;
+    Ok((scene, paths))
 }
 
 #[cfg(test)]
@@ -291,6 +354,88 @@ mod tests {
         asset::LocalId,
         effects::{FireCollider, FireForce, FireObject, FirePreset, FireVelocity},
     };
+
+    #[test]
+    fn moving_fire_source_follows_fixed_steps_and_keeps_live_emission() {
+        use cell_3d::effects::{FirePathMotion, PlayMode, ops};
+
+        let mut asset = ops::ParticlePreset::Fountain.build("moving");
+        asset.duration_ticks = 480;
+        asset.play_mode = PlayMode::Periodic;
+        let path = ops::add_scene_path(&mut asset, false).unwrap();
+        let mut definition = FireSimulationDefinition::default();
+        definition.objects[0].kind = FireObjectKind::Emitter(FireEmitter {
+            shape: FireShape::Sphere,
+            radius: 0.3,
+            ..Default::default()
+        });
+        definition.objects[0].motion = Some(FirePathMotion {
+            path: asset.paths[path].id.clone(),
+            window: [4, 12],
+            progress: Vec::new(),
+            end_scale: 0.5,
+        });
+        let mut disabled = definition.objects[0].clone();
+        disabled.id = LocalId::new("disabled").unwrap();
+        disabled.enabled = false;
+        definition.objects.insert(0, disabled);
+        definition.objects.insert(
+            0,
+            FireObject::new(
+                LocalId::new("wall").unwrap(),
+                "碰撞体",
+                FireObjectKind::Collider(FireCollider::default()),
+            ),
+        );
+        let sampler = FirePathSampler::new(&asset, &definition);
+        let (mut scene, paths) =
+            build_scene_with_paths(&definition, 1, true, EffectWind::default(), &sampler).unwrap();
+        assert!(paths.only_moving());
+        assert_eq!(paths.moving.len(), 1);
+        assert!(!scene.emitter_preview(2).unwrap().options.active);
+        let mut source = scene.emitter_preview(2).unwrap();
+        source.options.emission.heat = 2.;
+        scene.configure_emitter_preview(2, source).unwrap();
+        let mut sample = |step, ignition| {
+            paths
+                .configure_step(&mut scene, &sampler, step, ignition)
+                .unwrap();
+            scene.emitter_preview(2).unwrap()
+        };
+        let start = sample(Some(2), true);
+        assert!(start.options.active);
+        assert_eq!(start.options.radius, 0.3);
+        let mid = sample(Some(4), true);
+        assert!(mid.options.active);
+        assert_ne!(mid.position, start.position);
+        assert!((mid.options.radius - 0.225).abs() < 1e-6);
+        assert_eq!(mid.options.emission.heat, 2.);
+        assert!(!sample(Some(6), true).options.active);
+        assert!(!sample(Some(4), false).options.active);
+        let wrapped = sample(Some(244), true);
+        assert!(wrapped.options.active);
+        assert_eq!(wrapped.position, mid.position);
+        assert_eq!(wrapped.options.radius, mid.options.radius);
+        assert_eq!(wrapped.shape, EmitterShape::Sphere);
+
+        let mut disk = definition.objects[2].clone();
+        disk.id = LocalId::new("disk").unwrap();
+        let FireObjectKind::Emitter(source) = &mut disk.kind else {
+            unreachable!()
+        };
+        source.shape = FireShape::Disk;
+        definition.objects.push(disk);
+        let sampler = FirePathSampler::new(&asset, &definition);
+        let (mut scene, paths) =
+            build_scene_with_paths(&definition, 1, true, EffectWind::default(), &sampler).unwrap();
+        paths
+            .configure_step(&mut scene, &sampler, Some(4), true)
+            .unwrap();
+        let disk = scene.emitter_preview(paths.moving[1].1).unwrap();
+        assert_eq!(disk.shape, EmitterShape::Disk);
+        assert_eq!(disk.position, mid.position);
+        assert_eq!(disk.options.radius, mid.options.radius);
+    }
 
     #[test]
     fn all_presets_create_solver_scenes_without_stage_or_device() {

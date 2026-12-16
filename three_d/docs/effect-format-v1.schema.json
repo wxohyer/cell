@@ -35,6 +35,13 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "displayName": {
+      "description": "Optional author label, up to 128 UTF-8 bytes. Bindings use id.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^(?!.*[\\u0000-\\u001F\\u007F-\\u009F]).*\\S"
+    },
     "localId": {
       "type": "string",
       "minLength": 1,
@@ -103,6 +110,9 @@
     "resource": {
       "type": "object",
       "properties": {
+        "display_name": {
+          "$ref": "#/$defs/displayName"
+        },
         "preview_animation": {
           "description": "Exact Animation clip used only in the Effect workbench.",
           "$ref": "#/$defs/assetRef",
@@ -189,6 +199,9 @@
     "anchor": {
       "type": "object",
       "properties": {
+        "display_name": {
+          "$ref": "#/$defs/displayName"
+        },
         "id": {
           "$ref": "#/$defs/localId"
         },
@@ -205,6 +218,9 @@
     "path": {
       "type": "object",
       "properties": {
+        "display_name": {
+          "$ref": "#/$defs/displayName"
+        },
         "curve": {
           "type": "object",
           "properties": {
@@ -695,6 +711,9 @@
     "emitter": {
       "type": "object",
       "properties": {
+        "display_name": {
+          "$ref": "#/$defs/displayName"
+        },
         "collision": {
           "$ref": "#/$defs/particleCollision"
         },
@@ -882,6 +901,9 @@
     "surface": {
       "type": "object",
       "properties": {
+        "display_name": {
+          "$ref": "#/$defs/displayName"
+        },
         "id": {
           "$ref": "#/$defs/localId"
         },
@@ -2025,6 +2047,9 @@
     "proceduralGasVolume": {
       "type": "object",
       "properties": {
+        "display_name": {
+          "$ref": "#/$defs/displayName"
+        },
         "id": {
           "$ref": "#/$defs/localId"
         },
@@ -2707,6 +2732,40 @@
         },
         "enabled": {
           "type": "boolean"
+        },
+        "motion": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "window",
+            "end_scale"
+          ],
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/localId"
+            },
+            "window": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 7200
+              }
+            },
+            "progress": {
+              "type": "array",
+              "maxItems": 1024,
+              "items": { "type": "number", "minimum": 0, "maximum": 1 }
+            },
+            "end_scale": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 2
+            }
+          }
         },
         "kind": {
           "oneOf": [

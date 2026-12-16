@@ -83,6 +83,9 @@ impl ParticleTransformTarget {
             ParticleSelection::FireObject(i, j) => {
                 let system = asset.systems.get(i)?;
                 let object = system.fire()?.objects.get(j)?;
+                if let Some(motion) = &object.motion {
+                    return Some(Self::Path(motion.path.clone()));
+                }
                 Self::FireObject {
                     system: system.id.clone(),
                     object: object.id.clone(),
@@ -106,7 +109,21 @@ impl ParticleTransformTarget {
         let Some(e) = asset.emitters().find(
             |e| matches!(&e.motion, cell_3d::effects::Motion::Path { path, .. } if path == id),
         ) else {
-            let pose = asset.anchors.first()?.preview_transform;
+            let anchor = asset
+                .systems
+                .iter()
+                .filter_map(|s| s.fire())
+                .find(|fire| {
+                    fire.objects
+                        .iter()
+                        .any(|o| o.motion.as_ref().is_some_and(|m| &m.path == id))
+                })
+                .map(|fire| &fire.anchor);
+            let pose = match anchor {
+                Some(id) => asset.anchors.iter().find(|a| &a.id == id)?,
+                None => asset.anchors.first()?,
+            }
+            .preview_transform;
             return Some(Affine3d::from_scale_rotation_translation(
                 pose.scale,
                 pose.rotation,

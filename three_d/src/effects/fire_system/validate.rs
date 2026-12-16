@@ -81,12 +81,29 @@ impl FireSimulationDefinition {
         for object in &self.objects {
             require(ids.insert(&object.id), "烟火对象身份重复")?;
             require(text_valid(&object.name, 128), "烟火对象名无效")?;
+            if let Some(motion) = &object.motion {
+                require(
+                    matches!(&object.kind,FireObjectKind::Emitter(e) if !e.burst_mode && matches!(e.shape, FireShape::Sphere | FireShape::Disk) && (0.01..=16.).contains(&(e.radius*motion.end_scale)))
+                        && (0.1..=2.).contains(&motion.end_scale)
+                        && motion.window[0] < motion.window[1]
+                        && (motion.progress.is_empty()
+                            || (motion.progress.len() <= 1024
+                                && motion.progress.first() == Some(&0.)
+                                && motion.progress.last() == Some(&1.)
+                                && motion.progress.windows(2).all(|w| w[0] <= w[1]))),
+                    "invalid path emitter",
+                )?;
+            }
             match &object.kind {
                 FireObjectKind::Emitter(emitter) => {
                     emitter.validate()?;
                     if !emitter.burst_mode {
                         let cost = if object.enabled {
-                            emitter.sample_bound(self.grid.voxel_size)
+                            let mut largest = *emitter;
+                            if let Some(motion) = &object.motion {
+                                largest.radius *= motion.end_scale.max(1.);
+                            }
+                            largest.sample_bound(self.grid.voxel_size)
                         } else {
                             0
                         };

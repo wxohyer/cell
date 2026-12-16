@@ -90,6 +90,13 @@ pub enum PlayMode {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EffectResource {
+    /// Optional author label. References always use the stable local ID.
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display_name: Option<String>,
     pub id: LocalId,
     pub kind: ResourceKind,
     pub source: EffectResourceSource,
@@ -191,6 +198,13 @@ impl Default for EffectTransform {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EffectAnchor {
+    /// Optional author label. References always use the stable local ID.
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display_name: Option<String>,
     pub id: LocalId,
     pub preview_transform: EffectTransform,
 }
@@ -208,6 +222,13 @@ pub const PATH_RENDER_STEPS: usize = 48;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EffectPath {
+    /// Optional author label. References always use the stable local ID.
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display_name: Option<String>,
     #[serde(default, skip_serializing_if = "EffectTransform::is_identity")]
     pub transform: EffectTransform,
     #[serde(
@@ -274,6 +295,13 @@ impl ParticleCollision {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Emitter {
+    /// Optional author label. References always use the stable local ID.
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display_name: Option<String>,
     pub id: LocalId,
     pub anchor: LocalId,
     pub transform: EffectTransform,
@@ -311,6 +339,13 @@ pub enum Motion {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Surface {
+    /// Optional author label. References always use the stable local ID.
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display_name: Option<String>,
     pub id: LocalId,
     pub anchor: LocalId,
     pub transform: EffectTransform,

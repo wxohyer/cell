@@ -129,6 +129,15 @@ impl EffectAsset {
             if let Some(fire) = system.fire() {
                 self.anchor(&fire.anchor)?;
                 fire.validate()?;
+                for object in &fire.objects {
+                    if let Some(motion) = &object.motion {
+                        self.window(motion.window)?;
+                        require(
+                            self.paths.iter().any(|p| p.id == motion.path),
+                            "missing fire motion path",
+                        )?;
+                    }
+                }
                 if let Some(projected) = self.fire_with_forces(&system.id, fire) {
                     projected.validate()?;
                 }
@@ -139,9 +148,27 @@ impl EffectAsset {
         ids(self.paths.iter().map(|v| &v.id))?;
         ids(self.emitters().map(|v| &v.id))?;
         self.validate_collider_bindings()?;
+        require(
+            self.colliders.iter().all(|o| o.motion.is_none())
+                && self.force_fields.iter().all(|f| f.object.motion.is_none()),
+            "unexpected fire path",
+        )?;
         self.validate_collision_groups()?;
         ids(self.surfaces.iter().map(|v| &v.id))?;
         ids(self.volumes.iter().map(|v| &v.id))?;
+        for name in self
+            .resources
+            .iter()
+            .map(|r| &r.display_name)
+            .chain(self.anchors.iter().map(|a| &a.display_name))
+            .chain(self.paths.iter().map(|p| &p.display_name))
+            .chain(self.emitters().map(|e| &e.display_name))
+            .chain(self.surfaces.iter().map(|s| &s.display_name))
+            .chain(self.volumes.iter().map(|v| &v.display_name))
+            .flatten()
+        {
+            require(crate::asset::text_valid(name, 128), "特效对象名称无效")?;
+        }
         for r in &self.resources {
             if let Some(animation) = r.preview_animation {
                 require(

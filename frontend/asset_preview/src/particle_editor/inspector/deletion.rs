@@ -4,13 +4,35 @@ use cell_3d::effects::fire_object_ops;
 
 impl ParticleInspector {
     pub fn delete_selection(&mut self, ui: &mut DeclarativeUi) -> bool {
+        self.delete_target(ui, self.path_edit_mode())
+    }
+
+    /// A hierarchy command always refers to the entire row, even in curve edit mode.
+    pub fn delete_hierarchy_node(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        target: ParticleSelection,
+    ) -> bool {
+        if !self.is_writable()
+            || self
+                .draft
+                .as_ref()
+                .is_none_or(|d| target.clamp(d) != target)
+        {
+            return false;
+        }
+        self.set_selected(ui, target);
+        self.delete_target(ui, false)
+    }
+
+    fn delete_target(&mut self, ui: &mut DeclarativeUi, point: bool) -> bool {
         use ParticleSelection::*;
         if !self.is_writable() || self.editing.is_some() || self.pre_edit_draft.is_some() {
             return false;
         }
         match self.selected {
             Global | CurveFolder | ForceField | ColliderFolder | FluidBaffle(_) => return false,
-            Path(index) if self.path_edit_mode() => return self.delete_path_point(ui, index),
+            Path(index) if point => return self.delete_path_point(ui, index),
             _ => {}
         }
         let changed = self.change_structure(ui, |asset, selection| {

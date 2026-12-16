@@ -465,6 +465,11 @@ impl CellEditor {
             self.particle_workbench.handle_press = false;
             self.set_particle_workbench_context(false);
             self.set_particle_inspector_context(false);
+            if self.particle_workbench.hierarchy_attached {
+                self.particle_workbench
+                    .hierarchy
+                    .dismiss_context(self.declarative.runtime_mut().scene_mut());
+            }
             self.set_particle_hierarchy_context(false);
             if self.particle_workbench.active_asset.take().is_some() {
                 self.park_particle_panel();
@@ -668,6 +673,7 @@ impl CellEditor {
             Some((g.context, kinds))
         });
         let hierarchy = &mut self.particle_workbench.hierarchy;
+        hierarchy.sync_source(scene, &self.particle_workbench.inspector);
         hierarchy.sync(scene, asset_ref, selected, visibility, writable);
         hierarchy.sync_fire_controls(scene, fire_state);
         hierarchy.set_blueprint_drop_geometry(
@@ -1609,14 +1615,22 @@ impl CellEditor {
                     let emitter = effect.emitter(i).ok_or("粒子发射器已不存在")?;
                     (
                         scene_editor::effect_emitter_ref(asset, &emitter.id),
-                        emitter.id.as_str().to_owned(),
+                        emitter
+                            .display_name
+                            .as_deref()
+                            .unwrap_or(emitter.id.as_str())
+                            .to_owned(),
                     )
                 }
                 asset_preview::particle_editor::ParticleSelection::Anchor(i) => {
                     let anchor = effect.anchors.get(i).ok_or("特效锚点已不存在")?;
                     (
                         scene_editor::effect_anchor_ref(asset, &anchor.id),
-                        anchor.id.as_str().to_owned(),
+                        anchor
+                            .display_name
+                            .as_deref()
+                            .unwrap_or(anchor.id.as_str())
+                            .to_owned(),
                     )
                 }
                 asset_preview::particle_editor::ParticleSelection::System(i) => {
@@ -1833,6 +1847,28 @@ impl CellEditor {
                 ParticleHierarchyAction::ShowAll => {
                     self.particle_workbench.visibility.show_all_objects();
                 }
+                ParticleHierarchyAction::RenameNode(target, name) if visual => {
+                    self.particle_workbench.inspector.rename_hierarchy_node(
+                        &mut self.declarative,
+                        target,
+                        &name,
+                    );
+                }
+                ParticleHierarchyAction::DeleteNode(target) if visual => {
+                    self.particle_workbench
+                        .inspector
+                        .delete_hierarchy_node(&mut self.declarative, target);
+                }
+                ParticleHierarchyAction::AddEmitterTo(target) if visual => {
+                    let inspector = &mut self.particle_workbench.inspector;
+                    inspector.set_selected(&mut self.declarative, target);
+                    inspector.add_emitter(&mut self.declarative);
+                }
+                ParticleHierarchyAction::AddFireObjectTo(target, kind) if visual => {
+                    let inspector = &mut self.particle_workbench.inspector;
+                    inspector.set_selected(&mut self.declarative, target);
+                    inspector.add_fire_object(&mut self.declarative, kind);
+                }
                 ParticleHierarchyAction::AddSystem(template) if visual => {
                     self.particle_workbench
                         .inspector
@@ -1882,7 +1918,11 @@ impl CellEditor {
                     }
                     return true;
                 }
-                ParticleHierarchyAction::AddSystem(_)
+                ParticleHierarchyAction::RenameNode(..)
+                | ParticleHierarchyAction::DeleteNode(_)
+                | ParticleHierarchyAction::AddEmitterTo(_)
+                | ParticleHierarchyAction::AddFireObjectTo(..)
+                | ParticleHierarchyAction::AddSystem(_)
                 | ParticleHierarchyAction::AddFireObject(_)
                 | ParticleHierarchyAction::AddEmitter
                 | ParticleHierarchyAction::CreateCollider(_)
@@ -2210,6 +2250,7 @@ impl CellEditor {
             definition.resources.iter().map(|r| &r.id),
         );
         definition.resources.push(EffectResource {
+            display_name: None,
             id,
             kind,
             source,

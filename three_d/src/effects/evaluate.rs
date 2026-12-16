@@ -46,6 +46,7 @@ pub struct AtlasFrame {
 /// Immutable solver request. The GPU field belongs to a view, never to a snapshot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FireDraw {
+    pub path_sampler: FirePathSampler,
     pub system: LocalId,
     pub definition: Arc<FireSimulationDefinition>,
     pub local_to_world: [[f64; 4]; 4],
@@ -271,14 +272,14 @@ impl EffectProgram {
         }
         for (system, authored_enabled, definition) in &self.fire {
             let fire_ctrl = controls.and_then(|c| c.fire_simulations.get(system));
-            if !fire_ctrl.and_then(|c| c.enabled).unwrap_or(*authored_enabled) {
+            if !fire_ctrl
+                .and_then(|c| c.enabled)
+                .unwrap_or(*authored_enabled)
+            {
                 continue;
             }
-            let has_emitter_overrides = controls.is_some_and(|c| {
-                c.fire_emitters
-                    .keys()
-                    .any(|(sys_id, _)| sys_id == system)
-            });
+            let has_emitter_overrides = controls
+                .is_some_and(|c| c.fire_emitters.keys().any(|(sys_id, _)| sys_id == system));
             let has_sim_overrides = fire_ctrl.is_some_and(|c| {
                 c.buoyancy.is_some()
                     || c.vorticity.is_some()
@@ -323,7 +324,8 @@ impl EffectProgram {
                                 }
                                 if let Some(vel) = ec.velocity {
                                     let speed =
-                                        (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
+                                        (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2])
+                                            .sqrt();
                                     em.velocity = if speed > 1e-6 {
                                         Some(FireVelocity {
                                             direction: [
@@ -363,6 +365,9 @@ impl EffectProgram {
                 .in_local_space(local_to_world)?;
             let reset_gen = fire_ctrl.map_or(0, |c| c.reset_generation);
             frame.fire.push(FireDraw {
+                path_sampler: FirePathSampler::from_paths(&self.asset, &effective_def, |id| {
+                    self.paths.get(id).cloned()
+                }),
                 system: system.clone(),
                 definition: effective_def,
                 local_to_world,
@@ -481,19 +486,11 @@ impl EffectProgram {
                                 - (e.window[0] as u64 * rate as u64 + k as u64 * 120) as f64)
                                 / rate as f64
                         } else {
-                            (local_t * scaled_rate - (e.window[0] as f64 * scaled_rate + k as f64 * 120.))
+                            (local_t * scaled_rate
+                                - (e.window[0] as f64 * scaled_rate + k as f64 * 120.))
                                 / scaled_rate
                         };
-                        self.particle(
-                            e,
-                            &track,
-                            birth_cycle,
-                            0,
-                            k,
-                            age,
-                            instance,
-                            &mut frame,
-                        );
+                        self.particle(e, &track, birth_cycle, 0, k, age, instance, &mut frame);
                     }
                 }
                 let mut index = 0;
@@ -1142,4 +1139,78 @@ pub fn matrix_mul(a: [[f64; 4]; 4], b: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
 }
 pub fn transform_point(m: [[f64; 4]; 4], p: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|r| m[3][r] + (0..3).map(|k| m[k][r] * p[k]).sum::<f64>())
+}
+
+/// The same arc-length table drives the editor and every fixed solver step.
+/// No changes to the simulator or its voxel state are required for path motion.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FirePathSampler {
+    duration: u32,
+    looping: bool,
+    sources: BTreeMap<LocalId, (FirePathMotion, f32, Arc<CompiledPath>)>,
+}
+impl FirePathSampler {
+    pub fn new(asset: &EffectAsset, definition: &FireSimulationDefinition) -> Self {
+        Self::from_paths(asset, definition, |id| {
+            asset
+                .paths
+                .iter()
+                .find(|p| &p.id == id)
+                .map(|p| Arc::new(CompiledPath::new(p)))
+        })
+    }
+    fn from_paths(
+        asset: &EffectAsset,
+        definition: &FireSimulationDefinition,
+        mut lookup: impl FnMut(&LocalId) -> Option<Arc<CompiledPath>>,
+    ) -> Self {
+        let sources: BTreeMap<_, _> = definition
+            .objects
+            .iter()
+            .filter_map(|obj| {
+                let motion = obj.motion.as_ref()?;
+                let FireObjectKind::Emitter(emitter) = &obj.kind else {
+                    return None;
+                };
+                Some((
+                    obj.id.clone(),
+                    (motion.clone(), emitter.radius, lookup(&motion.path)?),
+                ))
+            })
+            .collect();
+        if sources.is_empty() {
+            return Self::default();
+        }
+        Self {
+            duration: asset.duration_ticks,
+            looping: asset.play_mode == PlayMode::Periodic,
+            sources,
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.sources.is_empty()
+    }
+    pub fn sample(&self, object_id: &LocalId, elapsed_steps: u64) -> Option<([f32; 3], f32, bool)> {
+        let (motion, radius, path) = self.sources.get(object_id)?;
+        let tick = elapsed_steps.saturating_mul(u64::from(TICK_RATE) / 60);
+        let tick = if self.looping {
+            tick % u64::from(self.duration.max(1))
+        } else {
+            tick
+        } as f64;
+        let [start, end] = motion.window.map(f64::from);
+        let phase = ((tick - start) / (end - start)).clamp(0., 1.);
+        let distance = if motion.progress.len() >= 2 {
+            let x = phase * (motion.progress.len() - 1) as f64;
+            let i = (x as usize).min(motion.progress.len() - 2);
+            let a = f64::from(motion.progress[i]);
+            a + (f64::from(motion.progress[i + 1]) - a) * (x - i as f64)
+        } else {
+            phase
+        };
+        let center = transform_point(path.transform.matrix(), path.sample(distance, 0., 0.));
+        let eased = (phase * phase * (3. - 2. * phase)) as f32;
+        let r = radius * (1. + (motion.end_scale - 1.) * eased);
+        Some((center.map(|v| v as f32), r, (start..end).contains(&tick)))
+    }
 }

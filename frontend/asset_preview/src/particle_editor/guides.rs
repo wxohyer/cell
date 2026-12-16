@@ -235,6 +235,26 @@ pub(crate) fn build_particle_guides_with_palette(
                 FireObjectKind::Collider(_) => palette.axis_x,
             };
             let rgba = marker(if active { palette.selection } else { color }, active);
+            // A bound source has no fixed position. Mark both cross sections
+            // when selected, so the editable taper is visible even when paused.
+            if let Some(motion) = &object.motion {
+                if active
+                    && let FireObjectKind::Emitter(emitter) = &object.kind
+                    && let Some(path) = asset.paths.iter().find(|p| p.id == motion.path)
+                    && let (Some(first), Some(last)) = (path.segments.first(), path.segments.last())
+                {
+                    for (point, scale) in [(first[0], 1.), (last[3], motion.end_scale)] {
+                        let mut sphere = *emitter;
+                        sphere.position =
+                            transform_point(path.transform.matrix(), point).map(|v| v as f32);
+                        sphere.radius *= scale;
+                        fire_outline(&FireObjectKind::Emitter(sphere), |p| {
+                            push_dot(transform_point(matrix, p), dot_size, rgba)
+                        });
+                    }
+                }
+                continue;
+            }
             fire_outline(&object.kind, |p| {
                 push_dot(
                     transform_point(matrix, p),

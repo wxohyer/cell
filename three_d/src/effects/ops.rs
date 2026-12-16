@@ -103,6 +103,7 @@ pub fn ensure_builtin_texture_resource(
         asset.resources.iter().map(|r| &r.id),
     );
     asset.resources.push(EffectResource {
+        display_name: None,
         preview_transform: None,
         preview_animation: None,
         id: id.clone(),
@@ -236,6 +237,7 @@ fn insert_collider(
         .ok_or("碰撞体名称已用尽")?;
     let index = asset.colliders.len();
     asset.colliders.push(FireObject {
+        motion: None,
         id: new_local_id("collider"),
         name,
         enabled,
@@ -463,6 +465,7 @@ pub fn add_system_emitter(asset: &mut EffectAsset, system_index: usize) -> Resul
         .and_then(EffectSystem::particles_mut)
         .ok_or("请选择粒子系统")?;
     system.emitters.push(Emitter {
+        display_name: None,
         collision: ParticleCollision::default(),
         id,
         anchor,
@@ -569,6 +572,7 @@ pub fn insert_scene_curve(
     let id = new_local_id(if is_nurbs { "path" } else { "bezier" });
     let index = asset.paths.len();
     asset.paths.push(EffectPath {
+        display_name: None,
         id,
         transform,
         curve: Some(curve),
@@ -703,6 +707,7 @@ pub fn add_default_path(asset: &mut EffectAsset) -> Result<usize, String> {
     }
     let id = next_unique_local_id("path", asset.paths.iter().map(|p| &p.id));
     asset.paths.push(EffectPath {
+        display_name: None,
         transform: EffectTransform::default(),
         curve: None,
         render: None,
@@ -817,10 +822,21 @@ pub fn delete_path(asset: &mut EffectAsset, path_index: usize) -> Result<(), Str
     let referenced = asset
         .emitters()
         .any(|e| matches!(&e.motion, Motion::Path { path, .. } if path == &path_id));
-    if referenced {
+    if referenced
+        || asset
+            .systems
+            .iter()
+            .filter_map(|s| s.fire())
+            .flat_map(|f| &f.objects)
+            .any(|o| o.motion.as_ref().is_some_and(|m| m.path == path_id))
+    {
         return Err("该路径仍被发射器引用，请先切换发射器运动类型或绑定其他路径".into());
     }
-    asset.paths.remove(path_index);
+    let removed = asset.paths.remove(path_index);
+    if let Err(error) = asset.validate() {
+        asset.paths.insert(path_index, removed);
+        return Err(error.to_string());
+    }
     Ok(())
 }
 
@@ -829,9 +845,24 @@ pub fn add_default_anchor(asset: &mut EffectAsset) -> Result<usize, String> {
     if asset.anchors.len() >= 8 {
         return Err("锚点数量已达上限（8 个）".into());
     }
-    let id = next_unique_local_id("anchor", asset.anchors.iter().map(|a| &a.id));
+    // A deleted anchor may still be named by an external Scene binding.
+    let display_name = (0..=asset.anchors.len())
+        .map(|n| {
+            if n == 0 {
+                "anchor".to_owned()
+            } else {
+                format!("anchor_{n}")
+            }
+        })
+        .find(|name| {
+            !asset
+                .anchors
+                .iter()
+                .any(|a| a.display_name.as_deref().unwrap_or(a.id.as_str()) == name)
+        });
     asset.anchors.push(EffectAnchor {
-        id,
+        display_name,
+        id: new_local_id("anchor"),
         preview_transform: EffectTransform::default(),
     });
     Ok(asset.anchors.len() - 1)
@@ -863,7 +894,11 @@ pub fn delete_anchor(asset: &mut EffectAsset, anchor_index: usize) -> Result<(),
     if referenced {
         return Err("该锚点仍被特效系统、表面或体积层引用，无法删除".into());
     }
-    asset.anchors.remove(anchor_index);
+    let removed = asset.anchors.remove(anchor_index);
+    if let Err(error) = asset.validate() {
+        asset.anchors.insert(anchor_index, removed);
+        return Err(error.to_string());
+    }
     Ok(())
 }
 
@@ -1021,6 +1056,7 @@ impl ParticlePreset {
         let name = name.into();
         let origin = LocalId::new("origin").unwrap();
         let make_tex = |slot: &str, builtin: &str| EffectResource {
+            display_name: None,
             preview_transform: None,
             preview_animation: None,
             id: LocalId::new(slot).unwrap(),
@@ -1030,6 +1066,7 @@ impl ParticlePreset {
             },
         };
         let default_anchor = EffectAnchor {
+            display_name: None,
             id: origin.clone(),
             preview_transform: EffectTransform::default(),
         };
@@ -1053,6 +1090,7 @@ impl ParticlePreset {
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
+                    display_name: None,
                     collision: ParticleCollision::default(),
                     id: LocalId::new("water_jet").unwrap(),
                     anchor: origin,
@@ -1120,6 +1158,7 @@ impl ParticlePreset {
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
+                    display_name: None,
                     collision: ParticleCollision::default(),
                     id: LocalId::new("sparks").unwrap(),
                     anchor: origin,
@@ -1190,6 +1229,7 @@ impl ParticlePreset {
                     colliders: Vec::new(),
                     collider_bindings: Vec::new(),
                     paths: vec![EffectPath {
+                        display_name: None,
                         transform: EffectTransform::default(),
                         curve: None,
                         render: None,
@@ -1211,6 +1251,7 @@ impl ParticlePreset {
                     }],
                     wind: Default::default(),
                     systems: vec![EffectSystem::initial_particles(vec![Emitter {
+                        display_name: None,
                         collision: ParticleCollision::default(),
                         id: LocalId::new("orbit_stars").unwrap(),
                         anchor: origin,
@@ -1279,6 +1320,7 @@ impl ParticlePreset {
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
+                    display_name: None,
                     collision: ParticleCollision::default(),
                     id: LocalId::new("smoke_plume").unwrap(),
                     anchor: origin,
@@ -1341,6 +1383,7 @@ impl ParticlePreset {
                 seed: 505,
                 resources: vec![make_tex("flake_tex", BUILTIN_SOFT_CIRCLE_TEXTURE)],
                 anchors: vec![EffectAnchor {
+                    display_name: None,
                     id: origin.clone(),
                     preview_transform: EffectTransform {
                         translation: [0., 3.2, 0.],
@@ -1354,6 +1397,7 @@ impl ParticlePreset {
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
+                    display_name: None,
                     collision: ParticleCollision::default(),
                     id: LocalId::new("snow_flakes").unwrap(),
                     anchor: origin,
@@ -1430,6 +1474,7 @@ impl ParticlePreset {
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![
                     Emitter {
+                        display_name: None,
                         collision: ParticleCollision::default(),
                         id: LocalId::new("pulse_ring").unwrap(),
                         anchor: origin.clone(),
@@ -1472,6 +1517,7 @@ impl ParticlePreset {
                         ],
                     },
                     Emitter {
+                        display_name: None,
                         collision: ParticleCollision::default(),
                         id: LocalId::new("core_flash").unwrap(),
                         anchor: origin,
@@ -1533,6 +1579,7 @@ mod tests {
         copy.id = new_local_id("texture");
         effect.resources.insert(0, copy);
         effect.resources.push(EffectResource {
+            display_name: None,
             id: new_local_id("model"),
             kind: ResourceKind::Model,
             source: EffectResourceSource::Alias {
@@ -1651,6 +1698,11 @@ mod tests {
         // Anchor reference guard
         assert!(delete_anchor(&mut asset, 0).is_err());
         let ai = add_default_anchor(&mut asset).unwrap();
+        let old = asset.anchors[ai].clone();
+        delete_anchor(&mut asset, ai).unwrap();
+        let ai = add_default_anchor(&mut asset).unwrap();
+        assert_ne!(asset.anchors[ai].id, old.id);
+        assert_eq!(asset.anchors[ai].display_name, old.display_name);
         delete_anchor(&mut asset, ai).unwrap();
 
         // Curve keyframe insert / move / endpoint guard / sampling

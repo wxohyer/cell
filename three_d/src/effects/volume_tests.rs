@@ -33,6 +33,7 @@ fn asset() -> EffectAsset {
         play_mode: PlayMode::Periodic,
         seed: 53,
         resources: vec![EffectResource {
+            display_name: None,
             preview_transform: None,
             preview_animation: None,
             id: id("mask"),
@@ -44,6 +45,7 @@ fn asset() -> EffectAsset {
         anchors: ["frame", "floor", "valve"]
             .into_iter()
             .map(|name| EffectAnchor {
+                display_name: None,
                 id: id(name),
                 preview_transform: EffectTransform::default(),
             })
@@ -52,6 +54,7 @@ fn asset() -> EffectAsset {
         colliders: Vec::new(),
         collider_bindings: Vec::new(),
         paths: vec![EffectPath {
+            display_name: None,
             transform: EffectTransform::default(),
             curve: None,
             render: None,
@@ -64,6 +67,7 @@ fn asset() -> EffectAsset {
         metadata: None,
         attachment: None,
         volumes: vec![ProceduralGasVolume {
+            display_name: None,
             id: id("gas"),
             anchor: id("frame"),
             transform: EffectTransform::default(),

@@ -48,6 +48,7 @@ fn asset() -> EffectAsset {
             })
             .collect(),
         force_fields: Vec::new(),
+        colliders: Vec::new(),
         paths: vec![EffectPath {
             transform: EffectTransform::default(),
             curve: None,

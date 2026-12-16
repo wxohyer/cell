@@ -59,7 +59,7 @@ pub struct EffectPreview {
     pub guides: bool,
     pub(super) viewport_palette: ViewportPalette,
     pub(super) gizmo_pose: Option<(EffectTransform, Affine3d)>,
-    pub(super) curve_gizmo: Option<GizmoMesh>,
+    pub(super) curve_gizmo: Option<(ParticleTransformTarget, Option<Vec2>)>,
     pub(super) drawn_gizmo: Option<ViewportMoveGizmo>,
     source: Option<Arc<AssetResourceSnapshot>>,
     references: Vec<ModelProjection>,
@@ -700,6 +700,30 @@ impl EffectPreview {
             ..Default::default()
         }
     }
+    fn curve_mesh(
+        state: Option<&(ParticleTransformTarget, Option<Vec2>)>,
+        program: Option<&EffectProgram>,
+        camera: StaticCamera,
+        size: Vec2,
+    ) -> Option<GizmoMesh> {
+        // The mesh contains camera-dependent screen offsets. Never reuse it
+        // across orbit, pan, zoom, viewport resize or a new draft.
+        state.and_then(|(target, pointer)| {
+            let asset = program?.asset();
+            let ParticleTransformTarget::PathPoint { path, .. } = target else {
+                return None;
+            };
+            let index = asset.paths.iter().position(|p| p.id == *path)?;
+            let geometry = ParticleTransformTarget::curve_geometry(asset, index, camera, size)?
+                .with_curve_controls(true);
+            Some(geometry.mesh(
+                None,
+                pointer.and_then(|p| geometry.hit(p)),
+                target.active_handle(asset),
+            ))
+        })
+    }
+
     fn prepare_viewport(&mut self) -> (ViewportPalette, [f64; 4]) {
         let (palette, clear) = if self.white_background {
             (ViewportPalette::light(), [0.9, 0.9, 0.9, 1.])
@@ -846,8 +870,13 @@ impl EffectPreview {
         });
         let move_mesh = gizmo.as_ref().map(|gizmo| gizmo.mesh(palette));
         let transforms = std::collections::BTreeMap::new();
-        let editor = self
-            .curve_gizmo
+        let curve_mesh = Self::curve_mesh(
+            self.curve_gizmo.as_ref(),
+            self.spatial_draft.as_ref().or(self.program.as_ref()),
+            camera,
+            size,
+        );
+        let editor = curve_mesh
             .as_ref()
             .or(move_mesh.as_ref())
             .filter(|mesh| !mesh.vertices.is_empty())

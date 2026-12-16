@@ -7,8 +7,8 @@ use super::*;
 use cell_3d::effects::{
     EffectForce, FireBrickSize, FireColliderShape, FireForce, FireForceField, FireGridDivisor,
     FireObject, FireObjectKind, FirePreset, FireReconstructionFilter, FireShape,
-    FireSimulationDefinition, MAX_EFFECT_EMITTERS, MAX_EFFECT_FORCES, MAX_EFFECT_SYSTEMS,
-    MAX_FIRE_OBJECTS, MAX_FIRE_SYSTEMS, MAX_FLUID_SYSTEMS, fire_object_ops,
+    FireSimulationDefinition, MAX_EFFECT_COLLIDERS, MAX_EFFECT_EMITTERS, MAX_EFFECT_FORCES,
+    MAX_EFFECT_SYSTEMS, MAX_FIRE_OBJECTS, MAX_FIRE_SYSTEMS, MAX_FLUID_SYSTEMS, fire_object_ops,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -398,6 +398,9 @@ impl SystemPanel {
             );
         }
         let target = inspector.draft.as_ref().and_then(|asset| {
+            if let ParticleSelection::Collider(index) = inspector.selected {
+                return Some((asset, None, Some(asset.colliders.get(index)?)));
+            }
             if let ParticleSelection::Force(index) = inspector.selected {
                 return Some((asset, None, Some(&asset.force_fields.get(index)?.object)));
             }
@@ -427,9 +430,13 @@ impl SystemPanel {
                 title,
                 &o.name,
                 o.enabled,
-                sim.map_or(asset.force_fields.len() < MAX_EFFECT_FORCES, |s| {
-                    s.objects.len() < MAX_FIRE_OBJECTS
-                }),
+                if let Some(sim) = sim {
+                    sim.objects.len() < MAX_FIRE_OBJECTS
+                } else if matches!(o.kind, FireObjectKind::Collider(_)) {
+                    asset.colliders.len() < MAX_EFFECT_COLLIDERS
+                } else {
+                    asset.force_fields.len() < MAX_EFFECT_FORCES
+                },
             )
         } else {
             let Some(system) = system else {
@@ -474,25 +481,26 @@ impl SystemPanel {
             );
         }
         if system.is_none()
-            && let Some(FireObjectKind::Force(force)) = kind
-            && let Some(&(_, id)) = self
-                .controls
-                .iter()
-                .find(|(key, _)| *key == Control::ForceKind)
+            && let Some(kind) = kind
         {
             let generation = inspector.option_generation;
-            let options = FORCE_KINDS
-                .iter()
-                .enumerate()
-                .map(|(i, label)| eui::SelectOption::new(format!("{generation}:{i}"), *label))
-                .collect();
-            set_select(
-                scene,
-                id,
-                options,
-                Some(&format!("{generation}:{}", force_index(force.field))),
-                writable,
-            );
+            for &(control, id) in &self.controls {
+                let Some((labels, index)) = control.independent_value(kind) else {
+                    continue;
+                };
+                let options = labels
+                    .iter()
+                    .enumerate()
+                    .map(|(i, label)| eui::SelectOption::new(format!("{generation}:{i}"), *label))
+                    .collect();
+                set_select(
+                    scene,
+                    id,
+                    options,
+                    Some(&format!("{generation}:{index}")),
+                    writable,
+                );
+            }
         }
         if let Some(s) = sim {
             let generation = inspector.option_generation;
@@ -713,11 +721,9 @@ impl Control {
                 &["球体", "盒体", "圆盘", "圆环"],
                 SHAPES.iter().position(|&v| v == e.shape)?,
             ),
-            (Self::ColliderShape, Some(Collider(c))) => (
-                &["盒体", "球体"],
-                usize::from(matches!(c.shape, FireColliderShape::Sphere { .. })),
-            ),
-            (Self::ForceKind, Some(Force(f))) => (&FORCE_KINDS, force_index(f.field)),
+            (Self::ColliderShape | Self::ForceKind, Some(value)) => {
+                return self.independent_value(value);
+            }
             (Self::Scope, Some(Force(f))) => {
                 (&["全场", "指定发射区"], usize::from(f.targets.is_some()))
             }
@@ -727,6 +733,48 @@ impl Control {
 }
 
 impl Control {
+    fn independent_value(self, kind: &FireObjectKind) -> Option<(&'static [&'static str], usize)> {
+        match (self, kind) {
+            (Self::ColliderShape, FireObjectKind::Collider(c)) => Some((
+                &["盒体", "球体"],
+                usize::from(matches!(c.shape, FireColliderShape::Sphere { .. })),
+            )),
+            (Self::ForceKind, FireObjectKind::Force(f)) => {
+                Some((&FORCE_KINDS, force_index(f.field)))
+            }
+            _ => None,
+        }
+    }
+
+    fn edit_independent(self, kind: &mut FireObjectKind, next: usize) -> bool {
+        let Some((labels, current)) = self.independent_value(kind) else {
+            return false;
+        };
+        if next == current || next >= labels.len() {
+            return false;
+        }
+        match kind {
+            FireObjectKind::Collider(c) => {
+                c.shape = match c.shape {
+                    FireColliderShape::Sphere { radius } => FireColliderShape::Box {
+                        size: [radius * 2.; 3],
+                    },
+                    FireColliderShape::Box { size } => FireColliderShape::Sphere {
+                        radius: (size.into_iter().fold(0., f32::max) * 0.5).max(0.01),
+                    },
+                }
+            }
+            FireObjectKind::Force(f) => {
+                let Some(field) = force_preset(next) else {
+                    return false;
+                };
+                f.field = field;
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn edit(
         self,
         sim: &mut FireSimulationDefinition,
@@ -773,22 +821,9 @@ impl Control {
             match (self, &mut item.kind) {
                 (Self::Velocity, Emitter(e)) => e.velocity = flag.then(Default::default),
                 (Self::EmitterShape, Emitter(e)) => e.shape = SHAPES[next],
-                (Self::ColliderShape, Collider(c)) => {
-                    c.shape = match c.shape {
-                        FireColliderShape::Sphere { radius } => FireColliderShape::Box {
-                            size: [radius * 2.; 3],
-                        },
-                        FireColliderShape::Box { size } => FireColliderShape::Sphere {
-                            radius: (size.into_iter().fold(0., f32::max) * 0.5).max(0.01),
-                        },
-                    }
-                }
                 (Self::Scope, Force(f)) => f.targets = flag.then(Vec::new),
-                (Self::ForceKind, Force(f)) => {
-                    let Some(field) = force_preset(next) else {
-                        return Ok(false);
-                    };
-                    f.field = field;
+                (Self::ColliderShape | Self::ForceKind, kind) => {
+                    return Ok(self.edit_independent(kind, next));
                 }
                 _ => return Ok(false),
             }
@@ -850,6 +885,12 @@ impl ParticleInspector {
     pub fn add_system(&mut self, ui: &mut DeclarativeUi, template: ops::SystemTemplate) -> bool {
         self.change_structure(ui, |asset, _| {
             ops::add_system(asset, template).map(ParticleSelection::System)
+        })
+    }
+
+    pub fn create_collider(&mut self, ui: &mut DeclarativeUi, is_sphere: bool) -> bool {
+        self.change_structure(ui, |asset, _| {
+            ops::add_collider(asset, is_sphere).map(ParticleSelection::Collider)
         })
     }
 
@@ -944,7 +985,12 @@ impl ParticleInspector {
         } else {
             None
         };
-        if target.is_none() && independent.is_none() {
+        let collider = if let ParticleSelection::Collider(index) = self.selected {
+            Some(index)
+        } else {
+            None
+        };
+        if target.is_none() && independent.is_none() && collider.is_none() {
             return;
         }
         if let Some((i, None)) = target
@@ -975,6 +1021,14 @@ impl ParticleInspector {
         {
             let duplicate = source == self.systems.duplicate;
             self.change_structure(ui, |asset, _| {
+                if let Some(index) = collider {
+                    if duplicate {
+                        return ops::duplicate_collider(asset, index)
+                            .map(ParticleSelection::Collider);
+                    }
+                    ops::delete_collider(asset, index)?;
+                    return Ok(ParticleSelection::ColliderFolder);
+                }
                 if let Some(index) = independent {
                     let mut next = asset.force_fields.get(index).ok_or("力场已失效")?.clone();
                     if duplicate {
@@ -1041,7 +1095,12 @@ impl ParticleInspector {
             return;
         };
         if source == self.systems.name || source == self.systems.enabled {
-            let (name, enabled) = if let Some(index) = independent {
+            let (name, enabled) = if let Some(index) = collider {
+                let Some(item) = asset.colliders.get_mut(index) else {
+                    return;
+                };
+                (&mut item.name, &mut item.enabled)
+            } else if let Some(index) = independent {
                 let Some(field) = asset.force_fields.get_mut(index) else {
                     return;
                 };
@@ -1093,21 +1152,16 @@ impl ParticleInspector {
                 }
                 _ => return,
             };
-            let change = if let Some(index) = independent {
-                let Some(field) = asset.force_fields.get_mut(index) else {
+            let change = if let Some(index) = collider {
+                let Some(item) = asset.colliders.get_mut(index) else {
                     return;
                 };
-                let FireObjectKind::Force(force) = &mut field.object.kind else {
+                Ok(control.edit_independent(&mut item.kind, next))
+            } else if let Some(index) = independent {
+                let Some(force) = asset.force_fields.get_mut(index) else {
                     return;
                 };
-                if control != Control::ForceKind || force_index(force.field) == next {
-                    return;
-                }
-                let Some(preset) = force_preset(next) else {
-                    return;
-                };
-                force.field = preset;
-                Ok(true)
+                Ok(control.edit_independent(&mut force.object.kind, next))
             } else {
                 let Some((i, object)) = target else { return };
                 if control == Control::Mode {

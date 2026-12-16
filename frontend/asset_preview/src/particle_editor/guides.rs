@@ -229,6 +229,23 @@ pub(crate) fn build_particle_guides_with_palette(
         }
     }
 
+    for (index, collider) in asset.colliders.iter().enumerate() {
+        let active = *selected == ParticleSelection::Collider(index);
+        if !active && (!collider.enabled || visibility.solo) {
+            continue;
+        }
+        let rgba = marker(
+            if active {
+                palette.selection
+            } else {
+                palette.axis_x
+            },
+            active,
+        );
+        fire_outline(&collider.kind, |p| {
+            push_dot(p, dot_size * if active { 1.5 } else { 1. }, rgba)
+        });
+    }
     for (index, field) in asset.force_fields.iter().enumerate() {
         let active = *selected == ParticleSelection::Force(index);
         if !active && (!field.object.enabled || visibility.solo) {

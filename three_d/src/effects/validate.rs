@@ -80,6 +80,7 @@ impl EffectAsset {
         if self.resources.len() > 32
             || !(1..=8).contains(&self.anchors.len())
             || self.paths.len() > 8
+            || self.colliders.len() > MAX_EFFECT_COLLIDERS
             || self.systems.len() > MAX_EFFECT_SYSTEMS
             || self.fire_count() > MAX_FIRE_SYSTEMS
             || self.fluid_count() > MAX_FLUID_SYSTEMS
@@ -98,6 +99,19 @@ impl EffectAsset {
         )?;
         ids(self.systems.iter().map(|s| &s.id))?;
         self.validate_forces()?;
+        ids(self.colliders.iter().map(|object| &object.id))?;
+        let mut collider_names = BTreeSet::new();
+        for object in &self.colliders {
+            require(
+                crate::asset::text_valid(&object.name, 128)
+                    && collider_names.insert(object.name.trim()),
+                "独立碰撞体名称无效或重复",
+            )?;
+            let FireObjectKind::Collider(collider) = &object.kind else {
+                return Err(AssetError::Invalid("碰撞体资源类型不匹配"));
+            };
+            collider.validate()?;
+        }
         for system in &self.systems {
             require(
                 crate::asset::text_valid(&system.name, 128),

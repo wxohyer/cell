@@ -905,6 +905,20 @@
     "effect": {
       "type": "object",
       "properties": {
+        "colliders": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "allOf": [
+              { "$ref": "#/$defs/fireObject" },
+              {
+                "properties": {
+                  "kind": { "$ref": "#/$defs/fireCollider" }
+                }
+              }
+            ]
+          }
+        },
         "force_fields": {
           "type": "array",
           "maxItems": 16,

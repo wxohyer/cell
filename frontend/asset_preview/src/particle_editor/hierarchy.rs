@@ -18,6 +18,8 @@ use eui::{
 use math::Vec2;
 use std::collections::{BTreeSet, VecDeque};
 
+const COLLIDER_BOX: &str = "cell/resources/mesh-box";
+const COLLIDER_SPHERE: &str = "cell/resources/mesh-uv-sphere";
 const FORCE_FOLDER: &str = "cell/resources/force-field";
 
 /// 粒子编辑器当前选中的结构节点。
@@ -28,6 +30,8 @@ pub enum ParticleSelection {
     ForceField,
     Force(usize),
     CurveFolder,
+    ColliderFolder,
+    Collider(usize),
     System(usize),
     FireObject(usize, usize),
     FluidBaffle(usize),
@@ -57,6 +61,11 @@ impl ParticleSelection {
             ),
             Self::ForceField => "field:wind".into(),
             Self::CurveFolder => "group:paths".into(),
+            Self::ColliderFolder => "group:colliders".into(),
+            Self::Collider(i) => asset.colliders.get(i).map_or_else(
+                || "global".into(),
+                |o| format!("collider:{}", o.id.as_str()),
+            ),
             Self::System(i) => asset
                 .systems
                 .get(i)
@@ -107,11 +116,19 @@ impl ParticleSelection {
         if key == "group:paths" {
             return Some(Self::CurveFolder);
         }
+        if key == "group:colliders" {
+            return Some(Self::ColliderFolder);
+        }
         if key == "global" {
             return Some(Self::Global);
         }
         let (kind, id) = key.split_once(':')?;
         match kind {
+            "collider" => asset
+                .colliders
+                .iter()
+                .position(|o| o.id.as_str() == id)
+                .map(Self::Collider),
             "force" => asset
                 .force_fields
                 .iter()
@@ -170,7 +187,10 @@ impl ParticleSelection {
     /// 资产结构变化时，确保选中项依然有效；若无效则回退到首个发射器或全局设置。
     pub fn clamp(&self, asset: &EffectAsset) -> Self {
         match *self {
-            Self::Global | Self::CurveFolder | Self::ForceField => self.clone(),
+            Self::Global | Self::CurveFolder | Self::ColliderFolder | Self::ForceField => {
+                self.clone()
+            }
+            Self::Collider(i) if i < asset.colliders.len() => self.clone(),
             Self::Force(i) if i < asset.force_fields.len() => self.clone(),
             Self::System(i) if i < asset.systems.len() => Self::System(i),
             Self::FluidBaffle(i) if asset.systems.get(i).is_some_and(|s| s.fluid().is_some()) => {
@@ -359,6 +379,7 @@ pub enum ParticleHierarchyAction {
     AddPath,
     AddNurbs,
     CreateForce(usize),
+    CreateCollider(bool),
     AddAnchor,
     SetQuery(String),
     BlueprintReference { key: String, point: Vec2 },
@@ -603,6 +624,7 @@ struct HierarchySnapshotKey {
     surfaces: Vec<String>,
     volumes: Vec<String>,
     resources: Vec<(String, ResourceKind)>,
+    colliders: Vec<(LocalId, String, bool, bool)>,
     fields: Vec<(LocalId, String, bool, usize, Option<&'static str>)>,
     peak: usize,
     query: String,
@@ -926,6 +948,15 @@ impl ParticleHierarchyPanel {
             if key == "new-nurbs" {
                 return Some(ParticleHierarchyAction::AddNurbs);
             }
+            if matches!(key.as_str(), "collider:box" | "collider:sphere") {
+                return Some(
+                    if asset.colliders.len() < cell_3d::effects::MAX_EFFECT_COLLIDERS {
+                        ParticleHierarchyAction::CreateCollider(key == "collider:sphere")
+                    } else {
+                        ParticleHierarchyAction::Handled
+                    },
+                );
+            }
             let index = key.strip_prefix("force:")?.parse().ok()?;
             return Some(ParticleHierarchyAction::CreateForce(index));
         }
@@ -941,6 +972,20 @@ impl ParticleHierarchyPanel {
         };
         let writable = self.last_key.as_ref()?.writable;
         let items = match key.as_str() {
+            "group:colliders" => [
+                ("新建盒形碰撞体", "collider:box", COLLIDER_BOX),
+                ("新建球形碰撞体", "collider:sphere", COLLIDER_SPHERE),
+            ]
+            .into_iter()
+            .map(|(title, key, icon)| {
+                let mut item = MenuItem::new(title)
+                    .with_key(key)
+                    .with_icon_ref(IconRef::from_static(icon));
+                item.enabled =
+                    writable && asset.colliders.len() < cell_3d::effects::MAX_EFFECT_COLLIDERS;
+                item
+            })
+            .collect(),
             "group:paths" => {
                 let used: usize = asset.paths.iter().map(|path| path.segments.len()).sum();
                 // The default Scene Path spans one NURBS knot interval sampled into four cubic segments.
@@ -1135,6 +1180,7 @@ impl ParticleHierarchyPanel {
             .any(|r| r.kind == ResourceKind::Texture);
         let key = HierarchySnapshotKey {
             name: asset.name.clone(),
+            colliders:asset.colliders.iter().map(|o|(o.id.clone(),o.name.clone(),o.enabled,matches!(&o.kind,FireObjectKind::Collider(c) if matches!(c.shape,FireColliderShape::Sphere{..})))).collect(),
             fields: asset
                 .force_fields
                 .iter()
@@ -1805,6 +1851,47 @@ fn build_tree_nodes(
                 .with_icon_beside_toggle(icon("cell/navigation/folder")),
         );
     }
+    let show_all = matches("资源槽") || matches("碰撞体");
+    let colliders: Vec<_> = asset
+        .colliders
+        .iter()
+        .enumerate()
+        .filter_map(|(i, object)| {
+            let FireObjectKind::Collider(c) = &object.kind else {
+                return None;
+            };
+            let (shape, image) = match c.shape {
+                FireColliderShape::Box { .. } => ("盒体", COLLIDER_BOX),
+                FireColliderShape::Sphere { .. } => ("球体", COLLIDER_SPHERE),
+            };
+            if !show_all
+                && !matches(shape)
+                && !matches(&object.name)
+                && !matches(object.id.as_str())
+            {
+                return None;
+            }
+            let mut row = leaf(
+                ParticleSelection::Collider(i).key(asset),
+                &object.name,
+                image,
+            );
+            row.secondary = Some(if object.enabled { shape } else { "已停用" }.into());
+            Some(row)
+        })
+        .collect();
+    if show_all || !colliders.is_empty() {
+        folders.push(
+            group_node(
+                owner,
+                "group:colliders",
+                "碰撞体",
+                colliders.len().to_string(),
+                colliders,
+            )
+            .with_icon_beside_toggle(icon("cell/navigation/folder")),
+        );
+    }
     if !folders.is_empty() {
         roots.push(
             group_node(
@@ -1903,6 +1990,7 @@ mod layout_tests {
         for selection in [
             ParticleSelection::ForceField,
             ParticleSelection::CurveFolder,
+            ParticleSelection::ColliderFolder,
         ] {
             assert_eq!(selection.clamp(&asset), selection);
         }
@@ -1923,6 +2011,7 @@ mod layout_tests {
             "group:models",
             "group:paths",
             "group:textures",
+            "group:colliders",
             "field:wind",
         ] {
             assert!(panel.resource_row_bounds(&scene, key).is_some(), "{key}");
@@ -1938,7 +2027,11 @@ mod layout_tests {
         assert!(
             matches!(&fields.icon, Some(TreeNodeIcon::Ref(icon)) if icon == &IconRef::from_static("cell/resources/force-field"))
         );
-        for (key, count) in [("group:paths", 2), ("field:wind", 4)] {
+        for (key, count) in [
+            ("group:paths", 2),
+            ("group:colliders", 2),
+            ("field:wind", 4),
+        ] {
             let action = UiAction::new(panel.tree, UiActionKind::ContextRequested).with_value(
                 UiActionValue::Selection {
                     index: 0,
@@ -1984,6 +2077,7 @@ mod layout_tests {
                 let expected = match (key, index) {
                     ("group:paths", 0) => ParticleHierarchyAction::AddPath,
                     ("group:paths", 1) => ParticleHierarchyAction::AddNurbs,
+                    ("group:colliders", i) => ParticleHierarchyAction::CreateCollider(i == 1),
                     _ => ParticleHierarchyAction::CreateForce(index),
                 };
                 assert_eq!(
@@ -1995,8 +2089,7 @@ mod layout_tests {
             let row = scene
                 .with_widget(panel.menu, |w| {
                     let menu = w.as_any().downcast_ref::<eui::ContextMenu>().unwrap();
-                    menu.item_bounds(if key == "group:paths" { 1 } else { 2 })
-                        .unwrap()
+                    menu.item_bounds(if count == 2 { 1 } else { 2 }).unwrap()
                 })
                 .unwrap();
             let mut commands = Vec::new();
@@ -2022,13 +2115,51 @@ mod layout_tests {
             }
             assert_eq!(
                 commands,
-                [if key == "group:paths" {
-                    ParticleHierarchyAction::AddNurbs
-                } else {
-                    ParticleHierarchyAction::CreateForce(2)
+                [match key {
+                    "group:paths" => ParticleHierarchyAction::AddNurbs,
+                    "group:colliders" => ParticleHierarchyAction::CreateCollider(true),
+                    _ => ParticleHierarchyAction::CreateForce(2),
                 }]
             );
         }
+    }
+
+    #[test]
+    fn collider_folder_filters_shapes_and_resolves_identity_after_removal() {
+        use cell_3d::effects::ops;
+        let mut asset = super::super::tests::sample_particle_asset();
+        ops::add_collider(&mut asset, false).unwrap();
+        ops::add_collider(&mut asset, true).unwrap();
+        let owner = WidgetId::new_v4();
+        let sphere = ParticleSelection::Collider(1).key(&asset);
+        let removed = ParticleSelection::Collider(0).key(&asset);
+        for (index, query, expected) in [(0, "盒体", COLLIDER_BOX), (1, "球体", COLLIDER_SPHERE)]
+        {
+            let selected = ParticleSelection::Collider(index);
+            let roots = build_tree_nodes(owner, &asset, &selected, &Default::default(), query);
+            let resources = roots
+                .iter()
+                .find(|row| row.key == "group:resources")
+                .unwrap();
+            let folder = resources
+                .children
+                .iter()
+                .find(|row| row.key == "group:colliders")
+                .unwrap();
+            let [row] = folder.children.as_slice() else {
+                panic!()
+            };
+            assert_eq!(row.key, selected.key(&asset));
+            assert!(
+                matches!(&row.icon,Some(TreeNodeIcon::Ref(icon)) if icon==&IconRef::from_static(expected))
+            );
+        }
+        ops::delete_collider(&mut asset, 0).unwrap();
+        assert_eq!(ParticleSelection::from_key(&removed, &asset), None);
+        assert_eq!(
+            ParticleSelection::from_key(&sphere, &asset),
+            Some(ParticleSelection::Collider(0))
+        );
     }
 
     #[test]
@@ -2213,9 +2344,19 @@ mod layout_tests {
             &ParticleVisibilityFilter::default(),
             "碰撞体",
         );
-        let [fire] = rows.as_slice() else {
-            panic!("expected one smoke system");
-        };
+        // Searching for 碰撞体 also matches the independent resources folder.
+        let resources = rows
+            .iter()
+            .find(|row| row.key == "group:resources")
+            .unwrap();
+        assert!(
+            resources
+                .children
+                .iter()
+                .any(|row| row.key == "group:colliders")
+        );
+        let key = ParticleSelection::System(index).key(&asset);
+        let fire = rows.iter().find(|row| row.key == key).unwrap();
         assert_eq!(fire.children.len(), 2);
         for (row, (name, _, icon)) in fire.children.iter().zip(cases) {
             assert_eq!(row.key, object_key(&id, &LocalId::new(name).unwrap()));

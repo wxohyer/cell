@@ -509,3 +509,104 @@ fn scene_curve_exchange_keeps_shape_and_allocates_new_identities() {
         assert_eq!(target.paths.len(), 1);
     }
 }
+
+#[test]
+fn independent_colliders_round_trip_without_attaching_to_simulations() {
+    let mut effect = ops::ParticlePreset::Fountain.build("collector");
+    assert!(
+        serde_json::to_value(&effect)
+            .unwrap()
+            .get("colliders")
+            .is_none()
+    );
+    let before = effect.clone();
+    let sphere = ops::add_collider(&mut effect, true).unwrap();
+    let cube = ops::add_collider(&mut effect, false).unwrap();
+    assert_eq!(effect.systems, before.systems);
+    assert_eq!(
+        sample(&effect.compile().unwrap(), 60.),
+        sample(&before.compile().unwrap(), 60.)
+    );
+    assert!(matches!(
+        &effect.colliders[sphere].kind,
+        FireObjectKind::Collider(FireCollider {
+            shape: FireColliderShape::Sphere { .. },
+            ..
+        })
+    ));
+    assert!(matches!(
+        &effect.colliders[cube].kind,
+        FireObjectKind::Collider(FireCollider {
+            shape: FireColliderShape::Box { .. },
+            ..
+        })
+    ));
+    let mut history = ParticleDraftHistory::new(before.clone());
+    assert!(history.record_snapshot("创建碰撞体", effect.clone()));
+    let diff = history.diff_from_baseline();
+    assert!(diff.colliders_changed && !diff.systems_changed && !diff.is_empty());
+    assert_eq!(diff.summary_line(), "碰撞体");
+    history.undo().unwrap();
+    assert_eq!(history.current(), &before);
+    history.redo().unwrap();
+    assert_eq!(history.current(), &effect);
+    effect.colliders[cube].enabled = false;
+    effect.colliders[cube].name = "盒".repeat(42);
+    let duplicate = ops::duplicate_collider(&mut effect, cube).unwrap();
+    let original = &effect.colliders[cube];
+    let copy = &effect.colliders[duplicate];
+    assert_ne!(original.id, copy.id);
+    assert_ne!(original.name, copy.name);
+    assert_eq!(original.kind, copy.kind);
+    assert!(!copy.enabled);
+    let old_id = effect.colliders[sphere].id.clone();
+    ops::delete_collider(&mut effect, sphere).unwrap();
+    let next = ops::add_collider(&mut effect, true).unwrap();
+    assert_ne!(effect.colliders[next].id, old_id);
+    let system = ops::add_system(&mut effect, ops::SystemTemplate::FireSimulation).unwrap();
+    let frame = sample(&effect.compile().unwrap(), 60.);
+    assert_eq!(
+        frame.fire[0].definition.as_ref(),
+        effect.systems[system].fire().unwrap()
+    );
+    let doc = AssetDocument::new(AssetData::Effect(effect));
+    assert_eq!(AssetDocument::decode(&doc.encode().unwrap()).unwrap(), doc);
+}
+
+#[test]
+fn independent_colliders_reject_invalid_hidden_shapes_identity_and_overflow() {
+    let mut effect = ops::ParticlePreset::Fountain.build("budget");
+    for _ in 0..MAX_EFFECT_COLLIDERS {
+        ops::add_collider(&mut effect, true).unwrap();
+    }
+    effect.validate_committed().unwrap();
+    let full = effect.clone();
+    assert!(ops::add_collider(&mut effect, false).is_err());
+    assert!(ops::duplicate_collider(&mut effect, 0).is_err());
+    assert!(ops::delete_collider(&mut effect, MAX_EFFECT_COLLIDERS).is_err());
+    assert_eq!(effect, full);
+    effect.colliders.push(full.colliders[0].clone());
+    assert!(matches!(effect.validate(), Err(AssetError::Budget)));
+    effect.colliders.pop();
+    effect.colliders[1].id = full.colliders[0].id.clone();
+    assert!(effect.validate().is_err());
+    effect.colliders[1] = full.colliders[1].clone();
+    effect.colliders[1].name = full.colliders[0].name.clone();
+    assert!(effect.validate().is_err());
+    effect.colliders[1] = full.colliders[1].clone();
+    effect.colliders[1].enabled = false;
+    for shape in [
+        FireColliderShape::Sphere { radius: 0. },
+        FireColliderShape::Box {
+            size: [1., f32::NAN, 2.],
+        },
+    ] {
+        effect.colliders[1].kind = FireObjectKind::Collider(FireCollider {
+            shape,
+            ..Default::default()
+        });
+        assert!(effect.validate().is_err());
+    }
+    effect.colliders[1].kind = FireObjectKind::Force(FireForce::default());
+    assert!(effect.validate().is_err());
+}

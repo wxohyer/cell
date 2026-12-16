@@ -604,3 +604,65 @@ fn native_path_mode_changes_only_view_state_and_never_writes_baked_segments() {
         assert!(!panel.path_edit_mode());
     }
 }
+
+#[test]
+fn independent_colliders_edit_duplicate_delete_and_reopen_without_a_fire_system() {
+    let (mut ui, mut panel) = inspector();
+    let systems = panel.draft().unwrap().systems.clone();
+    panel.set_selected(&mut ui, ParticleSelection::ColliderFolder);
+    let create = panel.collider_create[0];
+    panel.action(&mut ui, &UiAction::new(create, UiActionKind::Activated));
+    assert_eq!(panel.selected(), &ParticleSelection::Collider(0));
+    number(&mut ui, &mut panel, FireField::ColliderPosition, 0, -2.);
+    number(&mut ui, &mut panel, FireField::ColliderRotation, 1, 45.);
+    number(&mut ui, &mut panel, FireField::ColliderSize, 2, 4.);
+    select(&mut ui, &mut panel, Control::ColliderShape, 1);
+    let item = &panel.draft().unwrap().colliders[0];
+    let FireObjectKind::Collider(c) = &item.kind else {
+        panic!()
+    };
+    assert_eq!(c.position[0], -2.);
+    assert_eq!(c.rotation[1], 45.);
+    assert_eq!(c.shape, FireColliderShape::Sphere { radius: 2. });
+    number(&mut ui, &mut panel, FireField::ColliderRadius, 0, 1.25);
+    for event in [UiActionKind::ValueChanged, UiActionKind::Submitted] {
+        panel.action(
+            &mut ui,
+            &UiAction::new(panel.systems.name, event)
+                .with_value(UiActionValue::Text("移动边界".into())),
+        );
+    }
+    panel.action(
+        &mut ui,
+        &UiAction::new(panel.systems.enabled, UiActionKind::ValueChanged)
+            .with_value(UiActionValue::Bool(false)),
+    );
+    panel.action(
+        &mut ui,
+        &UiAction::new(panel.systems.duplicate, UiActionKind::Activated),
+    );
+    assert_eq!(panel.selected(), &ParticleSelection::Collider(1));
+    let draft = panel.draft().unwrap().clone();
+    assert_eq!(draft.colliders[0].name, "移动边界");
+    assert!(!draft.colliders[0].enabled);
+    assert_ne!(draft.colliders[0].id, draft.colliders[1].id);
+    assert_eq!(draft.colliders[0].kind, draft.colliders[1].kind);
+    let FireObjectKind::Collider(copy) = &draft.colliders[1].kind else {
+        panic!()
+    };
+    assert_eq!(copy.shape, FireColliderShape::Sphere { radius: 1.25 });
+    panel.action(
+        &mut ui,
+        &UiAction::new(panel.systems.delete, UiActionKind::Activated),
+    );
+    assert_eq!(panel.selected(), &ParticleSelection::ColliderFolder);
+    assert_eq!(panel.draft().unwrap().colliders.len(), 1);
+    assert!(panel.undo(&mut ui));
+    assert_eq!(panel.draft(), Some(&draft));
+    assert_eq!(draft.systems, systems);
+    let document = AssetDocument::new(AssetData::Effect(draft));
+    assert_eq!(
+        AssetDocument::decode(&document.encode().unwrap()).unwrap(),
+        document
+    );
+}

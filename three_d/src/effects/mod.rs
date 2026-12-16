@@ -35,6 +35,7 @@ pub use volume::*;
 
 pub const TICK_RATE: u32 = 120;
 pub const MAX_PARTICLES: usize = 4096;
+pub const MAX_EFFECT_COLLIDERS: usize = 32;
 pub const EFFECT_SCHEMA: &str = include_str!("../../docs/effect-format-v1.schema.json");
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -54,6 +55,9 @@ pub struct EffectAsset {
     pub paths: Vec<EffectPath>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub force_fields: Vec<EffectForce>,
+    /// Standalone resources only. Never implicitly attach them to a simulation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colliders: Vec<FireObject>,
     pub systems: Vec<EffectSystem>,
     pub surfaces: Vec<Surface>,
     /// An omitted collection means no volume layers. Explicit null is invalid.

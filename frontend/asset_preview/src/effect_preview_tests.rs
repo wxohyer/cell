@@ -1227,3 +1227,47 @@ fn reference_model_draft_uses_rest_pose_and_cancel_restores_bounds() {
     draft.resources[1].source = draft.resources[0].source.clone();
     assert!(!EffectPreview::same_resource_bindings(&original, &draft));
 }
+
+#[test]
+fn curve_overlay_tracks_the_frame_camera_and_picking_after_navigation() {
+    let mut asset = ops::ParticlePreset::Fountain.build("camera");
+    let i = ops::add_scene_path(&mut asset, false).unwrap();
+    let target = ParticleTransformTarget::PathPoint {
+        path: asset.paths[i].id.clone(),
+        segment: 1,
+        point: 0,
+    };
+    let handle = target.active_handle(&asset).unwrap();
+    let program = asset.compile().unwrap();
+    let state = (target, None);
+    let mut size = Vec2::new(960., 640.);
+    let mut orbit = OrbitCamera::default();
+    let mut previous = None;
+    for step in 0..5 {
+        match step {
+            1 => orbit.rotate(Vec2::new(36., 15.)).unwrap(),
+            2 => orbit.pan(Vec2::new(50., -23.), size).unwrap(),
+            3 => orbit.zoom(0.2).unwrap(),
+            4 => size = Vec2::new(820., 600.),
+            _ => {}
+        }
+        let camera = orbit.camera(size).unwrap();
+        let mesh = EffectPreview::curve_mesh(Some(&state), Some(&program), camera, size).unwrap();
+        let geo = ParticleTransformTarget::curve_geometry(&asset, i, camera, size)
+            .unwrap()
+            .with_curve_controls(true);
+        let pixel = geo.handle_pixel(handle).unwrap();
+        assert_eq!(
+            ParticleTransformTarget::pick_path_point(&asset, i, camera, size, pixel),
+            Some((1, 0))
+        );
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|v| (v.position[0] - pixel.x).abs() < 9.
+                    && (v.position[1] - pixel.y).abs() < 9.)
+        );
+        assert_ne!(previous.as_ref(), Some(&mesh));
+        previous = Some(mesh);
+    }
+}

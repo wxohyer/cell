@@ -27,7 +27,10 @@ use math::Vec2;
 use std::{collections::BTreeMap, sync::Arc};
 
 type EffectTargets = BTreeMap<blueprint_editor::BindingId, cell_3d::effects::EffectBehaviorTarget>;
-use scene_editor_frontend::scene_transform::ModalTransform;
+use scene_editor_frontend::{
+    parametric_gizmo::{CurveModalOp, CurveModalSolver},
+    scene_transform::ModalTransform,
+};
 
 pub(super) const PARTICLE_HIERARCHY_PAGE: &str = "particle-hierarchy";
 const PARTICLE_INSPECTOR_PAGE: &str = "particle-inspector";
@@ -60,6 +63,7 @@ pub(super) struct ParticleWorkbenchDock {
 struct ParticleSpatialDraft {
     generation: u64,
     pointer_drag: bool,
+    curve_modal: Option<(CurveModalSolver, Vec2, usize)>,
     curve_drag: Option<(scene_editor_frontend::parametric_gizmo::ParameterDrag, Vec2)>,
     version: EffectAuthorVersion,
     lease: EffectViewLease,
@@ -71,7 +75,14 @@ struct ParticleSpatialDraft {
 
 impl ParticleSpatialDraft {
     fn write_candidate(&mut self) -> Result<(), String> {
-        if let Some((drag, pixel)) = &self.curve_drag {
+        let curve_candidate = if let Some((solver, pixel, _)) = &self.curve_modal {
+            Some(solver.solve(*pixel)?)
+        } else if let Some((drag, pixel)) = &self.curve_drag {
+            Some(drag.update(*pixel)?)
+        } else {
+            None
+        };
+        if let Some(candidate) = curve_candidate {
             let ParticleTransformTarget::PathPoint { path, .. } = &self.target else {
                 return Err("曲线目标失效".into());
             };
@@ -81,7 +92,7 @@ impl ParticleSpatialDraft {
                 .iter()
                 .position(|p| p.id == *path)
                 .ok_or("曲线目标失效")?;
-            let cell_3d::document::SceneComponentKind::Curve(next) = drag.update(*pixel)? else {
+            let cell_3d::document::SceneComponentKind::Curve(next) = candidate else {
                 return Err("曲线类型无效".into());
             };
             let original = self.definition.paths[i].curve.replace(next);
@@ -861,7 +872,9 @@ impl CellEditor {
         }
         if matches!(
             target,
-            ParticleTransformTarget::FireObject { .. } | ParticleTransformTarget::Force(_)
+            ParticleTransformTarget::FireObject { .. }
+                | ParticleTransformTarget::Collider(_)
+                | ParticleTransformTarget::Force(_)
         ) {
             if kind == ViewportTransformKind::Scale {
                 return Err("请在烟火对象属性中调整尺寸或半径".into());
@@ -897,6 +910,7 @@ impl CellEditor {
             generation,
             pointer_drag: false,
             curve_drag: None,
+            curve_modal: None,
             version,
             lease,
             target,
@@ -913,7 +927,12 @@ impl CellEditor {
             return;
         };
         if let Some(effect) = self.editor_documents.active_effect_mut() {
-            let feedback = draft.transform.feedback().replace('\n', " · ");
+            let feedback = draft
+                .curve_modal
+                .as_ref()
+                .map(|(solver, _, _)| solver.feedback())
+                .unwrap_or_else(|| draft.transform.feedback().to_string())
+                .replace('\n', " · ");
             let result = draft.write_candidate().and_then(|()| {
                 effect.preview_particle_transform(Some(&draft.definition), Some(feedback.clone()))
             });
@@ -960,7 +979,18 @@ impl CellEditor {
         match result {
             Ok(decision) => {
                 if let Some(decision) = decision {
-                    self.particle_workbench.spatial_draft.take();
+                    if let Some((_, _, index)) = self
+                        .particle_workbench
+                        .spatial_draft
+                        .take()
+                        .and_then(|d| d.curve_modal)
+                    {
+                        self.particle_workbench.inspector.select_path_point(
+                            &mut self.declarative,
+                            index,
+                            0,
+                        );
+                    }
                     if let Some(effect) = self.editor_documents.active_effect_mut() {
                         let _ = effect.preview_particle_transform(
                             self.particle_workbench
@@ -984,7 +1014,7 @@ impl CellEditor {
     fn sync_particle_handles(&mut self) {
         let dock = &self.particle_workbench;
         let panel = &dock.inspector;
-        let size = panel.owner().and_then(|id| self.particle_viewport_size(id));
+
         let Some(effect) = self.editor_documents.active_effect_mut() else {
             return;
         };
@@ -994,27 +1024,26 @@ impl CellEditor {
             .map(|d| &d.definition)
             .or_else(|| panel.preview_candidate().map(|(_, _, d)| d));
         if panel.path_edit_mode() {
-            let mesh = (|| {
-                let def = definition?;
-                let asset_preview::particle_editor::ParticleSelection::Path(i) = *panel.selected()
-                else {
-                    return None;
-                };
-                let (version, _, _) = panel.preview_candidate()?;
-                let size = size?;
-                let camera = effect.particle_transform_camera(version, size).ok()?;
-                let geometry = ParticleTransformTarget::curve_geometry(def, i, camera, size)?
-                    .with_curve_controls(true);
-                let active = panel
-                    .transform_target(def)
-                    .and_then(|t| t.active_handle(def));
-                Some(geometry.mesh(None, dock.pointer.and_then(|p| geometry.hit(p)), active))
-            })();
-            effect.set_particle_curve_gizmo(mesh);
+            let target = definition
+                .and_then(|def| panel.transform_target(def))
+                .map(|mut t| {
+                    if let Some((_, _, i)) = dock
+                        .spatial_draft
+                        .as_ref()
+                        .and_then(|d| d.curve_modal.as_ref())
+                        && let ParticleTransformTarget::PathPoint { segment, point, .. } = &mut t
+                    {
+                        *segment = *i;
+                        *point = 0;
+                    }
+                    (t, dock.pointer)
+                });
+            effect.set_particle_curve_gizmo(target);
         } else {
             let pose = definition.and_then(|def| match panel.transform_target(def)? {
                 t @ (ParticleTransformTarget::Path(_)
                 | ParticleTransformTarget::ModelReference(_)
+                | ParticleTransformTarget::Collider(_)
                 | ParticleTransformTarget::Force(_)) => t.pose(def),
                 _ => None,
             });
@@ -1022,51 +1051,163 @@ impl CellEditor {
         }
     }
 
-    pub(super) fn particle_curve_tab(&mut self, input: &eui::UiInputFrame) -> bool {
-        use input::{UiInputEventKind, UiInputKey};
-        let mods = input.modifiers();
+    fn begin_particle_curve_modal(&mut self, extrude: bool) -> Result<(), String> {
         let panel = &self.particle_workbench.inspector;
+        let asset_preview::particle_editor::ParticleSelection::Path(index) = *panel.selected()
+        else {
+            return Ok(());
+        };
+        let (version, lease, asset, _) = panel.transform_source().ok_or("曲线暂不可编辑")?;
+        let Some(mut curve) = asset.paths[index].curve.clone() else {
+            return Err("请选择原生曲线".into());
+        };
+        let id = panel
+            .transform_target(asset)
+            .and_then(|t| t.active_handle(asset))
+            .and_then(|h| h.point_id())
+            .ok_or("请选择控制点")?;
+        let size = self
+            .particle_viewport_size(lease.owner)
+            .ok_or("视口不可见")?;
+        let camera = self
+            .editor_documents
+            .active_effect()
+            .ok_or("特效未打开")?
+            .particle_transform_camera(version, size)?;
+        let geometry = ParticleTransformTarget::curve_geometry(asset, index, camera, size)
+            .ok_or("无法投影曲线")?
+            .with_curve_controls(true);
+        let start = self.particle_workbench.pointer.unwrap_or(size * 0.5);
+        let id = if extrude {
+            curve
+                .extrude(&[id].into(), &mut cell_id::SystemIdGenerator)
+                .map_err(|e| e.to_string())?
+                .first()
+                .copied()
+                .ok_or("请选择开放曲线的端点再挤出")?
+        } else {
+            id
+        };
+        let point = curve
+            .point_ids()
+            .iter()
+            .position(|p| *p == id)
+            .ok_or("曲线控制点已失效")?;
+        let solver = geometry.begin_curve_modal(curve, CurveModalOp::Grab, [id].into(), start)?;
+        if !self.begin_particle_spatial_draft(ViewportTransformKind::Move)? {
+            return Err("曲线预览未就绪".into());
+        }
+        let draft = self.particle_workbench.spatial_draft.as_mut().unwrap();
+        draft.curve_modal = Some((solver, start, point));
+        // Scene initially offsets the new point along its tangent. Long aligned
+        // handles can temporarily fold that segment back on itself. Keep the
+        // solver alive until the pointer moves to a valid position.
+        if draft.write_candidate().is_ok() {
+            self.preview_particle_spatial_draft();
+        } else if let Some(effect) = self.editor_documents.active_effect_mut() {
+            effect.set_particle_transform_feedback("移动新端点 · Enter 确认 · Esc 取消".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn handle_particle_curve_shortcuts(&mut self, input: &eui::UiInputFrame) -> bool {
+        use input::{UiInputEventKind, UiInputKey};
+        let panel = &self.particle_workbench.inspector;
+        if !matches!(
+            panel.selected(),
+            asset_preview::particle_editor::ParticleSelection::Path(_)
+        ) {
+            return false;
+        }
+        let Some(asset) = self.particle_scope_asset() else {
+            return false;
+        };
         let focus = self.declarative.runtime().scene().focused_widget();
-        if self.particle_scope_asset().is_none()
-            || self.author_surface_is_blueprint()
+        if self.author_surface_is_blueprint()
             || !self.editor_area_visible()
             || self.application_run_ui.running()
             || self.preview_error.is_some()
-            || self.project_controller.has_pending_author_operation()
+            || !panel.is_writable()
             || self.declarative.runtime().scene().overlay_keyboard_owned()
             || (focus.is_some()
                 && focus != panel.owner()
                 && focus != Some(self.particle_workbench.hierarchy.tree_id()))
-            || !matches!(
-                panel.selected(),
-                asset_preview::particle_editor::ParticleSelection::Path(_)
-            )
-            || mods.command
-            || mods.control
-            || mods.shift
-            || mods.alt
-            || !input.events().iter().any(|e| {
-                matches!(
-                    e.kind,
-                    UiInputEventKind::Key {
-                        key: UiInputKey::Tab,
-                        pressed: true,
-                        repeat: false
-                    }
-                )
-            })
         {
             return false;
         }
-        self.cancel_particle_spatial_draft();
-        let changed = self
-            .particle_workbench
-            .inspector
-            .toggle_path_edit_mode(&mut self.declarative);
-        if changed {
-            self.sync_particle_workbench();
+        let mut handled = false;
+        for event in input.events() {
+            let UiInputEventKind::Key {
+                key,
+                pressed: true,
+                repeat: false,
+            } = &event.kind
+            else {
+                continue;
+            };
+            let mods = event.modifiers;
+            if mods.command || mods.control || mods.alt {
+                continue;
+            }
+            if *key == UiInputKey::Tab && !mods.shift {
+                self.cancel_particle_spatial_draft();
+                if self
+                    .particle_workbench
+                    .inspector
+                    .toggle_path_edit_mode(&mut self.declarative)
+                {
+                    self.sync_particle_workbench();
+                    handled = true;
+                }
+                continue;
+            }
+            if !self.particle_workbench.inspector.path_edit_mode() {
+                continue;
+            }
+            if let Some((solver, _, _)) = self
+                .particle_workbench
+                .spatial_draft
+                .as_mut()
+                .and_then(|d| d.curve_modal.as_mut())
+            {
+                match key {
+                    UiInputKey::Escape => return self.cancel_particle_spatial_draft(),
+                    UiInputKey::Enter => return self.confirm_particle_spatial_draft(asset),
+                    UiInputKey::Backspace => {
+                        solver.pop_numeric_char();
+                    }
+                    UiInputKey::Character(ch) => {
+                        if let Some(axis) = ["x", "y", "z"]
+                            .iter()
+                            .position(|a| ch.eq_ignore_ascii_case(a))
+                        {
+                            if mods.shift {
+                                solver.toggle_plane(axis)
+                            } else {
+                                solver.toggle_axis(axis)
+                            }
+                        } else if let Some(c) = ch.chars().next() {
+                            solver.push_numeric_char(c);
+                        }
+                    }
+                    _ => continue,
+                }
+                self.preview_particle_spatial_draft();
+                handled = true;
+            } else if self.particle_workbench.spatial_draft.is_none()
+                && !mods.shift
+                && let UiInputKey::Character(ch) = key
+                && (ch.eq_ignore_ascii_case("e") || ch.eq_ignore_ascii_case("g"))
+            {
+                if let Err(error) = self.begin_particle_curve_modal(ch.eq_ignore_ascii_case("e")) {
+                    #[cfg(test)]
+                    eprintln!("curve modal: {error}");
+                    self.apply_editor_warning(error);
+                }
+                handled = true;
+            }
         }
-        changed
+        handled
     }
 
     fn pick_particle_path_point(&mut self, position: Vec2) -> bool {
@@ -1175,15 +1316,32 @@ impl CellEditor {
                         if let Some((_, pixel)) = &mut draft.curve_drag {
                             *pixel = point;
                         }
+                        if let Some((_, pixel, _)) = &mut draft.curve_modal {
+                            *pixel = point;
+                        }
                         if confirm {
                             return self.confirm_particle_spatial_draft(asset);
                         }
                         self.preview_particle_spatial_draft();
                         return true;
                     }
+                    if self.particle_workbench.inspector.path_edit_mode() {
+                        self.sync_particle_handles();
+                    }
                 }
                 ImageViewportGestureAction::Begin { position, button } => {
                     self.particle_workbench.pointer = Some(position);
+                    if let Some(draft) = self.particle_workbench.spatial_draft.as_mut()
+                        && let Some((_, pixel, _)) = &mut draft.curve_modal
+                    {
+                        if button == eui::PointerButton::Primary {
+                            *pixel = position;
+                            return self.confirm_particle_spatial_draft(asset);
+                        }
+                        if button == eui::PointerButton::Secondary {
+                            return self.cancel_particle_spatial_draft();
+                        }
+                    }
                     if button == eui::PointerButton::Primary
                         && self.pick_particle_path_point(position)
                     {
@@ -1582,6 +1740,11 @@ impl CellEditor {
                         .inspector
                         .add_fire_object(&mut self.declarative, kind);
                 }
+                ParticleHierarchyAction::CreateCollider(sphere) if visual => {
+                    self.particle_workbench
+                        .inspector
+                        .create_collider(&mut self.declarative, sphere);
+                }
                 ParticleHierarchyAction::CreateForce(index) if visual => {
                     self.particle_workbench
                         .inspector
@@ -1619,6 +1782,7 @@ impl CellEditor {
                 ParticleHierarchyAction::AddSystem(_)
                 | ParticleHierarchyAction::AddFireObject(_)
                 | ParticleHierarchyAction::AddEmitter
+                | ParticleHierarchyAction::CreateCollider(_)
                 | ParticleHierarchyAction::CreateForce(_)
                 | ParticleHierarchyAction::AddPath
                 | ParticleHierarchyAction::AddNurbs
@@ -1683,6 +1847,7 @@ impl CellEditor {
         }
 
         // 4. 右侧特效属性检视器动作
+        let was_editing_path = self.particle_workbench.inspector.path_edit_mode();
         if let Some(decision) = self
             .particle_workbench
             .inspector
@@ -1690,6 +1855,16 @@ impl CellEditor {
         {
             self.dispatch_particle_author_decision(asset, decision);
             self.sync_particle_workbench();
+            let panel = &self.particle_workbench.inspector;
+            if !was_editing_path
+                && panel.path_edit_mode()
+                && let Some(viewport) = panel.owner()
+            {
+                self.declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .request_focus(viewport);
+            }
             return true;
         }
 

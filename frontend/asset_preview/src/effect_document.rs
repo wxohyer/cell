@@ -1,4 +1,5 @@
 //! 特效文档只持有视口和播放状态。所有系统共用工作台的层级、属性与时间轴。
+use crate::particle_editor::ParticleTransformTarget;
 use crate::{
     effect_author_inspector::{EffectAuthorVersion, EffectViewLease},
     effect_preview::EffectPreview,
@@ -18,7 +19,6 @@ use eui_components::{
     ImageViewport, ImageViewportAction, ViewportNavigationAction, ViewportTransformAxis,
 };
 use math::{Rect, Vec2, core::Affine3d};
-use render::three_d::GizmoMesh;
 
 /// 由顶部标题栏或快捷键发往粒子预览视口的控制命令。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,10 +163,13 @@ impl EffectDocument {
         }
     }
 
-    /// Curve edit mode accepts the screen mesh produced by `ParameterGeometry::mesh`.
-    pub fn set_particle_curve_gizmo(&mut self, mesh: Option<GizmoMesh>) {
-        if self.preview.curve_gizmo != mesh || self.preview.gizmo_pose.is_some() {
-            self.preview.curve_gizmo = mesh;
+    /// Keep the edit target in object space. The current render camera projects its handles.
+    pub fn set_particle_curve_gizmo(
+        &mut self,
+        target: Option<(ParticleTransformTarget, Option<Vec2>)>,
+    ) {
+        if self.preview.curve_gizmo != target || self.preview.gizmo_pose.is_some() {
+            self.preview.curve_gizmo = target;
             self.preview.gizmo_pose = None;
             self.preview.drawn_gizmo = None;
             self.feedback = true;
@@ -1276,6 +1279,7 @@ mod tests {
         };
         let asset = EffectAsset {
             force_fields: Vec::new(),
+            colliders: Vec::new(),
             name: "Test".into(),
             profile: "teaching_v1".into(),
             tick_rate: cell_3d::effects::TICK_RATE,

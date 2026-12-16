@@ -129,6 +129,71 @@ pub fn new_local_id(prefix: &str) -> LocalId {
     .expect("generated ASCII identity")
 }
 
+/// Create an independent resource without adding a fire simulation or physics binding.
+pub fn add_collider(asset: &mut EffectAsset, is_sphere: bool) -> Result<usize, String> {
+    let (name, shape) = if is_sphere {
+        ("球形碰撞体", FireColliderShape::Sphere { radius: 0.5 })
+    } else {
+        ("盒形碰撞体", FireColliderShape::Box { size: [1.; 3] })
+    };
+    let collider = FireCollider {
+        shape,
+        ..Default::default()
+    };
+    insert_collider(asset, name, collider, true)
+}
+
+pub fn duplicate_collider(asset: &mut EffectAsset, index: usize) -> Result<usize, String> {
+    let source = asset.colliders.get(index).ok_or("碰撞体不存在")?;
+    let FireObjectKind::Collider(collider) = &source.kind else {
+        return Err("碰撞体资源类型不匹配".into());
+    };
+    let (name, collider, enabled) = (source.name.clone(), *collider, source.enabled);
+    insert_collider(asset, &name, collider, enabled)
+}
+
+fn insert_collider(
+    asset: &mut EffectAsset,
+    base: &str,
+    collider: FireCollider,
+    enabled: bool,
+) -> Result<usize, String> {
+    if asset.colliders.len() >= MAX_EFFECT_COLLIDERS {
+        return Err(format!("最多添加 {MAX_EFFECT_COLLIDERS} 个独立碰撞体"));
+    }
+    collider.validate().map_err(|e| e.to_string())?;
+    let name = (1..=MAX_EFFECT_COLLIDERS)
+        .map(|n| {
+            if n == 1 {
+                return base.to_owned();
+            }
+            let suffix = format!(" {n}");
+            let mut stem = base.to_owned();
+            while stem.len() + suffix.len() > 128 {
+                stem.pop();
+            }
+            format!("{stem}{suffix}")
+        })
+        .find(|name| !asset.colliders.iter().any(|v| v.name.trim() == name.trim()))
+        .ok_or("碰撞体名称已用尽")?;
+    let index = asset.colliders.len();
+    asset.colliders.push(FireObject {
+        id: new_local_id("collider"),
+        name,
+        enabled,
+        kind: FireObjectKind::Collider(collider),
+    });
+    Ok(index)
+}
+
+pub fn delete_collider(asset: &mut EffectAsset, index: usize) -> Result<(), String> {
+    if index >= asset.colliders.len() {
+        return Err("碰撞体不存在".into());
+    }
+    asset.colliders.remove(index);
+    Ok(())
+}
+
 fn check_system_capacity(asset: &EffectAsset, kind: &EffectSystemKind) -> Result<(), String> {
     if asset.systems.len() >= MAX_EFFECT_SYSTEMS {
         return Err(format!("最多添加 {MAX_EFFECT_SYSTEMS} 个特效系统"));
@@ -922,6 +987,7 @@ impl ParticlePreset {
                 ],
                 anchors: vec![default_anchor],
                 force_fields: Vec::new(),
+                colliders: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
@@ -986,6 +1052,7 @@ impl ParticlePreset {
                 ],
                 anchors: vec![default_anchor],
                 force_fields: Vec::new(),
+                colliders: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
@@ -1055,6 +1122,7 @@ impl ParticlePreset {
                     resources: vec![make_tex("star_tex", BUILTIN_STAR_GLOW_TEXTURE)],
                     anchors: vec![default_anchor],
                     force_fields: Vec::new(),
+                    colliders: Vec::new(),
                     paths: vec![EffectPath {
                         transform: EffectTransform::default(),
                         curve: None,
@@ -1139,6 +1207,7 @@ impl ParticlePreset {
                 resources: vec![make_tex("smoke_tex", BUILTIN_SMOKE_PUFF_TEXTURE)],
                 anchors: vec![default_anchor],
                 force_fields: Vec::new(),
+                colliders: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
@@ -1211,6 +1280,7 @@ impl ParticlePreset {
                     },
                 }],
                 force_fields: Vec::new(),
+                colliders: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
@@ -1283,6 +1353,7 @@ impl ParticlePreset {
                 ],
                 anchors: vec![default_anchor],
                 force_fields: Vec::new(),
+                colliders: Vec::new(),
                 paths: vec![],
                 wind: Default::default(),
                 systems: vec![EffectSystem::initial_particles(vec![

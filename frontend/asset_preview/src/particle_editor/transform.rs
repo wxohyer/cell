@@ -36,6 +36,7 @@ pub enum ParticleTransformTarget {
     Emitter(LocalId),
     ModelReference(LocalId),
     Force(LocalId),
+    Collider(LocalId),
     Path(LocalId),
     PathPoint {
         path: LocalId,
@@ -67,6 +68,7 @@ impl ParticleTransformTarget {
 
     pub fn selected(asset: &EffectAsset, selection: &ParticleSelection) -> Option<Self> {
         Some(match *selection {
+            ParticleSelection::Collider(i) => Self::Collider(asset.colliders.get(i)?.id.clone()),
             ParticleSelection::Force(i) => {
                 Self::Force(asset.force_fields.get(i)?.object.id.clone())
             }
@@ -197,6 +199,9 @@ impl ParticleTransformTarget {
     }
 
     fn fire_object<'a>(&self, asset: &'a EffectAsset) -> Option<&'a FireObject> {
+        if let Self::Collider(id) = self {
+            return asset.colliders.iter().find(|o| o.id == *id);
+        }
         if let Self::Force(id) = self {
             return asset
                 .force_fields
@@ -303,7 +308,7 @@ impl ParticleTransformTarget {
                     &f.anchor,
                 )
             }
-            Self::FireObject { system, .. } => {
+            Self::FireObject { .. } | Self::Collider(_) => {
                 let (position, rotation) = match &self.fire_object(asset)?.kind {
                     FireObjectKind::Emitter(e) => (e.position, e.rotation),
                     FireObjectKind::Collider(c) => (c.position, c.rotation),
@@ -319,6 +324,9 @@ impl ParticleTransformTarget {
                         rotation.map(|a| f64::from(a).to_radians()),
                     )?,
                     scale: [1.; 3],
+                };
+                let Self::FireObject { system, .. } = self else {
+                    return Some((pose, Affine3d::IDENTITY));
                 };
                 let simulation = asset.systems.iter().find(|s| s.id == *system)?.fire()?;
                 (pose, &simulation.anchor)
@@ -464,14 +472,18 @@ impl ParticleTransformTarget {
                 }
                 return true;
             }
-            Self::FireObject { system, object } => {
-                let Some(obj) = asset
-                    .systems
-                    .iter_mut()
-                    .find(|s| s.id == *system)
-                    .and_then(|s| s.fire_mut())
-                    .and_then(|f| f.objects.iter_mut().find(|o| o.id == *object))
-                else {
+            Self::FireObject { .. } | Self::Collider(_) => {
+                let obj = match self {
+                    Self::Collider(id) => asset.colliders.iter_mut().find(|o| o.id == *id),
+                    Self::FireObject { system, object } => asset
+                        .systems
+                        .iter_mut()
+                        .find(|s| s.id == *system)
+                        .and_then(|s| s.fire_mut())
+                        .and_then(|f| f.objects.iter_mut().find(|o| o.id == *object)),
+                    _ => None,
+                };
+                let Some(obj) = obj else {
                     return false;
                 };
                 let Some(angles) = math::core::quaternion_to_euler_xyz_f64(pose.rotation) else {

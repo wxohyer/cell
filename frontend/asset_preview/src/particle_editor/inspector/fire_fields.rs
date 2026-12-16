@@ -34,6 +34,7 @@ macro_rules! fire_fields {
                     $( Self::$object => {
                         let kind = match *selection {
                             ParticleSelection::FireObject(system, object) => &d.systems.get(system)?.fire()?.objects.get(object)?.kind,
+                            ParticleSelection::Collider(i) => &d.colliders.get(i)?.kind,
                             ParticleSelection::Force(i) => &d.force_fields.get(i)?.object.kind,
                             _ => return None,
                         };
@@ -53,6 +54,7 @@ macro_rules! fire_fields {
                     $( Self::$object => {
                         let kind = match *selection {
                             ParticleSelection::FireObject(system, object) => &mut d.systems.get_mut(system)?.fire_mut()?.objects.get_mut(object)?.kind,
+                            ParticleSelection::Collider(i) => &mut d.colliders.get_mut(i)?.kind,
                             ParticleSelection::Force(i) => &mut d.force_fields.get_mut(i)?.object.kind,
                             _ => return None,
                         };

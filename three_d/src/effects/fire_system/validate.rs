@@ -175,7 +175,7 @@ impl FireEmitter {
 }
 
 impl FireCollider {
-    fn validate(&self) -> AssetResult<()> {
+    pub(in crate::effects) fn validate(&self) -> AssetResult<()> {
         pose(self.position, self.rotation)?;
         require(
             match self.shape {

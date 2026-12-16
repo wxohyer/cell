@@ -141,6 +141,8 @@ pub struct ParticleInspector {
     // Context visibility wrappers
     systems: SystemPanel,
     global_section: WidgetId,
+    collider_folder: WidgetId,
+    collider_create: [WidgetId; 2],
     force_folder: WidgetId,
     force_create: [WidgetId; 4],
     emitter_section: WidgetId,
@@ -286,6 +288,10 @@ impl ParticleInspector {
         let [vortex, radial] = add_action_row(&mut folder, ["新建涡旋力场", "新建径向力场"]);
         let force_create = [wind, turbulence, vortex, radial];
         let force_folder = push_vis(&mut root, Box::new(folder), false);
+        let mut folder = inspector_vbox();
+        add_note_row(&mut folder, "新建的碰撞体独立于烟火模拟。");
+        let collider_create = add_action_row(&mut folder, ["新建盒形碰撞体", "新建球形碰撞体"]);
+        let collider_folder = push_vis(&mut root, Box::new(folder), false);
         let systems = SystemPanel::new(&mut root, &mut numbers);
 
         // 2. Emitter section
@@ -685,6 +691,8 @@ impl ParticleInspector {
                 section_title,
                 systems,
                 global_section,
+                collider_folder,
+                collider_create,
                 force_folder,
                 force_create,
                 emitter_section,
@@ -1215,7 +1223,12 @@ impl ParticleInspector {
         let ParticleSelection::Path(index) = self.selected else {
             return;
         };
-        let Some(path) = self.draft.as_ref().and_then(|d| d.paths.get(index)) else {
+        let Some(path) = self
+            .submitted_pose
+            .as_deref()
+            .or(self.draft.as_ref())
+            .and_then(|d| d.paths.get(index))
+        else {
             return;
         };
         if !self.path_edit {
@@ -1539,13 +1552,17 @@ impl ParticleInspector {
                         // Keep a selected Scene handle only when both path and point
                         // identities still match after the project acknowledges the edit.
                         let keep_handle = self.path_edit_mode()
-                            && self.draft.as_ref().is_some_and(|old| {
-                                self.transform_target(old).is_some_and(|target| {
-                                    target.active_handle(old).is_some_and(|h| {
-                                        target.active_handle(&definition) == Some(h)
+                            && self
+                                .submitted_pose
+                                .as_deref()
+                                .or(self.draft.as_ref())
+                                .is_some_and(|old| {
+                                    self.transform_target(old).is_some_and(|target| {
+                                        target.active_handle(old).is_some_and(|h| {
+                                            target.active_handle(&definition) == Some(h)
+                                        })
                                     })
-                                })
-                            });
+                                });
                         self.draft = Some(definition.clone());
                         self.history = Some(ParticleDraftHistory::new(definition.clone()));
                         self.baseline = Some(Baseline {
@@ -1619,6 +1636,20 @@ impl ParticleInspector {
             )
         {
             self.preview_generation = self.preview_generation.wrapping_add(1);
+            // A rejected extrusion may have selected a point beyond the old end.
+            if self.path_edit_mode()
+                && let ParticleSelection::Path(i) = self.selected
+                && let Some(spline) = self
+                    .draft
+                    .as_ref()
+                    .and_then(|a| a.paths.get(i))
+                    .and_then(|p| p.curve.as_ref())
+                    .and_then(|c| c.splines.first())
+            {
+                self.path_seg_index = self
+                    .path_seg_index
+                    .min(spline.point_count().saturating_sub(1));
+            }
         }
         match result {
             EffectSubmissionResult::Applied => {
@@ -1650,6 +1681,18 @@ impl ParticleInspector {
         ui: &mut DeclarativeUi,
         action: &UiAction,
     ) -> Option<EffectAuthorDecision> {
+        if let Some(index) = self
+            .collider_create
+            .iter()
+            .position(|&id| id == action.source)
+        {
+            if action.kind == UiActionKind::Activated
+                && self.selected == ParticleSelection::ColliderFolder
+            {
+                self.create_collider(ui, index == 1);
+            }
+            return Some(EffectAuthorDecision::Updated);
+        }
         if let Some(index) = self.force_create.iter().position(|&id| id == action.source) {
             if action.kind == UiActionKind::Activated
                 && self.selected == ParticleSelection::ForceField
@@ -2712,6 +2755,17 @@ impl ParticleInspector {
         let opt_gen = self.option_generation;
 
         let is_global = matches!(self.selected, ParticleSelection::Global);
+        let is_colliders = self.selected == ParticleSelection::ColliderFolder;
+        set_vis(scene, self.collider_folder, is_colliders);
+        if is_colliders {
+            let can_add = enabled
+                && self.draft.as_ref().is_some_and(|asset| {
+                    asset.colliders.len() < cell_3d::effects::MAX_EFFECT_COLLIDERS
+                });
+            for id in self.collider_create {
+                set_btn_enabled(scene, id, can_add);
+            }
+        }
         let is_folder = self.selected == ParticleSelection::ForceField;
         set_vis(scene, self.force_folder, is_folder);
         if is_folder {
@@ -2751,10 +2805,16 @@ impl ParticleInspector {
             (
                 ParticleSelection::System(_)
                 | ParticleSelection::FireObject(_, _)
-                | ParticleSelection::Force(_),
+                | ParticleSelection::Force(_)
+                | ParticleSelection::Collider(_),
                 _,
             ) => system_title,
             (ParticleSelection::FluidBaffle(_), _) => "矩形挡板".into(),
+            (ParticleSelection::ColliderFolder, Some(asset)) => format!(
+                "碰撞体 · {} / {}",
+                asset.colliders.len(),
+                cell_3d::effects::MAX_EFFECT_COLLIDERS
+            ),
             (ParticleSelection::ForceField, Some(asset)) => format!(
                 "力场 · {} / {}",
                 asset.force_fields.len(),
@@ -2982,10 +3042,17 @@ impl ParticleInspector {
                         2 => "右柄",
                         _ => "控制点",
                     };
+                    let count = spline.point_count();
+                    let action = if !spline.use_cyclic_u
+                        && (self.path_seg_index == 0 || self.path_seg_index + 1 == count)
+                    {
+                        " · E 挤出"
+                    } else {
+                        ""
+                    };
                     format!(
-                        "编辑模式 · {part} {} / {}",
-                        self.path_seg_index + 1,
-                        spline.point_count()
+                        "{part} {} / {count} · G 移动{action}",
+                        self.path_seg_index + 1
                     )
                 } else {
                     "编辑模式 · 在视口选择控制点或手柄".to_owned()
@@ -3110,12 +3177,14 @@ impl ParticleInspector {
         let fluid = fluid_fields::selection(&self.selected)
             .and_then(|i| self.draft.as_ref()?.systems.get(i)?.fluid())
             .is_some();
-        let fire = matches!(self.selected, ParticleSelection::Force(_))
-            || self
-                .selected
-                .fire_indices()
-                .and_then(|(i, _)| self.draft.as_ref()?.systems.get(i)?.fire())
-                .is_some();
+        let fire = matches!(
+            self.selected,
+            ParticleSelection::Force(_) | ParticleSelection::Collider(_)
+        ) || self
+            .selected
+            .fire_indices()
+            .and_then(|(i, _)| self.draft.as_ref()?.systems.get(i)?.fire())
+            .is_some();
         let palette = scene.theme().palette;
         for (spec, id) in &self.numbers {
             if matches!(spec.field, NumField::Fire(..)) != fire

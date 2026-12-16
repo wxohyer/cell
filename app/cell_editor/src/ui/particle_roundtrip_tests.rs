@@ -183,6 +183,103 @@ fn edit_native_path(app: &mut CellEditor, effect: db::AssetId, index: usize, is_
         assert_eq!(changed.bezier_points[point].co, local_position);
         assert_eq!(changed.bezier_points[point].handle_left, [0., 0.25, 0.125]);
     }
+
+    let accepted = panel.draft().unwrap().clone();
+    let spline = &accepted.paths[index].curve.as_ref().unwrap().splines[0];
+    let count = spline.point_count();
+    let panel = &mut app.particle_workbench.inspector;
+    panel.select_path_point(&mut app.declarative, count - 1, 0);
+    let (version, lease, definition) = panel.spatial_edit_source().unwrap();
+    let handle = panel
+        .transform_target(definition)
+        .unwrap()
+        .active_handle(definition)
+        .unwrap();
+    let size = app.particle_viewport_size(lease.owner).unwrap();
+    let camera = app
+        .editor_documents
+        .active_effect()
+        .unwrap()
+        .particle_transform_camera(version, size)
+        .unwrap();
+    let position = ParticleTransformTarget::curve_geometry(&accepted, index, camera, size)
+        .unwrap()
+        .with_curve_controls(true)
+        .handle_pixel(handle)
+        .unwrap();
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .request_focus(lease.owner);
+    // EUI resolves a focus request during the next layout/input frame.
+    pump(app);
+    assert_eq!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(lease.owner)
+    );
+    let press = |app: &mut CellEditor, key| {
+        let mut input = input::UiInputCollector::default();
+        input.key_input(key, true, false);
+        let frame = input.next_frame_with_delta(None, 0.);
+        assert!(
+            app.handle_particle_curve_shortcuts(&frame),
+            "unhandled {:?}, focus {:?}, modal {}, pending {}",
+            frame.events(),
+            app.declarative.runtime().scene().focused_widget(),
+            app.particle_workbench.spatial_draft.is_some(),
+            app.project_controller.has_pending_author_operation()
+        );
+    };
+    let hover = |app: &mut CellEditor, point| {
+        assert!(app.handle_particle_viewport_action(
+            effect,
+            &ImageViewportGestureAction::Hover(point).to_ui(lease.owner),
+        ));
+    };
+    let extrude = |app: &mut CellEditor| {
+        // A hover without a draft updates the remembered pointer without consuming it.
+        app.handle_particle_viewport_action(
+            effect,
+            &ImageViewportGestureAction::Hover(position).to_ui(lease.owner),
+        );
+        press(app, input::UiInputKey::Character("e".into()));
+        hover(app, position + Vec2::new(24., -13.));
+        let candidate = &app
+            .particle_workbench
+            .spatial_draft
+            .as_ref()
+            .unwrap()
+            .definition;
+        let next = &candidate.paths[index].curve.as_ref().unwrap().splines[0];
+        assert_eq!(next.point_count(), count + 1);
+        assert_eq!(&next.point_ids()[..count], spline.point_ids().as_slice());
+        if is_nurbs {
+            assert_ne!(next.points[count].xyz(), spline.points[count - 1].xyz());
+        } else {
+            assert_ne!(
+                next.bezier_points[count].co,
+                spline.bezier_points[count - 1].co
+            );
+        }
+        assert_eq!(app.particle_workbench.inspector.draft(), Some(&accepted));
+        candidate.clone()
+    };
+    extrude(app);
+    press(app, input::UiInputKey::Escape);
+    assert!(app.particle_workbench.spatial_draft.is_none());
+    assert_eq!(app.particle_workbench.inspector.draft(), Some(&accepted));
+    let candidate = extrude(app);
+    press(app, input::UiInputKey::Enter);
+    wait(app, "shortcut extrusion", |asset| asset == &candidate);
+    let panel = &app.particle_workbench.inspector;
+    assert_eq!(
+        panel.transform_target(panel.draft().unwrap()),
+        Some(ParticleTransformTarget::PathPoint {
+            path: original.id.clone(),
+            segment: count,
+            point: 0,
+        })
+    );
 }
 
 #[test]
@@ -237,6 +334,9 @@ fn particle_acceptance_engine() {
         assert!(!panel.path_edit_mode());
     }
     let systems = panel.draft().unwrap().systems.clone();
+    for sphere in [false, true] {
+        assert!(panel.create_collider(&mut app.declarative, sphere));
+    }
     assert!(panel.create_force(&mut app.declarative, 2));
     let field = panel.selected().clone();
     assert_eq!(panel.draft().unwrap().systems, systems);
@@ -257,12 +357,28 @@ fn particle_acceptance_engine() {
     let decision = panel.apply(&mut app.declarative).unwrap();
     app.dispatch_particle_author_decision(effect, decision);
     wait(&mut app, "create Bézier, NURBS Path and vortex", |a| {
-        a.paths.len() == 2 && a.force_fields.len() == 1 && a.systems == systems
+        a.paths.len() == 2
+            && a.colliders.len() == 2
+            && a.force_fields.len() == 1
+            && a.systems == systems
     });
     edit_native_path(&mut app, effect, 0, false);
     edit_native_path(&mut app, effect, 1, true);
     translate(&mut app, effect, field.clone(), [1., 2., 3.]);
+    translate(
+        &mut app,
+        effect,
+        ParticleSelection::Collider(0),
+        [0.5, 1., 0.25],
+    );
     let edited = app.particle_workbench.inspector.draft().unwrap().clone();
+    use cell_3d::effects::FireColliderShape;
+    assert!(
+        matches!(&edited.colliders[0].kind,FireObjectKind::Collider(c) if matches!(c.shape,FireColliderShape::Box{..})&&c.position==[0.5,1.,0.25])
+    );
+    assert!(
+        matches!(&edited.colliders[1].kind,FireObjectKind::Collider(c) if matches!(c.shape,FireColliderShape::Sphere{..}))
+    );
     assert_eq!(edited.paths[0].transform.translation, [0.25, 0.5, 0.75]);
     assert_eq!(edited.paths[1].transform.translation, [0.5, 0.125, -0.25]);
     let ParticleSelection::Force(i) = field else {
@@ -285,6 +401,15 @@ fn particle_acceptance_engine() {
     wait(&mut app, "reopen exact author and preview", |a| {
         a == &edited
     });
+    let reopened = app.particle_workbench.inspector.draft().unwrap();
+    assert_eq!(
+        reopened.paths[0].curve.as_ref().unwrap().splines[0].point_count(),
+        3
+    );
+    assert_eq!(
+        reopened.paths[1].curve.as_ref().unwrap().splines[0].point_count(),
+        6
+    );
     app.particle_workbench
         .inspector
         .set_selected(&mut app.declarative, ParticleSelection::Resource(ti));

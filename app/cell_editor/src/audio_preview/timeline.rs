@@ -17,6 +17,7 @@ enum Action {
     Seek,
     Hold,
     Resume,
+    SeekAndResume,
     Silence,
 }
 
@@ -36,7 +37,6 @@ impl Transport {
         installed: bool,
     ) -> Action {
         let wrapped = seconds < self.seconds;
-        let moving = seconds != self.seconds;
         self.seconds = seconds;
         if wrapped {
             self.ended = false;
@@ -52,27 +52,38 @@ impl Transport {
         const TOLERANCE: f64 = 0.080;
         if wrapped {
             self.awaiting_rewind = true;
-        } else if position.is_some_and(|cursor| (cursor - seconds).abs() <= TOLERANCE) {
+            return if std::mem::take(&mut self.held) {
+                Action::SeekAndResume
+            } else {
+                Action::Seek
+            };
+        }
+        let Some(cursor) = position else {
+            return Action::Keep;
+        };
+        let lead = cursor - seconds;
+        if lead.abs() <= TOLERANCE {
             self.awaiting_rewind = false;
         }
+        // Never rewind already emitted samples within a pass. Even a clock
+        // that advances every frame can lag the device during heavy simulation.
         if self.held {
-            if !moving {
+            if lead > 0.0 {
                 return Action::Keep;
             }
             self.held = false;
-            return Action::Resume;
+            return if lead < -TOLERANCE {
+                Action::SeekAndResume
+            } else {
+                Action::Resume
+            };
         }
-        if wrapped {
+        if lead > TOLERANCE && !self.awaiting_rewind {
+            self.held = true;
+            return Action::Hold;
+        }
+        if lead < -TOLERANCE {
             return Action::Seek;
-        }
-        if let Some(position) = position {
-            if !moving && position > seconds + TOLERANCE {
-                self.held = true;
-                return Action::Hold;
-            }
-            if (position - seconds).abs() > TOLERANCE {
-                return Action::Seek;
-            }
         }
         Action::Keep
     }
@@ -133,13 +144,16 @@ impl AudioPreview {
                 Ok(())
             }
             Action::Keep => Ok(()),
-            Action::Seek | Action::Hold | Action::Resume => {
+            Action::Seek | Action::Hold | Action::Resume | Action::SeekAndResume => {
                 let key = key.expect("installed effect soundtrack");
                 let mut device = device.borrow_mut();
                 let engine = device.engine()?;
                 match action {
                     Action::Hold => engine.pause(key),
-                    Action::Resume => engine.seek(key, seconds).and_then(|()| engine.resume(key)),
+                    Action::Resume => engine.resume(key),
+                    Action::SeekAndResume => {
+                        engine.seek(key, seconds).and_then(|()| engine.resume(key))
+                    }
                     _ => engine.seek(key, seconds),
                 }
             }
@@ -163,9 +177,35 @@ mod tests {
         assert_eq!(t.update(2.42, 8., Some(2.4), true), Action::Keep);
         assert_eq!(t.update(2.42, 8., Some(2.56), true), Action::Hold);
         assert_eq!(t.update(2.42, 8., Some(2.56), true), Action::Keep);
-        assert_eq!(t.update(2.44, 8., Some(2.56), true), Action::Resume);
+        assert_eq!(t.update(2.44, 8., Some(2.56), true), Action::Keep);
+        assert_eq!(t.update(2.56, 8., Some(2.56), true), Action::Resume);
         assert_eq!(t.update(5., 8., Some(2.46), true), Action::Seek);
         assert_eq!(t.update(0., 8., Some(7.99), true), Action::Seek);
+    }
+
+    #[test]
+    fn advancing_slow_frames_must_not_replay_an_explosion() {
+        let mut t = Transport::default();
+        assert_eq!(t.update(3.90, 8., None, false), Action::Start);
+        // The device has already emitted the transient at 4s, while the GPU
+        // made a little progress. Rewinding to 3.95 would emit it again.
+        assert_eq!(t.update(3.95, 8., Some(4.08), true), Action::Hold);
+        assert_eq!(t.update(3.98, 8., Some(4.09), true), Action::Keep);
+        assert_eq!(t.update(4.09, 8., Some(4.09), true), Action::Resume);
+        assert_eq!(t.update(4.12, 8., Some(4.12), true), Action::Keep);
+    }
+
+    #[test]
+    fn held_audio_can_skip_forward_or_restart_on_a_new_loop() {
+        let mut t = Transport::default();
+        assert_eq!(t.update(3.9, 8., None, false), Action::Start);
+        assert_eq!(t.update(3.9, 8., Some(4.1), true), Action::Hold);
+        assert_eq!(t.update(5., 8., Some(4.1), true), Action::SeekAndResume);
+        assert_eq!(t.update(7.8, 8., Some(7.95), true), Action::Hold);
+        assert_eq!(t.update(0., 8., Some(7.95), true), Action::SeekAndResume);
+        // The device can still report the preceding pass for one callback.
+        assert_eq!(t.update(0.01, 8., Some(7.95), true), Action::Keep);
+        assert_eq!(t.update(0.02, 8., Some(0.02), true), Action::Keep);
     }
 
     #[test]

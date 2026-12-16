@@ -296,10 +296,21 @@ impl EffectProgram {
                 .unwrap_or(self.asset.wind)
                 .in_local_space(local_to_world)?;
             let reset_gen = fire_ctrl.map_or(0, |c| c.reset_generation);
+            let mut path_sampler = FirePathSampler::from_paths(&self.asset, &effective_def, |id| {
+                self.paths.get(id).cloned()
+            });
+            if let Some(c) = controls.filter(|_| has_emitter_overrides) {
+                for ((sys, id), control) in &c.fire_emitters {
+                    if sys == system
+                        && path_sampler.sources.contains_key(id)
+                        && let Some(value) = control.path_progress
+                    {
+                        path_sampler.progress.insert(id.clone(), value);
+                    }
+                }
+            }
             frame.fire.push(FireDraw {
-                path_sampler: FirePathSampler::from_paths(&self.asset, &effective_def, |id| {
-                    self.paths.get(id).cloned()
-                }),
+                path_sampler,
                 system: system.clone(),
                 definition: effective_def,
                 local_to_world,
@@ -1086,6 +1097,7 @@ pub struct FirePathSampler {
     timed: BTreeMap<LocalId, ([u32; 2], [f32; 3], f32)>,
     ramp: Option<(FireColorRamp, [f32; 3], f32)>,
     sources: BTreeMap<LocalId, (FirePathMotion, f32, Arc<CompiledPath>)>,
+    progress: BTreeMap<LocalId, f32>,
 }
 impl FirePathSampler {
     pub fn new(asset: &EffectAsset, definition: &FireSimulationDefinition) -> Self {
@@ -1139,6 +1151,7 @@ impl FirePathSampler {
                 .color_ramp
                 .map(|r| (r, definition.flame.color, definition.flame.brightness)),
             sources,
+            progress: BTreeMap::new(),
         }
     }
     pub fn is_empty(&self) -> bool {
@@ -1162,14 +1175,64 @@ impl FirePathSampler {
             tick
         }) as f64
     }
+    /// A live progress change must not invalidate a running simulation.
+    pub fn same_paths(&self, other: &Self) -> bool {
+        self.duration == other.duration
+            && self.looping == other.looping
+            && self.timed == other.timed
+            && self.ramp == other.ramp
+            && self.sources == other.sources
+    }
+
+    pub fn has_progress_overrides(&self) -> bool {
+        !self.progress.is_empty()
+    }
+
     pub fn sample(&self, object_id: &LocalId, elapsed_steps: u64) -> Option<([f32; 3], f32, bool)> {
+        self.sample_pose(
+            object_id,
+            elapsed_steps,
+            self.progress.get(object_id).copied().map(f64::from),
+        )
+    }
+
+    /// Interpolate distances (not Cartesian positions) when catching up fixed steps
+    /// between two presentations of the same path within a single cycle.
+    pub fn sample_between(
+        &self,
+        previous: &Self,
+        object_id: &LocalId,
+        elapsed_steps: u64,
+        alpha: f64,
+    ) -> Option<([f32; 3], f32, bool)> {
+        let progress = match (
+            previous.progress.get(object_id),
+            self.progress.get(object_id),
+        ) {
+            (Some(&a), Some(&b)) if alpha.is_finite() => {
+                Some(f64::from(a) + (f64::from(b) - f64::from(a)) * alpha.clamp(0., 1.))
+            }
+            (_, v) => v.copied().map(f64::from),
+        };
+        self.sample_pose(object_id, elapsed_steps, progress)
+    }
+
+    fn sample_pose(
+        &self,
+        object_id: &LocalId,
+        elapsed_steps: u64,
+        progress: Option<f64>,
+    ) -> Option<([f32; 3], f32, bool)> {
         let tick = self.tick(elapsed_steps);
         if let Some((window, position, radius)) = self.timed.get(object_id) {
             let [start, end] = window.map(f64::from);
             return Some((*position, *radius, (start..end).contains(&tick)));
         }
         let (motion, radius, path) = self.sources.get(object_id)?;
-        let (center, phase) = motion.pose(path, tick);
+        let (center, phase) = match progress {
+            Some(distance) => (FirePathMotion::point_at(path, distance), distance),
+            None => motion.pose(path, tick),
+        };
         let eased = (phase * phase * (3. - 2. * phase)) as f32;
         let r = radius * (1. + (motion.end_scale - 1.) * eased);
         let [start, end] = motion.window.map(f64::from);
@@ -1189,8 +1252,10 @@ impl FirePathMotion {
         } else {
             phase
         };
-        let center = transform_point(path.transform.matrix(), path.sample(distance, 0., 0.));
-        (center.map(|v| v as f32), phase)
+        (Self::point_at(path, distance), phase)
+    }
+    fn point_at(path: &CompiledPath, distance: f64) -> [f32; 3] {
+        transform_point(path.transform.matrix(), path.sample(distance, 0., 0.)).map(|v| v as f32)
     }
 }
 impl EffectAsset {

@@ -96,6 +96,8 @@ impl FireSimulationControl {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FireEmitterControl {
+    /// Normalized arc distance. Independent of the source's velocity and time window.
+    pub path_progress: Option<f32>,
     pub position: Option<[f32; 3]>,
     pub rotation: Option<[f32; 3]>,
     pub radius: Option<f32>,
@@ -799,6 +801,31 @@ impl EffectControls {
         Ok(())
     }
 
+    /// Override the path pose without changing the author curve or emission gate.
+    pub fn set_fire_emitter_path_progress(
+        &mut self,
+        asset: &EffectAsset,
+        system: &LocalId,
+        object: &LocalId,
+        value: f32,
+    ) -> AssetResult<()> {
+        require((0.0..=1.0).contains(&value), "fire emitter path progress")?;
+        let source = asset
+            .systems
+            .iter()
+            .find(|s| &s.id == system)
+            .and_then(|s| s.fire())
+            .and_then(|fire| fire.objects.iter().find(|o| &o.id == object))
+            .filter(|o| matches!(o.kind, FireObjectKind::Emitter(_)))
+            .ok_or(AssetError::Invalid("unknown fire emitter"))?;
+        require(source.motion.is_some(), "发射器未绑定运动路径")?;
+        self.fire_emitters
+            .entry((system.clone(), object.clone()))
+            .or_default()
+            .path_progress = Some(value);
+        Ok(())
+    }
+
     pub fn set_fire_emitter_velocity(
         &mut self,
         asset: &EffectAsset,
@@ -896,6 +923,7 @@ impl EffectControls {
                     || c.fuel_rate.is_some()
                     || c.smoke_rate.is_some()
                     || c.velocity.is_some()
+                    || c.path_progress.is_some()
                     || c.burst_generation > 0
             })
     }

@@ -536,7 +536,7 @@ impl FireEffectPreview {
 
                 let sampler = FirePathSampler::new(asset, settings);
                 let reuse = previous.is_some_and(|layer| {
-                    layer.sampler == sampler
+                    layer.sampler.same_paths(&sampler)
                         && layer.scene.grid() == grid(settings, asset.seed)
                         && layer.settings.grid.max_voxels == settings.grid.max_voxels
                 });
@@ -582,6 +582,7 @@ impl FireEffectPreview {
                     })
                     .unwrap();
                 let mut layer = self.layers.swap_remove(slot);
+                layer.sampler = sampler;
                 if layer.settings != *settings
                     || layer.wind != wind
                     || layer.local_to_world != local_to_world

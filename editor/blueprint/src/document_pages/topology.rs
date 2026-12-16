@@ -153,9 +153,10 @@ fn encode_header(
     asset: AssetId,
     graph: GraphDefinition,
     records: usize,
+    split: bool,
 ) -> Result<ProjectDocumentPageGroup> {
     let key = graph.id.to_bytes();
-    let header = if records > INLINE {
+    let header = if split {
         Header::Split(Inventory { graph, records })
     } else {
         Header::Inline(graph)
@@ -164,12 +165,20 @@ fn encode_header(
 }
 
 pub(super) fn header(asset: AssetId, g: &GraphDefinition) -> Result<ProjectDocumentPageGroup> {
+    header_with_layout(asset, g, large(g))
+}
+
+pub(super) fn header_with_layout(
+    asset: AssetId,
+    g: &GraphDefinition,
+    split: bool,
+) -> Result<ProjectDocumentPageGroup> {
     let records = count(&g.data);
     let mut graph = shell(g);
-    if records <= INLINE {
+    if !split {
         graph.data = compact_data(g);
     }
-    encode_header(asset, graph, records)
+    encode_header(asset, graph, records, split)
 }
 
 pub(super) fn compact_data(g: &GraphDefinition) -> GraphData {
@@ -213,6 +222,7 @@ pub(super) fn working_header(
             data: GraphData::default(),
         },
         working_count(g),
+        true,
     )
 }
 
@@ -252,7 +262,7 @@ impl Reader {
         match decode_group(asset, page)? {
             Header::Inline(graph) => Ok(graph),
             Header::Split(Inventory { graph, records }) => {
-                if records <= INLINE || graph.data != GraphData::default() {
+                if records == 0 || graph.data != GraphData::default() {
                     return Err(invalid("invalid split topology header"));
                 }
                 self.graphs.insert(
@@ -333,14 +343,16 @@ pub(super) struct Edits(BTreeMap<Key, (Option<Row>, Option<Row>)>);
 
 impl Edits {
     pub(super) fn collect(&mut self, graph: &GraphDefinition, before: bool) -> Result<()> {
-        graph_rows(graph, |row| {
-            let pair = self.0.entry(row.key()).or_default();
-            let slot = if before { &mut pair.0 } else { &mut pair.1 };
-            if slot.replace(row).is_some() {
-                return Err(invalid("duplicate topology key"));
-            }
-            Ok(())
-        })
+        graph_rows(graph, |row| self.add(row, before))
+    }
+
+    fn add(&mut self, row: Row, before: bool) -> Result<()> {
+        let pair = self.0.entry(row.key()).or_default();
+        let slot = if before { &mut pair.0 } else { &mut pair.1 };
+        if slot.replace(row).is_some() {
+            return Err(invalid("duplicate topology key"));
+        }
+        Ok(())
     }
 
     pub(super) fn working(
@@ -349,7 +361,7 @@ impl Edits {
         after: Option<&BlueprintWorkingGraph>,
         was_split: bool,
     ) -> Result<()> {
-        let split = after.is_some_and(|g| working_count(g) > INLINE);
+        let split = after.is_some_and(|g| keep_split(g, was_split));
         if was_split && split {
             let a = before.unwrap();
             let b = after.unwrap();
@@ -370,7 +382,37 @@ impl Edits {
             } else {
                 after.unwrap()
             };
-            self.collect(&working_topology(g), was_split)?;
+            let GraphTarget::Definition { graph, .. } = g.target();
+            let mut previous = None;
+            for edge in g.connections_iter() {
+                let row = Row {
+                    graph,
+                    value: Value::Wire {
+                        edge: edge.clone(),
+                        previous,
+                    },
+                };
+                previous = Some(row.key());
+                self.add(row, was_split)?;
+            }
+            for value in g
+                .comments()
+                .map(|(_, c)| Value::Comment(c.clone()))
+                .chain(
+                    g.groups_iter()
+                        .map(|(_, group)| Value::Group(group.clone())),
+                )
+                .chain(
+                    g.group_pins()
+                        .map(|(id, pins)| Value::Pins(id, pins.clone())),
+                )
+                .chain(
+                    g.routes_iter()
+                        .map(|(_, route)| Value::Route(route.clone())),
+                )
+            {
+                self.add(Row { graph, value }, was_split)?;
+            }
         }
         Ok(())
     }
@@ -454,4 +496,14 @@ pub(super) fn needs_split(g: &BlueprintWorkingGraph) -> bool {
 }
 pub(super) fn large(g: &GraphDefinition) -> bool {
     count(&g.data) > INLINE
+}
+
+// Keep existing ranges until the final record disappears. Shrinking across
+// the cold threshold must not move all surviving rows into the graph header.
+pub(super) fn keep_split(g: &BlueprintWorkingGraph, was_split: bool) -> bool {
+    if was_split {
+        working_count(g) != 0
+    } else {
+        needs_split(g)
+    }
 }

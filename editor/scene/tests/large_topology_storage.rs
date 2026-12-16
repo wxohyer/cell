@@ -5,7 +5,7 @@ use blueprint_editor::{GraphTarget, pin_semantic_ref};
 use cell_3d::asset::{AssetData, AssetDocument};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::*;
-use cell_semantics::SemanticActionRequest;
+use cell_semantics::{SemanticActionRequest, SemanticValue};
 use db::{AssetImport, AssetPath};
 use scene_editor::{EffectAdapter, effect_asset_kind};
 use std::sync::Arc;
@@ -16,6 +16,15 @@ mod support;
 
 #[test]
 fn effect_large_wire_order_survives_undo_redo_and_published_reopen() {
+    check_wire_history(false);
+}
+
+#[test]
+fn compound_move_and_disconnect_are_one_undoable_published_edit() {
+    check_wire_history(true);
+}
+
+fn check_wire_history(compound: bool) {
     const WIRES: usize = 127;
     let mut ids = SequenceIdGenerator::new(37_782_000);
     let asset = ids.generate();
@@ -86,6 +95,13 @@ fn effect_large_wire_order_survives_undo_redo_and_published_reopen() {
         .data;
     data.connections.remove(midpoint);
     data.presentation.routes.remove(&route).unwrap();
+    if compound {
+        data.presentation
+            .nodes
+            .get_mut(&removed.to_node)
+            .unwrap()
+            .position = [100., 200.];
+    }
     let after_disconnect = document.encode().unwrap();
 
     pollster::block_on(async {
@@ -119,24 +135,54 @@ fn effect_large_wire_order_survives_undo_redo_and_published_reopen() {
         let opened = session.open_document(asset).await.unwrap();
         assert!(opened.working.encode() == initial);
         let mut baseline = opened.baseline;
+        let revision = baseline.document_revision();
+        let mut request = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: pin_semantic_ref(asset.into_raw(), scope, removed.to_node, removed.to_pin),
+            operation: support::n("blueprint.pin_disconnect"),
+            expected_revision: Some(revision),
+            dry_run: false,
+            arguments: Default::default(),
+        };
+        if compound {
+            let target =
+                blueprint_editor::node_semantic_ref(asset.into_raw(), scope, removed.to_node);
+            let movement = support::move_request(&mut ids, &target, revision, 0);
+            let steps = [movement, request].map(|step| {
+                SemanticValue::Object(
+                    [
+                        (
+                            support::n("behavior.operation"),
+                            SemanticValue::Text(step.operation.as_str().into()),
+                        ),
+                        (
+                            support::n("behavior.target"),
+                            SemanticValue::Reference(Box::new(step.target)),
+                        ),
+                        (
+                            support::n("behavior.arguments"),
+                            SemanticValue::Object(step.arguments),
+                        ),
+                    ]
+                    .into(),
+                )
+            });
+            request = SemanticActionRequest {
+                request_id: ids.generate(),
+                target: blueprint_editor::graph_semantic_ref(asset.into_raw(), scope),
+                operation: support::n("behavior.graph_actions"),
+                expected_revision: Some(revision),
+                dry_run: false,
+                arguments: [(
+                    support::n("behavior.actions"),
+                    SemanticValue::List(steps.into()),
+                )]
+                .into(),
+            };
+        }
         for (command, expected) in [
             (
-                ProjectCommand::ApplySemanticAction {
-                    asset,
-                    request: SemanticActionRequest {
-                        request_id: ids.generate(),
-                        target: pin_semantic_ref(
-                            asset.into_raw(),
-                            scope,
-                            removed.to_node,
-                            removed.to_pin,
-                        ),
-                        operation: support::n("blueprint.pin_disconnect"),
-                        expected_revision: Some(baseline.document_revision()),
-                        dry_run: false,
-                        arguments: Default::default(),
-                    },
-                },
+                ProjectCommand::ApplySemanticAction { asset, request },
                 &after_disconnect,
             ),
             (ProjectCommand::Undo, &initial),

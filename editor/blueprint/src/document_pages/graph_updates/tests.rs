@@ -480,7 +480,7 @@ fn graph_with_wires_and_comment() -> GraphDefinition {
 }
 
 #[test]
-fn topology_crosses_inline_threshold_in_both_directions() {
+fn topology_keeps_ranges_when_crossing_back_below_threshold() {
     let asset = AssetId::from_raw(raw(250));
     let mut small = graph_with_wires_and_comment();
     let added = small.data.connections[31].clone();
@@ -499,10 +499,12 @@ fn topology_crosses_inline_threshold_in_both_directions() {
     assert!(promoted.iter().any(|page| page.role == topology::ROLE));
     assert_eq!(shared(&original, &promoted), original.len() - 1);
 
-    let compacted = update(asset, &large, &small, &promoted);
-    assert!(!compacted.iter().any(|page| page.role == topology::ROLE));
-    assert_eq!(compacted[0].chunks, original[0].chunks);
-    assert_eq!(shared(&original, &compacted), original.len() - 1);
+    let shrunk = update(asset, &large, &small, &promoted);
+    assert!(shrunk.iter().any(|page| page.role == topology::ROLE));
+    assert_eq!(shared(&original, &shrunk), original.len() - 1);
+    let regrown = update(asset, &small, &large, &shrunk);
+    assert_eq!(regrown[0].chunks, promoted[0].chunks);
+    assert_eq!(shared(&original, &regrown), original.len() - 1);
 }
 
 #[test]

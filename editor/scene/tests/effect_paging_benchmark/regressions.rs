@@ -338,7 +338,7 @@ fn paging_effect_distinguishes_import_content_from_unframed_author_pages() {
 }
 
 #[test]
-fn paging_effect_splits_and_merges_at_the_inline_threshold() {
+fn paging_effect_replacement_keeps_promoted_layout_across_threshold() {
     let mut ids = SequenceIdGenerator::new(970_000);
     let asset = ids.generate();
     let adapter = EffectAdapter::new();
@@ -382,7 +382,7 @@ fn paging_effect_splits_and_merges_at_the_inline_threshold() {
             .unwrap();
         assert!(changes.candidate.encode() == expected);
         apply_splices_to_pages(&mut pages, changes.splices);
-        assert_eq!(pages.groups.len() > 2, split);
+        assert!(pages.groups.iter().any(|page| page.role == 5));
         source = adapter.open_document_pages(asset, &kind, &pages).unwrap();
         assert!(source.encode() == expected);
     }
@@ -467,7 +467,7 @@ fn paging_shared_node_page_preserves_graph_ownership_and_missing_presentation() 
 }
 
 #[test]
-fn paging_batch_delete_spans_groups_then_collapses_to_one_attachment() {
+fn paging_batch_delete_keeps_inventory_below_threshold() {
     let mut ids = SequenceIdGenerator::new(994_000);
     let asset = ids.generate();
     let adapter = EffectAdapter::new();
@@ -578,7 +578,10 @@ fn paging_batch_delete_spans_groups_then_collapses_to_one_attachment() {
                 assert_eq!(anchors, [0, 1, 2, 95, 96].map(|i| original_order[i]));
             }
         } else {
-            assert_eq!(pages.groups.len(), 2);
+            assert!(pages.groups.iter().any(|page| page.role == 5));
+            for (before, after) in old_pages.groups.iter().zip(&pages.groups).take(3) {
+                assert!(Arc::ptr_eq(&before.chunks, &after.chunks));
+            }
         }
         current = change.candidate;
         assert_eq!(current.encoded_size_upper_bound(), reference.len());
@@ -939,6 +942,68 @@ fn exercise_large_wire_edits(
         );
         current = change.candidate;
     }
+    // The public schema and the paged reducer must agree in all three hosts.
+    // Two dependent moves of the same node have a single final page image.
+    let node = definition.graphs[0].data.nodes[0].id;
+    let target = node_semantic_ref(asset.into_raw(), scope, node);
+    let steps = [1, 2].map(|step| {
+        let movement = move_request(ids, &target, 3, step);
+        SemanticValue::Object(
+            [
+                (
+                    n("behavior.operation"),
+                    SemanticValue::Text("blueprint.node_move".into()),
+                ),
+                (
+                    n("behavior.target"),
+                    SemanticValue::Reference(Box::new(target.clone())),
+                ),
+                (
+                    n("behavior.arguments"),
+                    SemanticValue::Object(movement.arguments),
+                ),
+            ]
+            .into(),
+        )
+    });
+    let request = SemanticActionRequest {
+        request_id: ids.generate(),
+        target: blueprint_editor::graph_semantic_ref(asset.into_raw(), scope),
+        operation: n("behavior.graph_actions"),
+        expected_revision: Some(3),
+        dry_run: false,
+        arguments: [(n("behavior.actions"), SemanticValue::List(steps.into()))].into(),
+    };
+    validate_domain_request(&adapter.document_operation_schema().unwrap(), &request).unwrap();
+    let context = ProjectDomainPrepareContext::new(
+        project,
+        asset,
+        authority,
+        ProjectEditCursor { session, seq: 4 },
+    );
+    let change = adapter
+        .prepare_document_page_changes(asset, 3, &current, &pages, &request, &context)
+        .unwrap();
+    assert_eq!(change.splices.len(), 1);
+    assert_eq!(pages.groups[change.splices[0].start].role, wire_role - 1);
+    assert!(change.result.diff.changes.len() < 32);
+    definition.graphs[0]
+        .data
+        .presentation
+        .nodes
+        .get_mut(&node)
+        .unwrap()
+        .position = [108., 204.];
+    let reference = encode(definition);
+    assert!(change.candidate.encode() == reference);
+    apply_splices_to_pages(&mut pages, change.splices);
+    assert!(
+        adapter
+            .open_document_pages(asset, &kind, &pages)
+            .unwrap()
+            .encode()
+            == reference
+    );
     assert!(frozen.encode() == initial);
 }
 
@@ -1304,15 +1369,22 @@ fn paging_effect_node_commands_cross_inline_threshold_in_both_directions() {
             &context,
         )
         .unwrap();
+    // Only the range containing the newly appended node is touched on shrink.
+    let promoted = pages.clone();
+    assert_eq!(delete.splices.len(), 1);
+    let affected = delete.splices[0].start;
+    assert_eq!(pages.groups[affected].role, 5);
     apply_splices_to_pages(&mut pages, delete.splices);
-    assert_eq!(
-        pages
-            .groups
-            .iter()
-            .map(|group| group.role)
-            .collect::<Vec<_>>(),
-        [1, 2]
-    );
+    for (i, old) in promoted.groups.iter().enumerate() {
+        if i != affected {
+            assert!(
+                pages
+                    .groups
+                    .iter()
+                    .any(|p| Arc::ptr_eq(&p.chunks, &old.chunks))
+            );
+        }
+    }
     assert!(Arc::ptr_eq(&pages.groups[0].chunks, &shell));
     assert_eq!(delete.candidate.encoded_size_upper_bound(), initial.len());
     assert!(delete.candidate.encode() == initial);
@@ -1351,4 +1423,224 @@ fn paging_effect_node_commands_cross_inline_threshold_in_both_directions() {
             ))
         }));
     }
+}
+
+#[test]
+fn paging_effect_graph_actions_create_and_wire_aliases_atomically() {
+    exercise_effect_graph_actions(337, false);
+}
+
+#[test]
+fn paging_effect_graph_actions_split_inline_attachment() {
+    exercise_effect_graph_actions(31, true);
+}
+
+fn exercise_effect_graph_actions(initial_nodes: usize, split_inline: bool) {
+    let mut ids = SequenceIdGenerator::new(1_005_000);
+    let asset = ids.generate();
+    let adapter = EffectAdapter::new();
+    adapter.prepare_environment(&mut FixtureBudget).unwrap();
+    let kind = effect_asset_kind();
+    let (initial, first) = build_effect_with_embedded_blueprint(&mut ids, asset, initial_nodes);
+    let (_, scope, _) = blueprint_editor::parse_node_target(&first).unwrap();
+    let pages = adapter
+        .encode_document_pages(asset, &kind, &initial)
+        .unwrap();
+    let source = adapter.open_document_pages(asset, &kind, &pages).unwrap();
+    let context = prepare_context(&mut ids, asset);
+
+    let object = |fields: &[(&str, SemanticValue)]| {
+        SemanticValue::Object(
+            fields
+                .iter()
+                .map(|(key, value)| (n(key), value.clone()))
+                .collect(),
+        )
+    };
+    let text = |value: &str| SemanticValue::Text(value.into());
+    let create = |kind: &str, alias: &str| {
+        object(&[
+            ("behavior.operation", text("blueprint.node_create")),
+            (
+                "behavior.arguments",
+                object(&[("blueprint.node_kind", text(kind))]),
+            ),
+            ("behavior.alias", text(alias)),
+        ])
+    };
+    let pin = |alias: &str| {
+        object(&[
+            ("behavior.node_alias", text(alias)),
+            ("behavior.pin_index", SemanticValue::Integer(0)),
+        ])
+    };
+    let actions = |destination: &str| {
+        SemanticValue::List(vec![
+            create("blueprint.data.float", "source"),
+            create("blueprint.math.add", "sum"),
+            object(&[
+                ("behavior.operation", text("blueprint.pin_connect")),
+                ("behavior.target", pin("source")),
+                (
+                    "behavior.arguments",
+                    object(&[("blueprint.target_pin", pin(destination))]),
+                ),
+            ]),
+        ])
+    };
+    let request = SemanticActionRequest {
+        request_id: ids.generate(),
+        target: blueprint_editor::graph_semantic_ref(asset.into_raw(), scope),
+        operation: n("behavior.graph_actions"),
+        expected_revision: Some(0),
+        dry_run: false,
+        arguments: BTreeMap::from([(n("behavior.actions"), actions("sum"))]),
+    };
+    let full = blueprint_editor::behavior::author_identity::with_confirmed_behavior_ids(
+        asset,
+        0,
+        &request,
+        &context,
+        || adapter.apply_action(asset, &initial, 0, &request),
+    )
+    .unwrap();
+    let change = adapter
+        .prepare_document_page_changes(asset, 0, &source, &pages, &request, &context)
+        .unwrap();
+    assert!(change.candidate.encode() == full.bytes);
+    for diff in [&change.result.diff, &change.result.reverse_diff] {
+        assert!(diff.changes.iter().all(|change| !matches!(change,
+            SemanticChange::PropertyChanged { property, .. } if matches!(property.as_str(),
+                "effect.document" | "behavior.attachment_record" | "behavior.graph_record" | "behavior.node_order"))));
+    }
+    assert_eq!(
+        change.candidate.encoded_size_upper_bound(),
+        full.bytes.len()
+    );
+
+    let document = AssetDocument::decode(&full.bytes).unwrap();
+    let AssetData::Effect(effect) = &document.data else {
+        unreachable!()
+    };
+    let graph = &effect
+        .attachment
+        .as_ref()
+        .unwrap()
+        .inline_definition()
+        .unwrap()
+        .graphs[0]
+        .data;
+    let [edge] = graph.connections.as_slice() else {
+        panic!("expected exactly one new wire")
+    };
+    assert_eq!(graph.nodes.len(), initial_nodes + 2);
+    assert_eq!(edge.from_node, graph.nodes[initial_nodes].id);
+    assert_eq!(edge.from_pin, graph.nodes[initial_nodes].pins[0]);
+    assert_eq!(edge.to_node, graph.nodes[initial_nodes + 1].id);
+    assert_eq!(edge.to_pin, graph.nodes[initial_nodes + 1].pins[0]);
+    for node in &graph.nodes[initial_nodes..] {
+        let target = node_semantic_ref(asset.into_raw(), scope, node.id);
+        assert!(change.result.diff.changes.iter().any(|change| {
+            matches!(change, SemanticChange::NodeAdded { node } if node.reference == target)
+        }));
+        assert!(
+            change
+                .result
+                .reverse_diff
+                .changes
+                .contains(&SemanticChange::NodeRemoved { target })
+        );
+    }
+    let relation = SemanticRelation {
+        kind: n("blueprint.connected_to"),
+        source: blueprint_editor::pin_semantic_ref(
+            asset.into_raw(),
+            scope,
+            edge.from_node,
+            edge.from_pin,
+        ),
+        target: blueprint_editor::pin_semantic_ref(
+            asset.into_raw(),
+            scope,
+            edge.to_node,
+            edge.to_pin,
+        ),
+        label: None,
+    };
+    assert!(
+        change
+            .result
+            .diff
+            .changes
+            .contains(&SemanticChange::RelationAdded {
+                relation: relation.clone(),
+            })
+    );
+    assert!(
+        change
+            .result
+            .reverse_diff
+            .changes
+            .contains(&SemanticChange::RelationRemoved { relation })
+    );
+
+    let mut updated = pages.clone();
+    apply_splices_to_pages(&mut updated, change.splices);
+    assert!(Arc::ptr_eq(
+        &pages.groups[0].chunks,
+        &updated.groups[0].chunks
+    ));
+    if split_inline {
+        assert_eq!(
+            pages
+                .groups
+                .iter()
+                .map(|page| page.role)
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert!(updated.groups.iter().all(|page| page.role != 2));
+        assert!(updated.groups.iter().any(|page| page.role == 5));
+        assert!(updated.groups.iter().any(|page| page.role == 4));
+        assert!(updated.groups.iter().all(|page| page.role != 6));
+    } else {
+        let (shared, replaced): (Vec<_>, Vec<_>) = pages
+            .groups
+            .iter()
+            .filter(|page| page.role == 5)
+            .partition(|old| {
+                updated
+                    .groups
+                    .iter()
+                    .any(|new| new.role == old.role && Arc::ptr_eq(&old.chunks, &new.chunks))
+            });
+        assert!(shared.len() >= 2);
+        assert!(replaced.len() <= 2);
+    }
+    assert!(
+        adapter
+            .open_document_pages(asset, &kind, &updated)
+            .unwrap()
+            .encode()
+            == full.bytes
+    );
+
+    let rejected = SemanticActionRequest {
+        request_id: ids.generate(),
+        arguments: BTreeMap::from([(n("behavior.actions"), actions("missing"))]),
+        ..request
+    };
+    assert!(
+        adapter
+            .prepare_document_page_changes(asset, 0, &source, &pages, &rejected, &context)
+            .is_err()
+    );
+    assert!(source.encode() == initial);
+    assert!(
+        adapter
+            .open_document_pages(asset, &kind, &pages)
+            .unwrap()
+            .encode()
+            == initial
+    );
 }

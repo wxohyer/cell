@@ -701,7 +701,7 @@ impl ProjectDomainAdapter for EffectAdapter {
         let operation = request.operation.as_str();
         let prepare = || -> Result<ProjectDocumentPageChanges, ProjectCommandError> {
             // 共用内嵌定义的局部记录、正反 Diff 和分页更新。
-            if operation.starts_with("blueprint.")
+            if (operation.starts_with("blueprint.") || operation == "behavior.graph_actions")
                 && let AssetData::Effect(effect) = &source_state.document.base.data
                 && let Some(fast) = source_state.document.prepare_edit(
                     asset,

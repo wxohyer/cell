@@ -42,7 +42,7 @@ pub fn update_definition_graph_pages(
             let split = topology::is_split(asset, page)?;
             let prior = if split {
                 changes.collect(graph, true)?;
-                topology::header(asset, graph)?
+                topology::header_with_layout(asset, graph, true)?
             } else {
                 topology_group(asset, graph)?
             };
@@ -50,10 +50,11 @@ pub fn update_definition_graph_pages(
                 return Err(invalid("inline graph topology differs from author state"));
             }
             if let Some(next) = next {
-                if topology::large(next) {
+                let keep = topology::large(next) || (split && topology::count(&next.data) != 0);
+                if keep {
                     changes.collect(next, false)?;
                 }
-                result.push(topology::header(asset, next)?);
+                result.push(topology::header_with_layout(asset, next, keep)?);
             }
         }
         updates.compare_graph(asset, Some(graph), next)?;

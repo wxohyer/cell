@@ -193,7 +193,6 @@ impl<T: Host> Document<T> {
                 encoded_len,
                 extra_indent,
                 *size,
-                EMBEDDED_BLUEPRINT_PAGE_NODE_THRESHOLD,
             )?
             else {
                 return Ok(None);
@@ -205,17 +204,48 @@ impl<T: Host> Document<T> {
                 ));
             }
             if edit.rebuild_attachment {
-                let next = BehaviorAttachment {
-                    slot_id: attachment.slot_id,
-                    source: BehaviorSource::Inline {
-                        definition: Box::new(edit.definition.materialize()),
-                    },
-                    slot: attachment.slot.clone(),
+                let insert = if edit.size.compact(EMBEDDED_BLUEPRINT_PAGE_NODE_THRESHOLD) {
+                    let next = BehaviorAttachment {
+                        slot_id: attachment.slot_id,
+                        source: BehaviorSource::Inline {
+                            definition: Box::new(edit.definition.materialize()),
+                        },
+                        slot: attachment.slot.clone(),
+                    };
+                    vec![encode_unkeyed(
+                        asset,
+                        layout,
+                        layout.attachment_role,
+                        &next,
+                    )?]
+                } else {
+                    let (order, mut parts) = edit.definition.initial_inline_pages()?;
+                    let mut shell = definition.clone_without_graphs();
+                    shell.events = edit.definition.events().cloned().collect();
+                    shell.handlers = edit.definition.handlers().cloned().collect();
+                    let inventory = GraphInventory {
+                        attachment: BehaviorAttachment {
+                            slot_id: attachment.slot_id,
+                            source: BehaviorSource::Inline {
+                                definition: Box::new(shell),
+                            },
+                            slot: attachment.slot.clone(),
+                        },
+                        order,
+                    };
+                    for page in &mut parts {
+                        page.role += layout.graph_role_offset;
+                    }
+                    parts.insert(
+                        0,
+                        encode_unkeyed(asset, layout, layout.inventory_role, &inventory)?,
+                    );
+                    parts
                 };
                 edit.splices.push(ProjectDocumentPageSplice {
                     start: start - 1,
-                    remove: pages.groups.len() - (start - 1),
-                    insert: update_attachment_groups(asset, layout, None, Some(&next), &[])?,
+                    remove: 1,
+                    insert,
                 });
             } else {
                 for splice in &mut edit.splices {

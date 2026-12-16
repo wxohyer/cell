@@ -41,6 +41,7 @@ const SCENE_EMBEDDED_LAYOUT: crate::embedded_blueprint_pages::EmbeddedPageLayout
     };
 const OPERATIONS: &[&str] = &[
     "behavior.ensure",
+    "behavior.graph_actions",
     "behavior.event_handler_ensure",
     "behavior.local_reference_create",
     "blueprint.node_create",
@@ -495,7 +496,7 @@ pub(crate) fn prepare_prefab(
         return Err(unsupported("Prefab requires source-dependent authoring"));
     }
     let op = request.operation.as_str();
-    if op.starts_with("blueprint.")
+    if (op.starts_with("blueprint.") || op == "behavior.graph_actions")
         && let Some(fast) = try_spatial_graph_edit(asset, revision, source, root, pages, request)?
     {
         return Ok(fast);
@@ -548,7 +549,7 @@ pub(crate) fn prepare(
     }
     let root = working(asset, source.as_ref())?;
     let op = request.operation.as_str();
-    if op.starts_with("blueprint.")
+    if (op.starts_with("blueprint.") || op == "behavior.graph_actions")
         && let Some(fast) = try_spatial_graph_edit(asset, revision, source, root, pages, request)?
     {
         return Ok(fast);

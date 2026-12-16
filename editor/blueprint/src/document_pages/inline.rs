@@ -2,6 +2,7 @@
 //! The owner validates the host and slot on open and retains authority over
 //! attachment inventory, source changes, and the compact/paged boundary.
 use super::*;
+mod sequence;
 use crate::BlueprintDefinitionRecordKey as Key;
 use blueprint_definition::{BehaviorSlot, BlueprintDefinition};
 use cell_project::ProjectDomainDeltaResult;
@@ -55,11 +56,11 @@ impl BlueprintWorkingDefinition {
         encoded_len: usize,
         extra_indent: usize,
         size: InlineGraphSize,
-        node_threshold: usize,
     ) -> Result<Option<InlineGraphEdit>> {
         if !matches!(
             request.operation.as_str(),
-            "blueprint.node_create"
+            "behavior.graph_actions"
+                | "blueprint.node_create"
                 | "blueprint.node_delete"
                 | "blueprint.nodes_delete"
                 | "blueprint.node_move"
@@ -76,11 +77,22 @@ impl BlueprintWorkingDefinition {
         if context.asset() != self.asset() || shell.id != self.id() {
             return Err(invalid("inline graph edit owner differs"));
         }
-        let Some(prepared) = self.prepare_with_candidate(revision, request, Some(context))? else {
-            return Ok(None);
+        let (mut result, next, noop) = if request.operation.as_str() == "behavior.graph_actions" {
+            let Some((result, next)) = self.prepare_inline_sequence(revision, request, context)?
+            else {
+                return Ok(None);
+            };
+            let noop = result.diff.changes.is_empty() && result.reverse_diff.changes.is_empty();
+            (result, next, noop)
+        } else {
+            let Some(prepared) = self.prepare_with_candidate(revision, request, Some(context))?
+            else {
+                return Ok(None);
+            };
+            let noop = prepared.is_verified_noop(self);
+            let (result, next) = prepared.into_parts();
+            (result, next, noop)
         };
-        let noop = prepared.is_verified_noop(self);
-        let (mut result, next) = prepared.into_parts();
         if noop {
             result.delta = serde_json::Value::Null;
             return Ok(Some(InlineGraphEdit {
@@ -194,7 +206,7 @@ impl BlueprintWorkingDefinition {
         .map_err(|_| budget("inline graph length overflow"))?;
         // A compact record or a boundary crossing replaces just the
         // attachment. Its host and the indexed candidate remain shared.
-        if pages.groups.is_empty() || size.compact(node_threshold) {
+        if pages.groups.is_empty() {
             result.delta = serde_json::Value::Null;
             return Ok(Some(InlineGraphEdit {
                 definition: next,
@@ -263,5 +275,49 @@ impl BlueprintWorkingDefinition {
             rebuild_attachment: false,
             inventory_changed,
         }))
+    }
+}
+
+impl BlueprintWorkingDefinition {
+    /// First promotion has no existing node ranges. Borrow author rows in
+    /// business order and sort only the page descriptors by stable identity.
+    pub fn initial_inline_pages(&self) -> Result<(Vec<GraphId>, Vec<ProjectDocumentPageGroup>)> {
+        let mut order = Vec::new();
+        let mut views = Vec::new();
+        for target in self.graph_targets() {
+            let GraphTarget::Definition { graph, .. } = target;
+            order.push(graph);
+            views.push((
+                graph,
+                self.graph(target)
+                    .ok_or_else(|| invalid("missing indexed graph"))?,
+            ));
+        }
+        views.sort_unstable_by_key(|(id, _)| *id);
+        let mut pages = Vec::new();
+        let mut rows = Vec::new();
+        let mut records = topology::Edits::default();
+        for (graph, view) in &views {
+            pages.push(topology::working_header(
+                self.asset(),
+                view,
+                topology::needs_split(view),
+            )?);
+            records.working(None, Some(view), false)?;
+            for (ordinal, node) in view.nodes().enumerate() {
+                rows.push(NodeRow {
+                    graph: *graph,
+                    ordinal: ordinal as u32,
+                    node,
+                    presentation: view.node_presentation_override(node.id),
+                });
+            }
+        }
+        rows.sort_unstable_by_key(|r| r.node.id);
+        pages.extend(encode_nodes(self.asset(), rows.into_iter())?);
+        let mut splices = Vec::new();
+        records.splice(self.asset(), &[], &mut splices)?;
+        pages.extend(splices.into_iter().flat_map(|s| s.insert));
+        Ok((order, pages))
     }
 }

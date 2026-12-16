@@ -206,22 +206,9 @@ fn run<L: Clone + PartialEq + Serialize>(
     let before = attachment
         .working_definition()
         .ok_or_else(|| fail("graph sequence requires an inline Definition"))?;
-    let (owner, scope) = parse_graph_target(&request.target)
-        .ok_or_else(|| fail("graph actions require one complete graph target"))?;
-    if owner != before.asset().into_raw()
-        || context.asset() != before.asset()
-        || author_identity::current_context().as_ref() != Some(context)
-        || request.dry_run
-        || request.expected_revision != Some(revision)
-    {
-        return Err(fail(
-            "graph actions source owner or original request context differs",
-        ));
-    }
-    let graph = before
-        .graph(scope)
-        .ok_or_else(|| fail("graph actions target missing"))?;
-    let request_bytes = super::validate_request_extent(request)?;
+    let mut indexed = IndexedSteps::new(before, revision, request, context)?;
+    let scope = indexed.scope;
+    let request_bytes = indexed.request_bytes;
     let mut library_scan = super::sequence_budget::library_scan_budget(request_bytes)?;
     let rows = action_rows(request)?;
     let (mut funds, mut witness_funds, mut host_funds) = match verify_funds {
@@ -242,83 +229,17 @@ fn run<L: Clone + PartialEq + Serialize>(
             )
         }
     };
-    let mut aliases = initial_aliases(request, owner, scope, &graph)?;
     let mut candidate = attachment.clone();
-    let mut steps = Vec::with_capacity(rows.len());
     let mut slots = Vec::new();
-    let mut ordinals = Vec::with_capacity(rows.len());
     let verifying = expected.map(|(v, _)| sequence(v)).transpose()?;
     for (ordinal, row) in rows.iter().enumerate() {
-        let fields = object(row)?;
-        if fields.keys().any(|k| {
-            !matches!(
-                k.as_str(),
-                "behavior.operation" | "behavior.arguments" | "behavior.target" | "behavior.alias"
-            )
-        }) {
-            return Err(fail(
-                "unknown graph action field; author records are not constructors",
-            ));
-        }
-        let op = text(fields, "behavior.operation")?;
-        if !allowed(op) {
-            return Err(fail("operation is not a supported graph action"));
-        }
-        let alias = fields
-            .get("behavior.alias")
-            .map(|_| text(fields, "behavior.alias"))
-            .transpose()?;
-        if let Some(name) = alias {
-            alias_name(name)?;
-            if aliases.contains_key(name) || aliases.len() >= MAX_ALIASES {
-                return Err(fail("duplicate or excessive graph alias"));
-            }
-        }
         let current = candidate
             .working_definition()
             .ok_or_else(|| fail("missing current graph owner"))?;
-        let graph = current
-            .graph(scope)
-            .ok_or_else(|| fail("missing current graph"))?;
-        let lookup = |id| {
-            graph
-                .node(id)
-                .map(LiveNode::Author)
-                .ok_or_else(|| fail("graph alias refers to a missing current node"))
-        };
-        let resolved = |value| resolve_from(value, owner, scope, &aliases, &lookup, 0);
-        let target = match fields.get("behavior.target") {
-            None => request.target.clone(),
-            Some(raw) => match resolved(raw)? {
-                SemanticValue::Reference(reference) => *reference,
-                _ => {
-                    return Err(fail(
-                        "graph action target must be a complete reference or alias",
-                    ));
-                }
-            },
-        };
-        if !scoped_target(&graph, &target) {
-            return Err(fail("graph action target crosses current graph"));
-        }
-        let Some(raw) = fields.get("behavior.arguments") else {
-            return Err(fail("graph action arguments required"));
-        };
-        let SemanticValue::Object(arguments) = resolved(raw)? else {
-            return Err(fail("graph arguments must be an object"));
-        };
-        let step = SemanticActionRequest {
-            request_id: author_identity::confirmed_fresh("graph-step-request")?,
-            target,
-            operation: op
-                .parse()
-                .map_err(|_| fail("invalid graph action operation"))?,
-            arguments,
-            expected_revision: Some(revision),
-            dry_run: false,
-        };
+        let (step, alias) = indexed.resolve(current, row)?;
+        let op = step.operation.as_str();
         let expected_step = verifying.as_ref().and_then(|seq| {
-            let i = steps.len();
+            let i = indexed.steps.len();
             (seq.ordinals.get(i).and_then(Value::as_u64) == Some(ordinal as u64))
                 .then(|| seq.steps.get(i))
                 .flatten()
@@ -459,35 +380,10 @@ fn run<L: Clone + PartialEq + Serialize>(
                 born,
             )
         };
-        if let Some(name) = alias {
-            let id = born.ok_or_else(|| fail("graph alias requires a unique created node"))?;
-            if next
-                .working_definition()
-                .and_then(|d| d.graph(scope))
-                .is_none_or(|g| g.node(id).is_none())
-            {
-                return Err(fail(
-                    "new graph alias does not resolve in the actual successor",
-                ));
-            }
-            aliases.insert(name.to_owned(), id);
-        }
-        if let Some(delta) = delta {
-            ordinals.push(ordinal);
-            steps.push(delta)
-        }
+        indexed.push(ordinal, alias, born, next.working_definition(), delta)?;
         candidate = next;
     }
-    let GraphTarget::Definition { definition, graph } = scope;
-    let mut record = serde_json::Map::new();
-    record.insert("owner".into(), serde_json::json!(attachment.asset()));
-    record.insert("definition".into(), serde_json::json!(definition));
-    record.insert("graph".into(), serde_json::json!(graph));
-    record.insert("ordinals".into(), serde_json::json!(ordinals));
-    record.insert("steps".into(), Value::Array(steps));
-    let mut envelope = serde_json::Map::new();
-    envelope.insert("definition_sequence".into(), Value::Object(record));
-    let delta = Value::Object(envelope);
+    let delta = indexed.finish();
     let next = candidate
         .working_definition()
         .ok_or_else(|| fail("missing final Definition"))?;
@@ -499,6 +395,240 @@ fn run<L: Clone + PartialEq + Serialize>(
         })?;
     }
     Ok(Some((delta, attachment.slot_effect(slots), candidate)))
+}
+
+/// One owner and alias namespace for a confirmed command, shared by the
+/// attachment reducer and graph-only paged hosts. Always resolve against the
+/// actual preceding successor so a signature change cannot leave stale pins.
+struct IndexedSteps<'a> {
+    request: &'a SemanticActionRequest,
+    request_bytes: u64,
+    scope: GraphTarget,
+    owner: CellId,
+    aliases: BTreeMap<String, NodeId>,
+    steps: Vec<Value>,
+    ordinals: Vec<usize>,
+}
+impl<'a> IndexedSteps<'a> {
+    fn new(
+        before: &BlueprintWorkingDefinition,
+        revision: u64,
+        request: &'a SemanticActionRequest,
+        context: &ProjectDomainPrepareContext,
+    ) -> Result<Self> {
+        let (owner, scope) = parse_graph_target(&request.target)
+            .ok_or_else(|| fail("graph actions require one complete graph target"))?;
+        if owner != before.asset().into_raw()
+            || context.asset() != before.asset()
+            || author_identity::current_context().as_ref() != Some(context)
+            || request.dry_run
+            || request.expected_revision != Some(revision)
+        {
+            return Err(fail(
+                "graph actions source owner or original request context differs",
+            ));
+        }
+        let graph = before
+            .graph(scope)
+            .ok_or_else(|| fail("graph actions target missing"))?;
+        let request_bytes = super::validate_request_extent(request)?;
+        let aliases = initial_aliases(request, owner, scope, &graph)?;
+        let len = action_rows(request)?.len();
+        Ok(Self {
+            request,
+            request_bytes,
+            scope,
+            owner,
+            aliases,
+            steps: Vec::with_capacity(len),
+            ordinals: Vec::with_capacity(len),
+        })
+    }
+    fn resolve<'r>(
+        &self,
+        current: &BlueprintWorkingDefinition,
+        row: &'r SemanticValue,
+    ) -> Result<(SemanticActionRequest, Option<&'r str>)> {
+        let request = self.request;
+        let owner = self.owner;
+        let scope = self.scope;
+        let aliases = &self.aliases;
+        let fields = object(row)?;
+        if fields.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "behavior.operation" | "behavior.arguments" | "behavior.target" | "behavior.alias"
+            )
+        }) {
+            return Err(fail(
+                "unknown graph action field; author records are not constructors",
+            ));
+        }
+        let op = text(fields, "behavior.operation")?;
+        if !allowed(op) {
+            return Err(fail("operation is not a supported graph action"));
+        }
+        let alias = fields
+            .get("behavior.alias")
+            .map(|_| text(fields, "behavior.alias"))
+            .transpose()?;
+        if let Some(name) = alias {
+            alias_name(name)?;
+            if aliases.contains_key(name) || aliases.len() >= MAX_ALIASES {
+                return Err(fail("duplicate or excessive graph alias"));
+            }
+        }
+        let graph = current
+            .graph(scope)
+            .ok_or_else(|| fail("missing current graph"))?;
+        let lookup = |id| {
+            graph
+                .node(id)
+                .map(LiveNode::Author)
+                .ok_or_else(|| fail("graph alias refers to a missing current node"))
+        };
+        let resolved = |value| resolve_from(value, owner, scope, aliases, &lookup, 0);
+        let target = match fields.get("behavior.target") {
+            None => request.target.clone(),
+            Some(raw) => match resolved(raw)? {
+                SemanticValue::Reference(reference) => *reference,
+                _ => {
+                    return Err(fail(
+                        "graph action target must be a complete reference or alias",
+                    ));
+                }
+            },
+        };
+        if !scoped_target(&graph, &target) {
+            return Err(fail("graph action target crosses current graph"));
+        }
+        let Some(raw) = fields.get("behavior.arguments") else {
+            return Err(fail("graph action arguments required"));
+        };
+        let SemanticValue::Object(arguments) = resolved(raw)? else {
+            return Err(fail("graph arguments must be an object"));
+        };
+        let step = SemanticActionRequest {
+            request_id: author_identity::confirmed_fresh("graph-step-request")?,
+            target,
+            operation: op
+                .parse()
+                .map_err(|_| fail("invalid graph action operation"))?,
+            arguments,
+            expected_revision: request.expected_revision,
+            dry_run: false,
+        };
+        Ok((step, alias))
+    }
+    fn push(
+        &mut self,
+        ordinal: usize,
+        alias: Option<&str>,
+        born: Option<NodeId>,
+        next: Option<&BlueprintWorkingDefinition>,
+        delta: Option<Value>,
+    ) -> Result<()> {
+        if let Some(name) = alias {
+            let id = born.ok_or_else(|| fail("graph alias requires a unique created node"))?;
+            if next
+                .and_then(|d| d.graph(self.scope))
+                .is_none_or(|g| g.node(id).is_none())
+            {
+                return Err(fail(
+                    "new graph alias does not resolve in the actual successor",
+                ));
+            }
+            self.aliases.insert(name.to_owned(), id);
+        }
+        if let Some(delta) = delta {
+            self.ordinals.push(ordinal);
+            self.steps.push(delta)
+        }
+        Ok(())
+    }
+    fn finish(self) -> Value {
+        let GraphTarget::Definition { definition, graph } = self.scope;
+        let mut record = serde_json::Map::new();
+        record.insert(
+            "owner".into(),
+            serde_json::json!(db::AssetId::from_raw(self.owner)),
+        );
+        record.insert("definition".into(), serde_json::json!(definition));
+        record.insert("graph".into(), serde_json::json!(graph));
+        record.insert("ordinals".into(), serde_json::json!(self.ordinals));
+        record.insert("steps".into(), Value::Array(self.steps));
+        let mut envelope = serde_json::Map::new();
+        envelope.insert("definition_sequence".into(), Value::Object(record));
+        Value::Object(envelope)
+    }
+}
+
+/// Accept graph-only child records. A command that may change declarations,
+/// Slot bindings or package dependencies must go to its owning host intact,
+/// before any identity is allocated from the command scope.
+pub(crate) fn prepare_graph_only(
+    before: &BlueprintWorkingDefinition,
+    revision: u64,
+    request: &SemanticActionRequest,
+    context: &ProjectDomainPrepareContext,
+    mut collect: impl FnMut(
+        &Value,
+        cell_semantics::SemanticDiff,
+        cell_semantics::SemanticDiff,
+    ) -> Result<()>,
+) -> Result<Option<(Value, BlueprintWorkingDefinition)>> {
+    if request.operation.as_str() != OPERATION {
+        return Ok(None);
+    }
+    let mut indexed = IndexedSteps::new(before, revision, request, context)?;
+    let rows = action_rows(request)?;
+    for row in rows {
+        let fields = object(row)?;
+        if !matches!(
+            text(fields, "behavior.operation")?,
+            "blueprint.node_create"
+                | "blueprint.node_move"
+                | "blueprint.nodes_move"
+                | "blueprint.property_set"
+                | "blueprint.library_error_mode"
+                | "blueprint.pin_connect"
+                | "blueprint.pin_disconnect"
+        ) {
+            return Ok(None);
+        }
+    }
+    let (mut kernels, mut witness) = super::sequence_budget::forecast(before, request)?;
+    let mut current = before.clone();
+    for (ordinal, row) in rows.iter().enumerate() {
+        let (step, alias) = indexed.resolve(&current, row)?;
+        cell_project::validate_domain_request(behavior_operation_schema_ref(), &step)?;
+        let bytes = crate::BlueprintDefinitionWitnessShape::from_value(&step)?.compact_bytes;
+        let cost = super::sequence_budget::actual_step_upper(&current, &step, bytes)?;
+        super::sequence_budget::debit(&mut kernels, cost)?;
+        let prepared = current
+            .prepare_with_candidate(revision, &step, Some(context))?
+            .ok_or_else(|| fail("missing indexed graph action producer"))?;
+        let noop = prepared.is_verified_noop(&current);
+        let (result, next) = prepared.into_parts();
+        let born = created_node(&result.delta);
+        if !noop {
+            collect(&result.delta, result.diff, result.reverse_diff)?;
+        }
+        indexed.push(
+            ordinal,
+            alias,
+            born,
+            Some(&next),
+            (!noop).then_some(result.delta),
+        )?;
+        current = next;
+    }
+    let delta = indexed.finish();
+    super::sequence_budget::debit(
+        &mut witness,
+        before.paired_unique_record_upper(&current, &delta)?,
+    )?;
+    Ok(Some((delta, current)))
 }
 
 fn created_node(record: &Value) -> Option<NodeId> {

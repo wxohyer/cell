@@ -1043,7 +1043,7 @@ fn edit_graph(
     }
     topology.working(before, after, was_split)?;
     let edited = after
-        .map(|graph| topology::working_header(asset, graph, topology::needs_split(graph)))
+        .map(|graph| topology::working_header(asset, graph, topology::keep_split(graph, was_split)))
         .transpose()?;
     if edited.as_ref().map(|group| &group.chunks) != old.map(|group| &group.chunks) {
         splices.push(ProjectDocumentPageSplice {

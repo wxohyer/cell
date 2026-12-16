@@ -308,7 +308,8 @@ impl EffectAsset {
                     && e.lifetime_ticks[1] <= 3600.min(self.duration_ticks),
                 "effect lifetime",
             )?;
-            let mut burst_count = 0usize;
+            // A dormant emitter can receive runtime bursts. Its frozen asset has
+            // no author attachment, so admission cannot depend on a graph binding.
             for (i, b) in e.bursts.iter().enumerate() {
                 require(
                     b.tick >= e.window[0]
@@ -317,12 +318,7 @@ impl EffectAsset {
                         && (i == 0 || b.tick > e.bursts[i - 1].tick),
                     "effect burst",
                 )?;
-                burst_count += b.count as usize;
             }
-            require(
-                e.rate_per_second > 0 || burst_count > 0,
-                "empty effect emitter",
-            )?;
             candidates += particle_bound(e, self.duration_ticks, self.play_mode);
             if self.play_mode == PlayMode::Once {
                 let n =
@@ -515,4 +511,62 @@ pub(super) fn particle_bound_at_rate(
         .max()
         .unwrap_or(0);
     rate + bursts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{effects::ops::ParticlePreset, runtime::TimeSample};
+
+    #[test]
+    fn dormant_emitter_accepts_runtime_bursts_with_the_same_stationary_appearance() {
+        let mut asset = ParticlePreset::Fountain.build("runtime burst");
+        let emitter = asset.emitter_mut(0).unwrap();
+        emitter.rate_per_second = 0;
+        emitter.bursts = vec![Burst { tick: 24, count: 1 }];
+        emitter.lifetime_ticks = [19; 2];
+        emitter.motion = Motion::Ballistic {
+            speed: [0.; 2],
+            cone_degrees: 0.,
+            acceleration: [0.; 3],
+        };
+        let authored = asset.compile().unwrap();
+        asset.emitter_mut(0).unwrap().bursts.clear();
+        let dormant = asset.compile().unwrap();
+        let instance = EffectInstance::default();
+        let time = |tick| TimeSample::from_ticks(tick, 1).unwrap();
+        assert!(
+            dormant
+                .evaluate(time(24.), &instance)
+                .unwrap()
+                .particles
+                .is_empty()
+        );
+
+        let mut controls = EffectControls::default();
+        controls
+            .emitter_burst(&asset, &asset.emitter(0).unwrap().id, time(24.), 1)
+            .unwrap();
+        for tick in 23..=43 {
+            let at = time(f64::from(tick));
+            let expected = authored.evaluate(at, &instance).unwrap().particles;
+            let actual = dormant
+                .evaluate_controlled(at, &instance, &controls)
+                .unwrap()
+                .particles;
+            assert_eq!(actual.len(), expected.len());
+            for (live, reference) in actual.iter().zip(expected) {
+                assert_eq!(live.position, reference.position);
+                assert_eq!(live.size, reference.size);
+                assert_eq!(live.color, reference.color);
+                assert_eq!(live.output, reference.output);
+            }
+        }
+        asset
+            .emitter_mut(0)
+            .unwrap()
+            .bursts
+            .push(Burst { tick: 24, count: 0 });
+        assert!(asset.validate().is_err());
+    }
 }

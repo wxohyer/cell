@@ -61,7 +61,8 @@ impl Plot {
                 false,
             );
         }
-        if self.view.x[0] <= 0. && self.view.x[1] >= 0.
+        if self.view.x[0] <= 0.
+            && self.view.x[1] >= 0.
             && let Some(p) = self.world_to_screen(PlotPoint::new(0., self.view.y[0]))
         {
             r.draw_polyline(
@@ -70,7 +71,8 @@ impl Plot {
                 false,
             );
         }
-        if self.view.y[0] <= 0. && self.view.y[1] >= 0.
+        if self.view.y[0] <= 0.
+            && self.view.y[1] >= 0.
             && let Some(p) = self.world_to_screen(PlotPoint::new(self.view.x[0], 0.))
         {
             r.draw_polyline(
@@ -132,6 +134,7 @@ impl Plot {
                 r.draw_polyline_aa(&screen, StrokeStyle::new(color, width));
             }
         }
+        let hovered_handle = self.hover.and_then(|h| self.point_at(h)).map(|(id, _)| id);
         for a in &self.annotations {
             match a {
                 PlotAnnotation::Point {
@@ -145,8 +148,38 @@ impl Plot {
                         && position.y <= self.view.y[1]
                     {
                         if let Some(p) = self.world_to_screen(*position) {
-                            r.draw_circle(p, 4., Some(*color), None);
-                            r.draw_text(p + Vec2::new(8., -18.), label, *color, 12., Some(200.));
+                            let caption = if let Some((id, caption)) = drag_label(label) {
+                                let grabbed = self
+                                    .drag
+                                    .as_ref()
+                                    .and_then(|d| d.point.as_ref())
+                                    .is_some_and(|point| point.id == id);
+                                let radius = if grabbed || hovered_handle == Some(id) {
+                                    8.
+                                } else {
+                                    6.
+                                };
+                                r.draw_circle(
+                                    p,
+                                    radius,
+                                    Some(*color),
+                                    Some(StrokeStyle::new(self.style.background, 2.)),
+                                );
+                                r.draw_circle(p, 2., Some(self.style.background), None);
+                                caption
+                            } else {
+                                r.draw_circle(p, 4., Some(*color), None);
+                                label.as_str()
+                            };
+                            if !caption.is_empty() {
+                                r.draw_text(
+                                    p + Vec2::new(8., -18.),
+                                    caption,
+                                    *color,
+                                    12.,
+                                    Some(200.),
+                                );
+                            }
                         }
                     }
                 }

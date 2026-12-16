@@ -55,6 +55,10 @@ VM/轨迹时钟。重建或主题变化按展示epoch重新投影Host缓存，ep
 plot.viewport_changed是独立多字段事件：x_min/x_max/y_min/y_max:Number，revision/interaction:Integer，
 reason:Name（interaction或resize）。作者必须选择真实Plot目标；它不是原value事件的对象载荷。
 
+将点标注的标签写为 `@drag:vertex 顶点` 可让用户拖动该点。Plot 的
+`plot.point_dragged` 事件传递 `id`（String，此处为 `vertex`）和绘图区世界坐标
+`x`、`y`（Number）。蓝图处理器决定如何约束坐标、更新变量和重新设置标注。
+
 正式教案的复杂普通函数在高分辨率下曾触发整曲线VM累计保留预算，已根据真实包测试
 收紧Host默认点数，保留12MiB和Run全局门禁。本次交互修复在同128次预算下改为
 预留细分、按层覆盖区间、视口外曲率估计和保留中点，将误差目标提高到0.3逻辑像素。

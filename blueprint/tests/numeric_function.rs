@@ -83,3 +83,26 @@ fn recursive_pure_call_graph_is_rejected_before_evaluation() {
     let prepared = PreparedProgram::prepare(Arc::new(f.program)).unwrap();
     assert!(checked_numeric_function(prepared, f.selector).is_err());
 }
+
+#[test]
+fn scalar_math_expression_is_eligible_for_plot_sampling() {
+    let mut f = support::fixture();
+    let graph = Arc::make_mut(f.program.graphs.get_mut(&f.graph).unwrap());
+    let formula = blueprint_definition::MathExpression::parse("y=ax^2+bx+c").unwrap();
+    graph.add_node(Node::new(
+        "quadratic",
+        NodeKind::MathExpression(Arc::new(formula)),
+    ));
+    for input in ["a", "b", "c", "x"] {
+        graph
+            .connect(
+                if input == "x" { "x" } else { "a" },
+                "out",
+                "quadratic",
+                input,
+            )
+            .unwrap();
+    }
+    let prepared = PreparedProgram::prepare(Arc::new(f.program)).unwrap();
+    checked_numeric_function(prepared, f.selector).unwrap();
+}

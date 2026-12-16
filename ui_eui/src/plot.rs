@@ -1,5 +1,6 @@
 //! Narrow Plot projection adapter. No VM, provider, project or function binding.
-use eui::{UiElement, Widget};
+use eui::widgets::UiPropertyValue;
+use eui::{UiAction, UiActionKind, UiActionValue, UiElement, Widget};
 use eui_components::plot::{Plot, PlotViewMode};
 pub use eui_components::plot::{
     PlotAnnotation as Annotation, PlotAspect as Aspect, PlotAxes as Axes,
@@ -48,6 +49,30 @@ pub fn take_view_intent(widget: &mut dyn Widget) -> Option<View> {
         .as_any_mut()
         .downcast_mut::<Plot>()?
         .take_view_request()
+}
+/// A point requested by a captured Plot gesture, in the displayed world coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointDrag {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+pub fn point_drag_intent(action: &UiAction) -> Option<PointDrag> {
+    let UiActionValue::Property {
+        key,
+        value: UiPropertyValue::Vector2([x, y]),
+    } = &action.value
+    else {
+        return None;
+    };
+    (action.kind == UiActionKind::Moved && !key.is_empty() && x.is_finite() && y.is_finite()).then(
+        || PointDrag {
+            id: key.clone(),
+            x: *x,
+            y: *y,
+        },
+    )
 }
 pub fn apply_view(widget: &mut dyn Widget, configuration: Configuration) -> Result<(), String> {
     configuration.view.validate().map_err(|e| e.to_string())?;
@@ -136,6 +161,106 @@ pub fn set_trace(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eui::{PointerState, UiFrame, UiInput, UiScene, WidgetSurface};
+    use math::{Rect, plot::PlotPoint};
+
+    fn point_scene(pan: Axes) -> (UiScene, Vec2, Vec2) {
+        let size = Vec2::new(472., 306.);
+        let mut plot = Plot::controlled();
+        plot.set_navigation(pan, Axes::Both).unwrap();
+        plot.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, size));
+        let origin = PlotPoint::new(0., 0.);
+        let center = plot.world_to_screen(origin).unwrap();
+        set_annotations(
+            &mut plot,
+            vec![
+                Annotation::Point {
+                    position: origin,
+                    label: "@drag:sample 可拖点".into(),
+                    color: Color32::white(),
+                },
+                Annotation::Point {
+                    position: PlotPoint::new(3., 0.),
+                    label: "只读点".into(),
+                    color: Color32::white(),
+                },
+            ],
+        )
+        .unwrap();
+        let mut scene = UiScene::new(plot);
+        scene.set_root_slot_layout(true);
+        scene.update(size, UiInput::default());
+        (scene, size, center)
+    }
+
+    fn pointer(position: Vec2, down: bool, up: bool) -> UiInput {
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed: !up,
+                released: up,
+            }),
+            pointer_pressed: down,
+            ..Default::default()
+        }
+    }
+
+    fn point_move(frame: UiFrame) -> PointDrag {
+        assert!(
+            !frame
+                .actions
+                .iter()
+                .any(|a| a.kind == UiActionKind::ViewChanged)
+        );
+        let mut points = frame.actions.iter().filter_map(point_drag_intent);
+        let point = points.next().expect("one point movement");
+        assert!(points.next().is_none());
+        assert_eq!(point.id, "sample");
+        point
+    }
+
+    #[test]
+    fn point_drag_keeps_grab_offset_and_uses_release_position_even_with_pan_locked() {
+        let (mut scene, size, center) = point_scene(Axes::None);
+        let grab = center + Vec2::new(5., 3.);
+        let start = scene.update(size, pointer(grab, true, false));
+        assert!(scene.has_active_pointer_capture());
+        assert!(!start.actions.iter().any(|a| point_drag_intent(a).is_some()));
+        let moved =
+            point_move(scene.update(size, pointer(grab + Vec2::new(40., -20.), false, false)));
+        assert!((moved.x - 2.).abs() < 1e-5 && (moved.y - 1.).abs() < 1e-5);
+        let end = point_move(scene.update(size, pointer(grab + Vec2::new(500., 40.), false, true)));
+        assert_eq!(end.x, 10.);
+        assert!((end.y + 2.).abs() < 1e-5);
+        assert!(!scene.has_active_pointer_capture());
+    }
+
+    #[test]
+    fn cancelling_point_drag_restores_start_and_plain_annotations_still_pan() {
+        let (mut scene, size, center) = point_scene(Axes::Both);
+        scene.update(size, pointer(center, true, false));
+        let moved =
+            point_move(scene.update(size, pointer(center + Vec2::new(40., 0.), false, false)));
+        assert!(moved.x > 0.);
+        let cancelled = point_move(scene.update(
+            size,
+            UiInput {
+                cancel: true,
+                ..Default::default()
+            },
+        ));
+        assert_eq!((cancelled.x, cancelled.y), (0., 0.));
+        assert!(!scene.has_active_pointer_capture());
+        scene.update(size, pointer(center, false, true));
+        scene.update(size, pointer(center + Vec2::new(60., 0.), true, false));
+        let pan = scene.update(size, pointer(center, false, true));
+        assert!(
+            pan.actions
+                .iter()
+                .any(|a| a.kind == UiActionKind::ViewChanged)
+        );
+        assert!(!pan.actions.iter().any(|a| point_drag_intent(a).is_some()));
+    }
 
     #[test]
     fn saved_curve_legend_waits_for_runtime_without_sampling() {

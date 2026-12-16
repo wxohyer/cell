@@ -166,7 +166,13 @@ fn validate_closure(
     }
     stack.push(function);
     for node in graph.nodes.values() {
-        *nodes = nodes.saturating_add(1);
+        // Count the expression tree as well as the Blueprint node. Evaluation
+        // still charges each operation through the ordinary VM step budget.
+        let weight = match &node.kind {
+            NodeKind::MathExpression(expr) => 1 + expr.node_count(),
+            _ => 1,
+        };
+        *nodes = nodes.saturating_add(weight);
         if *nodes > 4096 {
             return Err(fail(
                 "numeric function closure exceeds node budget".into(),
@@ -183,6 +189,14 @@ fn validate_closure(
             NodeKind::Const { value } => {
                 matches!(value,Value::Float(v) if v.is_finite())
                     || matches!(value, Value::Int(_) | Value::Bool(_))
+            }
+            NodeKind::MathExpression(expr) => {
+                use blueprint_definition::MathExprType::{Boolean, Number};
+                matches!(expr.output_type(), Number | Boolean)
+                    && expr
+                        .inputs()
+                        .iter()
+                        .all(|p| matches!(p.data_type, Number | Boolean))
             }
             NodeKind::BeginPlay
             | NodeKind::Add

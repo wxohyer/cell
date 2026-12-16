@@ -10,13 +10,14 @@ use std::collections::BTreeMap;
 
 /// Domain-owned, closed host event vocabulary. Supported payloads are checked
 /// against each real WidgetDescriptor below; this is not a free-form bridge list.
-pub const UI_HOST_EVENTS: [&str; 6] = [
+pub const UI_HOST_EVENTS: [&str; 7] = [
     "ui.mount",
     "ui.unmount",
     "ui.activate",
     "ui.value_changed",
     "ui.submitted",
     "plot.viewport_changed",
+    "plot.point_dragged",
 ];
 
 pub type UiBehaviorResource = ProjectDomainAssetReference;
@@ -288,11 +289,11 @@ impl UiBehaviorHost<'_> {
             .document
             .widget(target.node())
             .ok_or_else(|| invalid("UI event target is missing"))?;
-        if event == "plot.viewport_changed" {
-            if node.tag != "Plot" {
+        if let Some(parameters) = plot_event_parameters(event) {
+            if node.tag != "Plot" || node.resource_instance.is_some() {
                 return Err(invalid("Plot event requires Plot target"));
             }
-            for (name, ty) in PLOT_EVENT_PARAMETERS {
+            for &(name, ty) in parameters {
                 visit(name, ty);
             }
             return Ok(());
@@ -428,12 +429,12 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
         event: &str,
         parameters: &[blueprint_definition::PortDeclaration],
     ) -> Result<(), ProjectCommandError> {
-        if event == "plot.viewport_changed" {
-            if parameters.len() == PLOT_EVENT_PARAMETERS.len()
+        if let Some(expected) = plot_event_parameters(event) {
+            if parameters.len() == expected.len()
                 && parameters
                     .iter()
-                    .zip(PLOT_EVENT_PARAMETERS)
-                    .all(|(a, (name, ty))| a.name == name && a.data_type == ty)
+                    .zip(expected)
+                    .all(|(a, &(name, ty))| a.name == name && a.data_type == ty)
             {
                 return Ok(());
             }
@@ -644,7 +645,7 @@ pub fn library_binding_context(
     }
 }
 
-const PLOT_EVENT_PARAMETERS: [(&str, PinType); 7] = [
+const VIEWPORT_CHANGED: &[(&str, PinType)] = &[
     ("x_min", PinType::Number),
     ("x_max", PinType::Number),
     ("y_min", PinType::Number),
@@ -653,11 +654,27 @@ const PLOT_EVENT_PARAMETERS: [(&str, PinType); 7] = [
     ("reason", PinType::Name),
     ("interaction", PinType::Integer),
 ];
+const POINT_DRAGGED: &[(&str, PinType)] = &[
+    ("id", PinType::String),
+    ("x", PinType::Number),
+    ("y", PinType::Number),
+];
+fn plot_event_parameters(event: &str) -> Option<&'static [(&'static str, PinType)]> {
+    match event {
+        "plot.viewport_changed" => Some(VIEWPORT_CHANGED),
+        "plot.point_dragged" => Some(POINT_DRAGGED),
+        _ => None,
+    }
+}
 pub(crate) fn max_event_schema_native() -> u64 {
-    (PLOT_EVENT_PARAMETERS.len().next_power_of_two() * size_of::<EventParameterSpec>()
-        + PLOT_EVENT_PARAMETERS
-            .iter()
-            .map(|(n, _)| n.len() + 64)
-            .sum::<usize>()
-        + 128) as u64
+    UI_HOST_EVENTS
+        .iter()
+        .filter_map(|event| plot_event_parameters(event))
+        .map(|parameters| {
+            parameters.len().next_power_of_two() * size_of::<EventParameterSpec>()
+                + parameters.iter().map(|(n, _)| n.len() + 64).sum::<usize>()
+                + 128
+        })
+        .max()
+        .expect("Plot events bound the single-value UI event schemas") as u64
 }

@@ -1215,6 +1215,8 @@ impl HostDispatcher for ApplicationRuntimeHost {
     ) -> Result<HostValues, String> {
         if self.ui.operation_spec(operation).is_some() {
             self.ui.query(scope, call, operation, arguments)
+        } else if self.effect_host.operation_spec(operation).is_some() {
+            self.effect_host.query(scope, call, operation, arguments)
         } else {
             self.scene_host.query(scope, call, operation, arguments)
         }

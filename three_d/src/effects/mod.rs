@@ -6,8 +6,8 @@ mod collision_groups;
 mod controls;
 pub use collider_bindings::ColliderBinding;
 pub use controls::{
-    EffectControls, EmitterOverrideFlags, FireEmitterControl, FireSimulationControl,
-    ParticleSystemControl,
+    EffectControls, EmitterOverrideFlags, EmitterProperty, FireEmitterControl, FireEmitterProperty,
+    FireSimulationControl, FireSimulationProperty, ParticleSystemControl,
 };
 mod evaluate;
 mod force;

@@ -9,6 +9,11 @@ use std::{
     sync::Arc,
 };
 
+mod fire;
+mod particle_properties;
+pub use fire::{FireEmitterProperty, FireSimulationProperty};
+pub use particle_properties::EmitterProperty;
+
 // 16 fractional bits, so a whole 60 s emitter window at 4096/s fits well
 // within both u64 and the exact integer range of f64.
 const ONE: u64 = 1 << 16;
@@ -31,6 +36,18 @@ pub struct ParticleSystemControl {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FireSimulationControl {
+    pub heat_rate: Option<f32>,
+    pub opacity: Option<f32>,
+    pub temperature: Option<f32>,
+    pub soot_glow: Option<f32>,
+    pub scattering: Option<f32>,
+    pub shadow_density: Option<f32>,
+    pub smoke_weight: Option<f32>,
+    pub damping: Option<f32>,
+    pub fuel_enabled: Option<bool>,
+    pub ignition_heat: Option<f32>,
+    pub burn_rate: Option<f32>,
+    pub illuminate_scene: Option<bool>,
     pub enabled: Option<bool>,
     pub wind: Option<EffectWind>,
     pub buoyancy: Option<f32>,
@@ -52,6 +69,18 @@ impl FireSimulationControl {
     pub(super) fn has_definition_overrides(&self) -> bool {
         self.buoyancy.is_some()
             || self.vorticity.is_some()
+            || self.heat_rate.is_some()
+            || self.opacity.is_some()
+            || self.temperature.is_some()
+            || self.soot_glow.is_some()
+            || self.scattering.is_some()
+            || self.shadow_density.is_some()
+            || self.smoke_weight.is_some()
+            || self.damping.is_some()
+            || self.fuel_enabled.is_some()
+            || self.ignition_heat.is_some()
+            || self.burn_rate.is_some()
+            || self.illuminate_scene.is_some()
             || self.dissipation.is_some()
             || self.intensity.is_some()
             || self.flame_color.is_some()
@@ -67,6 +96,11 @@ impl FireSimulationControl {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FireEmitterControl {
+    pub position: Option<[f32; 3]>,
+    pub rotation: Option<[f32; 3]>,
+    pub radius: Option<f32>,
+    pub size: Option<[f32; 3]>,
+    pub flame_rate: Option<f32>,
     pub enabled: Option<bool>,
     pub temperature: Option<f32>,
     pub fuel_rate: Option<f32>,
@@ -86,6 +120,7 @@ pub struct EmitterOverrideFlags {
     pub speed: bool,
     pub velocity: bool,
     pub lifetime: bool,
+    pub properties: bool,
 }
 
 impl EmitterOverrideFlags {
@@ -97,12 +132,14 @@ impl EmitterOverrideFlags {
             || self.speed
             || self.velocity
             || self.lifetime
+            || self.properties
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EffectControls {
     pub stopped: bool,
+    particle_properties: BTreeMap<LocalId, particle_properties::ParticleOverrides>,
     anchors: BTreeMap<LocalId, EffectTransform>,
     pub(super) sizes: BTreeMap<LocalId, f64>,
     pub(super) size_overrides: BTreeMap<LocalId, f64>,
@@ -310,6 +347,7 @@ impl EffectControls {
                 Arc::make_mut(history).overridden = false;
             }
         }
+        self.particle_properties.remove(id);
         self.sizes.remove(id);
         self.size_overrides.remove(id);
         self.tints.remove(id);
@@ -413,6 +451,7 @@ impl EffectControls {
             speed: self.speeds.contains_key(id),
             velocity: self.velocities.contains_key(id),
             lifetime: self.lifetimes.contains_key(id),
+            properties: self.particle_properties.contains_key(id),
         }
     }
 
@@ -693,10 +732,13 @@ impl EffectControls {
         enabled: bool,
     ) -> AssetResult<()> {
         Self::require_fire_emitter(asset, system, object)?;
-        self.fire_emitters
-            .entry((system.clone(), object.clone()))
-            .or_default()
-            .enabled = Some(enabled);
+        let key = (system.clone(), object.clone());
+        let mut candidate = self.fire_emitters.get(&key).cloned().unwrap_or_default();
+        candidate.enabled = Some(enabled);
+        if enabled {
+            self.validate_emitter_candidate(asset, &key, &candidate)?;
+        }
+        self.fire_emitters.insert(key, candidate);
         Ok(())
     }
 
@@ -782,13 +824,7 @@ impl EffectControls {
         system: &LocalId,
         object: &LocalId,
     ) -> AssetResult<()> {
-        Self::require_fire_emitter(asset, system, object)?;
-        let entry = self
-            .fire_emitters
-            .entry((system.clone(), object.clone()))
-            .or_default();
-        entry.enabled = Some(true);
-        Ok(())
+        self.set_fire_emitter_enabled(asset, system, object, true)
     }
 
     pub fn extinguish_fire_emitter(
@@ -797,13 +833,7 @@ impl EffectControls {
         system: &LocalId,
         object: &LocalId,
     ) -> AssetResult<()> {
-        Self::require_fire_emitter(asset, system, object)?;
-        let entry = self
-            .fire_emitters
-            .entry((system.clone(), object.clone()))
-            .or_default();
-        entry.enabled = Some(false);
-        Ok(())
+        self.set_fire_emitter_enabled(asset, system, object, false)
     }
 
     pub fn burst_fire_emitter_fuel(
@@ -840,7 +870,9 @@ impl EffectControls {
         object: &LocalId,
     ) -> AssetResult<()> {
         Self::require_fire_emitter(asset, system, object)?;
-        self.fire_emitters.remove(&(system.clone(), object.clone()));
+        let key = (system.clone(), object.clone());
+        self.validate_emitter_candidate(asset, &key, &FireEmitterControl::default())?;
+        self.fire_emitters.remove(&key);
         Ok(())
     }
 
@@ -856,6 +888,11 @@ impl EffectControls {
             .is_some_and(|c| {
                 c.enabled.is_some()
                     || c.temperature.is_some()
+                    || c.position.is_some()
+                    || c.rotation.is_some()
+                    || c.radius.is_some()
+                    || c.size.is_some()
+                    || c.flame_rate.is_some()
                     || c.fuel_rate.is_some()
                     || c.smoke_rate.is_some()
                     || c.velocity.is_some()

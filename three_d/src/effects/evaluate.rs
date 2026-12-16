@@ -283,95 +283,8 @@ impl EffectProgram {
             let has_sim_overrides = fire_ctrl.is_some_and(|c| c.has_definition_overrides());
             let effective_def = if has_sim_overrides || has_emitter_overrides {
                 let mut cloned = (**definition).clone();
-                if let Some(fc) = fire_ctrl {
-                    if let Some(b) = fc.buoyancy {
-                        cloned.motion.buoyancy = b;
-                    }
-                    if let Some(v) = fc.vorticity {
-                        cloned.motion.vorticity = v;
-                    }
-                    if let Some(d) = fc.dissipation {
-                        cloned.smoke.dissipation = d;
-                    }
-                    if let Some(i) = fc.intensity {
-                        cloned.lighting.intensity = i;
-                    }
-                    if let Some(value) = fc.flame_color {
-                        cloned.flame.color = value;
-                    }
-                    if let Some(value) = fc.smoke_color {
-                        cloned.smoke.color = value;
-                    }
-                    // Legacy intensity drives both channels until brightness is set explicitly.
-                    if let Some(value) = fc.brightness.or(fc.intensity) {
-                        cloned.flame.brightness = value;
-                    }
-                    if let Some(value) = fc.lifespan {
-                        cloned.flame.lifespan = value;
-                    }
-                    if let Some(value) = fc.cooling {
-                        cloned.flame.cooling = value;
-                    }
-                    if let Some(value) = fc.expansion_rate {
-                        cloned.flame.expansion_rate = value;
-                    }
-                    if let Some(value) = fc.smoke_rate {
-                        cloned.flame.smoke_rate = value;
-                    }
-                    if let Some(value) = fc.smoke_density {
-                        cloned.smoke.density = value;
-                    }
-                }
                 if let Some(c) = controls {
-                    for obj in &mut cloned.objects {
-                        if let Some(ec) = c.fire_emitters.get(&(system.clone(), obj.id.clone())) {
-                            if let Some(en) = ec.enabled {
-                                obj.enabled = en;
-                            }
-                            if let FireObjectKind::Emitter(em) = &mut obj.kind {
-                                if let Some(temp) = ec.temperature {
-                                    em.emission.heat = temp;
-                                }
-                                if let Some(fuel) = ec.fuel_rate {
-                                    // The default campfire has combustion disabled. Activate the
-                                    // solver only on this evaluated copy for positive fuel input.
-                                    cloned.fuel.enabled |= fuel > 0.0;
-                                    em.emission.fuel = fuel;
-                                }
-                                if let Some(smoke) = ec.smoke_rate {
-                                    em.emission.smoke = smoke;
-                                }
-                                if let Some(vel) = ec.velocity {
-                                    let speed =
-                                        (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2])
-                                            .sqrt();
-                                    em.velocity = if speed > 1e-6 {
-                                        Some(FireVelocity {
-                                            direction: [
-                                                vel[0] / speed,
-                                                vel[1] / speed,
-                                                vel[2] / speed,
-                                            ],
-                                            speed,
-                                        })
-                                    } else {
-                                        None
-                                    };
-                                }
-                                const FIRE_BURST_PULSE_TICKS: f64 = 18.0;
-                                if let Some(burst_tick) = ec.last_burst_tick
-                                    && ec.last_burst_amount > 0.0
-                                {
-                                    let age = t - burst_tick;
-                                    if (0.0..FIRE_BURST_PULSE_TICKS).contains(&age) {
-                                        let decay = (1.0 - age / FIRE_BURST_PULSE_TICKS) as f32;
-                                        cloned.fuel.enabled = true;
-                                        em.emission.fuel += ec.last_burst_amount * decay;
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    c.apply_fire_overrides(system, &mut cloned, t);
                 }
                 Arc::new(cloned)
             } else {
@@ -414,18 +327,13 @@ impl EffectProgram {
             }
             let effective_wind = ps_ctrl.and_then(|c| c.wind).unwrap_or(self.asset.wind);
             let effective_time_scale = ps_ctrl.and_then(|c| c.time_scale).unwrap_or(1.0);
-            let effective_lifetime = controls
-                .and_then(|c| c.lifetimes.get(&e.id))
-                .map(|&lt| [lt, lt])
-                .unwrap_or(e.lifetime_ticks);
-            let mut effective_motion = e.motion.clone();
-            if let Some(&spd) = controls.and_then(|c| c.speeds.get(&e.id))
-                && let Motion::Ballistic { speed, .. } = &mut effective_motion
-            {
-                *speed = [spd, spd];
-            }
-            let velocity_override = controls.and_then(|c| c.velocities.get(&e.id).copied());
-            let matrix = matrix_mul(self.anchor(&e.anchor, instance), e.transform.matrix());
+            let effective_lifetime =
+                controls.map_or(e.lifetime_ticks, |c| c.emitter_lifetime_ticks(e));
+            let effective_motion =
+                controls.map_or_else(|| e.motion.clone(), |c| c.emitter_motion(e));
+            let velocity_override = controls.and_then(|c| c.emitter_velocity_override(&e.id));
+            let transform = controls.map_or(e.transform, |c| c.emitter_transform(e));
+            let matrix = matrix_mul(self.anchor(&e.anchor, instance), transform.matrix());
             let matrix = match &effective_motion {
                 Motion::Path { path, .. } if velocity_override.is_none() => {
                     matrix_mul(matrix, self.paths[path].transform.matrix())
@@ -439,7 +347,7 @@ impl EffectProgram {
                 lifetime_ticks: effective_lifetime,
                 matrix,
                 wind: effective_wind,
-                collision: e.collision,
+                collision: controls.map_or(e.collision, |c| c.emitter_collision(e)),
                 solids: self.solids.get(&e.id).cloned(),
                 forces: self.forces.get(&e.id).cloned(),
                 motion: effective_motion,
@@ -556,6 +464,12 @@ impl EffectProgram {
                         }
                     }
                 }
+                let intensity = c.emitter_intensity(e);
+                if intensity != e.output.intensity {
+                    for particle in &mut frame.particles[first_particle..] {
+                        particle.output.intensity = (intensity * instance.intensity) as f32;
+                    }
+                }
                 let size_override = c.size_overrides.get(&e.id);
                 let size = c.sizes.get(&e.id);
                 let tint = c.tints.get(&e.id);
@@ -626,7 +540,10 @@ impl EffectProgram {
                 .find(|e| matches!(&e.motion, Motion::Path {path: id, ..} if id == &path.id))
                 .map_or_else(
                     || self.anchor(&self.asset.anchors[0].id, instance),
-                    |e| matrix_mul(self.anchor(&e.anchor, instance), e.transform.matrix()),
+                    |e| {
+                        let transform = controls.map_or(e.transform, |c| c.emitter_transform(e));
+                        matrix_mul(self.anchor(&e.anchor, instance), transform.matrix())
+                    },
                 );
             let matrix = matrix_mul(matrix, path.transform.matrix());
             let scale = (0..3)

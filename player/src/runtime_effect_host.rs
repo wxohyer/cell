@@ -1,4 +1,6 @@
 //! Control-layer runtime host for Effect assets with embedded or shared blueprints.
+mod fire_properties;
+mod particle_properties;
 use crate::prepared::{PlayerRunAsset, PreparedPlayerInput};
 use blueprint::{
     BindingOwner, EffectCallId, HostOperation, HostOperationSpec, HostValues, InstanceHandle,
@@ -513,61 +515,29 @@ impl RuntimeEffectHost {
     }
 
     pub fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
-        matches!(
-            operation,
-            HostOperation::EffectPlay
-                | HostOperation::EffectPause
-                | HostOperation::EffectStop
-                | HostOperation::EffectRestart
-                | HostOperation::EffectSetAnchorTransform
-                | HostOperation::EffectSetEmitterEnabled
-                | HostOperation::EffectSetEmitterRate
-                | HostOperation::EffectSetEmitterSize
-                | HostOperation::EffectSetEmitterTint
-                | HostOperation::EffectSetEmitterSpeed
-                | HostOperation::EffectSetEmitterVelocity
-                | HostOperation::EffectSetEmitterLifetime
-                | HostOperation::EffectSetEmitterSizeValue
-                | HostOperation::EffectEmitterBurst
-                | HostOperation::EffectEmitterClearOverrides
-                | HostOperation::EffectSetParticleSystemEnabled
-                | HostOperation::EffectSetParticleSystemTimeScale
-                | HostOperation::EffectSetParticleSystemWind
-                | HostOperation::EffectParticleSystemClearOverrides
-                | HostOperation::EffectSetAnchorPosition
-                | HostOperation::EffectAnchorClearOverrides
-                | HostOperation::EffectSetFireSimulationEnabled
-                | HostOperation::EffectSetFireSimulationWind
-                | HostOperation::EffectSetFireSimulationBuoyancy
-                | HostOperation::EffectSetFireSimulationVorticity
-                | HostOperation::EffectSetFireSimulationDissipation
-                | HostOperation::EffectSetFireSimulationIntensity
-                | HostOperation::EffectSetFireSimulationFlameColor
-                | HostOperation::EffectSetFireSimulationSmokeColor
-                | HostOperation::EffectSetFireSimulationBrightness
-                | HostOperation::EffectSetFireSimulationLifespan
-                | HostOperation::EffectSetFireSimulationCooling
-                | HostOperation::EffectSetFireSimulationExpansionRate
-                | HostOperation::EffectSetFireSimulationSmokeRate
-                | HostOperation::EffectSetFireSimulationSmokeDensity
-                | HostOperation::EffectFireSimulationReset
-                | HostOperation::EffectFireSimulationClearOverrides
-                | HostOperation::EffectSetFireEmitterEnabled
-                | HostOperation::EffectSetFireEmitterTemperature
-                | HostOperation::EffectSetFireEmitterFuelRate
-                | HostOperation::EffectSetFireEmitterSmokeRate
-                | HostOperation::EffectSetFireEmitterVelocity
-                | HostOperation::EffectFireEmitterIgnite
-                | HostOperation::EffectFireEmitterExtinguish
-                | HostOperation::EffectFireEmitterBurstFuel
-                | HostOperation::EffectFireEmitterClearOverrides
-        )
-        .then(|| {
-            builtin_operation_specs()
-                .into_iter()
-                .find(|spec| spec.operation == operation)
-        })
-        .flatten()
+        // The built-in signatures are immutable. A timeline can call several
+        // setters per frame, so only clone the selected signature.
+        static SPECS: std::sync::LazyLock<BTreeMap<HostOperation, HostOperationSpec>> =
+            std::sync::LazyLock::new(|| {
+                builtin_operation_specs()
+                    .into_iter()
+                    .filter(|spec| {
+                        matches!(
+                            spec.inputs.first().and_then(|param| param.object_kind),
+                            Some(
+                                ObjectKind::EffectInstance
+                                    | ObjectKind::EffectAnchor
+                                    | ObjectKind::EffectParticleSystem
+                                    | ObjectKind::EffectEmitter
+                                    | ObjectKind::EffectFireSimulation
+                                    | ObjectKind::EffectFireEmitter
+                            )
+                        )
+                    })
+                    .map(|spec| (spec.operation, spec))
+                    .collect()
+            });
+        SPECS.get(&operation).cloned()
     }
 
     /// Advance the effect clock by one frame (e.g. 1/60s) while paused at a Blueprint
@@ -710,13 +680,12 @@ impl RuntimeEffectHost {
         Ok(())
     }
 
-    pub fn command(
+    fn resolve_target(
         &mut self,
         scope: &InvocationScope,
         call: &EffectCallId,
-        operation: HostOperation,
-        arguments: HostValues,
-    ) -> Result<HostValues, String> {
+        arguments: &HostValues,
+    ) -> Result<(&mut EffectOwnerRecord, RuntimeObjectHandle), String> {
         let target = match arguments.get("target") {
             Some(Value::Handle(RuntimeHandle::Object(handle))) => *handle,
             _ => return Err("特效宿主操作缺少有效目标句柄".into()),
@@ -732,6 +701,34 @@ impl RuntimeEffectHost {
         if !record.mounted || record.instance != Some(scope.instance) {
             return Err("特效运行宿主尚未挂载或实例已失效".into());
         }
+        Ok((record, target))
+    }
+
+    pub fn query(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        operation: HostOperation,
+        arguments: HostValues,
+    ) -> Result<HostValues, String> {
+        let (record, target) = self.resolve_target(scope, call, &arguments)?;
+        if record.fire_simulations.contains_key(&target)
+            || record.fire_emitters.contains_key(&target)
+        {
+            fire_properties::query(record, target, operation)
+        } else {
+            particle_properties::query(record, target, operation, &arguments)
+        }
+    }
+
+    pub fn command(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        operation: HostOperation,
+        arguments: HostValues,
+    ) -> Result<HostValues, String> {
+        let (record, target) = self.resolve_target(scope, call, &arguments)?;
         match operation {
             HostOperation::EffectPlay => {
                 if record.self_object != Some(target) {
@@ -1079,7 +1076,10 @@ impl RuntimeEffectHost {
                     .get(&target)
                     .ok_or("目标句柄不是有效的烟火模拟")?;
                 let asset = record.effect.as_ref().ok_or("特效资源未准备")?;
-                let color = expect_vec3(&arguments, "value")?;
+                let Some(Value::Color([r, g, b, _])) = arguments.get("value") else {
+                    return Err("烟火颜色需要颜色参数 value".into());
+                };
+                let color = [*r, *g, *b].map(f64::from);
                 if operation == HostOperation::EffectSetFireSimulationFlameColor {
                     record
                         .controls
@@ -1283,6 +1283,37 @@ impl RuntimeEffectHost {
                     .controls
                     .clear_fire_emitter_overrides(asset, sys_id, obj_id)
                     .map_err(|e| e.to_string())?;
+            }
+            HostOperation::EffectSetFireSimulationHeatRate
+            | HostOperation::EffectSetFireSimulationOpacity
+            | HostOperation::EffectSetFireSimulationTemperature
+            | HostOperation::EffectSetFireSimulationSootGlow
+            | HostOperation::EffectSetFireSimulationScattering
+            | HostOperation::EffectSetFireSimulationShadowDensity
+            | HostOperation::EffectSetFireSimulationSmokeWeight
+            | HostOperation::EffectSetFireSimulationDamping
+            | HostOperation::EffectSetFireSimulationFuelEnabled
+            | HostOperation::EffectSetFireSimulationIgnitionHeat
+            | HostOperation::EffectSetFireSimulationBurnRate
+            | HostOperation::EffectSetFireSimulationIlluminateScene
+            | HostOperation::EffectSetFireEmitterPosition
+            | HostOperation::EffectSetFireEmitterRotation
+            | HostOperation::EffectSetFireEmitterRadius
+            | HostOperation::EffectSetFireEmitterSize
+            | HostOperation::EffectSetFireEmitterFlameRate => {
+                fire_properties::command(record, target, operation, &arguments)?
+            }
+            HostOperation::EffectSetEmitterPosition
+            | HostOperation::EffectSetEmitterScale
+            | HostOperation::EffectSetEmitterAcceleration
+            | HostOperation::EffectSetEmitterConeDegrees
+            | HostOperation::EffectSetEmitterPathRadius
+            | HostOperation::EffectSetEmitterFriction
+            | HostOperation::EffectSetEmitterRestitution
+            | HostOperation::EffectSetEmitterCollisionResponse
+            | HostOperation::EffectSetEmitterRotation
+            | HostOperation::EffectSetEmitterIntensity => {
+                particle_properties::command(record, target, operation, &arguments)?
             }
             _ => return Err("不支持的特效宿主操作".into()),
         }

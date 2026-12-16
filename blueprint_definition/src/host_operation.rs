@@ -103,6 +103,76 @@ pub enum HostOperation {
     EffectFireEmitterExtinguish,
     EffectFireEmitterBurstFuel,
     EffectFireEmitterClearOverrides,
+    EffectGetParticleSystemName,
+    EffectGetParticleSystemEnabled,
+    EffectGetParticleSystemTimeScale,
+    EffectGetParticleSystemWind,
+    EffectGetParticleSystemEmitterCount,
+    EffectGetParticleSystemOverridden,
+    EffectGetEmitterName,
+    EffectGetEmitterEnabled,
+    EffectGetEmitterRate,
+    EffectGetEmitterSize,
+    EffectGetEmitterTint,
+    EffectGetEmitterVelocity,
+    EffectGetEmitterOverridden,
+    EffectGetEmitterPosition,
+    EffectSetEmitterPosition,
+    EffectGetEmitterScale,
+    EffectSetEmitterScale,
+    EffectGetEmitterAcceleration,
+    EffectSetEmitterAcceleration,
+    EffectGetEmitterConeDegrees,
+    EffectSetEmitterConeDegrees,
+    EffectGetEmitterPathRadius,
+    EffectSetEmitterPathRadius,
+    EffectGetEmitterFriction,
+    EffectSetEmitterFriction,
+    EffectGetEmitterRestitution,
+    EffectSetEmitterRestitution,
+    EffectGetEmitterCollisionResponse,
+    EffectSetEmitterCollisionResponse,
+    EffectGetEmitterBurstCount,
+    EffectGetEmitterIsPath,
+    EffectGetEmitterSizeValue,
+    EffectGetEmitterRotation,
+    EffectSetEmitterRotation,
+    EffectGetEmitterIntensity,
+    EffectSetEmitterIntensity,
+    EffectGetEmitterSpeed,
+    EffectGetEmitterLifetime,
+    EffectGetEmitterWindow,
+    EffectGetEmitterBurst,
+    EffectSampleEmitterAppearance,
+    EffectSetFireSimulationHeatRate,
+    EffectSetFireSimulationOpacity,
+    EffectSetFireSimulationTemperature,
+    EffectSetFireSimulationSootGlow,
+    EffectSetFireSimulationScattering,
+    EffectSetFireSimulationShadowDensity,
+    EffectSetFireSimulationSmokeWeight,
+    EffectSetFireSimulationDamping,
+    EffectSetFireSimulationFuelEnabled,
+    EffectSetFireSimulationIgnitionHeat,
+    EffectSetFireSimulationBurnRate,
+    EffectSetFireSimulationIlluminateScene,
+    EffectSetFireEmitterPosition,
+    EffectSetFireEmitterRotation,
+    EffectSetFireEmitterRadius,
+    EffectSetFireEmitterSize,
+    EffectSetFireEmitterFlameRate,
+    EffectGetFireSimulationState,
+    EffectGetFireSimulationFlame,
+    EffectGetFireSimulationSmoke,
+    EffectGetFireSimulationMotion,
+    EffectGetFireSimulationFuel,
+    EffectGetFireSimulationLighting,
+    EffectGetFireSimulationGrid,
+    EffectGetFireSimulationRendering,
+    EffectGetFireEmitterState,
+    EffectGetFireEmitterShape,
+    EffectGetFireEmitterEmission,
+    EffectGetFireEmitterBurst,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -140,7 +210,50 @@ impl HostOperation {
             | Self::SceneGetPrefabInstance
             | Self::AnimatorGetPhase
             | Self::AudioIsPlaying
-            | Self::AudioGetPosition => HostOperationKind::Query,
+            | Self::AudioGetPosition
+            | Self::EffectGetParticleSystemName
+            | Self::EffectGetParticleSystemEnabled
+            | Self::EffectGetParticleSystemTimeScale
+            | Self::EffectGetParticleSystemWind
+            | Self::EffectGetParticleSystemEmitterCount
+            | Self::EffectGetParticleSystemOverridden
+            | Self::EffectGetEmitterName
+            | Self::EffectGetEmitterEnabled
+            | Self::EffectGetEmitterRate
+            | Self::EffectGetEmitterSize
+            | Self::EffectGetEmitterTint
+            | Self::EffectGetEmitterVelocity
+            | Self::EffectGetEmitterOverridden
+            | Self::EffectGetEmitterPosition
+            | Self::EffectGetEmitterScale
+            | Self::EffectGetEmitterAcceleration
+            | Self::EffectGetEmitterConeDegrees
+            | Self::EffectGetEmitterPathRadius
+            | Self::EffectGetEmitterFriction
+            | Self::EffectGetEmitterRestitution
+            | Self::EffectGetEmitterCollisionResponse
+            | Self::EffectGetEmitterBurstCount
+            | Self::EffectGetEmitterIsPath
+            | Self::EffectGetEmitterSizeValue
+            | Self::EffectGetEmitterRotation
+            | Self::EffectGetEmitterIntensity
+            | Self::EffectGetEmitterSpeed
+            | Self::EffectGetEmitterLifetime
+            | Self::EffectGetEmitterWindow
+            | Self::EffectGetEmitterBurst
+            | Self::EffectSampleEmitterAppearance
+            | Self::EffectGetFireSimulationState
+            | Self::EffectGetFireSimulationFlame
+            | Self::EffectGetFireSimulationSmoke
+            | Self::EffectGetFireSimulationMotion
+            | Self::EffectGetFireSimulationFuel
+            | Self::EffectGetFireSimulationLighting
+            | Self::EffectGetFireSimulationGrid
+            | Self::EffectGetFireSimulationRendering
+            | Self::EffectGetFireEmitterState
+            | Self::EffectGetFireEmitterShape
+            | Self::EffectGetFireEmitterEmission
+            | Self::EffectGetFireEmitterBurst => HostOperationKind::Query,
             Self::BlueprintCreate
             | Self::UiCreate
             | Self::SceneLoad
@@ -152,7 +265,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 100] = [
+    pub const ALL: [Self; 170] = [
         Self::BlueprintCreate,
         Self::BlueprintStart,
         Self::BlueprintClose,
@@ -253,6 +366,76 @@ impl HostOperation {
         Self::EffectFireEmitterExtinguish,
         Self::EffectFireEmitterBurstFuel,
         Self::EffectFireEmitterClearOverrides,
+        Self::EffectGetParticleSystemName,
+        Self::EffectGetParticleSystemEnabled,
+        Self::EffectGetParticleSystemTimeScale,
+        Self::EffectGetParticleSystemWind,
+        Self::EffectGetParticleSystemEmitterCount,
+        Self::EffectGetParticleSystemOverridden,
+        Self::EffectGetEmitterName,
+        Self::EffectGetEmitterEnabled,
+        Self::EffectGetEmitterRate,
+        Self::EffectGetEmitterSize,
+        Self::EffectGetEmitterTint,
+        Self::EffectGetEmitterVelocity,
+        Self::EffectGetEmitterOverridden,
+        Self::EffectGetEmitterPosition,
+        Self::EffectSetEmitterPosition,
+        Self::EffectGetEmitterScale,
+        Self::EffectSetEmitterScale,
+        Self::EffectGetEmitterAcceleration,
+        Self::EffectSetEmitterAcceleration,
+        Self::EffectGetEmitterConeDegrees,
+        Self::EffectSetEmitterConeDegrees,
+        Self::EffectGetEmitterPathRadius,
+        Self::EffectSetEmitterPathRadius,
+        Self::EffectGetEmitterFriction,
+        Self::EffectSetEmitterFriction,
+        Self::EffectGetEmitterRestitution,
+        Self::EffectSetEmitterRestitution,
+        Self::EffectGetEmitterCollisionResponse,
+        Self::EffectSetEmitterCollisionResponse,
+        Self::EffectGetEmitterBurstCount,
+        Self::EffectGetEmitterIsPath,
+        Self::EffectGetEmitterSizeValue,
+        Self::EffectGetEmitterRotation,
+        Self::EffectSetEmitterRotation,
+        Self::EffectGetEmitterIntensity,
+        Self::EffectSetEmitterIntensity,
+        Self::EffectGetEmitterSpeed,
+        Self::EffectGetEmitterLifetime,
+        Self::EffectGetEmitterWindow,
+        Self::EffectGetEmitterBurst,
+        Self::EffectSampleEmitterAppearance,
+        Self::EffectSetFireSimulationHeatRate,
+        Self::EffectSetFireSimulationOpacity,
+        Self::EffectSetFireSimulationTemperature,
+        Self::EffectSetFireSimulationSootGlow,
+        Self::EffectSetFireSimulationScattering,
+        Self::EffectSetFireSimulationShadowDensity,
+        Self::EffectSetFireSimulationSmokeWeight,
+        Self::EffectSetFireSimulationDamping,
+        Self::EffectSetFireSimulationFuelEnabled,
+        Self::EffectSetFireSimulationIgnitionHeat,
+        Self::EffectSetFireSimulationBurnRate,
+        Self::EffectSetFireSimulationIlluminateScene,
+        Self::EffectSetFireEmitterPosition,
+        Self::EffectSetFireEmitterRotation,
+        Self::EffectSetFireEmitterRadius,
+        Self::EffectSetFireEmitterSize,
+        Self::EffectSetFireEmitterFlameRate,
+        Self::EffectGetFireSimulationState,
+        Self::EffectGetFireSimulationFlame,
+        Self::EffectGetFireSimulationSmoke,
+        Self::EffectGetFireSimulationMotion,
+        Self::EffectGetFireSimulationFuel,
+        Self::EffectGetFireSimulationLighting,
+        Self::EffectGetFireSimulationGrid,
+        Self::EffectGetFireSimulationRendering,
+        Self::EffectGetFireEmitterState,
+        Self::EffectGetFireEmitterShape,
+        Self::EffectGetFireEmitterEmission,
+        Self::EffectGetFireEmitterBurst,
     ];
     pub const fn is_plot(self) -> bool {
         matches!(
@@ -374,6 +557,80 @@ impl HostOperation {
             Self::EffectFireEmitterExtinguish => "effect.fire_emitter_extinguish",
             Self::EffectFireEmitterBurstFuel => "effect.fire_emitter_burst_fuel",
             Self::EffectFireEmitterClearOverrides => "effect.fire_emitter_clear_overrides",
+            Self::EffectGetParticleSystemName => "effect.get_particle_system_name",
+            Self::EffectGetParticleSystemEnabled => "effect.get_particle_system_enabled",
+            Self::EffectGetParticleSystemTimeScale => "effect.get_particle_system_time_scale",
+            Self::EffectGetParticleSystemWind => "effect.get_particle_system_wind",
+            Self::EffectGetParticleSystemEmitterCount => "effect.get_particle_system_emitter_count",
+            Self::EffectGetParticleSystemOverridden => "effect.get_particle_system_overridden",
+            Self::EffectGetEmitterName => "effect.get_emitter_name",
+            Self::EffectGetEmitterEnabled => "effect.get_emitter_enabled",
+            Self::EffectGetEmitterRate => "effect.get_emitter_rate",
+            Self::EffectGetEmitterSize => "effect.get_emitter_size",
+            Self::EffectGetEmitterTint => "effect.get_emitter_tint",
+            Self::EffectGetEmitterVelocity => "effect.get_emitter_velocity",
+            Self::EffectGetEmitterOverridden => "effect.get_emitter_overridden",
+            Self::EffectGetEmitterPosition => "effect.get_emitter_position",
+            Self::EffectSetEmitterPosition => "effect.set_emitter_position",
+            Self::EffectGetEmitterScale => "effect.get_emitter_scale",
+            Self::EffectSetEmitterScale => "effect.set_emitter_scale",
+            Self::EffectGetEmitterAcceleration => "effect.get_emitter_acceleration",
+            Self::EffectSetEmitterAcceleration => "effect.set_emitter_acceleration",
+            Self::EffectGetEmitterConeDegrees => "effect.get_emitter_cone_degrees",
+            Self::EffectSetEmitterConeDegrees => "effect.set_emitter_cone_degrees",
+            Self::EffectGetEmitterPathRadius => "effect.get_emitter_path_radius",
+            Self::EffectSetEmitterPathRadius => "effect.set_emitter_path_radius",
+            Self::EffectGetEmitterFriction => "effect.get_emitter_friction",
+            Self::EffectSetEmitterFriction => "effect.set_emitter_friction",
+            Self::EffectGetEmitterRestitution => "effect.get_emitter_restitution",
+            Self::EffectSetEmitterRestitution => "effect.set_emitter_restitution",
+            Self::EffectGetEmitterCollisionResponse => "effect.get_emitter_collision_response",
+            Self::EffectSetEmitterCollisionResponse => "effect.set_emitter_collision_response",
+            Self::EffectGetEmitterBurstCount => "effect.get_emitter_burst_count",
+            Self::EffectGetEmitterIsPath => "effect.get_emitter_is_path",
+            Self::EffectGetEmitterSizeValue => "effect.get_emitter_size_value",
+            Self::EffectGetEmitterRotation => "effect.get_emitter_rotation",
+            Self::EffectSetEmitterRotation => "effect.set_emitter_rotation",
+            Self::EffectGetEmitterIntensity => "effect.get_emitter_intensity",
+            Self::EffectSetEmitterIntensity => "effect.set_emitter_intensity",
+            Self::EffectGetEmitterSpeed => "effect.get_emitter_speed",
+            Self::EffectGetEmitterLifetime => "effect.get_emitter_lifetime",
+            Self::EffectGetEmitterWindow => "effect.get_emitter_window",
+            Self::EffectGetEmitterBurst => "effect.get_emitter_burst",
+            Self::EffectSampleEmitterAppearance => "effect.sample_emitter_appearance",
+            Self::EffectSetFireSimulationHeatRate => "effect.set_fire_simulation_heat_rate",
+            Self::EffectSetFireSimulationOpacity => "effect.set_fire_simulation_opacity",
+            Self::EffectSetFireSimulationTemperature => "effect.set_fire_simulation_temperature",
+            Self::EffectSetFireSimulationSootGlow => "effect.set_fire_simulation_soot_glow",
+            Self::EffectSetFireSimulationScattering => "effect.set_fire_simulation_scattering",
+            Self::EffectSetFireSimulationShadowDensity => {
+                "effect.set_fire_simulation_shadow_density"
+            }
+            Self::EffectSetFireSimulationSmokeWeight => "effect.set_fire_simulation_smoke_weight",
+            Self::EffectSetFireSimulationDamping => "effect.set_fire_simulation_damping",
+            Self::EffectSetFireSimulationFuelEnabled => "effect.set_fire_simulation_fuel_enabled",
+            Self::EffectSetFireSimulationIgnitionHeat => "effect.set_fire_simulation_ignition_heat",
+            Self::EffectSetFireSimulationBurnRate => "effect.set_fire_simulation_burn_rate",
+            Self::EffectSetFireSimulationIlluminateScene => {
+                "effect.set_fire_simulation_illuminate_scene"
+            }
+            Self::EffectSetFireEmitterPosition => "effect.set_fire_emitter_position",
+            Self::EffectSetFireEmitterRotation => "effect.set_fire_emitter_rotation",
+            Self::EffectSetFireEmitterRadius => "effect.set_fire_emitter_radius",
+            Self::EffectSetFireEmitterSize => "effect.set_fire_emitter_size",
+            Self::EffectSetFireEmitterFlameRate => "effect.set_fire_emitter_flame_rate",
+            Self::EffectGetFireSimulationState => "effect.get_fire_simulation_state",
+            Self::EffectGetFireSimulationFlame => "effect.get_fire_simulation_flame",
+            Self::EffectGetFireSimulationSmoke => "effect.get_fire_simulation_smoke",
+            Self::EffectGetFireSimulationMotion => "effect.get_fire_simulation_motion",
+            Self::EffectGetFireSimulationFuel => "effect.get_fire_simulation_fuel",
+            Self::EffectGetFireSimulationLighting => "effect.get_fire_simulation_lighting",
+            Self::EffectGetFireSimulationGrid => "effect.get_fire_simulation_grid",
+            Self::EffectGetFireSimulationRendering => "effect.get_fire_simulation_rendering",
+            Self::EffectGetFireEmitterState => "effect.get_fire_emitter_state",
+            Self::EffectGetFireEmitterShape => "effect.get_fire_emitter_shape",
+            Self::EffectGetFireEmitterEmission => "effect.get_fire_emitter_emission",
+            Self::EffectGetFireEmitterBurst => "effect.get_fire_emitter_burst",
         }
     }
 }

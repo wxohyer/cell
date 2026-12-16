@@ -9,7 +9,7 @@ impl HostCatalogSource for BuiltinHostCatalog {
     fn identity(&self) -> HostCatalogIdentity<'_> {
         HostCatalogIdentity {
             namespace: "cell.host.builtin",
-            generation: 3,
+            generation: 4,
             schema: 1,
             rules: 1,
         }
@@ -496,7 +496,7 @@ fn operation_view(
         EffectSetFireSimulationFlameColor | EffectSetFireSimulationSmokeColor => (
             &[
                 effect_fire_simulation(),
-                param("value", Existing(&ValueType::Vector), None),
+                param("value", Existing(&ValueType::Color), None),
             ],
             &[],
         ),
@@ -550,6 +550,286 @@ fn operation_view(
                 param("amount", Existing(&ValueType::Float), None),
             ],
             &[],
+        ),
+        EffectGetParticleSystemName => (
+            &[effect_particle_system()],
+            &[param("value", Existing(&ValueType::Text), None)],
+        ),
+        EffectGetParticleSystemEnabled | EffectGetParticleSystemOverridden => (
+            &[effect_particle_system()],
+            &[param("value", Existing(&ValueType::Bool), None)],
+        ),
+        EffectGetParticleSystemTimeScale => (
+            &[effect_particle_system()],
+            &[param("value", Existing(&ValueType::Float), None)],
+        ),
+        EffectGetParticleSystemWind => (
+            &[effect_particle_system()],
+            &[param("value", Existing(&ValueType::Vector), None)],
+        ),
+        EffectGetParticleSystemEmitterCount => (
+            &[effect_particle_system()],
+            &[param("value", Existing(&ValueType::Int), None)],
+        ),
+        EffectGetEmitterName => (
+            &[effect_emitter()],
+            &[param("value", Existing(&ValueType::Text), None)],
+        ),
+        EffectGetEmitterEnabled | EffectGetEmitterOverridden | EffectGetEmitterIsPath => (
+            &[effect_emitter()],
+            &[param("value", Existing(&ValueType::Bool), None)],
+        ),
+        EffectGetEmitterRate
+        | EffectGetEmitterSize
+        | EffectGetEmitterConeDegrees
+        | EffectGetEmitterPathRadius
+        | EffectGetEmitterFriction
+        | EffectGetEmitterRestitution
+        | EffectGetEmitterSizeValue
+        | EffectGetEmitterIntensity => (
+            &[effect_emitter()],
+            &[param("value", Existing(&ValueType::Float), None)],
+        ),
+        EffectGetEmitterTint => (
+            &[effect_emitter()],
+            &[param("value", Existing(&ValueType::Color), None)],
+        ),
+        EffectGetEmitterVelocity
+        | EffectGetEmitterPosition
+        | EffectGetEmitterScale
+        | EffectGetEmitterAcceleration
+        | EffectGetEmitterRotation => (
+            &[effect_emitter()],
+            &[param("value", Existing(&ValueType::Vector), None)],
+        ),
+        EffectSetEmitterPosition
+        | EffectSetEmitterScale
+        | EffectSetEmitterAcceleration
+        | EffectSetEmitterRotation => (
+            &[
+                effect_emitter(),
+                param("value", Existing(&ValueType::Vector), None),
+            ],
+            &[],
+        ),
+        EffectSetEmitterConeDegrees
+        | EffectSetEmitterPathRadius
+        | EffectSetEmitterFriction
+        | EffectSetEmitterRestitution
+        | EffectSetEmitterIntensity => (
+            &[
+                effect_emitter(),
+                param("value", Existing(&ValueType::Float), None),
+            ],
+            &[],
+        ),
+        EffectGetEmitterCollisionResponse | EffectGetEmitterBurstCount => (
+            &[effect_emitter()],
+            &[param("value", Existing(&ValueType::Int), None)],
+        ),
+        EffectSetEmitterCollisionResponse => (
+            &[
+                effect_emitter(),
+                param("value", Existing(&ValueType::Int), None),
+            ],
+            &[],
+        ),
+        EffectGetEmitterSpeed | EffectGetEmitterLifetime => (
+            &[effect_emitter()],
+            &[
+                param("min", Existing(&ValueType::Float), None),
+                param("max", Existing(&ValueType::Float), None),
+            ],
+        ),
+        EffectGetEmitterWindow => (
+            &[effect_emitter()],
+            &[
+                param("start", Existing(&ValueType::Float), None),
+                param("end", Existing(&ValueType::Float), None),
+            ],
+        ),
+        EffectGetEmitterBurst => (
+            &[
+                effect_emitter(),
+                param("index", Existing(&ValueType::Int), None),
+            ],
+            &[
+                param("seconds", Existing(&ValueType::Float), None),
+                param("count", Existing(&ValueType::Int), None),
+            ],
+        ),
+        EffectSampleEmitterAppearance => (
+            &[
+                effect_emitter(),
+                param("phase", Existing(&ValueType::Float), None),
+            ],
+            &[
+                param("size", Existing(&ValueType::Float), None),
+                param("color", Existing(&ValueType::Color), None),
+            ],
+        ),
+        EffectSetFireSimulationHeatRate
+        | EffectSetFireSimulationOpacity
+        | EffectSetFireSimulationTemperature
+        | EffectSetFireSimulationSootGlow
+        | EffectSetFireSimulationScattering
+        | EffectSetFireSimulationShadowDensity
+        | EffectSetFireSimulationSmokeWeight
+        | EffectSetFireSimulationDamping
+        | EffectSetFireSimulationIgnitionHeat
+        | EffectSetFireSimulationBurnRate => (
+            &[
+                effect_fire_simulation(),
+                param("value", Existing(&ValueType::Float), None),
+            ],
+            &[],
+        ),
+        EffectSetFireSimulationFuelEnabled | EffectSetFireSimulationIlluminateScene => (
+            &[
+                effect_fire_simulation(),
+                param("value", Existing(&ValueType::Bool), None),
+            ],
+            &[],
+        ),
+        EffectSetFireEmitterPosition | EffectSetFireEmitterRotation | EffectSetFireEmitterSize => (
+            &[
+                effect_fire_emitter(),
+                param("value", Existing(&ValueType::Vector), None),
+            ],
+            &[],
+        ),
+        EffectSetFireEmitterRadius | EffectSetFireEmitterFlameRate => (
+            &[
+                effect_fire_emitter(),
+                param("value", Existing(&ValueType::Float), None),
+            ],
+            &[],
+        ),
+        EffectGetFireSimulationState => (
+            &[effect_fire_simulation()],
+            &[
+                param("name", Existing(&ValueType::Text), None),
+                param("enabled", Existing(&ValueType::Bool), None),
+                param("wind", Existing(&ValueType::Vector), None),
+                param("overridden", Existing(&ValueType::Bool), None),
+                param("emitter_count", Existing(&ValueType::Int), None),
+            ],
+        ),
+        EffectGetFireSimulationFlame => (
+            &[effect_fire_simulation()],
+            &[
+                param("color", Existing(&ValueType::Color), None),
+                param("brightness", Existing(&ValueType::Float), None),
+                param("lifespan", Existing(&ValueType::Float), None),
+                param("heat_rate", Existing(&ValueType::Float), None),
+                param("smoke_rate", Existing(&ValueType::Float), None),
+                param("expansion_rate", Existing(&ValueType::Float), None),
+                param("cooling", Existing(&ValueType::Float), None),
+                param("opacity", Existing(&ValueType::Float), None),
+                param("temperature", Existing(&ValueType::Float), None),
+                param("soot_glow", Existing(&ValueType::Float), None),
+            ],
+        ),
+        EffectGetFireSimulationSmoke => (
+            &[effect_fire_simulation()],
+            &[
+                param("color", Existing(&ValueType::Color), None),
+                param("density", Existing(&ValueType::Float), None),
+                param("dissipation", Existing(&ValueType::Float), None),
+                param("scattering", Existing(&ValueType::Float), None),
+                param("shadow_density", Existing(&ValueType::Float), None),
+            ],
+        ),
+        EffectGetFireSimulationMotion => (
+            &[effect_fire_simulation()],
+            &[
+                param("buoyancy", Existing(&ValueType::Float), None),
+                param("smoke_weight", Existing(&ValueType::Float), None),
+                param("damping", Existing(&ValueType::Float), None),
+                param("vorticity", Existing(&ValueType::Float), None),
+            ],
+        ),
+        EffectGetFireSimulationFuel => (
+            &[effect_fire_simulation()],
+            &[
+                param("enabled", Existing(&ValueType::Bool), None),
+                param("ignition_heat", Existing(&ValueType::Float), None),
+                param("burn_rate", Existing(&ValueType::Float), None),
+            ],
+        ),
+        EffectGetFireSimulationLighting => (
+            &[effect_fire_simulation()],
+            &[
+                param("illuminate_scene", Existing(&ValueType::Bool), None),
+                param("intensity", Existing(&ValueType::Float), None),
+            ],
+        ),
+        EffectGetFireSimulationGrid => (
+            &[effect_fire_simulation()],
+            &[
+                param("voxel_size", Existing(&ValueType::Float), None),
+                param("brick_size", Existing(&ValueType::Int), None),
+                param("velocity_divisor", Existing(&ValueType::Int), None),
+                param("smoke_divisor", Existing(&ValueType::Int), None),
+                param("scalar_correction", Existing(&ValueType::Bool), None),
+                param("max_voxels", Existing(&ValueType::Int), None),
+                param("cutoff", Existing(&ValueType::Float), None),
+                param("ground", Existing(&ValueType::Bool), None),
+            ],
+        ),
+        EffectGetFireSimulationRendering => (
+            &[effect_fire_simulation()],
+            &[
+                param("lighting_divisor", Existing(&ValueType::Int), None),
+                param("filter", Existing(&ValueType::Text), None),
+                param("ray_steps", Existing(&ValueType::Int), None),
+                param("half_resolution", Existing(&ValueType::Bool), None),
+            ],
+        ),
+        EffectGetFireEmitterState => (
+            &[effect_fire_emitter()],
+            &[
+                param("name", Existing(&ValueType::Text), None),
+                param("enabled", Existing(&ValueType::Bool), None),
+                param("overridden", Existing(&ValueType::Bool), None),
+                param("burst_mode", Existing(&ValueType::Bool), None),
+                param("has_window", Existing(&ValueType::Bool), None),
+                param("start_tick", Existing(&ValueType::Int), None),
+                param("end_tick", Existing(&ValueType::Int), None),
+            ],
+        ),
+        EffectGetFireEmitterShape => (
+            &[effect_fire_emitter()],
+            &[
+                param("shape", Existing(&ValueType::Text), None),
+                param("position", Existing(&ValueType::Vector), None),
+                param("rotation", Existing(&ValueType::Vector), None),
+                param("radius", Existing(&ValueType::Float), None),
+                param("size", Existing(&ValueType::Vector), None),
+            ],
+        ),
+        EffectGetFireEmitterEmission => (
+            &[effect_fire_emitter()],
+            &[
+                param("flame", Existing(&ValueType::Float), None),
+                param("heat", Existing(&ValueType::Float), None),
+                param("smoke", Existing(&ValueType::Float), None),
+                param("fuel", Existing(&ValueType::Float), None),
+                param("velocity", Existing(&ValueType::Vector), None),
+            ],
+        ),
+        EffectGetFireEmitterBurst => (
+            &[effect_fire_emitter()],
+            &[
+                param("radius", Existing(&ValueType::Float), None),
+                param("flame", Existing(&ValueType::Float), None),
+                param("heat", Existing(&ValueType::Float), None),
+                param("smoke", Existing(&ValueType::Float), None),
+                param("fuel", Existing(&ValueType::Float), None),
+                param("outward_speed", Existing(&ValueType::Float), None),
+                param("variation_period", Existing(&ValueType::Float), None),
+                param("variation_strength", Existing(&ValueType::Float), None),
+            ],
         ),
         RuntimeLog => (&[param("value", Existing(&ValueType::Any), None)], &[]),
     };

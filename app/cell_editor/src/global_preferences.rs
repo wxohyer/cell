@@ -161,6 +161,7 @@ impl RenderQuality {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default)]
 pub(crate) struct GlobalPreferences {
     pub appearance: Appearance,
     pub native_accessibility: bool,
@@ -192,6 +193,16 @@ impl Default for GlobalPreferences {
 }
 
 impl GlobalPreferences {
+    // 只持久化覆盖项，未设置的字段继续跟随程序默认值。
+    fn encode_overrides(&self) -> serde_json::Result<String> {
+        let defaults = serde_json::to_value(Self::default())?;
+        let mut values = serde_json::to_value(self)?;
+        if let Some(fields) = values.as_object_mut() {
+            fields.retain(|key, value| defaults.get(key) != Some(value));
+        }
+        serde_json::to_string(&values)
+    }
+
     /// 性能诊断可在单次启动覆盖偏好，保留成对对照直绘与离屏的入口（桌面与 Web 共用）。
     pub(crate) fn ui_surface_cache_enabled(&self, startup_override: Option<&str>) -> bool {
         match startup_override {
@@ -235,7 +246,7 @@ impl GlobalPreferences {
     }
 
     fn write(&self, store: &dyn Storage) -> anyhow::Result<()> {
-        let bytes = serde_json::to_vec(self)?;
+        let bytes = self.encode_overrides()?.into_bytes();
         Ok(store.write_atomic(&Self::path(), &bytes, &OperationContext::default())?)
     }
 }
@@ -263,7 +274,7 @@ impl GlobalPreferences {
     }
 
     pub(crate) fn save(&self) -> anyhow::Result<()> {
-        let value = serde_json::to_string(self)?;
+        let value = self.encode_overrides()?;
         Self::storage()?
             .set_item(Self::STORAGE_KEY, &value)
             .map_err(|error| anyhow::anyhow!("无法写入浏览器偏好：{error:?}"))
@@ -273,6 +284,46 @@ impl GlobalPreferences {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_preferences_override_defaults_and_reset_independently() {
+        let store = cell_storage::MemoryStorage::default();
+        let path = GlobalPreferences::path();
+        let ctx = OperationContext::default();
+        let original =
+            br#"{"appearance":"dark","native_accessibility":false,"show_status_fps":true}"#;
+        store.write_atomic(&path, original, &ctx).unwrap();
+        let mut prefs = GlobalPreferences::read(&store).unwrap();
+        assert_eq!(
+            prefs,
+            GlobalPreferences {
+                appearance: Appearance::Dark,
+                native_accessibility: false,
+                show_status_fps: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(store.read(&path, &ctx).unwrap().as_slice(), original);
+        prefs.appearance = Appearance::Default;
+        prefs.render_quality = RenderQuality::Low;
+        prefs.write(&store).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_slice(&store.read(&path, &ctx).unwrap()).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "native_accessibility": false, "show_status_fps": true, "render_quality": "low"
+            })
+        );
+        assert_eq!(GlobalPreferences::read(&store).unwrap(), prefs);
+        assert_eq!(
+            GlobalPreferences::default().encode_overrides().unwrap(),
+            "{}"
+        );
+        assert!(
+            serde_json::from_str::<GlobalPreferences>(r#"{"render_quality":"invalid"}"#).is_err()
+        );
+    }
 
     #[test]
     fn fresh_preferences_hide_fps() {

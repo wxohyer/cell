@@ -701,7 +701,7 @@ impl ProjectDomainAdapter for EffectAdapter {
         let operation = request.operation.as_str();
         let prepare = || -> Result<ProjectDocumentPageChanges, ProjectCommandError> {
             // 共用内嵌定义的局部记录、正反 Diff 和分页更新。
-            if operation.starts_with("blueprint.")
+            if (operation.starts_with("blueprint.") || operation == "behavior.graph_actions")
                 && let AssetData::Effect(effect) = &source_state.document.base.data
                 && let Some(fast) = source_state.document.prepare_edit(
                     asset,
@@ -712,7 +712,10 @@ impl ProjectDomainAdapter for EffectAdapter {
                     request,
                     source,
                     4, // data.value adds two levels around attachment
-                    &EffectBehaviorHost { asset: Some(asset), effect },
+                    &EffectBehaviorHost {
+                        asset: Some(asset),
+                        effect,
+                    },
                     |document, encoded_upper| {
                         Arc::new(EffectWorking {
                             owner: asset,
@@ -1478,7 +1481,9 @@ mod author_tests {
 #[test]
 fn default_effect_fits_the_declared_creation_budget() {
     let bytes = default_effect_document().encode().unwrap();
-    let budget = EffectAdapter::new().initial_document_size_upper_bound().unwrap();
+    let budget = EffectAdapter::new()
+        .initial_document_size_upper_bound()
+        .unwrap();
     assert!(bytes.len() <= budget, "{} > {budget}", bytes.len());
     assert!(bytes.capacity() <= 2 * budget + 128);
     EffectAdapter::new().validate_document(&bytes).unwrap();

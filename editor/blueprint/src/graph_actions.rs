@@ -9,6 +9,7 @@ mod request_profile;
 pub use request_profile::{validate_raw_request_extent, validate_request_extent};
 #[path = "graph_actions/sequence.rs"]
 mod sequence;
+pub(crate) use sequence::prepare_graph_only;
 pub use sequence::{
     prepare_indexed, transition_sequence, validate_sequence, verifies_replayed_intent,
     verifies_replayed_intent_in_window,

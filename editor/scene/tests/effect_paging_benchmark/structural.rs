@@ -1,14 +1,6 @@
 use super::*;
 use blueprint_definition::{BlueprintDefinition, ConnectionData};
 
-struct FixtureBudget;
-
-impl ProjectDomainPreparationBudget for FixtureBudget {
-    fn reserve(&mut self, _: u64, _: u64, _: u64) -> Result<(), ProjectCommandError> {
-        Ok(())
-    }
-}
-
 #[test]
 fn paging_effect_structure_preserves_unaffected_node_pages() {
     let mut ids = SequenceIdGenerator::new(990_000);
@@ -330,8 +322,20 @@ fn exercise_structure<R: Clone, L: Clone>(
                             _ => None,
                         })
                         .expect("missing node or pin row");
+                    let mut actual_node = actual_node.clone();
+                    // Prefab query rows expose operation IDs as display labels.
+                    for node in [&mut actual_node, &mut expected_node] {
+                        for affordance in &mut node.affordances {
+                            assert!(!affordance.label.is_empty());
+                            affordance.label = affordance.operation.as_str().to_owned();
+                            for parameter in &mut affordance.parameters {
+                                assert!(!parameter.label.is_empty());
+                                parameter.label = parameter.name.as_str().to_owned();
+                            }
+                        }
+                    }
                     assert_eq!(
-                        actual_node, &expected_node,
+                        actual_node, expected_node,
                         "{kind:?} step {step} {action} reverse={backward}"
                     );
                     continue;

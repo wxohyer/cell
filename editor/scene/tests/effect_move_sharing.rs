@@ -202,13 +202,7 @@ fn verify_structural_sharing(
     use cell_semantics::{SemanticActionRequest, SemanticChange};
     use std::collections::BTreeMap;
 
-    struct Budget;
-    impl ProjectDomainPreparationBudget for Budget {
-        fn reserve(&mut self, _: u64, _: u64, _: u64) -> Result<(), ProjectCommandError> {
-            Ok(())
-        }
-    }
-    adapter.prepare_environment(&mut Budget).unwrap();
+    adapter.prepare_environment(&mut FixtureBudget).unwrap();
     let frozen = adapter.open_document_pages(asset, kind, &pages).unwrap();
     let initial = frozen.encode();
     let mut root = frozen.clone();

@@ -672,3 +672,146 @@ fn borrowed_sequence_profile_rejects_malformed_extent_before_alias_or_request_de
         serde_json::json!({"kind":"text","value":"wrong"});
     assert!(validate_raw_request_extent(&ambiguous).is_err());
 }
+
+#[test]
+fn inline_sequence_matches_full_alias_creation_and_reverses_in_dependency_order() {
+    use cell_semantics::SemanticChange;
+    let (asset, body, mut request, context) = setup();
+    request.arguments.insert(
+        key("behavior.actions"),
+        SemanticValue::List(valid_actions()),
+    );
+    let env = crate::BlueprintDefinitionEnvironment::default();
+    env.prepare(&mut Meter).unwrap();
+    let before = env
+        .open(asset, &serde_json::to_vec_pretty(&body.definition).unwrap())
+        .unwrap();
+    let full = run(asset, &body, &request, &context)
+        .unwrap()
+        .behavior
+        .unwrap();
+    let (result, next) =
+        author_identity::with_confirmed_behavior_ids(asset, 0, &request, &context, || {
+            before.prepare_inline_sequence(0, &request, &context)
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.materialize(), full.definition);
+    let keys = before.changed_record_keys(&result.delta).unwrap();
+    use crate::BlueprintDefinitionRecordKey as K;
+    assert_eq!(
+        keys.iter().filter(|key| matches!(key, K::Node(..))).count(),
+        3
+    );
+    assert_eq!(
+        keys.iter().filter(|key| matches!(key, K::Wire(..))).count(),
+        2
+    );
+    let counts = |diff: &cell_semantics::SemanticDiff| {
+        diff.changes
+            .iter()
+            .filter_map(|change| match change {
+                SemanticChange::PropertyChanged {
+                    property,
+                    before: Some(SemanticValue::Integer(a)),
+                    after: Some(SemanticValue::Integer(b)),
+                    ..
+                } if property.as_str() == "blueprint.node_count" => Some((*a, *b)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(counts(&result.diff), [(0, 1), (1, 2), (2, 3)]);
+    assert_eq!(counts(&result.reverse_diff), [(3, 2), (2, 1), (1, 0)]);
+    let reverse = &result.reverse_diff.changes;
+    let disconnect = reverse.iter().rposition(|change| matches!(change, SemanticChange::RelationRemoved { relation } if relation.kind.as_str() == "blueprint.connected_to")).unwrap();
+    let remove = reverse
+        .iter()
+        .position(|change| matches!(change, SemanticChange::NodeRemoved { .. }))
+        .unwrap();
+    assert!(disconnect < remove);
+    assert_eq!(
+        transition_sequence(&next, &result.delta, true)
+            .unwrap()
+            .materialize(),
+        body.definition
+    );
+}
+
+#[test]
+fn inline_sequence_existing_alias_net_noop_and_failed_tail_leave_source_intact() {
+    let (asset, body, mut request, context) = setup();
+    request.arguments.insert(
+        key("behavior.actions"),
+        SemanticValue::List(valid_actions()),
+    );
+    let source = run(asset, &body, &request, &context)
+        .unwrap()
+        .behavior
+        .unwrap();
+    let env = crate::BlueprintDefinitionEnvironment::default();
+    env.prepare(&mut Meter).unwrap();
+    let before = env
+        .open(
+            asset,
+            &serde_json::to_vec_pretty(&source.definition).unwrap(),
+        )
+        .unwrap();
+    let graph = parse_graph_target(&request.target).unwrap().1;
+    let node = &source
+        .definition
+        .graph(source.definition.main_event_graph.unwrap())
+        .unwrap()
+        .nodes[0];
+    let rename = |title: &str| {
+        step(
+            "blueprint.property_set",
+            obj([
+                ("blueprint.property_name", txt("blueprint.title")),
+                ("blueprint.property_value", txt(title)),
+            ]),
+            Some(alias("existing", None)),
+            None,
+        )
+    };
+    request.arguments.insert(
+        key("behavior.aliases"),
+        SemanticValue::List(vec![obj([
+            ("behavior.alias", txt("existing")),
+            (
+                "behavior.reference",
+                SemanticValue::Reference(Box::new(node_semantic_ref(
+                    asset.into_raw(),
+                    graph,
+                    node.id,
+                ))),
+            ),
+        ])]),
+    );
+    let apply = |request: &SemanticActionRequest| {
+        author_identity::with_confirmed_behavior_ids(asset, 0, request, &context, || {
+            before.prepare_inline_sequence(0, request, &context)
+        })
+    };
+    request.arguments.insert(
+        key("behavior.actions"),
+        SemanticValue::List(vec![rename("temporary"), rename(&node.title)]),
+    );
+    let (result, next) = apply(&request).unwrap().unwrap();
+    assert!(result.diff.changes.is_empty() && result.reverse_diff.changes.is_empty());
+    assert_eq!(next.materialize(), source.definition);
+    request.arguments.insert(
+        key("behavior.actions"),
+        SemanticValue::List(vec![
+            rename("temporary"),
+            step(
+                "blueprint.pin_disconnect",
+                obj([]),
+                Some(alias("existing", Some(999))),
+                None,
+            ),
+        ]),
+    );
+    assert!(apply(&request).is_err());
+    assert_eq!(before.materialize(), source.definition);
+}

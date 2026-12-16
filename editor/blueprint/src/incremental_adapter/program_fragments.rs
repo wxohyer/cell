@@ -222,14 +222,14 @@ impl BlueprintWorkingDefinition {
                     subset.presentation.nodes.insert(id, row.clone());
                 }
             }
-            subset.connections.extend(
-                graph
-                    .connections_iter()
-                    .filter(|edge| {
-                        selected.contains(&edge.from_node) && selected.contains(&edge.to_node)
-                    })
-                    .cloned(),
-            );
+            let GraphTarget::Definition { graph, .. } = target;
+            subset.connections = self
+                .state
+                .wires
+                .as_ref()
+                .ok_or_else(|| invalid("missing fragment wire index"))?
+                .graph(graph)
+                .internal_connections(&subset.nodes, &selected);
             crate::fragment::confirmed_duplicate(&subset, offset, single)?
         };
         Ok((target, data))

@@ -1,5 +1,4 @@
-//! Frozen host shell plus an indexed inline definition. Small attachments and
-//! unprepared adapter calls retain the lightweight presentation overlay.
+//! Frozen host shell plus an indexed inline definition. Unprepared adapter calls retain the lightweight presentation overlay.
 use super::*;
 use blueprint_definition::author_collections::PersistentAuthorMap;
 use cell_3d::{
@@ -19,8 +18,8 @@ use std::{
 pub(super) type Positions = PersistentAuthorMap<(GraphId, NodeId), NodePresentation>;
 
 pub(crate) trait Host: Clone {
-    type Resource: Serialize + Clone;
-    type Local: Serialize + Clone;
+    type Resource: Serialize + DeserializeOwned + Clone;
+    type Local: Serialize + DeserializeOwned + Clone;
     fn attachment(&self) -> Option<&BehaviorAttachment<Self::Resource, Self::Local>>;
     fn definition_mut(&mut self) -> Option<&mut BlueprintDefinition>;
 }
@@ -60,7 +59,10 @@ impl Host for AssetDocument {
 pub(crate) struct Document<T> {
     pub(crate) base: Arc<T>,
     positions: Positions,
-    indexed: Option<(blueprint_editor::BlueprintWorkingDefinition, usize)>,
+    indexed: Option<(
+        blueprint_editor::BlueprintWorkingDefinition,
+        blueprint_editor::InlineGraphSize,
+    )>,
     // Only the borrowed component API requires a projection tied to this root.
     component: OnceLock<T>,
 }
@@ -92,22 +94,16 @@ impl<T: Host> Document<T> {
         // install an index after the owning adapter has prepared its environment.
         // Hosts may also admit a larger document than the component codec.
         let indexed = base.definition_mut().and_then(|definition| {
-            let count = definition
-                .graphs
-                .iter()
-                .map(|graph| graph.data.nodes.len())
-                .sum();
-            if count <= EMBEDDED_BLUEPRINT_PAGE_NODE_THRESHOLD
-                || environment.semantic_registry().is_err()
-            {
+            if environment.semantic_registry().is_err() {
                 return None;
             }
+            let size = blueprint_editor::InlineGraphSize::measure(definition);
             let bytes = serde_json::to_vec_pretty(definition).ok()?;
             let root = environment.open(asset, &bytes).ok()?;
             // The typed index owns the graph bodies, including authored order.
             // Keep only the host and declaration shell for binding checks.
             definition.graphs = Vec::new();
-            Some((root, count))
+            Some((root, size))
         });
         Self {
             base: Arc::new(base),
@@ -168,7 +164,7 @@ impl<T: Host> Document<T> {
         let Some(definition) = attachment.inline_definition() else {
             return Ok(None);
         };
-        if let Some((indexed, count)) = &self.indexed {
+        if let Some((indexed, size)) = &self.indexed {
             let Some(context) = blueprint_editor::behavior::author_identity::current_context()
             else {
                 return Ok(None);
@@ -176,7 +172,11 @@ impl<T: Host> Document<T> {
             let start = pages
                 .groups
                 .partition_point(|page| page.role <= layout.inventory_role);
-            if start == 0 || pages.groups[start - 1].role != layout.inventory_role {
+            if start == 0
+                || !(pages.groups[start - 1].role == layout.inventory_role
+                    || (start == pages.groups.len()
+                        && pages.groups[start - 1].role == layout.attachment_role))
+            {
                 return Err(invalid("missing inline graph inventory"));
             }
             let native = ProjectDocumentPages {
@@ -192,31 +192,108 @@ impl<T: Host> Document<T> {
                 host,
                 encoded_len,
                 extra_indent,
-                *count,
+                *size,
             )?
             else {
                 return Ok(None);
             };
-            if edit.node_count <= EMBEDDED_BLUEPRINT_PAGE_NODE_THRESHOLD {
-                return Ok(None);
-            }
             if edit.encoded_len > layout.max_body {
                 return Err(ProjectCommandError::new(
                     ProjectErrorCode::BudgetExceeded,
                     "canonical host exceeds body limit",
                 ));
             }
-            let candidate = if edit.splices.is_empty() {
-                source.clone()
+            if edit.rebuild_attachment {
+                let insert = if edit.size.compact(EMBEDDED_BLUEPRINT_PAGE_NODE_THRESHOLD) {
+                    let next = BehaviorAttachment {
+                        slot_id: attachment.slot_id,
+                        source: BehaviorSource::Inline {
+                            definition: Box::new(edit.definition.materialize()),
+                        },
+                        slot: attachment.slot.clone(),
+                    };
+                    vec![encode_unkeyed(
+                        asset,
+                        layout,
+                        layout.attachment_role,
+                        &next,
+                    )?]
+                } else {
+                    let (order, mut parts) = edit.definition.initial_inline_pages()?;
+                    let mut shell = definition.clone_without_graphs();
+                    shell.events = edit.definition.events().cloned().collect();
+                    shell.handlers = edit.definition.handlers().cloned().collect();
+                    let inventory = GraphInventory {
+                        attachment: BehaviorAttachment {
+                            slot_id: attachment.slot_id,
+                            source: BehaviorSource::Inline {
+                                definition: Box::new(shell),
+                            },
+                            slot: attachment.slot.clone(),
+                        },
+                        order,
+                    };
+                    for page in &mut parts {
+                        page.role += layout.graph_role_offset;
+                    }
+                    parts.insert(
+                        0,
+                        encode_unkeyed(asset, layout, layout.inventory_role, &inventory)?,
+                    );
+                    parts
+                };
+                edit.splices.push(ProjectDocumentPageSplice {
+                    start: start - 1,
+                    remove: 1,
+                    insert,
+                });
             } else {
-                // Retain original splice offsets; validate the aggregate host
-                // extent with shared page handles, never decoded page bodies.
-                let mut updated = pages.clone();
-                for splice in edit.splices.iter_mut().rev() {
+                for splice in &mut edit.splices {
                     splice.start += start;
                     for group in &mut splice.insert {
                         group.role += layout.graph_role_offset;
                     }
+                }
+                if edit.inventory_changed {
+                    let mut inventory: GraphInventory<T::Resource, T::Local> = decode_unkeyed(
+                        asset,
+                        layout,
+                        layout.inventory_role,
+                        &pages.groups[start - 1],
+                    )?;
+                    let shell = inventory
+                        .attachment
+                        .inline_definition_mut()
+                        .ok_or_else(|| invalid("missing inline inventory definition"))?;
+                    if shell.id != indexed.id()
+                        || !shell.events.iter().eq(indexed.events())
+                        || !shell.handlers.iter().eq(indexed.handlers())
+                    {
+                        return Err(invalid("event inventory differs from accepted definition"));
+                    }
+                    shell.events = edit.definition.events().cloned().collect();
+                    shell.handlers = edit.definition.handlers().cloned().collect();
+                    edit.splices.insert(
+                        0,
+                        ProjectDocumentPageSplice {
+                            start: start - 1,
+                            remove: 1,
+                            insert: vec![encode_unkeyed(
+                                asset,
+                                layout,
+                                layout.inventory_role,
+                                &inventory,
+                            )?],
+                        },
+                    );
+                }
+            }
+            let candidate = if edit.splices.is_empty() {
+                source.clone()
+            } else {
+                // Splices have original offsets, including the inventory.
+                let mut updated = pages.clone();
+                for splice in edit.splices.iter().rev() {
                     updated.groups.splice(
                         splice.start..splice.start + splice.remove,
                         splice.insert.iter().cloned(),
@@ -227,7 +304,7 @@ impl<T: Host> Document<T> {
                     Self {
                         base: self.base.clone(),
                         positions: Positions::default(),
-                        indexed: Some((edit.definition, edit.node_count)),
+                        indexed: Some((edit.definition, edit.size)),
                         component: OnceLock::new(),
                     },
                     edit.encoded_len,

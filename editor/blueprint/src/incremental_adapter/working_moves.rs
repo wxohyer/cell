@@ -485,20 +485,38 @@ impl Working {
                 layouts.nodes.insert(*id, effective(row));
             }
         }
-        let edges = match &self.wires {
-            Some(wires) => wire_state::ConnectionsIter::Program(wires.graph(graph).connections()),
-            None => wire_state::ConnectionsIter::Other(
-                self.base
+        let layouts = match &self.wires {
+            Some(wires) if !all => {
+                // The layout reducer consumes a set of internal endpoint pairs.
+                let state = wires.graph(graph);
+                let pins = selected.iter().flat_map(|id| {
+                    members
+                        .get(id)
+                        .expect("checked layout node")
+                        .node
+                        .pins
+                        .iter()
+                        .map(move |pin| (*id, *pin))
+                });
+                let edges = state.selection_edges(pins).map(|link| &link.edge);
+                organization::reduce_presentation(layouts, edges, &operation)
+            }
+            Some(wires) => organization::reduce_presentation(
+                layouts,
+                wires.graph(graph).connections(),
+                &operation,
+            ),
+            None => {
+                let data = self
+                    .base
                     .document
                     .definition()
                     .graph(graph)
-                    .ok_or_else(|| invalid("organization graph absent"))?
-                    .connections
-                    .iter(),
-            ),
-        };
-        let layouts = organization::reduce_presentation(layouts, edges, &operation)
-            .map_err(|error| invalid(error.to_string()))?;
+                    .ok_or_else(|| invalid("organization graph absent"))?;
+                organization::reduce_presentation(layouts, data.connections.iter(), &operation)
+            }
+        }
+        .map_err(|error| invalid(error.to_string()))?;
         let mut nodes = Vec::new();
         let mut positions = Vec::new();
         for (id, after) in layouts.nodes {

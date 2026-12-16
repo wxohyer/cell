@@ -380,3 +380,41 @@ fn removal_upper_covers_deep_successor_and_cascading_rebalances() {
         }
     }
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn changed_keys_skip_shared_subtrees_across_rotations() {
+    static COMPARISONS: AtomicUsize = AtomicUsize::new(0);
+    #[derive(Clone, Eq, PartialEq)]
+    struct Key(u32);
+    impl Ord for Key {
+        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+            COMPARISONS.fetch_add(1, Ordering::Relaxed);
+            self.0.cmp(&other.0)
+        }
+    }
+    impl PartialOrd for Key {
+        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+    let mut before = PersistentAuthorMap::default();
+    for i in 0..4096 {
+        before = before.inserted(Key(i), i).0;
+    }
+    let mut after = before.removed(&Key(2047)).0;
+    // Equal payload in a fresh allocation is still a candidate for the caller.
+    after = after.inserted(Key(50), 50).0;
+    after = after.inserted(Key(4096), 4096).0;
+    after = after.inserted(Key(4097), 4097).0;
+    COMPARISONS.store(0, Ordering::Relaxed);
+    before.visit_changed_keys(&before, |_| panic!("shared root"));
+    assert_eq!(COMPARISONS.load(Ordering::Relaxed), 0);
+    for (a, b) in [(&before, &after), (&after, &before)] {
+        let mut seen = Vec::new();
+        a.visit_changed_keys(b, |key| seen.push(key.0));
+        seen.sort_unstable();
+        assert_eq!(seen, [50, 2047, 4096, 4097]);
+        assert!(COMPARISONS.swap(0, Ordering::Relaxed) < 2048);
+    }
+}

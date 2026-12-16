@@ -85,20 +85,12 @@ fn attachment_schema_ref() -> &'static ProjectDomainSchema {
     crate::schema_environment::schema(crate::action_schema_source::ActionSchemaFlavor::Attachment)
 }
 
-/// Parse a paged inline move using the same schema and scoped references as
-/// ordinary authoring. The caller still checks membership against its own graph.
-pub fn attachment_move_rows(
-    asset: db::AssetId,
+pub(crate) fn validate_paged_attachment_request(
     revision: u64,
     request: &SemanticActionRequest,
-) -> Result<(GraphTarget, impl Iterator<Item = (SemanticRef, [f64; 2])>), ProjectCommandError> {
-    if request.dry_run
-        || !matches!(
-            request.operation.as_str(),
-            "blueprint.node_move" | "blueprint.nodes_move"
-        )
-    {
-        return Err(fail("expected a confirmed attachment move"));
+) -> Result<(), ProjectCommandError> {
+    if request.dry_run {
+        return Err(fail("expected a confirmed attachment request"));
     }
     cell_project::validate_domain_request(attachment_schema_ref(), request)?;
     if request.expected_revision != Some(revision) {
@@ -113,6 +105,23 @@ pub fn attachment_move_rows(
             "owner revision exhausted",
         )
     })?;
+    Ok(())
+}
+
+/// Parse a paged inline move using the same schema and scoped references as
+/// ordinary authoring. The caller still checks membership against its own graph.
+pub fn attachment_move_rows(
+    asset: db::AssetId,
+    revision: u64,
+    request: &SemanticActionRequest,
+) -> Result<(GraphTarget, impl Iterator<Item = (SemanticRef, [f64; 2])>), ProjectCommandError> {
+    if !matches!(
+        request.operation.as_str(),
+        "blueprint.node_move" | "blueprint.nodes_move"
+    ) {
+        return Err(fail("expected a confirmed attachment move"));
+    }
+    validate_paged_attachment_request(revision, request)?;
     let (_, graph, targets, points) =
         crate::program_adapter::incremental::requested_move_rows(asset, request)?;
     Ok((graph, targets.into_iter().zip(points)))

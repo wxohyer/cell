@@ -31,8 +31,9 @@ use std::{
 
 mod graph_updates;
 mod inline;
-pub use inline::InlineGraphEdit;
+mod topology;
 pub use graph_updates::update_definition_graph_pages;
+pub use inline::{InlineGraphEdit, InlineGraphSize};
 
 type Result<T> = std::result::Result<T, ProjectCommandError>;
 type Environment = incremental::node_budget::domain_environment::PreparedEnvironment;
@@ -449,6 +450,7 @@ pub fn encode_definition_graph_pages(
     previous_node_ends: &[[u8; 16]],
 ) -> Result<Vec<ProjectDocumentPageGroup>> {
     let mut groups = Vec::new();
+    let mut records = topology::Edits::default();
     graphs.sort_unstable_by_key(|graph| graph.id);
     let mut rows = Vec::new();
     for graph in &mut graphs {
@@ -465,8 +467,10 @@ pub fn encode_definition_graph_pages(
                 presentation: appearance,
             });
         }
-        let key = graph.id.to_bytes();
-        groups.push(group(asset, GRAPH, key, key, graph)?);
+        if topology::large(graph) {
+            records.collect(graph, false)?;
+        }
+        groups.push(topology::header(asset, graph)?);
     }
     rows.sort_unstable_by_key(|row| row.node.id);
     // Keep established node ranges stable while coalescing tiny shards (< 8 nodes)
@@ -499,6 +503,9 @@ pub fn encode_definition_graph_pages(
     for range in merged {
         groups.extend(encode_nodes(asset, range.into_iter().map(borrow))?);
     }
+    let mut splices = vec![];
+    records.splice(asset, &[], &mut splices)?;
+    groups.extend(splices.into_iter().flat_map(|splice| splice.insert));
     Ok(groups)
 }
 
@@ -585,13 +592,14 @@ fn decode_graph_pages_with_order(
     let mut next_ordinals = BTreeMap::new();
     let mut graphs = BTreeMap::<_, (GraphDefinition, Vec<OwnedNodeRow>)>::new();
     let mut node_count = 0;
+    let mut reader = topology::Reader::default();
     for group in groups {
         match group.role {
             GRAPH => {
                 if graphs.len() >= limits.graphs {
                     return Err(budget("Program graph page count exceeds definition limit"));
                 }
-                let graph: GraphDefinition = decode_group(asset, group)?;
+                let graph = reader.header(asset, group)?;
                 let key = graph.id.to_bytes();
                 if (group.first, group.last) != (key, key)
                     || !graph.data.nodes.is_empty()
@@ -616,6 +624,7 @@ fn decode_graph_pages_with_order(
                     nodes.push(row);
                 }
             }
+            topology::ROLE => reader.page(asset, group, &mut graphs)?,
             _ => return Err(invalid("unknown Program page role")),
         }
     }
@@ -623,6 +632,7 @@ fn decode_graph_pages_with_order(
         let (mut graph, mut rows) = graphs
             .remove(&id)
             .ok_or_else(|| invalid("missing or repeated Program graph in declaration order"))?;
+        reader.finish(&mut graph)?;
         rows.sort_unstable_by_key(|row| row.ordinal);
         let mut next_ordinal = 0;
         for row in rows {
@@ -832,6 +842,7 @@ pub(crate) fn prepare(
         )?;
     }
     let mut next_ordinals = Arc::clone(&root.next_ordinals);
+    let mut topology = topology::Edits::default();
     let mut edited_nodes = Vec::new();
     for (target, footprint) in footprint.graphs {
         let before = current
@@ -841,7 +852,14 @@ pub(crate) fn prepare(
             .graph(target)
             .ok_or_else(|| invalid("prepared Program graph is missing"))?;
         if footprint.topology {
-            edit_graph(asset, pages, Some(&before), Some(&after), &mut splices)?;
+            edit_graph(
+                asset,
+                pages,
+                Some(&before),
+                Some(&after),
+                &mut topology,
+                &mut splices,
+            )?;
         }
         let GraphTarget::Definition { graph, .. } = target;
         let ordinal = *root
@@ -872,6 +890,7 @@ pub(crate) fn prepare(
         });
     }
     edit_nodes(asset, pages, &edited_nodes, &mut splices)?;
+    topology.splice(asset, &pages.groups, &mut splices)?;
     if splices.is_empty() {
         if !result.diff.changes.is_empty() || !result.reverse_diff.changes.is_empty() {
             return Err(invalid(
@@ -945,7 +964,15 @@ fn prepare_function(
         },
         &mut splices,
     )?;
-    edit_graph(asset, pages, before.as_ref(), after.as_ref(), &mut splices)?;
+    let mut topology = topology::Edits::default();
+    edit_graph(
+        asset,
+        pages,
+        before.as_ref(),
+        after.as_ref(),
+        &mut topology,
+        &mut splices,
+    )?;
     edit_nodes(
         asset,
         pages,
@@ -957,6 +984,7 @@ fn prepare_function(
         }],
         &mut splices,
     )?;
+    topology.splice(asset, &pages.groups, &mut splices)?;
     let candidate = Arc::new(Working {
         attachment,
         original_slot_bytes: root.original_slot_bytes,
@@ -988,6 +1016,7 @@ fn edit_graph(
     pages: &ProjectDocumentPages,
     before: Option<&BlueprintWorkingGraph>,
     after: Option<&BlueprintWorkingGraph>,
+    topology: &mut topology::Edits,
     splices: &mut Vec<ProjectDocumentPageSplice>,
 ) -> Result<()> {
     let GraphTarget::Definition { graph, .. } = before
@@ -1002,11 +1031,20 @@ fn edit_graph(
         .groups
         .get(start)
         .filter(|group| (group.role, group.first, group.last) == (GRAPH, key, key));
-    let prior = before.map(|graph| graph_group(asset, graph)).transpose()?;
+    let was_split = old
+        .map(|page| topology::is_split(asset, page))
+        .transpose()?
+        .unwrap_or(false);
+    let prior = before
+        .map(|graph| topology::working_header(asset, graph, was_split))
+        .transpose()?;
     if prior.as_ref().map(|group| &group.chunks) != old.map(|group| &group.chunks) {
         return Err(invalid("Program graph topology differs from author state"));
     }
-    let edited = after.map(|graph| graph_group(asset, graph)).transpose()?;
+    topology.working(before, after, was_split)?;
+    let edited = after
+        .map(|graph| topology::working_header(asset, graph, topology::keep_split(graph, was_split)))
+        .transpose()?;
     if edited.as_ref().map(|group| &group.chunks) != old.map(|group| &group.chunks) {
         splices.push(ProjectDocumentPageSplice {
             start,
@@ -1391,7 +1429,14 @@ fn edit_nodes(
 
 fn graph_group(asset: AssetId, graph: &BlueprintWorkingGraph) -> Result<ProjectDocumentPageGroup> {
     let GraphTarget::Definition { graph: id, .. } = graph.target();
-    let page = GraphDefinition {
+    let page = working_topology(graph);
+    let key = id.to_bytes();
+    group(asset, GRAPH, key, key, &page)
+}
+
+fn working_topology(graph: &BlueprintWorkingGraph) -> GraphDefinition {
+    let GraphTarget::Definition { graph: id, .. } = graph.target();
+    GraphDefinition {
         id,
         name: graph.name().into(),
         locals: graph.locals_iter().cloned().collect(),
@@ -1418,9 +1463,7 @@ fn graph_group(asset: AssetId, graph: &BlueprintWorkingGraph) -> Result<ProjectD
                     .collect(),
             },
         },
-    };
-    let key = id.to_bytes();
-    group(asset, GRAPH, key, key, &page)
+    }
 }
 
 fn borrow(row: &OwnedNodeRow) -> BorrowedNodeRow<'_> {

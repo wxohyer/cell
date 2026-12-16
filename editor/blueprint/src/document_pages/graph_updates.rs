@@ -17,7 +17,10 @@ pub fn update_definition_graph_pages(
     let old = index_graphs(before)?;
     let new = index_graphs(after)?;
     let (topology, nodes) = pages.split_at(pages.partition_point(|p| p.role == GRAPH));
-    if topology.len() != old.len()
+    let (nodes, records) = nodes.split_at(nodes.partition_point(|p| p.role == NODE));
+    let mut changes = topology::Edits::default();
+    if records.iter().any(|p| p.role != topology::ROLE)
+        || topology.len() != old.len()
         || topology
             .iter()
             .zip(old.keys())
@@ -36,17 +39,31 @@ pub fn update_definition_graph_pages(
         if next.is_some_and(|next| graph.same_author_topology(next)) {
             result.push(page.clone());
         } else {
-            if topology_group(asset, graph)?.chunks != page.chunks {
+            let split = topology::is_split(asset, page)?;
+            let prior = if split {
+                changes.collect(graph, true)?;
+                topology::header_with_layout(asset, graph, true)?
+            } else {
+                topology_group(asset, graph)?
+            };
+            if prior.chunks != page.chunks {
                 return Err(invalid("inline graph topology differs from author state"));
             }
             if let Some(next) = next {
-                result.push(topology_group(asset, next)?);
+                let keep = topology::large(next) || (split && topology::count(&next.data) != 0);
+                if keep {
+                    changes.collect(next, false)?;
+                }
+                result.push(topology::header_with_layout(asset, next, keep)?);
             }
         }
         updates.compare_graph(asset, Some(graph), next)?;
     }
     for graph in new.values().filter(|g| !old.contains_key(&g.id)) {
-        result.push(topology_group(asset, graph)?);
+        if topology::large(graph) {
+            changes.collect(graph, false)?;
+        }
+        result.push(topology::header(asset, graph)?);
         updates.compare_graph(asset, None, Some(graph))?;
     }
     result.sort_unstable_by_key(|p| p.first);
@@ -59,6 +76,15 @@ pub fn update_definition_graph_pages(
         cursor = splice.start + splice.remove;
     }
     result.extend_from_slice(&nodes[cursor..]);
+    let mut splices = Vec::new();
+    changes.splice(asset, records, &mut splices)?;
+    let mut cursor = 0;
+    for splice in splices {
+        result.extend_from_slice(&records[cursor..splice.start]);
+        result.extend(splice.insert);
+        cursor = splice.start + splice.remove;
+    }
+    result.extend_from_slice(&records[cursor..]);
     Ok(result)
 }
 
@@ -77,23 +103,8 @@ fn index_graphs(graphs: &[GraphDefinition]) -> Result<BTreeMap<GraphId, &GraphDe
 }
 
 fn topology_group(asset: AssetId, graph: &GraphDefinition) -> Result<ProjectDocumentPageGroup> {
-    let presentation = &graph.data.presentation;
-    let topology = GraphDefinition {
-        id: graph.id,
-        name: graph.name.clone(),
-        locals: graph.locals.clone(),
-        data: GraphData {
-            nodes: Vec::new(),
-            connections: graph.data.connections.clone(),
-            presentation: GraphPresentation {
-                nodes: BTreeMap::new(),
-                comments: presentation.comments.clone(),
-                groups: presentation.groups.clone(),
-                group_pins: presentation.group_pins.clone(),
-                routes: presentation.routes.clone(),
-            },
-        },
-    };
+    let mut topology = topology::shell(graph);
+    topology.data = topology::compact_data(graph);
     let key = graph.id.to_bytes();
     group(asset, GRAPH, key, key, &topology)
 }

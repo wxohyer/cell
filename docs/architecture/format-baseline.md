@@ -8,6 +8,11 @@
 不提供兼容读取或离线转换。见[文档分区设计](document-scoped-project-storage.md)、
 [Bootstrap codec](../../db/src/document_storage.rs)和[分页 codec](../../project/src/document_storage_pages.rs)。
 
+独立 Program 及 Scene、Prefab、Effect 的内嵌图共用[蓝图拓扑页](../../editor/blueprint/src/document_pages/topology.rs)。
+v3 领域图头允许原有紧凑正文或带记录数的拆分图头。后者使用原生角色 4 的有序拓扑组，
+内嵌时沿用所属领域的角色偏移。导出的作者正文保持原结构。新读取器兼容原图头，
+仅识别整图页的旧版编辑器无法打开已写入拆分拓扑的文档。
+
 ### 旧领域迁移接口的退役边界
 
 历史 `ProjectDomainMigration`、`MigrateDomains`、最低 epoch 与旧 opt-in 已退出当前作者接口。

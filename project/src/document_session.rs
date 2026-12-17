@@ -163,6 +163,9 @@ pub enum ProjectDocumentSource {
 /// and compare revision to detect a changed selection between pages.
 pub struct ProjectDocumentList {
     pub assets: Vec<AssetRecord>,
+    // Do not expose a denied entry or any metadata about it. A complete
+    // ownership-dependent export must refuse a partial catalog instead.
+    pub has_inaccessible_assets: bool,
     pub next_after: Option<AssetId>,
     pub revision: ProjectRevision,
 }
@@ -290,6 +293,24 @@ pub trait ProjectDocumentSessionPort {
         &self,
         plan: ProjectPreparedCommand,
     ) -> ProjectSessionFuture<'_, ProjectCommandResult>;
+    /// Resolve a portable package with this session's adapters and return a frozen,
+    /// project-scoped ImportDocumentResources plan. No resources are published here.
+    fn prepare_portable_package_import<'a>(
+        &'a self,
+        _bytes: &'a [u8],
+        _destination: crate::ProjectEntryRef,
+        _expected: ProjectRevision,
+        _command_id: ProjectCommandId,
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'a, ProjectPreparedCommand> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                crate::ProjectSessionErrorCode::Unsupported,
+                "prepare document package import",
+                "document provider does not support portable package import",
+            ))
+        })
+    }
     fn execute_project_command(
         &self,
         expected_revision: ProjectRevision,
@@ -325,6 +346,33 @@ pub trait ProjectDocumentSessionPort {
     fn state(&self) -> Result<ProjectDocumentSessionState, ProjectSessionPortError>;
     fn authorize_project_view(&self) -> Result<(), ProjectSessionPortError>;
     fn authorize_asset_view(&self, asset: AssetId) -> Result<(), ProjectSessionPortError>;
+    /// Capture the exact mounted Author and Saved source without granting export authority.
+    fn capture_portable_package_source(
+        &self,
+        _project: ProjectId,
+        _revision: ProjectRevision,
+        _cursor: Option<crate::ProjectEditCursor>,
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ResourcePackageSourceHead> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                crate::ProjectSessionErrorCode::Unsupported,
+                "capture document resource package source",
+                "document provider has no exact package source",
+            ))
+        })
+    }
+    /// Recheck the same in-process source and its asset access at delivery time.
+    fn verify_portable_package_source(
+        &self,
+        _source: &crate::ResourcePackageSourceEvidence,
+    ) -> Result<(), ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            crate::ProjectSessionErrorCode::Unsupported,
+            "verify document resource package source",
+            "document provider has no exact package source",
+        ))
+    }
     /// Read an exact author document or its retained Saved revision without attaching an edit view.
     fn read_execution_document(
         &self,

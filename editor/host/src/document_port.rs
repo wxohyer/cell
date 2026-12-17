@@ -37,6 +37,9 @@ pub struct DirectoryRecords {
     pub revisions: BTreeMap<AssetRevisionId, db::AssetRevision>,
     pub import_outputs: BTreeMap<AssetRevisionId, Vec<db::DependencyEdge>>,
     pub catalog_error: Option<ProjectSessionPortError>,
+    package_basis: Option<(DirectoryBasis, ProjectDocumentSource)>,
+    package_complete: bool,
+    package_has_inaccessible_assets: bool,
 }
 
 impl DirectoryRecords {
@@ -133,6 +136,13 @@ impl DirectoryRecords {
     }
 
     pub fn merge(&mut self, page: DirectoryPage) {
+        let basis = (page.basis, page.source);
+        if self.package_basis != Some(basis) {
+            self.package_basis = Some(basis);
+            self.package_has_inaccessible_assets = false;
+        }
+        self.package_complete = page.list.next_after.is_none();
+        self.package_has_inaccessible_assets |= page.list.has_inaccessible_assets;
         for asset in page.list.assets {
             self.assets.insert(asset.id, asset);
         }
@@ -421,6 +431,26 @@ impl SelectedDocumentPort {
         self.directory
             .lock()
             .map_err(|_| error(ProjectSessionErrorCode::Internal, "项目目录读取失败"))
+    }
+
+    fn exact_package_catalog_records(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, DirectoryRecords>, ProjectSessionPortError> {
+        self.session.authorize_project_view()?;
+        let state = self.session.state()?;
+        let expected = (ProjectRevision::new(state.author), state.saved_through);
+        let records = self.records()?;
+        if let Some(cause) = &records.catalog_error {
+            return Err(cause.clone());
+        }
+        if !records.package_complete
+            || !records.package_basis.is_some_and(|(basis, source)| {
+                basis == expected && (source == ProjectDocumentSource::Author || !state.dirty)
+            })
+        {
+            return Err(error(ProjectSessionErrorCode::Busy, "资源包目录索引尚未到达当前版本"));
+        }
+        Ok(records)
     }
 
     async fn project_entry_changes(&self, result: &ProjectCommandResult) {
@@ -747,6 +777,184 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                 entry,
                 policy: (query.role == main.role).then_some(main),
                 role: query.role,
+            })
+        })
+    }
+
+    fn capture_resource_package_source(
+        &self,
+        project: ProjectId,
+        revision: ProjectRevision,
+        cursor: Option<ProjectEditCursor>,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, cell_project::ResourcePackageSourceHead> {
+        self.session
+            .capture_portable_package_source(project, revision, cursor, context)
+    }
+
+    fn verify_resource_package_source(
+        &self,
+        source: &cell_project::ResourcePackageSourceEvidence,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.session.verify_portable_package_source(source)
+    }
+
+    fn resource_package_catalog(
+        &self,
+        selection: &[ProjectEntryRef],
+    ) -> Result<ResourceCatalog, ProjectSessionPortError> {
+        let records = self.exact_package_catalog_records()?;
+        if records.package_has_inaccessible_assets
+            && selection.iter().any(|entry| !matches!(entry, ProjectEntryRef::Asset { .. }))
+        {
+            return Err(error(
+                ProjectSessionErrorCode::PermissionDenied,
+                "当前权限无法核实完整目录，未导出资源包",
+            ));
+        }
+        drop(records);
+        self.current_catalog()
+    }
+
+    fn resource_package_companions(
+        &self,
+        assets: &[AssetId],
+        revision: ProjectRevision,
+    ) -> Result<Vec<AssetId>, ProjectSessionPortError> {
+        use std::collections::BTreeSet;
+        use cell_project::IMPORT_GRAPH_ASSETS;
+        self.exact_project(self.manifest().project_id, revision)?;
+        if assets.len() > IMPORT_GRAPH_ASSETS {
+            return Err(error(ProjectSessionErrorCode::BudgetExceeded, "资源包对象过多"));
+        }
+        for asset in assets {
+            self.session.authorize_asset_view(*asset)?;
+        }
+        let records = self.exact_package_catalog_records()?;
+        let selected = assets.iter().copied().collect::<BTreeSet<_>>();
+        let models = assets.iter().filter_map(|asset| {
+            records.assets.get(asset).filter(|record| record.kind == AssetKind::Model)
+                .map(|_| *asset)
+        }).collect::<BTreeSet<_>>();
+        if models.is_empty() {
+            return Ok(Vec::new());
+        }
+        if records.package_has_inaccessible_assets {
+            return Err(error(
+                ProjectSessionErrorCode::PermissionDenied,
+                "当前权限无法核实模型的全部导入记录，未导出资源包",
+            ));
+        }
+        let mut companions = BTreeSet::new();
+        let mut scanned = 0usize;
+        for record in records.assets.values().filter(|record| {
+            matches!(&record.kind, AssetKind::Custom(kind) if kind == cell_3d::import_record::IMPORT_RECORD_KIND)
+        }) {
+            if selected.contains(&record.id) {
+                continue;
+            }
+            let edges = record.current_revision.and_then(|revision| records.import_outputs.get(&revision))
+                .ok_or_else(|| error(ProjectSessionErrorCode::InvalidTarget, "无法核实模型导入记录的完整引用"))?;
+            scanned = scanned.saturating_add(edges.len());
+            if scanned > 1_000_000 {
+                return Err(error(ProjectSessionErrorCode::BudgetExceeded, "资源包依赖过多"));
+            }
+            if edges.iter().any(|edge| models.contains(&edge.target)) {
+                self.session.authorize_asset_view(record.id)?;
+                companions.insert(record.id);
+                if selected.len() + companions.len() > IMPORT_GRAPH_ASSETS {
+                    return Err(error(ProjectSessionErrorCode::BudgetExceeded, "资源包依赖过多"));
+                }
+            }
+        }
+        Ok(companions.into_iter().collect())
+    }
+
+    fn read_resource_package_blob(
+        &self,
+        request: cell_project::ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectResourceBlob> {
+        Box::pin(async move {
+            let failed_raw = match self.session.read_document_blob(request.clone(), context.clone()).await {
+                Ok(blob) => return Ok(blob),
+                Err(cause) if cause.code() == ProjectSessionErrorCode::NotFound
+                    && request.role == "content" => cause,
+                Err(cause) => return Err(cause),
+            };
+            let revision = request.expected_project_revision.ok_or_else(|| {
+                error(ProjectSessionErrorCode::InvalidTarget, "资源包读取缺少确切工程版本")
+            })?;
+            // Initialization can store the sole Saved content in a role-0
+            // group without a raw manifest. Never fall back for a real raw
+            // inventory whose payload is missing or for a secondary role.
+            if self.session.raw_document_blob_manifest(
+                request.project, request.asset, request.revision, revision, context.clone(),
+            ).await?.is_some() {
+                return Err(failed_raw);
+            }
+            let saved = self.read_saved_author_document(
+                cell_project::ProjectSavedAuthorDocumentRequest {
+                    project: request.project,
+                    asset: request.asset,
+                    revision: request.revision,
+                    expected_project_revision: revision,
+                    max_bytes: request.max_bytes,
+                },
+                context,
+            ).await?;
+            Ok(cell_project::ProjectResourceBlob {
+                project: saved.project,
+                project_revision: saved.project_revision,
+                asset: saved.asset,
+                revision: saved.revision,
+                role: request.role,
+                blob: saved.hash,
+                bytes: saved.bytes,
+            })
+        })
+    }
+
+    fn read_resource_package_revision(
+        &self,
+        project: ProjectId,
+        asset: AssetId,
+        revision: AssetRevisionId,
+        expected_project_revision: ProjectRevision,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, db::AssetRevision> {
+        Box::pin(async move {
+            self.exact_project(project, expected_project_revision)?;
+            self.session.authorize_asset_view(asset)?;
+            let blobs = match self.session.raw_document_blob_manifest(
+                project, asset, revision, expected_project_revision, context.clone(),
+            ).await? {
+                Some(blobs) => blobs,
+                None => {
+                    let saved = self.read_saved_author_document(
+                        cell_project::ProjectSavedAuthorDocumentRequest {
+                            project, asset, revision, expected_project_revision,
+                            max_bytes: cell_project::IMPORT_DESCRIPTOR_BYTES as u64,
+                        }, context,
+                    ).await?;
+                    vec![db::BlobReference {
+                        role: "content".into(), blob: saved.hash, len: saved.bytes.len() as u64,
+                    }]
+                }
+            };
+            let asset_record = self.session
+                .read_project_document_metadata(ProjectDocumentSource::Author, asset)
+                .await?;
+            self.exact_project(project, expected_project_revision)?;
+            Ok(db::AssetRevision {
+                id: revision,
+                asset_id: asset,
+                parent: None,
+                // The package only uses this identity and its authenticated roles.
+                author: cell_permission::PrincipalId::from_raw(project.into_raw()),
+                created_at: asset_record.updated_at,
+                message: String::new(),
+                blobs,
             })
         })
     }
@@ -1294,5 +1502,82 @@ mod directory_move_tests {
             "after/Group/nested/engine.model"
         );
         assert_eq!(directory.assets[&sibling], sibling_before);
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod portable_package_tests {
+    use super::*;
+    use cell_project::{
+        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectDocumentInitialState,
+        ProjectLifecycleCommands, ProjectLocator, ProjectStoreProvider,
+        export_resource_package, validate_resource_package,
+    };
+
+    #[test]
+    fn v3_exports_resource_folder_and_root_with_exact_session_evidence() {
+        pollster::block_on(async {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("Portable.cell");
+            let locator = ProjectLocator::DesktopPath(path.clone());
+            let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+            let asset = SystemIdGenerator.generate();
+            let document = ProjectLifecycleCommands::trusted_local(&provider)
+                .create_document_project(
+                    ProjectCreateRequest {
+                        name: "Portable".into(),
+                        locator: Some(locator.clone()),
+                    },
+                    ProjectDocumentInitialState {
+                        main: None,
+                        assets: vec![db::AssetImport {
+                            id: asset,
+                            kind: AssetKind::Binary,
+                            path: AssetPath::new("Sub/Probe.bin").unwrap(),
+                            display_name: "Probe.bin".into(),
+                            tags: Default::default(),
+                            message: "portable test fixture".into(),
+                            bytes: vec![0, 1, 2, 3],
+                        }],
+                    },
+                )
+                .await
+                .unwrap();
+            let root = ProjectEntryRef::Project { id: document.manifest().project_id };
+            let cold_projection = mount_selected_document_port(document.clone(), None, Some(path.clone())).unwrap();
+            assert_eq!(
+                cold_projection.resource_package_catalog(&[root.clone()]).unwrap_err().code(),
+                ProjectSessionErrorCode::Busy
+            );
+            drop(cold_projection);
+
+            let port = mount_headless_document_port(document, Some(path.clone()), ProjectDocumentSource::Author)
+                .await
+                .unwrap();
+            let context = OperationContext::default();
+            let revision = port.current_project_revision().unwrap();
+            let mut last_source = None;
+            for selected in [
+                ProjectEntryRef::Asset { id: asset },
+                ProjectEntryRef::Folder { path: AssetPath::new("Sub").unwrap() },
+                root,
+            ] {
+                let package = export_resource_package(port.as_ref(), &[selected], context.clone())
+                    .await
+                    .unwrap();
+                assert_eq!(package.asset_count, 1);
+                assert_eq!(package.source.assets(), &[asset]);
+                assert_eq!(package.source.project_revision(), revision);
+                validate_resource_package(&package.bytes).unwrap();
+                package.source.verify_fresh(port.as_ref(), &context).await.unwrap();
+                last_source = Some(package.source);
+            }
+            drop(port);
+            let document = provider.open_document_project(locator, ProjectAccessMode::ReadOnly).await.unwrap();
+            let reopened = mount_headless_document_port(document, Some(path), ProjectDocumentSource::Author)
+                .await
+                .unwrap();
+            assert!(last_source.unwrap().verify_current(reopened.as_ref()).is_err());
+        });
     }
 }

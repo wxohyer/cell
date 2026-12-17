@@ -141,6 +141,33 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
         Box::pin(self.apply_project(plan))
     }
 
+    fn prepare_portable_package_import<'a>(
+        &'a self,
+        bytes: &'a [u8],
+        destination: crate::ProjectEntryRef,
+        expected: ProjectRevision,
+        command_id: ProjectCommandId,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, ProjectPreparedCommand> {
+        Box::pin(async move {
+            self.writer()?;
+            self.authorize_project_view()?;
+            let required = requirement(self.project(), None, "project.resource.import")
+                .map_err(|error| port("prepare document package import", error))?;
+            self.check(&required)?;
+            crate::resource_package::document_import::prepare(
+                self,
+                &self.domains,
+                bytes,
+                destination,
+                expected,
+                command_id,
+                context,
+            )
+            .await
+        })
+    }
+
     fn execute_project_command(
         &self,
         expected_revision: ProjectRevision,
@@ -245,6 +272,23 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
     fn authorize_asset_view(&self, asset: AssetId) -> PortResult<()> {
         self.authorize_project_view()?;
         self.check_asset(asset, "asset.view")
+    }
+
+    fn capture_portable_package_source(
+        &self,
+        project: ProjectId,
+        revision: ProjectRevision,
+        cursor: Option<crate::ProjectEditCursor>,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ResourcePackageSourceHead> {
+        Box::pin(self.capture_document_package_source(project, revision, cursor, context))
+    }
+
+    fn verify_portable_package_source(
+        &self,
+        source: &crate::ResourcePackageSourceEvidence,
+    ) -> PortResult<()> {
+        self.verify_document_package_source(source)
     }
 
     fn read_execution_document(

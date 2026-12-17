@@ -13,6 +13,7 @@ pub fn directory_basis(
 
 pub struct DirectoryPage {
     pub basis: DirectoryBasis,
+    pub source: ProjectDocumentSource,
     pub list: ProjectDocumentList,
     pub revisions: Vec<db::AssetRevision>,
     pub import_outputs: BTreeMap<AssetRevisionId, Vec<db::DependencyEdge>>,
@@ -170,6 +171,7 @@ pub async fn read_directory_page(
     }
     Ok(DirectoryPage {
         basis,
+        source,
         list,
         revisions,
         import_outputs,

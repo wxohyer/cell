@@ -471,6 +471,43 @@ pub trait ProjectSessionQueryPort {
         })
     }
     /// Domain-declared ownership companions of a bounded resource selection at one revision.
+    /// Exact inventory for portable closure queries. Paged providers may report
+    /// Busy until the authorized directory is complete at the original source.
+    fn resource_package_catalog(
+        &self,
+        _selection: &[crate::ProjectEntryRef],
+    ) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
+        self.current_catalog()
+    }
+
+    /// Supply an exact Saved revision omitted by the provider's catalog projection.
+    fn read_resource_package_revision(
+        &self,
+        _project: db::ProjectId,
+        _asset: db::AssetId,
+        _revision: db::AssetRevisionId,
+        _expected_project_revision: crate::ProjectRevision,
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, db::AssetRevision> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::InvalidTarget,
+                "read resource package revision",
+                "package exact source revision is absent or has a wrong owner",
+            ))
+        })
+    }
+
+    /// Exact portable payload read. Document providers may also materialize a
+    /// verified Saved descriptor for an initialization entry without raw roles.
+    fn read_resource_package_blob(
+        &self,
+        request: crate::ProjectResourceBlobRequest,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectResourceBlob> {
+        self.read_resource_blob(request, context)
+    }
+
     fn resource_package_companions(
         &self,
         _assets: &[db::AssetId],

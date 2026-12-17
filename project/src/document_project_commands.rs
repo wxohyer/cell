@@ -73,6 +73,7 @@ impl<S: AsyncStorage> Session<S> {
         let mut budget = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
         let root = selected_directory(&head, source);
         let mut visible = Vec::new();
+        let mut has_inaccessible_assets = false;
         let mut scan_after = after;
         loop {
             let mut rows = reader
@@ -96,6 +97,7 @@ impl<S: AsyncStorage> Session<S> {
                 match self.check_asset(row.asset, "asset.view") {
                     Ok(()) => visible.push(row),
                     Err(error) if error.code() == ProjectSessionErrorCode::PermissionDenied => {
+                        has_inaccessible_assets = true;
                         continue;
                     }
                     Err(error) => return Err(error),
@@ -163,6 +165,7 @@ impl<S: AsyncStorage> Session<S> {
         }
         Ok(ProjectDocumentList {
             assets,
+            has_inaccessible_assets,
             next_after,
             revision: ProjectRevision::new(match source {
                 ProjectDocumentSource::Author => expected,

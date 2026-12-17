@@ -1,4 +1,4 @@
-//! Portable author-resource snapshots. Bytes enter projects only through sealed graph import.
+//! Portable author-resource snapshots. Both providers apply one validated package plan.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read, Write};
 
@@ -258,6 +258,40 @@ pub async fn export_saved_resource_package(
     .await
 }
 
+/// Some providers project only current raw revisions. Resolve missing Saved
+/// inventories through the same exact authorized source, never a guessed pin.
+async fn ensure_package_revision(
+    session: &dyn ProjectSessionPort,
+    project_revision: ProjectRevision,
+    asset: AssetId,
+    revision: db::AssetRevisionId,
+    catalog: &mut db::ResourceCatalog,
+    context: &OperationContext,
+) -> Result<(), ProjectSessionPortError> {
+    if let Some(found) = catalog.revisions.get(&revision) {
+        return if found.asset_id == asset {
+            Ok(())
+        } else {
+            Err(invalid("package exact source revision has a wrong owner"))
+        };
+    }
+    let found = crate::retry_immutable_session_read(context, OPERATION, || {
+        session.read_resource_package_revision(
+            catalog.project_id,
+            asset,
+            revision,
+            project_revision,
+            context.clone(),
+        )
+    })
+    .await?;
+    if found.id != revision || found.asset_id != asset {
+        return Err(invalid("package exact source revision has a wrong owner or pin"));
+    }
+    catalog.revisions.insert(revision, found);
+    Ok(())
+}
+
 async fn export_resource_package_inner(
     session: &dyn ProjectSessionPort,
     selection: &[ProjectEntryRef],
@@ -285,10 +319,6 @@ async fn export_resource_package_inner(
             "project changed before saved package export",
         ));
     }
-    let catalog = crate::retry_immutable_session_read(&context, OPERATION, || {
-        std::future::ready(session.current_catalog())
-    })
-    .await?;
     let head = crate::retry_immutable_session_read(&context, OPERATION, || {
         session.capture_resource_package_source(
             snapshot.project_id,
@@ -296,6 +326,10 @@ async fn export_resource_package_inner(
             author_cursor,
             context.clone(),
         )
+    })
+    .await?;
+    let mut catalog = crate::retry_immutable_session_read(&context, OPERATION, || {
+        std::future::ready(session.resource_package_catalog(selection))
     })
     .await?;
     if policy == ExportPolicy::SavedOnly
@@ -353,6 +387,7 @@ async fn export_resource_package_inner(
                 .find(|key| !loaded_saved.contains(*key))
                 .copied()
             {
+                ensure_package_revision(session, revision, asset, pin, &mut catalog, &context).await?;
                 let record = &catalog.assets[&asset];
                 let version = catalog
                     .revisions
@@ -363,7 +398,7 @@ async fn export_resource_package_inner(
                     })?;
                 let (hash, document, references) = if is_opaque_package_kind(&record.kind) {
                     let read = crate::retry_immutable_session_read(&context, OPERATION, || {
-                        session.read_resource_blob(
+                        session.read_resource_package_blob(
                             ProjectResourceBlobRequest {
                                 project: snapshot.project_id,
                                 asset,
@@ -447,7 +482,7 @@ async fn export_resource_package_inner(
                 for blob in &blobs {
                     if !objects.contains_key(&blob.blob) {
                         let read = crate::retry_immutable_session_read(&context, OPERATION, || {
-                            session.read_resource_blob(
+                            session.read_resource_package_blob(
                                 ProjectResourceBlobRequest {
                                     project: snapshot.project_id,
                                     asset,
@@ -527,6 +562,9 @@ async fn export_resource_package_inner(
             })
             .await?;
         }
+        if let Some(pin) = catalog.assets.get(&id).and_then(|record| record.current_revision) {
+            ensure_package_revision(session, revision, id, pin, &mut catalog, &context).await?;
+        }
         let record = catalog
             .assets
             .get(&id)
@@ -543,7 +581,7 @@ async fn export_resource_package_inner(
                 ));
             }
             let content = crate::retry_immutable_session_read(&context, OPERATION, || {
-                session.read_resource_blob(
+                session.read_resource_package_blob(
                     ProjectResourceBlobRequest {
                         project: snapshot.project_id,
                         asset: id,
@@ -723,7 +761,7 @@ async fn export_resource_package_inner(
             }
             check(&context, total)?;
             let data = crate::retry_immutable_session_read(&context, OPERATION, || {
-                session.read_resource_blob(
+                session.read_resource_package_blob(
                     ProjectResourceBlobRequest {
                         project: snapshot.project_id,
                         asset: id,
@@ -1206,6 +1244,9 @@ fn decode(bytes: &[u8]) -> Result<(Package, BTreeMap<BlobId, Vec<u8>>), ProjectS
     Ok((package, objects))
 }
 
+#[path = "document_package_import.rs"]
+pub(crate) mod document_import;
+
 /// Import an externally selected package through one ordinary graph transaction.
 pub async fn import_resource_package(
     session: &dyn ProjectSessionPort,
@@ -1214,11 +1255,24 @@ pub async fn import_resource_package(
     expected_revision: ProjectRevision,
     context: OperationContext,
 ) -> Result<ProjectCommandResult, ProjectSessionPortError> {
-    let (_, prepared) =
+    let prepared = if let Some(documents) = session.document_session() {
+        use cell_id::IdGeneratorExt;
+        documents
+            .prepare_portable_package_import(
+                bytes,
+                destination,
+                expected_revision,
+                cell_id::SystemIdGenerator.generate(),
+                context,
+            )
+            .await?
+    } else {
         prepare_resource_package_import(session, bytes, destination, expected_revision, context)
-            .await?;
-    // Preserve the explicit Published entrypoint. A dispatched transport error
-    // can have an unknown outcome; the retained run must not be cancelled here.
+            .await?
+            .1
+    };
+    // Keep the caller's original revision through dispatch. Both providers consume
+    // the original plan once; never cancel or retry a lost publication receipt.
     session.apply_prepared(prepared).await
 }
 
@@ -1475,7 +1529,7 @@ mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
-    fn fixture() -> (Package, BTreeMap<BlobId, Vec<u8>>) {
+    pub(super) fn fixture() -> (Package, BTreeMap<BlobId, Vec<u8>>) {
         let mut ids = SequenceIdGenerator::new(982_000);
         let bytes = b"portable resource bytes".to_vec();
         let hash = BlobId::for_bytes(&bytes);

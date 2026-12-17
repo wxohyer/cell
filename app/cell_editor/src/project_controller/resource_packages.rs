@@ -4,10 +4,17 @@ impl ProjectController {
     pub(crate) fn package_import_target(
         &self,
         target: &ProjectBrowserEntryRef,
+    ) -> Result<(ProjectId, ProjectEntryRef, cell_project::ProjectRevision), ProjectControllerOutcome> {
+        self.resolve_resource_import_target(Some(target))
+    }
+
+    pub(crate) fn resolve_resource_import_target(
+        &self,
+        target: Option<&ProjectBrowserEntryRef>,
     ) -> Result<(ProjectId, ProjectEntryRef, cell_project::ProjectRevision), ProjectControllerOutcome>
     {
         if self.has_pending_operation() || !self.can_modify_project() {
-            return Err(outcome("项目忙碌或不可写，暂时无法导入资源包"));
+            return Err(outcome("项目忙碌或不可写，暂时无法导入资源"));
         }
         let project = self
             .current_project_id()
@@ -21,7 +28,7 @@ impl ProjectController {
             .generation;
         Ok((
             project,
-            self.resolve_destination(Some(target))?,
+            self.resolve_destination(target)?,
             cell_project::ProjectRevision::new(revision),
         ))
     }
@@ -32,6 +39,11 @@ impl ProjectController {
     ) -> ProjectControllerOutcome {
         if self.has_pending_operation() {
             return outcome("项目操作正在进行，请稍后导出");
+        }
+        // The foreground export task pauses directory pagination. Never launch
+        // a package reader that could only finish by waiting for its own task.
+        if self.document_directory.needs_poll() {
+            return outcome("正在读取资源目录，请稍后再导出");
         }
         let entries = match self.resolve_entry_snapshots(entries) {
             Ok(entries) => entries
@@ -80,10 +92,6 @@ impl ProjectController {
         if self.current_project_id() != Some(selected.project) {
             return outcome("项目已改变，未导入此前选择的资源包");
         }
-        #[cfg(feature = "memory-authoring-test")]
-        if let Err(error) = self.ensure_bound_authoring() {
-            return scene_port_outcome(error);
-        }
         let target = ProjectBrowserEntryRef {
             source_id: PROJECT_BROWSER_SOURCE_ID.into(),
             entry_key: entry_key(&selected.destination),
@@ -92,6 +100,33 @@ impl ProjectController {
             return error;
         }
         let session = self.session.as_ref().unwrap().clone();
+        if session.document_session().is_some() {
+            let generation = self.session_binding_generation;
+            return self.dispatch_task(
+                move || async move {
+                    let result = cell_project::import_resource_package(
+                        session.as_ref(),
+                        &selected.bytes,
+                        selected.destination,
+                        selected.revision,
+                        OperationContext::default(),
+                    )
+                    .await;
+                    ProjectTaskEvent::PackageImportCompleted {
+                        project: selected.project,
+                        session,
+                        generation,
+                        label: "导入资源包".into(),
+                        result,
+                    }
+                },
+                "正在校验并导入资源包…".into(),
+            );
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        if let Err(error) = self.ensure_bound_authoring() {
+            return scene_port_outcome(error);
+        }
         #[cfg(feature = "memory-authoring-test")]
         let author_cursor = if self.scene.authoring_mode == ProjectAuthoringMode::Session {
             match session.edit_cursor() {
@@ -1146,6 +1181,101 @@ mod tests {
             !controller.has_pending_operation(),
             "confirmed cleanup releases original close gate"
         );
+    }
+
+    #[test]
+    fn v3_cellpack_controller_transfers_effect_and_blueprint_as_one_batch() {
+        use super::super::tests::{controller_fixture, drain_scene_tasks};
+        use crate::resource_package_picker::SelectedPackage;
+        let drain = |controller: &mut ProjectController, initial| {
+            let results = drain_scene_tasks(controller, initial);
+            assert!(
+                results.iter().all(|r| r.error_code.is_none()),
+                "{results:?}"
+            );
+        };
+        let (_from, mut source) = controller_fixture("ExportPack");
+        for kind in [
+            ProjectAssetTemplate::ParticleSystem,
+            ProjectAssetTemplate::Blueprint,
+        ] {
+            let created = source.create_asset(None, kind);
+            drain(&mut source, created);
+        }
+        let saved = source.save_project();
+        drain(&mut source, saved);
+        let original = source.current_catalog().unwrap();
+        let selection = original
+            .assets
+            .keys()
+            .map(|id| browser_entry(PROJECT_BROWSER_SOURCE_ID, id.to_string()))
+            .collect::<Vec<_>>();
+        assert_eq!(selection.len(), 2);
+        let exported = source.export_resource_package(&selection);
+        drain(&mut source, exported);
+        let bytes = source.take_package_export().expect("verified export");
+        let (_to, mut target) = controller_fixture("ImportPack");
+        let project = target.current_project_id().unwrap();
+        let session = target.session.as_ref().unwrap().clone();
+        let documents = session.document_session().unwrap();
+        let revision = documents.current_revision().unwrap();
+        let selected = |bytes| SelectedPackage {
+            project,
+            revision,
+            bytes,
+            destination: ProjectEntryRef::Project { id: project },
+        };
+        let mut damaged = bytes.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        let rejected = target.import_resource_package(selected(damaged));
+        let results = drain_scene_tasks(&mut target, rejected);
+        assert!(
+            results.iter().any(|r| r.error_code.is_some()),
+            "{results:?}"
+        );
+        assert_eq!(documents.current_revision().unwrap(), revision);
+        assert!(target.current_catalog().unwrap().assets.is_empty());
+
+        let imported = target.import_resource_package(selected(bytes.clone()));
+        drain(&mut target, imported);
+        let current = documents.current_revision().unwrap();
+        assert_eq!(current.value(), revision.value() + 1);
+        let copied = target.current_catalog().unwrap();
+        assert_eq!(copied.assets.len(), 2);
+        for input in original.assets.values() {
+            let output = copied
+                .assets
+                .values()
+                .find(|a| a.kind == input.kind)
+                .unwrap();
+            assert_eq!(
+                output.path.as_str(),
+                format!("Imported Package/{}", input.path.as_str())
+            );
+            assert_ne!(input.id, output.id);
+            assert_ne!(input.current_revision, output.current_revision);
+            let saved = pollster::block_on(documents.read_execution_document(
+                cell_project::ProjectAuthorDocumentRequest {
+                    project,
+                    asset: output.id,
+                    expected_project_revision: current,
+                    max_bytes: 2 << 20,
+                },
+                Some(output.current_revision.unwrap()),
+                OperationContext::default(),
+            ))
+            .unwrap();
+            assert_eq!(saved.asset, output.id);
+            assert!(!saved.document.bytes.is_empty());
+        }
+        let rejected = target.import_resource_package(selected(bytes));
+        let results = drain_scene_tasks(&mut target, rejected);
+        assert!(
+            results.iter().any(|r| r.error_code.is_some()),
+            "{results:?}"
+        );
+        assert_eq!(documents.current_revision().unwrap(), current);
+        assert_eq!(target.current_catalog().unwrap().assets, copied.assets);
     }
 
     #[test]

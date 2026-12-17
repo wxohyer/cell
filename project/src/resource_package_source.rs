@@ -15,12 +15,53 @@ pub enum ResourcePackageSourcePolicy {
 /// Original authoritative Head and Session identity, never constructible from wire.
 #[derive(Clone, Debug)]
 pub struct ResourcePackageSourceHead {
-    binding: Weak<()>,
+    origin: SourceOrigin,
     project: ProjectId,
     revision: ProjectRevision,
     cursor: Option<ProjectEditCursor>,
-    authority: crate::history::ReferenceReadAuthority,
     image: BlobId,
+}
+
+#[derive(Clone, Debug)]
+enum SourceOrigin {
+    Reference {
+        binding: Weak<()>,
+        authority: crate::history::ReferenceReadAuthority,
+    },
+    Document {
+        session: crate::ProjectEditSessionId,
+        head: crate::document_storage::control::DocumentStorageHead,
+    },
+}
+
+impl ResourcePackageSourceHead {
+    pub(crate) fn document(
+        project: ProjectId,
+        revision: ProjectRevision,
+        cursor: Option<ProjectEditCursor>,
+        session: crate::ProjectEditSessionId,
+        head: crate::document_storage::control::DocumentStorageHead,
+        image: BlobId,
+    ) -> Self {
+        Self { project, revision, cursor, origin: SourceOrigin::Document { session, head }, image }
+    }
+
+    pub(crate) fn same_source(&self, other: &Self) -> bool {
+        if self.project != other.project || self.revision != other.revision
+            || self.cursor != other.cursor || self.image != other.image
+        {
+            return false;
+        }
+        match (&self.origin, &other.origin) {
+            (SourceOrigin::Reference { binding: a, authority: x },
+             SourceOrigin::Reference { binding: b, authority: y }) => {
+                a.ptr_eq(b) && x.same_source(y)
+            }
+            (SourceOrigin::Document { session: a, head: x },
+             SourceOrigin::Document { session: b, head: y }) => a == b && x == y,
+            _ => false,
+        }
+    }
 }
 #[derive(Clone, Debug)]
 pub(crate) struct ResourcePackageAssetSource {
@@ -83,6 +124,10 @@ impl ResourcePackageSourceEvidence {
     pub fn author_cursor(&self) -> Option<ProjectEditCursor> {
         self.head.cursor
     }
+    pub(crate) fn document_head_matches(&self, current: &ResourcePackageSourceHead) -> bool {
+        current.same_source(&self.head)
+    }
+
     pub fn assets(&self) -> &[AssetId] {
         &self.assets
     }
@@ -114,10 +159,7 @@ impl ResourcePackageSourceEvidence {
                 context.clone(),
             )
             .await?;
-        if !current.authority.same_source(&self.head.authority)
-            || current.image != self.head.image
-            || !current.binding.ptr_eq(&self.head.binding)
-        {
+        if !current.same_source(&self.head) {
             return Err(error(
                 crate::ProjectSessionErrorCode::RevisionConflict,
                 "original resource package Head changed",
@@ -183,8 +225,42 @@ impl ResourcePackageSourceEvidence {
                         ));
                     }
                     check(context, total)?;
+                    // A V3 paged document has an exact serialized Saved
+                    // descriptor but no physical raw resource "content" role.
+                    // Verify through the authorized descriptor reader instead
+                    // of pretending it is a persisted raw blob.
+                    if matches!(&self.head.origin, SourceOrigin::Document { .. })
+                        && blob.role == "content"
+                        && !crate::resource_package::is_opaque_package_kind(&source.record.kind)
+                    {
+                        let read = session.read_saved_author_document(
+                            crate::ProjectSavedAuthorDocumentRequest {
+                                project: self.project(),
+                                asset: source.record.id,
+                                revision: version.id,
+                                expected_project_revision: self.project_revision(),
+                                max_bytes: crate::IMPORT_DESCRIPTOR_BYTES as u64,
+                            },
+                            context.clone(),
+                        ).await?;
+                        if read.project != self.project()
+                            || read.project_revision != self.project_revision()
+                            || read.asset != source.record.id
+                            || read.revision != version.id
+                            || read.kind != source.record.kind
+                            || read.hash != blob.blob
+                            || read.bytes.len() as u64 != blob.len
+                            || BlobId::for_bytes(&read.bytes) != blob.blob
+                        {
+                            return Err(error(
+                                crate::ProjectSessionErrorCode::RevisionConflict,
+                                "original exact Saved package descriptor changed",
+                            ));
+                        }
+                        continue;
+                    }
                     let read = session
-                        .read_resource_blob(
+                        .read_resource_package_blob(
                             crate::ProjectResourceBlobRequest {
                                 project: self.project(),
                                 asset: source.record.id,
@@ -222,8 +298,7 @@ impl ResourcePackageSourceEvidence {
                 context.clone(),
             )
             .await?;
-        if !current.authority.same_source(&self.head.authority) || current.image != self.head.image
-        {
+        if !current.same_source(&self.head) {
             return Err(error(
                 crate::ProjectSessionErrorCode::RevisionConflict,
                 "resource package Head changed during verification",
@@ -267,7 +342,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .map_err(|_| error(Code::RevisionConflict, "package Head changed"))?;
         check(context, 0)?;
         Ok(ResourcePackageSourceHead {
-            binding: self.prepared_outcomes.source_binding(),
             project,
             revision,
             cursor,
@@ -275,7 +349,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .receipt
                 .head_storage_image
                 .ok_or_else(|| error(Code::RevisionConflict, "package Head image absent"))?,
-            authority,
+            origin: SourceOrigin::Reference {
+                binding: self.prepared_outcomes.source_binding(),
+                authority,
+            },
         })
     }
     pub fn verify_resource_package_source(
@@ -284,10 +361,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         source: &ResourcePackageSourceEvidence,
     ) -> Result<(), crate::ProjectSessionPortError> {
         use crate::ProjectSessionErrorCode as Code;
-        if !source
-            .head
-            .binding
-            .ptr_eq(&self.prepared_outcomes.source_binding())
+        if !matches!(&source.head.origin, SourceOrigin::Reference { binding, .. }
+            if binding.ptr_eq(&self.prepared_outcomes.source_binding()))
         {
             return Err(error(
                 Code::InvalidTarget,

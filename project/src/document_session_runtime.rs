@@ -49,6 +49,8 @@ pub(crate) use project_commands::PreparedProjectDocumentCommand;
 mod resource_import;
 #[path = "document_session_resources.rs"]
 mod resources;
+#[path = "document_resource_package_source.rs"]
+mod package_source;
 #[path = "document_session_results.rs"]
 mod results;
 

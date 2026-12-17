@@ -422,6 +422,7 @@ impl CellEditor {
             image_picker: crate::image_file_picker::ImagePicker::default(),
             hdr_texture_picker: crate::image_file_picker::SourcePicker::hdr_texture(),
             audio_picker: crate::image_file_picker::ImagePicker::audio(),
+            audio_import_generation: None,
             audio_device: crate::audio_device::AudioDevice::shared(),
             audio_preview: Default::default(),
             audio_inspector: Default::default(),

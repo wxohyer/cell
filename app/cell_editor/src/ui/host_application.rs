@@ -260,6 +260,21 @@ impl EuiApplication for CellEditor {
         Some(CellEditorCommandRegistry::input_config_source())
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn web_file_drop_enabled() -> bool {
+        true
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn web_can_drop_files(&self, position: Vec2) -> bool {
+        self.audio_drop_destination(Some(position)).is_some()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn web_drop_files(&mut self, files: web_sys::FileList, position: Vec2) {
+        self.handle_web_audio_drop(files, position);
+    }
+
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(drop) = input.dropped_files() {

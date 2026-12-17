@@ -366,10 +366,17 @@ impl CellEditor {
             self.apply_project_outcome(outcome);
         }
         if let Some(result) = self.audio_picker.poll() {
+            let origin = self.audio_import_generation.take();
             let outcome = match result {
-                Ok(Some(selected)) => self.project_controller.import_selected_audio(selected),
+                Ok(Some(selected))
+                    if origin == Some(self.project_controller.application_session_generation())
+                        && !self.project_switch_pending() =>
+                {
+                    self.project_controller.import_selected_audio(selected)
+                }
+                Ok(Some(_)) => crate::scene_ui::warning("项目会话已切换，未导入声音"),
                 Ok(None) => crate::scene_ui::status("已取消导入声音"),
-                Err(error) => crate::scene_ui::status(error),
+                Err(error) => crate::scene_ui::warning(error),
             };
             self.apply_project_outcome(outcome);
         }

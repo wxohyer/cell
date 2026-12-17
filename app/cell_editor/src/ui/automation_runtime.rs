@@ -708,8 +708,7 @@ fn automation_action(
         Kind::SetValue => "set_value",
     }
 }
-#[cfg(not(target_arch = "wasm32"))]
-impl CellEditor {
+impl super::CellEditor {
     pub(super) fn runtime_modal_blocks_input(&self) -> bool {
         self.declarative
             .runtime()
@@ -722,6 +721,9 @@ impl CellEditor {
                     || entry.pointer_policy == eui::OverlayPointerPolicy::BlockAll
             })
     }
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl CellEditor {
     fn runtime_overlay_blocks_target(
         &self,
         bounds: math::Rect,

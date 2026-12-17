@@ -141,7 +141,7 @@ impl ProjectBrowser {
     /// Resolve directory rows/tiles or the current directory on the asset pane background.
     /// The host first checks that the visible Browser owns the hit.
     pub fn file_import_destination_at(&self, position: Vec2) -> Option<ProjectBrowserEntryRef> {
-        if self.body_message().is_some() {
+        if self.body_message().is_some() || self.context.menu.is_visible() {
             return None;
         }
         if let Some(entry) = self.entry_at_pointer(position) {

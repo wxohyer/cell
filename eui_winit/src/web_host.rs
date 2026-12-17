@@ -427,6 +427,7 @@ mod web {
         scheduler: FrameScheduler,
         initializing: bool,
         pinch: Option<WebPinchInput>,
+        file_drop: Option<crate::web_file_drop::WebFileDrop>,
         proxy: winit::event_loop::EventLoopProxy<HostUserEvent>,
         application_work: PendingApplicationWork,
         canvas: Option<web_sys::HtmlCanvasElement>,
@@ -497,6 +498,12 @@ mod web {
                     None
                 }
             };
+            if U::web_file_drop_enabled() {
+                match crate::web_file_drop::WebFileDrop::install(&window, Rc::downgrade(&self.state)) {
+                    Ok(input) => self.file_drop = Some(input),
+                    Err(error) => log::warn!("browser file drop unavailable: {error}"),
+                }
+            }
             window.set_ime_allowed(true);
             if let Some(size) = browser_canvas_physical_size(&window, window.scale_factor()) {
                 let _ = window.request_inner_size(size);
@@ -796,6 +803,7 @@ mod web {
         fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
             self.disposed.set(true);
             self.pinch = None;
+            self.file_drop = None;
             if let Some(mut state) = self.state.borrow_mut().take() {
                 state.app.can_close_host_window();
                 state.app.gpu_surface_unavailable();
@@ -1058,6 +1066,7 @@ mod web {
             scheduler: FrameScheduler::default(),
             initializing: false,
             pinch: None,
+            file_drop: None,
             proxy,
             application_work: PendingApplicationWork::default(),
             canvas,

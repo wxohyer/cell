@@ -116,7 +116,10 @@ impl CellEditor {
     pub(super) fn open_audio_import_picker(&mut self, target: Option<&ProjectBrowserEntryRef>) {
         match self.project_controller.audio_import_target(target) {
             Ok((project, destination)) => {
-                self.audio_picker.pick(project, destination);
+                if self.audio_picker.pick(project, destination) {
+                    self.audio_import_generation =
+                        Some(self.project_controller.application_session_generation());
+                }
             }
             Err(outcome) => self.apply_project_outcome(outcome),
         }

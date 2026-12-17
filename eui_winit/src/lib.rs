@@ -32,6 +32,8 @@ mod surface_graph;
 mod surface_settling;
 mod ui_font_preparation;
 mod ui_preparation_retry;
+#[cfg(target_arch = "wasm32")]
+mod web_file_drop;
 mod web_host;
 
 pub use app::{

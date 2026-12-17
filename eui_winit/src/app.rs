@@ -465,6 +465,19 @@ pub trait EuiApplication: 'static {
 
     fn process_input(&mut self, _input: &InputFrame, _size: Vec2) {}
 
+    #[cfg(target_arch = "wasm32")]
+    fn web_file_drop_enabled() -> bool {
+        false
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn web_can_drop_files(&self, _position: Vec2) -> bool {
+        false
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn web_drop_files(&mut self, _files: web_sys::FileList, _position: Vec2) {}
+
     /// Prevents shutdown while the application still owns accepted background mutations.
     fn can_close_host_window(&mut self) -> bool {
         true

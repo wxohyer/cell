@@ -104,7 +104,6 @@ mod debugger_host;
 mod effect_logic_preview;
 #[path = "ui/effects.rs"]
 mod effects;
-#[cfg(not(target_arch = "wasm32"))]
 mod audio_drop;
 #[path = "ui/audio_inspector.rs"]
 mod audio_inspector;
@@ -461,6 +460,7 @@ pub struct CellEditor {
     image_picker: crate::image_file_picker::ImagePicker,
     hdr_texture_picker: crate::image_file_picker::ImagePicker,
     audio_picker: crate::image_file_picker::ImagePicker,
+    audio_import_generation: Option<u64>,
     audio_device: crate::audio_device::SharedAudioDevice,
     audio_preview: crate::audio_preview::AudioPreview,
     audio_inspector: audio_inspector::AudioInspector,

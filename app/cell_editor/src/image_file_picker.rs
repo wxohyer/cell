@@ -33,6 +33,7 @@ impl SourcePolicy {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_audio_source(path: &std::path::Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -92,6 +93,8 @@ struct State {
     result: Option<SelectionResult>,
     #[cfg(not(target_arch = "wasm32"))]
     drop_read: Option<std::sync::mpsc::Receiver<SelectionResult>>,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    next_native_paths: Option<Vec<std::path::PathBuf>>,
 }
 
 pub struct SourcePicker {
@@ -136,6 +139,11 @@ impl SourcePicker {
         state.pending = true;
         state.result = Some(Ok(None));
     }
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn select_native_paths_for_test(&self, paths: Vec<std::path::PathBuf>) {
+        self.state.borrow_mut().next_native_paths = Some(paths);
+    }
+
     pub fn is_pending(&self) -> bool {
         self.state.borrow().pending
     }
@@ -195,11 +203,62 @@ impl SourcePicker {
         Ok(())
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub fn read_dropped_audio_web(
+        &self,
+        project: ProjectId,
+        destination: ProjectEntryRef,
+        dropped: web_sys::FileList,
+    ) -> Result<(), String> {
+        if self.is_pending() {
+            return Err("声音导入正在进行，请稍候".into());
+        }
+        if dropped.length() == 0 || dropped.length() as usize > AUDIO.max_files {
+            return Err(format!("一次请选择 1 到 {} 个声音文件", AUDIO.max_files));
+        }
+        // Only the drop callback has access to DataTransfer's files. Keep immutable File
+        // handles, never materialize their bytes before the existing batch checks.
+        let files = (0..dropped.length())
+            .map(|index| {
+                dropped
+                    .item(index)
+                    .ok_or_else(|| "无法读取拖放文件列表".to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.state.borrow_mut().pending = true;
+        let state = self.state.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = read_web_sources(files, AUDIO).await.map(|files| {
+                Some(SelectedImages {
+                    project,
+                    destination,
+                    files,
+                })
+            });
+            state.borrow_mut().result = Some(result);
+        });
+        Ok(())
+    }
+
     pub fn pick(&self, project: ProjectId, destination: ProjectEntryRef) -> bool {
         if self.is_pending() {
             return false;
         }
         self.state.borrow_mut().pending = true;
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        {
+            let mut state = self.state.borrow_mut();
+            if let Some(paths) = state.next_native_paths.take() {
+                state.result = Some(read_native_sources(&paths, self.policy).map(|files| {
+                    Some(SelectedImages {
+                        project,
+                        destination,
+                        files,
+                    })
+                }));
+                return true;
+            }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.state.borrow_mut().result = Some(pick_native(project, destination, self.policy));

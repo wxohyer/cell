@@ -1395,6 +1395,38 @@ fn audio_menu_import_resolves_parent_and_rejects_read_only() {
 }
 
 #[test]
+fn external_file_drop_target_uses_directory_and_empty_asset_pane_not_selection() {
+    let mut browser = ProjectBrowser::new();
+    browser.set_model(model()).unwrap();
+    browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
+    let entry = |key: &str| ProjectBrowserEntryRef {
+        source_id: DEFAULT_SOURCE_ID.into(),
+        entry_key: key.into(),
+    };
+    let folder = entry("assets");
+    let bounds = browser.entry_bounds(&folder).expect("visible folder");
+    let folder_point = (bounds.min + bounds.max) * 0.5;
+    assert_eq!(
+        browser.file_import_destination_at(folder_point),
+        Some(folder),
+    );
+    let blank = browser.panes.asset_scroll().viewport_rect().max - Vec2::splat(8.0);
+    assert!(browser.asset_view().item_at(blank + browser.panes.asset_scroll().scroll_offset()).is_none());
+    let current = browser.current_location().unwrap();
+    assert_eq!(
+        browser.file_import_destination_at(blank),
+        Some(entry(&current.entry_key)),
+    );
+    assert_eq!(browser.file_import_destination_at(Vec2::new(-3., -3.)), None);
+
+    let mut read_only = model();
+    read_only.state = ProjectExplorerState::ReadOnly;
+    browser.set_model(read_only).unwrap();
+    browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
+    assert_eq!(browser.file_import_destination_at(blank), None);
+}
+
+#[test]
 fn package_export_freezes_selection_and_rejects_stale_or_mixed_sources() {
     let mut browser = ProjectBrowser::new();
     browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));

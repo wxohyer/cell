@@ -479,8 +479,10 @@ impl ProjectBrowser {
         package_export_item.enabled = package_export_enabled;
         let mut rename_item = ContextMenuItem::new("重命名");
         rename_item.id = self.context.rename;
+        rename_item.enabled = rename_enabled;
         let mut delete_item = ContextMenuItem::new("删除");
         delete_item.id = self.context.delete;
+        delete_item.enabled = delete_enabled;
         let mut menu_items = Vec::new();
         let children = ProjectBrowserAssetTemplate::ALL
             .into_iter()
@@ -538,15 +540,6 @@ impl ProjectBrowser {
         }
         menu_items.push(rename_item);
         menu_items.push(delete_item);
-        for item in &mut menu_items {
-            if item.id == self.context.import_3d {
-                item.enabled = import_enabled;
-            } else if item.id == self.context.rename {
-                item.enabled = rename_enabled;
-            } else if item.id == self.context.delete {
-                item.enabled = delete_enabled;
-            }
-        }
         // 先验证同一棵候选树，再开启新的菜单会话；失败不保留可执行的旧目标。
         let valid = self.context.menu.set_items(menu_items).is_ok();
         if valid && self.context.menu.open_at(position, self.geometry.bounds) {

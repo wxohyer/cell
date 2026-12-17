@@ -243,22 +243,17 @@ impl CellEditor {
                     }
                 }
             }
-            let keep = self.hierarchy_sources[index].is_some_and(|(project, asset)| {
-                if kind == HierarchyKind::Blueprint {
-                    let presentation = self.project_controller.blueprint_presentation_state();
-                    return presentation.is_suspended()
-                        && presentation.context().is_some_and(|context| {
-                            context.project == project && context.asset == asset
-                        });
-                }
-                self.project_controller.current_project_id() == Some(project)
-                    && self
-                        .project_controller
-                        .document_catalog()
-                        .is_ok_and(|entries| entries.iter().any(|(id, _, _)| *id == asset))
-            });
+            // 蓝图只认当前作者快照；BusySuspended 不提供可核验的编辑上下文。
+            // 其他面板也仅在确实缺根时才查目录，避免每次投影都复制整个目录。
             if roots.is_none()
-                && keep
+                && kind != HierarchyKind::Blueprint
+                && self.hierarchy_sources[index].is_some_and(|(project, asset)| {
+                    self.project_controller.current_project_id() == Some(project)
+                        && self
+                            .project_controller
+                            .document_catalog()
+                            .is_ok_and(|entries| entries.iter().any(|(id, _, _)| *id == asset))
+                })
                 && let Some(id) = self.hierarchy_views.tree_id(kind)
             {
                 roots = self.declarative.runtime().scene().with_widget(id, |w| {

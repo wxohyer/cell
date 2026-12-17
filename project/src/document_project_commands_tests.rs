@@ -68,6 +68,17 @@ fn browser_entry_edits_keep_open_documents_and_saved_roots_consistent() {
         let current = session.current_open_document(a).unwrap();
         session.execute_document_command(current.baseline,edit(current.baseline)).await.unwrap();
         session.flush_document_recovery().await.unwrap();
+        // Project undo must not rewind this later document edit.
+        let before_history = session.document_history(session.current_open_document(a).unwrap().baseline).unwrap();
+        execute(ProjectCommand::Undo).await.unwrap();
+        session.flush_document_recovery().await.unwrap();
+        assert_eq!(session.current_open_document(b).unwrap().asset.path.as_str(),"Nested/Sub/B.test");
+        let after_undo = session.current_open_document(a).unwrap();
+        assert_eq!(after_undo.working.encode(), b"after");
+        assert_eq!(session.document_history(after_undo.baseline).unwrap(), before_history);
+        execute(ProjectCommand::Redo).await.unwrap();
+        session.flush_document_recovery().await.unwrap();
+        assert_eq!(session.current_open_document(b).unwrap().asset.path.as_str(),"Moved/Sub/B.test");
         execute(rename(asset(a),"Final.test")).await.unwrap();
         session.flush_document_recovery().await.unwrap();
         execute(delete(folder("Moved"))).await.unwrap();

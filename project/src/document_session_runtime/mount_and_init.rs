@@ -241,6 +241,7 @@ pub(in super::super) async fn open_session<S: AsyncStorage>(
             author_manifest,
             saved_manifest,
             durable_image: image,
+            resource_history: Default::default(),
             opened: BTreeMap::new(),
             next_view: 1,
             saved_preview: None,

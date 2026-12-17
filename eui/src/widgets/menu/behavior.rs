@@ -67,6 +67,20 @@ impl Menu {
         find_item(&self.entries, key).and_then(|item| item.extra.as_deref())
     }
 
+    /// Keep command identity and keyboard focus while updating contextual labels.
+    pub fn set_item_label(&mut self, key: &str, label: String) -> bool {
+        let Some(item) = find_item_mut(&mut self.entries, key) else {
+            return false;
+        };
+        if item.label == label {
+            return false;
+        }
+        item.label = label;
+        self.rebuild_rows();
+        self.sync_horizontal_popup();
+        true
+    }
+
     /// 按稳定 key 静默更新叶子可用性，变化时重建行并同步水平弹层。
     pub fn set_item_enabled(&mut self, key: &str, enabled: bool) -> bool {
         let Some(item) = find_item_mut(&mut self.entries, key) else {

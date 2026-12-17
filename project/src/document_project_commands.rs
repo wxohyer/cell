@@ -11,6 +11,10 @@ const PROJECT_DIRECTORY_RANGES: u32 = 8192;
 
 #[path = "document_entry_edits.rs"]
 mod entry_edits;
+#[path = "document_resource_history.rs"]
+mod resource_history;
+use resource_history::*;
+pub(super) use resource_history::ResourceHistory;
 pub(super) type EntryUpdates = BTreeMap<AssetId, Option<(Record, AssetRecord)>>;
 
 pub(crate) struct PreparedProjectDocumentCommand {
@@ -22,6 +26,7 @@ pub(crate) struct PreparedProjectDocumentCommand {
     publication: Option<Arc<Publication>>,
     manifest_update: Option<Arc<ProjectManifest>>,
     entries: EntryUpdates,
+    history_update: ResourceHistory,
 }
 
 impl<S: AsyncStorage> Session<S> {
@@ -316,6 +321,8 @@ impl<S: AsyncStorage> Session<S> {
             ProjectCommand::SetEntrypoint { .. } => "project.resource.set_entrypoint",
             ProjectCommand::ReplaceAssetContent { .. } => "project.domain.edit",
             ProjectCommand::SaveAll => "project.domain.commit",
+            // Re-authorize the actual effect at project and asset scope during replay.
+            ProjectCommand::Undo | ProjectCommand::Redo => "project.view",
             _ => {
                 return Err(port(
                     operation,
@@ -329,7 +336,7 @@ impl<S: AsyncStorage> Session<S> {
             self.check(&required)?;
             requirements.insert(required);
         }
-        let (head, image, manifest, result_index) = {
+        let (head, image, manifest, result_index, mut history_update) = {
             let state = self.lock()?;
             check_project_command(&state, expected, command_id)?;
             (
@@ -337,6 +344,7 @@ impl<S: AsyncStorage> Session<S> {
                 state.durable_image,
                 Arc::clone(&state.author_manifest),
                 Arc::clone(&state.result_index),
+                state.resource_history.clone(),
             )
         };
         let context = OperationContext::default();
@@ -352,12 +360,14 @@ impl<S: AsyncStorage> Session<S> {
         let mut manifest_update = None;
         let mut entries = EntryUpdates::new();
         let mut created = None;
+        let mut push = None;
         let saving = matches!(
             command,
             ProjectCommand::SaveAll
                 | ProjectCommand::ImportDocumentResources { .. }
                 | ProjectCommand::ReplaceAssetContent { .. }
         );
+        let is_replay = matches!(command,ProjectCommand::Undo|ProjectCommand::Redo);
         let changes = match command {
             ProjectCommand::CreateAsset { parent, name, kind } => {
                 let (doc, directory) = self
@@ -417,15 +427,22 @@ impl<S: AsyncStorage> Session<S> {
                 manifest_update = Some(Arc::new(metadata.manifest));
                 let mut entry = crate::transaction::folder_snapshot(self.project(), path);
                 entry.state = ProjectEntryState::Dirty;
-                vec![ProjectChange::EntryCreated {
-                    entry: Box::new(entry),
-                }]
+                let changes = vec![ProjectChange::EntryCreated { entry: Box::new(entry) }];
+                push = Some(ResourceStep::folder(changes.clone(),name));
+                changes
             }
             ProjectCommand::RenameEntry { .. }
             | ProjectCommand::MoveEntries { .. }
-            | ProjectCommand::DeleteEntries { .. } => {
-                let edit = self.prepare_entry_edit(&reader, &head, &manifest, &command, &mut segment, &mut budget, &mut requirements)
-                    .await.map_err(|error| port(operation, error))?;
+            | ProjectCommand::DeleteEntries { .. }
+            | ProjectCommand::Undo | ProjectCommand::Redo => {
+                let edit = if matches!(command, ProjectCommand::Undo | ProjectCommand::Redo) {
+                    let undo=matches!(command,ProjectCommand::Undo);
+                    let step=history_update.replay(undo).map_err(|error|port(operation,error))?;
+                    self.replay_resource(&reader,&head,&manifest,&step,undo,&mut segment,&mut budget,&mut requirements).await
+                } else {
+                    self.prepare_entry_edit(&reader, &head, &manifest, &command, &mut segment, &mut budget, &mut requirements).await
+                }.map_err(|error| port(operation, error))?;
+                push = edit.history;
                 next.author = edit.directory;
                 entries = edit.entries;
                 if let Some(manifest) = edit.manifest {
@@ -558,7 +575,13 @@ impl<S: AsyncStorage> Session<S> {
                 .ok_or_else(|| port(operation, invalid("document sequence exhausted")))?;
         }
         let revision = ProjectRevision::new(next.sequence);
-        let history = ProjectHistoryState::default();
+        if let Some(step) = push {
+            history_update.push(step).map_err(|e|port(operation,e))?;
+        } else if changes.iter().any(|c|matches!(c,ProjectChange::EntryCreated{..}|ProjectChange::EntryRemoved{..})) {
+            // Unsupported catalog mutations must not be replayed across.
+            if !is_replay { history_update = Default::default(); }
+        }
+        let history = history_update.describe().state;
         let result = ProjectCommandResult {
             command_id,
             status,
@@ -635,6 +658,7 @@ impl<S: AsyncStorage> Session<S> {
                 result,
                 publication,
                 manifest_update,
+                history_update,
                 entries,
             })),
         })
@@ -659,6 +683,7 @@ impl<S: AsyncStorage> Session<S> {
             result,
             publication,
             manifest_update,
+            history_update,
             entries,
         } = *plan;
         if session != self.session || ticket.project != self.project() {
@@ -681,6 +706,7 @@ impl<S: AsyncStorage> Session<S> {
                 return Err(conflict("project HEAD changed since command preparation"));
             }
             if let Some(publication) = publication {
+                state.resource_history = history_update;
                 if !publication.saving {
                     state.author = publication.plan.target().clone();
                     if let Some(manifest) = manifest_update {

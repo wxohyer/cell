@@ -88,6 +88,14 @@ fn project_menu_rename_focuses_inline_input_with_stationary_pointer() {
             .label,
         "ByMenu.eui"
     );
+    editor.request_project_browser_focus();
+    assert!(editor.execute_command_id(crate::command::CellEditorCommand::Undo.id()));
+    settle(&mut editor,None);
+    assert_ne!(editor.project_controller.model().items.iter().find(|it|it.key==asset.to_string()).unwrap().label,"ByMenu.eui");
+    editor.request_project_browser_focus();
+    assert!(editor.execute_command_id(crate::command::CellEditorCommand::Redo.id()));
+    settle(&mut editor,None);
+    assert_eq!(editor.project_controller.model().items.iter().find(|it|it.key==asset.to_string()).unwrap().label,"ByMenu.eui");
 }
 #[test]
 fn project_menu_delete_retires_the_active_document() {

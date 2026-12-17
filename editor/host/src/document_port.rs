@@ -475,6 +475,8 @@ impl SelectedDocumentPort {
                     ProjectEntryRef::Asset { id } => Some(id),
                     _ => None,
                 },
+                // Display labels of imported assets need not equal path basenames.
+                cell_project::ProjectChange::EntryRenamed { target:ProjectEntryRef::Asset{id}, .. } => Some(*id),
                 cell_project::ProjectChange::AssetRevisionChanged { asset, .. } => Some(*asset),
                 _ => None,
             };
@@ -683,7 +685,7 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
 
     fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
         self.session.authorize_project_view()?;
-        Ok(ProjectHistoryState::default())
+        Ok(self.session.project_resource_history()?.state)
     }
 
     fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError> {
@@ -1180,6 +1182,9 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                         "create_asset",
                         "create_folder",
                         "rename_entry",
+                        "move_entries",
+                        "undo",
+                        "redo",
                         "delete_entries",
                         "set_entrypoint",
                         "apply_semantic_action",
@@ -1313,6 +1318,7 @@ fn is_project_command(command: &ProjectCommand) -> bool {
             | ProjectCommand::CreateAsset { .. }
             | ProjectCommand::CreateFolder { .. }
             | ProjectCommand::RenameEntry { .. }
+            | ProjectCommand::Undo | ProjectCommand::Redo
             | ProjectCommand::MoveEntries { .. }
             | ProjectCommand::DeleteEntries { .. }
             | ProjectCommand::SetEntrypoint { .. }

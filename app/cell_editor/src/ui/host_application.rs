@@ -509,7 +509,7 @@ impl EuiApplication for CellEditor {
                                         .map(|reason| format!("{} · {reason}", command.title()))
                                         .unwrap_or_else(|| command.title().into())
                                 } else {
-                                    command.title().into()
+                                    self.history_command_title(*command)
                                 };
                                 let mut item =
                                     NativeMenuItem::new(command.id(), title).with_enabled(enabled);

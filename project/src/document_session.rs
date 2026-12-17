@@ -254,7 +254,18 @@ pub struct ProjectDocumentMaintenanceReceipt {
     pub reader_epoch: u64,
 }
 
+/// The project catalog has a different undo target from an open document.
+#[derive(Clone, Debug, Default)]
+pub struct ProjectResourceHistory {
+    pub state: crate::ProjectHistoryState,
+    pub undo: Option<String>,
+    pub redo: Option<String>,
+}
+
 pub trait ProjectDocumentSessionPort {
+    fn project_resource_history(&self) -> Result<ProjectResourceHistory, ProjectSessionPortError> {
+        Ok(ProjectResourceHistory::default())
+    }
     fn maintain_document_storage(
         &self,
     ) -> ProjectSessionFuture<'_, ProjectDocumentMaintenanceReceipt>;

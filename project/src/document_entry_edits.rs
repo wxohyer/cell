@@ -4,6 +4,7 @@ use super::*;
 use crate::{ProjectResourceState, transaction};
 
 pub(super) struct EntryEdit {
+    pub history: Option<ResourceStep>,
     pub directory: Record,
     pub changes: Vec<ProjectChange>,
     pub entries: EntryUpdates,
@@ -192,12 +193,46 @@ impl<S: AsyncStorage> Session<S> {
             ProjectCommand::DeleteEntries { .. } => folders.retain(|p| candidate.state.folders.contains(p)),
             _ => {}
         }
+        let history = if !deleting && (!entries.is_empty() || folders != explicit) {
+            let mut paths = BTreeMap::new();
+            for (&id, update) in &entries {
+                let Some((_, new)) = update else { return Err(invalid("missing changed path")); };
+                let old = &state.catalog.assets[&id];
+                paths.insert(id, [(old.path.clone(),old.display_name.clone()),(new.path.clone(),new.display_name.clone())]);
+            }
+            let reverse = candidate.reverse.into_iter().filter(|change| {
+                !matches!(change, ProjectChange::EntryMoved {target:ProjectEntryRef::Asset{id},..} if !entries.contains_key(id))
+            }).collect();
+            let label = match command {
+                ProjectCommand::RenameEntry {name,..} => format!("重命名为 {name}"),
+                ProjectCommand::MoveEntries {destination,..} => {
+                    let target = match destination {
+                        ProjectEntryRef::Folder {path} => path.as_str(),
+                        _ => "/",
+                    };
+                    let name = match candidate.forward.as_slice() {
+                        [ProjectChange::EntryMoved{target:ProjectEntryRef::Asset{id},..}] => state.catalog.assets[id].display_name.clone(),
+                        [ProjectChange::EntryMoved{target:ProjectEntryRef::Folder{path},..}] => path.as_str().to_owned(),
+                        changes => format!("{} 项",changes.len()),
+                    };
+                    format!("移动 {name} 到 {target}")
+                }
+                _ => unreachable!(),
+            };
+            Some(ResourceStep {
+                label,
+                edit: ResourceEdit::Paths(PathDelta{
+                    capability, paths, folders:[explicit.difference(&folders).cloned().collect(),folders.difference(&explicit).cloned().collect()],
+                    changes:[reverse, candidate.forward.clone()],
+                })
+            })
+        } else { None };
         let manifest = if folders != explicit {
             let mut updated = manifest.clone();
             updated.set_document_folder_paths(folders).map_err(invalid)?;
             Some(updated)
         } else { None };
         if manifest.is_none() && entries.is_empty() { candidate.forward.clear(); }
-        Ok(EntryEdit { directory, entries, manifest, changes: candidate.forward })
+        Ok(EntryEdit { history, directory, entries, manifest, changes: candidate.forward })
     }
 }

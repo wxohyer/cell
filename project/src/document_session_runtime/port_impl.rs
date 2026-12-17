@@ -21,6 +21,11 @@ fn preference_path(key: &str) -> PortResult<VirtualPath> {
 }
 
 impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
+    fn project_resource_history(&self) -> PortResult<ProjectResourceHistory> {
+        self.authorize_project_view()?;
+        Ok(self.lock()?.resource_history.describe())
+    }
+
     fn maintain_document_storage(
         &self,
     ) -> ProjectSessionFuture<'_, ProjectDocumentMaintenanceReceipt> {

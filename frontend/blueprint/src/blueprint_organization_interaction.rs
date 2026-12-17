@@ -167,6 +167,25 @@ impl BlueprintViews {
     }
 }
 impl View {
+    /// Only the route's intermediate anchors use this transform. Endpoint
+    /// positions already include the pending translation of their nodes.
+    pub(crate) fn route_origin(
+        &self,
+        edge: &BlueprintConnection,
+        origin: Vec2,
+        scale: f32,
+    ) -> Vec2 {
+        if let Some(draft) = &self.org.organization_region_draft
+            && matches!(draft.target, RegionTarget::Comment(_))
+            && draft.resize.is_none()
+            && draft.members.contains_key(&edge.from_node)
+            && draft.members.contains_key(&edge.to_node)
+        {
+            return origin + draft.delta * scale;
+        }
+        origin
+    }
+
     #[cfg(test)]
     pub(crate) fn organization_region_geometry_for_test(&self) -> Option<CanvasGeometry> {
         self.org.organization_region_draft

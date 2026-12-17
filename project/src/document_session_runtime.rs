@@ -87,6 +87,9 @@ struct State {
     next_view: u64,
     saved_preview: Option<Arc<Opened>>,
     pending: Option<Arc<Publication>>,
+    // The durable directory remains readable while its replacement is staged.
+    // Only changed catalog entries are overlaid for Author reads until flush.
+    pending_entries: Arc<project_commands::EntryUpdates>,
     settled_commands: BTreeSet<ProjectCommandId>,
     result_index: Arc<ResultIndex>,
     publication_uncertain: bool,

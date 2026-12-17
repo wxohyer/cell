@@ -1001,6 +1001,96 @@ fn group_socket_highlight_follows_the_preview_and_returns_on_cancel() {
 }
 
 #[test]
+fn reroute_return_lane_follows_stacked_nodes_and_keeps_the_authored_order() {
+    let (views, _, ids) = fixture();
+    let mut doc = (**views.state.borrow().author.document.as_ref().unwrap()).clone();
+    let edge = doc.connections[0];
+    doc.node_mut(ids[1]).unwrap().position = Vec2::new(40., 300.);
+    let points = projection::return_lane(&doc, &edge).unwrap();
+    let route = WireRoute {
+        id: new_presentation_id(),
+        connection: projection::connection_data(&doc, &edge).unwrap(),
+        points,
+        name: None,
+    };
+    let pin = |node, index| {
+        let node = doc.node(node).unwrap();
+        BlueprintPaint::pin_screen_position(node, node.position, index, Vec2::ZERO, 1.).unwrap()
+    };
+    let a = pin(edge.from_node, edge.from_pin);
+    let b = pin(edge.to_node, edge.to_pin);
+    let [right, down, left, up] = route.points.as_slice() else {
+        panic!("four bends")
+    };
+    assert!(right[0] > a.x && up[0] < b.x);
+    assert_eq!(right[0], down[0]);
+    assert_eq!(left[0], up[0]);
+    assert_eq!(left[1], down[1]);
+    let middle = (Vec2::from(*down) + Vec2::from(*left)) * 0.5;
+    let inserted = projection::insert_route_point(&route, a, b, middle);
+    assert_eq!(inserted[2], [middle.x, middle.y]);
+    for zoom in [0.1, 0.25, 0.5, 1., 2., 8.] {
+        let origin = Vec2::new(200., 50.);
+        let path = projection::route_points(
+            origin + a * zoom,
+            origin + b * zoom,
+            Some(&route),
+            origin,
+            zoom,
+        );
+        assert!(path.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+        for (i, p) in route.points.iter().enumerate() {
+            let point = origin + Vec2::from(*p) * zoom;
+            assert_eq!(path.iter().filter(|v| **v == point).count(), 1);
+            assert_eq!(
+                projection::nearest_route_point(&route, point, origin, zoom),
+                Some(i)
+            );
+        }
+    }
+}
+
+#[test]
+fn reroute_context_removes_just_one_point_and_preserves_the_edge() {
+    let (views, mut scene, _) = fixture();
+    let mut doc = (**views.state.borrow().author.document.as_ref().unwrap()).clone();
+    let edge = doc.connections[0];
+    let route = WireRoute {
+        id: new_presentation_id(),
+        connection: projection::connection_data(&doc, &edge).unwrap(),
+        points: vec![[370., 480.], [370., 550.]],
+        name: None,
+    };
+    doc.presentation.routes.insert(route.id, route.clone());
+    let context = views.state.borrow().author.context.unwrap();
+    views.sync_author_snapshot(Arc::new(doc), context, None, "test".into());
+    scene.update(Vec2::new(1000., 700.), Default::default());
+    let view = scene
+        .root_mut()
+        .as_any_mut()
+        .downcast_mut::<View>()
+        .unwrap();
+    view.publish_geometry();
+    let geometry = views.canvas_geometry().unwrap();
+    let point = geometry.origin + Vec2::from(route.points[1]) * geometry.scale;
+    assert!(view.open_organization_menu(point));
+    let state = views.state.borrow();
+    let items = &state.org.organization_menu.as_ref().unwrap().items;
+    let (id, _) = items.iter().find(|(_, action)| matches!(action,
+        OrganizationIntent::Edit(OrganizationOperation::PutRoute { route: edited })
+          if edited.id == route.id && edited.connection == route.connection && edited.points == route.points[..1]
+    )).expect("only the pointed bend should be removed");
+    assert!(
+        view.org
+            .organization_menu
+            .items()
+            .iter()
+            .any(|item| item.id == *id && item.label == "移除此转接点")
+    );
+    assert!(state.edits.is_empty());
+}
+
+#[test]
 fn route_handle_drag_is_draft_cancel_is_empty_and_release_queues_one_operation() {
     let (views, mut scene, _) = fixture();
     let mut document = (**views.state.borrow().author.document.as_ref().unwrap()).clone();
@@ -1544,6 +1634,17 @@ fn comment_release_retains_final_pose_through_busy_missing_context_and_exact_aut
         let (views, mut scene, author, comment, context) = comment_drag_fixture(with_members);
         let baseline = author.to_graph_data().unwrap();
         let delta = drag_comment(&mut scene, &views, &comment, true);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let origin = Vec2::new(20., 30.);
+        let translated = view.route_origin(&author.connections[0], origin, 0.5);
+        assert_eq!(
+            translated,
+            if with_members {
+                origin + delta * 0.5
+            } else {
+                origin
+            }
+        );
         let actions = views.take_edit_actions();
         assert_eq!(actions.len(), 1);
         assert!(

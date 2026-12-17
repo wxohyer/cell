@@ -245,6 +245,7 @@ pub(in super::super) async fn open_session<S: AsyncStorage>(
             next_view: 1,
             saved_preview: None,
             pending: None,
+            pending_entries: Default::default(),
             settled_commands,
             result_index,
             publication_uncertain: false,

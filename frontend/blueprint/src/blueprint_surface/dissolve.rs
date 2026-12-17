@@ -226,7 +226,14 @@ impl Dissolves {
             }
             let opacity = wire.opacity();
             for path in wire.retracted_paths() {
-                BlueprintPaint::draw_wire_polyline(colors, r, &path, wire.data_type, opacity);
+                BlueprintPaint::draw_wire_polyline(
+                    colors,
+                    r,
+                    &path,
+                    wire.data_type,
+                    opacity,
+                    scale,
+                );
             }
         }
         if self.ghosts.is_empty() {

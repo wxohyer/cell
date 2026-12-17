@@ -17,6 +17,82 @@ fn main_asset(asset: Option<AssetId>) -> ProjectCommand {
 }
 
 #[test]
+fn browser_entry_edits_keep_open_documents_and_saved_roots_consistent() {
+    pollster::block_on(async {
+        use ProjectDocumentSource::{Author, Saved};
+        let temp = tempfile::tempdir().unwrap();
+        let locator = ProjectLocator::DesktopPath(temp.path().join("Browser.cell"));
+        let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+        provider.register_domain_adapters(vec![Arc::new(Adapter)]).unwrap();
+        let a = SystemIdGenerator.generate();
+        let b = SystemIdGenerator.generate();
+        let session = ProjectLifecycleCommands::trusted_local(&provider).create_document_project(
+            ProjectCreateRequest { name: "Browser".into(), locator: Some(locator.clone()) },
+            ProjectDocumentInitialState {
+                main: Some(a),
+                assets: [("A.test", a), ("Nested/Sub/B.test", b)].into_iter().map(|(path, id)| AssetImport {
+                    id, kind: AssetKind::Document, path: AssetPath::new(path).unwrap(),
+                    display_name: path.rsplit('/').next().unwrap().into(), tags: Default::default(),
+                    message: String::new(), bytes: b"before".to_vec(),
+                }).collect(),
+            },
+        ).await.unwrap();
+        let asset = |id| ProjectEntryRef::Asset { id };
+        let folder = |name: &str| ProjectEntryRef::Folder { path: AssetPath::new(name).unwrap() };
+        let rename = |target, name: &str| ProjectCommand::RenameEntry { target, name: name.into() };
+        let delete = |target| ProjectCommand::DeleteEntries { targets: vec![target] };
+        let opened = session.open_document(a).await.unwrap();
+        let old = opened.asset.current_revision;
+        let b_view = session.open_document(b).await.unwrap().baseline;
+        let execute = |cmd| session.execute_project_command(session.current_revision().unwrap(), SystemIdGenerator.generate(), cmd);
+        assert!(execute(delete(asset(a))).await.is_err());
+        assert!(execute(rename(asset(a),"Nested")).await.is_err());
+        assert!(execute(rename(asset(a),"../bad")).await.is_err());
+        assert!(execute(delete(folder("Missing"))).await.is_err());
+        assert_eq!(session.current_revision().unwrap(), ProjectRevision::INITIAL);
+        let renamed = execute(rename(asset(a),"Renamed.test")).await.unwrap();
+        assert_eq!(renamed.status, ProjectCommandStatus::AcceptedInSession);
+        let current = session.current_open_document(a).unwrap();
+        assert_eq!(current.asset.display_name,"Renamed.test");
+        assert_eq!(current.asset.current_revision,old);
+        assert_eq!(current.working.encode(), b"before");
+        assert_eq!(session.read_project_document_metadata(Author,a).await.unwrap(),current.asset);
+        assert_eq!(session.read_project_document_metadata(Saved,a).await.unwrap().display_name,"A.test");
+        session.flush_document_recovery().await.unwrap();
+        execute(rename(folder("Nested"),"Moved")).await.unwrap();
+        assert_eq!(session.current_open_document(b).unwrap().asset.path.as_str(),"Moved/Sub/B.test");
+        assert!(session.list_project_documents(Author,None,10).await.unwrap().assets.iter().any(|x| x.path.as_str()=="Moved/Sub/B.test"));
+        session.flush_document_recovery().await.unwrap();
+        execute(ProjectCommand::SaveAll).await.unwrap();
+        assert_eq!(session.read_project_document_metadata(Saved,a).await.unwrap().current_revision,old);
+        let current = session.current_open_document(a).unwrap();
+        session.execute_document_command(current.baseline,edit(current.baseline)).await.unwrap();
+        session.flush_document_recovery().await.unwrap();
+        execute(rename(asset(a),"Final.test")).await.unwrap();
+        session.flush_document_recovery().await.unwrap();
+        execute(delete(folder("Moved"))).await.unwrap();
+        assert!(session.authorize_document_view(b_view).is_err());
+        assert!(session.read_project_document_metadata(Author,b).await.is_err());
+        assert_eq!(session.list_project_documents(Author,None,10).await.unwrap().assets.len(),1);
+        assert_eq!(session.list_project_documents(Saved,None,10).await.unwrap().assets.len(),2);
+        session.flush_document_recovery().await.unwrap();
+        drop(session);
+        let session=provider.open_document_project(locator.clone(), ProjectAccessMode::Writable).await.unwrap();
+        assert!(session.open_document(b).await.is_err());
+        assert!(session.open_saved_document(b).await.is_ok());
+        let current=session.open_document(a).await.unwrap();
+        assert_eq!(current.working.encode(),b"after");
+        assert_eq!(current.asset.display_name,"Final.test");
+        session.execute_project_command(session.current_revision().unwrap(), SystemIdGenerator.generate(), ProjectCommand::SaveAll).await.unwrap();
+        drop(session);
+        let session=provider.open_document_project(locator, ProjectAccessMode::ReadOnly).await.unwrap();
+        assert!(session.open_saved_document(b).await.is_err());
+        assert_eq!(session.open_saved_document(a).await.unwrap().asset.path.as_str(),"Final.test");
+        assert!(session.execute_project_command(session.current_revision().unwrap(),SystemIdGenerator.generate(),rename(asset(a),"Changed.test")).await.is_err());
+    });
+}
+
+#[test]
 fn empty_project_commands_recover_dirty_and_publish_exact_saved() {
     pollster::block_on(async {
         use ProjectDocumentSource::{Author, Saved};

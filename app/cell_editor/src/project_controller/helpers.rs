@@ -182,23 +182,13 @@ pub(super) fn model_from_project_snapshot(
         model.message = "项目目录".into();
     }
     if read_only || document_scope {
-        let renamable = if document_scope && !read_only {
-            session
-                .renamable_document_folders()
-                .map_err(|error| error.to_string())?
-        } else {
-            Default::default()
-        };
-        for (entry, item) in snapshot.entries.iter().zip(&mut model.items) {
+        for item in &mut model.items {
             if read_only {
                 item.capabilities.create = false;
+                item.capabilities.rename = false;
+                item.capabilities.delete = false;
             }
-            item.capabilities.rename &= matches!(
-                &entry.key,
-                ProjectEntryRef::Folder { path } if renamable.contains(path.as_str())
-            );
             item.capabilities.duplicate = false;
-            item.capabilities.delete = false;
         }
     }
     Ok(model)

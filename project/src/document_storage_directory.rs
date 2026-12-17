@@ -3,6 +3,12 @@ use super::{pages::DIRECTORY_MAX_ITEMS, *};
 pub(crate) const DIRECTORY_MAX_ASSETS: usize = 65536;
 type Binding = (u8, AssetId, AssetId);
 
+#[derive(Default)]
+pub(crate) struct DirectoryChanges {
+    pub changed: Vec<(DocumentDirectoryEntry, Option<DocumentDirectoryEntry>)>,
+    pub removed: Vec<AssetId>,
+}
+
 impl<S: AsyncStorage + ?Sized> DocumentStorageReader<'_, S> {
     pub(crate) async fn verify_directory_root(
         &self,
@@ -179,8 +185,8 @@ impl<S: AsyncStorage + ?Sized> DocumentStorageReader<'_, S> {
         author: DocumentStorageRecordRef,
         saved: DocumentStorageRecordRef,
         budget: &mut DocumentStorageReadBudget,
-    ) -> Result<Vec<(DocumentDirectoryEntry, Option<DocumentDirectoryEntry>)>> {
-        let mut changed = Vec::new();
+    ) -> Result<DirectoryChanges> {
+        let mut changed = DirectoryChanges::default();
         let mut paths = vec![(author, saved, None)];
         while let Some((author_ref, saved_ref, binding)) = paths.pop() {
             if author_ref == saved_ref {
@@ -264,20 +270,19 @@ fn split_pages<T>(
 fn compare_entries(
     author: Vec<DocumentDirectoryEntry>,
     saved: Vec<DocumentDirectoryEntry>,
-    changed: &mut Vec<(DocumentDirectoryEntry, Option<DocumentDirectoryEntry>)>,
+    changed: &mut DirectoryChanges,
 ) -> Result<()> {
     let mut saved = saved.into_iter().peekable();
     for author in author {
-        let before = match saved.peek() {
-            Some(old) if old.asset < author.asset => {
-                return Err(damaged("Saved document is absent from author directory"));
-            }
-            Some(old) if old.asset == author.asset => saved.next(),
-            _ => None,
-        };
+        while let Some(old) = saved.next_if(|old| old.asset < author.asset) {
+            changed.push_removed(old)?;
+        }
+        let before = saved.next_if(|old| old.asset == author.asset);
         if let Some(before) = before {
             if before.saved_revision.is_none()
-                || (before != author && before.author_revision >= author.author_revision)
+                || before.author_revision > author.author_revision
+                || (before.author_revision == author.author_revision
+                    && (before.root != author.root || before.saved_revision != author.saved_revision))
             {
                 return Err(damaged("invalid changed document identity or revision"));
             }
@@ -286,16 +291,27 @@ fn compare_entries(
             if author.saved_revision.is_none() {
                 return Err(damaged("author document has no exact save identity"));
             }
-            if changed.len() == DIRECTORY_MAX_ASSETS {
+            if changed.changed.len() == DIRECTORY_MAX_ASSETS {
                 return Err(directory_budget());
             }
-            changed.push((author, before));
+            changed.changed.push((author, before));
         }
     }
-    if saved.next().is_some() {
-        return Err(damaged("Saved document is absent from author directory"));
+    for old in saved {
+        changed.push_removed(old)?;
     }
     Ok(())
+}
+
+impl DirectoryChanges {
+    fn push_removed(&mut self, saved: DocumentDirectoryEntry) -> Result<()> {
+        if saved.saved_revision.is_none() {
+            return Err(damaged("removed Saved document has no exact revision"));
+        }
+        if self.removed.len() >= DIRECTORY_MAX_ASSETS { return Err(directory_budget()); }
+        self.removed.push(saved.asset);
+        Ok(())
+    }
 }
 
 fn directory_budget() -> ProjectCommandError {

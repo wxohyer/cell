@@ -246,6 +246,9 @@ impl<S: AsyncStorage> Session<S> {
             }
         }
         for entry in &saved {
+            // A resolved import is installed in both selections. A dependency
+            // removed from Author cannot be revived from the older Saved root.
+            if author.binary_search_by_key(&entry.asset, |r| r.asset).is_err() { continue; }
             let record = &metadata_by_record[&(
                 entry.asset,
                 entry.metadata.segment,
@@ -618,6 +621,9 @@ impl<S: AsyncStorage> Session<S> {
             }
             self.check_asset_references(reader, head, &references, true, read_budget)
                 .await?;
+            if head.author_directory != head.saved_directory {
+                self.check_asset_references(reader, head, &references, false, read_budget).await?;
+            }
         }
         let aux_len = existing_manifest[1..]
             .iter()
@@ -729,6 +735,9 @@ impl<S: AsyncStorage> Session<S> {
                         "saved replacement asset is missing",
                     )
                 })?;
+            if saved_entry.metadata != author_entry.metadata {
+                return Err(invalid("资源名称或路径尚未保存，请先保存项目再替换内容"));
+            }
             next.saved = reader
                 .replace_author_entry(
                     head.saved_directory,

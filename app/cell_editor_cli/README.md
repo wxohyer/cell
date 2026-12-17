@@ -40,7 +40,7 @@ cell_editor_cli --project /absolute/Empty.cell --write --json project save --fil
 原文档会话，需在同一会话内继续。
 
 `command.json` 含原调用者观测的 `expected_revision`、`command_id` 和标准
-`command`。支持 `create_asset`、`set_entrypoint`、`apply_semantic_action` 和
+`command`。支持 `create_asset`、`create_folder`、`rename_entry`、`delete_entries`、`set_entrypoint`、`apply_semantic_action` 和
 `save_all`。`save.json` 只需前两个字段。终端进程在返回前等待原修改达到可恢复边界；
 回执单独报告 `recovery_synced` 与 `saved_through`。Undo/Redo 历史随最后一个文档
 编辑视图释放。需要跨多次操作的历史时，使用持续打开的文档编辑会话。

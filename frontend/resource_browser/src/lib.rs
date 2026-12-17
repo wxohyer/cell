@@ -146,7 +146,7 @@ pub fn dispatch<P: BrowserProjectPort>(
             )
         }
         ProjectExplorerAction::DeleteImpactRequested { key } => {
-            port.status(format!("{key} 将移入可撤销回收区；再次点击删除确认"))
+            port.status(format!("请确认是否删除 {key}，此操作可能无法撤销"))
         }
         ProjectExplorerAction::DeleteConfirmed { key } => {
             let target = match port.resolve_entry(&browser_entry(source_id, key)) {

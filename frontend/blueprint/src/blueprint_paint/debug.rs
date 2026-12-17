@@ -260,7 +260,7 @@ impl BlueprintPaint {
                 intensity((distance - tail) / length),
             ));
         }
-        let core_width = BlueprintCanvasTheme::DEFAULT.wire_core_width;
+        let core_width = BlueprintCanvasTheme::DEFAULT.wire_core_width * Self::wire_scale(scale);
         let spread = (1.6 * scale).clamp(1.2, 2.);
         light.trail(renderer, &samples, core_width + 1.8 * spread, spread);
         // 覆盖辉晕的整个范围，线芯始终保持与执行引脚相同的不透明颜色。

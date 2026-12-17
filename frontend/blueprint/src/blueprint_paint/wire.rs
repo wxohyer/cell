@@ -51,6 +51,70 @@ pub(crate) struct DragWireRouteResult {
 }
 
 impl BlueprintPaint {
+    // Shrink with the canvas below 1:1 without losing a thin wire at overview
+    // zoom. Zooming in should not turn the stroke into a wide ribbon.
+    pub(crate) fn wire_scale(scale: f32) -> f32 {
+        scale.clamp(0.32, 1.)
+    }
+
+    pub(crate) fn route_handle_radius(scale: f32, active: bool) -> f32 {
+        if active {
+            (4.5 * scale).clamp(3., 7.)
+        } else {
+            (3.5 * scale).min(5.)
+        }
+    }
+
+    pub(crate) fn route_hit_radius(scale: f32) -> f32 {
+        (Self::route_handle_radius(scale, true) + 1.5).clamp(5., 6.)
+    }
+
+    /// A route point is a through point, not a pair of horizontal pins. Use
+    /// one shared tangent for both sides. Bound its reach by the shorter span,
+    /// so adding a short segment never pulls a long neighbour into a loop.
+    pub(crate) fn routed_span(anchors: &[Vec2], i: usize, scale: f32) -> Vec<Vec2> {
+        let a = anchors[i];
+        let b = anchors[i + 1];
+        if anchors.len() == 2 {
+            return Self::wire_points_at_scale(a, b, scale);
+        }
+        let length = a.distance(b);
+        if length <= f32::EPSILON {
+            return vec![a];
+        }
+        let tangent = |j: usize| {
+            if j == 0 || j + 1 == anchors.len() {
+                let forward = b.x - a.x;
+                let reach = if forward > 0. {
+                    (forward * 0.52).min(180. * scale)
+                } else {
+                    // No room for a long horizontal handle behind a pin.
+                    (length * 0.25)
+                        .min(32. * scale)
+                        .min((b.y - a.y).abs() * 0.5)
+                };
+                return Vec2::new(reach, 0.);
+            }
+            let incoming = anchors[j] - anchors[j - 1];
+            let outgoing = anchors[j + 1] - anchors[j];
+            let (left, right) = (incoming.length(), outgoing.length());
+            let reach = (left.min(right) / 3.).min(28. * scale);
+            if reach <= f32::EPSILON {
+                return Vec2::ZERO;
+            }
+            let axis = incoming / left + outgoing / right;
+            if axis.length_squared() < 0.01 {
+                // A hairpin needs a round tip, not two almost antiparallel
+                // edges meeting in a miter. Keep the authored apex exact.
+                return Vec2::new(-incoming.y, incoming.x) / left * reach;
+            }
+            axis / axis.length() * reach
+        };
+        let c1 = a + tangent(i);
+        let c2 = b - tangent(i + 1);
+        sample_wire_curve(a, c1, c2, b)
+    }
+
     pub fn wire_points(start: Vec2, end: Vec2) -> Vec<Vec2> {
         Self::wire_points_at_scale(start, end, 1.)
     }
@@ -105,7 +169,7 @@ impl BlueprintPaint {
         scale: f32,
     ) {
         let points = Self::wire_points_at_scale(start, end, scale);
-        Self::draw_wire_stroke(colors, renderer, &points, data_type, opacity);
+        Self::draw_wire_stroke(colors, renderer, &points, data_type, opacity, scale);
     }
 
     /// 求解拖线期间的动态曲度对齐与节点障碍避让路径，返回裁剪到游标圆环边缘的平滑折线与本帧绕行侧。
@@ -176,7 +240,7 @@ impl BlueprintPaint {
             end_trim,
         );
         if route.points.len() >= 2 {
-            Self::draw_wire_stroke(colors, renderer, &route.points, data_type, 0.9);
+            Self::draw_wire_stroke(colors, renderer, &route.points, data_type, 0.9, scale);
         }
         route.chosen_sides
     }
@@ -188,11 +252,12 @@ impl BlueprintPaint {
         points: &[Vec2],
         data_type: PinType,
         opacity: f32,
+        scale: f32,
     ) {
         if points.len() < 2 || opacity <= 0.001 {
             return;
         }
-        Self::draw_wire_stroke(colors, renderer, points, data_type, opacity);
+        Self::draw_wire_stroke(colors, renderer, points, data_type, opacity, scale);
     }
 
     fn draw_wire_stroke(
@@ -201,7 +266,9 @@ impl BlueprintPaint {
         points: &[Vec2],
         data_type: PinType,
         opacity: f32,
+        scale: f32,
     ) {
+        let width = Self::wire_scale(scale);
         let base = colors.pin(data_type);
         let clamped_opacity = opacity.clamp(0.0, 1.0);
         let base_alpha = (base.a() as f32 * clamped_opacity).round() as u8;
@@ -210,8 +277,18 @@ impl BlueprintPaint {
         let core_color = base.with_alpha(base_alpha);
         let feather_color = base.with_alpha(feather_alpha);
 
-        renderer.draw_polyline_aa(points, StrokeStyle::new(feather_color, WIRE_FEATHER_WIDTH));
-        renderer.draw_polyline_aa(points, StrokeStyle::new(core_color, WIRE_CORE_WIDTH));
+        if scale > 0.35 {
+            let fade = ((scale - 0.35) / 0.35).min(1.);
+            let feather = feather_color.with_alpha((feather_alpha as f32 * fade).round() as u8);
+            renderer.draw_polyline_aa(
+                points,
+                StrokeStyle::new(feather, WIRE_FEATHER_WIDTH * width),
+            );
+        }
+        renderer.draw_polyline_aa(
+            points,
+            StrokeStyle::new(core_color, WIRE_CORE_WIDTH * width),
+        );
     }
 
     pub fn draw_wire_hover(
@@ -245,7 +322,7 @@ impl BlueprintPaint {
             return;
         }
         for path in crate::organization_view::wire_paths(start, end, route, origin, scale) {
-            Self::draw_hover_stroke(renderer, &path, colors.pin(data_type), strength);
+            Self::draw_hover_stroke(renderer, &path, colors.pin(data_type), strength, scale);
         }
     }
 
@@ -254,18 +331,20 @@ impl BlueprintPaint {
         path: &[Vec2],
         color: Color32,
         strength: f32,
+        scale: f32,
     ) {
+        let width = Self::wire_scale(scale);
         // 同色外晕和线宽渐变突出连接，线芯始终保留输出端色值。
         renderer.draw_polyline_aa(
             path,
             StrokeStyle::new(
                 color.with_alpha((52. * strength).round() as u8),
-                WIRE_FEATHER_WIDTH + 5. * strength,
+                (WIRE_FEATHER_WIDTH + 5. * strength) * width,
             ),
         );
         renderer.draw_polyline_aa(
             path,
-            StrokeStyle::new(color, WIRE_CORE_WIDTH + 1.1 * strength),
+            StrokeStyle::new(color, WIRE_CORE_WIDTH * width + 1.1 * strength),
         );
     }
 
@@ -309,23 +388,30 @@ impl BlueprintPaint {
             return;
         }
         let color = colors.pin(data_type);
+        let width = Self::wire_scale(scale);
         for path in crate::organization_view::wire_paths(start, end, route, origin, scale) {
             if emphasis == WireEmphasis::Hover {
-                Self::draw_hover_stroke(renderer, &path, color, 1.);
+                Self::draw_hover_stroke(renderer, &path, color, 1., scale);
                 continue;
             }
             if emphasis == WireEmphasis::Selected {
                 // 用画布色隔开线芯和外轮廓，蓝色类型的线也能辨认选中状态。
                 renderer.draw_polyline_aa(
                     &path,
-                    StrokeStyle::new(colors.palette.accent.with_alpha(220), WIRE_CORE_WIDTH + 5.),
+                    StrokeStyle::new(
+                        colors.palette.accent.with_alpha(220),
+                        (WIRE_CORE_WIDTH + 5.) * width.max(0.6),
+                    ),
                 );
                 renderer.draw_polyline_aa(
                     &path,
-                    StrokeStyle::new(colors.grid_style().background, WIRE_CORE_WIDTH + 2.4),
+                    StrokeStyle::new(
+                        colors.grid_style().background,
+                        (WIRE_CORE_WIDTH + 2.4) * width.max(0.6),
+                    ),
                 );
             }
-            Self::draw_wire_stroke(colors, renderer, &path, data_type, 1.);
+            Self::draw_wire_stroke(colors, renderer, &path, data_type, 1., scale);
         }
         if let Some(route) = route {
             if let Some(name) = &route.name {
@@ -346,14 +432,21 @@ impl BlueprintPaint {
                         Some(180. * scale),
                     );
                 }
-            } else {
+            } else if emphasis != WireEmphasis::Normal || scale >= 0.45 {
+                let active = emphasis != WireEmphasis::Normal;
+                let radius = Self::route_handle_radius(scale, active);
+                let border = if emphasis == WireEmphasis::Selected {
+                    colors.palette.accent
+                } else {
+                    colors.grid_style().background
+                };
                 for point in &route.points {
                     let point = origin + Vec2::new(point[0], point[1]) * scale;
                     renderer.draw_circle(
                         point,
-                        (4. * scale).max(3.),
+                        radius,
                         Some(color),
-                        Some(StrokeStyle::new(Color32::white(), 1.)),
+                        Some(StrokeStyle::new(border, if active { 1.4 } else { width })),
                     );
                 }
             }
@@ -696,6 +789,37 @@ fn trim_polyline_end_at_circle(points: &mut Vec<Vec2>, center: Vec2, radius: f32
 mod tests {
     use super::super::REPULSION_TIP_RADIUS;
     use super::*;
+
+    #[test]
+    fn reroute_vertical_and_reverse_spans_do_not_sprout_horizontal_hooks() {
+        for scale in [0.1, 0.25, 0.5, 1., 2., 8.] {
+            let anchors = [
+                (480., 0.),
+                (200., 0.),
+                (200., 132.),
+                (-160., 132.),
+                (-160., 240.),
+            ]
+            .map(|(x, y)| Vec2::new(x, y) * scale);
+            for i in 0..anchors.len() - 1 {
+                let span = BlueprintPaint::routed_span(&anchors, i, scale);
+                let axis = anchors[i + 1] - anchors[i];
+                assert_eq!(span[0], anchors[i]);
+                assert_eq!(span.last(), Some(&anchors[i + 1]));
+                assert!(span.windows(2).all(|p| (p[1] - p[0]).dot(axis) >= 0.));
+                if i > 0 {
+                    let prev = BlueprintPaint::routed_span(&anchors, i - 1, scale);
+                    let incoming = span[0] - prev[prev.len() - 2];
+                    let outgoing = span[1] - span[0];
+                    assert!(incoming.dot(outgoing) > 0., "kink at {i}, zoom {scale}");
+                }
+            }
+        }
+        assert!(BlueprintPaint::wire_scale(0.15) * WIRE_CORE_WIDTH < 1.);
+        assert_eq!(BlueprintPaint::wire_scale(1.), 1.);
+        assert!(BlueprintPaint::route_hit_radius(0.1) >= 5.);
+        assert!(BlueprintPaint::route_handle_radius(8., true) <= 7.);
+    }
 
     #[test]
     fn hover_selection_and_conversion_keep_type_colors_in_both_modes() {

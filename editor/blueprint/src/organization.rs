@@ -442,15 +442,26 @@ pub(crate) fn reduce_presentation<'a>(
             for (position, change) in comment.position.iter_mut().zip(delta.iter()) {
                 *position += *change;
             }
-            let members = comment.members.clone();
             if *move_members {
+                let members: BTreeSet<_> = comment.members.iter().copied().collect();
                 for member in &members {
                     let node = next.nodes.get_mut(member).unwrap();
                     for (position, change) in node.position.iter_mut().zip(delta.iter()) {
                         *position += *change;
                     }
                 }
-                translate_complete_groups(&mut next, &members.iter().copied().collect(), *delta);
+                translate_complete_groups(&mut next, &members, *delta);
+                // Route points are in canvas space. Membership is determined by
+                // both endpoints, not by where a bend happens to lie.
+                for route in next.routes.values_mut() {
+                    let edge = &route.connection;
+                    if members.contains(&edge.from_node) && members.contains(&edge.to_node) {
+                        for point in &mut route.points {
+                            point[0] += delta[0];
+                            point[1] += delta[1];
+                        }
+                    }
+                }
             }
         }
         OrganizationOperation::Align { nodes, alignment } => {

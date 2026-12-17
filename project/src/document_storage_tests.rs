@@ -120,7 +120,7 @@ fn document_directory_split_retains_saved_rows_and_paginates_by_asset() {
             reader
                 .changed_author_entries(author, saved, &mut budget)
                 .await
-                .unwrap(),
+                .unwrap().changed,
             vec![(new, None)]
         );
         let source = DocumentDirectorySource::Author(author);

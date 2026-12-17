@@ -132,6 +132,7 @@ impl View {
             };
             let route = self.presented_wire_route(document, &connection);
             if route.is_some() || self.wire_visible(start, end) {
+                let route_origin = self.route_origin(&connection, origin, scale);
                 match paint {
                     WirePaint::Base => BlueprintPaint::draw_themed_routed_wire(
                         self.colors(),
@@ -140,7 +141,7 @@ impl View {
                         end,
                         connection.data_type,
                         route,
-                        (origin, scale),
+                        (route_origin, scale),
                         crate::blueprint_paint::WireEmphasis::Normal,
                     ),
                     WirePaint::PinHover => BlueprintPaint::draw_pin_wire_highlight(
@@ -149,7 +150,7 @@ impl View {
                         (start, end),
                         connection.data_type,
                         route,
-                        (origin, scale),
+                        (route_origin, scale),
                         hover,
                     ),
                 }
@@ -1080,7 +1081,13 @@ impl View {
             let start = self.pin_position(from, edge.from_pin, origin, scale);
             let end = self.pin_position(to, edge.to_pin, origin, scale);
             let route = self.presented_wire_route(document, edge);
-            let paths = crate::organization_view::wire_paths(start, end, route, origin, scale);
+            let paths = crate::organization_view::wire_paths(
+                start,
+                end,
+                route,
+                self.route_origin(edge, origin, scale),
+                scale,
+            );
             // 命名连线分成两段等长短线，前锋依次通过两端，绝不跨空白连线。
             for (index, path) in paths.iter().enumerate() {
                 let progress = pulse.progress() * paths.len() as f32 - index as f32;

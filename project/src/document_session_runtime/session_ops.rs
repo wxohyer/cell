@@ -357,7 +357,7 @@ impl<S: AsyncStorage> Session<S> {
             body,
             working,
             dependencies,
-            dirty: !saved && saved_entry.is_none_or(|saved| saved.root != entry.root),
+            dirty: !saved && saved_entry != Some(entry),
         })
     }
 
@@ -450,6 +450,12 @@ impl<S: AsyncStorage> Session<S> {
                 return Err(unsupported(
                     "the selected dependency revision has no retained descriptor",
                 ));
+            }
+            if !saved && reference.pinned_revision.is_some()
+                && head.author_directory != head.saved_directory
+                && reader.lookup(DocumentDirectorySource::Author(head.author_directory), reference.asset, limit).await?.is_none()
+            {
+                return Err(ProjectCommandError::new(ProjectErrorCode::TargetNotFound, "引用的资源已从项目中删除"));
             }
             let bytes = reader
                 .read_record(entry.metadata, PAGE_LIMIT, limit)

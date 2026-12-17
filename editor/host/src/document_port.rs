@@ -40,6 +40,46 @@ pub struct DirectoryRecords {
 }
 
 impl DirectoryRecords {
+    fn apply_entry_changes(&mut self, changes: &[cell_project::ProjectChange]) {
+        use cell_project::ProjectChange::{EntryRemoved, EntryRenamed};
+        for change in changes {
+            match change {
+                EntryRenamed { target, after, .. } => {
+                    let (old, asset) = match target {
+                        ProjectEntryRef::Folder { path } => (path.clone(), None),
+                        ProjectEntryRef::Asset { id } => {
+                            let Some(record) = self.assets.get(id) else { continue };
+                            (record.path.clone(), Some(*id))
+                        }
+                        ProjectEntryRef::Project { .. } => continue,
+                    };
+                    let new = old.as_str().rsplit_once('/').map_or_else(|| after.clone(), |(parent,_)| format!("{parent}/{after}"));
+                    if let Some(id) = asset {
+                        if let Some(record) = self.assets.get_mut(&id) && let Ok(path) = AssetPath::new(new) {
+                            record.path = path;
+                            record.display_name = after.clone();
+                        }
+                    } else {
+                        let prefix = format!("{}/", old.as_str());
+                        for record in self.assets.values_mut() {
+                            if let Some(suffix) = record.path.as_str().strip_prefix(&prefix)
+                                && let Ok(path) = AssetPath::new(format!("{new}/{suffix}")) {
+                                record.path = path;
+                            }
+                        }
+                    }
+                }
+                EntryRemoved { target: ProjectEntryRef::Asset { id } } => { self.assets.remove(id); }
+                EntryRemoved { target: ProjectEntryRef::Folder { path } } => {
+                    let prefix = format!("{}/", path.as_str());
+                    self.assets.retain(|_, record| !record.path.as_str().starts_with(&prefix));
+                }
+                _ => {}
+            }
+        }
+        self.retain_current_revisions();
+    }
+
     pub fn merge(&mut self, page: DirectoryPage) {
         for asset in page.list.assets {
             self.assets.insert(asset.id, asset);
@@ -331,12 +371,19 @@ impl SelectedDocumentPort {
             .map_err(|_| error(ProjectSessionErrorCode::Internal, "项目目录读取失败"))
     }
 
-    async fn project_created_entries(&self, result: &ProjectCommandResult) {
+    async fn project_entry_changes(&self, result: &ProjectCommandResult) {
         if !matches!(
             result.status,
             ProjectCommandStatus::AcceptedInSession | ProjectCommandStatus::Applied
         ) {
             return;
+        }
+        if result.diff.changes.iter().any(|change| matches!(change,
+            cell_project::ProjectChange::EntryRemoved { .. } | cell_project::ProjectChange::EntryRenamed { .. }))
+            && let Ok(mut records) = self.records()
+            && self.exact_project(self.manifest().project_id, result.revision).is_ok()
+        {
+            records.apply_entry_changes(&result.diff.changes);
         }
         for change in &result.diff.changes {
             let asset_id = match change {
@@ -543,26 +590,11 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
     fn renamable_document_folders(
         &self,
     ) -> Result<std::collections::BTreeSet<String>, ProjectSessionPortError> {
-        let mut folders = self
-            .session
-            .project_manifest(ProjectDocumentSource::Author)?
-            .document_folder_paths()
-            .map_err(|cause| error(ProjectSessionErrorCode::InvalidTarget, cause))?
-            .into_iter()
-            .map(|path| path.as_str().to_owned())
-            .collect::<std::collections::BTreeSet<_>>();
-        if !folders.is_empty() {
-            for record in self.records()?.assets.values() {
-                let path = record.path.as_str();
-                for (separator, _) in path.match_indices('/') {
-                    folders.remove(&path[..separator]);
-                }
-                if folders.is_empty() {
-                    break;
-                }
-            }
-        }
-        Ok(folders)
+        if self.access_mode()? == ProjectAccessMode::ReadOnly { return Ok(Default::default()); }
+        Ok(self.current_explorer_snapshot()?.entries.into_iter().filter_map(|entry| match entry.key {
+            ProjectEntryRef::Folder { path } => Some(path.as_str().to_owned()),
+            _ => None,
+        }).collect())
     }
 
     fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
@@ -886,6 +918,7 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                         "create_asset",
                         "create_folder",
                         "rename_entry",
+                        "delete_entries",
                         "set_entrypoint",
                         "apply_semantic_action",
                     ]
@@ -1017,10 +1050,8 @@ fn is_project_command(command: &ProjectCommand) -> bool {
         ProjectCommand::SaveAll
             | ProjectCommand::CreateAsset { .. }
             | ProjectCommand::CreateFolder { .. }
-            | ProjectCommand::RenameEntry {
-                target: ProjectEntryRef::Folder { .. },
-                ..
-            }
+            | ProjectCommand::RenameEntry { .. }
+            | ProjectCommand::DeleteEntries { .. }
             | ProjectCommand::SetEntrypoint { .. }
             | ProjectCommand::ReplaceAssetContent { .. }
     )
@@ -1079,7 +1110,7 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
                         ),
                     ),
                 })?;
-                self.project_created_entries(&result).await;
+                self.project_entry_changes(&result).await;
                 return Ok(result);
             }
             let plan = plan.into_document().ok_or_else(|| {
@@ -1126,7 +1157,7 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
                     .session
                     .execute_project_command(revision, SystemIdGenerator.generate(), command)
                     .await?;
-                self.project_created_entries(&result).await;
+                self.project_entry_changes(&result).await;
                 return Ok(result);
             }
             let plan = self.prepare_command(command, label, revision).await?;

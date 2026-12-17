@@ -401,6 +401,136 @@ fn comment_member_movement_is_explicit_and_atomic() {
     );
 }
 
+fn routed_comment() -> (GraphData, PresentationId, PresentationId) {
+    let mut editor = crate::BlueprintEditor::new();
+    let source = editor.add_node(NodeTemplate::Float, math::Vec2::new(-300., 0.));
+    let a = editor.add_node(NodeTemplate::Add, math::Vec2::new(20., 0.));
+    let b = editor.add_node(NodeTemplate::Add, math::Vec2::new(300., 0.));
+    let sink = editor.add_node(NodeTemplate::Add, math::Vec2::new(600., 0.));
+    editor.connect(source, 0, a, 0).unwrap();
+    editor.connect(a, 2, b, 0).unwrap();
+    editor.connect(b, 2, sink, 0).unwrap();
+    let mut graph = editor.to_graph_data().unwrap();
+    let id = new_presentation_id();
+    graph.presentation.comments.insert(
+        id,
+        CommentBox {
+            id,
+            title: "pair".into(),
+            position: [-10., -10.],
+            size: [550., 200.],
+            color: [0.2, 0.4, 0.5, 0.2],
+            members: vec![a, b],
+        },
+    );
+    let internal = new_presentation_id();
+    for edge in &graph.connections {
+        let id = if edge.from_node == a {
+            internal
+        } else {
+            new_presentation_id()
+        };
+        graph.presentation.routes.insert(
+            id,
+            WireRoute {
+                id,
+                connection: edge.clone(),
+                // All routes have one bend inside and one outside the comment.
+                points: vec![[220., 100.], [260., 240.]],
+                name: Some("bend".into()),
+            },
+        );
+    }
+    (graph, id, internal)
+}
+
+#[test]
+fn comment_translation_moves_only_internal_routes_in_both_diff_directions() {
+    use cell_semantics::{SemanticActionRequest, SemanticChange, SemanticValue};
+    let (graph, id, internal) = routed_comment();
+    let operation = |move_members| OrganizationOperation::TranslateComment {
+        id,
+        delta: [30., -20.],
+        move_members,
+    };
+    let frame_only = reduce_organization(&graph, &operation(false)).unwrap();
+    assert_eq!(frame_only.routes, graph.presentation.routes);
+    let mut expected = graph.clone();
+    expected
+        .presentation
+        .comments
+        .get_mut(&id)
+        .unwrap()
+        .position = [20., -30.];
+    for member in &graph.presentation.comments[&id].members {
+        let node = expected.presentation.nodes.get_mut(member).unwrap();
+        node.position = [node.position[0] + 30., -20.];
+    }
+    expected
+        .presentation
+        .routes
+        .get_mut(&internal)
+        .unwrap()
+        .points = vec![[250., 80.], [290., 220.]];
+
+    let asset: db::AssetId = SystemIdGenerator.generate();
+    let mut body = crate::behavior::deterministic_initial_behavior(asset.into_raw());
+    let main = body.definition.graphs[0].id;
+    body.definition.graphs[0].data = graph.clone();
+    let target = crate::GraphTarget::Definition {
+        definition: body.definition.id,
+        graph: main,
+    };
+    let program = crate::BlueprintProgramDocument::new(
+        crate::BehaviorAttachment::from_inline(SystemIdGenerator.generate(), body),
+        main,
+    );
+    let request = SemanticActionRequest {
+        request_id: SystemIdGenerator.generate(),
+        target: crate::graph_semantic_ref(asset.into_raw(), target),
+        operation: ORGANIZATION_OPERATION.parse().unwrap(),
+        arguments: BTreeMap::from([(
+            ORGANIZATION_ARGUMENT.parse().unwrap(),
+            operation(true).to_semantic_value().unwrap(),
+        )]),
+        expected_revision: Some(0),
+        dry_run: false,
+    };
+    let bytes = crate::encode_program(&program).unwrap();
+    let result =
+        crate::program_adapter::apply(asset, &bytes, 0, &request, &Default::default()).unwrap();
+    let reopened = crate::decode_program(&result.bytes).unwrap();
+    assert_eq!(
+        reopened.attachment.inline_definition().unwrap().graph(main),
+        Some(&expected)
+    );
+    for (diff, before, after) in [
+        (&result.diff, &graph, &expected),
+        (&result.reverse_diff, &expected, &graph),
+    ] {
+        assert!(diff.changes.contains(&SemanticChange::PropertyChanged {
+            target: request.target.clone(),
+            property: "behavior.graph_record".parse().unwrap(),
+            before: Some(SemanticValue::Text(serde_json::to_string(before).unwrap())),
+            after: Some(SemanticValue::Text(serde_json::to_string(after).unwrap())),
+        }));
+    }
+}
+
+#[test]
+fn comment_translation_rejects_out_of_bounds_route_atomically() {
+    let (mut graph, id, internal) = routed_comment();
+    graph.presentation.routes.get_mut(&internal).unwrap().points[1][0] = MAX_COORDINATE;
+    let mut editor = crate::BlueprintEditor::from_graph_data(&graph).unwrap();
+    let operation = OrganizationOperation::TranslateComment {
+        id,
+        delta: [30., 0.],
+        move_members: true,
+    };
+    assert!(apply_organization(&mut editor, &operation).is_err());
+    assert_eq!(editor.to_graph_data().unwrap(), graph);
+}
+
 #[test]
 fn group_pin_exposure_is_atomic_and_does_not_change_logic() {
     let mut editor = crate::BlueprintEditor::new();

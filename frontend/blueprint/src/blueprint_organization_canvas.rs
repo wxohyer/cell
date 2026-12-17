@@ -184,6 +184,7 @@ pub(super) struct OrganizationPointDraft {
     pub(super) route: WireRoute,
     index: usize,
     original: [f32; 2],
+    down: Vec2,
 }
 
 impl State {
@@ -693,18 +694,25 @@ impl View {
             match pointer.phase {
                 editor_input::PointerPhase::Update => {
                     let draft = self.org.organization_point_draft.as_mut().unwrap();
-                    if let Some(point) = draft.geometry.screen_to_document(pointer.position)
-                        && point.x.abs() <= 10_000_000.
+                    let point = Vec2::from(draft.original)
+                        + (pointer.position - draft.down) / draft.geometry.scale;
+                    if point.x.abs() <= 10_000_000.
                         && point.y.abs() <= 10_000_000.
+                        && contains(draft.geometry.bounds, pointer.position)
                     {
                         draft.route.points[draft.index] = [point.x, point.y];
                         self.dirty = true;
                     }
+                    ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
                     ctx.request_paint();
                     ctx.stop_propagation();
                     return true;
                 }
                 editor_input::PointerPhase::End => {
+                    if pointer.button != eui::PointerButton::Primary {
+                        ctx.stop_propagation();
+                        return true;
+                    }
                     let draft = self.org.organization_point_draft.take().unwrap();
                     let mut state = self.state.borrow_mut();
                     state.org.organization_point_draft = false;
@@ -748,40 +756,25 @@ impl View {
         let Some(geometry) = self.capture_gesture_geometry(context) else {
             return false;
         };
-        let scope = self.state.borrow().org.group_scope;
-        let target = document
-            .presentation
-            .routes
-            .values()
-            .rev()
-            .filter(|route| route.name.is_none())
-            .filter(|route| {
-                document.connections.iter().any(|edge| {
-                    projection::connection_data(document, edge).as_ref() == Some(&route.connection)
-                        && projection::wire_endpoints(
-                            document,
-                            scope,
-                            edge,
-                            Vec2::ZERO,
-                            Vec2::ZERO,
-                            Vec2::ZERO,
-                            1.,
-                        )
-                        .is_some()
-                })
-            })
-            .find_map(|route| {
-                route
-                    .points
-                    .iter()
-                    .enumerate()
-                    .find(|(_, p)| {
-                        let point = geometry.origin + Vec2::new(p[0], p[1]) * geometry.scale;
-                        point.distance(pointer.position) <= (6. * geometry.scale).max(6.)
-                    })
-                    .map(|(index, p)| (route.clone(), index, *p))
-            });
-        let Some((route, index, original)) = target else {
+        if document.presentation.routes.is_empty() {
+            return false;
+        }
+        // Match exactly the visible, hovered edge, even when several wires
+        // terminate on the same execution input. Nodes occlude handles.
+        let Some(edge) =
+            self.hit_wire_edge(document, pointer.position, geometry.origin, geometry.scale)
+        else {
+            return false;
+        };
+        let Some(route) = self.presented_wire_route(document, &edge) else {
+            return false;
+        };
+        let Some(index) = projection::nearest_route_point(
+            route,
+            pointer.position,
+            geometry.origin,
+            geometry.scale,
+        ) else {
             return false;
         };
         if self
@@ -795,9 +788,10 @@ impl View {
         self.org.organization_point_draft = Some(OrganizationPointDraft {
             context,
             geometry,
-            route,
+            route: route.clone(),
             index,
-            original,
+            original: route.points[index],
+            down: pointer.position,
         });
         self.state.borrow_mut().org.organization_point_draft = true;
         ctx.capture_pointer();
@@ -842,7 +836,8 @@ impl View {
             .selected_wire
             .and_then(|(node, pin)| Some((node, document.node(node)?.pin_index(pin)?)));
         let hovered = self.hover.hovered_wire;
-        if selected.is_none() && hovered.is_none() {
+        let dragging = self.org.organization_point_draft.as_ref();
+        if selected.is_none() && hovered.is_none() && dragging.is_none() {
             return;
         }
         let preview = self.wire_preview(document);
@@ -850,7 +845,11 @@ impl View {
         let sizes = self.organization_group_size_preview();
         // 多条执行分支可汇入同一输入。悬停只强调命中的边，选中则标明断开命令影响的全部边。
         for edge in &document.connections {
-            let emphasis = if Some((edge.to_node, edge.to_pin)) == selected {
+            let emphasis = if Some((edge.to_node, edge.to_pin)) == selected
+                || dragging.is_some_and(|draft| {
+                    projection::connection_data(document, edge).as_ref()
+                        == Some(&draft.route.connection)
+                }) {
                 WireEmphasis::Selected
             } else if Some(*edge) == hovered {
                 WireEmphasis::Hover
@@ -885,7 +884,7 @@ impl View {
                 end,
                 edge.data_type,
                 self.presented_wire_route(document, edge),
-                (origin, scale),
+                (self.route_origin(edge, origin, scale), scale),
                 emphasis,
             );
             if let Some(target) = to.pin(edge.to_pin) {
@@ -1113,7 +1112,10 @@ impl View {
                 && !state.busy
         })
     }
-    fn organization_menu_items(state: &State) -> Vec<(eui::MenuItem, OrganizationIntent)> {
+    fn organization_menu_items(
+        state: &State,
+        wire_hit: Option<(BlueprintConnection, Vec2, CanvasGeometry)>,
+    ) -> Vec<(eui::MenuItem, OrganizationIntent)> {
         let Some(document) = state.author.document.as_ref() else {
             return vec![];
         };
@@ -1138,7 +1140,7 @@ impl View {
                 "区块属性" => icons::COLLAPSE_NODES,
                 "注释属性" => icons::COMMENT,
                 "命名连线" => icons::NAMED_REROUTE,
-                "恢复普通连线" => icons::REROUTE,
+                "恢复普通连线" | "移除此转接点" | "整理折返线" => icons::REROUTE,
                 text if text.starts_with("移除引脚：") => icons::PIN_DISCONNECT,
                 _ => icons::FUNCTION,
             };
@@ -1315,7 +1317,10 @@ impl View {
                 OrganizationIntent::Edit(OrganizationOperation::RemoveComment { id }),
             );
         }
-        if let Some(edge) = selected_edge(document, state.selection.selected_wire)
+        if let Some(edge) = wire_hit
+            .as_ref()
+            .map(|(edge, _, _)| edge)
+            .or_else(|| selected_edge(document, state.selection.selected_wire))
             && let Some(connection) = projection::connection_data(document, edge)
         {
             let existing = projection::route_for_edge(document, edge);
@@ -1325,6 +1330,43 @@ impl View {
                 points: vec![],
                 name: None,
             });
+            if let Some((_, position, geometry)) = wire_hit
+                && projection::edge_inside_scope(document, state.org.group_scope, edge)
+                && route.name.is_none()
+            {
+                if let Some(index) = projection::nearest_route_point(
+                    &route,
+                    position,
+                    geometry.origin,
+                    geometry.scale,
+                ) {
+                    let mut changed = route.clone();
+                    changed.points.remove(index);
+                    let operation = if changed.points.is_empty() {
+                        OrganizationOperation::RemoveRoute { id: changed.id }
+                    } else {
+                        OrganizationOperation::PutRoute { route: changed }
+                    };
+                    add(
+                        "移除此转接点",
+                        writable,
+                        OrganizationIntent::Edit(operation),
+                    );
+                }
+                if let Some(points) = projection::return_lane(document, edge)
+                    && points != route.points
+                {
+                    let mut changed = route.clone();
+                    changed.points = points;
+                    add(
+                        "整理折返线",
+                        writable,
+                        OrganizationIntent::Edit(OrganizationOperation::PutRoute {
+                            route: changed,
+                        }),
+                    );
+                }
+            }
             add("命名连线", writable, OrganizationIntent::RouteName(route));
             if let Some(route) = existing {
                 add(
@@ -1349,7 +1391,7 @@ impl View {
         }) else {
             return;
         };
-        let (menu_items, items): (Vec<_>, Vec<_>) = Self::organization_menu_items(&state)
+        let (menu_items, items): (Vec<_>, Vec<_>) = Self::organization_menu_items(&state, None)
             .into_iter()
             .map(|(item, intent)| {
                 let id = item.id;
@@ -1386,7 +1428,11 @@ impl View {
         }
         self.org.organization_menu = eui::ContextMenu::themed();
         self.org.organization_menu.apply_theme(&self.theme);
-        let items = Self::organization_menu_items(&state)
+        let wire_hit = state.author.document.as_ref().and_then(|d| {
+            self.hit_wire_edge(d, position, geometry.origin, geometry.scale)
+                .map(|edge| (edge, position, geometry))
+        });
+        let items = Self::organization_menu_items(&state, wire_hit)
             .into_iter()
             .map(|(item, intent)| (self.org.organization_menu.add_item(item), intent))
             .collect();

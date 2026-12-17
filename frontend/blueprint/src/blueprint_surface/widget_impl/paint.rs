@@ -398,6 +398,7 @@ impl View {
                     &path,
                     effect.data_type,
                     opacity,
+                    effect.scale,
                 );
             }
         }

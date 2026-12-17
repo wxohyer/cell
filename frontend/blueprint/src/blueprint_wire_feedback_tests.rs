@@ -270,7 +270,7 @@ fn assert_single_body(f: &Fixture, font: &mut eui::FontAtlas) {
     );
     if let Some(e) = release {
         let (a, b) = e.wire_ends();
-        BlueprintPaint::draw_wire(&mut actual, a, b, e.data_type, 1.);
+        BlueprintPaint::draw_wire_at_scale(&mut actual, a, b, e.data_type, 1., scale);
     }
     let actual = actual.into_mesh();
     let (a, b, kind) = if let Some(e) = release {
@@ -297,7 +297,7 @@ fn assert_single_body(f: &Fixture, font: &mut eui::FontAtlas) {
         )
     };
     let mut expected = Renderer::new(font, None);
-    BlueprintPaint::draw_wire(&mut expected, a, b, kind, 1.);
+    BlueprintPaint::draw_wire_at_scale(&mut expected, a, b, kind, 1., scale);
     let expected = expected.into_mesh();
     assert!(!actual.vertices.is_empty());
     assert_eq!(actual.vertices, expected.vertices);

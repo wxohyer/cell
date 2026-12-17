@@ -9,6 +9,10 @@ const LIST_LIMIT: usize = 128;
 const PROJECT_DIRECTORY_BYTES: u64 = 64 << 20;
 const PROJECT_DIRECTORY_RANGES: u32 = 8192;
 
+#[path = "document_entry_edits.rs"]
+mod entry_edits;
+pub(super) type EntryUpdates = BTreeMap<AssetId, Option<(Record, AssetRecord)>>;
+
 pub(crate) struct PreparedProjectDocumentCommand {
     session: ProjectEditSessionId,
     image: BlobId,
@@ -17,6 +21,7 @@ pub(crate) struct PreparedProjectDocumentCommand {
     result: ProjectCommandResult,
     publication: Option<Arc<Publication>>,
     manifest_update: Option<Arc<ProjectManifest>>,
+    entries: EntryUpdates,
 }
 
 impl<S: AsyncStorage> Session<S> {
@@ -51,7 +56,7 @@ impl<S: AsyncStorage> Session<S> {
                 invalid("invalid directory page limit"),
             ));
         }
-        let (head, image, expected, created) = {
+        let (head, image, expected, created, updates) = {
             let state = self.lock()?;
             let created = state.pending.as_ref().and_then(|plan| plan.created.clone());
             (
@@ -59,6 +64,7 @@ impl<S: AsyncStorage> Session<S> {
                 state.durable_image,
                 state.author.sequence,
                 created,
+                Arc::clone(&state.pending_entries),
             )
         };
         let context = OperationContext::default();
@@ -84,6 +90,9 @@ impl<S: AsyncStorage> Session<S> {
                 rows.insert(index, created.source);
             }
             for row in rows {
+                if source == ProjectDocumentSource::Author && matches!(updates.get(&row.asset), Some(None)) {
+                    continue;
+                }
                 match self.check_asset(row.asset, "asset.view") {
                     Ok(()) => visible.push(row),
                     Err(error) if error.code() == ProjectSessionErrorCode::PermissionDenied => {
@@ -125,6 +134,9 @@ impl<S: AsyncStorage> Session<S> {
                 .expect("coalesced metadata record count matches");
             let mut asset = decode_asset(self.project(), row.asset, &bytes)
                 .map_err(|error| port("read document metadata", error))?;
+            if source == ProjectDocumentSource::Author && let Some(Some((_, renamed))) = updates.get(&row.asset) {
+                asset = renamed.clone();
+            }
             asset.current_revision = if source == ProjectDocumentSource::Saved
                 || head.author_directory == head.saved_directory
             {
@@ -168,7 +180,7 @@ impl<S: AsyncStorage> Session<S> {
         self.authorize_project_view()?;
         self.check_asset(asset, "asset.view")?;
         let operation = "read document metadata";
-        let (head, image, expected) = {
+        let (head, image, expected, update) = {
             let state = self.lock()?;
             if source == ProjectDocumentSource::Author
                 && let Some(created) = pending_created(&state, asset)
@@ -179,6 +191,7 @@ impl<S: AsyncStorage> Session<S> {
                 state.durable.clone(),
                 state.durable_image,
                 state.author.sequence,
+                state.pending_entries.get(&asset).cloned(),
             )
         };
         let context = OperationContext::default();
@@ -198,7 +211,7 @@ impl<S: AsyncStorage> Session<S> {
                     ),
                 )
             })?;
-        let record = self
+        let mut record = self
             .read_directory_record(&reader, &head, source, row, &mut budget)
             .await
             .map_err(|error| port(operation, error))?;
@@ -208,6 +221,11 @@ impl<S: AsyncStorage> Session<S> {
             || (source == ProjectDocumentSource::Author && state.author.sequence != expected)
         {
             return Err(conflict("document directory changed while reading"));
+        }
+        if source == ProjectDocumentSource::Author && let Some(update) = update {
+            let (_, mut renamed) = update.ok_or_else(|| port(operation, ProjectCommandError::new(ProjectErrorCode::TargetNotFound, "资源已删除")))?;
+            renamed.current_revision = record.current_revision;
+            record = renamed;
         }
         Ok(record)
     }
@@ -288,10 +306,8 @@ impl<S: AsyncStorage> Session<S> {
             ProjectCommand::CreateAsset { .. } | ProjectCommand::CreateFolder { .. } => {
                 "project.resource.create"
             }
-            ProjectCommand::RenameEntry {
-                target: ProjectEntryRef::Folder { .. },
-                ..
-            } => "project.resource.rename",
+            ProjectCommand::RenameEntry { .. } => "project.resource.rename",
+            ProjectCommand::DeleteEntries { .. } => "project.resource.delete",
             ProjectCommand::ImportDocumentResources { .. } => "project.resource.import",
             ProjectCommand::SetEntrypoint { .. } => "project.resource.set_entrypoint",
             ProjectCommand::ReplaceAssetContent { .. } => "project.domain.edit",
@@ -330,6 +346,7 @@ impl<S: AsyncStorage> Session<S> {
         let mut segment = DocumentSegment::new(self.project(), segment_namespace, 0);
         let mut resource_segments = Vec::new();
         let mut manifest_update = None;
+        let mut entries = EntryUpdates::new();
         let mut created = None;
         let saving = matches!(
             command,
@@ -378,7 +395,6 @@ impl<S: AsyncStorage> Session<S> {
                         &parent,
                         &name,
                         &folders,
-                        None,
                         &mut budget,
                     )
                     .await
@@ -401,49 +417,12 @@ impl<S: AsyncStorage> Session<S> {
                     entry: Box::new(entry),
                 }]
             }
-            ProjectCommand::RenameEntry {
-                target: ProjectEntryRef::Folder { path },
-                name,
-            } => {
-                let mut manifest = (*manifest).clone();
-                let folders = manifest
-                    .document_folder_paths()
-                    .map_err(|error| port(operation, invalid(error)))?;
-                if !folders.contains(&path) {
-                    return Err(port(
-                        operation,
-                        unsupported("only explicit directories can be renamed"),
-                    ));
-                }
-                let folder = crate::transaction::folder_snapshot(self.project(), path.clone());
-                if folder.display_name == name {
-                    Vec::new()
-                } else {
-                    let destination = self
-                        .check_creation_path(
-                            &reader,
-                            &head,
-                            &folder.parent.expect("folder always has a parent"),
-                            &name,
-                            &folders,
-                            Some(&path),
-                            &mut budget,
-                        )
-                        .await
-                        .map_err(|error| port(operation, error))?;
-                    let folders = folders
-                        .into_iter()
-                        .map(|entry| match entry.as_str().strip_prefix(path.as_str()) {
-                            Some(suffix) if suffix.is_empty() || suffix.starts_with('/') => {
-                                AssetPath::new(format!("{}{suffix}", destination.as_str()))
-                                    .map_err(|error| port(operation, invalid(error.to_string())))
-                            }
-                            _ => Ok(entry),
-                        })
-                        .collect::<PortResult<BTreeSet<_>>>()?;
-                    manifest
-                        .set_document_folder_paths(folders)
-                        .map_err(|error| port(operation, invalid(error)))?;
+            ProjectCommand::RenameEntry { .. } | ProjectCommand::DeleteEntries { .. } => {
+                let edit = self.prepare_entry_edit(&reader, &head, &manifest, &command, &mut segment, &mut budget, &mut requirements)
+                    .await.map_err(|error| port(operation, error))?;
+                next.author = edit.directory;
+                entries = edit.entries;
+                if let Some(manifest) = edit.manifest {
                     let metadata = ProjectMetadata {
                         manifest,
                         policies: self.metadata.policies.clone(),
@@ -452,12 +431,8 @@ impl<S: AsyncStorage> Session<S> {
                         .append_page(&metadata.encode().map_err(|error| port(operation, error))?)
                         .map_err(|error| port(operation, error))?;
                     manifest_update = Some(Arc::new(metadata.manifest));
-                    vec![ProjectChange::EntryRenamed {
-                        target: folder.key,
-                        before: folder.display_name,
-                        after: name,
-                    }]
                 }
+                edit.changes
             }
             ProjectCommand::SetEntrypoint { role, asset } => {
                 crate::transaction::validate_entrypoint_role(&role)
@@ -622,7 +597,7 @@ impl<S: AsyncStorage> Session<S> {
                 ));
             }
         }
-        let mut affected_assets = BTreeSet::new();
+        let mut affected_assets = BTreeSet::from_iter(entries.keys().copied());
         for change in &result.diff.changes {
             match change {
                 ProjectChange::WorkingCopyChanged { asset, .. } => {
@@ -654,6 +629,7 @@ impl<S: AsyncStorage> Session<S> {
                 result,
                 publication,
                 manifest_update,
+                entries,
             })),
         })
     }
@@ -677,6 +653,7 @@ impl<S: AsyncStorage> Session<S> {
             result,
             publication,
             manifest_update,
+            entries,
         } = *plan;
         if session != self.session || ticket.project != self.project() {
             return Err(conflict(
@@ -703,6 +680,21 @@ impl<S: AsyncStorage> Session<S> {
                     if let Some(manifest) = manifest_update {
                         state.author_manifest = manifest;
                     }
+                    for (id, update) in &entries {
+                        match update {
+                            Some((metadata, renamed)) => {
+                                if let Some(view) = state.opened.get_mut(id) {
+                                    let doc = Arc::make_mut(&mut view.opened);
+                                    doc.asset.path = renamed.path.clone();
+                                    doc.asset.display_name = renamed.display_name.clone();
+                                    doc.source.metadata = *metadata;
+                                    doc.dirty = true;
+                                }
+                            }
+                            None => { state.opened.remove(id); }
+                        }
+                    }
+                    state.pending_entries = Arc::new(entries);
                 }
                 state.pending = Some(publication);
             } else {
@@ -722,7 +714,6 @@ impl<S: AsyncStorage> Session<S> {
         parent: &ProjectEntryRef,
         name: &str,
         folders: &BTreeSet<AssetPath>,
-        rename_source: Option<&AssetPath>,
         budget: &mut DocumentStorageReadBudget,
     ) -> Result<AssetPath> {
         crate::transaction::validate_name(name)?;
@@ -763,13 +754,6 @@ impl<S: AsyncStorage> Session<S> {
             let bytes = reader.read_record(row.metadata, PAGE_LIMIT, budget).await?;
             let existing = decode_asset(self.project(), row.asset, &bytes)?;
             let existing = existing.path.as_str();
-            if rename_source.is_some_and(|source| {
-                existing == source.as_str() || nested(existing, source.as_str())
-            }) {
-                return Err(unsupported(
-                    "directories containing resources cannot be renamed",
-                ));
-            }
             if existing == path.as_str()
                 || nested(existing, path.as_str())
                 || nested(path.as_str(), existing)
@@ -804,7 +788,7 @@ impl<S: AsyncStorage> Session<S> {
     ) -> Result<(Opened, Record)> {
         let folders = manifest.document_folder_paths().map_err(invalid)?;
         let path = self
-            .check_creation_path(reader, head, parent, &name, &folders, None, budget)
+            .check_creation_path(reader, head, parent, &name, &folders, budget)
             .await?;
         let source = DocumentDirectorySource::Author(head.author_directory);
         let asset = cell_id::NamespacedIdGenerator::new(self.project().into_raw())
@@ -941,32 +925,48 @@ impl<S: AsyncStorage> Session<S> {
                 .changed_author_entries(next.author, next.saved, &mut budget)
                 .await?;
             let mut replaced_imports = BTreeSet::new();
-            for (author, saved) in changed {
+            for id in changed.removed {
+                for cap in ["asset.view", "project.resource.delete"] {
+                    let required = requirement(self.project(), Some(id), cap)?;
+                    authorize(&self.metadata.policies, &self.principal, &required)?;
+                    requirements.insert(required);
+                }
+            }
+            for (author, saved) in changed.changed {
                 if let Some(old) = saved.filter(|old| old.metadata != author.metadata) {
-                    // The sole permitted metadata replacement removes the raw marker
-                    // during first edit. Identity, path, type, tags and timestamps stay exact.
+                    // A catalog rename changes only the path and label. Promoting
+                    // an imported body may independently retire its raw marker.
                     let before = reader
                         .read_record(old.metadata, PAGE_LIMIT, &mut budget)
                         .await?;
                     let after = reader
                         .read_record(author.metadata, PAGE_LIMIT, &mut budget)
                         .await?;
-                    let (prior, raw) =
+                    let (mut prior, raw) =
                         decode_asset_with_manifest(self.project(), author.asset, &before)?;
                     let (current, marker) =
                         decode_asset_with_manifest(self.project(), author.asset, &after)?;
-                    let Some(pin) = raw.filter(|pin| Some(*pin) == old.saved_revision) else {
-                        return Err(damaged("unexpected changed document metadata"));
-                    };
-                    if prior != current || marker.is_some() {
-                        return Err(damaged("promoted document metadata identity changed"));
+                    prior.path = current.path.clone();
+                    prior.display_name = current.display_name.clone();
+                    if prior != current || raw.is_some() && raw != old.saved_revision {
+                        return Err(damaged("changed document metadata identity"));
                     }
-                    replaced_imports.insert((author.asset, pin));
+                    if raw != marker {
+                        let pin = raw.filter(|_| marker.is_none() && author.root != old.root)
+                            .ok_or_else(|| damaged("unexpected changed document metadata"))?;
+                        replaced_imports.insert((author.asset, pin));
+                    }
                 }
                 for capability in ["asset.view", "project.domain.commit"] {
                     let required = requirement(self.project(), Some(author.asset), capability)?;
                     authorize(&self.metadata.policies, &self.principal, &required)?;
                     requirements.insert(required);
+                }
+                if saved.is_some_and(|old| old.root == author.root) {
+                    // Immutable imports have no editable working body. A path
+                    // change reuses its exact content root and saved revision.
+                    changes.push(ProjectChange::WorkingCopyChanged { asset: author.asset, dirty: false });
+                    continue;
                 }
                 let cached = self
                     .lock()

@@ -139,7 +139,11 @@ impl<'a, S: AsyncStorage + ?Sized> DocumentStorageReader<'a, S> {
         segment: &mut segment::DocumentSegment,
         budget: &mut DocumentStorageReadBudget,
     ) -> Result<DocumentStorageRecordRef> {
-        if before.asset != after.asset || after.author_revision <= before.author_revision {
+        // A project-level rename replaces only metadata. It cannot advance a
+        // document's content revision or change its immutable root/identity.
+        let metadata_only = before.metadata != after.metadata
+            && after == (DocumentDirectoryEntry { metadata: after.metadata, ..before });
+        if before.asset != after.asset || (!metadata_only && after.author_revision <= before.author_revision) {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::InvalidRequest,
                 "document update identity or revision",

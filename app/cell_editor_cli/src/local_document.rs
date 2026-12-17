@@ -409,6 +409,9 @@ fn parse_command(input: Value, save: bool) -> Result<OriginalCommand, BridgeErro
     if !matches!(
         command,
         ProjectCommand::CreateAsset { .. }
+            | ProjectCommand::CreateFolder { .. }
+            | ProjectCommand::RenameEntry { .. }
+            | ProjectCommand::DeleteEntries { .. }
             | ProjectCommand::SetEntrypoint { .. }
             | ProjectCommand::SaveAll
             | ProjectCommand::ApplySemanticAction { .. }

@@ -564,6 +564,7 @@ impl<S: AsyncStorage> Session<S> {
             }
         }
         state.pending = None;
+        state.pending_entries = Default::default();
         state.saved_preview = None;
         state.publication_uncertain = false;
         let sequence = state.durable.sequence;

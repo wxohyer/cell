@@ -443,7 +443,56 @@ pub fn wire_endpoints_with_geometry(
     ))
 }
 
-/// 普通连线沿用既有曲线；作者 route point 使用相同曲线段。
+pub(crate) fn nearest_route_point(
+    route: &WireRoute,
+    position: Vec2,
+    origin: Vec2,
+    scale: f32,
+) -> Option<usize> {
+    if route.name.is_some() {
+        return None;
+    }
+    let radius = BlueprintPaint::route_hit_radius(scale);
+    route
+        .points
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (i, (origin + Vec2::from(*p) * scale).distance(position)))
+        .filter(|(_, distance)| *distance <= radius)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// Explicit repair for a backwards connection between stacked nodes. Compute
+/// in document units; camera position and zoom must not affect saved points.
+pub(crate) fn return_lane(
+    document: &BlueprintEditor,
+    edge: &BlueprintConnection,
+) -> Option<Vec<[f32; 2]>> {
+    let from = document.node(edge.from_node)?;
+    let to = document.node(edge.to_node)?;
+    let a =
+        BlueprintPaint::pin_screen_position(from, from.position, edge.from_pin, Vec2::ZERO, 1.)?;
+    let b = BlueprintPaint::pin_screen_position(to, to.position, edge.to_pin, Vec2::ZERO, 1.)?;
+    if a.x <= b.x {
+        return None;
+    }
+    let (upper, lower) = if a.y <= b.y { (from, to) } else { (to, from) };
+    let bottom = upper.position.y
+        + BlueprintPaint::compact_size(upper)
+            .unwrap_or_else(|| BlueprintPaint::projected_size(upper))
+            .y;
+    let gap = lower.position.y - bottom;
+    if gap < 20. {
+        return None;
+    }
+    let y = bottom + gap * 0.5;
+    let right = a.x + 36.;
+    let left = b.x - 36.;
+    Some(vec![[right, a.y], [right, y], [left, y], [left, b.y]])
+}
+
+/// 绘制、命中和插点共用同一条穿过作者控制点的路径。
 pub fn route_points(
     start: Vec2,
     end: Vec2,
@@ -462,8 +511,8 @@ pub fn route_points(
     }
     anchors.push(end);
     let mut result = Vec::new();
-    for segment in anchors.windows(2) {
-        let points = BlueprintPaint::wire_points_at_scale(segment[0], segment[1], scale);
+    for i in 0..anchors.len() - 1 {
+        let points = BlueprintPaint::routed_span(&anchors, i, scale);
         result.extend(points.into_iter().skip(usize::from(!result.is_empty())));
     }
     result
@@ -497,18 +546,15 @@ pub fn insert_route_point(route: &WireRoute, start: Vec2, end: Vec2, point: Vec2
     let mut anchors = vec![start];
     anchors.extend(route.points.iter().map(|p| Vec2::new(p[0], p[1])));
     anchors.push(end);
-    let index = anchors
-        .windows(2)
-        .enumerate()
-        .min_by(|(_, a), (_, b)| {
-            let distance = |segment: &[Vec2]| {
-                BlueprintPaint::wire_points(segment[0], segment[1])
-                    .windows(2)
-                    .map(|s| distance_to_segment(point, s[0], s[1]))
-                    .fold(f32::INFINITY, f32::min)
-            };
-            distance(a).total_cmp(&distance(b))
+    let index = (0..anchors.len() - 1)
+        .map(|i| {
+            let distance = BlueprintPaint::routed_span(&anchors, i, 1.)
+                .windows(2)
+                .map(|s| distance_to_segment(point, s[0], s[1]))
+                .fold(f32::INFINITY, f32::min);
+            (i, distance)
         })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
         .map_or(0, |(i, _)| i);
     let mut points = route.points.clone();
     points.insert(index, [point.x, point.y]);

@@ -299,6 +299,27 @@ impl<S: AsyncStorage> Session<S> {
         replaced: &BTreeSet<(AssetId, AssetRevisionId)>,
         limit: &mut DocumentStorageReadBudget,
     ) -> Result<()> {
+        self.verify_remaining_references(reader, head, replaced, &BTreeSet::new(), limit).await
+    }
+
+    pub(super) async fn verify_resource_removal(
+        &self,
+        reader: &Reader<'_, S>,
+        head: &DocumentStorageHead,
+        removed: &BTreeSet<AssetId>,
+        limit: &mut DocumentStorageReadBudget,
+    ) -> Result<()> {
+        self.verify_remaining_references(reader, head, &BTreeSet::new(), removed, limit).await
+    }
+
+    async fn verify_remaining_references(
+        &self,
+        reader: &Reader<'_, S>,
+        head: &DocumentStorageHead,
+        replaced: &BTreeSet<(AssetId, AssetRevisionId)>,
+        removed: &BTreeSet<AssetId>,
+        limit: &mut DocumentStorageReadBudget,
+    ) -> Result<()> {
         let mut after = None;
         loop {
             let rows = reader
@@ -312,6 +333,7 @@ impl<S: AsyncStorage> Session<S> {
             let last = rows.last().map(|row| row.asset);
             let done = rows.len() < 128;
             for row in rows {
+                if removed.contains(&row.asset) { continue; }
                 let bytes = reader.read_record(row.metadata, PAGE_LIMIT, limit).await?;
                 let record = decode_asset(self.project(), row.asset, &bytes)?;
                 let Some(adapter) = self
@@ -329,7 +351,11 @@ impl<S: AsyncStorage> Session<S> {
                     expected_project_revision: ProjectRevision::new(head.sequence),
                     max_bytes: OPEN_BYTES,
                 };
-                let references = if let Some(raw) = self
+                let cached = self.lock().map_err(|e| invalid(e.to_string()))?.opened.get(&row.asset)
+                    .filter(|v| v.opened.source == row).map(|v| Arc::clone(&v.opened));
+                let references = if let Some(doc) = cached {
+                    doc.working.referenced_assets().to_vec()
+                } else if let Some(raw) = self
                     .read_raw_execution_source(reader, head, &request, None, limit)
                     .await?
                 {
@@ -345,6 +371,9 @@ impl<S: AsyncStorage> Session<S> {
                         "cannot verify exact references of this descriptor",
                     ));
                 };
+                if references.iter().any(|r| removed.contains(&r.asset)) {
+                    return Err(invalid(format!("{} 仍在引用待删除的资源，请先解除引用。", record.path.as_str())));
+                }
                 if references.iter().any(|reference| {
                     reference
                         .pinned_revision

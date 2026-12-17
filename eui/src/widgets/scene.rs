@@ -639,9 +639,14 @@ impl UiScene {
         self.window_focused
     }
 
+    fn has_pending_focus(&self) -> bool {
+        self.focus.has_pending_request() || self.pending_keyboard_focus.is_some()
+    }
+
     /// 控件是否正在过渡，或目标已被外部修改、仍需下一次场景更新观察。
     pub fn needs_frame(&self) -> bool {
-        self.surface_composition_dirty
+        self.has_pending_focus()
+            || self.surface_composition_dirty
             || !self.clipboard_completions.is_empty()
             || self.resources.images.borrow().limits_revision() != self.resources.observed_image_limits_revision
             || self.resources.icon.pending

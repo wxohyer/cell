@@ -1473,5 +1473,8 @@ fn canvas_tools_stay_outside_viewport_input() {
 #[path = "inspector_submission_tests.rs"]
 mod inspector_submission_tests;
 
+#[path = "context_menu_tests.rs"]
+mod context_menu_tests;
+
 #[path = "inspector_attribute_tests.rs"]
 mod inspector_attribute_tests;

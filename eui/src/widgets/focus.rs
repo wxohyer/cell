@@ -83,6 +83,10 @@ impl FocusManager {
         self.pending_request = Some(widget);
     }
 
+    pub(crate) fn has_pending_request(&self) -> bool {
+        self.pending_request.is_some() || self.pending_traversal != 0
+    }
+
     pub(crate) fn take_traversal(&mut self) -> i8 {
         std::mem::take(&mut self.pending_traversal)
     }

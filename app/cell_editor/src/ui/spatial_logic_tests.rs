@@ -7,7 +7,7 @@ use crate::spatial_author_document::SceneAuthorSurface;
 use cell_project::{ProjectAuthorDocumentRequest, ProjectCommand, ProjectCommandStatus};
 use cell_storage::OperationContext;
 use std::sync::Arc;
-fn open(app: &mut CellEditor, asset: db::AssetId) {
+pub(super) fn open(app: &mut CellEditor, asset: db::AssetId) {
     app.handle_browser_action(ProjectBrowserAction::Explorer {
         source_id: "project".into(),
         action: ProjectExplorerAction::OpenPinned {
@@ -93,7 +93,7 @@ fn run_toolbar(app: &mut CellEditor, action: crate::titlebar_toolbar::PrimaryAct
     );
 }
 
-fn click_logic(app: &mut CellEditor) {
+pub(super) fn click_logic(app: &mut CellEditor) {
     let button = toolbar_id(app, crate::titlebar_toolbar::PrimaryAction::SpatialLogic);
     let bounds = app
         .declarative

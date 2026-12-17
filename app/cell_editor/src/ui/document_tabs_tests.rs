@@ -2043,16 +2043,29 @@ fn document_browser_project_edits_cannot_consume_document_history() {
     let history = fixture.app.project_controller.document_history_for_test();
     assert!(history.undo_len > 0);
     let before = fixture.app.project_controller.document_state_for_test();
-    browser_delete_menu(&mut fixture.app, scene, false);
+    // V3 的目录编辑已支持 DeleteEntries。删除另一个资源只推进项目序号，
+    // 不应占用当前 UI 文档的撤销栈，也不应隐式保存。
+    browser_delete_menu(&mut fixture.app, scene, true);
+    let after = fixture.app.project_controller.document_state_for_test();
+    assert_eq!(after.author, before.author + 1);
+    assert_eq!(after.saved_through, before.saved_through);
     assert_eq!(
-        fixture.app.project_controller.document_state_for_test(),
-        before
+        fixture.app.project_controller.active_document(),
+        Some((ui, EditorKind::Ui))
     );
     assert_eq!(
         fixture.app.project_controller.document_history_for_test(),
         history
     );
-    assert_eq!(fixture.document(EditorKind::Scene).0, scene);
+    assert!(
+        !fixture
+            .app
+            .project_controller
+            .document_catalog()
+            .unwrap()
+            .iter()
+            .any(|(id, _, _)| *id == scene)
+    );
 }
 
 /// Reflow is ambient view maintenance; unchanged constraints must not dirty the

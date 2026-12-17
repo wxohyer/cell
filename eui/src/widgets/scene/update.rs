@@ -125,16 +125,20 @@ impl UiScene {
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
             .unwrap_or(true);
-        let idle_input = filter.is_none() && inputs.iter().all(|transaction| {
-            transaction.accessibility.is_none()
-                && transaction.focus.is_none()
-                && transaction.semantic.as_ref().is_none_or(Vec::is_empty)
-                && input_is_idle(
-                    &transaction.input,
-                    self.pointer_router.last_position,
-                    self.window_focused,
-                )
-        });
+        // 宿主在响应菜单动作后可以先 render，再以静止指针进入下一帧。
+        // render 清理了绘制脏位，但不能吞掉只由输入事务消费的焦点请求。
+        let idle_input = !self.has_pending_focus()
+            && filter.is_none()
+            && inputs.iter().all(|transaction| {
+                transaction.accessibility.is_none()
+                    && transaction.focus.is_none()
+                    && transaction.semantic.as_ref().is_none_or(Vec::is_empty)
+                    && input_is_idle(
+                        &transaction.input,
+                        self.pointer_router.last_position,
+                        self.window_focused,
+                    )
+            });
         if !size_changed
             && !self.dirty
             && !self.animations_active

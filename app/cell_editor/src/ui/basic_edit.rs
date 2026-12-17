@@ -154,6 +154,7 @@ impl CellEditor {
                         crate::editor_registry::EditorKind::Ui
                             | crate::editor_registry::EditorKind::Scene
                             | crate::editor_registry::EditorKind::Prefab
+                            | crate::editor_registry::EditorKind::Effect
                     )
             });
         if active != Some((context.asset, editor_kind(kind))) && !embedded_logic {

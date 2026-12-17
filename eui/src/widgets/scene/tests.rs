@@ -296,6 +296,31 @@ fn modal_focus_scope_traps_navigation_and_restores_previous_focus() {
 }
 
 #[test]
+fn idle_frame_consumes_focus_after_host_renders_menu_action() {
+    let size = Vec2::new(320., 160.);
+    let mut root = Panel::new();
+    let first = root.push(TextInput::new());
+    let second = root.push(TextInput::new());
+    let mut scene = UiScene::new(root);
+    scene.update(size, UiInput::default());
+
+    scene.request_focus(first);
+    scene.render(size);
+    assert!(scene.needs_frame());
+    scene.update(size, UiInput::default());
+    assert_eq!(scene.focused_widget(), Some(first));
+    scene.request_focus_next();
+    scene.render(size);
+    scene.update(size, UiInput::default());
+    assert_eq!(scene.focused_widget(), Some(second));
+    assert!(scene.request_keyboard_focus(first));
+    scene.render(size);
+    scene.update(size, UiInput::default());
+    assert_eq!(scene.focused_widget(), Some(first));
+    assert!(!scene.has_pending_focus());
+}
+
+#[test]
 fn pointer_focused_text_input_edits_without_showing_keyboard_focus() {
     let mut root = Panel::new();
     let input_id = root.push(TextInput::new());

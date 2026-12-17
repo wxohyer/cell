@@ -254,7 +254,13 @@ impl ProjectController {
                 .as_deref()
                 .filter(|_| result.error_code.is_none())
                 .and_then(|submission| self.blueprint_receipt_for_submission(submission));
+            // 目录回执已移除当前页时，先交付删除结果，让标签同步统一关闭旧页并选择相邻页。
+            // 否则会在关闭前重读刚删掉的资源，把已接受的命令覆写成 NotFound。
             if self.author_read_requested()
+                && !(result.model_changed
+                    && self.active_document().is_some_and(|(asset, _)| {
+                        !self.document_metadata.iter().any(|(id, _, _)| *id == asset)
+                    }))
                 && let Some(refresh) = self.start_scene_refresh()
             {
                 if refresh.error_code.is_some() {

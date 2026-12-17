@@ -1,0 +1,270 @@
+use super::*;
+
+fn menu_item_point(widget: &dyn eui::Widget, label: &str) -> Option<Vec2> {
+    if let Some(menu) = widget.as_any().downcast_ref::<eui::ContextMenu>()
+        && menu.is_visible()
+        && let Some(index) = menu.items().iter().position(|i| i.label == label)
+    {
+        assert!(menu.items()[index].enabled, "disabled {label}");
+        let rect = menu.item_bounds(index).unwrap();
+        return Some((rect.min + rect.max) * 0.5);
+    }
+    let mut found = None;
+    widget.visit_children(&mut |child| {
+        if found.is_none() {
+            found = menu_item_point(child, label);
+        }
+    });
+    found
+}
+
+fn click_context_item(app: &mut CellEditor, point: Vec2, label: &str) -> UiInputCollector {
+    let mut c = UiInputCollector::default();
+    c.pointer_moved(point);
+    c.secondary_pressed();
+    input(app, &mut c);
+    c.secondary_released();
+    input(app, &mut c);
+    let p = menu_item_point(app.declarative.runtime().scene().root(), label).expect("menu item");
+    c.pointer_moved(p);
+    input(app, &mut c);
+    c.primary_pressed();
+    input(app, &mut c);
+    c.primary_released();
+    input(app, &mut c);
+    // 同一坐标的空闲帧，不补一个会意外唤醒场景的 Move/Leave。
+    input(app, &mut c);
+    c
+}
+
+fn type_rename(app: &mut CellEditor, mut c: UiInputCollector, text: &str) {
+    let scene = app.declarative.runtime().scene();
+    let focus = scene.focused_widget().expect("focus after context rename");
+    assert!(
+        scene
+            .with_widget(focus, |w| w.as_any().is::<eui::TextInput>())
+            .unwrap(),
+        "focus is {focus:?}"
+    );
+    c.insert_text(text);
+    input(app, &mut c);
+    c.key_input(input::UiInputKey::Enter, true, false);
+    input(app, &mut c);
+    c.key_input(input::UiInputKey::Enter, false, false);
+    input(app, &mut c);
+    settle(app, None);
+}
+
+fn project_point(app: &CellEditor, asset: db::AssetId) -> Vec2 {
+    let rect = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.project_browser, |w| {
+            let b = w.as_any().downcast_ref::<ProjectBrowser>().unwrap();
+            b.entry_bounds(&ProjectBrowserEntryRef {
+                source_id: "project".into(),
+                entry_key: asset.to_string(),
+            })
+        })
+        .flatten()
+        .expect("visible asset");
+    (rect.min + rect.max) * 0.5
+}
+#[test]
+fn project_menu_rename_focuses_inline_input_with_stationary_pointer() {
+    let (_temp, mut editor, asset) = fixture(ProjectAssetTemplate::Ui);
+    let p = project_point(&editor, asset);
+    let c = click_context_item(&mut editor, p, "重命名");
+    type_rename(&mut editor, c, "ByMenu.eui");
+    assert_eq!(
+        editor
+            .project_controller
+            .model()
+            .items
+            .iter()
+            .find(|it| it.key == asset.to_string())
+            .unwrap()
+            .label,
+        "ByMenu.eui"
+    );
+}
+#[test]
+fn project_menu_delete_retires_the_active_document() {
+    let (_temp, mut editor, asset) = fixture(ProjectAssetTemplate::Ui);
+    let p = project_point(&editor, asset);
+    click_context_item(&mut editor, p, "删除");
+    settle(&mut editor, None);
+    let notice = super::super::application_run_tests::project_notice(&editor, "editor-operation");
+    assert!(
+        notice.is_none(),
+        "accepted deletion showed an error: {notice:?}"
+    );
+    assert!(editor.project_controller.active_document().is_none());
+    assert!(
+        !editor
+            .project_controller
+            .model()
+            .items
+            .iter()
+            .any(|it| it.key == asset.to_string())
+    );
+}
+#[cfg(unix)]
+#[test]
+fn effect_logic_tree_menu_renames_only_the_inline_node() {
+    let (_temp, mut editor, _) = super::super::blueprint_tests::fixture();
+    let effect = super::super::blueprint_tests::create_asset(
+        &mut editor,
+        ProjectAssetTemplate::ParticleSystem,
+    );
+    super::super::spatial_logic_tests::open(&mut editor, effect);
+    super::super::spatial_logic_tests::click_logic(&mut editor);
+    let context = editor.project_controller.blueprint_edit_context().unwrap();
+    assert_eq!(context.asset, effect);
+    editor.apply_blueprint_action(BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::Create {
+            template: blueprint_editor::NodeTemplate::Float,
+            position: Vec2::new(150., 80.),
+        },
+    });
+    super::super::blueprint_tests::settle(&mut editor, None);
+    let snapshot = editor.project_controller.blueprint_snapshot().unwrap();
+    let key = snapshot.document.nodes[0].id.to_string();
+    let revision = snapshot.document_revision;
+    let kind = HierarchyKind::Blueprint;
+    expand_all(&mut editor, kind);
+    let point = tree_point(&editor, kind, &key, 0.5);
+    let c = click_context_item(&mut editor, point, "重命名");
+    type_rename(&mut editor, c, "InsideEffect");
+    let snapshot = editor.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(snapshot.asset, effect);
+    assert_eq!(snapshot.document_revision, revision + 1);
+    assert_eq!(
+        tree(&editor, kind, |tree| node(tree.roots(), &key)
+            .unwrap()
+            .label
+            .clone()),
+        "InsideEffect"
+    );
+}
+
+#[test]
+fn hierarchy_menu_rename_focuses_inline_input_with_stationary_pointer() {
+    for (template, kind) in [
+        (ProjectAssetTemplate::Ui, HierarchyKind::Ui),
+        (ProjectAssetTemplate::Blueprint, HierarchyKind::Blueprint),
+        (ProjectAssetTemplate::Scene, HierarchyKind::Scene),
+    ] {
+        let (_temp, mut editor, _) = fixture(template);
+        let key = match kind {
+            HierarchyKind::Ui => ui_node(&mut editor, "Label", None).to_string(),
+            HierarchyKind::Scene => scene_entity(&mut editor).to_string(),
+            HierarchyKind::Blueprint => editor
+                .project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .nodes[0]
+                .id
+                .to_string(),
+        };
+        expand_all(&mut editor, kind);
+        let p = tree_point(&editor, kind, &key, 0.5);
+        let c = click_context_item(&mut editor, p, "重命名");
+        type_rename(&mut editor, c, "ByMenu");
+        assert_eq!(
+            tree(&editor, kind, |tree| node(tree.roots(), &key)
+                .unwrap()
+                .label
+                .clone()),
+            "ByMenu"
+        );
+    }
+}
+
+#[cfg(unix)]
+fn emitter_row(editor: &CellEditor) -> (Vec2, String) {
+    let tree = editor.particle_workbench.hierarchy_tree_id_for_test();
+    let scene = editor.declarative.runtime().scene();
+    let (id, name) = scene
+        .with_widget(tree, |w| {
+            let tree = w.as_any().downcast_ref::<TreeView>().unwrap();
+            let item = tree
+                .roots()
+                .iter()
+                .flat_map(|row| &row.children)
+                .find(|row| row.key.starts_with("emitter:"))
+                .expect("emitter");
+            (item.id, item.label.clone())
+        })
+        .unwrap();
+    let semantics = scene.semantics_tree().unwrap();
+    let rect = semantics.find(id).expect("visible emitter").bounds;
+    ((rect.min + rect.max) * 0.5, name)
+}
+
+#[cfg(unix)]
+fn check_emitter_menu(editor: &mut CellEditor) {
+    assert!(editor.show_particle_hierarchy());
+    settle(editor, None);
+    let (point, name) = emitter_row(editor);
+    let mut c = click_context_item(editor, point, "重命名");
+    c.insert_text("Discarded");
+    input(editor, &mut c);
+    c.key_input(input::UiInputKey::Escape, true, false);
+    input(editor, &mut c);
+    c.key_input(input::UiInputKey::Escape, false, false);
+    input(editor, &mut c);
+    settle(editor, None);
+    assert!(!editor.particle_workbench.has_open_draft());
+    let (point, after) = emitter_row(editor);
+    assert_eq!(after, name);
+    let c = click_context_item(editor, point, "重命名");
+    type_rename(editor, c, "SelectedEmitter");
+    assert_eq!(emitter_row(editor).1, "SelectedEmitter");
+    assert!(editor.particle_workbench.has_open_draft());
+}
+
+#[cfg(unix)]
+#[test]
+fn particle_hierarchy_menu_esc_cancels_enter_only_opens_a_draft() {
+    let (_temp, mut editor, _) = super::super::blueprint_tests::fixture();
+    let effect = super::super::blueprint_tests::create_asset(
+        &mut editor,
+        ProjectAssetTemplate::ParticleSystem,
+    );
+    super::super::spatial_logic_tests::open(&mut editor, effect);
+    check_emitter_menu(&mut editor);
+}
+
+#[test]
+fn project_menu_delete_preserves_main_entry_and_reports_rejection() {
+    let (_temp, mut editor, asset) = fixture(ProjectAssetTemplate::Blueprint);
+    let outcome =
+        editor
+            .project_controller
+            .set_selected_main_entrypoint(&[ProjectBrowserEntryRef {
+                source_id: "project".into(),
+                entry_key: asset.to_string(),
+            }]);
+    settle(&mut editor, Some(outcome));
+    let before = editor.project_controller.document_state_for_test();
+    let point = project_point(&editor, asset);
+    click_context_item(&mut editor, point, "删除");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while editor.project_controller.has_pending_operation() {
+        input(&mut editor, &mut UiInputCollector::default());
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(editor.project_controller.document_state_for_test(), before);
+    assert_eq!(
+        editor.project_controller.active_document().unwrap().0,
+        asset
+    );
+    let notice = super::super::application_run_tests::project_notice(&editor, "editor-operation")
+        .expect("protected deletion must not be silent");
+    assert!(notice.2.contains("入口"), "{notice:?}");
+}

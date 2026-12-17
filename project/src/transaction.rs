@@ -1391,7 +1391,9 @@ pub(crate) fn next_copy_path(
     destination: Option<&str>,
     source: &AssetPath,
 ) -> Result<AssetPath, ProjectCommandError> {
-    next_available_copy_path(destination,source,|candidate|state.path_is_available(candidate))
+    next_available_copy_path(destination, source, |candidate| {
+        state.path_is_available(candidate)
+    })
 }
 
 pub(crate) fn next_available_copy_path(

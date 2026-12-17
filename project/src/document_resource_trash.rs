@@ -7,6 +7,9 @@ use crate::transaction;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in super::super) struct TrashBatch {
+    // Derived from this mount's immutable policy; never trust a persisted flag.
+    #[serde(skip)]
+    pub hidden: bool,
     pub id: ProjectCommandId,
     pub directory: Record,
     pub roots: Vec<AssetPath>,
@@ -253,7 +256,8 @@ impl<S: AsyncStorage> Session<S> {
                 active.insert(row.asset, (*row, record));
             }
         }
-        let mut folders = manifest.document_folder_paths().map_err(invalid)?;
+        let old_folders = manifest.document_folder_paths().map_err(invalid)?;
+        let mut folders = old_folders.clone();
         let exists = |dir: &AssetPath| {
             folders.contains(dir)
                 || current
@@ -303,6 +307,7 @@ impl<S: AsyncStorage> Session<S> {
             }
         }
         let mut refs = Vec::new();
+        let mut payloads = RecoveryBudget::new();
         for mut row in archived {
             let id = row.asset;
             require(Some(id), "asset.view")?;
@@ -315,7 +320,7 @@ impl<S: AsyncStorage> Session<S> {
                     return Err(conflict_path(&path));
                 }
                 let row_refs = self
-                    .validate_archived_row(reader, row, &record, raw, budget)
+                    .validate_archived_row(reader, row, &record, raw, &mut payloads)
                     .await?;
                 if refs.len() + row_refs.len() > resources::MAX_REFERENCE_COUNT {
                     return Err(super::super::budget("trash reference count"));
@@ -402,6 +407,13 @@ impl<S: AsyncStorage> Session<S> {
                 changes.push(ProjectChange::EntryRemoved { target });
             }
         }
+        if !folders.is_empty() {
+            preserve_folder_parents(
+                &mut folders,
+                rows.iter().map(|row| &active[&row.asset].1.path),
+            )?;
+        }
+        let changed_folders = old_folders != folders;
         let mut updated = manifest.clone();
         updated
             .set_document_folder_paths(folders)
@@ -418,27 +430,36 @@ impl<S: AsyncStorage> Session<S> {
             } else {
                 append_directory(project, rows, segment)?
             },
-            manifest: (!batch.folders.is_empty()).then_some(updated),
+            manifest: changed_folders.then_some(updated),
             entries,
             changes,
         })
     }
 
-    async fn validate_archived_row(
+    pub(super) async fn validate_archived_row(
         &self,
         reader: &Reader<'_, S>,
         row: DocumentDirectoryEntry,
         asset: &AssetRecord,
         raw: Option<db::AssetRevisionId>,
-        limit: &mut DocumentStorageReadBudget,
+        payloads: &mut RecoveryBudget,
     ) -> Result<Vec<crate::ProjectDomainAssetReference>> {
-        let groups = self.resource_locations(reader, row, limit).await?;
         let adapter = self.domains.iter().find(|a| a.supports(&asset.kind));
         if let Some(pin) = raw {
             if row.saved_revision != Some(pin) {
                 return Err(damaged("archived asset revision"));
             }
-            let manifest = self.read_raw_manifest(reader, &groups, limit).await?;
+            let groups = self
+                .resource_locations(reader, row, &mut payloads.reads)
+                .await?;
+            let manifest = self
+                .read_raw_manifest(reader, &groups, &mut payloads.reads)
+                .await?;
+            let bytes = manifest
+                .iter()
+                .try_fold(0u64, |total, b| total.checked_add(b.len))
+                .ok_or_else(|| damaged("recovery payload length"))?;
+            payloads.charge(bytes)?;
             let mut chunks = groups.iter().skip(1);
             let mut refs = Vec::new();
             for (i, blob) in manifest.iter().enumerate() {
@@ -450,30 +471,64 @@ impl<S: AsyncStorage> Session<S> {
                         .ok_or_else(|| damaged("missing archived payload"))?
                         .chunks[..]
                 };
-                let bytes = resources::collect_payload(
-                    reader,
-                    handles,
-                    Some(blob),
-                    PROJECT_DOCUMENT_RESOURCE_MAX_BYTES as u64,
-                    limit,
-                )
-                .await?;
                 if i == 0
                     && let Some(adapter) = adapter
                 {
+                    let bytes = resources::collect_payload(
+                        reader,
+                        handles,
+                        Some(blob),
+                        PROJECT_DOCUMENT_RESOURCE_MAX_BYTES as u64,
+                        &mut payloads.reads,
+                    )
+                    .await?;
                     adapter.validate_resolved_import_manifest(
                         &asset.kind,
                         &bytes,
                         &manifest[1..],
                     )?;
                     refs = adapter.referenced_assets(&bytes)?;
+                } else {
+                    // Verify opaque bytes and private roles in bounded windows,
+                    // rather than holding another complete image of a large model.
+                    use sha2::{Digest, Sha256};
+                    let mut hash = Sha256::new();
+                    let mut left = blob.len;
+                    for window in handles.chunks(16) {
+                        for page in reader
+                            .read_records(window, PAGE_LIMIT, &mut payloads.reads)
+                            .await?
+                        {
+                            left = left
+                                .checked_sub(page.len() as u64)
+                                .ok_or_else(|| damaged("recovery role overflow"))?;
+                            hash.update(page);
+                        }
+                    }
+                    if left != 0 || BlobId::from_bytes(hash.finalize().into()) != blob.blob {
+                        return Err(damaged("recovery role length or hash changed"));
+                    }
                 }
             }
             return Ok(refs);
         }
-        let root = reader.read_document_root(row, limit).await?;
-        let (_, pages) =
-            read_groups(reader, self.project(), row.asset, root.first_page, limit).await?;
+        let root = reader.read_document_root(row, &mut payloads.reads).await?;
+        let (_, pages) = read_groups(
+            reader,
+            self.project(),
+            row.asset,
+            root.first_page,
+            &mut payloads.reads,
+        )
+        .await?;
+        payloads.charge(
+            pages
+                .groups
+                .iter()
+                .flat_map(|g| g.chunks.iter())
+                .map(|p| p.len() as u64)
+                .sum(),
+        )?;
         let Some(adapter) = adapter else {
             return Ok(Vec::new());
         };
@@ -495,4 +550,44 @@ impl<S: AsyncStorage> Session<S> {
             adapter.referenced_assets(&bytes)
         }
     }
+}
+
+// One transaction-wide budget, shared by every row and role. Logical bytes
+// are charged independently of the compressed physical pages on disk.
+pub(super) struct RecoveryBudget {
+    reads: DocumentStorageReadBudget,
+    left: u64,
+}
+impl RecoveryBudget {
+    pub(super) fn new() -> Self {
+        Self {
+            reads: Self::reads(),
+            left: PROJECT_DOCUMENT_IMPORT_MAX_BYTES as u64,
+        }
+    }
+    pub(super) fn reads() -> DocumentStorageReadBudget {
+        DocumentStorageReadBudget::new(
+            PROJECT_DOCUMENT_IMPORT_MAX_BYTES as u64 + PROJECT_DIRECTORY_BYTES,
+            PROJECT_DIRECTORY_RANGES
+                + (PROJECT_DOCUMENT_IMPORT_MAX_ASSETS * PROJECT_DOCUMENT_MAX_GROUPS) as u32,
+        )
+    }
+    fn charge(&mut self, bytes: u64) -> Result<()> {
+        if bytes > PROJECT_DOCUMENT_RESOURCE_MAX_BYTES as u64 || bytes > self.left {
+            return Err(super::super::budget(
+                "资源超过单次可恢复上限，请分批处理（每批不超过 128 MiB）",
+            ));
+        }
+        self.left -= bytes;
+        Ok(())
+    }
+}
+#[test]
+fn recovery_budget_accepts_a_full_import_but_not_an_unbounded_folder() {
+    let mut budget = RecoveryBudget::new();
+    budget.charge(48 << 20).unwrap();
+    budget.charge(48 << 20).unwrap();
+    budget.charge(32 << 20).unwrap();
+    assert!(budget.charge(1).is_err());
+    assert!(RecoveryBudget::new().charge((48 << 20) + 1).is_err());
 }

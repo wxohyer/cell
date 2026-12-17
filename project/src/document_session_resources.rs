@@ -207,7 +207,8 @@ impl<S: AsyncStorage> Session<S> {
         let (mut asset, manifest) = decode_asset_with_manifest(self.project(), asset, &bytes)?;
         asset.current_revision = current;
         if let Some(raw_revision) = manifest
-            && (current.is_some_and(|pin|pin!=raw_revision) || entry.saved_revision != Some(raw_revision))
+            && (current.is_some_and(|pin| pin != raw_revision)
+                || entry.saved_revision != Some(raw_revision))
         {
             return Err(damaged("raw resource author and Saved revision differ"));
         }

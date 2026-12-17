@@ -324,9 +324,13 @@ pub trait ProjectDocumentSessionPort {
         _expected: ProjectRevision,
         _command_id: ProjectCommandId,
     ) -> ProjectSessionFuture<'a, ProjectPreparedCommand> {
-        Box::pin(async { Err(ProjectSessionPortError::new(
-            crate::ProjectSessionErrorCode::Unsupported,"duplicate resources","provider does not support in-project copies",
-        )) })
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                crate::ProjectSessionErrorCode::Unsupported,
+                "duplicate resources",
+                "provider does not support in-project copies",
+            ))
+        })
     }
     /// Resolve a portable package with this session's adapters and return a frozen,
     /// project-scoped ImportDocumentResources plan. No resources are published here.

@@ -95,13 +95,44 @@ pub(in super::super) async fn select_mount<S: AsyncStorage>(storage: &S) -> Resu
     let bytes = reader
         .read_record(head.project_metadata, PAGE_LIMIT, &mut read_budget)
         .await?;
-    let metadata = ProjectMetadata::decode(head.project, &bytes)?;
+    let mut metadata = ProjectMetadata::decode(head.project, &bytes)?;
     let principal =
         crate::host::local_principal(head.project, crate::host::DOCUMENT_OWNER_NAMESPACE);
     let scope = requirement(head.project, None, "project.view")?;
     authorize(&metadata.policies, &principal, &scope)?;
-    for batch in &metadata.trash {
-        reader.verify_directory_root(DocumentDirectorySource::Author(batch.directory),&mut read_budget).await?;
+    // Policies are immutable during a mount. Gate the whole summary, including
+    // names and counts, if any descendant is hidden. The local-owner path has
+    // no narrower denies and needs only the root validation.
+    let view = requirement(head.project, None, "asset.view")?;
+    let uniform = authorize(&metadata.policies, &principal, &view).is_ok()
+        && !metadata
+            .policies
+            .rules()
+            .any(|r| r.effect == cell_permission::Effect::Deny && r.capability == view.capability);
+    let mut acl_budget = DocumentStorageReadBudget::new(64 << 20, 8192);
+    for batch in &mut metadata.trash {
+        let directory = DocumentDirectorySource::Author(batch.directory);
+        reader
+            .verify_directory_root(directory, &mut read_budget)
+            .await?;
+        if !uniform {
+            let rows = reader
+                .directory_entries(
+                    directory,
+                    None,
+                    crate::document_storage::DIRECTORY_MAX_ASSETS + 1,
+                    &mut acl_budget,
+                )
+                .await;
+            batch.hidden = !rows.is_ok_and(|rows| {
+                rows.len() == batch.count
+                    && rows.iter().all(|row| {
+                        requirement(head.project, Some(row.asset), "asset.view")
+                            .and_then(|r| authorize(&metadata.policies, &principal, &r))
+                            .is_ok()
+                    })
+            });
+        }
     }
     let result_index = read_result_index(&reader, head.result_root, &mut read_budget).await?;
     if result_index.through() != head.sequence
@@ -228,7 +259,8 @@ pub(in super::super) async fn open_session<S: AsyncStorage>(
             .and_then(|scope| authorize(&metadata.policies, &principal, &scope))
             .is_ok()
     });
-    let resource_history = project_commands::ResourceHistory::mount(std::mem::take(&mut metadata.trash));
+    let resource_history =
+        project_commands::ResourceHistory::mount(std::mem::take(&mut metadata.trash));
     Ok(Session {
         publisher: ProjectPublisher::new(storage),
         writer,
@@ -298,7 +330,11 @@ pub(in super::super) async fn initialize<S: AsyncStorage>(
 ) -> Result<()> {
     let project = manifest.project_id;
     let context = OperationContext::default();
-    let metadata = ProjectMetadata { manifest, policies, trash: Vec::new() };
+    let metadata = ProjectMetadata {
+        manifest,
+        policies,
+        trash: Vec::new(),
+    };
     let mut entries = Vec::new();
     let mut domain_budget = crate::reference_format::Budget::cold();
     let initial_kinds = initial

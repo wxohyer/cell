@@ -92,25 +92,44 @@ impl CellEditor {
     // The browser can own focus with no selection (including after deletion).
     // Inspector selection is therefore not a reliable undo target.
     fn browser_history(&self, command: CellEditorCommand) -> Option<Option<String>> {
-        if !matches!(command,CellEditorCommand::Undo|CellEditorCommand::Redo) || !self.project_browser_surface_visible() {
+        if !matches!(command, CellEditorCommand::Undo | CellEditorCommand::Redo)
+            || !self.project_browser_surface_visible()
+        {
             return None;
         }
-        let scene=self.declarative.runtime().scene();
-        let focus=scene.focused_widget()?;
-        let browser_focused=scene.with_widget(self.ids.project_browser,|w|{
-            let browser=w.as_any().downcast_ref::<ProjectBrowser>().unwrap();
-            [browser.asset_view_id(),browser.source_tree_id(),self.ids.project_browser].contains(&focus)
-        }).unwrap_or(false);
-        if !browser_focused{return None;}
-        let history=self.project_controller.resource_history()?;
-        Some(if command==CellEditorCommand::Undo {history.undo}else{history.redo})
+        let scene = self.declarative.runtime().scene();
+        let focus = scene.focused_widget()?;
+        let browser_focused = scene
+            .with_widget(self.ids.project_browser, |w| {
+                let browser = w.as_any().downcast_ref::<ProjectBrowser>().unwrap();
+                [
+                    browser.asset_view_id(),
+                    browser.source_tree_id(),
+                    self.ids.project_browser,
+                ]
+                .contains(&focus)
+            })
+            .unwrap_or(false);
+        if !browser_focused {
+            return None;
+        }
+        let history = self.project_controller.resource_history()?;
+        Some(if command == CellEditorCommand::Undo {
+            history.undo
+        } else {
+            history.redo
+        })
     }
 
-    pub(super) fn history_command_title(&self, command:CellEditorCommand) -> String {
+    pub(super) fn history_command_title(&self, command: CellEditorCommand) -> String {
         match self.browser_history(command) {
-            Some(Some(label))=>format!("{}「{}」", command.title(), label.chars().take(60).collect::<String>()),
-            Some(None)=>format!("{}资源操作",command.title()),
-            None=>command.title().to_owned()
+            Some(Some(label)) => format!(
+                "{}「{}」",
+                command.title(),
+                label.chars().take(60).collect::<String>()
+            ),
+            Some(None) => format!("{}资源操作", command.title()),
+            None => command.title().to_owned(),
         }
     }
 
@@ -318,13 +337,17 @@ impl CellEditor {
             return false;
         }
         if let Some(label) = self.browser_history(command) {
-            let Some(action) = label else {return false;};
+            let Some(action) = label else {
+                return false;
+            };
             let history = if command == CellEditorCommand::Undo {
                 cell_project::ProjectCommand::Undo
             } else {
                 cell_project::ProjectCommand::Redo
             };
-            let outcome = self.project_controller.execute_resource_action(history, format!("{}「{action}」",command.title()));
+            let outcome = self
+                .project_controller
+                .execute_resource_action(history, format!("{}「{action}」", command.title()));
             self.apply_project_outcome(outcome);
             return true;
         }
@@ -555,9 +578,11 @@ impl CellEditor {
             return self.project_settings.save_available()
                 && self.project_controller.can_modify_project();
         }
-        if let Some(action)=self.browser_history(command) {
-            return action.is_some() && self.project_controller.can_modify_project()
-                && !self.application_input_owned() && !self.text_editor_focused();
+        if let Some(action) = self.browser_history(command) {
+            return action.is_some()
+                && self.project_controller.can_modify_project()
+                && !self.application_input_owned()
+                && !self.text_editor_focused();
         }
         if self.author_surface_is_blueprint() {
             // SaveProject uses the shared project gate below. A graph's capability
@@ -800,7 +825,7 @@ impl CellEditor {
                     return;
                 };
                 for (command, enabled, extra, title) in states {
-                    if matches!(command,CellEditorCommand::Undo|CellEditorCommand::Redo) {
+                    if matches!(command, CellEditorCommand::Undo | CellEditorCommand::Redo) {
                         menu.set_item_label(command.id(), title);
                     }
                     menu.set_item_enabled(command.id(), enabled);

@@ -545,9 +545,11 @@ impl<S: AsyncStorage> Session<S> {
         state.durable_image = image;
         state.author = state.durable.clone();
         state.result_index = Arc::clone(&pending.result_index);
-        if let Some((history,manifest))=state.pending_catalog.take() {
-            state.resource_history=history;
-            if let Some(manifest)=manifest { state.author_manifest=manifest; }
+        if let Some((history, manifest)) = state.pending_catalog.take() {
+            state.resource_history = history;
+            if let Some(manifest) = manifest {
+                state.author_manifest = manifest;
+            }
         }
         state.settled_commands.clear();
         #[cfg(any(target_os = "macos", target_os = "linux"))]

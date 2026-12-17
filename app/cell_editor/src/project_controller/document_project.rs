@@ -77,8 +77,11 @@ impl ProjectController {
     }
 
     pub(crate) fn resource_trash(&self) -> Vec<cell_project::ProjectTrashItem> {
-        self.session.as_ref().and_then(|s|s.document_session())
-            .and_then(|s|s.project_trash().ok()).unwrap_or_default()
+        self.session
+            .as_ref()
+            .and_then(|s| s.document_session())
+            .and_then(|s| s.project_trash().ok())
+            .unwrap_or_default()
     }
 
     pub(crate) fn resource_history(&self) -> Option<cell_project::ProjectResourceHistory> {
@@ -87,23 +90,41 @@ impl ProjectController {
         Some(documents.project_resource_history().unwrap_or_default())
     }
 
-    pub(crate) fn execute_resource_action(&mut self, command: ProjectCommand, label: String) -> ProjectControllerOutcome {
-        let Some(session) = self.session.clone() else { return outcome("请先打开工程"); };
-        let Some(documents) = session.document_session() else { return outcome("当前工程不支持资源历史"); };
-        if !self.can_modify_project() { return outcome("资源操作暂不可用"); }
+    pub(crate) fn execute_resource_action(
+        &mut self,
+        command: ProjectCommand,
+        label: String,
+    ) -> ProjectControllerOutcome {
+        let Some(session) = self.session.clone() else {
+            return outcome("请先打开工程");
+        };
+        let Some(documents) = session.document_session() else {
+            return outcome("当前工程不支持资源历史");
+        };
+        if !self.can_modify_project() {
+            return outcome("资源操作暂不可用");
+        }
         let expected = match documents.current_revision() {
             Ok(revision) => revision,
             Err(error) => return scene_port_outcome(error),
         };
-        let pending=format!("{label}…");
-        self.dispatch_task(move || async move {
-            match session.execute_command_at_revision(command, label.clone(), expected).await {
-                Ok(result) => ProjectTaskEvent::CommandCompleted {
-                    result, label, effects:CommandCompletionEffects::default(),
-                },
-                Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
-            }
-        }, pending)
+        let pending = format!("{label}…");
+        self.dispatch_task(
+            move || async move {
+                match session
+                    .execute_command_at_revision(command, label.clone(), expected)
+                    .await
+                {
+                    Ok(result) => ProjectTaskEvent::CommandCompleted {
+                        result,
+                        label,
+                        effects: CommandCompletionEffects::default(),
+                    },
+                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
+                }
+            },
+            pending,
+        )
     }
 
     pub(super) fn active_document_history(&self) -> Option<ProjectHistoryState> {

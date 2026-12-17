@@ -15,10 +15,10 @@ mod entry_edits;
 mod resource_history;
 #[path = "document_resource_trash.rs"]
 mod resource_trash;
-use resource_trash::*;
-pub(super) use resource_trash::{TrashBatch,validate_trash};
-use resource_history::*;
 pub(super) use resource_history::ResourceHistory;
+use resource_history::*;
+use resource_trash::*;
+pub(super) use resource_trash::{TrashBatch, validate_trash};
 pub(super) type EntryUpdates = BTreeMap<AssetId, Option<(Record, AssetRecord)>>;
 
 pub(crate) struct PreparedProjectDocumentCommand {
@@ -310,7 +310,8 @@ impl<S: AsyncStorage> Session<S> {
         command_id: ProjectCommandId,
         command: ProjectCommand,
     ) -> PortResult<ProjectPreparedCommand> {
-        self.prepare_project_with_copy(expected,command_id,command,&[]).await
+        self.prepare_project_with_copy(expected, command_id, command, &[])
+            .await
     }
 
     pub(super) async fn prepare_project_with_copy(
@@ -318,33 +319,36 @@ impl<S: AsyncStorage> Session<S> {
         expected: ProjectRevision,
         command_id: ProjectCommandId,
         command: ProjectCommand,
-        copy_sources:&[AssetId],
+        copy_sources: &[AssetId],
     ) -> PortResult<ProjectPreparedCommand> {
         let _generation = self.read_generation()?;
         self.writer()?;
         let operation = "prepare document project command";
         let mut requirements = BTreeSet::new();
-        let capability = match command {
-            ProjectCommand::CreateAsset { .. } | ProjectCommand::CreateFolder { .. } => {
-                "project.resource.create"
-            }
-            ProjectCommand::RenameEntry { .. } => "project.resource.rename",
-            ProjectCommand::MoveEntries { .. } => "project.resource.move",
-            ProjectCommand::DeleteEntries { .. } | ProjectCommand::PurgeResourceBatch{..} => "project.resource.delete",
-            ProjectCommand::RestoreEntries{..}|ProjectCommand::RestoreResourceBatch{..}=>"project.resource.restore",
-            ProjectCommand::ImportDocumentResources { .. } => "project.resource.import",
-            ProjectCommand::SetEntrypoint { .. } => "project.resource.set_entrypoint",
-            ProjectCommand::ReplaceAssetContent { .. } => "project.domain.edit",
-            ProjectCommand::SaveAll => "project.domain.commit",
-            // Re-authorize the actual effect at project and asset scope during replay.
-            ProjectCommand::Undo | ProjectCommand::Redo => "project.view",
-            _ => {
-                return Err(port(
-                    operation,
-                    unsupported("no project-scoped document command producer"),
-                ));
-            }
-        };
+        let capability =
+            match command {
+                ProjectCommand::CreateAsset { .. } | ProjectCommand::CreateFolder { .. } => {
+                    "project.resource.create"
+                }
+                ProjectCommand::RenameEntry { .. } => "project.resource.rename",
+                ProjectCommand::MoveEntries { .. } => "project.resource.move",
+                ProjectCommand::DeleteEntries { .. }
+                | ProjectCommand::PurgeResourceBatch { .. } => "project.resource.delete",
+                ProjectCommand::RestoreEntries { .. }
+                | ProjectCommand::RestoreResourceBatch { .. } => "project.resource.restore",
+                ProjectCommand::ImportDocumentResources { .. } => "project.resource.import",
+                ProjectCommand::SetEntrypoint { .. } => "project.resource.set_entrypoint",
+                ProjectCommand::ReplaceAssetContent { .. } => "project.domain.edit",
+                ProjectCommand::SaveAll => "project.domain.commit",
+                // Re-authorize the actual effect at project and asset scope during replay.
+                ProjectCommand::Undo | ProjectCommand::Redo => "project.view",
+                _ => {
+                    return Err(port(
+                        operation,
+                        unsupported("no project-scoped document command producer"),
+                    ));
+                }
+            };
         for capability in ["project.view", capability] {
             let required = requirement(self.project(), None, capability)
                 .map_err(|error| port(operation, error))?;
@@ -352,12 +356,17 @@ impl<S: AsyncStorage> Session<S> {
             requirements.insert(required);
         }
         if !copy_sources.is_empty() {
-            for cap in ["project.resource.duplicate","project.resource.create"]{
-                requirements.insert(requirement(self.project(),None,cap).map_err(|e|port(operation,e))?);
+            for cap in ["project.resource.duplicate", "project.resource.create"] {
+                requirements.insert(
+                    requirement(self.project(), None, cap).map_err(|e| port(operation, e))?,
+                );
             }
             for &id in copy_sources {
-                for cap in ["asset.view","project.resource.duplicate"]{
-                    requirements.insert(requirement(self.project(),Some(id),cap).map_err(|e|port(operation,e))?);
+                for cap in ["asset.view", "project.resource.duplicate"] {
+                    requirements.insert(
+                        requirement(self.project(), Some(id), cap)
+                            .map_err(|e| port(operation, e))?,
+                    );
                 }
             }
         }
@@ -413,9 +422,21 @@ impl<S: AsyncStorage> Session<S> {
                 let mut entry = crate::transaction::asset_snapshot(self.project(), &doc.asset);
                 entry.state = ProjectEntryState::Dirty;
                 let asset = doc.asset.id;
-                history_update.reserve_ids(&reader,&[doc.source],&mut budget).await.map_err(|e|port(operation,e))?;
-                push=Some(ResourceStep::inserted(self.project(),command_id,TransferMode::Create,
-                    vec![doc.asset.path.clone()],vec![doc.source],&mut segment).map_err(|e|port(operation,e))?);
+                history_update
+                    .reserve_ids(&reader, &[doc.source], &mut budget)
+                    .await
+                    .map_err(|e| port(operation, e))?;
+                push = Some(
+                    ResourceStep::inserted(
+                        self.project(),
+                        command_id,
+                        TransferMode::Create,
+                        vec![doc.asset.path.clone()],
+                        vec![doc.source],
+                        &mut segment,
+                    )
+                    .map_err(|e| port(operation, e))?,
+                );
                 created = Some(Arc::new(doc));
                 vec![
                     ProjectChange::EntryCreated {
@@ -446,7 +467,7 @@ impl<S: AsyncStorage> Session<S> {
                     .map_err(|error| port(operation, invalid(error)))?;
                 let metadata = ProjectMetadata {
                     manifest,
-                    trash:history_update.trash.clone(),
+                    trash: history_update.trash.clone(),
                     policies: self.metadata.policies.clone(),
                 };
                 next.metadata = segment
@@ -455,43 +476,92 @@ impl<S: AsyncStorage> Session<S> {
                 manifest_update = Some(Arc::new(metadata.manifest));
                 let mut entry = crate::transaction::folder_snapshot(self.project(), path);
                 entry.state = ProjectEntryState::Dirty;
-                let changes = vec![ProjectChange::EntryCreated { entry: Box::new(entry) }];
-                push = Some(ResourceStep::folder(changes.clone(),name));
+                let changes = vec![ProjectChange::EntryCreated {
+                    entry: Box::new(entry),
+                }];
+                push = Some(ResourceStep::folder(changes.clone(), name));
                 changes
             }
             ProjectCommand::RenameEntry { .. }
             | ProjectCommand::MoveEntries { .. }
             | ProjectCommand::DeleteEntries { .. }
-            | ProjectCommand::RestoreEntries { .. } | ProjectCommand::RestoreResourceBatch{..}
-            | ProjectCommand::PurgeResourceBatch{..}
-            | ProjectCommand::Undo | ProjectCommand::Redo => {
+            | ProjectCommand::RestoreEntries { .. }
+            | ProjectCommand::RestoreResourceBatch { .. }
+            | ProjectCommand::PurgeResourceBatch { .. }
+            | ProjectCommand::Undo
+            | ProjectCommand::Redo => {
                 let edit = if matches!(command, ProjectCommand::Undo | ProjectCommand::Redo) {
-                    let undo=matches!(command,ProjectCommand::Undo);
-                    let step=history_update.replay(undo).map_err(|error|port(operation,error))?;
-                    self.replay_resource(&reader,&head,&manifest,&step,undo,&mut segment,&mut budget,&mut requirements).await
-                } else if matches!(command,ProjectCommand::RestoreResourceBatch{..}|ProjectCommand::RestoreEntries{..}|ProjectCommand::PurgeResourceBatch{..}) {
-                    self.prepare_trash_command(&reader,&head,&manifest,&command,&mut history_update,&mut segment,&mut budget,&mut requirements).await
+                    let undo = matches!(command, ProjectCommand::Undo);
+                    let step = history_update
+                        .replay(undo)
+                        .map_err(|error| port(operation, error))?;
+                    self.replay_resource(
+                        &reader,
+                        &head,
+                        &manifest,
+                        &step,
+                        undo,
+                        &mut segment,
+                        &mut budget,
+                        &mut requirements,
+                    )
+                    .await
+                } else if matches!(
+                    command,
+                    ProjectCommand::RestoreResourceBatch { .. }
+                        | ProjectCommand::RestoreEntries { .. }
+                        | ProjectCommand::PurgeResourceBatch { .. }
+                ) {
+                    self.prepare_trash_command(
+                        &reader,
+                        &head,
+                        &manifest,
+                        &command,
+                        &mut history_update,
+                        &mut segment,
+                        &mut budget,
+                        &mut requirements,
+                    )
+                    .await
                 } else {
-                    self.prepare_entry_edit(&reader, &head, &manifest, &command, command_id, &mut segment, &mut budget, &mut requirements).await
-                }.map_err(|error| port(operation, error))?;
+                    self.prepare_entry_edit(
+                        &reader,
+                        &head,
+                        &manifest,
+                        &command,
+                        command_id,
+                        &mut segment,
+                        &mut budget,
+                        &mut requirements,
+                    )
+                    .await
+                }
+                .map_err(|error| port(operation, error))?;
                 push = edit.history;
                 next.author = edit.directory;
                 entries = edit.entries;
                 saving |= edit.flush;
-                let update_metadata=edit.trash.is_some()||edit.manifest.is_some()||matches!(command,ProjectCommand::PurgeResourceBatch{..});
-                if let Some((batch,add))=edit.trash {
+                let update_metadata = edit.trash.is_some()
+                    || edit.manifest.is_some()
+                    || matches!(command, ProjectCommand::PurgeResourceBatch { .. });
+                if let Some((batch, add)) = edit.trash {
                     if add {
-                        if history_update.trash.iter().any(|b|b.id==batch.id) {return Err(port(operation,invalid("重复的回收站批次")));}
+                        if history_update.trash.iter().any(|b| b.id == batch.id) {
+                            return Err(port(operation, invalid("重复的回收站批次")));
+                        }
                         history_update.trash.push(batch);
-                        validate_trash(&history_update.trash).map_err(|e|port(operation,e))?;
+                        validate_trash(&history_update.trash).map_err(|e| port(operation, e))?;
                     } else {
-                        let Some(index)=history_update.trash.iter().position(|b|*b==batch) else{return Err(port(operation,invalid("回收站批次已变化")));};
+                        let Some(index) = history_update.trash.iter().position(|b| *b == batch)
+                        else {
+                            return Err(port(operation, invalid("回收站批次已变化")));
+                        };
                         history_update.trash.remove(index);
                     }
                 }
                 if update_metadata {
                     let metadata = ProjectMetadata {
-                        manifest: edit.manifest.unwrap_or_else(||(*manifest).clone()),
+                        manifest: edit.manifest.unwrap_or_else(|| (*manifest).clone()),
                         trash: history_update.trash.clone(),
                         policies: self.metadata.policies.clone(),
                     };
@@ -545,7 +615,7 @@ impl<S: AsyncStorage> Session<S> {
                 }
                 let metadata = ProjectMetadata {
                     manifest,
-                    trash:history_update.trash.clone(),
+                    trash: history_update.trash.clone(),
                     policies: self.metadata.policies.clone(),
                 };
                 next.metadata = segment
@@ -559,7 +629,10 @@ impl<S: AsyncStorage> Session<S> {
                 }]
             }
             ProjectCommand::ImportDocumentResources { resources } => {
-                let roots=resources.iter().map(|item|item.asset.path.clone()).collect();
+                let roots = resources
+                    .iter()
+                    .map(|item| item.asset.path.clone())
+                    .collect();
                 let (changes, segments, inserted) = self
                     .prepare_resource_import(
                         &reader,
@@ -576,10 +649,26 @@ impl<S: AsyncStorage> Session<S> {
                     )
                     .await
                     .map_err(|error| port(operation, error))?;
-                history_update.reserve_ids(&reader,&inserted,&mut budget).await.map_err(|e|port(operation,e))?;
-                let mode=if copy_sources.is_empty(){TransferMode::Import}else{TransferMode::Copy};
-                push=Some(ResourceStep::inserted(self.project(),command_id,mode,
-                    roots,inserted,&mut segment).map_err(|e|port(operation,e))?);
+                history_update
+                    .reserve_ids(&reader, &inserted, &mut budget)
+                    .await
+                    .map_err(|e| port(operation, e))?;
+                let mode = if copy_sources.is_empty() {
+                    TransferMode::Import
+                } else {
+                    TransferMode::Copy
+                };
+                push = Some(
+                    ResourceStep::inserted(
+                        self.project(),
+                        command_id,
+                        mode,
+                        roots,
+                        inserted,
+                        &mut segment,
+                    )
+                    .map_err(|e| port(operation, e))?,
+                );
                 resource_segments = segments;
                 changes
             }
@@ -627,7 +716,7 @@ impl<S: AsyncStorage> Session<S> {
         }
         let revision = ProjectRevision::new(next.sequence);
         if let Some(step) = push {
-            history_update.push(step).map_err(|e|port(operation,e))?;
+            history_update.push(step).map_err(|e| port(operation, e))?;
         }
         let history = history_update.describe().state;
         let result = ProjectCommandResult {
@@ -755,7 +844,7 @@ impl<S: AsyncStorage> Session<S> {
             }
             if let Some(publication) = publication {
                 if publication.saving {
-                    state.pending_catalog = Some((history_update,manifest_update));
+                    state.pending_catalog = Some((history_update, manifest_update));
                 } else {
                     state.resource_history = history_update;
                     state.author = publication.plan.target().clone();
@@ -975,7 +1064,8 @@ impl<S: AsyncStorage> Session<S> {
         requirements: &mut BTreeSet<AuthorizationRequirement>,
     ) -> Result<Vec<ProjectChange>> {
         let mut changes = Vec::new();
-        let mut budget = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
+        let mut budget = RecoveryBudget::reads();
+        let mut payloads = RecoveryBudget::new();
         if next.metadata != next.saved_metadata {
             let (author, saved) = {
                 let state = self.lock().map_err(|e| invalid(e.to_string()))?;
@@ -1051,15 +1141,31 @@ impl<S: AsyncStorage> Session<S> {
                     continue;
                 }
                 if saved.is_none() {
-                    let bytes=reader.read_record(author.metadata,PAGE_LIMIT,&mut budget).await?;
-                    let (record,raw)=decode_asset_with_manifest(self.project(),author.asset,&bytes)?;
-                    if raw.is_some() || !self.domains.iter().any(|adapter|adapter.supports(&record.kind)&&adapter.supports_document_project_creation()) {
+                    let bytes = reader
+                        .read_record(author.metadata, PAGE_LIMIT, &mut budget)
+                        .await?;
+                    let (record, raw) =
+                        decode_asset_with_manifest(self.project(), author.asset, &bytes)?;
+                    if raw.is_some()
+                        || !self.domains.iter().any(|adapter| {
+                            adapter.supports(&record.kind)
+                                && adapter.supports_document_project_creation()
+                        })
+                    {
                         // A restored immutable payload is not an editable document.
                         // Recheck the descriptor and its references in Author only.
-                        let request=crate::ProjectAuthorDocumentRequest{project:self.project(),asset:author.asset,expected_project_revision:ProjectRevision::new(head.sequence),max_bytes:OPEN_BYTES};
-                        let source=self.read_raw_execution_source(reader,head,&request,None,&mut budget).await?.ok_or_else(||damaged("missing restored descriptor"))?;
-                        for reference in source.references {requirements.insert(requirement(self.project(),Some(reference.asset),"asset.view")?);}
-                        changes.push(ProjectChange::AssetRevisionChanged{asset:author.asset,before:None,after:author.saved_revision});
+                        let refs = self
+                            .validate_archived_row(reader, author, &record, raw, &mut payloads)
+                            .await?;
+                        requirements.extend(
+                            self.check_asset_references(reader, head, &refs, false, &mut budget)
+                                .await?,
+                        );
+                        changes.push(ProjectChange::AssetRevisionChanged {
+                            asset: author.asset,
+                            before: None,
+                            after: author.saved_revision,
+                        });
                         continue;
                     }
                 }

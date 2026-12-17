@@ -364,7 +364,7 @@ pub(super) struct ProjectMetadata {
     pub policies: PolicySet,
     // Keep strong references outside public, extensible project settings. An
     // older GC must fail closed rather than silently reclaim unknown roots.
-    #[serde(default, skip_serializing_if="Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trash: Vec<project_commands::TrashBatch>,
 }
 

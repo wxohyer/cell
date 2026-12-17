@@ -192,7 +192,11 @@ impl<S: AsyncStorage> Session<S> {
         segment: &mut DocumentSegment,
         read_budget: &mut DocumentStorageReadBudget,
         requirements: &mut BTreeSet<AuthorizationRequirement>,
-    ) -> Result<(Vec<ProjectChange>, Vec<DocumentSegment>, Vec<DocumentDirectoryEntry>)> {
+    ) -> Result<(
+        Vec<ProjectChange>,
+        Vec<DocumentSegment>,
+        Vec<DocumentDirectoryEntry>,
+    )> {
         // Request binding already checked lengths, limits and digests before any staging.
         let max_assets = crate::document_storage::DIRECTORY_MAX_ASSETS;
         let mut author = reader
@@ -314,7 +318,7 @@ impl<S: AsyncStorage> Session<S> {
         let mut changes = Vec::new();
         let mut domain_budget = crate::reference_format::Budget::cold();
         let mut references_left = MAX_REFERENCE_COUNT;
-        let mut inserted=Vec::with_capacity(resources.len());
+        let mut inserted = Vec::with_capacity(resources.len());
         for resource in resources {
             let asset = resource.asset;
             let view = requirement(project, Some(asset.id), "asset.view")?;

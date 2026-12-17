@@ -369,7 +369,11 @@ impl Runner {
             &head,
             &mut budget,
         ))?);
-        pollster::block_on(sweep.cache.retain_archives(&reader,archives,&mut budget,&mut live))?;
+        pollster::block_on(
+            sweep
+                .cache
+                .retain_archives(&reader, archives, &mut budget, &mut live),
+        )?;
         if allow_compaction
             && head.author_directory == head.saved_directory
             && head.project_metadata == head.saved_project_metadata

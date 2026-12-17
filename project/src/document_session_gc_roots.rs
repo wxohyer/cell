@@ -113,11 +113,20 @@ impl RootCache {
         Ok(segments)
     }
 
-    pub(super) async fn retain_archives<S:AsyncStorage>(&mut self,
-        reader:&Reader<'_,S>,roots:Vec<Record>,budget:&mut DocumentStorageReadBudget,segments:&mut Segments
-    )->Result<()> {
+    pub(super) async fn retain_archives<S: AsyncStorage>(
+        &mut self,
+        reader: &Reader<'_, S>,
+        roots: Vec<Record>,
+        budget: &mut DocumentStorageReadBudget,
+        segments: &mut Segments,
+    ) -> Result<()> {
         for root in roots {
-            segments.extend(self.directory(reader,root,false,None,budget).await?.iter().copied());
+            segments.extend(
+                self.directory(reader, root, false, None, budget)
+                    .await?
+                    .iter()
+                    .copied(),
+            );
         }
         Ok(())
     }
@@ -146,10 +155,16 @@ impl RootCache {
         {
             segments.insert(state.metadata.segment);
             segments.insert(state.saved_metadata.segment);
-            for metadata in [state.metadata,state.saved_metadata] {
-                let bytes=reader.read_record(metadata,PAGE_LIMIT,budget).await?;
-                let metadata=ProjectMetadata::decode(reader.project_id(),&bytes)?;
-                self.retain_archives(reader,metadata.trash.into_iter().map(|b|b.directory).collect(),budget,&mut segments).await?;
+            for metadata in [state.metadata, state.saved_metadata] {
+                let bytes = reader.read_record(metadata, PAGE_LIMIT, budget).await?;
+                let metadata = ProjectMetadata::decode(reader.project_id(), &bytes)?;
+                self.retain_archives(
+                    reader,
+                    metadata.trash.into_iter().map(|b| b.directory).collect(),
+                    budget,
+                    &mut segments,
+                )
+                .await?;
             }
             for (directory, saved) in [(state.author, false), (state.saved, true)] {
                 let reachable = self

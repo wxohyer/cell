@@ -57,6 +57,7 @@ impl ResourceStep {
             label: format!("{name} {label}"),
             edit: ResourceEdit::Transfer(Transfer {
                 batch: TrashBatch {
+                    hidden: false,
                     id,
                     targets,
                     count: rows.len(),
@@ -183,6 +184,7 @@ impl ResourceHistory {
         self.trash
             .iter()
             .rev()
+            .filter(|t| !t.hidden)
             .map(|t| ProjectTrashItem {
                 id: t.id,
                 label: t.label.clone(),
@@ -395,6 +397,37 @@ pub(super) fn validate_paths(
             if assets.contains(&AssetPath::new(parent).map_err(|e| invalid(e.to_string()))?) {
                 return Err(invalid("上级路径已被资源占用"));
             }
+            child = parent;
+        }
+    }
+    Ok(())
+}
+
+// If the last file providing an implicit parent disappears, an explicit
+// empty child still needs a parent at the next cold mount. Materialize only
+// those orphaned anchors, never every derived directory in the project.
+pub(super) fn preserve_folder_parents<'a>(
+    folders: &mut BTreeSet<AssetPath>,
+    assets: impl Iterator<Item = &'a AssetPath>,
+) -> Result<()> {
+    let paths = assets.map(|a| a.as_str()).collect::<BTreeSet<_>>();
+    for folder in folders.clone() {
+        let mut child = folder.as_str();
+        while let Some((parent, _)) = child.rsplit_once('/') {
+            let p = AssetPath::new(parent).map_err(|e| invalid(e.to_string()))?;
+            let prefix = format!("{parent}/");
+            if folders.contains(&p)
+                || paths
+                    .range(prefix.as_str()..)
+                    .next()
+                    .is_some_and(|first| first.starts_with(&prefix))
+            {
+                break;
+            }
+            if folders.len() >= 1024 {
+                return Err(super::super::budget("document directory metadata limit"));
+            }
+            folders.insert(p);
             child = parent;
         }
     }

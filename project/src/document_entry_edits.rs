@@ -5,8 +5,8 @@ use crate::{ProjectResourceState, transaction};
 
 pub(super) struct EntryEdit {
     pub history: Option<ResourceStep>,
-    pub trash: Option<(TrashBatch,bool)>,
-    pub flush:bool,
+    pub trash: Option<(TrashBatch, bool)>,
+    pub flush: bool,
     pub directory: Record,
     pub changes: Vec<ProjectChange>,
     pub entries: EntryUpdates,
@@ -21,7 +21,7 @@ impl<S: AsyncStorage> Session<S> {
         head: &DocumentStorageHead,
         manifest: &ProjectManifest,
         command: &ProjectCommand,
-        command_id:ProjectCommandId,
+        command_id: ProjectCommandId,
         segment: &mut DocumentSegment,
         budget: &mut DocumentStorageReadBudget,
         requirements: &mut BTreeSet<AuthorizationRequirement>,
@@ -119,29 +119,98 @@ impl<S: AsyncStorage> Session<S> {
             }
             self.verify_resource_removal(reader, head, &candidate.affected, budget).await?;
         }
-        let archive = if let ProjectCommand::DeleteEntries{targets}=command {
-            let removed:Vec<_>=rows.iter().filter(|row|candidate.affected.contains(&row.asset)).copied().collect();
+        let archive = if let ProjectCommand::DeleteEntries { targets } = command {
+            let removed: Vec<_> = rows
+                .iter()
+                .filter(|row| candidate.affected.contains(&row.asset))
+                .copied()
+                .collect();
+            let mut payloads = RecoveryBudget::new();
+            let mut refs = Vec::new();
             for row in &removed {
-                let saved=reader.lookup(DocumentDirectorySource::Saved(head.saved_directory),row.asset,budget).await?;
-                if saved.is_some_and(|s|s.root!=row.root) || (saved.is_none() && row.author_revision>1) {
-                    return Err(invalid(format!("{} 有未保存编辑，请先保存",state.catalog.assets[&row.asset].path.as_str())));
+                let saved = reader
+                    .lookup(
+                        DocumentDirectorySource::Saved(head.saved_directory),
+                        row.asset,
+                        budget,
+                    )
+                    .await?;
+                if saved.is_some_and(|s| s.root != row.root)
+                    || (saved.is_none() && row.author_revision > 1)
+                {
+                    return Err(invalid(format!(
+                        "{} 有未保存编辑，请先保存",
+                        state.catalog.assets[&row.asset].path.as_str()
+                    )));
+                }
+                // Check recoverability, exact retained pins and all roles *before*
+                // accepting a deletion. A rejected batch has no effect on Author.
+                let record = &state.catalog.assets[&row.asset];
+                let deps = self
+                    .validate_archived_row(
+                        reader,
+                        *row,
+                        record,
+                        markers.get(&row.asset).copied(),
+                        &mut payloads,
+                    )
+                    .await?;
+                if refs.len() + deps.len() > resources::MAX_REFERENCE_COUNT {
+                    return Err(super::super::budget("trash reference count"));
+                }
+                refs.extend(deps);
+            }
+            for r in refs {
+                let required = requirement(project, Some(r.asset), "asset.view")?;
+                authorize(&self.metadata.policies, &self.principal, &required)?;
+                requirements.insert(required);
+                let dep = state
+                    .catalog
+                    .assets
+                    .get(&r.asset)
+                    .ok_or_else(|| invalid("缺少依赖，无法保证完整恢复"))?;
+                let pin = rows
+                    .binary_search_by_key(&r.asset, |row| row.asset)
+                    .ok()
+                    .and_then(|i| rows[i].saved_revision);
+                if r.expected_kind
+                    .as_ref()
+                    .is_some_and(|kind| kind != &dep.kind)
+                    || r.pinned_revision.is_some_and(|p| Some(p) != pin)
+                {
+                    return Err(invalid("依赖版本已变化，请先保存并修复引用"));
                 }
             }
-            let roots=targets.iter().map(|target|match target {
-                ProjectEntryRef::Asset{id}=>Ok(state.catalog.assets[id].path.clone()),
-                ProjectEntryRef::Folder{path}=>Ok(path.clone()),
-                _=>Err(invalid("不能删除项目根目录")),
-            }).collect::<Result<Vec<_>>>()?;
-            let label=if roots.len()==1 {roots[0].as_str().to_owned()}else{format!("{} 等 {} 项",roots[0].as_str(),roots.len())};
-            let batch=TrashBatch {
-                id:command_id,label,roots,
-                folders:explicit.difference(&candidate.state.folders).cloned().collect(),
-                count:removed.len(),
-                directory:append_directory(project,removed,segment)?,
-                targets:targets.clone(),
+            let roots = targets
+                .iter()
+                .map(|target| match target {
+                    ProjectEntryRef::Asset { id } => Ok(state.catalog.assets[id].path.clone()),
+                    ProjectEntryRef::Folder { path } => Ok(path.clone()),
+                    _ => Err(invalid("不能删除项目根目录")),
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let label = if roots.len() == 1 {
+                roots[0].as_str().to_owned()
+            } else {
+                format!("{} 等 {} 项", roots[0].as_str(), roots.len())
+            };
+            let batch = TrashBatch {
+                hidden: false,
+                id: command_id,
+                label,
+                roots,
+                folders: explicit
+                    .difference(&candidate.state.folders)
+                    .cloned()
+                    .collect(),
+                count: removed.len(),
+                directory: append_directory(project, removed, segment)?,
+                targets: targets.clone(),
             };
             Some(batch)
-        } else {None};
+        } else {
+            None
+        };
         let mut directory = head.author_directory;
         for row in &mut rows {
             if !candidate.affected.contains(&row.asset) { continue; }
@@ -219,31 +288,68 @@ impl<S: AsyncStorage> Session<S> {
             ProjectCommand::DeleteEntries { .. } => folders.retain(|p| candidate.state.folders.contains(p)),
             _ => {}
         }
-        let history = if let Some(batch)=&archive {
-            Some(ResourceStep{label:format!("删除 {}",batch.label),edit:ResourceEdit::Transfer(Transfer{
-                batch:batch.clone(),destination:None,mode:TransferMode::Delete,
-            })})
+        if !folders.is_empty() {
+            preserve_folder_parents(
+                &mut folders,
+                state
+                    .catalog
+                    .assets
+                    .iter()
+                    .filter_map(|(id, record)| match entries.get(id) {
+                        None => Some(&record.path),
+                        Some(Some((_, changed))) => Some(&changed.path),
+                        Some(None) => None,
+                    }),
+            )?;
+        }
+        let history = if let Some(batch) = &archive {
+            Some(ResourceStep {
+                label: format!("删除 {}", batch.label),
+                edit: ResourceEdit::Transfer(Transfer {
+                    batch: batch.clone(),
+                    destination: None,
+                    mode: TransferMode::Delete,
+                }),
+            })
         } else if !deleting && (!entries.is_empty() || folders != explicit) {
             let mut paths = BTreeMap::new();
             for (&id, update) in &entries {
-                let Some((_, new)) = update else { return Err(invalid("missing changed path")); };
+                let Some((_, new)) = update else {
+                    return Err(invalid("missing changed path"));
+                };
                 let old = &state.catalog.assets[&id];
-                paths.insert(id, [(old.path.clone(),old.display_name.clone()),(new.path.clone(),new.display_name.clone())]);
+                paths.insert(
+                    id,
+                    [
+                        (old.path.clone(), old.display_name.clone()),
+                        (new.path.clone(), new.display_name.clone()),
+                    ],
+                );
             }
             let reverse = candidate.reverse.into_iter().filter(|change| {
                 !matches!(change, ProjectChange::EntryMoved {target:ProjectEntryRef::Asset{id},..} if !entries.contains_key(id))
             }).collect();
             let label = match command {
-                ProjectCommand::RenameEntry {name,..} => format!("重命名为 {name}"),
-                ProjectCommand::MoveEntries {destination,..} => {
+                ProjectCommand::RenameEntry { name, .. } => format!("重命名为 {name}"),
+                ProjectCommand::MoveEntries { destination, .. } => {
                     let target = match destination {
-                        ProjectEntryRef::Folder {path} => path.as_str(),
+                        ProjectEntryRef::Folder { path } => path.as_str(),
                         _ => "/",
                     };
                     let name = match candidate.forward.as_slice() {
-                        [ProjectChange::EntryMoved{target:ProjectEntryRef::Asset{id},..}] => state.catalog.assets[id].display_name.clone(),
-                        [ProjectChange::EntryMoved{target:ProjectEntryRef::Folder{path},..}] => path.as_str().to_owned(),
-                        changes => format!("{} 项",changes.len()),
+                        [
+                            ProjectChange::EntryMoved {
+                                target: ProjectEntryRef::Asset { id },
+                                ..
+                            },
+                        ] => state.catalog.assets[id].display_name.clone(),
+                        [
+                            ProjectChange::EntryMoved {
+                                target: ProjectEntryRef::Folder { path },
+                                ..
+                            },
+                        ] => path.as_str().to_owned(),
+                        changes => format!("{} 项", changes.len()),
                     };
                     format!("移动 {name} 到 {target}")
                 }
@@ -251,18 +357,37 @@ impl<S: AsyncStorage> Session<S> {
             };
             Some(ResourceStep {
                 label,
-                edit: ResourceEdit::Paths(PathDelta{
-                    capability, paths, folders:[explicit.difference(&folders).cloned().collect(),folders.difference(&explicit).cloned().collect()],
-                    changes:[reverse, candidate.forward.clone()],
-                })
+                edit: ResourceEdit::Paths(PathDelta {
+                    capability,
+                    paths,
+                    folders: [
+                        explicit.difference(&folders).cloned().collect(),
+                        folders.difference(&explicit).cloned().collect(),
+                    ],
+                    changes: [reverse, candidate.forward.clone()],
+                }),
             })
-        } else { None };
+        } else {
+            None
+        };
         let manifest = if folders != explicit {
             let mut updated = manifest.clone();
             updated.set_document_folder_paths(folders).map_err(invalid)?;
             Some(updated)
-        } else { None };
-        if manifest.is_none() && entries.is_empty() { candidate.forward.clear(); }
-        Ok(EntryEdit { history, trash:archive.map(|b|(b,true)),flush:false,directory, entries, manifest, changes: candidate.forward })
+        } else {
+            None
+        };
+        if manifest.is_none() && entries.is_empty() {
+            candidate.forward.clear();
+        }
+        Ok(EntryEdit {
+            history,
+            trash: archive.map(|b| (b, true)),
+            flush: false,
+            directory,
+            entries,
+            manifest,
+            changes: candidate.forward,
+        })
     }
 }

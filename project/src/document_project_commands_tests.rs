@@ -69,17 +69,38 @@ fn browser_entry_edits_keep_open_documents_and_saved_roots_consistent() {
         session.execute_document_command(current.baseline,edit(current.baseline)).await.unwrap();
         session.flush_document_recovery().await.unwrap();
         // Project undo must not rewind this later document edit.
-        let before_history = session.document_history(session.current_open_document(a).unwrap().baseline).unwrap();
+        let before_history = session
+            .document_history(session.current_open_document(a).unwrap().baseline)
+            .unwrap();
         execute(ProjectCommand::Undo).await.unwrap();
         session.flush_document_recovery().await.unwrap();
-        assert_eq!(session.current_open_document(b).unwrap().asset.path.as_str(),"Nested/Sub/B.test");
+        assert_eq!(
+            session
+                .current_open_document(b)
+                .unwrap()
+                .asset
+                .path
+                .as_str(),
+            "Nested/Sub/B.test"
+        );
         let after_undo = session.current_open_document(a).unwrap();
         assert_eq!(after_undo.working.encode(), b"after");
-        assert_eq!(session.document_history(after_undo.baseline).unwrap(), before_history);
+        assert_eq!(
+            session.document_history(after_undo.baseline).unwrap(),
+            before_history
+        );
         execute(ProjectCommand::Redo).await.unwrap();
         session.flush_document_recovery().await.unwrap();
-        assert_eq!(session.current_open_document(b).unwrap().asset.path.as_str(),"Moved/Sub/B.test");
-        execute(rename(asset(a),"Final.test")).await.unwrap();
+        assert_eq!(
+            session
+                .current_open_document(b)
+                .unwrap()
+                .asset
+                .path
+                .as_str(),
+            "Moved/Sub/B.test"
+        );
+        execute(rename(asset(a), "Final.test")).await.unwrap();
         session.flush_document_recovery().await.unwrap();
         execute(delete(folder("Moved"))).await.unwrap();
         assert!(session.authorize_document_view(b_view).is_err());
@@ -1022,61 +1043,151 @@ fn v3_move_paths_preserve_explicit_empty_subtrees_and_open_asset_identity() {
 fn trash_survives_save_reopen_gc_conflict_and_restore() {
     pollster::block_on(async {
         use ProjectDocumentSource::{Author, Saved};
-        let temp=tempfile::tempdir().unwrap();
-        let locator=ProjectLocator::DesktopPath(temp.path().join("Trash.cell"));
-        let provider=DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
-        provider.register_domain_adapters(vec![Arc::new(Adapter)]).unwrap();
-        let id=SystemIdGenerator.generate();
-        let session=ProjectLifecycleCommands::trusted_local(&provider).create_document_project(
-            ProjectCreateRequest{name:"Trash".into(),locator:Some(locator.clone())},
-            ProjectDocumentInitialState{main:None,assets:vec![AssetImport{
-                id,kind:AssetKind::Document,path:AssetPath::new("Parts/B.test").unwrap(),display_name:"B.test".into(),
-                tags:Default::default(),message:String::new(),bytes:b"before".to_vec(),
-            }]},
-        ).await.unwrap();
-        let root=ProjectEntryRef::Project{id:session.manifest().project_id};
-        let folder=|path:&str| ProjectEntryRef::Folder{path:AssetPath::new(path).unwrap()};
-        let original=session.read_project_document_metadata(Saved,id).await.unwrap();
-        let execute=|command|session.execute_project_command(session.current_revision().unwrap(),SystemIdGenerator.generate(),command);
-        execute(ProjectCommand::CreateFolder{parent:folder("Parts"),name:"Empty".into()}).await.unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let locator = ProjectLocator::DesktopPath(temp.path().join("Trash.cell"));
+        let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+        provider
+            .register_domain_adapters(vec![Arc::new(Adapter)])
+            .unwrap();
+        let id = SystemIdGenerator.generate();
+        let session = ProjectLifecycleCommands::trusted_local(&provider)
+            .create_document_project(
+                ProjectCreateRequest {
+                    name: "Trash".into(),
+                    locator: Some(locator.clone()),
+                },
+                ProjectDocumentInitialState {
+                    main: None,
+                    assets: vec![AssetImport {
+                        id,
+                        kind: AssetKind::Document,
+                        path: AssetPath::new("Parts/B.test").unwrap(),
+                        display_name: "B.test".into(),
+                        tags: Default::default(),
+                        message: String::new(),
+                        bytes: b"before".to_vec(),
+                    }],
+                },
+            )
+            .await
+            .unwrap();
+        let root = ProjectEntryRef::Project {
+            id: session.manifest().project_id,
+        };
+        let folder = |path: &str| ProjectEntryRef::Folder {
+            path: AssetPath::new(path).unwrap(),
+        };
+        let original = session
+            .read_project_document_metadata(Saved, id)
+            .await
+            .unwrap();
+        let execute = |command| {
+            session.execute_project_command(
+                session.current_revision().unwrap(),
+                SystemIdGenerator.generate(),
+                command,
+            )
+        };
+        execute(ProjectCommand::CreateFolder {
+            parent: folder("Parts"),
+            name: "Empty".into(),
+        })
+        .await
+        .unwrap();
         session.flush_document_recovery().await.unwrap();
         execute(ProjectCommand::SaveAll).await.unwrap();
-        execute(ProjectCommand::DeleteEntries{targets:vec![folder("Parts")]}).await.unwrap();
+        execute(ProjectCommand::DeleteEntries {
+            targets: vec![folder("Parts")],
+        })
+        .await
+        .unwrap();
         session.flush_document_recovery().await.unwrap();
-        let batch=session.project_trash().unwrap()[0].id;
-        assert!(session.read_project_document_metadata(Author,id).await.is_err());
+        let batch = session.project_trash().unwrap()[0].id;
+        assert!(
+            session
+                .read_project_document_metadata(Author, id)
+                .await
+                .is_err()
+        );
         execute(ProjectCommand::Undo).await.unwrap();
         session.flush_document_recovery().await.unwrap();
-        assert_eq!(session.read_project_document_metadata(Author,id).await.unwrap(),original);
+        assert_eq!(
+            session
+                .read_project_document_metadata(Author, id)
+                .await
+                .unwrap(),
+            original
+        );
         assert!(session.project_trash().unwrap().is_empty());
         execute(ProjectCommand::Redo).await.unwrap();
         session.flush_document_recovery().await.unwrap();
         execute(ProjectCommand::SaveAll).await.unwrap();
         drop(session);
-        let session=provider.open_document_project(locator.clone(),ProjectAccessMode::Writable).await.unwrap();
-        assert_eq!(session.project_trash().unwrap()[0].id,batch);
+        let session = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        assert_eq!(session.project_trash().unwrap()[0].id, batch);
         assert!(session.project_resource_history().unwrap().undo.is_none());
-        #[cfg(any(target_os="linux",target_os="macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         session.maintain_document_storage().await.unwrap();
-        let execute=|command|session.execute_project_command(session.current_revision().unwrap(),SystemIdGenerator.generate(),command);
-        let restore=||ProjectCommand::RestoreResourceBatch{batch,destination:None};
-        execute(ProjectCommand::CreateFolder{parent:root,name:"Parts".into()}).await.unwrap();
+        let execute = |command| {
+            session.execute_project_command(
+                session.current_revision().unwrap(),
+                SystemIdGenerator.generate(),
+                command,
+            )
+        };
+        let restore = || ProjectCommand::RestoreResourceBatch {
+            batch,
+            destination: None,
+        };
+        execute(ProjectCommand::CreateFolder {
+            parent: root,
+            name: "Parts".into(),
+        })
+        .await
+        .unwrap();
         session.flush_document_recovery().await.unwrap();
-        let before=session.current_revision().unwrap();
+        let before = session.current_revision().unwrap();
         assert!(execute(restore()).await.is_err());
-        assert_eq!(session.current_revision().unwrap(),before);
-        assert_eq!(session.project_trash().unwrap()[0].id,batch);
+        assert_eq!(session.current_revision().unwrap(), before);
+        assert_eq!(session.project_trash().unwrap()[0].id, batch);
         execute(ProjectCommand::Undo).await.unwrap();
         session.flush_document_recovery().await.unwrap();
         execute(restore()).await.unwrap();
         session.flush_document_recovery().await.unwrap();
-        assert!(session.read_project_document_metadata(Saved,id).await.is_err());
-        assert_eq!(session.open_document(id).await.unwrap().working.encode(),b"before");
+        assert!(
+            session
+                .read_project_document_metadata(Saved, id)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            session.open_document(id).await.unwrap().working.encode(),
+            b"before"
+        );
         execute(ProjectCommand::SaveAll).await.unwrap();
         drop(session);
-        let session=provider.open_document_project(locator,ProjectAccessMode::ReadOnly).await.unwrap();
-        assert_eq!(session.read_project_document_metadata(Saved,id).await.unwrap(),original);
-        assert!(session.project_manifest(Saved).unwrap().document_folder_paths().unwrap().contains(&AssetPath::new("Parts/Empty").unwrap()));
+        let session = provider
+            .open_document_project(locator, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        assert_eq!(
+            session
+                .read_project_document_metadata(Saved, id)
+                .await
+                .unwrap(),
+            original
+        );
+        assert!(
+            session
+                .project_manifest(Saved)
+                .unwrap()
+                .document_folder_paths()
+                .unwrap()
+                .contains(&AssetPath::new("Parts/Empty").unwrap())
+        );
         assert!(session.project_trash().unwrap().is_empty());
     });
 }

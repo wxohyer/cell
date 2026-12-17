@@ -447,15 +447,27 @@ fn resolve_selected(
                 blobs: &entry.blobs,
                 bindings: &bindings,
             };
-            let canonical = domain
-                .prepare_package_document_with_sources(
+            // A local duplicate intentionally shares assets outside the
+            // selection. Package import, by contrast, requires a complete
+            // remap: it cannot retain foreign project references.
+            let canonical = if selected.is_some() {
+                domain.duplicate_document_with_sources(
+                    source,
+                    identity.asset,
+                    &entry.document,
+                    &mapping,
+                    &sources,
+                )
+            } else {
+                domain.prepare_package_document_with_sources(
                     source,
                     &entry.document,
                     &import,
                     &mapping,
                     &sources,
                 )
-                .map_err(convert)?;
+            }
+            .map_err(convert)?;
             canonical_bytes = canonical_bytes
                 .checked_add(canonical.len())
                 .ok_or_else(budget)?;

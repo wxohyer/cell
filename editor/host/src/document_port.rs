@@ -476,7 +476,10 @@ impl SelectedDocumentPort {
                     _ => None,
                 },
                 // Display labels of imported assets need not equal path basenames.
-                cell_project::ProjectChange::EntryRenamed { target:ProjectEntryRef::Asset{id}, .. } => Some(*id),
+                cell_project::ProjectChange::EntryRenamed {
+                    target: ProjectEntryRef::Asset { id },
+                    ..
+                } => Some(*id),
                 cell_project::ProjectChange::AssetRevisionChanged { asset, .. } => Some(*asset),
                 _ => None,
             };
@@ -1321,7 +1324,8 @@ fn is_project_command(command: &ProjectCommand) -> bool {
             | ProjectCommand::CreateAsset { .. }
             | ProjectCommand::CreateFolder { .. }
             | ProjectCommand::RenameEntry { .. }
-            | ProjectCommand::Undo | ProjectCommand::Redo
+            | ProjectCommand::Undo
+            | ProjectCommand::Redo
             | ProjectCommand::MoveEntries { .. }
             | ProjectCommand::DeleteEntries { .. }
             | ProjectCommand::RestoreEntries { .. }
@@ -1341,8 +1345,15 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
     ) -> ProjectSessionFuture<'_, ProjectPreparedCommand> {
         Box::pin(async move {
             let command_id = SystemIdGenerator.generate();
-            if let ProjectCommand::DuplicateAssets { assets, destination } = command {
-                return self.session.prepare_asset_copy(self, assets, destination, expected_revision, command_id).await;
+            if let ProjectCommand::DuplicateAssets {
+                assets,
+                destination,
+            } = command
+            {
+                return self
+                    .session
+                    .prepare_asset_copy(self, assets, destination, expected_revision, command_id)
+                    .await;
             }
             if is_project_command(&command) {
                 return self

@@ -21,9 +21,12 @@ fn preference_path(key: &str) -> PortResult<VirtualPath> {
 }
 
 impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
-    fn project_trash(&self)->PortResult<Vec<ProjectTrashItem>> {
+    fn project_trash(&self) -> PortResult<Vec<ProjectTrashItem>> {
         self.authorize_project_view()?;
-        self.check(&requirement(self.project(),None,"project.resource.restore").map_err(|e|port("list trash",e))?)?;
+        self.check(
+            &requirement(self.project(), None, "project.resource.restore")
+                .map_err(|e| port("list trash", e))?,
+        )?;
         Ok(self.lock()?.resource_history.list_trash())
     }
     fn project_resource_history(&self) -> PortResult<ProjectResourceHistory> {
@@ -153,38 +156,70 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
 
     fn prepare_asset_copy<'a>(
         &'a self,
-        source:&'a dyn crate::ProjectSessionPort,
+        source: &'a dyn crate::ProjectSessionPort,
         assets: Vec<AssetId>,
-        destination:crate::ProjectEntryRef,
-        expected:ProjectRevision,
-        command_id:ProjectCommandId,
-    )->ProjectSessionFuture<'a,ProjectPreparedCommand>{
-        Box::pin(async move{
+        destination: crate::ProjectEntryRef,
+        expected: ProjectRevision,
+        command_id: ProjectCommandId,
+    ) -> ProjectSessionFuture<'a, ProjectPreparedCommand> {
+        Box::pin(async move {
             self.writer()?;
             self.authorize_project_view()?;
-            let op="duplicate resources";
-            let requested=assets.iter().copied().collect::<BTreeSet<_>>();
-            if requested.is_empty() || requested.len()!=assets.len() || requested.len()>PROJECT_DOCUMENT_IMPORT_MAX_ASSETS{
-                return Err(port(op,invalid("请选择不重复的资源")));
+            let op = "duplicate resources";
+            let requested = assets.iter().copied().collect::<BTreeSet<_>>();
+            if requested.is_empty()
+                || requested.len() != assets.len()
+                || requested.len() > PROJECT_DOCUMENT_IMPORT_MAX_ASSETS
+            {
+                return Err(port(op, invalid("请选择不重复的资源")));
             }
-            if self.current_revision()?!=expected {return Err(conflict("project changed before copying"));}
-            for cap in ["project.resource.duplicate","project.resource.create","project.resource.import"] {
-                self.check(&requirement(self.project(),None,cap).map_err(|e|port(op,e))?)?;
+            if self.current_revision()? != expected {
+                return Err(conflict("project changed before copying"));
             }
-            let selection=assets.iter().map(|id|crate::ProjectEntryRef::Asset{id:*id}).collect::<Vec<_>>();
-            for id in &assets{
+            for cap in [
+                "project.resource.duplicate",
+                "project.resource.create",
+                "project.resource.import",
+            ] {
+                self.check(&requirement(self.project(), None, cap).map_err(|e| port(op, e))?)?;
+            }
+            let selection = assets
+                .iter()
+                .map(|id| crate::ProjectEntryRef::Asset { id: *id })
+                .collect::<Vec<_>>();
+            for id in &assets {
                 self.authorize_asset_view(*id)?;
-                self.check_asset(*id,"project.resource.duplicate")?;
+                self.check_asset(*id, "project.resource.duplicate")?;
             }
-            let context=OperationContext::default();
-            let package=crate::export_resource_package(source,&selection,context.clone()).await?;
-            if package.source.project()!=self.project() || package.source.project_revision()!=expected{
-                return Err(conflict("copy source does not belong to the current project revision"));
+            let context = OperationContext::default();
+            let package =
+                crate::export_resource_package(source, &selection, context.clone()).await?;
+            if package.source.project() != self.project()
+                || package.source.project_revision() != expected
+            {
+                return Err(conflict(
+                    "copy source does not belong to the current project revision",
+                ));
             }
             self.verify_portable_package_source(&package.source)?;
-            let resources=crate::resource_package::document_import::copy_selection(self,&self.domains,
-                &package.bytes,destination,expected,command_id,&requested,&context).await?;
-            self.prepare_project_with_copy(expected,command_id,ProjectCommand::ImportDocumentResources{resources},&assets).await
+            let resources = crate::resource_package::document_import::copy_selection(
+                self,
+                &self.domains,
+                &package.bytes,
+                destination,
+                expected,
+                command_id,
+                &requested,
+                &context,
+            )
+            .await?;
+            self.prepare_project_with_copy(
+                expected,
+                command_id,
+                ProjectCommand::ImportDocumentResources { resources },
+                &assets,
+            )
+            .await
         })
     }
 

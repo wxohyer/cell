@@ -571,3 +571,131 @@ fn content_only_import_becomes_paged_on_first_edit_and_reopens_with_history_repl
         );
     });
 }
+
+#[test]
+fn trash_keeps_an_empty_parent_and_two_large_binary_roles_across_cold_open() {
+    // Two incompressible 33 MiB roles exercise a real aggregate physical read
+    // above the browser directory's 64 MiB limit, not just a declared length.
+    use crate::ProjectEntryRef;
+    pollster::block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let locator = ProjectLocator::DesktopPath(temp.path().join("LargeTrash.cell"));
+        let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+        provider
+            .register_domain_adapters(vec![Arc::new(Adapter)])
+            .unwrap();
+        let session = ProjectLifecycleCommands::trusted_local(&provider)
+            .create_document_project(
+                ProjectCreateRequest {
+                    locator: Some(locator.clone()),
+                    name: "LargeTrash".into(),
+                },
+                ProjectDocumentInitialState {
+                    main: None,
+                    assets: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        let project = session.manifest().project_id;
+        let mut seed = 0x98765432u32;
+        let mut expected = vec![];
+        let resources = ["Parts/A.bin", "Parts/B.bin"]
+            .into_iter()
+            .map(|path| {
+                let id = SystemIdGenerator.generate();
+                let revision = SystemIdGenerator.generate();
+                let mut bytes = vec![0u8; 33 << 20];
+                for word in bytes.chunks_exact_mut(4) {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    word.copy_from_slice(&seed.to_le_bytes());
+                }
+                let reference = BlobReference {
+                    role: "private".into(),
+                    blob: db::BlobId::for_bytes(&bytes),
+                    len: bytes.len() as u64,
+                };
+                expected.push((id, revision, reference.clone()));
+                ProjectDocumentResourceImport {
+                    asset: asset(id, AssetKind::Binary, path, b"descriptor"),
+                    revision,
+                    blobs: vec![ProjectDocumentBlobImport { reference, bytes }],
+                }
+            })
+            .collect();
+        let execute = |command| {
+            session.execute_project_command(
+                session.current_revision().unwrap(),
+                SystemIdGenerator.generate(),
+                command,
+            )
+        };
+        execute(ProjectCommand::ImportDocumentResources { resources })
+            .await
+            .unwrap();
+        execute(ProjectCommand::CreateFolder {
+            parent: ProjectEntryRef::Folder {
+                path: AssetPath::new("Parts").unwrap(),
+            },
+            name: "Empty".into(),
+        })
+        .await
+        .unwrap();
+        session.flush_document_recovery().await.unwrap();
+        execute(ProjectCommand::SaveAll).await.unwrap();
+        execute(ProjectCommand::DeleteEntries {
+            targets: expected
+                .iter()
+                .map(|(id, _, _)| ProjectEntryRef::Asset { id: *id })
+                .collect(),
+        })
+        .await
+        .unwrap();
+        session.flush_document_recovery().await.unwrap();
+        execute(ProjectCommand::SaveAll).await.unwrap();
+        drop(session);
+        let reopened = provider
+            .open_document_project(locator, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let folders = reopened
+            .project_manifest(ProjectDocumentSource::Author)
+            .unwrap()
+            .document_folder_paths()
+            .unwrap();
+        for path in ["Parts", "Parts/Empty"] {
+            assert!(folders.contains(&AssetPath::new(path).unwrap()));
+        }
+        let batch = reopened.project_trash().unwrap()[0].id;
+        let execute = |command| {
+            reopened.execute_project_command(
+                reopened.current_revision().unwrap(),
+                SystemIdGenerator.generate(),
+                command,
+            )
+        };
+        execute(ProjectCommand::RestoreResourceBatch {
+            batch,
+            destination: None,
+        })
+        .await
+        .unwrap();
+        let save = execute(ProjectCommand::SaveAll).await.unwrap();
+        for (id, revision, reference) in expected {
+            let roles = reopened
+                .raw_document_blob_manifest(
+                    project,
+                    id,
+                    revision,
+                    save.revision,
+                    OperationContext::default(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(roles[1], reference);
+        }
+    });
+}

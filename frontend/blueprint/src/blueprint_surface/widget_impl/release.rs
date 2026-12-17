@@ -35,6 +35,7 @@ impl View {
         }
         self.update_node_drag_position(document, point);
         if let Some(gesture) = self.interaction.gesture.take() {
+            self.interaction.edge_pointer = None;
             self.vfx.end_node_grab();
             ctx.set_cursor_icon(eui::CursorIcon::Default);
             self.interaction.gesture_geometry = None;
@@ -184,16 +185,22 @@ impl View {
                 let candidate = self.state.borrow().quick_create_candidate(template)?;
                 if template == blueprint_editor::NodeTemplate::BeginPlay {
                     // 入口属于事件图。主图已带启动入口时，定位它而不是新增第二个。
-                    if document.nodes.iter().any(|n| {
-                        n.template == blueprint_editor::NodeTemplate::FunctionEntry
-                    }) {
+                    if document
+                        .nodes
+                        .iter()
+                        .any(|n| n.template == blueprint_editor::NodeTemplate::FunctionEntry)
+                    {
                         return None;
                     }
                     let entry = {
                         let state = self.state.borrow();
                         if let Some(metadata) = state.qualified_inspector_metadata() {
                             let GraphTarget::Definition { graph, .. } = context.graph;
-                            if metadata.definition.main_event_graph.is_some_and(|main| main != graph) {
+                            if metadata
+                                .definition
+                                .main_event_graph
+                                .is_some_and(|main| main != graph)
+                            {
                                 return None;
                             }
                             metadata.definition.handlers.iter().find_map(|handler| {
@@ -202,7 +209,11 @@ impl View {
                                     .filter(|id| document.node(*id).is_some())
                             })
                         } else {
-                            document.nodes.iter().find(|n| n.template == template).map(|n| n.id)
+                            document
+                                .nodes
+                                .iter()
+                                .find(|n| n.template == template)
+                                .map(|n| n.id)
                         }
                     };
                     if let Some(entry) = entry {

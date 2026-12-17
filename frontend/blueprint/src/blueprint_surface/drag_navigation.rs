@@ -31,35 +31,172 @@ struct Guide {
     hi: f32,
 }
 
-fn speed(at: f32, min: f32, max: f32) -> f32 {
-    let zone = ((max - min) * 0.15).min(36.);
-    if !at.is_finite() || zone <= 0. || at < min - zone || at > max + zone {
+const EDGE_PAN_MAX_SPEED: f32 = 480.;
+const NODE_EDGE_MARGIN: f32 = 48.;
+const NODE_EDGE_MAX_RATIO: f32 = 0.18;
+const WIRE_EDGE_MARGIN_X: f32 = 220.;
+const WIRE_EDGE_MARGIN_Y: f32 = 140.;
+const WIRE_EDGE_MAX_RATIO_X: f32 = 0.34;
+const WIRE_EDGE_MAX_RATIO_Y: f32 = 0.30;
+const MARQUEE_EDGE_MARGIN: f32 = 36.;
+const MARQUEE_EDGE_MAX_RATIO: f32 = 0.15;
+
+fn axis_edge_speed(
+    target_min: f32,
+    target_max: f32,
+    pointer: f32,
+    view_min: f32,
+    view_max: f32,
+    margin: f32,
+    max_ratio: f32,
+) -> f32 {
+    let extent = view_max - view_min;
+    let effective_margin = (extent * max_ratio).min(margin);
+    if !pointer.is_finite()
+        || !target_min.is_finite()
+        || !target_max.is_finite()
+        || effective_margin <= 0.
+    {
         return 0.;
     }
-    let pressure = |distance: f32| (1. - distance / zone).clamp(0., 1.).powi(2);
-    480. * (pressure(at - min) - pressure(max - at))
+    let near = (effective_margin - (target_min - view_min)).max(0.);
+    let far = (effective_margin - (view_max - target_max)).max(0.);
+    // 超大节点或宽多选组同时侵入两侧安全区时，改按指针位置决策，避免来回抖动。
+    let (near, far) = if near > 0. && far > 0. {
+        (
+            (effective_margin - (pointer - view_min)).max(0.),
+            (effective_margin - (view_max - pointer)).max(0.),
+        )
+    } else {
+        (near, far)
+    };
+    let pressure = |intrusion: f32| (intrusion / effective_margin).clamp(0., 1.).powi(2);
+    EDGE_PAN_MAX_SPEED * (pressure(near) - pressure(far))
 }
 
 impl View {
+    fn dragged_node_bounds(&self) -> Option<Rect> {
+        let Some(Gesture::Node {
+            duplicate,
+            node,
+            start,
+            position,
+            others,
+            origin,
+            scale,
+            dragging: true,
+            ..
+        }) = &self.interaction.gesture
+        else {
+            return None;
+        };
+        let document = self.state.borrow().author.document.clone()?;
+        let offset = if *duplicate {
+            (*position - *start) * *scale
+        } else {
+            Vec2::ZERO
+        };
+        let rect_origin = *origin + offset;
+        let mut combined: Option<Rect> = None;
+        for id in std::iter::once(*node).chain(others.keys().copied()) {
+            let Some(n) = document.node(id) else {
+                continue;
+            };
+            let rect = self.node_rect(n, rect_origin, *scale);
+            if !rect.min.x.is_finite() || !rect.max.x.is_finite() || rect.min.x >= 1e19 {
+                continue;
+            }
+            combined = Some(match combined {
+                Some(acc) => Rect::from_min_max(
+                    Vec2::new(acc.min.x.min(rect.min.x), acc.min.y.min(rect.min.y)),
+                    Vec2::new(acc.max.x.max(rect.max.x), acc.max.y.max(rect.max.y)),
+                ),
+                None => rect,
+            });
+        }
+        combined
+    }
+
     pub(super) fn edge_velocity(&self) -> Vec2 {
         let Some(p) = self.interaction.edge_pointer else {
             return Vec2::ZERO;
         };
-        let moving = matches!(
-            self.interaction.gesture,
-            Some(Gesture::Node { dragging: true, .. } | Gesture::Wire { .. })
-        );
-        if !moving
-            && !self
+        let b = self.bounds;
+        match &self.interaction.gesture {
+            Some(Gesture::Node { dragging: true, .. }) => {
+                let target = self
+                    .dragged_node_bounds()
+                    .unwrap_or_else(|| Rect::from_min_max(p, p));
+                Vec2::new(
+                    axis_edge_speed(
+                        target.min.x,
+                        target.max.x,
+                        p.x,
+                        b.min.x,
+                        b.max.x,
+                        NODE_EDGE_MARGIN,
+                        NODE_EDGE_MAX_RATIO,
+                    ),
+                    axis_edge_speed(
+                        target.min.y,
+                        target.max.y,
+                        p.y,
+                        b.min.y,
+                        b.max.y,
+                        NODE_EDGE_MARGIN,
+                        NODE_EDGE_MAX_RATIO,
+                    ),
+                )
+            }
+            Some(Gesture::Wire { .. }) => Vec2::new(
+                axis_edge_speed(
+                    p.x,
+                    p.x,
+                    p.x,
+                    b.min.x,
+                    b.max.x,
+                    WIRE_EDGE_MARGIN_X,
+                    WIRE_EDGE_MAX_RATIO_X,
+                ),
+                axis_edge_speed(
+                    p.y,
+                    p.y,
+                    p.y,
+                    b.min.y,
+                    b.max.y,
+                    WIRE_EDGE_MARGIN_Y,
+                    WIRE_EDGE_MAX_RATIO_Y,
+                ),
+            ),
+            _ if self
                 .interaction
                 .marquee
                 .as_ref()
-                .is_some_and(|m| m.rect().size().length_squared() >= 16.)
-        {
-            return Vec2::ZERO;
+                .is_some_and(|m| m.rect().size().length_squared() >= 16.) =>
+            {
+                Vec2::new(
+                    axis_edge_speed(
+                        p.x,
+                        p.x,
+                        p.x,
+                        b.min.x,
+                        b.max.x,
+                        MARQUEE_EDGE_MARGIN,
+                        MARQUEE_EDGE_MAX_RATIO,
+                    ),
+                    axis_edge_speed(
+                        p.y,
+                        p.y,
+                        p.y,
+                        b.min.y,
+                        b.max.y,
+                        MARQUEE_EDGE_MARGIN,
+                        MARQUEE_EDGE_MAX_RATIO,
+                    ),
+                )
+            }
+            _ => Vec2::ZERO,
         }
-        let b = self.bounds;
-        Vec2::new(speed(p.x, b.min.x, b.max.x), speed(p.y, b.min.y, b.max.y))
     }
 
     pub(super) fn tick_edge_pan(&mut self, dt: f32) -> bool {
@@ -108,6 +245,8 @@ impl View {
             }
         }
         self.camera.pan += delta;
+        self.camera.pan_anchor = None;
+        self.camera.pan_bouncing = false;
         if self.state.borrow().node_alignment.snapping {
             let document = self.state.borrow().author.document.clone();
             if let (Some(d), Some(point)) = (document, self.interaction.edge_pointer) {
@@ -294,8 +433,168 @@ fn anchors(rect: Rect, axis: usize) -> [f32; 3] {
 
 #[test]
 fn edge_speed_is_symmetric_bounded_and_zero_in_the_middle() {
-    assert_eq!(speed(100., 0., 200.), 0.);
-    assert_eq!(speed(0., 0., 200.), 480.);
-    assert_eq!(speed(5., 0., 200.), -speed(195., 0., 200.));
-    assert_eq!(speed(-40., 0., 200.), 0.);
+    assert_eq!(
+        axis_edge_speed(
+            100.,
+            100.,
+            100.,
+            0.,
+            200.,
+            MARQUEE_EDGE_MARGIN,
+            MARQUEE_EDGE_MAX_RATIO
+        ),
+        0.
+    );
+    assert_eq!(
+        axis_edge_speed(
+            0.,
+            0.,
+            0.,
+            0.,
+            200.,
+            MARQUEE_EDGE_MARGIN,
+            MARQUEE_EDGE_MAX_RATIO
+        ),
+        EDGE_PAN_MAX_SPEED
+    );
+    assert_eq!(
+        axis_edge_speed(
+            5.,
+            5.,
+            5.,
+            0.,
+            200.,
+            MARQUEE_EDGE_MARGIN,
+            MARQUEE_EDGE_MAX_RATIO
+        ),
+        -axis_edge_speed(
+            195.,
+            195.,
+            195.,
+            0.,
+            200.,
+            MARQUEE_EDGE_MARGIN,
+            MARQUEE_EDGE_MAX_RATIO
+        )
+    );
+    // 越出画布边界外继续保持最大速度平滑移动，不突然停止。
+    assert_eq!(
+        axis_edge_speed(
+            -40.,
+            -40.,
+            -40.,
+            0.,
+            200.,
+            MARQUEE_EDGE_MARGIN,
+            MARQUEE_EDGE_MAX_RATIO
+        ),
+        EDGE_PAN_MAX_SPEED
+    );
+}
+
+#[test]
+fn node_drag_keeps_margin_from_canvas_edges_and_handles_oversized_nodes() {
+    // 视口 0..1000，NODE_EDGE_MARGIN = 48，安全区 48..952。
+    // 节点宽 200（中心 800，外框 700..900）仍在安全区内，不平移。
+    assert_eq!(
+        axis_edge_speed(
+            700.,
+            900.,
+            800.,
+            0.,
+            1000.,
+            NODE_EDGE_MARGIN,
+            NODE_EDGE_MAX_RATIO
+        ),
+        0.
+    );
+    // 节点右边缘进入 48px margin（外框 760..960，中心仍在 860），开始向左平移画布（负速度）。
+    let v_margin = axis_edge_speed(
+        760.,
+        960.,
+        860.,
+        0.,
+        1000.,
+        NODE_EDGE_MARGIN,
+        NODE_EDGE_MAX_RATIO,
+    );
+    assert!(v_margin < 0. && v_margin > -EDGE_PAN_MAX_SPEED);
+    // 节点右边缘到达画布边界（外框 800..1000），达到最大速度。
+    assert_eq!(
+        axis_edge_speed(
+            800.,
+            1000.,
+            900.,
+            0.,
+            1000.,
+            NODE_EDGE_MARGIN,
+            NODE_EDGE_MAX_RATIO
+        ),
+        -EDGE_PAN_MAX_SPEED
+    );
+    // 超宽多选组（外框 20..980 同时侵入两侧）退化为按指针位置决策：指针在中间静止，靠右向左平移。
+    assert_eq!(
+        axis_edge_speed(
+            20.,
+            980.,
+            500.,
+            0.,
+            1000.,
+            NODE_EDGE_MARGIN,
+            NODE_EDGE_MAX_RATIO
+        ),
+        0.
+    );
+    assert!(
+        axis_edge_speed(
+            20.,
+            980.,
+            980.,
+            0.,
+            1000.,
+            NODE_EDGE_MARGIN,
+            NODE_EDGE_MAX_RATIO
+        ) < 0.
+    );
+}
+
+#[test]
+fn wire_drag_uses_larger_margin_to_leave_room_for_new_node_creation() {
+    // 视口 0..1200：节点 margin 仅 48px，pin 连线水平 margin 为 220px（安全区 220..980）。
+    let pointer_x = 1040.; // 距右边缘 160px，容不下标准新节点宽度，但远大于节点拖动 margin
+    assert_eq!(
+        axis_edge_speed(
+            pointer_x,
+            pointer_x,
+            pointer_x,
+            0.,
+            1200.,
+            NODE_EDGE_MARGIN,
+            NODE_EDGE_MAX_RATIO
+        ),
+        0.
+    );
+    let wire_vx = axis_edge_speed(
+        pointer_x,
+        pointer_x,
+        pointer_x,
+        0.,
+        1200.,
+        WIRE_EDGE_MARGIN_X,
+        WIRE_EDGE_MAX_RATIO_X,
+    );
+    assert!(wire_vx < 0.);
+
+    // 垂直方向：视口 0..800，距底边 90px（小于 140px 垂直留白）应触发向上平移（负速度）。
+    let pointer_y = 710.;
+    let wire_vy = axis_edge_speed(
+        pointer_y,
+        pointer_y,
+        pointer_y,
+        0.,
+        800.,
+        WIRE_EDGE_MARGIN_Y,
+        WIRE_EDGE_MAX_RATIO_Y,
+    );
+    assert!(wire_vy < 0.);
 }

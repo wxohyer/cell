@@ -1091,6 +1091,8 @@ impl ParticlePreset {
                 paths: vec![],
                 wind: Default::default(),
                 preview_audio: None,
+                audio_volume: 1.0,
+                audio_looping: false,
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
                     display_name: None,
                     collision: ParticleCollision::default(),
@@ -1160,6 +1162,8 @@ impl ParticlePreset {
                 paths: vec![],
                 wind: Default::default(),
                 preview_audio: None,
+                audio_volume: 1.0,
+                audio_looping: false,
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
                     display_name: None,
                     collision: ParticleCollision::default(),
@@ -1254,6 +1258,8 @@ impl ParticlePreset {
                     }],
                     wind: Default::default(),
                     preview_audio: None,
+                    audio_volume: 1.0,
+                    audio_looping: false,
                     systems: vec![EffectSystem::initial_particles(vec![Emitter {
                         display_name: None,
                         collision: ParticleCollision::default(),
@@ -1324,6 +1330,8 @@ impl ParticlePreset {
                 paths: vec![],
                 wind: Default::default(),
                 preview_audio: None,
+                audio_volume: 1.0,
+                audio_looping: false,
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
                     display_name: None,
                     collision: ParticleCollision::default(),
@@ -1402,6 +1410,8 @@ impl ParticlePreset {
                 paths: vec![],
                 wind: Default::default(),
                 preview_audio: None,
+                audio_volume: 1.0,
+                audio_looping: false,
                 systems: vec![EffectSystem::initial_particles(vec![Emitter {
                     display_name: None,
                     collision: ParticleCollision::default(),
@@ -1479,6 +1489,8 @@ impl ParticlePreset {
                 paths: vec![],
                 wind: Default::default(),
                 preview_audio: None,
+                audio_volume: 1.0,
+                audio_looping: false,
                 systems: vec![EffectSystem::initial_particles(vec![
                     Emitter {
                         display_name: None,

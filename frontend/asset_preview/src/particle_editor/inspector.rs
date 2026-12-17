@@ -44,6 +44,7 @@ pub(crate) enum NumField {
     Fluid(FluidField),
     Transform(TransformField, usize),
     // Global
+    AudioVolume,
     DurationTicks,
     Seed,
     Wind(usize),
@@ -147,6 +148,11 @@ pub struct ParticleInspector {
     // Context visibility wrappers
     systems: SystemPanel,
     global_section: WidgetId,
+    audio_section: WidgetId,
+    audio_details: WidgetId,
+    audio_looping: WidgetId,
+    audio_play: WidgetId,
+    audio_stop: WidgetId,
     collider_folder: WidgetId,
     collider_create: [WidgetId; 3],
     force_folder: WidgetId,
@@ -252,6 +258,22 @@ impl ParticleInspector {
         let blueprint_jump_row = push_vis(&mut root, Box::new(jump_row), false);
 
         let mut numbers = Vec::new();
+
+        let mut audio = inspector_vbox();
+        let details = inspector_note_label("正在读取声音…");
+        let audio_details = details.id();
+        push_inspector_row(&mut audio, "声音", Box::new(details));
+        add_num_row(
+            &mut audio,
+            &mut numbers,
+            "音量",
+            fspec(NumField::AudioVolume, 0., 100., 1., false),
+            Some("%"),
+        );
+        let audio_looping = add_select_row(&mut audio, "循环播放");
+        let [audio_play, audio_stop] = add_action_row(&mut audio, ["试听", "停止试听"]);
+        add_note_row(&mut audio, "特效播放时由蓝图触发声音。");
+        let audio_section = push_vis(&mut root, Box::new(audio), false);
 
         // 1. Global section
         let mut global_body = inspector_vbox();
@@ -674,6 +696,11 @@ impl ParticleInspector {
                 section_title,
                 systems,
                 global_section,
+                audio_section,
+                audio_details,
+                audio_looping,
+                audio_play,
+                audio_stop,
                 collider_folder,
                 collider_create,
                 force_folder,
@@ -937,6 +964,36 @@ impl ParticleInspector {
 
     pub fn selected(&self) -> &ParticleSelection {
         &self.selected
+    }
+
+    pub fn sync_audio_track(
+        &self,
+        ui: &mut DeclarativeUi,
+        details: &str,
+        ready: bool,
+        playing: bool,
+    ) {
+        if self.selected != ParticleSelection::AudioTrack {
+            return;
+        }
+        let scene = ui.runtime_mut().scene_mut();
+        set_label(scene, self.audio_details, details);
+        set_btn_enabled(scene, self.audio_play, ready && !playing);
+        set_btn_enabled(scene, self.audio_stop, playing);
+    }
+
+    pub fn audio_audition_action(&self, action: &UiAction) -> Option<bool> {
+        if action.kind != UiActionKind::Activated || self.selected != ParticleSelection::AudioTrack
+        {
+            return None;
+        }
+        if action.source == self.audio_play {
+            Some(true)
+        } else if action.source == self.audio_stop {
+            Some(false)
+        } else {
+            None
+        }
     }
 
     pub fn is_blueprint_jump_action(&self, action: &UiAction) -> bool {
@@ -1740,6 +1797,7 @@ impl ParticleInspector {
         let num_pos = self.numbers.iter().position(|(_, id)| *id == action.source);
         let is_known = num_pos.is_some()
             || [
+                self.audio_looping,
                 self.play_mode,
                 self.model_animation.select,
                 self.emit_duplicate,
@@ -1992,6 +2050,11 @@ impl ParticleInspector {
 
         if action.source == self.model_animation.select {
             self.select_model_animation(value);
+        } else if action.source == self.audio_looping
+            && self.selected == ParticleSelection::AudioTrack
+        {
+            draft.audio_looping = value == "loop";
+            self.mark_dirty();
         } else if action.source == self.play_mode {
             draft.play_mode = if value == "once" {
                 PlayMode::Once
@@ -2226,6 +2289,7 @@ impl ParticleInspector {
             NumField::FirePath(key) => key.read(d, &self.selected),
             NumField::Fire(key, axis) => key.read(d, &self.selected, axis),
             NumField::DurationTicks => Some(f64::from(d.duration_ticks)),
+            NumField::AudioVolume => Some(f64::from(d.audio_volume) * 100.),
             NumField::Seed => Some(f64::from(d.seed)),
             NumField::Wind(axis) => Some(f64::from(d.wind.0[axis])),
             NumField::EmitWinStart
@@ -2420,6 +2484,13 @@ impl ParticleInspector {
             }
             NumField::Wind(axis) => {
                 d.wind.0[axis] = value as f32;
+                Ok(true)
+            }
+            NumField::AudioVolume => {
+                if self.selected != ParticleSelection::AudioTrack || d.preview_audio.is_none() {
+                    return Ok(false);
+                }
+                d.audio_volume = (value / 100.) as f32;
                 Ok(true)
             }
             NumField::Seed => {
@@ -2791,6 +2862,10 @@ impl ParticleInspector {
                 self.blueprint_override_note.is_some(),
             ),
             (self.global_section, is_global),
+            (
+                self.audio_section,
+                self.selected == ParticleSelection::AudioTrack,
+            ),
             (self.emitter_section, is_emitter),
             (self.path_section, is_path),
             (self.anchor_section, is_anchor),
@@ -2823,6 +2898,7 @@ impl ParticleInspector {
                 asset.force_fields.len(),
                 cell_3d::effects::MAX_EFFECT_FORCES
             ),
+            (ParticleSelection::AudioTrack, _) => "音轨".into(),
             (ParticleSelection::CurveFolder, _) => "曲线".into(),
             (ParticleSelection::Global, Some(d)) => format!("全局设置 · {}", d.name),
             (ParticleSelection::Emitter(i), Some(d)) => {
@@ -2880,6 +2956,21 @@ impl ParticleInspector {
         set_label(scene, self.section_title, &title);
 
         if let Some(d) = &self.draft {
+            if self.selected == ParticleSelection::AudioTrack {
+                set_select(
+                    scene,
+                    self.audio_looping,
+                    vec![
+                        eui::SelectOption::new(format!("{opt_gen}:once"), "关闭"),
+                        eui::SelectOption::new(format!("{opt_gen}:loop"), "开启"),
+                    ],
+                    Some(&format!(
+                        "{opt_gen}:{}",
+                        if d.audio_looping { "loop" } else { "once" }
+                    )),
+                    enabled,
+                );
+            }
             // Global select
             set_select(
                 scene,

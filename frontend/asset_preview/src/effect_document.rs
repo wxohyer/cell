@@ -1500,6 +1500,8 @@ mod tests {
             paths: Vec::new(),
             wind: Default::default(),
             preview_audio: None,
+            audio_volume: 1.0,
+            audio_looping: false,
             systems: Vec::new(),
             surfaces: Vec::new(),
             volumes: Vec::new(),

@@ -195,12 +195,10 @@ impl EffectAsset {
         {
             require(crate::asset::text_valid(name, 128), "特效对象名称无效")?;
         }
-        if let Some(audio) = self.preview_audio {
-            require(
-                audio.revision.is_none(),
-                "effect preview audio follows the project sound asset",
-            )?;
-        }
+        require(
+            (0.0..=1.0).contains(&self.audio_volume),
+            "effect audio volume must be between zero and one",
+        )?;
         for r in &self.resources {
             if let Some(animation) = r.preview_animation {
                 require(

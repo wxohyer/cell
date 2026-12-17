@@ -125,7 +125,7 @@ little-endian half通道拒绝NaN／Infinity；与RGBA8共享同一Blob、typed�
 资源槽、路径、锚点、时钟和种子归特效容器所有。系统和对象的新增使用 `cell_id` 的 `system-generator` 生成身份，复制系统会重新分配粒子发射器 ID。
 来源为项目 Model 的资源槽可选填 `preview_animation`，引用工作台预览用的精确 Animation 版本。
 未选择时省略该字段。项目适配器维护引用与复制映射，运行描述移除该字段，Scene 动画仍由 Animator 驱动。
-顶层可选的 `preview_audio` 引用一个项目 Audio 资源并跟随其已保存版本，与预览动画一样参与工程引用校验和复制，仅工作台播放。
+顶层可选的 `preview_audio` 引用一个项目 Audio 资源并跟随其已保存版本，参与工程引用校验和复制。音轨由特效蓝图显式触发，`audio_volume` 范围为 0 到 1，默认 1。`audio_looping` 默认关闭。
 [烟火定义](src/effects/fire_system.rs) 独立保存模拟、渲染参数和有序对象。每个系统最多 32 个对象和 262,144 个体素。
 
 同一烟火系统中，碰撞体选择相同的发射器共用体素场。模拟器的动态参数由蓝图 Timeline 的事件与曲线驱动，颜色轨可直连火焰颜色与烟雾颜色节点。

@@ -53,13 +53,20 @@ pub struct EffectAsset {
     /// Uniform acceleration in world coordinates, shared by ballistic particles and fire.
     #[serde(default, skip_serializing_if = "EffectWind::is_calm")]
     pub wind: EffectWind,
-    /// A project sound asset for the workbench timeline only.
+    /// Single project sound track, explicitly triggered by the effect blueprint.
     #[serde(
         default,
         deserialize_with = "crate::asset::present",
         skip_serializing_if = "Option::is_none"
     )]
     pub preview_audio: Option<AssetRef>,
+    #[serde(
+        default = "default_audio_volume",
+        skip_serializing_if = "is_default_audio_volume"
+    )]
+    pub audio_volume: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub audio_looping: bool,
     pub resources: Vec<EffectResource>,
     pub anchors: Vec<EffectAnchor>,
     pub paths: Vec<EffectPath>,
@@ -467,3 +474,11 @@ pub enum FlipbookSampling {
 mod tests;
 #[cfg(test)]
 mod volume_tests;
+
+fn default_audio_volume() -> f32 {
+    1.0
+}
+
+fn is_default_audio_volume(volume: &f32) -> bool {
+    *volume == default_audio_volume()
+}

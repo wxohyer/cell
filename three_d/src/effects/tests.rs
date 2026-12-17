@@ -780,3 +780,27 @@ fn particle_collision_rejects_invalid_coefficients_even_without_bindings() {
         }
     }
 }
+
+#[test]
+fn audio_track_defaults_validation_and_roundtrip() {
+    let before = asset();
+    assert_eq!(before.audio_volume, 1.0);
+    assert!(!before.audio_looping);
+    let mut after = before.clone();
+    for volume in [f32::NAN, f32::INFINITY, -0.01, 1.01] {
+        after.audio_volume = volume;
+        assert!(after.validate().is_err());
+    }
+    after.audio_volume = 0.0;
+    after.validate().unwrap();
+    assert!(history::diff_effect_assets(&before, &after).global_changed);
+    after.audio_volume = 1.0;
+    after.audio_looping = true;
+    assert!(history::diff_effect_assets(&before, &after).global_changed);
+    after.audio_volume = 0.375;
+    let encoded = serde_json::to_vec(&after).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<EffectAsset>(&encoded).unwrap(),
+        after
+    );
+}

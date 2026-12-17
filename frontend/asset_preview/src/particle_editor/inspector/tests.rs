@@ -1323,3 +1323,70 @@ fn hierarchy_context_delete_curve_is_not_a_control_point_edit() {
     assert!(panel.undo(&mut ui));
     assert_eq!(panel.draft(), Some(&before));
 }
+
+#[test]
+fn audio_track_uses_inspector_draft_and_one_apply() {
+    let (mut ui, mut panel, mut author, lease) = inspector_fixture();
+    let mut track = super::super::tests::sample_particle_asset();
+    track.preview_audio = Some(cell_3d::asset::AssetRef {
+        asset: SystemIdGenerator.generate(),
+        revision: None,
+    });
+    let original = AssetDocument::new(AssetData::Effect(track.clone()))
+        .encode()
+        .unwrap();
+    author.document.bytes = std::sync::Arc::new(original).into();
+    panel.sync(
+        &mut ui,
+        Some(EffectAuthorFrame {
+            project: author.project,
+            asset: author.asset,
+            project_revision: author.project_revision,
+            lease,
+            author: Some(&author),
+            writable: true,
+            pending: false,
+            unknown: false,
+            error: None,
+        }),
+    );
+    let selected = ParticleSelection::from_key("audio:track", &track).unwrap();
+    panel.set_selected(&mut ui, selected);
+    assert_eq!(
+        panel.audio_audition_action(&UiAction::new(panel.audio_play, UiActionKind::Activated)),
+        Some(true)
+    );
+    assert!(!panel.has_unconfirmed_draft());
+    edit_field(&mut ui, &mut panel, NumField::AudioVolume, 25.);
+    let action = UiAction::new(panel.audio_looping, UiActionKind::SelectionChanged).with_value(
+        UiActionValue::Selection {
+            index: 1,
+            key: Some(UiSelectionKey::Text(format!(
+                "{}:loop",
+                panel.option_generation
+            ))),
+        },
+    );
+    panel.action(&mut ui, &action);
+    assert_eq!(panel.draft().unwrap().audio_volume, 0.25);
+    assert!(panel.draft().unwrap().audio_looping);
+    assert!(panel.undo(&mut ui));
+    assert!(!panel.draft().unwrap().audio_looping);
+    assert!(panel.redo(&mut ui));
+    assert!(panel.can_apply());
+    assert!(panel.has_unconfirmed_draft());
+    panel.cancel(&mut ui);
+    assert_eq!(panel.draft(), Some(&track));
+
+    edit_field(&mut ui, &mut panel, NumField::AudioVolume, 35.);
+    let Some(EffectAuthorDecision::Apply(request)) = panel.apply(&mut ui) else {
+        panic!("apply")
+    };
+    assert_eq!(request.definition.audio_volume, 0.35);
+    assert!(
+        request
+            .semantic_request(SystemIdGenerator.generate())
+            .is_ok()
+    );
+    assert!(panel.apply(&mut ui).is_none());
+}

@@ -81,7 +81,7 @@ impl ParticleSelection {
                 let r = asset.resources.get(i)?;
                 r.display_name.as_deref().unwrap_or(r.id.as_str())
             }
-            FluidBaffle(_) | CurveFolder | ColliderFolder | ForceField => return None,
+            FluidBaffle(_) | AudioTrack | CurveFolder | ColliderFolder | ForceField => return None,
         };
         Some(name.to_owned())
     }
@@ -299,8 +299,12 @@ impl ParticleHierarchyPanel {
             item.enabled = writable && enabled;
             items.push(item);
         };
-        if matches!(group, "group:resources" | "global") && asset.preview_audio.is_some() {
-            add("移除时间轴配音", "clear-audio", true);
+        if matches!(
+            group,
+            "group:resources" | "global" | "group:audio" | "audio:track"
+        ) && asset.preview_audio.is_some()
+        {
+            add("移除音轨", "clear-audio", true);
         }
         if group == "global" {
             let room = asset.systems.len() < MAX_EFFECT_SYSTEMS;

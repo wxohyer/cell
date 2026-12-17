@@ -63,6 +63,8 @@ fn asset() -> EffectAsset {
         }],
         wind: Default::default(),
         preview_audio: None,
+        audio_volume: 1.0,
+        audio_looping: false,
         systems: vec![],
         surfaces: vec![],
         metadata: None,

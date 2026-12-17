@@ -603,6 +603,25 @@ impl CellEditor {
                 .sync_texture_preview(&mut self.declarative, effect.texture_preview_image());
         }
 
+        if visual
+            && self.particle_workbench.inspector.selected()
+                == &asset_preview::particle_editor::ParticleSelection::AudioTrack
+        {
+            let panel = &self.particle_workbench.inspector;
+            let scope = panel
+                .draft()
+                .and_then(|d| d.preview_audio)
+                .and_then(|audio| self.project_controller.audio_asset_version(audio.asset));
+            let (name, clip) = self.effect_audio.effect_track(scope);
+            panel.sync_audio_track(
+                &mut self.declarative,
+                name,
+                clip.is_some() && !self.application_run_ui.running(),
+                self.audio_preview.auditioning_effect(),
+            );
+        } else if self.audio_preview.auditioning_effect() {
+            self.audio_preview.stop(&self.audio_device);
+        }
         if visual {
             self.sync_particle_handles();
         }
@@ -1777,6 +1796,18 @@ impl CellEditor {
             return true;
         }
         let visual = self.particle_workbench.attached && !self.author_surface_is_blueprint();
+        if visual
+            && let Some(play) = self
+                .particle_workbench
+                .inspector
+                .audio_audition_action(action)
+        {
+            if let Err(error) = self.audition_effect_track(asset, play) {
+                self.apply_editor_warning(error);
+            }
+            self.sync_particle_workbench();
+            return true;
+        }
         if visual && self.handle_particle_viewport_action(asset, action) {
             return true;
         }
@@ -2158,27 +2189,81 @@ impl CellEditor {
                     .layout_state()
                     .primary_side_bar_visible
             }) == Some(true);
-        ["group:models", "group:textures", "group:resources", "view"]
-            .into_iter()
-            .filter_map(|key| {
-                let bounds = if key == "view" {
-                    self.visible_viewport_bounds(self.editor_documents.active_effect()?.viewport)?
-                } else if show_tree {
-                    dock.hierarchy.resource_row_bounds(scene, key)?
-                } else {
-                    return None;
-                };
-                let id = format!(
-                    "fx-drop:{}:{}:{}:{}:{}:{key}",
-                    version.project,
-                    version.asset,
-                    version.project_revision.value(),
-                    version.author_revision,
-                    lease.generation
-                );
-                Some((key, id, bounds))
-            })
-            .collect()
+        [
+            "group:models",
+            "group:textures",
+            "group:audio",
+            "audio:track",
+            "group:resources",
+            "view",
+        ]
+        .into_iter()
+        .filter_map(|key| {
+            let bounds = if key == "view" {
+                self.visible_viewport_bounds(self.editor_documents.active_effect()?.viewport)?
+            } else if show_tree {
+                dock.hierarchy.resource_row_bounds(scene, key)?
+            } else {
+                return None;
+            };
+            let id = format!(
+                "fx-drop:{}:{}:{}:{}:{}:{key}",
+                version.project,
+                version.asset,
+                version.project_revision.value(),
+                version.author_revision,
+                lease.generation
+            );
+            Some((key, id, bounds))
+        })
+        .collect()
+    }
+
+    fn audition_effect_track(&mut self, asset: db::AssetId, play: bool) -> Result<(), String> {
+        if !play {
+            if self.audio_preview.auditioning_effect() {
+                self.audio_preview.stop(&self.audio_device);
+            }
+            return Ok(());
+        }
+        if self.application_run_ui.running() || !self.editor_area_visible() {
+            return Ok(());
+        }
+        let definition = self
+            .particle_workbench
+            .inspector
+            .draft()
+            .ok_or("特效已关闭")?;
+        let scope = definition
+            .preview_audio
+            .and_then(|audio| self.project_controller.audio_asset_version(audio.asset))
+            .ok_or("特效音轨来源已变化")?;
+        let (_, Some(clip)) = self.effect_audio.effect_track(Some(scope)) else {
+            return Err("声音尚未就绪".into());
+        };
+        self.project_controller
+            .audio_asset_session(scope)
+            .ok_or("声音来源已变化")?
+            .authorize_asset_views(scope.project, &[scope.asset], scope.revision)
+            .map_err(|error| error.to_string())?;
+        let effect = self
+            .editor_documents
+            .active_effect_mut()
+            .ok_or("特效已关闭")?;
+        if effect.is_playing() {
+            effect.apply_particle_command(
+                &mut self.project_controller,
+                asset,
+                ParticleCommand::TogglePlay,
+            );
+        }
+        self.audio_preview.audition_effect(
+            &self.audio_device,
+            scope,
+            clip.clone(),
+            definition.audio_volume,
+            definition.audio_looping,
+        )
     }
 
     fn set_effect_audio(&mut self, audio: Option<cell_3d::asset::AssetRef>) {
@@ -2235,14 +2320,23 @@ impl CellEditor {
             }
         };
         let kind = match kind {
-            db::AssetKind::Audio if matches!(folder, "view" | "group:resources") => {
+            db::AssetKind::Audio
+                if matches!(
+                    folder,
+                    "view" | "group:resources" | "group:audio" | "audio:track"
+                ) =>
+            {
                 self.set_effect_audio(Some(cell_3d::asset::AssetRef {
                     asset,
                     revision: None,
                 }));
                 return;
             }
-            db::AssetKind::Model if folder != "group:textures" => ResourceKind::Model,
+            db::AssetKind::Model
+                if matches!(folder, "view" | "group:resources" | "group:models") =>
+            {
+                ResourceKind::Model
+            }
             db::AssetKind::Texture if matches!(folder, "group:textures" | "group:resources") => {
                 ResourceKind::Texture
             }

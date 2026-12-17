@@ -1119,10 +1119,12 @@
           "maximum": 4294967295
         },
         "preview_audio": {
-          "description": "Project sound for Effect workbench timeline playback only.",
+          "description": "Single project sound track triggered by the effect blueprint. Author references follow the current saved sound.",
           "$ref": "#/$defs/assetRef",
           "properties": { "revision": { "type": "null" } }
         },
+        "audio_volume": { "type": "number", "minimum": 0, "maximum": 1, "default": 1 },
+        "audio_looping": { "type": "boolean", "default": false },
         "wind": {
           "type": "array",
           "minItems": 3,

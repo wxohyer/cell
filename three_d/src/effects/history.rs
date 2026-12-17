@@ -171,6 +171,9 @@ pub fn diff_effect_assets(before: &EffectAsset, after: &EffectAsset) -> EffectAs
         || before.play_mode != after.play_mode
         || before.seed != after.seed
         || before.wind != after.wind
+        || before.preview_audio != after.preview_audio
+        || before.audio_volume != after.audio_volume
+        || before.audio_looping != after.audio_looping
         || before.metadata != after.metadata
         || before.attachment != after.attachment;
 
@@ -361,7 +364,8 @@ impl ParticleDraftHistory {
 
     /// 放弃本地草稿并恢复到 `baseline`（同时清空撤销/重做栈）。
     pub fn revert_to_baseline(&mut self) -> bool {
-        let had_changes = self.is_dirty() || !self.undo_stack.is_empty() || !self.redo_stack.is_empty();
+        let had_changes =
+            self.is_dirty() || !self.undo_stack.is_empty() || !self.redo_stack.is_empty();
         self.current = self.baseline.clone();
         self.undo_stack.clear();
         self.redo_stack.clear();

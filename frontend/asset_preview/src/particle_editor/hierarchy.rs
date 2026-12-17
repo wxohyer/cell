@@ -32,6 +32,7 @@ pub enum ParticleSelection {
     Global,
     ForceField,
     Force(usize),
+    AudioTrack,
     CurveFolder,
     ColliderFolder,
     Collider(usize),
@@ -58,6 +59,7 @@ impl ParticleSelection {
     pub fn key(&self, asset: &EffectAsset) -> String {
         match *self {
             Self::Global => "global".into(),
+            Self::AudioTrack => "audio:track".into(),
             Self::Force(i) => asset.force_fields.get(i).map_or_else(
                 || "global".into(),
                 |f| format!("force:{}", f.object.id.as_str()),
@@ -113,6 +115,9 @@ impl ParticleSelection {
     }
 
     pub fn from_key(key: &str, asset: &EffectAsset) -> Option<Self> {
+        if key == "audio:track" {
+            return asset.preview_audio.map(|_| Self::AudioTrack);
+        }
         if key == "field:wind" {
             return Some(Self::ForceField);
         }
@@ -193,6 +198,7 @@ impl ParticleSelection {
             Self::Global | Self::CurveFolder | Self::ColliderFolder | Self::ForceField => {
                 self.clone()
             }
+            Self::AudioTrack if asset.preview_audio.is_some() => self.clone(),
             Self::Collider(i) if i < asset.colliders.len() => self.clone(),
             Self::Force(i) if i < asset.force_fields.len() => self.clone(),
             Self::System(i) if i < asset.systems.len() => Self::System(i),
@@ -280,6 +286,7 @@ impl ParticleVisibilityFilter {
         self.solo
             && match *selected {
                 ParticleSelection::Global
+                | ParticleSelection::AudioTrack
                 | ParticleSelection::CurveFolder
                 | ParticleSelection::ColliderFolder
                 | ParticleSelection::ForceField => false,
@@ -378,7 +385,7 @@ impl ParticleVisibilityFilter {
                 .get(i)
                 .is_some_and(|f| active || (!solo && f.object.enabled)),
             Anchor(i) => i < asset.anchors.len() && (!solo || active),
-            Global | CurveFolder | ColliderFolder | ForceField => !solo,
+            Global | AudioTrack | CurveFolder | ColliderFolder | ForceField => !solo,
         }
     }
 
@@ -2037,16 +2044,36 @@ fn build_tree_nodes(
             .with_icon_beside_toggle(icon("cell/navigation/folder")),
         );
     }
+    if matches("资源槽") || matches("声音") || (asset.preview_audio.is_some() && matches("音轨"))
+    {
+        let tracks = asset
+            .preview_audio
+            .map(|_| {
+                leaf(
+                    ParticleSelection::AudioTrack.key(asset),
+                    "音轨",
+                    "cell/resources/audio",
+                )
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+        folders.push(
+            group_node(
+                owner,
+                "group:audio",
+                "声音",
+                format!("{}/1", tracks.len()),
+                tracks,
+            )
+            .with_icon_beside_toggle(icon("cell/navigation/folder")),
+        );
+    }
     if !folders.is_empty() {
         roots.push(
             group_node(
                 owner,
                 "group:resources",
-                if asset.preview_audio.is_some() {
-                    "资源槽 · 已配音"
-                } else {
-                    "资源槽"
-                },
+                "资源槽",
                 format!("{}/32", asset.resources.len()),
                 folders,
             )
@@ -2160,6 +2187,7 @@ mod layout_tests {
             "group:models",
             "group:paths",
             "group:textures",
+            "group:audio",
             "group:colliders",
             "field:wind",
         ] {

@@ -31,7 +31,9 @@ pub(super) struct WidgetTreeIndex {
     active: HashMap<WidgetId, IndexedWidget>,
     all_paths: HashMap<WidgetId, PathSpan>,
     pub(super) duplicates: HashSet<WidgetId>,
+    pub(super) all_duplicates: HashSet<WidgetId>,
     path_arena: Vec<WidgetId>,
+    all_path_arena: Vec<WidgetId>,
     scratch_path: Vec<WidgetId>,
 }
 
@@ -47,13 +49,28 @@ impl WidgetTreeIndex {
         self.active.clear();
         self.all_paths.clear();
         self.duplicates.clear();
+        self.all_duplicates.clear();
         self.path_arena.clear();
+        self.all_path_arena.clear();
         self.scratch_path.clear();
 
         let mut scratch = std::mem::take(&mut self.scratch_path);
         let mut next_order = 0;
         self.collect_active(root, &mut scratch, &mut next_order, true, true, true);
         scratch.clear();
+        self.collect_all(root, &mut scratch);
+        self.duplicates.extend(self.all_duplicates.iter().copied());
+        scratch.clear();
+        self.scratch_path = scratch;
+    }
+
+    pub(super) fn rebuild_all_paths(&mut self, root: &dyn Widget) {
+        self.all_paths.clear();
+        self.all_duplicates.clear();
+        self.all_path_arena.clear();
+        self.scratch_path.clear();
+
+        let mut scratch = std::mem::take(&mut self.scratch_path);
         self.collect_all(root, &mut scratch);
         scratch.clear();
         self.scratch_path = scratch;
@@ -63,6 +80,16 @@ impl WidgetTreeIndex {
     fn push_path(&mut self, path: &[WidgetId]) -> PathSpan {
         let start = self.path_arena.len() as u32;
         self.path_arena.extend_from_slice(path);
+        PathSpan {
+            start,
+            len: path.len() as u32,
+        }
+    }
+
+    #[inline]
+    fn push_all_path(&mut self, path: &[WidgetId]) -> PathSpan {
+        let start = self.all_path_arena.len() as u32;
+        self.all_path_arena.extend_from_slice(path);
         PathSpan {
             start,
             len: path.len() as u32,
@@ -115,9 +142,9 @@ impl WidgetTreeIndex {
     fn collect_all(&mut self, widget: &dyn Widget, path: &mut Vec<WidgetId>) {
         let id = widget.id();
         path.push(id);
-        let span = self.push_path(path);
+        let span = self.push_all_path(path);
         if self.all_paths.insert(id, span).is_some() {
-            self.duplicates.insert(id);
+            self.all_duplicates.insert(id);
         }
         widget.visit_all_children(&mut |child| self.collect_all(child, path));
         path.pop();
@@ -132,11 +159,11 @@ impl WidgetTreeIndex {
     }
 
     pub(super) fn all_path(&self, id: WidgetId) -> Option<&[WidgetId]> {
-        if self.duplicates.contains(&id) {
+        if self.all_duplicates.contains(&id) {
             return None;
         }
         let span = *self.all_paths.get(&id)?;
-        Some(&self.path_arena[span.as_range()])
+        Some(&self.all_path_arena[span.as_range()])
     }
 
     pub(super) fn active_state(&self, id: WidgetId) -> Option<&WidgetState> {

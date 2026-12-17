@@ -18,6 +18,7 @@ pub struct SideBarPage {
     pub icon: Option<ActivityIcon>,
     pub movable: bool,
     pub(super) views: Vec<SideBarView>,
+    pub(super) applied_theme: Option<eui::Theme>,
 }
 
 /// One collapsible View inside a Side Bar View Container.
@@ -95,6 +96,7 @@ impl SideBarPage {
             icon: None,
             movable: true,
             views: vec![SideBarView::new(key, title, content)],
+            applied_theme: None,
         }
     }
 
@@ -109,6 +111,7 @@ impl SideBarPage {
     pub fn with_view(mut self, view: SideBarView) -> Self {
         if !self.views.iter().any(|current| current.key == view.key) {
             self.views.push(view);
+            self.applied_theme = None;
         }
         self
     }
@@ -125,6 +128,7 @@ impl SideBarPage {
             icon: view.icon.clone(),
             movable: true,
             views: vec![view],
+            applied_theme: None,
         }
     }
 }

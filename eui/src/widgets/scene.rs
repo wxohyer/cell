@@ -140,6 +140,7 @@ pub struct UiScene {
     root: WidgetRef,
     widget_index: WidgetTreeIndex,
     widget_index_dirty: bool,
+    widget_paths_dirty: bool,
     resources: SceneResourceCache,
     focus: FocusManager,
     overlays: OverlayManager,
@@ -372,6 +373,7 @@ impl UiScene {
             root,
             widget_index: WidgetTreeIndex::default(),
             widget_index_dirty: true,
+            widget_paths_dirty: true,
             resources: SceneResourceCache::new(font, images, icon_dpr),
             focus: FocusManager::default(),
             overlays: OverlayManager::default(),
@@ -436,6 +438,7 @@ impl UiScene {
     /// identity and child structure. Refresh the routing index at the next update.
     pub fn notify_widget_state_change(&mut self) {
         self.widget_index_dirty = true;
+        self.widget_paths_dirty = true;
         self.dirty = true;
     }
 
@@ -446,6 +449,7 @@ impl UiScene {
             .retain_mounted(|owner| self.widget_index.all_path(owner).is_some());
         self.mark_surface_composition_dirty(removed);
         self.widget_index_dirty = false;
+        self.widget_paths_dirty = false;
     }
 
     /// Opt a mounted widget's normal paint subtree into the scene's surface cache.
@@ -878,15 +882,21 @@ impl UiScene {
         id: WidgetId,
         visitor: impl FnOnce(&dyn Widget) -> R,
     ) -> Option<R> {
-        if !self.widget_index_dirty && self.widget_index.duplicates.contains(&id) {
-            return None;
-        }
-        if !self.widget_index_dirty
-            && let Some(path) = self.widget_index.all_path(id)
-        {
+        if !self.widget_paths_dirty {
+            if self.widget_index.all_duplicates.contains(&id) {
+                return None;
+            }
+            let path = self.widget_index.all_path(id)?;
             return visit_widget_on_path(self.root(), path, visitor);
         }
         visit_widget(self.root(), id, visitor)
+    }
+
+    fn ensure_widget_paths(&mut self) {
+        if self.widget_paths_dirty {
+            self.widget_index.rebuild_all_paths(self.root.as_ref());
+            self.widget_paths_dirty = false;
+        }
     }
 
     /// 通过回调作用域内的借用修改单个控件。
@@ -895,21 +905,27 @@ impl UiScene {
         id: WidgetId,
         visitor: impl FnOnce(&mut dyn Widget) -> R,
     ) -> Option<R> {
-        if !self.widget_index_dirty && self.widget_index.duplicates.contains(&id) {
-            return None;
+        if !self.widget_paths_dirty {
+            if self.widget_index.all_duplicates.contains(&id) {
+                return None;
+            }
+            let path = self.widget_index.all_path(id)?.to_vec();
+            self.block_surface_reuse_for(id);
+            if self.surfaces.has_boundaries() || self.surfaces.tracks_embedded_paint() {
+                self.surface_composition_dirty = true;
+            }
+            self.widget_index_dirty = true;
+            self.widget_paths_dirty = true;
+            self.dirty = true;
+            return visit_widget_mut_on_path(self.root.as_mut(), &path, visitor);
         }
-        let path = (!self.widget_index_dirty)
-            .then(|| self.widget_index.all_path(id).map(<[_]>::to_vec))
-            .flatten();
         self.block_surface_reuse_for(id);
         if self.surfaces.has_boundaries() || self.surfaces.tracks_embedded_paint() {
             self.surface_composition_dirty = true;
         }
         self.widget_index_dirty = true;
+        self.widget_paths_dirty = true;
         self.dirty = true;
-        if let Some(path) = path {
-            return visit_widget_mut_on_path(self.root.as_mut(), &path, visitor);
-        }
         visit_widget_mut(self.root.as_mut(), id, visitor)
     }
 
@@ -922,12 +938,11 @@ impl UiScene {
         id: WidgetId,
         visitor: impl FnOnce(&mut dyn Widget) -> R,
     ) -> Option<R> {
-        if !self.widget_index_dirty && self.widget_index.duplicates.contains(&id) {
+        self.ensure_widget_paths();
+        if self.widget_index.all_duplicates.contains(&id) {
             return None;
         }
-        let path = (!self.widget_index_dirty)
-            .then(|| self.widget_index.all_path(id).map(<[_]>::to_vec))
-            .flatten();
+        let path = self.widget_index.all_path(id)?.to_vec();
         self.dirty = true;
         let mut interaction_changed = false;
         let checked_visitor = |widget: &mut dyn Widget| {
@@ -936,11 +951,7 @@ impl UiScene {
             interaction_changed = before != interaction_signature(widget);
             result
         };
-        let result = if let Some(path) = path {
-            visit_widget_mut_on_path(self.root.as_mut(), &path, checked_visitor)
-        } else {
-            visit_widget_mut(self.root.as_mut(), id, checked_visitor)
-        };
+        let result = visit_widget_mut_on_path(self.root.as_mut(), &path, checked_visitor);
         self.widget_index_dirty |= interaction_changed;
         result
     }
@@ -955,6 +966,7 @@ impl UiScene {
     #[cfg(test)]
     pub(crate) fn widget_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
         self.widget_index_dirty = true;
+        self.widget_paths_dirty = true;
         self.dirty = true;
         find_widget_mut_for_test(self.root.as_mut(), id)
     }

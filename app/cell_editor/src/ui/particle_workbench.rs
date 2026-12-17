@@ -297,6 +297,10 @@ impl CellEditor {
     }
 
     fn set_particle_inspector_context(&mut self, active: bool) {
+        self.set_particle_inspector_context_inner(active, true);
+    }
+
+    fn set_particle_inspector_context_inner(&mut self, active: bool, refresh_on_attach: bool) {
         if active == self.particle_workbench.detached_inspector.is_none() {
             return;
         }
@@ -329,7 +333,9 @@ impl CellEditor {
 
         if active && dock.detached_inspector.is_none() {
             // Selection and write access can both change while the page is detached.
-            dock.inspector.refresh(&mut self.declarative);
+            if refresh_on_attach {
+                dock.inspector.refresh(&mut self.declarative);
+            }
         } else if !active && !dock.prev_secondary_visible {
             self.with_workbench_mut(|w| {
                 w.set_region_visible(WorkbenchRegion::SecondarySideBar, false)
@@ -366,10 +372,14 @@ impl CellEditor {
     }
 
     fn set_particle_workbench_context(&mut self, active: bool) {
+        self.set_particle_workbench_context_inner(active, true);
+    }
+
+    fn set_particle_workbench_context_inner(&mut self, active: bool, refresh_on_attach: bool) {
         if active == self.particle_workbench.attached {
             return;
         }
-        self.set_particle_inspector_context(active);
+        self.set_particle_inspector_context_inner(active, refresh_on_attach);
         let dock = &mut self.particle_workbench;
         let scene = self.declarative.runtime_mut().scene_mut();
 
@@ -492,7 +502,10 @@ impl CellEditor {
         let trial = self.particle_trial().is_some();
         let visual = !trial && !self.author_surface_is_blueprint();
         self.set_particle_hierarchy_context(true);
-        self.set_particle_workbench_context(visual);
+        self.set_particle_workbench_context_inner(
+            visual,
+            self.editor_documents.active_effect().is_none(),
+        );
         if !visual {
             self.cancel_particle_spatial_draft();
             self.particle_workbench.pointer = None;

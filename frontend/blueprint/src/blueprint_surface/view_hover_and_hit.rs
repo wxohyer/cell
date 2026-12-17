@@ -35,6 +35,7 @@ impl View {
         // 不能在每个节点拖动帧重建全部命中曲线；活动手势持有原目标，仅为静止作者投影预热。
         if self.interaction.gesture.is_none()
             && self.state.borrow().pending.pending_move.is_none()
+            && self.state.borrow().pending_route().is_none()
             && self.interaction.deferred_drag.is_none()
             && self.interaction.queued_drags.is_empty()
         {
@@ -1105,7 +1106,14 @@ impl View {
                 .collect::<Vec<_>>()
         };
         let mut cache = self.render_caches.wire_hit_cache.borrow_mut();
-        if !cache.prepare_many_scope(document, scale, &moving, self.state.borrow().org.group_scope) {
+        let state = self.state.borrow();
+        if !cache.prepare_many_scope(
+            document,
+            scale,
+            &moving,
+            state.org.group_scope,
+            state.pending_route(),
+        ) {
             return None;
         }
         // 捕获的断开操作仍需原目标校验释放；已提交删除不同于按下草稿，不应继续可点击。

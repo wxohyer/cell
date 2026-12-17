@@ -24,6 +24,7 @@ pub(super) struct WireHitCache {
     scale: f32,
     scope: Option<blueprint_editor::PresentationId>,
     moving: Vec<(NodeId, Vec2)>,
+    pending_route: Option<blueprint_editor::WireRoute>,
     nodes: Vec<Rect>,
     wires: Vec<HitWire>,
     last_query: Option<WireHitQuery>,
@@ -49,7 +50,7 @@ impl WireHitCache {
         scale: f32,
         moving: &[(NodeId, Vec2)],
     ) -> bool {
-        self.prepare_many_scope(document, scale, moving, None)
+        self.prepare_many_scope(document, scale, moving, None, None)
     }
     pub(super) fn prepare_scope(
         &mut self,
@@ -58,7 +59,7 @@ impl WireHitCache {
         moving: Option<(NodeId, Vec2)>,
         scope: Option<blueprint_editor::PresentationId>,
     ) -> bool {
-        self.prepare_many_scope(document, scale, moving.as_slice(), scope)
+        self.prepare_many_scope(document, scale, moving.as_slice(), scope, None)
     }
     pub(super) fn prepare_many_scope(
         &mut self,
@@ -66,6 +67,7 @@ impl WireHitCache {
         scale: f32,
         moving: &[(NodeId, Vec2)],
         scope: Option<blueprint_editor::PresentationId>,
+        pending_route: Option<&blueprint_editor::WireRoute>,
     ) -> bool {
         // 沿用 BlueprintController 的有界作者展示预算，不分配无界命中缓存。
         if !scale.is_finite()
@@ -75,17 +77,20 @@ impl WireHitCache {
         {
             return false;
         }
-        if self
-            .document
-            .as_ref()
-            .is_some_and(|d| std::sync::Weak::ptr_eq(d, &Arc::downgrade(document)))
+        let same_route = self.pending_route.as_ref() == pending_route;
+        if same_route
+            && self
+                .document
+                .as_ref()
+                .is_some_and(|d| std::sync::Weak::ptr_eq(d, &Arc::downgrade(document)))
             && self.scale == scale
             && self.scope == scope
             && self.moving == moving
         {
             return true;
         }
-        if self.scale == scale
+        if same_route
+            && self.scale == scale
             && self.scope == scope
             && self.moving == moving
             && self
@@ -176,7 +181,11 @@ impl WireHitCache {
             ) else {
                 continue;
             };
-            let route = crate::organization_view::route_for_edge(document, &edge);
+            let route = crate::organization_view::route_for_edge(document, &edge).map(|original| {
+                pending_route
+                    .filter(|p| p.id == original.id && p.connection == original.connection)
+                    .unwrap_or(original)
+            });
             let route = route
                 .filter(|_| crate::organization_view::edge_inside_scope(document, scope, &edge));
             let route_points = route.map_or(&[][..], |route| route.points.as_slice());
@@ -232,6 +241,7 @@ impl WireHitCache {
         self.scale = scale;
         self.scope = scope;
         self.moving = moving.to_vec();
+        self.pending_route = pending_route.cloned();
         self.builds += 1;
         true
     }

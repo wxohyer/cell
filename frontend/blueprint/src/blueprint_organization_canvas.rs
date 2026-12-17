@@ -187,7 +187,30 @@ pub(super) struct OrganizationPointDraft {
     down: Vec2,
 }
 
+impl OrganizationPointDraft {
+    fn update(&mut self, position: Vec2) {
+        let point = Vec2::from(self.original) + (position - self.down) / self.geometry.scale;
+        if point.x.abs() <= 10_000_000.
+            && point.y.abs() <= 10_000_000.
+            && contains(self.geometry.bounds, position)
+        {
+            self.route.points[self.index] = [point.x, point.y];
+        }
+    }
+}
+
 impl State {
+    /// 松手后与普通连线共用提交、拒绝与作者交付的生命周期，不再从旧图回读拐点。
+    pub(super) fn pending_route(&self) -> Option<&WireRoute> {
+        let pending = self.pending.pending_wire.as_ref()?;
+        match &pending.kind {
+            BlueprintEditKind::Organize {
+                operation: OrganizationOperation::PutRoute { route },
+            } if self.author.author_context == Some(pending.context) => Some(route),
+            _ => None,
+        }
+    }
+
     pub(super) fn organization_scope_reason(
         &self,
         operation: Option<&OrganizationOperation>,
@@ -694,15 +717,8 @@ impl View {
             match pointer.phase {
                 editor_input::PointerPhase::Update => {
                     let draft = self.org.organization_point_draft.as_mut().unwrap();
-                    let point = Vec2::from(draft.original)
-                        + (pointer.position - draft.down) / draft.geometry.scale;
-                    if point.x.abs() <= 10_000_000.
-                        && point.y.abs() <= 10_000_000.
-                        && contains(draft.geometry.bounds, pointer.position)
-                    {
-                        draft.route.points[draft.index] = [point.x, point.y];
-                        self.dirty = true;
-                    }
+                    draft.update(pointer.position);
+                    self.dirty = true;
                     ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
                     ctx.request_paint();
                     ctx.stop_propagation();
@@ -713,16 +729,23 @@ impl View {
                         ctx.stop_propagation();
                         return true;
                     }
-                    let draft = self.org.organization_point_draft.take().unwrap();
+                    let mut draft = self.org.organization_point_draft.take().unwrap();
+                    // 最后一次位移可能只随 End 到达。
+                    draft.update(pointer.position);
                     let mut state = self.state.borrow_mut();
                     state.org.organization_point_draft = false;
                     if draft.route.points[draft.index] != draft.original {
-                        state.queue_organization(
-                            draft.context,
-                            OrganizationOperation::PutRoute { route: draft.route },
-                        );
+                        let operation = OrganizationOperation::PutRoute { route: draft.route };
+                        if state.queue_organization(draft.context, operation.clone()) {
+                            state.pending.pending_wire = Some(PendingWire {
+                                context: draft.context,
+                                kind: BlueprintEditKind::Organize { operation },
+                                accepted: false,
+                            });
+                        }
                     }
                     self.dirty = true;
+                    ctx.set_cursor_icon(eui::CursorIcon::Default);
                     ctx.release_pointer();
                     ctx.request_paint();
                     ctx.stop_propagation();
@@ -766,7 +789,7 @@ impl View {
         else {
             return false;
         };
-        let Some(route) = self.presented_wire_route(document, &edge) else {
+        let Some(route) = self.presented_wire_route(document, &edge, None) else {
             return false;
         };
         let Some(index) = projection::nearest_route_point(
@@ -805,6 +828,7 @@ impl View {
         &'a self,
         document: &'a BlueprintEditor,
         edge: &BlueprintConnection,
+        pending: Option<&'a WireRoute>,
     ) -> Option<&'a WireRoute> {
         if document.presentation.routes.is_empty()
             || !projection::edge_inside_scope(document, self.state.borrow().org.group_scope, edge)
@@ -815,6 +839,7 @@ impl View {
             .organization_point_draft
             .as_ref()
             .map(|draft| &draft.route)
+            .or(pending)
             .filter(|route| {
                 projection::connection_data(document, edge).as_ref() == Some(&route.connection)
             })
@@ -836,7 +861,12 @@ impl View {
             .selected_wire
             .and_then(|(node, pin)| Some((node, document.node(node)?.pin_index(pin)?)));
         let hovered = self.hover.hovered_wire;
-        let dragging = self.org.organization_point_draft.as_ref();
+        let dragging = self
+            .org
+            .organization_point_draft
+            .as_ref()
+            .map(|draft| &draft.route)
+            .or_else(|| state.pending_route());
         if selected.is_none() && hovered.is_none() && dragging.is_none() {
             return;
         }
@@ -846,9 +876,8 @@ impl View {
         // 多条执行分支可汇入同一输入。悬停只强调命中的边，选中则标明断开命令影响的全部边。
         for edge in &document.connections {
             let emphasis = if Some((edge.to_node, edge.to_pin)) == selected
-                || dragging.is_some_and(|draft| {
-                    projection::connection_data(document, edge).as_ref()
-                        == Some(&draft.route.connection)
+                || dragging.is_some_and(|route| {
+                    projection::connection_data(document, edge).as_ref() == Some(&route.connection)
                 }) {
                 WireEmphasis::Selected
             } else if Some(*edge) == hovered {
@@ -883,7 +912,7 @@ impl View {
                 start,
                 end,
                 edge.data_type,
-                self.presented_wire_route(document, edge),
+                self.presented_wire_route(document, edge, state.pending_route()),
                 (self.route_origin(edge, origin, scale), scale),
                 emphasis,
             );

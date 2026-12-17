@@ -1164,17 +1164,96 @@ fn route_handle_drag_is_draft_cancel_is_empty_and_release_queues_one_operation()
         eui::PointerButton::Primary,
         eui::PointerEventKind::Move,
     );
+    // The last sample differs from Move. Do not hide a one-frame jump by
+    // settling the author task before checking the actual rendered vertices.
+    let released = point + Vec2::new(64., 38.);
     pointer(
         &mut scene,
-        point + Vec2::new(35., 20.),
+        released,
         eui::PointerButton::Primary,
         eui::PointerEventKind::Up,
     );
+    let assert_pose = |scene: &eui::UiScene, expected: Vec2, stale: Vec2| {
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let document = views.state.borrow().author.document.clone().unwrap();
+        let points = emphasis_points(view, &document, geometry.origin, geometry.scale);
+        assert!(points.iter().any(|p| p.distance(expected) < 5.));
+        assert!(!points.iter().any(|p| p.distance(stale) < 5.));
+        assert_eq!(
+            view.hit_wire_edge(&document, expected, geometry.origin, geometry.scale),
+            Some(edge)
+        );
+        assert_eq!(
+            view.hit_wire_edge(&document, stale, geometry.origin, geometry.scale),
+            None
+        );
+    };
+    assert_pose(&scene, released, point);
+    assert!(!views.has_unconfirmed_draft(&scene));
     let edits = views.take_edit_actions();
     assert_eq!(edits.len(), 1);
+    let BlueprintEditKind::Organize {
+        operation: OrganizationOperation::PutRoute { route: changed },
+    } = &edits[0].kind
+    else {
+        panic!("expected exactly one PutRoute");
+    };
+    assert_eq!(changed.id, route.id);
     assert!(
-        matches!(&edits[0].kind, BlueprintEditKind::Organize { operation: OrganizationOperation::PutRoute { route: changed } } if changed.id == route.id && changed.points != route.points)
+        (geometry.origin + Vec2::from(changed.points[0]) * geometry.scale).distance(released)
+            < 0.01
     );
+    views.move_submission_result(&edits[0], true);
+    views.set_edit_context(Some(context), false, true);
+    let source = views.state.borrow().author.document.clone().unwrap();
+    for _ in 0..2 {
+        views.sync_author_snapshot(source.clone(), context, None, "busy".into());
+        scene.update(Vec2::new(1000., 700.), Default::default());
+        scene.render(Vec2::new(1000., 700.));
+        assert_pose(&scene, released, point);
+        assert_eq!(source.presentation.routes[&route.id], route);
+    }
+    let next = BlueprintEditContext {
+        document_revision: context.document_revision + 1,
+        ..context
+    };
+    let mut accepted = (*source).clone();
+    accepted
+        .presentation
+        .routes
+        .insert(route.id, changed.clone());
+    views.set_edit_context(Some(next), false, false);
+    views.sync_author_snapshot(Arc::new(accepted), next, None, "applied".into());
+    assert!(views.state.borrow().pending.pending_wire.is_none());
+    {
+        let view = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<View>()
+            .unwrap();
+        view.hover.hovered_wire = Some(edge);
+        view.publish_geometry();
+    }
+    assert_pose(&scene, released, point);
+    // A later denied move must roll back to the newly accepted pose, not the original.
+    for (position, phase) in [
+        (released, eui::PointerEventKind::Down),
+        (point, eui::PointerEventKind::Up),
+    ] {
+        pointer(&mut scene, position, eui::PointerButton::Primary, phase);
+    }
+    assert_pose(&scene, point, released);
+    let retry = views.take_edit_actions();
+    assert_eq!(retry.len(), 1);
+    views.move_submission_result(&retry[0], false);
+    assert!(views.state.borrow().pending.pending_wire.is_none());
+    let view = scene
+        .root_mut()
+        .as_any_mut()
+        .downcast_mut::<View>()
+        .unwrap();
+    view.hover.hovered_wire = Some(edge);
+    assert_pose(&scene, released, point);
 }
 
 #[test]

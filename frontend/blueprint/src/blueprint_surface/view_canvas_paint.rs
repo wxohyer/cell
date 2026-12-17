@@ -91,6 +91,7 @@ impl View {
             document.nodes.iter().map(|n| (n.id, n)).collect();
         let group_positions = self.organization_group_positions(document);
         let group_sizes = self.organization_group_size_preview();
+        let state = self.state.borrow();
         for connection in presented_edges(document, self.wire_preview(document)) {
             if skip.is_some_and(|effect| effect.matches_edge(document, &connection)) {
                 continue;
@@ -130,7 +131,7 @@ impl View {
             ) else {
                 continue;
             };
-            let route = self.presented_wire_route(document, &connection);
+            let route = self.presented_wire_route(document, &connection, state.pending_route());
             if route.is_some() || self.wire_visible(start, end) {
                 let route_origin = self.route_origin(&connection, origin, scale);
                 match paint {
@@ -1080,7 +1081,7 @@ impl View {
             };
             let start = self.pin_position(from, edge.from_pin, origin, scale);
             let end = self.pin_position(to, edge.to_pin, origin, scale);
-            let route = self.presented_wire_route(document, edge);
+            let route = self.presented_wire_route(document, edge, state.pending_route());
             let paths = crate::organization_view::wire_paths(
                 start,
                 end,

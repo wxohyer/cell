@@ -239,8 +239,7 @@ impl View {
         // otherwise mask the very wire its pointer is trying to hit.
         let edge = {
             let mut cache = self.render_caches.wire_hit_cache.borrow_mut();
-            if !cache.prepare_many_scope(document, scale, &[], self.state.borrow().org.group_scope)
-            {
+            if !cache.prepare_scope(document, scale, None, self.state.borrow().org.group_scope) {
                 return None;
             }
             cache.hit(point - origin, None)?

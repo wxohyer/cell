@@ -134,6 +134,15 @@ impl StaticSceneRenderer {
             .map_or([[0.; 4]; 2], |d| d.uniforms());
         camera_data.grounded_dome = dome[0];
         camera_data.grounded_center = dome[1];
+        camera_data.grounded_center[3] = if view
+            .environment_image
+            .as_ref()
+            .is_some_and(|i| i.has_backdrop)
+        {
+            1.
+        } else {
+            0.
+        };
         camera_data.content_rect = content_rect.unwrap_or([0., 0., -1., -1.]);
         if !clear
             .iter()

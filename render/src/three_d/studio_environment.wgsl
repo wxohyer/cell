@@ -1,3 +1,6 @@
+@group(0) @binding(4) var studio_backdrop: texture_2d<f32>;
+@group(0) @binding(5) var studio_backdrop_sampler: sampler;
+
 struct BackgroundVertex {
     @builtin(position) position: vec4<f32>,
     @location(0) ndc: vec2<f32>,
@@ -12,6 +15,16 @@ struct BackgroundVertex {
     let direction = normalize(b.xyz / b.w - a.xyz / a.w);
     // The near-plane origin also preserves orthographic camera rays.
     let visible_direction = grounded_background_direction(a.xyz/a.w, direction, camera.grounded_dome, camera.grounded_center);
-    let radiance = textureSampleLevel(studio_radiance, studio_sampler, studio_direction(visible_direction), 0.0).rgb;
+    let rotated = studio_direction(visible_direction);
+    var radiance: vec3<f32>;
+    if camera.grounded_center.w > 0.5 {
+        let radial = length(rotated.xz);
+        var longitude = 0.0;
+        if radial > 1e-7 { longitude = atan2(rotated.z, rotated.x); }
+        let uv = vec2<f32>(longitude / 6.28318530718 + 0.5, atan2(radial, rotated.y) / 3.14159265359);
+        radiance = textureSampleLevel(studio_backdrop, studio_backdrop_sampler, uv, 0.0).rgb;
+    } else {
+        radiance = textureSampleLevel(studio_radiance, studio_sampler, rotated, 0.0).rgb;
+    }
     return vec4<f32>(radiance * camera.studio.x, 1.0);
 }

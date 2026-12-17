@@ -13,6 +13,7 @@ pub(super) struct EnvironmentImageBinding {
     pub resource: Arc<SharedGpuResource<super::studio_environment::StudioTextures>>,
     pub lease: ResourceLease,
     pub dominant_visibility: Option<[f32; 4]>,
+    pub has_backdrop: bool,
 }
 impl StaticSceneView {
     pub(super) fn retire_environment_image(&mut self) {
@@ -114,6 +115,7 @@ impl StaticSceneRenderer {
             resource: acquire.resource,
             lease: acquire.lease,
             dominant_visibility: image.dominant_visibility(),
+            has_backdrop: image.backdrop_size().is_some(),
         });
         view.studio = Some(settings);
         Ok(true)

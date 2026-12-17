@@ -184,23 +184,38 @@ fn decode(bytes: &[u8], cancelled: &dyn Fn() -> bool) -> Result<Arc<ModelEnviron
         &ImportControl::new(&cancelled),
     )
     .map_err(|error| error.to_string())?;
-    let (width, height, pixels) = preview_pixels(rgb, cancelled)?;
-    ModelEnvironment::prepare(width, height, pixels, cancelled)
+    // Keep lighting/trace inputs unchanged; visible backgrounds retain up to 2K.
+    let (width, height, pixels) = panorama_pixels(&rgb, 1024, cancelled)?;
+    if rgb.width().max(rgb.height()) <= 2048 {
+        ModelEnvironment::prepare_with_backdrop(
+            width,
+            height,
+            pixels,
+            (rgb.width(), rgb.height(), rgb.as_raw().as_chunks::<3>().0),
+            cancelled,
+        )
+    } else {
+        let (w, h, backdrop) = panorama_pixels(&rgb, 2048, cancelled)?;
+        ModelEnvironment::prepare_with_backdrop(width, height, pixels, (w, h, &backdrop), cancelled)
+    }
 }
 
 /// Average linear radiance directly, including light sources brighter than display white.
-fn preview_pixels(
-    rgb: image::Rgb32FImage,
+fn panorama_pixels(
+    rgb: &image::Rgb32FImage,
+    max_edge: usize,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(u32, u32, Vec<[f32; 3]>), String> {
-    const MAX_EDGE: usize = 1024;
+    if cancelled() {
+        return Err("已取消环境准备".into());
+    }
     let (width, height) = (rgb.width() as usize, rgb.height() as usize);
     let long = width.max(height);
     let source = rgb.as_raw().as_chunks::<3>().0;
-    if long <= MAX_EDGE {
+    if long <= max_edge {
         return Ok((width as u32, height as u32, source.to_vec()));
     }
-    let scaled = |dim: usize| ((dim * MAX_EDGE + long / 2) / long).max(1);
+    let scaled = |dim: usize| ((dim * max_edge + long / 2) / long).max(1);
     let (w, h) = (scaled(width), scaled(height));
     let mut pixels = Vec::with_capacity(w * h);
     for y in 0..h {
@@ -307,10 +322,35 @@ mod tests {
     }
 
     #[test]
+    fn visible_panorama_keeps_detail_without_changing_lighting_input() {
+        let mut rgb = image::Rgb32FImage::new(1536, 2);
+        rgb.put_pixel(1, 0, image::Rgb([12., 6., 3.]));
+        let (w, h, lighting) = panorama_pixels(&rgb, 1024, &|| false).unwrap();
+        let map = ModelEnvironment::prepare_with_backdrop(
+            w,
+            h,
+            lighting.clone(),
+            (1536, 2, rgb.as_raw().as_chunks::<3>().0),
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(map.prepared().backdrop_size(), Some((1536, 2)));
+        assert_eq!(map.pixels(), lighting);
+        assert_eq!(
+            map.prepared().packed_bytes()
+                - ModelEnvironment::prepare(w, h, lighting, &|| false)
+                    .unwrap()
+                    .prepared()
+                    .packed_bytes(),
+            1536 * 2 * 8
+        );
+    }
+
+    #[test]
     fn panorama_reduction_conserves_fractional_emitters_and_polar_energy() {
         let mut rgb = image::Rgb32FImage::new(1536, 1);
         rgb.put_pixel(1, 0, image::Rgb([96., 48., 12.]));
-        let (_, _, pixels) = preview_pixels(rgb, &|| false).unwrap();
+        let (_, _, pixels) = panorama_pixels(&rgb, 1024, &|| false).unwrap();
         assert_eq!(pixels[0], [32., 16., 4.]);
         assert_eq!(pixels[1], pixels[0]);
 
@@ -318,7 +358,7 @@ mod tests {
         for x in 0..2048 {
             rgb.put_pixel(x, 0, image::Rgb([100., 0., 0.]));
         }
-        let (_, h, pixels) = preview_pixels(rgb, &|| false).unwrap();
+        let (_, h, pixels) = panorama_pixels(&rgb, 1024, &|| false).unwrap();
         assert_eq!(h, 2);
         let expected = 100. * (1. - std::f32::consts::FRAC_1_SQRT_2);
         assert!((pixels[0][0] - expected).abs() < 1e-5);
@@ -329,7 +369,7 @@ mod tests {
     fn panorama_reduction_preserves_bright_emitters_and_edge_texels() {
         let mut rgb = image::Rgb32FImage::new(2048, 2);
         rgb.put_pixel(2047, 1, image::Rgb([48., 16., 4.]));
-        let (w, h, pixels) = preview_pixels(rgb, &|| false).unwrap();
+        let (w, h, pixels) = panorama_pixels(&rgb, 1024, &|| false).unwrap();
         assert_eq!((w, h), (1024, 1));
         assert_eq!(pixels[1022], [0.; 3]);
         assert_eq!(pixels[1023], [12., 4., 1.]);

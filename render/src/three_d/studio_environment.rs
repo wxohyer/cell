@@ -29,6 +29,7 @@ pub struct PreparedEnvironment {
     digest: [u8; 32],
     images: StudioImages,
     source_bytes: u64,
+    backdrop: Option<BackdropPixels>,
     dominant_visibility: Option<[f32; 4]>,
 }
 impl std::fmt::Debug for PreparedEnvironment {
@@ -36,7 +37,7 @@ impl std::fmt::Debug for PreparedEnvironment {
         f.debug_struct("PreparedEnvironment")
             .field("digest", &self.digest)
             .field("source_bytes", &self.source_bytes)
-            .field("packed_bytes", &IMAGE_BYTES)
+            .field("packed_bytes", &self.packed_bytes())
             .finish()
     }
 }
@@ -60,6 +61,7 @@ impl PreparedEnvironment {
                 .map(|v| v.capacity() * 2)
                 .sum::<usize>()
             + self.images.diffuse.capacity() * 2
+            + self.backdrop.as_ref().map_or(0, |b| b.rgba.capacity() * 2)
     }
     /// Cancellation is checked before allocation, while validating/hashing, and at every cube row.
     /// Source remains borrowed; only packed output is retained. A failed candidate is discarded.
@@ -139,8 +141,64 @@ impl PreparedEnvironment {
             digest: hash.finalize().into(),
             images: StudioImages { radiance, diffuse },
             source_bytes,
+            backdrop: None,
             dominant_visibility: dominant_visibility(sample),
         })
+    }
+    /// Attach camera-visible equirectangular pixels without changing the IBL convolved above.
+    /// The distinct key shares identical complete payloads but never aliases a lower-res backdrop.
+    pub fn with_backdrop(
+        mut self,
+        width: u32,
+        height: u32,
+        rgb: &[[f32; 3]],
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, StaticRenderError> {
+        let count = u64::from(width) * u64::from(height);
+        if width == 0 || height == 0 || width.max(height) > 2048 || count != rgb.len() as u64 {
+            return Err(StaticRenderError::Budget("environment backdrop dimensions"));
+        }
+        if cancelled() {
+            return Err(StaticRenderError::Cancelled);
+        }
+        let mut rgba = Vec::with_capacity(rgb.len() * 4);
+        let mut hash = Sha256::new();
+        hash.update(b"cell.env.visible.rgba16.v1");
+        hash.update(self.digest);
+        hash.update(width.to_le_bytes());
+        hash.update(height.to_le_bytes());
+        for (i, c) in rgb.iter().enumerate() {
+            if i % 2048 == 0 && cancelled() {
+                return Err(StaticRenderError::Cancelled);
+            }
+            if c.iter()
+                .any(|v| !v.is_finite() || !(0. ..=60000.).contains(v))
+            {
+                return Err(StaticRenderError::Unsupported(
+                    "environment backdrop radiance outside finite HDR preview range",
+                ));
+            }
+            let packed = [
+                linear_half(c[0]),
+                linear_half(c[1]),
+                linear_half(c[2]),
+                0x3c00,
+            ];
+            for v in packed {
+                hash.update(v.to_le_bytes());
+            }
+            rgba.extend(packed);
+        }
+        self.digest = hash.finalize().into();
+        self.backdrop = Some(BackdropPixels {
+            width,
+            height,
+            rgba,
+        });
+        Ok(self)
+    }
+    pub fn backdrop_size(&self) -> Option<(u32, u32)> {
+        self.backdrop.as_ref().map(|b| (b.width, b.height))
     }
     pub(super) fn dominant_visibility(&self) -> Option<[f32; 4]> {
         self.dominant_visibility
@@ -150,6 +208,10 @@ impl PreparedEnvironment {
     }
     pub fn packed_bytes(&self) -> u64 {
         IMAGE_BYTES
+            + self
+                .backdrop
+                .as_ref()
+                .map_or(0, |b| b.rgba.len() as u64 * 2)
     }
     pub fn source_bytes(&self) -> u64 {
         self.source_bytes
@@ -274,7 +336,16 @@ pub(super) fn prepare_images() {
     IMAGES.get_or_init(StudioImages::generate);
 }
 
+struct BackdropPixels {
+    width: u32,
+    height: u32,
+    rgba: Vec<u16>,
+}
+
 pub(super) struct StudioTextures {
+    _backdrop: Option<wgpu::Texture>,
+    backdrop: wgpu::TextureView,
+    backdrop_sampler: wgpu::Sampler,
     _radiance: wgpu::Texture,
     _diffuse: wgpu::Texture,
     radiance: wgpu::TextureView,
@@ -300,6 +371,7 @@ impl StudioTextures {
             if enabled { EDGE } else { 1 },
             if enabled { DIFFUSE_EDGE } else { 1 },
             images,
+            None,
         )
     }
     fn upload(
@@ -308,6 +380,7 @@ impl StudioTextures {
         edge: u32,
         diffuse_edge: u32,
         images: &StudioImages,
+        backdrop_pixels: Option<&BackdropPixels>,
     ) -> Self {
         let upload = |edge, mips: &[Vec<u16>]| {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -361,7 +434,56 @@ impl StudioTextures {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
+        let _backdrop = backdrop_pixels.map(|pixels| {
+            let size = wgpu::Extent3d {
+                width: pixels.width,
+                height: pixels.height,
+                depth_or_array_layers: 1,
+            };
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("render.three_d.studio.visible-panorama"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                texture.as_image_copy(),
+                bytemuck::cast_slice(&pixels.rgba),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size.width * 8),
+                    rows_per_image: Some(size.height),
+                },
+                size,
+            );
+            texture
+        });
+        let backdrop = if let Some(texture) = &_backdrop {
+            texture.create_view(&Default::default())
+        } else {
+            // Bind a compatible 2D view with no additional allocation. Unused by the legacy path.
+            _radiance.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                mip_level_count: Some(1),
+                array_layer_count: Some(1),
+                ..Default::default()
+            })
+        };
+        let backdrop_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("render.three_d.studio.visible-panorama-sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         Self {
+            _backdrop,
+            backdrop,
+            backdrop_sampler,
             _radiance,
             _diffuse,
             radiance,
@@ -395,12 +517,20 @@ impl StudioTextures {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&self.backdrop),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&self.backdrop_sampler),
+                },
             ],
         })
     }
 }
 
-pub(super) fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
+pub(super) fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 5] {
     let texture = |binding| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -416,6 +546,22 @@ pub(super) fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
         texture(2),
         wgpu::BindGroupLayoutEntry {
             binding: 3,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 4,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 5,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
             count: None,
@@ -487,7 +633,14 @@ impl StudioTextures {
         queue: &wgpu::Queue,
         prepared: &PreparedEnvironment,
     ) -> Self {
-        Self::upload(device, queue, EDGE, DIFFUSE_EDGE, &prepared.images)
+        Self::upload(
+            device,
+            queue,
+            EDGE,
+            DIFFUSE_EDGE,
+            &prepared.images,
+            prepared.backdrop.as_ref(),
+        )
     }
 }
 impl StudioImages {

@@ -41,7 +41,17 @@ impl ModelEnvironment {
         pixels: Vec<[f32; 3]>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Arc<Self>, String> {
-        Self::prepare_map(width, height, pixels, None, cancelled)
+        Self::prepare_map(width, height, pixels, None, None, cancelled)
+    }
+
+    pub fn prepare_with_backdrop(
+        width: u32,
+        height: u32,
+        pixels: Vec<[f32; 3]>,
+        backdrop: (u32, u32, &[[f32; 3]]),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Arc<Self>, String> {
+        Self::prepare_map(width, height, pixels, None, Some(backdrop), cancelled)
     }
 
     fn prepare_map(
@@ -49,6 +59,7 @@ impl ModelEnvironment {
         height: u32,
         pixels: Vec<[f32; 3]>,
         sky_settings: Option<SkySettings>,
+        backdrop: Option<(u32, u32, &[[f32; 3]])>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Arc<Self>, String> {
         let limits = EnvironmentPrepareLimits::default();
@@ -57,6 +68,12 @@ impl ModelEnvironment {
         }
         let prepared = PreparedEnvironment::prepare(width, height, &pixels, limits, cancelled)
             .map_err(|e| e.to_string())?;
+        let prepared = match backdrop {
+            Some((w, h, rgb)) => prepared
+                .with_backdrop(w, h, rgb, cancelled)
+                .map_err(|e| e.to_string())?,
+            None => prepared,
+        };
         Ok(Arc::new(Self {
             width,
             height,
@@ -103,7 +120,7 @@ impl ModelEnvironment {
                 pixels.push(sample([ring * x, up, ring * z]));
             }
         }
-        Self::prepare_map(width, height, pixels, sky_settings, cancelled)
+        Self::prepare_map(width, height, pixels, sky_settings, None, cancelled)
     }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()

@@ -208,6 +208,8 @@ pub(in super::super) fn create_layouts(device: &wgpu::Device) -> StaticLayouts {
             super::super::studio_environment::layout_entries()[0],
             super::super::studio_environment::layout_entries()[1],
             super::super::studio_environment::layout_entries()[2],
+            super::super::studio_environment::layout_entries()[3],
+            super::super::studio_environment::layout_entries()[4],
         ],
     });
     let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -366,7 +368,8 @@ pub(in super::super) struct Builtins {
     pub black_studio: super::super::studio_environment::StudioTextures,
     pub identity_skin: Arc<SkinPalette>,
 }
-pub(in super::super) const BUILTIN_BYTES: u64 = 100 + std::mem::size_of::<SkinPaletteUniform>() as u64;
+pub(in super::super) const BUILTIN_BYTES: u64 =
+    100 + std::mem::size_of::<SkinPaletteUniform>() as u64;
 pub(in super::super) fn create_builtins(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -419,7 +422,10 @@ pub(in super::super) fn create_builtins(
     }
 }
 
-pub(super) fn sampler_signature(sampler: Option<Sampler>, mips: u32) -> (PhysicalKey, Sampler, u32) {
+pub(super) fn sampler_signature(
+    sampler: Option<Sampler>,
+    mips: u32,
+) -> (PhysicalKey, Sampler, u32) {
     let sampler = sampler.unwrap_or(Sampler {
         wrap_u: WrapMode::Repeat,
         wrap_v: WrapMode::Repeat,

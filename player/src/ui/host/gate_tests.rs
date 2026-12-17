@@ -50,6 +50,7 @@ pub(super) fn fixture() -> (RuntimeUiHost, ApplicationRun<PreparedRunInput>, UiN
                     fingerprint: db::BlobId::for_bytes(b"runtime-ui-gate"),
                     source: Some(source),
                     logical_bytes: 0,
+                    audio: None,
                 },
             )]),
             floating: BTreeMap::new(),

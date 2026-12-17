@@ -43,6 +43,12 @@ Host 授权继续由实际宿主决定；库类型候选不等于授权。
 `activation_ready` 观察既有引擎是否已进入 Running；观察不创建后端、不另行解锁，尚无设备时
 返回 false。设备尚未激活或拒绝激活不能投影为有声运行成功，宿主可保留准备候选供再次点击。
 
+特效蓝图触发音轨时，编辑器试跑与发行运行器从各自冻结的声音资源读取数据。首次播放按需解码，
+同一运行中引用相同版本的特效实例共用音频片段，各自控制二维音源的播放位置、音量与循环。
+单独绑定音轨不会播放。预览烘焙通过 `set_effect_audio_enabled(false)` 禁用输出，
+首次触发时只从解码结果保留片长，按相同规则处理定位、循环和结束，不启动声音设备。
+实例退役时释放音源。发布时将项目音轨固定到本次冻结的已保存版本，加载时校验清单中的声音依赖。
+
 `scene` 可以独立启用，不要求 `hosts`。其 Web 音频手势 Adapter 直接使用的 `web-sys` 与
 `wasm-bindgen` 由 `scene` 自身声明；最小 WASM feature 门使用
 `cargo check --locked -p cell_player --no-default-features --features scene --target wasm32-unknown-unknown`。

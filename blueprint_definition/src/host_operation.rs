@@ -174,6 +174,12 @@ pub enum HostOperation {
     EffectGetFireEmitterShape,
     EffectGetFireEmitterEmission,
     EffectGetFireEmitterBurst,
+    EffectPlayAudio,
+    EffectPauseAudio,
+    EffectStopAudio,
+    EffectSeekAudio,
+    EffectSetAudioVolume,
+    EffectSetAudioLooping,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -266,7 +272,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 171] = [
+    pub const ALL: [Self; 177] = [
         Self::BlueprintCreate,
         Self::BlueprintStart,
         Self::BlueprintClose,
@@ -438,7 +444,25 @@ impl HostOperation {
         Self::EffectGetFireEmitterShape,
         Self::EffectGetFireEmitterEmission,
         Self::EffectGetFireEmitterBurst,
+        Self::EffectPlayAudio,
+        Self::EffectPauseAudio,
+        Self::EffectStopAudio,
+        Self::EffectSeekAudio,
+        Self::EffectSetAudioVolume,
+        Self::EffectSetAudioLooping,
     ];
+    pub const fn is_effect_audio(self) -> bool {
+        matches!(
+            self,
+            Self::EffectPlayAudio
+                | Self::EffectPauseAudio
+                | Self::EffectStopAudio
+                | Self::EffectSeekAudio
+                | Self::EffectSetAudioVolume
+                | Self::EffectSetAudioLooping
+        )
+    }
+
     pub const fn is_plot(self) -> bool {
         matches!(
             self,
@@ -514,6 +538,12 @@ impl HostOperation {
             Self::EffectPause => "effect.pause",
             Self::EffectStop => "effect.stop",
             Self::EffectRestart => "effect.restart",
+            Self::EffectPlayAudio => "effect.play_audio",
+            Self::EffectPauseAudio => "effect.pause_audio",
+            Self::EffectStopAudio => "effect.stop_audio",
+            Self::EffectSeekAudio => "effect.seek_audio",
+            Self::EffectSetAudioVolume => "effect.set_audio_volume",
+            Self::EffectSetAudioLooping => "effect.set_audio_looping",
             Self::EffectSetAnchorTransform => "effect.set_anchor_transform",
             Self::EffectSetEmitterEnabled => "effect.set_emitter_enabled",
             Self::EffectSetEmitterRate => "effect.set_emitter_rate",

@@ -44,9 +44,15 @@ fn object_kind_label(kind: blueprint::ObjectKind) -> &'static str {
     }
 }
 
-fn host_operation_label(op: blueprint::HostOperation) -> &'static str {
+pub(crate) fn host_operation_label(op: blueprint::HostOperation) -> &'static str {
     use blueprint::HostOperation::*;
     match op {
+        EffectPlayAudio => "播放声音",
+        EffectPauseAudio => "暂停声音",
+        EffectStopAudio => "停止声音",
+        EffectSeekAudio => "从指定秒数播放声音",
+        EffectSetAudioVolume => "设置声音音量",
+        EffectSetAudioLooping => "设置声音循环",
         EffectPlay => "播放特效 · Play",
         EffectPause => "暂停特效 · Pause",
         EffectStop => "停止特效 · Stop",
@@ -211,6 +217,7 @@ impl Candidate {
         match self {
             Self::Variable(index) => Some(search.variables.get(index)?.data_type),
             Self::Pin(..) => Some(self.pin()?.data_type),
+            Self::HostCall(op) if op.is_effect_audio() => None,
             Self::HostCall(_) => Some(PinType::Object),
             Self::Template(template) => match search.wire {
                 Some(wire) => (wire.promotion() == Some(template)).then_some(wire.ty),
@@ -269,7 +276,11 @@ impl Candidate {
     pub(super) fn edit(self, position: Vec2) -> BlueprintEditKind {
         match self {
             Self::Template(template) => BlueprintEditKind::Create { template, position },
-            Self::Pin(..) | Self::HostCall(_) | Self::Variable(_) => {
+            Self::HostCall(operation) => BlueprintEditKind::CreateHostCall {
+                operation,
+                position,
+            },
+            Self::Pin(..) | Self::Variable(_) => {
                 unreachable!("contextual result without lease")
             }
             Self::InputEvent => BlueprintEditKind::CreateInputEvent {
@@ -287,6 +298,7 @@ struct SearchAdmission {
     input_event: bool,
     connected: bool,
     host_connected: bool,
+    effect_audio: bool,
     promote: bool,
 }
 
@@ -333,6 +345,13 @@ impl State {
             template: self.operation_reason(NODE_CREATE).is_none(),
             connected: self.can_create_connected(),
             host_connected: self.can_connect_host(),
+            effect_audio: self.operation_reason("behavior.host_node_create").is_none()
+                && self
+                    .qualified_inspector_metadata()
+                    .and_then(|metadata| metadata.library_bindings.as_ref())
+                    .is_some_and(|bindings| {
+                        bindings.host_kind == blueprint_editor::LibraryHostKind::Effect
+                    }),
             promote: self.operation_reason("behavior.variable_create").is_none(),
             input_graph,
             input_event: input_graph && self.operation_reason(INPUT_EVENT_CREATE).is_none(),
@@ -404,7 +423,7 @@ impl State {
 
     pub(super) fn can_open_node_search(&self) -> bool {
         let admission = self.node_search_admission();
-        admission.template || admission.input_event
+        admission.template || admission.input_event || admission.effect_audio
     }
 }
 
@@ -661,6 +680,12 @@ impl NodeSearch {
             .into_iter()
             .chain(self.admission.input_graph.then_some(Candidate::InputEvent))
             .chain(templates)
+            .chain(
+                blueprint::HostOperation::ALL
+                    .into_iter()
+                    .filter(|op| self.admission.effect_audio && op.is_effect_audio())
+                    .map(Candidate::HostCall),
+            )
             .flat_map(|candidate| match (self.wire, candidate) {
                 (Some(wire), Candidate::Template(t)) if self.admission.connected => {
                     wire.results(t, &self.state.borrow(), self.admission.promote)
@@ -755,6 +780,9 @@ impl NodeSearch {
                                     template,
                                     NodeTemplate::BeginPlay | NodeTemplate::EventParameter
                                 ))
+                    }
+                    Candidate::HostCall(op) if op.is_effect_audio() => {
+                        self.admission.effect_audio && !function_graph
                     }
                     Candidate::HostCall(_) => {
                         self.admission.connected || self.admission.host_connected
@@ -1896,6 +1924,52 @@ mod tests {
         });
 
         (views, scene, context)
+    }
+
+    #[test]
+    fn effect_audio_search_creates_one_host_command_without_a_binding() {
+        let (views, mut scene, context) = input_event_fixture(true);
+        let definition = views
+            .state
+            .borrow()
+            .qualified_inspector_metadata()
+            .unwrap()
+            .definition
+            .clone();
+        views
+            .set_author_metadata_source(
+                context,
+                Some(definition),
+                blueprint::builtin_operation_specs(),
+                Some(blueprint_editor::inspector_schema::LibraryBindingContext {
+                    host_kind: blueprint_editor::LibraryHostKind::Effect,
+                    bindings: Default::default(),
+                    public_ui_imports: Default::default(),
+                }),
+            )
+            .unwrap();
+        views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
+            context: Some(context),
+            operations: [(
+                "behavior.host_node_create".into(),
+                crate::blueprint_availability::BlueprintOperationState {
+                    enabled: true,
+                    reason: None,
+                },
+            )]
+            .into(),
+            ..Default::default()
+        });
+        scene.update(SIZE, Default::default());
+        open(&mut scene, Vec2::new(760., 520.));
+        query(&mut scene, "播放声音");
+        key(&mut scene, eui::UiKey::Enter);
+        assert!(
+            matches!(views.take_edit_actions().as_slice(),[BlueprintEditAction {
+            context: accepted,
+            kind: BlueprintEditKind::CreateHostCall { operation: blueprint::HostOperation::EffectPlayAudio, .. }
+        }] if *accepted == context)
+        );
     }
 
     #[test]

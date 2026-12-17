@@ -211,8 +211,8 @@ impl AssetDocument {
         }
         Ok(())
     }
-    /// Descriptor graph for resource loading. The Effect project adapter adds
-    /// workbench-only clip dependencies to its authoring graph separately.
+    /// Descriptor graph for resource loading. Effect audio remains a runtime
+    /// dependency; only the workbench animation is added separately by Project.
     pub fn references(&self) -> Vec<(AssetRef, AssetKind)> {
         match &self.data {
             AssetData::Model(v) => v
@@ -264,6 +264,9 @@ impl AssetDocument {
                         ));
                     }
                 }
+                if let Some(audio) = v.preview_audio {
+                    refs.push((audio, AssetKind::Audio));
+                }
                 refs
             }
         }
@@ -306,7 +309,7 @@ impl AssetDocument {
     }
     /// Resolve only floating references for publication. Existing pins retain their
     /// exact historical revision. The original author descriptor is never changed.
-    /// All writes use the same domain `bind` operation as existing resource edits.
+    /// Resource slots use the same domain `bind` operation as existing edits.
     pub fn freeze_runtime_references(
         &self,
         versions: &std::collections::BTreeMap<AssetId, crate::projection::ResourceVersion>,
@@ -334,9 +337,9 @@ impl AssetDocument {
                         Some(Ok((resource.id.as_str().into(), reference)))
                     }
                     crate::effects::EffectResourceSource::Builtin { .. } => None,
-                    crate::effects::EffectResourceSource::Alias { .. } => {
-                        Some(Err(AssetError::Invalid("unresolved runtime FX resource alias")))
-                    }
+                    crate::effects::EffectResourceSource::Alias { .. } => Some(Err(
+                        AssetError::Invalid("unresolved runtime FX resource alias"),
+                    )),
                 })
                 .collect::<AssetResult<Vec<_>>>()?,
         };
@@ -354,7 +357,17 @@ impl AssetDocument {
         // Author behavior attachment is compiled into a separate runtime program/binding chunk.
         if let AssetData::Effect(effect) = &mut frozen.data {
             effect.attachment = None;
-            effect.preview_audio = None;
+            if let Some(track) = &mut effect.preview_audio
+                && track.revision.is_none()
+            {
+                let version = versions
+                    .get(&track.asset)
+                    .filter(|version| version.asset == track.asset)
+                    .ok_or(AssetError::Invalid(
+                        "effect audio has no exact runtime version",
+                    ))?;
+                track.revision = Some(version.revision);
+            }
             for resource in &mut effect.resources {
                 resource.preview_animation = None;
             }

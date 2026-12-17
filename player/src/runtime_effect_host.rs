@@ -37,6 +37,9 @@ pub struct EffectPlaybackState {
     pub emitter_rates: BTreeMap<LocalId, f64>,
 }
 
+mod audio;
+pub use audio::EffectAudioState;
+
 #[derive(Default)]
 struct EffectOwnerRecord {
     key: Option<RuntimeAssetKey>,
@@ -55,6 +58,8 @@ struct EffectOwnerRecord {
     fire_simulations: BTreeMap<RuntimeObjectHandle, LocalId>,
     fire_emitters: BTreeMap<RuntimeObjectHandle, (LocalId, LocalId)>,
     playback: EffectPlaybackState,
+    audio: EffectAudioState,
+    audio_duration: Option<f64>,
     program: Option<Arc<EffectProgram>>,
     controls: EffectControls,
     // Public elapsed_seconds remains cycle-relative. Birth identity must not wrap.
@@ -83,11 +88,14 @@ impl EffectOwnerRecord {
     }
 
     fn reset(&mut self) {
+        self.audio.stop();
         self.playback.elapsed_seconds = 0.;
         self.playback.completed = false;
         self.playback.paused = false;
         self.playback.anchor_transforms.clear();
         if let Some(effect) = &self.effect {
+            self.audio.volume = effect.audio_volume;
+            self.audio.looping = effect.audio_looping;
             for e in effect.emitters() {
                 self.playback.emitter_enabled.insert(e.id.clone(), true);
                 self.playback
@@ -342,6 +350,8 @@ impl RuntimeEffectHost {
         record.program = Some(program);
         record.key = Some(asset.key);
         record.effect = Some(effect.clone());
+        record.audio.volume = effect.audio_volume;
+        record.audio.looping = effect.audio_looping;
         for anchor in &effect.anchors {
             record.anchor_ids.insert(
                 effect_anchor_object_id(owner_asset, &anchor.id),
@@ -522,17 +532,18 @@ impl RuntimeEffectHost {
                 builtin_operation_specs()
                     .into_iter()
                     .filter(|spec| {
-                        matches!(
-                            spec.inputs.first().and_then(|param| param.object_kind),
-                            Some(
-                                ObjectKind::EffectInstance
-                                    | ObjectKind::EffectAnchor
-                                    | ObjectKind::EffectParticleSystem
-                                    | ObjectKind::EffectEmitter
-                                    | ObjectKind::EffectFireSimulation
-                                    | ObjectKind::EffectFireEmitter
+                        spec.operation.is_effect_audio()
+                            || matches!(
+                                spec.inputs.first().and_then(|param| param.object_kind),
+                                Some(
+                                    ObjectKind::EffectInstance
+                                        | ObjectKind::EffectAnchor
+                                        | ObjectKind::EffectParticleSystem
+                                        | ObjectKind::EffectEmitter
+                                        | ObjectKind::EffectFireSimulation
+                                        | ObjectKind::EffectFireEmitter
+                                )
                             )
-                        )
                     })
                     .map(|spec| (spec.operation, spec))
                     .collect()
@@ -585,6 +596,14 @@ impl RuntimeEffectHost {
             let Some(effect) = &record.effect else {
                 continue;
             };
+            if record.audio.playing {
+                record.audio.position_seconds += delta_seconds;
+                record.audio.normalize(record.audio_duration);
+                if self.gate == RunState::Paused {
+                    // A debugger step advances the logical clock but not the paused device.
+                    record.audio.generation = record.audio.generation.wrapping_add(1);
+                }
+            }
             record.absolute_seconds += delta_seconds;
             record.playback.elapsed_seconds += delta_seconds;
             changed = true;
@@ -592,6 +611,7 @@ impl RuntimeEffectHost {
             if duration > 0.0 && record.playback.elapsed_seconds >= duration {
                 match effect.play_mode {
                     PlayMode::Once => {
+                        record.audio.stop();
                         record.playback.elapsed_seconds = duration;
                         record.playback.playing = false;
                         record.playback.completed = true;
@@ -690,18 +710,29 @@ impl RuntimeEffectHost {
             Some(Value::Handle(RuntimeHandle::Object(handle))) => *handle,
             _ => return Err("特效宿主操作缺少有效目标句柄".into()),
         };
+        if target.owner != scope.owner {
+            return Err("特效操作无权访问其他实例".into());
+        }
+        Ok((self.resolve_owner(scope, call)?, target))
+    }
+
+    fn resolve_owner(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+    ) -> Result<&mut EffectOwnerRecord, String> {
         scope.validate()?;
-        if target.owner != scope.owner || scope.invocation != call.invocation {
+        if scope.invocation != call.invocation {
             return Err("特效操作无权访问其他实例".into());
         }
         let record = self
             .owners
-            .get_mut(&target.owner)
+            .get_mut(&scope.owner)
             .ok_or_else(|| "特效目标所属运行宿主已失效".to_owned())?;
         if !record.mounted || record.instance != Some(scope.instance) {
             return Err("特效运行宿主尚未挂载或实例已失效".into());
         }
-        Ok((record, target))
+        Ok(record)
     }
 
     pub fn query(
@@ -728,6 +759,19 @@ impl RuntimeEffectHost {
         operation: HostOperation,
         arguments: HostValues,
     ) -> Result<HostValues, String> {
+        if operation.is_effect_audio() {
+            let record = self.resolve_owner(scope, call)?;
+            if record
+                .effect
+                .as_ref()
+                .is_none_or(|asset| asset.preview_audio.is_none())
+            {
+                return Err("当前特效未绑定声音".into());
+            }
+            record.audio.command(operation, &arguments)?;
+            record.audio.normalize(record.audio_duration);
+            return Ok(HostValues::default());
+        }
         let (record, target) = self.resolve_target(scope, call, &arguments)?;
         match operation {
             HostOperation::EffectPlay => {
@@ -1716,6 +1760,7 @@ mod tests {
                 assets: BTreeMap::from([(
                     key,
                     PlayerRunAsset {
+                        audio: None,
                         key,
                         path: db::AssetPath::new("Effects/Test.fx").unwrap(),
                         kind: db::AssetKind::Custom("cell.effect".into()),

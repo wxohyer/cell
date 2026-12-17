@@ -1,12 +1,8 @@
 //! Effect author operations use the same Project candidate, permission and history boundary.
+use crate::effect_behavior::{self, EffectBehaviorHost, effect_anchor_ref, effect_emitter_ref};
 use crate::embedded_blueprint_pages::Document;
-use crate::effect_behavior::{
-    self, EffectBehaviorHost, effect_anchor_ref, effect_emitter_ref,
-};
 use cell_3d::asset::{AssetData, AssetDocument, MAX_DESCRIPTOR_BYTES};
-use cell_3d::effects::{
-    EffectAsset, EffectBehaviorResource, EffectResourceSource,
-};
+use cell_3d::effects::{EffectAsset, EffectBehaviorResource, EffectResourceSource};
 use cell_project::*;
 use cell_semantics::*;
 use db::{AssetId, AssetKind};
@@ -85,6 +81,8 @@ fn default_effect_document() -> AssetDocument {
         paths: Vec::new(),
         wind: Default::default(),
         preview_audio: None,
+        audio_volume: 1.0,
+        audio_looping: false,
         systems: vec![EffectSystem::initial_particles(vec![Emitter {
             display_name: None,
             collision: ParticleCollision::default(),
@@ -109,9 +107,18 @@ fn default_effect_document() -> AssetDocument {
                 flipbook: None,
             },
             size_over_life: vec![
-                CurveKey { u: 0.0, value: 0.06 },
-                CurveKey { u: 0.3, value: 0.14 },
-                CurveKey { u: 1.0, value: 0.02 },
+                CurveKey {
+                    u: 0.0,
+                    value: 0.06,
+                },
+                CurveKey {
+                    u: 0.3,
+                    value: 0.14,
+                },
+                CurveKey {
+                    u: 1.0,
+                    value: 0.02,
+                },
             ],
             color_over_life: vec![
                 CurveKey {
@@ -151,6 +158,8 @@ fn effect_shell(effect: &EffectAsset) -> EffectAsset {
         seed: effect.seed,
         wind: effect.wind,
         preview_audio: effect.preview_audio,
+        audio_volume: effect.audio_volume,
+        audio_looping: effect.audio_looping,
         resources: effect.resources.clone(),
         anchors: effect.anchors.clone(),
         paths: effect.paths.clone(),
@@ -185,8 +194,7 @@ fn decode_effect_shell_group(
     asset: AssetId,
     group: &ProjectDocumentPageGroup,
 ) -> Result<EffectAsset, ProjectCommandError> {
-    if (group.role, group.first, group.last)
-        != (EFFECT_SHELL_ROLE, EFFECT_UNKEYED, EFFECT_UNKEYED)
+    if (group.role, group.first, group.last) != (EFFECT_SHELL_ROLE, EFFECT_UNKEYED, EFFECT_UNKEYED)
     {
         return Err(invalid("Effect 壳页组角色或键值无效"));
     }
@@ -326,10 +334,19 @@ fn effect_references(document: &AssetDocument) -> Vec<ProjectDomainAssetReferenc
         .collect();
     if let AssetData::Effect(effect) = &document.data {
         references.extend(preview_animation_references(effect));
-        references.extend(preview_audio_reference(effect));
         references.extend(effect_behavior::attachment_references(effect));
     }
     references
+}
+
+fn validate_author_effect(effect: &EffectAsset) -> Result<(), ProjectCommandError> {
+    if effect
+        .preview_audio
+        .is_some_and(|audio| audio.revision.is_some())
+    {
+        return Err(invalid("Effect 作者音轨必须跟随项目声音资源"));
+    }
+    effect.validate_committed().map_err(invalid)
 }
 
 fn preview_audio_reference(effect: &EffectAsset) -> Option<ProjectDomainAssetReference> {
@@ -356,9 +373,7 @@ fn preview_animation_references(
         })
 }
 
-fn effect_visual_references(
-    effect: &EffectAsset,
-) -> Vec<(cell_3d::asset::AssetRef, AssetKind)> {
+fn effect_visual_references(effect: &EffectAsset) -> Vec<(cell_3d::asset::AssetRef, AssetKind)> {
     effect
         .resources
         .iter()
@@ -555,7 +570,7 @@ impl EffectAdapter {
         let AssetData::Effect(effect) = &document.data else {
             return Err(invalid("expected cell.effect descriptor"));
         };
-        effect.validate_committed().map_err(invalid)?;
+        validate_author_effect(effect)?;
         Ok(document)
     }
 
@@ -599,8 +614,12 @@ impl EffectAdapter {
             })
             .transpose()?;
         let base_bytes = document.encode().map_err(invalid)?;
-        let copied_bytes = crate::ThreeDResourceAdapter::new()
-            .duplicate_document_with_identities(source, destination, &base_bytes, identities)?;
+        let copied_bytes = crate::ThreeDResourceAdapter::new().duplicate_document_with_identities(
+            source,
+            destination,
+            &base_bytes,
+            identities,
+        )?;
         let mut copied = self.decode(&copied_bytes)?;
         let AssetData::Effect(copied_effect) = &mut copied.data else {
             unreachable!()
@@ -668,7 +687,7 @@ impl ProjectDomainAdapter for EffectAdapter {
             EFFECT_EMBEDDED_LAYOUT,
             rest,
         )?;
-        effect.validate_committed().map_err(invalid)?;
+        validate_author_effect(&effect)?;
         effect_behavior::validate_host(Some(asset), &effect)?;
         let document = AssetDocument::new(AssetData::Effect(effect));
         let encoded_upper = canonical_len(&document)?;
@@ -800,8 +819,10 @@ impl ProjectDomainAdapter for EffectAdapter {
                 let next_rev = revision
                     .checked_add(1)
                     .ok_or_else(|| invalid("revision exhausted"))?;
-                let after_snapshot = self.snapshot_with_source(asset, &after_doc, next_rev, None)?;
-                let diff = diff_complete_snapshots(&before_snapshot, &after_snapshot).map_err(invalid)?;
+                let after_snapshot =
+                    self.snapshot_with_source(asset, &after_doc, next_rev, None)?;
+                let diff =
+                    diff_complete_snapshots(&before_snapshot, &after_snapshot).map_err(invalid)?;
                 let reverse_diff =
                     diff_complete_snapshots(&after_snapshot, &before_snapshot).map_err(invalid)?;
                 let AssetData::Effect(after_effect) = &after_doc.data else {
@@ -981,8 +1002,12 @@ impl ProjectDomainAdapter for EffectAdapter {
         _descriptors: &ProjectDomainDescriptors,
     ) -> Result<ProjectDomainExtraction, ProjectCommandError> {
         let mut document = self.decode(input.current)?;
-        let before =
-            self.snapshot_with_source(context.owner, &document, context.expected_owner_revision, None)?;
+        let before = self.snapshot_with_source(
+            context.owner,
+            &document,
+            context.expected_owner_revision,
+            None,
+        )?;
         let library = {
             let AssetData::Effect(effect) = &mut document.data else {
                 unreachable!()
@@ -1089,6 +1114,15 @@ impl ProjectDomainAdapter for EffectAdapter {
                 });
             }
         }
+        if let Some(reference) = preview_audio_reference(effect) {
+            match descriptors.get(reference.asset, reference.pinned_revision) {
+                None => missing.push(reference),
+                Some(d) if d.kind != AssetKind::Audio => {
+                    return Err(invalid("Effect soundtrack must be Audio"));
+                }
+                Some(_) => {}
+            }
+        }
         for reference in preview_animation_references(effect) {
             let Some(d) = descriptors.get(reference.asset, reference.pinned_revision) else {
                 missing.push(reference);
@@ -1101,15 +1135,6 @@ impl ProjectDomainAdapter for EffectAdapter {
                 )
             {
                 return Err(invalid("Effect preview clip must be an Animation"));
-            }
-        }
-        if let Some(reference) = preview_audio_reference(effect) {
-            match descriptors.get(reference.asset, reference.pinned_revision) {
-                None => missing.push(reference),
-                Some(d) if d.kind != AssetKind::Audio => {
-                    return Err(invalid("Effect preview soundtrack must be Audio"));
-                }
-                Some(_) => {}
             }
         }
         let visual_check = if !missing.is_empty() {
@@ -1332,7 +1357,8 @@ impl ProjectDomainAdapter for EffectAdapter {
             )?;
             return Ok(ProjectDomainApplyResult {
                 bytes: after_bytes,
-                diff: diff_complete_snapshots(&before_snapshot, &after_snapshot).map_err(invalid)?,
+                diff: diff_complete_snapshots(&before_snapshot, &after_snapshot)
+                    .map_err(invalid)?,
                 reverse_diff: diff_complete_snapshots(&after_snapshot, &before_snapshot)
                     .map_err(invalid)?,
             });
@@ -1462,7 +1488,59 @@ mod author_tests {
             revision: None,
         };
         effect.preview_audio = Some(audio);
+        effect.audio_volume = 0.375;
+        effect.audio_looping = true;
         let after = document.encode().unwrap();
+        let audio_version = cell_3d::projection::ResourceVersion {
+            asset: audio.asset,
+            revision: ids.generate(),
+        };
+        let model_version = cell_3d::projection::ResourceVersion {
+            asset: model.asset,
+            revision: ids.generate(),
+        };
+        assert!(
+            document
+                .freeze_runtime_references(&BTreeMap::from([(model.asset, model_version)]))
+                .is_err()
+        );
+        let frozen = document
+            .freeze_runtime_references(&BTreeMap::from([
+                (audio.asset, audio_version),
+                (model.asset, model_version),
+            ]))
+            .unwrap();
+        let runtime_bytes = frozen.encode().unwrap();
+        assert_eq!(
+            frozen.references(),
+            vec![
+                (
+                    AssetRef {
+                        revision: Some(model_version.revision),
+                        ..model
+                    },
+                    AssetKind::Model
+                ),
+                (
+                    AssetRef {
+                        revision: Some(audio_version.revision),
+                        ..audio
+                    },
+                    AssetKind::Audio
+                ),
+            ]
+        );
+        assert!(adapter.decode(&runtime_bytes).is_err());
+        let AssetData::Effect(runtime) = AssetDocument::decode(&runtime_bytes).unwrap().data else {
+            unreachable!()
+        };
+        assert_eq!(
+            runtime.preview_audio.unwrap().revision,
+            Some(audio_version.revision)
+        );
+        assert!(runtime.audio_looping);
+        assert_eq!(runtime.audio_volume, 0.375);
+        assert_eq!(document.encode().unwrap(), after);
         let request = SemanticActionRequest {
             request_id: ids.generate(),
             target: effect_root_ref(owner),
@@ -1508,9 +1586,10 @@ mod author_tests {
 
         let destination = ids.generate();
         let copied_clip = ids.generate();
+        let copied_audio = ids.generate();
         let copied_revision = ids.generate();
         let mut identities = ProjectDocumentIdentityMap {
-            assets: BTreeMap::from([(clip.asset, copied_clip)]),
+            assets: BTreeMap::from([(clip.asset, copied_clip), (audio.asset, copied_audio)]),
             ..Default::default()
         };
         assert!(
@@ -1525,6 +1604,11 @@ mod author_tests {
             .duplicate_document_with_identities(owner, destination, &after, &identities)
             .unwrap();
         let copied_refs = adapter.referenced_assets(&copied).unwrap();
+        assert!(copied_refs.contains(&ProjectDomainAssetReference {
+            asset: copied_audio,
+            pinned_revision: None,
+            expected_kind: Some(AssetKind::Audio),
+        }));
         assert!(copied_refs.contains(&ProjectDomainAssetReference {
             asset: copied_clip,
             pinned_revision: Some(copied_revision),
@@ -1618,8 +1702,18 @@ mod author_tests {
             .iter()
             .find(|node| node.reference.kind.as_str() == "behavior.owner")
             .expect("behavior.owner node");
-        assert!(snapshot.nodes.iter().any(|n| n.kind.as_str() == "effect.anchor"));
-        assert!(snapshot.nodes.iter().any(|n| n.kind.as_str() == "effect.emitter"));
+        assert!(
+            snapshot
+                .nodes
+                .iter()
+                .any(|n| n.kind.as_str() == "effect.anchor")
+        );
+        assert!(
+            snapshot
+                .nodes
+                .iter()
+                .any(|n| n.kind.as_str() == "effect.emitter")
+        );
 
         // Lazily create inline behavior attachment.
         let create_req = SemanticActionRequest {

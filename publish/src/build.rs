@@ -287,6 +287,9 @@ pub(crate) async fn build_from_compiled_with_dynamic(
     let mut current = BTreeMap::new();
     for (asset, key) in &input.floating {
         let source = exact_key(input, *key)?;
+        if source.asset != *asset {
+            return Err("floating publication reference resolves to a different asset".into());
+        }
         current.insert(
             *asset,
             cell_3d::projection::ResourceVersion {
@@ -932,10 +935,32 @@ async fn publish_3d(
     chunks: &mut BuildChunks,
     payloads: &mut Vec<String>,
 ) -> Result<DomainCodec, String> {
-    let original =
-        cell_3d::asset::AssetDocument::decode(&asset.bytes).map_err(|error| error.to_string())?;
+    let original = if asset.kind == scene_editor::effect_asset_kind() {
+        scene_editor::EffectAdapter::new()
+            .decode(&asset.bytes)
+            .map_err(|error| error.to_string())?
+    } else {
+        cell_3d::asset::AssetDocument::decode(&asset.bytes).map_err(|error| error.to_string())?
+    };
     if original.kind() != asset.kind {
         return Err("3D descriptor kind differs from exact source directory".into());
+    }
+    // Public compiled inputs can supply a stale reference list. An unrelated
+    // audio in the same closure must not substitute for the Effect's own edge.
+    if let cell_3d::asset::AssetData::Effect(effect) = &original.data
+        && let Some(track) = effect.preview_audio
+    {
+        let target = &input.assets[&resolve_reference(input, track.asset, track.revision)?];
+        if target.kind != AssetKind::Audio
+            || target.bytes.is_empty()
+            || !asset.references.iter().any(|reference| {
+                reference.asset == track.asset
+                    && reference.pinned_revision == track.revision
+                    && reference.expected_kind == Some(AssetKind::Audio)
+            })
+        {
+            return Err("effect soundtrack lacks its matching saved Audio dependency".into());
+        }
     }
     let document = original
         .freeze_runtime_references(current)

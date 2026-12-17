@@ -72,6 +72,7 @@ use organization_canvas::{
 #[path = "blueprint_node_search.rs"]
 mod node_search;
 use node_search::NodeSearch;
+pub(crate) use node_search::host_operation_label;
 
 #[path = "blueprint_surface_input.rs"]
 mod surface_input;

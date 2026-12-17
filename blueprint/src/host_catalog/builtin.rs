@@ -389,6 +389,11 @@ fn operation_view(
             &[audio_source()],
             &[param("value", Existing(&ValueType::Bool), None)],
         ),
+        EffectPlayAudio | EffectPauseAudio | EffectStopAudio => (&[], &[]),
+        EffectSeekAudio | EffectSetAudioVolume => {
+            (&[param("value", Existing(&ValueType::Float), None)], &[])
+        }
+        EffectSetAudioLooping => (&[param("value", Existing(&ValueType::Bool), None)], &[]),
         EffectPlay | EffectPause | EffectStop | EffectRestart => (&[effect_instance()], &[]),
         EffectSetAnchorTransform => (
             &[

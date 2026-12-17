@@ -27,6 +27,7 @@ pub(crate) struct AssetVersion {
 enum Version {
     Scene(SceneVersion),
     Asset(AssetVersion),
+    Audition(AssetVersion),
     Effect(eui::WidgetId),
 }
 
@@ -132,6 +133,35 @@ impl AudioPreview {
         )
     }
 
+    pub(crate) fn auditioning_effect(&self) -> bool {
+        matches!(self.target, Some((Version::Audition(_), _, _)))
+    }
+
+    pub(crate) fn audition_effect(
+        &mut self,
+        device: &SharedAudioDevice,
+        version: AssetVersion,
+        clip: std::sync::Arc<cell_audio::AudioClip>,
+        volume: f32,
+        looping: bool,
+    ) -> Result<(), String> {
+        self.retire(device);
+        self.start_clip(
+            device,
+            Version::Audition(version),
+            cell_audio::SourceConfig {
+                spatial_mode: cell_audio::AudioSpatialMode::TwoD,
+                volume: volume.into(),
+                looping,
+                max_voices: 1,
+                ..Default::default()
+            },
+            clip,
+            [0.; 3],
+            ListenerPose::default(),
+        )
+    }
+
     fn start_clip(
         &mut self,
         device: &SharedAudioDevice,
@@ -160,8 +190,10 @@ impl AudioPreview {
             engine.retire_owner(owner);
             return Err(error);
         }
-        if matches!(version, Version::Asset(_) | Version::Effect(_))
-            && engine.device_status() == cell_audio::DeviceStatus::Locked
+        if matches!(
+            version,
+            Version::Asset(_) | Version::Audition(_) | Version::Effect(_)
+        ) && engine.device_status() == cell_audio::DeviceStatus::Locked
         {
             // WebAudio may finish resuming after the click handler returns.
             self.device_deadline =
@@ -195,6 +227,7 @@ impl AudioPreview {
         if self.target.as_ref().is_some_and(|(old, _, _)| match old {
             Version::Scene(version) => Some(*version) != scene,
             Version::Asset(version) => Some(*version) != asset,
+            Version::Audition(_) => effect.is_none(),
             Version::Effect(view) => Some(*view) != effect,
         }) {
             self.retire(device);
@@ -247,7 +280,11 @@ impl AudioPreview {
         // including clips that finish between two frames.
         matches!(
             self.target,
-            Some((Version::Asset(_) | Version::Effect(_), _, _))
+            Some((
+                Version::Asset(_) | Version::Audition(_) | Version::Effect(_),
+                _,
+                _
+            ))
         ) || self.target.is_some_and(|(_, _, key)| {
             device
                 .borrow_mut()
@@ -258,14 +295,14 @@ impl AudioPreview {
     pub(crate) fn component(&self) -> Option<SceneComponentId> {
         match self.target?.0 {
             Version::Scene(version) => Some(version.4),
-            Version::Asset(_) | Version::Effect(_) => None,
+            Version::Asset(_) | Version::Audition(_) | Version::Effect(_) => None,
         }
     }
 
     pub(crate) fn asset(&self) -> Option<AssetVersion> {
         match self.target?.0 {
             Version::Asset(version) => Some(version),
-            Version::Scene(_) | Version::Effect(_) => None,
+            Version::Scene(_) | Version::Audition(_) | Version::Effect(_) => None,
         }
     }
 }

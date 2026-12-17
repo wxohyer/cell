@@ -4,15 +4,34 @@ use super::CellEditor;
 use crate::author_run_service::{AuthorRunEntry, AuthorRunRequest, prepare_source};
 use asset_preview::effect_author_inspector::{EffectAuthorVersion, EffectViewLease};
 use cell_3d::effects::{EffectAsset, EffectControls};
+use cell_player::runtime_effect_host::EffectAudioState;
 use cell_project::task_host::{ProjectTaskDispatch, ProjectTaskHost};
 use std::{sync::Arc, time::Duration};
 
 type Key = (EffectAuthorVersion, EffectViewLease, u64);
-type Samples = Arc<[EffectControls]>;
+
+pub(super) struct Samples {
+    controls: Arc<[EffectControls]>,
+    audio: Vec<Option<EffectAudioState>>,
+}
+
+impl LogicPreview {
+    pub(super) fn audio_at(&self, seconds: f64, rate: u32) -> Option<EffectAudioState> {
+        let step = 2. / f64::from(rate);
+        let index =
+            ((seconds / step + 1e-8).floor() as usize).min(self.audio.len().saturating_sub(1));
+        let mut state = (*self.audio.get(index)?)?;
+        if state.playing {
+            state.position_seconds += (seconds - index as f64 * step).max(0.);
+        }
+        Some(state)
+    }
+}
 
 #[derive(Default)]
 pub(super) struct LogicPreview {
     requested: Option<Key>,
+    audio: Vec<Option<EffectAudioState>>,
     installed: Option<Key>,
     pub tasks: ProjectTaskHost<Result<Samples, String>>,
 }
@@ -87,10 +106,12 @@ fn sample(input: Arc<crate::run_compile::PreparedRunInput>) -> Result<Samples, S
         eui::Theme::default(),
     );
     let mut host = ApplicationRuntimeHost::new(input.clone(), ui)?;
+    host.set_effect_audio_enabled(false);
     let mut run = ApplicationRun::start(input, &mut host)?;
     let owner = run.root_owner();
     let mut epochs = cell_player::functions::diagnostics::LibraryAdvanceDriver::default();
     let mut samples = Vec::new();
+    let mut audio = Vec::new();
     let mut previous = Duration::ZERO;
     let start = web_time::Instant::now();
     for i in 0..=ticks.div_ceil(2) {
@@ -110,10 +131,14 @@ fn sample(input: Arc<crate::run_compile::PreparedRunInput>) -> Result<Samples, S
         host.take_outputs();
         let (_, controls) = host.effect_host.sample_controls(owner)?;
         samples.push(controls);
+        audio.push(host.effect_host.audio_state(owner));
         previous = time;
     }
     run.stop(&mut host);
-    Ok(samples.into())
+    Ok(Samples {
+        controls: samples.into(),
+        audio,
+    })
 }
 
 impl CellEditor {
@@ -135,6 +160,9 @@ impl CellEditor {
                 self.project_controller.application_session_generation(),
             ))
         });
+        if logic.installed != scope {
+            logic.audio.clear();
+        }
         if let Some(result) = logic.tasks.poll() {
             let requested = logic.requested.take();
             if requested.is_some() && requested == scope {
@@ -142,7 +170,8 @@ impl CellEditor {
                 match result.map_err(|e| e.to_string()).and_then(|v| v) {
                     Ok(samples) => {
                         if let Some(view) = self.editor_documents.active_effect_mut() {
-                            view.set_behavior_samples(Some(samples));
+                            logic.audio = samples.audio;
+                            view.set_behavior_samples(Some(samples.controls));
                         }
                     }
                     Err(e) => self.set_status_left(format!("特效蓝图预览失败：{e}")),
@@ -206,5 +235,35 @@ impl CellEditor {
             Ok(ProjectTaskDispatch::Busy) => {}
             Err(e) => self.set_status_left(format!("特效蓝图预览失败：{e}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_preview_follows_blueprint_cues_without_anticipating_the_next_step() {
+        let mut logic = LogicPreview::default();
+        assert!(logic.audio_at(0., 120).is_none());
+        let initial = EffectAudioState::default();
+        let cue = EffectAudioState {
+            playing: true,
+            generation: 1,
+            position_seconds: 2.,
+            ..initial
+        };
+        let paused = EffectAudioState {
+            playing: false,
+            paused: true,
+            position_seconds: 2.02,
+            ..cue
+        };
+        logic.audio = vec![Some(initial), Some(cue), Some(paused), Some(initial)];
+        assert!(!logic.audio_at(0.019, 100).unwrap().playing);
+        assert!((logic.audio_at(0.025, 100).unwrap().position_seconds - 2.005).abs() < 1e-8);
+        assert_eq!(logic.audio_at(0.049, 100), Some(paused));
+        assert_eq!(logic.audio_at(0.06, 100), Some(initial));
+        assert_eq!(logic.audio_at(0., 100), Some(initial));
     }
 }

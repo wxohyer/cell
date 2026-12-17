@@ -7,6 +7,8 @@ use std::sync::Arc;
 pub(super) struct Transport {
     pub(super) seconds: f64,
     ended: bool,
+    generation: Option<u64>,
+    volume: Option<f32>,
     device_loop: bool,
 }
 
@@ -62,7 +64,7 @@ impl AudioPreview {
         &mut self,
         device: &SharedAudioDevice,
         viewport: eui::WidgetId,
-        seconds: f64,
+        state: cell_player::runtime_effect_host::EffectAudioState,
         loop_duration: Option<f64>,
         clip: &Arc<cell_audio::AudioClip>,
         authorize: impl FnOnce() -> Result<(), String>,
@@ -77,12 +79,27 @@ impl AudioPreview {
             None => None,
         };
         let duration = clip.metadata.duration_seconds;
-        // A shorter soundtrack must end in silence. A longer one is cut at
-        // the effect boundary. Only matching periods may loop in the mixer.
-        let device_loop = loop_duration.is_some_and(|period| (period - duration).abs() < 1e-6);
-        let action = self
-            .timeline
-            .update(seconds, duration, device_loop, key.is_some());
+        // Only a Blueprint Play can open a voice. A cue or seek invalidates
+        // an old voice even when the new playhead is ahead of the last one.
+        if !state.playing || duration <= 0. {
+            self.stop_effect(device);
+            return Ok(None);
+        }
+        let device_loop = state.looping;
+        let seconds = if device_loop {
+            state.position_seconds.rem_euclid(duration)
+        } else {
+            state.position_seconds
+        };
+        let changed = self.timeline.generation != Some(state.generation);
+        if changed {
+            self.timeline.ended = false;
+        }
+        self.timeline.generation = Some(state.generation);
+        let aligned = loop_duration.is_some_and(|period| (period - duration).abs() < 1e-6);
+        let action =
+            self.timeline
+                .update(seconds, duration, device_loop, key.is_some() && !changed);
         if action != Action::Keep && key.is_some() {
             self.retire(device);
         }
@@ -94,7 +111,7 @@ impl AudioPreview {
                         Version::Effect(viewport),
                         cell_audio::SourceConfig {
                             spatial_mode: cell_audio::AudioSpatialMode::TwoD,
-                            volume: 1.,
+                            volume: state.volume.into(),
                             max_voices: 1,
                             looping: device_loop,
                             ..Default::default()
@@ -107,10 +124,21 @@ impl AudioPreview {
                 if result.is_err() {
                     self.timeline.finished();
                 }
-                result.map(|()| Some(seconds))
+                self.timeline.volume = Some(state.volume);
+                result.map(|()| aligned.then_some(seconds))
             }
             Action::Silence => Ok(None),
             Action::Keep => {
+                if self.timeline.volume != Some(state.volume)
+                    && let Some(key) = key
+                    && let Some(engine) = device.borrow_mut().existing()
+                {
+                    engine.set_volume(key, state.volume.into())?;
+                    self.timeline.volume = Some(state.volume);
+                }
+                if !aligned {
+                    return Ok(None);
+                }
                 let cursor =
                     key.and_then(|key| device.borrow_mut().existing()?.playback_position(key));
                 // A newly installed voice can report zero before its first

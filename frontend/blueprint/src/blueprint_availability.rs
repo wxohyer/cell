@@ -97,6 +97,7 @@ pub(crate) fn operation_for_edit(
             binding: blueprint_editor::author_commands::ConnectedBinding::HostTarget(_),
             ..
         } => blueprint_editor::behavior::graph_actions::OPERATION,
+        CreateHostCall { .. } => "behavior.host_node_create",
         Create { .. }
         | CreateConnected { .. }
         | CreateVariableAccess { .. }

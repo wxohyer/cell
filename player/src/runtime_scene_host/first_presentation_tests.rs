@@ -113,6 +113,7 @@ fn mounted_static_prefab_is_visible_before_first_tick_and_zero_time_preserves_pr
                         fingerprint: root_hash,
                         source: Some(root_ref),
                         logical_bytes: 0,
+                        audio: None,
                     },
                 ),
                 (
@@ -124,6 +125,7 @@ fn mounted_static_prefab_is_visible_before_first_tick_and_zero_time_preserves_pr
                         fingerprint: prefab_hash,
                         source: Some(prefab_ref),
                         logical_bytes: 0,
+                        audio: None,
                     },
                 ),
             ]),

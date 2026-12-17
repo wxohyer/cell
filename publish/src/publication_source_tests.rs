@@ -400,16 +400,13 @@ fn source_evidence_saved_inventory_cannot_substitute_latest_or_changed_blob() {
     }
 }
 
-#[test]
-fn source_evidence_builder_retains_original_input_without_requiring_delivery_port_support() {
-    let (session, mut input, _) = fixture();
-    input.assets.retain(|key, _| *key == input.root);
-    input.floating.insert(input.root.asset, input.root);
-    session.state.borrow_mut().permission_error = Some(Code::Unsupported);
-    let compiled = crate::compile::prepare_run(Arc::new(input), &[], &[]).unwrap();
-    let publication = ready(super::super::build_from_compiled(
-        &compiled,
-        &session,
+fn publish(
+    compiled: &crate::compile::CompiledRunInput,
+    session: &Session,
+) -> Result<super::super::RuntimePublication, String> {
+    ready(super::super::build_from_compiled(
+        compiled,
+        session,
         super::super::PublishOptions {
             title: "original input".into(),
             target_profile: "test".into(),
@@ -425,7 +422,134 @@ fn source_evidence_builder_retains_original_input_without_requiring_delivery_por
         },
         OperationContext::default(),
     ))
+}
+
+#[test]
+fn effect_audio_publication_freezes_the_author_edge_and_rejects_altered_compiled_inputs() {
+    use cell_3d::asset::{AssetData, AssetDocument, AssetRef};
+    let (session, mut input, _) = fixture();
+    input.assets.retain(|key, _| *key == input.root);
+    let mut ids = SequenceIdGenerator::new(851_000);
+    let mut add = |kind, path: &str, bytes: Vec<u8>, references| {
+        let key = FrozenAssetKey {
+            asset: ids.generate(),
+            pinned: Some(ids.generate()),
+        };
+        let hash = BlobId::for_bytes(&bytes);
+        let content = FrozenBlob {
+            hash,
+            bytes: bytes.len() as u64,
+        };
+        input.assets.insert(
+            key,
+            crate::input::FrozenRunAsset {
+                key,
+                kind,
+                path: AssetPath::new(path).unwrap(),
+                domain: if path.ends_with(".fx") {
+                    "cell.effect"
+                } else {
+                    "cell.opaque"
+                }
+                .into(),
+                saved_revision: key.pinned,
+                author_revision: None,
+                dirty: false,
+                bytes: Arc::new(bytes),
+                fingerprint: hash,
+                references,
+                blobs: BTreeMap::from([("content".into(), content)]),
+            },
+        );
+        input.floating.insert(key.asset, key);
+        key
+    };
+    let audio = add(
+        AssetKind::Audio,
+        "sound.wav",
+        b"encoded sound".to_vec(),
+        vec![],
+    );
+    let mut definition = cell_3d::effects::ops::ParticlePreset::Fountain.build("Sound");
+    definition.preview_audio = Some(AssetRef {
+        asset: audio.asset,
+        revision: None,
+    });
+    let bytes = AssetDocument::new(AssetData::Effect(definition))
+        .encode()
+        .unwrap();
+    let references = scene_editor::EffectAdapter::new()
+        .referenced_assets(&bytes)
+        .unwrap();
+    let fx = add(
+        scene_editor::effect_asset_kind(),
+        "sound.fx",
+        bytes,
+        references,
+    );
+    let mut compiled = crate::compile::prepare_run(Arc::new(input), &[], &[]).unwrap();
+    let publication = publish(&compiled, &session).unwrap();
+    let context = OperationContext::default();
+    let reader = cell_release::ReleaseReader::open(
+        cell_release::SliceSource(&publication.cellapp),
+        0,
+        publication.cellapp.len() as u64,
+        Default::default(),
+        &context,
+    )
     .unwrap();
+    let record = reader
+        .index()
+        .manifest
+        .resources
+        .iter()
+        .find(|r| r.key.asset == fx.asset)
+        .unwrap();
+    assert_eq!(
+        record.dependencies,
+        vec![super::super::exact_key(&compiled.frozen, audio).unwrap()]
+    );
+    let descriptor = reader
+        .read_chunk(&record.runtime_descriptor_chunk, &context)
+        .unwrap();
+    assert_eq!(
+        AssetDocument::decode(&descriptor).unwrap().references(),
+        vec![(
+            AssetRef {
+                asset: audio.asset,
+                revision: audio.pinned
+            },
+            AssetKind::Audio
+        )]
+    );
+    Arc::make_mut(&mut compiled.frozen)
+        .floating
+        .insert(audio.asset, fx);
+    assert!(
+        publish(&compiled, &session)
+            .err()
+            .unwrap()
+            .contains("different asset")
+    );
+    let input = Arc::make_mut(&mut compiled.frozen);
+    input.floating.insert(audio.asset, audio);
+    input.assets.get_mut(&fx).unwrap().references.clear();
+    assert!(
+        publish(&compiled, &session)
+            .err()
+            .unwrap()
+            .contains("Audio dependency")
+    );
+}
+
+#[test]
+fn source_evidence_builder_retains_original_input_without_requiring_delivery_port_support() {
+    let (session, mut input, _) = fixture();
+    input.assets.retain(|key, _| *key == input.root);
+    input.floating.insert(input.root.asset, input.root);
+    session.state.borrow_mut().permission_error = Some(Code::Unsupported);
+    let compiled = crate::compile::prepare_run(Arc::new(input), &[], &[]).unwrap();
+    let publication = publish(&compiled, &session).unwrap();
     assert_eq!(
         publication.source.frozen_fingerprint(),
         compiled.frozen.fingerprint

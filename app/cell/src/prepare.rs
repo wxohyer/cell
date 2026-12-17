@@ -298,6 +298,11 @@ impl<S: RangeSource> LoadedPackage<S> {
                         fingerprint: db::BlobId::for_bytes(&resource.descriptor),
                         source,
                         logical_bytes: resource.descriptor.len(),
+                        audio: if resource.record.kind == "audio" {
+                            resource.raw_source.clone().map(EncodedAudio::Shared)
+                        } else {
+                            None
+                        },
                     },
                 )
                 .is_some()

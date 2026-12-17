@@ -21,6 +21,33 @@ pub struct PlayerRunAsset {
     pub source: Option<FrozenResourceRef>,
     /// Charged logical source allocation; no author document is retained.
     pub logical_bytes: usize,
+    /// Authorized encoded sound source, decoded lazily on a Blueprint playback request.
+    pub audio: Option<EncodedAudio>,
+}
+
+#[derive(Clone)]
+pub enum EncodedAudio {
+    Shared(Arc<[u8]>),
+    Frozen(Arc<Vec<u8>>),
+}
+
+impl std::fmt::Debug for EncodedAudio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let len = match self {
+            Self::Shared(bytes) => bytes.len(),
+            Self::Frozen(bytes) => bytes.len(),
+        };
+        write!(f, "EncodedAudio({len} bytes)")
+    }
+}
+
+impl EncodedAudio {
+    pub(crate) fn decode(&self) -> Result<Arc<cell_audio::AudioClip>, String> {
+        cell_audio::decode_clip(match self {
+            Self::Shared(bytes) => bytes.clone(),
+            Self::Frozen(bytes) => Arc::from(bytes.as_slice()),
+        })
+    }
 }
 #[derive(Clone, Debug)]
 pub struct PlayerResourceDirectory {
@@ -79,6 +106,14 @@ pub fn frozen_reference(
     asset: db::AssetId,
     pinned: Option<db::AssetRevisionId>,
 ) -> Result<FrozenResourceRef, String> {
+    Ok(frozen_asset(directory, asset, pinned)?.1)
+}
+
+pub(crate) fn frozen_asset(
+    directory: &PlayerResourceDirectory,
+    asset: db::AssetId,
+    pinned: Option<db::AssetRevisionId>,
+) -> Result<(&PlayerRunAsset, FrozenResourceRef), String> {
     let key = RuntimeAssetKey { asset, pinned };
     let value = directory
         .assets
@@ -103,7 +138,7 @@ pub fn frozen_reference(
     {
         return Err("运行资源固定版本不匹配".into());
     }
-    Ok(source)
+    Ok((value, source))
 }
 impl PreparedPlayerInput {
     pub fn validate_installation(&self) -> Result<(), String> {

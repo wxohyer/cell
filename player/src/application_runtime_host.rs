@@ -20,6 +20,7 @@ use std::{
 };
 #[path = "application_runtime_host/blueprint.rs"]
 pub(crate) mod blueprint_children;
+mod effect_audio;
 pub(crate) mod function_tasks;
 pub(crate) mod library_diagnostics_host;
 pub(crate) mod library_object_access;
@@ -137,6 +138,7 @@ pub struct ApplicationRuntimeHost {
     ui: RuntimeUiHost,
     pub scene_host: RuntimeSceneHost,
     pub effect_host: RuntimeEffectHost,
+    effect_audio: effect_audio::Tracks,
     owners: BTreeMap<OwnerHandle, (OwnerKind, Option<OwnerHandle>)>,
     messages: std::collections::VecDeque<RuntimeOutput>,
     message_bytes: usize,
@@ -168,8 +170,7 @@ impl ApplicationRuntimeHost {
         scene_host.validate_camera_pose_drivers()?;
         Ok(Self {
             function_tasks: {
-                let tasks =
-                    function_tasks::FunctionTaskHost::new(input.function_libraries.clone());
+                let tasks = function_tasks::FunctionTaskHost::new(input.function_libraries.clone());
                 #[cfg(all(unix, not(target_arch = "wasm32")))]
                 let tasks = {
                     let mut tasks = tasks;
@@ -183,6 +184,7 @@ impl ApplicationRuntimeHost {
             object_access: library_object_access::ObjectLibraryAccess::for_input(&input),
             builtin_advance: Default::default(),
             effect_host: RuntimeEffectHost::new(input.clone()),
+            effect_audio: Default::default(),
             input,
             world_mounts: Vec::new(),
             scene_preview: false,
@@ -435,8 +437,12 @@ impl ApplicationRuntimeHost {
         self.synchronize_gate(session.observe().state)
             .map_err(|error| error.to_string())?;
         self.effect_host.pump_completions(session)?;
+        if session.observe().state == RunState::Running {
+            self.effect_audio
+                .sync(&mut self.effect_host, &self.input.frozen, &self.scene_host)?;
+        }
         self.scene_host
-            .pump_audio(session)
+            .pump_audio(session, self.effect_audio.active())
             .map_err(|e| e.to_string())?;
         self.pump_selected(session, None)
     }
@@ -1203,6 +1209,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
         self.retire_blueprint(owner);
         self.ui.retire_owner(owner);
         self.scene_host.retire_owner(owner);
+        self.effect_audio.retire(owner);
         self.effect_host.retire_owner(owner);
         self.owners.remove(&owner);
     }

@@ -447,7 +447,18 @@ impl BlueprintPaint {
                 rect.min.x + 13.0 * scale + icon_slot,
                 rect.min.y + 6.0 * scale,
             ),
-            heading.title.unwrap_or(&node.title),
+            heading.title.unwrap_or_else(|| {
+                if let blueprint_editor::NodeProperty::HostCall(call) = &node.property
+                    && let Some(op) = call.operation
+                    && op.is_effect_audio()
+                    && (node.title.is_empty()
+                        || node.title == node.template.title()
+                        || node.title == op.identifier())
+                {
+                    return crate::blueprint_surface::host_operation_label(op);
+                }
+                &node.title
+            }),
             if node.enabled {
                 colors.palette.text
             } else {

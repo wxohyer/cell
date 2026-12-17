@@ -216,6 +216,7 @@ pub fn load_with_limits<S: RangeSource>(
         }
     }
     let limits = ProgramCodecLimits::default();
+    let mut effect_audio = BTreeSet::new();
     let mut resources = BTreeMap::new();
     let mut programs = BTreeMap::<String, Arc<CompiledProgram>>::new();
     for record in &manifest.resources {
@@ -319,6 +320,19 @@ pub fn load_with_limits<S: RangeSource>(
                     || document.kind() != asset_kind(&record.kind)
                 {
                     return Err("资源实际 codec/类型与 Manifest 不一致".into());
+                }
+                if let cell_3d::asset::AssetData::Effect(effect) = &document.data
+                    && let Some(track) = effect.preview_audio
+                {
+                    let key = ResourceKey {
+                        source_project: record.key.source_project,
+                        asset: track.asset,
+                        revision: track.revision.ok_or("特效音轨缺少确切版本")?,
+                    };
+                    if !record.dependencies.contains(&key) {
+                        return Err("特效音轨缺少匹配的发行声音依赖".into());
+                    }
+                    effect_audio.insert(key);
                 }
                 LoadedDomain::Asset
             }
@@ -435,6 +449,19 @@ pub fn load_with_limits<S: RangeSource>(
             .is_some()
         {
             return Err("发行资源重复完整身份".into());
+        }
+    }
+    // The referenced source may follow its Effect in the manifest. Check the
+    // assembled, integrity-verified bytes, not just a claimed kind or asset ID.
+    for key in effect_audio {
+        let audio = resources.get(&key).ok_or("特效音轨的发行资源缺失")?;
+        if audio.record.kind != "audio"
+            || audio
+                .raw_source
+                .as_ref()
+                .is_none_or(|bytes| bytes.is_empty())
+        {
+            return Err("特效音轨没有可用的发行声音数据".into());
         }
     }
     let constructor_overrides = load_constructor_overrides(&reader, &resources, &context)?;

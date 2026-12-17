@@ -330,3 +330,29 @@ fn fire_emitter_path_progress_is_a_typed_command() {
     assert!(spec.outputs.is_empty());
     spec.validate().unwrap();
 }
+
+#[test]
+fn effect_audio_commands_are_owner_local() {
+    use crate::{ValueType, builtin_operation_specs};
+    use HostOperation::*;
+    let specs = builtin_operation_specs();
+    for (op, value) in [
+        (EffectPlayAudio, None),
+        (EffectPauseAudio, None),
+        (EffectStopAudio, None),
+        (EffectSeekAudio, Some(ValueType::Float)),
+        (EffectSetAudioVolume, Some(ValueType::Float)),
+        (EffectSetAudioLooping, Some(ValueType::Bool)),
+    ] {
+        assert_eq!(op.identifier().parse(), Ok(op));
+        let spec = specs.iter().find(|spec| spec.operation == op).unwrap();
+        assert_eq!(spec.kind, crate::HostOperationKind::Command);
+        assert!(spec.outputs.is_empty());
+        assert_eq!(spec.inputs.len(), usize::from(value.is_some()));
+        if let Some(ty) = value {
+            assert_eq!(spec.inputs[0].name, "value");
+            assert_eq!(spec.inputs[0].ty, ty);
+        }
+        spec.validate().unwrap();
+    }
+}

@@ -206,7 +206,11 @@ impl AssetResourceSnapshot {
             let document = loader.asset_descriptor(version, &expected_kind, &catalog, &bytes)?;
             payload_documents.push((version, document.clone()));
             for (reference, kind) in document.references() {
-                pending.push(reference, kind)?;
+                // The independent workbench authorizes audio separately; raw
+                // sound bytes must never enter its 3D descriptor decoder.
+                if kind != AssetKind::Audio {
+                    pending.push(reference, kind)?;
+                }
             }
             match document.data {
                 AssetData::Effect(effect) => {

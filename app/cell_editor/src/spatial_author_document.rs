@@ -1,7 +1,7 @@
 //! App composition only: Scene/Prefab/Effect content and its owning author graph.
-use eui::{WidgetExt, WidgetSurface};
 use blueprint_editor_frontend::document::BlueprintDocument;
 use eui::{LayoutConstraints, Renderer, Widget, WidgetId, WidgetRef, WidgetVisibility};
+use eui::{WidgetExt, WidgetSurface};
 use math::{Rect, Vec2};
 use std::{cell::Cell, rc::Rc};
 pub type HostPresetAction = (
@@ -199,14 +199,12 @@ impl Widget for SurfaceLayer {
         eui::WidgetPolicy {
             layout_support: eui::layout::LayoutSupport::Slot,
             visibility: {
-
-        if self.views.get() == self.surface {
-            WidgetVisibility::Visible
-        } else {
-            WidgetVisibility::Collapsed
-        }
-    
-},
+                if self.views.get() == self.surface {
+                    WidgetVisibility::Visible
+                } else {
+                    WidgetVisibility::Collapsed
+                }
+            },
             hit_test_behavior: eui::HitTestBehavior::ChildrenOnly,
             ..eui::WidgetPolicy::DEFAULT
         }
@@ -376,7 +374,7 @@ const HOST_PRESETS: [(&str, &str); 7] = [
 ];
 // The local-reference picker exposes anchors and emitters, not EffectInstance.
 // Keep the identifiers coupled to the real, typed host signatures.
-const EFFECT_PRESETS: [(&str, &str); 5] = [
+const EFFECT_PRESETS: [(&str, &str); 11] = [
     (
         "启用 / 停止发射",
         blueprint::HostOperation::EffectSetEmitterEnabled.identifier(),
@@ -396,6 +394,30 @@ const EFFECT_PRESETS: [(&str, &str); 5] = [
     (
         "设置锚点变换",
         blueprint::HostOperation::EffectSetAnchorTransform.identifier(),
+    ),
+    (
+        "播放声音",
+        blueprint::HostOperation::EffectPlayAudio.identifier(),
+    ),
+    (
+        "暂停声音",
+        blueprint::HostOperation::EffectPauseAudio.identifier(),
+    ),
+    (
+        "停止声音",
+        blueprint::HostOperation::EffectStopAudio.identifier(),
+    ),
+    (
+        "从指定秒数播放声音",
+        blueprint::HostOperation::EffectSeekAudio.identifier(),
+    ),
+    (
+        "设置声音音量",
+        blueprint::HostOperation::EffectSetAudioVolume.identifier(),
+    ),
+    (
+        "设置声音循环",
+        blueprint::HostOperation::EffectSetAudioLooping.identifier(),
     ),
 ];
 fn presets(effect: bool) -> &'static [(&'static str, &'static str)] {
@@ -812,7 +834,9 @@ impl SpatialAuthorView {
         &self,
         ui: &eui::DeclarativeUi,
     ) -> (WidgetId, WidgetId, WidgetId) {
-        let local_form = self.local_form.expect("logic surface initialized before test control lookup");
+        let local_form = self
+            .local_form
+            .expect("logic surface initialized before test control lookup");
         ui.runtime()
             .scene()
             .with_widget(local_form, |widget| {
@@ -829,7 +853,9 @@ impl SpatialAuthorView {
             .unwrap()
     }
     pub(crate) fn local_controls(&self, ui: &eui::DeclarativeUi) -> (WidgetId, WidgetId) {
-        let local_form = self.local_form.expect("logic surface initialized before test control lookup");
+        let local_form = self
+            .local_form
+            .expect("logic surface initialized before test control lookup");
         ui.runtime()
             .scene()
             .with_widget(local_form, |widget| {

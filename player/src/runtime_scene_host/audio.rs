@@ -33,6 +33,9 @@ impl Default for AudioState {
     }
 }
 impl RuntimeSceneHost {
+    pub(crate) fn audio_device(&self) -> SharedAudioDevice {
+        self.audio.device.clone()
+    }
     pub fn set_audio_device(&mut self, device: SharedAudioDevice) {
         debug_assert!(self.audio.owners.is_empty());
         self.audio.device = device;
@@ -461,8 +464,12 @@ impl RuntimeSceneHost {
         }).collect::<Vec<_>>();
         serde_json::json!({"device":status, "listener_available":self.audio_listener().ok().flatten().is_some(), "sources":sources})
     }
-    pub fn pump_audio(&mut self, session: &mut RunSession) -> Result<()> {
-        if self.audio.sources.is_empty() {
+    pub fn pump_audio(
+        &mut self,
+        session: &mut RunSession,
+        effect_audio_active: bool,
+    ) -> Result<()> {
+        if self.audio.sources.is_empty() && !effect_audio_active {
             return Ok(());
         }
         let listener = match self.audio_listener() {

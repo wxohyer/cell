@@ -193,6 +193,7 @@ mod tests {
                         fingerprint: db::BlobId::for_bytes(b"runtime"),
                         source: Some(a.source),
                         logical_bytes: 0,
+                        audio: None,
                     },
                 )
             })

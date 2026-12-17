@@ -71,6 +71,7 @@ Scene 和 Prefab 各有内容与 Logic 表面。Prefab Logic 编辑定义资产�
 - 模型有独立层级、材质槽和动画片段面板；隐藏模型节点只影响该预览。参见[模型预览器](../../../frontend/asset_preview/README.md#模型预览光追)和[材质预览器](../../../frontend/asset_preview/README.md#材质预览)。Gaussian 预览不使用普通 PBR 重照明。
 - `.fx` 资源页提供播放、定位、逐帧、速度及路径辅助线；场景工具栏接入导入和绑定。发布的是当前支持的特效资源，不执行外部 DCC 的原生特效图。参见[特效验收作品](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/courseware-effects-acceptance.md)。
 - 「导入声音」接受 WAV/MP3/OGG；将资源拖入 Scene 生成声音来源。试听与项目运行互斥，不写作者状态；Web 需要实际浏览器输入激活音频。见[音频作者入口](../../../editor/scene/README.md#声音作者入口)及[音频示例](audio-stage12-acceptance.md)。
+- 特效中将声音拖入「资源槽 → 声音」，选中音轨可试听并设置音量和循环初值。绑定本身不播放。切到「逻辑」，在画布空白处搜索“声音”或从操作下拉框添加[声音节点](../../../player/docs/effect-blueprint-properties.md#声音)。同步播放时，从「就绪逻辑」启动 Timeline，把事件轨的执行引脚接到「播放声音」。需要改变起点时移动事件关键帧，不要把每帧更新接到播放节点。
 
 ## 运行与调试
 

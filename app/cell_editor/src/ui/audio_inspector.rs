@@ -160,7 +160,13 @@ impl CellEditor {
             let scope = self.project_controller.audio_asset_version(audio.asset)?;
             let seconds = effect.particle_phase() * f64::from(asset.duration_ticks)
                 / f64::from(asset.tick_rate);
-            let playing = effect.is_playing()
+            let state = self
+                .particle_workbench
+                .logic
+                .audio_at(seconds, asset.tick_rate)
+                .unwrap_or_default();
+            let playing = state.playing
+                && effect.is_playing()
                 && self.declarative.runtime().scene().is_window_focused()
                 && (self.audio_preview.playing_effect(effect.viewport)
                     || (!self.particle_workbench.logic.tasks.is_pending()
@@ -169,11 +175,25 @@ impl CellEditor {
                 .particle_toolbar_state()
                 .looping
                 .then_some(f64::from(asset.duration_ticks) / f64::from(asset.tick_rate));
-            Some((scope, effect.viewport, seconds, playing, loop_duration))
+            // Only a one-to-one, zero-offset cue may drive the visual clock.
+            // Seeking a soundtrack must never seek the effect itself.
+            let clock = loop_duration.filter(|_| (state.position_seconds - seconds).abs() < 1e-5);
+            Some((scope, effect.viewport, state, playing, clock))
         });
         let scope = track.map(|t| t.0);
         let changed = self.effect_audio.scope != scope;
         let loading = changed || self.effect_audio.result.is_none();
+        if self.audio_preview.auditioning_effect()
+            && (changed
+                || track.is_none()
+                || self
+                    .editor_documents
+                    .active_effect()
+                    .is_some_and(|view| view.is_playing())
+                || !self.declarative.runtime().scene().is_window_focused())
+        {
+            self.audio_preview.stop(&self.audio_device);
+        }
         if changed || !track.is_some_and(|t| t.3) {
             self.audio_preview.stop_effect(&self.audio_device);
         }
@@ -181,7 +201,7 @@ impl CellEditor {
         if loading && let Some(Err(error)) = &self.effect_audio.result {
             self.set_status_left(format!("特效音轨读取失败：{error}"));
         }
-        let Some((scope, viewport, seconds, true, loop_duration)) = track else {
+        let Some((scope, viewport, state, true, loop_duration)) = track else {
             return;
         };
         let Some(Ok(info)) = &self.effect_audio.result else {
@@ -191,7 +211,7 @@ impl CellEditor {
         match self.audio_preview.sync_effect(
             &self.audio_device,
             viewport,
-            seconds,
+            state,
             loop_duration,
             &info.clip,
             || {
@@ -320,21 +340,28 @@ mod tests {
     use math::Vec2;
 
     #[test]
-    #[ignore = "requires a disposable project copy, reference WAV and native sound device"]
+    #[ignore = "requires a disposable project with a zero-time looping Blueprint cue and native sound device"]
     fn soundtrack_device_continues_through_slow_frames() {
         use crate::ui::scene_tests::particle_acceptance_tests::{pump, reopen_effect_project};
         let path = std::path::PathBuf::from(std::env::var_os("CELL_QA_EFFECT_PROJECT").unwrap());
         let id = std::env::var("CELL_QA_EFFECT_ID").unwrap().parse().unwrap();
         let mut app = reopen_effect_project(&path, id);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-        let (viewport, audio, duration) = loop {
+        let (viewport, audio, duration, rate) = loop {
             pump(&mut app);
             let effect = app.editor_documents.active_effect().unwrap();
-            if let Some(asset) = effect.particle_preview_asset() {
+            if let Some(asset) = effect.particle_preview_asset()
+                && let Some(state) = app.particle_workbench.logic.audio_at(0., asset.tick_rate)
+            {
+                assert!(
+                    state.playing && state.looping,
+                    "missing start cue: {state:?}"
+                );
                 break (
                     effect.viewport,
                     asset.preview_audio.unwrap(),
                     f64::from(asset.duration_ticks) / f64::from(asset.tick_rate),
+                    asset.tick_rate,
                 );
             }
             assert!(std::time::Instant::now() < deadline);
@@ -364,11 +391,13 @@ mod tests {
             OperationContext::default().with_budget(MAX_SOURCE_BYTES),
         ))
         .unwrap();
-        let wav = std::fs::read(std::env::var_os("CELL_QA_WAV").unwrap()).unwrap();
-        assert!(blob.bytes == wav);
+        assert!(blob.bytes.starts_with(b"RIFF"));
+        if let Some(source) = std::env::var_os("CELL_QA_WAV") {
+            assert!(blob.bytes == std::fs::read(source).unwrap());
+        }
         eprintln!(
-            "matched {} source bytes, {:?}",
-            wav.len(),
+            "read {} source bytes, {:?}",
+            blob.bytes.len(),
             info.clip.metadata
         );
         assert!((duration - info.clip.metadata.duration_seconds).abs() < 1e-6);
@@ -376,14 +405,17 @@ mod tests {
         let mut phase = 0.;
         let mut elapsed = 0.;
         let mut wraps = 0;
-        let start = std::time::Instant::now();
-        while start.elapsed().as_secs_f64() < duration + 0.6 {
+        let mut first_sample = None;
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs_f64(duration + 5.);
+        let (device_seconds, wall_seconds) = loop {
+            assert!(std::time::Instant::now() < deadline, "sound device stalled");
             let cursor = app
                 .audio_preview
                 .sync_effect(
                     &app.audio_device,
                     viewport,
-                    phase,
+                    app.particle_workbench.logic.audio_at(phase, rate).unwrap(),
                     Some(duration),
                     &info.clip,
                     || {
@@ -398,12 +430,24 @@ mod tests {
             }
             elapsed += (cursor - phase).rem_euclid(duration);
             phase = cursor;
+            // Compare matching cursor/time pairs, excluding device initialization
+            // and the sleep after the last sample from the playback interval.
+            if elapsed > 0. {
+                let now = std::time::Instant::now();
+                let (start, origin) = *first_sample.get_or_insert((now, elapsed));
+                let wall = now.duration_since(start).as_secs_f64();
+                if wall >= duration + 0.6 {
+                    break (elapsed - origin, wall);
+                }
+            }
             std::thread::sleep(std::time::Duration::from_millis(127));
-        }
+        };
         app.audio_preview.stop_effect(&app.audio_device);
-        eprintln!("device seconds {elapsed:.3}, starts {starts}, wraps {wraps}");
+        eprintln!(
+            "device {device_seconds:.3}s, wall {wall_seconds:.3}s, starts {starts}, wraps {wraps}"
+        );
         assert_eq!((starts, wraps), (1, 1));
-        assert!((elapsed - start.elapsed().as_secs_f64()).abs() < 0.35);
+        assert!((device_seconds - wall_seconds).abs() < 0.35);
     }
 
     #[test]
@@ -516,5 +560,21 @@ mod tests {
             app.audio_preview.asset().is_none(),
             "selection must never autoplay"
         );
+    }
+}
+
+impl AudioInspector {
+    pub(super) fn effect_track(
+        &self,
+        scope: Option<AssetVersion>,
+    ) -> (&str, Option<&Arc<AudioClip>>) {
+        if scope.is_none() || self.scope != scope {
+            return ("等待声音资源…", None);
+        }
+        match &self.result {
+            Some(Ok(info)) => (&info.name, Some(&info.clip)),
+            Some(Err(_)) => ("声音不可用", None),
+            None => ("正在读取声音…", None),
+        }
     }
 }

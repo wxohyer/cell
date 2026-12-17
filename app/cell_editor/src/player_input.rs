@@ -29,6 +29,8 @@ pub fn prepare_metadata(input: &Arc<PreparedRunInput>) -> Result<PreparedPlayerI
                 fingerprint: asset.fingerprint,
                 source,
                 logical_bytes: asset.bytes.len(),
+                audio: (asset.kind == db::AssetKind::Audio)
+                    .then(|| EncodedAudio::Frozen(asset.bytes.clone())),
             },
         );
     }

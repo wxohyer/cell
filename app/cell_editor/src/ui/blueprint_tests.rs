@@ -1846,6 +1846,133 @@ fn standalone_effect_trial_keeps_one_instance_across_canvas_and_run_view() {
     assert!(editor.application_run_ui.shared.borrow().is_none());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "moves a zero-time audio cue in a disposable saved project; needs native sound"]
+fn effect_audio_timeline_edit_survives_reopen_and_gates_preview_and_trial() {
+    use super::scene_tests::particle_acceptance_tests::{pump, reopen_effect_project, save};
+    use blueprint_editor::{NodeProperty, TimelineDefinition, TimelineTrackKind};
+    let path = std::path::PathBuf::from(std::env::var_os("CELL_QA_EFFECT_PROJECT").unwrap());
+    let asset = std::env::var("CELL_QA_EFFECT_ID").unwrap().parse().unwrap();
+    let track = std::env::var("CELL_QA_AUDIO_TRACK").unwrap();
+    let logic = |app: &mut CellEditor| {
+        app.set_spatial_author_surface(crate::spatial_author_document::SceneAuthorSurface::Logic)
+            .unwrap();
+        settle(app, None);
+    };
+    let mut app = reopen_effect_project(&path, asset);
+    logic(&mut app);
+    let (node, mut definition) = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .find_map(|node| {
+            let NodeProperty::Text(text) = &node.property else {
+                return None;
+            };
+            if node.template != NodeTemplate::Timeline {
+                return None;
+            }
+            let timeline = TimelineDefinition::parse(text).ok()?;
+            timeline
+                .tracks
+                .iter()
+                .any(|t| t.id == track)
+                .then_some((node.id, timeline))
+        })
+        .expect("Timeline containing the sound cue");
+    let cue = definition
+        .tracks
+        .iter_mut()
+        .find(|t| t.id == track)
+        .unwrap();
+    let TimelineTrackKind::Event { keys } = &mut cue.kind else {
+        panic!("not an event")
+    };
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].time, 0.);
+    keys[0].time = 0.5;
+    property(
+        &mut app,
+        node,
+        "blueprint.timeline",
+        SemanticValue::Text(definition.encode()),
+    );
+    save(&mut app);
+    drop(app);
+
+    let mut app = reopen_effect_project(&path, asset);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        pump(&mut app);
+        if let Some(effect) = app
+            .editor_documents
+            .active_effect()
+            .unwrap()
+            .particle_preview_asset()
+            && let Some(before) = app.particle_workbench.logic.audio_at(0.4, effect.tick_rate)
+        {
+            assert!(!before.playing, "binding must not start playback");
+            let after = app
+                .particle_workbench
+                .logic
+                .audio_at(0.8, effect.tick_rate)
+                .unwrap();
+            assert!(
+                after.playing && (after.position_seconds - 0.3).abs() < 0.02,
+                "{after:?}"
+            );
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "preview did not settle"
+        );
+    }
+    logic(&mut app);
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    let entry = snapshot
+        .author_definition
+        .as_ref()
+        .unwrap()
+        .handlers
+        .iter()
+        .find(|h| h.host_event == "effect.ready" && h.target.is_none())
+        .unwrap()
+        .entry;
+    let selected = app.project_controller.blueprint_select_node(Some(entry));
+    settle(&mut app, Some(selected));
+    app.try_current_graph().unwrap();
+    wait_application_trial(&mut app);
+    let state = |app: &CellEditor| {
+        let shared = app.application_run_ui.shared.borrow();
+        let live = shared.as_ref().unwrap();
+        live.host
+            .effect_host
+            .audio_state(live.run.root_owner())
+            .unwrap()
+    };
+    assert!(!state(&app).playing);
+    for _ in 0..48 {
+        advance_trial(&mut app, 1. / 60.);
+    }
+    let played = state(&app);
+    assert!(
+        played.playing && (played.position_seconds - 0.3).abs() < 0.06,
+        "{played:?}"
+    );
+    app.pause_application_run().unwrap();
+    advance_trial(&mut app, 0.1);
+    assert_eq!(state(&app).position_seconds, played.position_seconds);
+    app.resume_application_run().unwrap();
+    advance_trial(&mut app, 0.05);
+    assert!(state(&app).position_seconds > played.position_seconds);
+    app.stop_application_run();
+}
+
 #[test]
 fn standalone_effect_palette_creates_typed_controls_and_timeline() {
     use ::blueprint::HostOperation;
@@ -1930,6 +2057,12 @@ fn standalone_effect_palette_creates_typed_controls_and_timeline() {
         HostOperation::EffectSetEmitterSize,
         HostOperation::EffectSetEmitterTint,
         HostOperation::EffectSetAnchorTransform,
+        HostOperation::EffectPlayAudio,
+        HostOperation::EffectPauseAudio,
+        HostOperation::EffectStopAudio,
+        HostOperation::EffectSeekAudio,
+        HostOperation::EffectSetAudioVolume,
+        HostOperation::EffectSetAudioLooping,
     ]
     .into_iter()
     .enumerate()
@@ -1945,7 +2078,7 @@ fn standalone_effect_palette_creates_typed_controls_and_timeline() {
         )));
     }
     let timeline = create_node(&mut editor, NodeTemplate::Timeline);
-    assert_eq!(nodes(&editor).len(), 7);
+    assert_eq!(nodes(&editor).len(), 13);
     let graph = &editor
         .project_controller
         .blueprint_snapshot()

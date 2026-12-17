@@ -247,6 +247,188 @@ fn release_fixture(corrupt_raw_part: bool) -> (Vec<u8>, Vec<u8>) {
 fn load_file(path: &std::path::Path, context: OperationContext) -> LoadedPackage<FileRangeSource> {
     package::open_file_with_context(path, "", &crate::native::capabilities(), context).unwrap()
 }
+
+#[test]
+fn effect_audio_requires_its_own_exact_edge_and_shares_the_verified_source() {
+    use cell_3d::{effects::ops::ParticlePreset, runtime::scene_data::SceneRuntimeData};
+    use cell_resources::runtime_source::{RAW_RUNTIME_SOURCE_SCHEMA_ID, RawRuntimeSource};
+
+    fn open(bytes: &[u8]) -> std::result::Result<LoadedPackage<SliceSource<'_>>, String> {
+        let reader = ReleaseReader::open(
+            SliceSource(bytes),
+            0,
+            bytes.len() as u64,
+            Default::default(),
+            &OperationContext::default(),
+        )
+        .unwrap();
+        package::load(reader, "native", &BTreeSet::new())
+    }
+    let original = package::tests::native_camera_fixture();
+    let loaded = open(&original).unwrap();
+    let LoadedDomain::Scene(data) = &loaded.resources[&key(2)].domain else {
+        unreachable!()
+    };
+    let mut scene = data.to_scene().unwrap();
+    let mut manifest = loaded.manifest;
+    manifest.chunks.clear();
+    let fx = key(4);
+    let sound = key(6);
+    let other = ResourceKey {
+        revision: key(8).revision,
+        ..sound.clone()
+    };
+    let entity = scene.roots[0];
+    let transform = scene.entities[&entity].components[0];
+    let component = SceneComponentId::from_bytes([75; 16]).unwrap();
+    scene
+        .entities
+        .get_mut(&entity)
+        .unwrap()
+        .components
+        .push(component);
+    scene.components.insert(
+        component,
+        SceneComponent {
+            id: component,
+            entity,
+            kind: SceneComponentKind::Effect(EffectComponent {
+                effect: AssetRef {
+                    asset: fx.asset,
+                    revision: Some(fx.revision),
+                },
+                enabled: true,
+                seed_override: None,
+                tint: [1.; 4],
+                intensity: 1.,
+                anchors: BTreeMap::from([(
+                    LocalId::new("origin").unwrap(),
+                    EffectAnchorBinding {
+                        target: EffectTarget::Scene {
+                            scene: key(2).asset,
+                            entity,
+                            component: transform,
+                            instance_path: vec![],
+                            model_node: None,
+                        },
+                        offset: Default::default(),
+                    },
+                )]),
+                clock: EffectClockBinding::Scene {
+                    group: LocalId::new("fx").unwrap(),
+                },
+                clip_phase_maps: vec![],
+                phase_offset_ticks: 0,
+            }),
+        },
+    );
+    let scene = SceneRuntimeData::from_scene(&scene, &BTreeMap::new()).unwrap();
+    manifest.resources[0].dependencies.push(fx.clone());
+    let encode = |track: AssetRef, dependencies: Vec<ResourceKey>| {
+        let mut manifest = manifest.clone();
+        let mut chunks = vec![chunk(
+            "scene",
+            ChunkRole::RuntimeDescriptor,
+            scene.encode(Default::default()).unwrap(),
+        )];
+        let mut effect = record(fx.clone(), "cell.effect", "cell.effect", "fx");
+        effect.dependencies = dependencies;
+        manifest.resources.push(effect);
+        // The audio records come after their consumer. Decoding is lazy, so
+        // distinct encoded byte strings suffice for the identity assertions.
+        for (audio, name) in [(sound.clone(), "selected"), (other.clone(), "other")] {
+            let mut source = record(audio, "audio", RAW_RUNTIME_SOURCE_SCHEMA_ID, name);
+            let part = format!("{name}-part");
+            source.variants.push(variant(std::slice::from_ref(&part)));
+            manifest.resources.push(source);
+            let raw =
+                RawRuntimeSource::for_bytes("media.audio", name.as_bytes(), 64, Default::default())
+                    .unwrap();
+            chunks.push(chunk(
+                name,
+                ChunkRole::RuntimeDescriptor,
+                raw.encode(Default::default()).unwrap(),
+            ));
+            chunks.push(chunk(
+                &part,
+                ChunkRole::RuntimePayload,
+                name.as_bytes().to_vec(),
+            ));
+        }
+        manifest
+            .startup_set
+            .extend([fx.clone(), sound.clone(), other.clone()]);
+        manifest.runtime_contract.required_domain_codecs.extend([
+            manifest.resources[1].domain_codec.clone(),
+            manifest.resources[2].domain_codec.clone(),
+        ]);
+        let mut definition = ParticlePreset::Fountain.build("Soundtrack");
+        definition.preview_audio = Some(track);
+        chunks.push(chunk(
+            "fx",
+            ChunkRole::RuntimeDescriptor,
+            AssetDocument::new(AssetData::Effect(definition))
+                .encode()
+                .unwrap(),
+        ));
+        encode_package(
+            manifest,
+            chunks,
+            &Default::default(),
+            &OperationContext::default(),
+        )
+        .unwrap()
+    };
+    let exact = AssetRef {
+        asset: sound.asset,
+        revision: Some(sound.revision),
+    };
+    for (track, edges) in [
+        (
+            AssetRef {
+                revision: None,
+                ..exact
+            },
+            vec![sound.clone()],
+        ),
+        (exact, vec![]),
+        (exact, vec![other.clone()]),
+        (
+            AssetRef {
+                asset: key(2).asset,
+                revision: Some(key(2).revision),
+            },
+            vec![key(2)],
+        ),
+    ] {
+        assert!(
+            open(&encode(track, edges))
+                .err()
+                .unwrap()
+                .contains("特效音轨")
+        );
+    }
+    let bytes = encode(exact, vec![sound.clone()]);
+    let loaded = open(&bytes).unwrap();
+    let prepared = pollster::block_on(
+        loaded.prepare_player(&eui::WidgetFactoryRegistry::new(), Default::default()),
+    )
+    .unwrap();
+    assert_eq!(prepared.effects[&asset_key(&fx)].preview_audio, Some(exact));
+    assert!(!prepared.frozen.floating.contains_key(&sound.asset));
+    let Some(EncodedAudio::Shared(bytes)) = &prepared.frozen.assets[&asset_key(&sound)].audio
+    else {
+        panic!("missing shared effect audio")
+    };
+    let scene = &prepared.scenes[&prepared.frozen.root].source;
+    assert_eq!(scene.audios.len(), 1);
+    assert!(Arc::ptr_eq(&scene.audios[&version(&sound)], bytes));
+    assert!(Arc::ptr_eq(
+        loaded.resources[&sound].raw_source.as_ref().unwrap(),
+        bytes
+    ));
+}
+
 #[test]
 fn worker_scene_geometry_and_mips_are_consumed_once_by_main_finish() {
     fn assert_send<T: Send>() {}

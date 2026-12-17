@@ -98,6 +98,7 @@ impl StaticSceneView {
             mesh_preview_shading: None,
             viewport_palette: None,
             preview_display: Default::default(),
+            studio_backdrop_intensity: None,
             quality: None,
             edge_antialiasing_override: None,
             scene_lights_enabled: true,
@@ -290,6 +291,18 @@ impl StaticSceneView {
         shading: Option<(ResourceVersion, MeshPreviewShading)>,
     ) {
         self.mesh_preview_shading = shading;
+    }
+
+    /// Camera-visible HDR gain only. None preserves legacy shared environment intensity.
+    pub fn set_studio_backdrop_intensity(
+        &mut self,
+        value: Option<f32>,
+    ) -> Result<(), StaticRenderError> {
+        if value.is_some_and(|v| !(0. ..=16.).contains(&v)) {
+            return Err(StaticRenderError::NonFinite);
+        }
+        self.studio_backdrop_intensity = value;
+        Ok(())
     }
 
     pub fn set_preview_display(

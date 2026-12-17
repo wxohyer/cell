@@ -26,5 +26,5 @@ struct BackgroundVertex {
     } else {
         radiance = textureSampleLevel(studio_radiance, studio_sampler, rotated, 0.0).rgb;
     }
-    return vec4<f32>(radiance * camera.studio.x, 1.0);
+    return vec4<f32>(radiance * camera.grounded_center.z, 1.0);
 }

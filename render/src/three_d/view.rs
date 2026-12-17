@@ -267,6 +267,7 @@ pub struct StaticSceneView {
     mesh_preview_shading: Option<(ResourceVersion, MeshPreviewShading)>,
     viewport_palette: Option<ViewportPalette>,
     preview_display: super::PreviewDisplay,
+    studio_backdrop_intensity: Option<f32>,
     quality: Option<cell_3d::display::QualityProfile>,
     edge_antialiasing_override: Option<bool>,
     pub(super) scene_lights_enabled: bool,

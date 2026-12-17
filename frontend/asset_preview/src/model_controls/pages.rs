@@ -491,6 +491,53 @@ impl<'a> Page<'a> {
                 page.note(page.data.lighting_status.clone());
             }
         });
+        if crate::model_lighting::is_builtin_panorama(self.state.light) || self.state.light == 6 {
+            self.group("背景投影", true, |page| {
+                page.select(
+                    "模式",
+                    &["仅照明", "无限全景", "接地投影"],
+                    page.state.backdrop.mode as usize,
+                    Binding::BackdropMode,
+                );
+                if page.state.backdrop.mode == BackdropMode::Grounded {
+                    let scale = page.data.backdrop_scale.max(0.01);
+                    for field in BackdropField::PROJECTION {
+                        page.scalar(
+                            field.label(),
+                            Scalar::Backdrop(field),
+                            field.range(scale),
+                            0.01,
+                            "0.00",
+                            false,
+                        );
+                    }
+                    page.note("以展台底面和模型水平中心为基准，数值为场景单位。");
+                }
+                if page.state.backdrop.mode != BackdropMode::LightingOnly
+                    && !page.data.trace_preview
+                {
+                    let field = BackdropField::Exposure;
+                    page.scalar(
+                        field.label(),
+                        Scalar::Backdrop(field),
+                        field.range(1.),
+                        0.1,
+                        "0.0",
+                        true,
+                    );
+                }
+                if page.data.trace_preview {
+                    page.note("光追的显式输出背景可覆盖这里的模式；独立背景曝光仅用于光栅。");
+                }
+                let reset = page.command(
+                    "重置投影与偏移",
+                    Some("cell/actions/reset"),
+                    false,
+                    ModelControlAction::ResetBackdrop,
+                );
+                block(&mut page.body, reset, 27.);
+            });
+        }
         if self.state.light == SKY_PRESET {
             self.group("太阳与大气", true, |page| {
                 for field in SkyField::ALL {

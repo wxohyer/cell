@@ -3,6 +3,7 @@
 use crate::material_preview::geometry;
 mod lighting;
 pub(crate) mod pose;
+use crate::model_backdrop::{BackdropAnchor, BackdropMode, BackdropSettings};
 use crate::model_lighting::ModelEnvironment;
 use crate::model_stage::{SURFACE_ROUGHNESS, StageSurface, linear_surface_color};
 #[cfg(any(test, feature = "gpu-acceptance"))]
@@ -68,6 +69,7 @@ pub struct ModelPreview {
     lighting_index: Option<usize>,
     studio_fill: f32,
     lighting_image: Option<Arc<ModelEnvironment>>,
+    backdrop: BackdropSettings,
     gpu: Option<PreviewGpu>,
     deferred: bool,
     recipe: Option<ModelRecipeRaster>,
@@ -94,6 +96,7 @@ impl Default for ModelPreview {
             lighting_index: None,
             studio_fill: 1.,
             lighting_image: None,
+            backdrop: BackdropSettings::default(),
             gpu: None,
             deferred: false,
             recipe: None,
@@ -112,6 +115,7 @@ struct MeshPicture {
     environment: Option<StudioEnvironment>,
     lighting: Option<usize>,
     panorama: Option<[u8; 32]>,
+    backdrop: BackdropSettings,
     fill: f32,
 }
 
@@ -154,6 +158,17 @@ struct PreparedSource {
     ground: bool,
     stage: Option<StageSurface>,
 }
+impl PreparedSource {
+    fn backdrop_anchor(&self) -> BackdropAnchor {
+        let floor = self
+            .stage_parts
+            .iter()
+            .filter_map(|part| part.projection.bounds.map(|b| b.min[1]))
+            .min_by(f64::total_cmp);
+        BackdropAnchor::from_bounds(self.subject_bounds, floor)
+    }
+}
+
 impl ModelPreview {
     pub(super) fn request_fit(&mut self, selected: Option<LocalId>) {
         self.fit_requested = true;
@@ -226,6 +241,18 @@ impl ModelPreview {
         self.lighting_index = Some(index);
         self.lighting_image = image;
     }
+    pub(crate) fn set_backdrop(&mut self, value: BackdropSettings) {
+        self.backdrop = value;
+    }
+    pub(crate) fn backdrop_anchor(&self) -> BackdropAnchor {
+        self.gpu
+            .as_ref()
+            .and_then(|gpu| gpu.prepared.as_ref())
+            .map_or_else(
+                || BackdropAnchor::from_bounds(None, None),
+                PreparedSource::backdrop_anchor,
+            )
+    }
     fn raster_display(&self) -> (Option<ViewportPalette>, PreviewDisplay) {
         if let Some(recipe) = &self.recipe {
             return (None, recipe.display);
@@ -234,7 +261,7 @@ impl ModelPreview {
         // panorama remains visible and the studio light still shades the model.
         let mut display = PreviewDisplay::default();
         if let Some(palette) = self.viewport_palette
-            && self.lighting_image.is_none()
+            && (self.lighting_image.is_none() || self.backdrop.mode == BackdropMode::LightingOnly)
         {
             let [r, g, b, _] = ViewportPalette::linear(palette.studio);
             display.background = Some(PreviewBackground::Opaque([r, g, b]));
@@ -559,6 +586,7 @@ impl ModelPreview {
                 .as_ref()
                 .map(|map| map.prepared().digest()),
             fill: self.studio_fill,
+            backdrop: self.backdrop,
         });
         if let (Some(key), Some((old, queued)), Some(target)) =
             (&picture, &gpu.picture, frame.images.get(image))
@@ -604,7 +632,7 @@ impl ModelPreview {
                 .map_err(|e| e.to_string())?
         } else {
             let mut environment = self.environment;
-            if display.background.is_some()
+            if (display.background.is_some() || self.backdrop.mode == BackdropMode::LightingOnly)
                 && let Some(settings) = &mut environment
             {
                 settings.background = false;
@@ -663,6 +691,28 @@ impl ModelPreview {
                 )
                 .map_err(|error| error.to_string())?
         };
+        if self.recipe.is_none() {
+            let has_panorama =
+                self.lighting_image.is_some() && self.backdrop.mode != BackdropMode::LightingOnly;
+            let mut display = display;
+            if has_panorama {
+                display.grounded_environment = self
+                    .backdrop
+                    .dome(prepared.backdrop_anchor(), camera.origin);
+            }
+            gpu.view
+                .set_preview_display(display)
+                .map_err(|e| e.to_string())?;
+            gpu.view
+                .set_studio_backdrop_intensity(
+                    has_panorama.then(|| 2_f32.powf(self.backdrop.exposure)),
+                )
+                .map_err(|e| e.to_string())?;
+        } else {
+            gpu.view
+                .set_studio_backdrop_intensity(None)
+                .map_err(|e| e.to_string())?;
+        }
         if let Subject::Gaussian(cloud) = &prepared.subject {
             if gpu.gaussian.is_none() {
                 gpu.gaussian = Some(

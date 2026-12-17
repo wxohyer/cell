@@ -320,12 +320,22 @@ impl ModelDocument {
             RecipeBackground::Transparent,
             // Automatic studio backdrops are composited by the viewport.
             // A theme change must not enter the trace request or reset SPP.
-            if self.active_light_environment().is_some() {
+            if self.active_light_environment().is_some()
+                && self.controls.backdrop.mode != crate::model_controls::BackdropMode::LightingOnly
+            {
                 RecipeBackground::Environment
             } else {
                 RecipeBackground::Transparent
             },
         ][choice(TraceField::Background)];
+        if p.trace.background == RecipeBackground::Environment
+            && self.active_light_environment().is_some()
+        {
+            p.trace.grounded_background = self
+                .controls
+                .backdrop
+                .dome(self.preview.backdrop_anchor(), [0.; 3]);
+        }
         p.validate().map_err(str::to_owned)?;
         Ok(p)
     }

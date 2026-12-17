@@ -73,8 +73,14 @@ impl CameraField {
     }
 }
 
+use crate::model_backdrop::BackdropSettings;
+pub use crate::model_backdrop::{BackdropField, BackdropMode};
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ModelControlAction {
+    BackdropMode(BackdropMode),
+    BackdropField(BackdropField, f32),
+    ResetBackdrop,
     Tab(ControlTab),
     Light(usize),
     StudioFill(f32),
@@ -157,6 +163,7 @@ pub struct ModelControlState {
     pub light: usize,
     pub studio_fill: f32,
     pub sky: SkySettings,
+    pub(crate) backdrop: BackdropSettings,
     pub hdr_name: Option<String>,
     pub stage: usize,
     pub(crate) round_footprint: f32,
@@ -175,6 +182,7 @@ impl Default for ModelControlState {
             light: 0,
             studio_fill: 1.,
             sky: SkySettings::default(),
+            backdrop: BackdropSettings::default(),
             hdr_name: None,
             stage: 0,
             round_footprint: model_stage::round_footprint(None),
@@ -314,6 +322,7 @@ pub struct ModelControlDetails {
     pub exposure: f32,
     pub rotation: f32,
     pub intensity: f32,
+    pub backdrop_scale: f32,
     pub trace_preview: bool,
     pub trace_paused: bool,
     pub trace_cancelled: bool,

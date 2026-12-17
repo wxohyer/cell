@@ -381,6 +381,7 @@ impl ModelDocument {
                 details.exposure = self.exposure;
                 details.rotation = self.environment_rotation.to_degrees();
                 details.intensity = self.environment_intensity;
+                details.backdrop_scale = self.preview.backdrop_anchor().scale;
             }
             ControlTab::Ray => {
                 let (_, paused, cancelled, progress, size, status) = self.trace_status_snapshot();
@@ -533,6 +534,35 @@ impl ModelDocument {
             }
             A::Sky(field, value) => {
                 return self.controls.light == SKY_PRESET && self.controls.sky.set(field, value);
+            }
+            A::BackdropMode(mode) => {
+                if self.active_light_environment().is_none() {
+                    return false;
+                }
+                self.controls.backdrop.mode = mode;
+                self.sync_viewport_background(ui);
+            }
+            A::BackdropField(field, value) => {
+                if self.active_light_environment().is_none()
+                    || !self.controls.backdrop.set(
+                        field,
+                        value,
+                        self.preview.backdrop_anchor().scale,
+                    )
+                {
+                    return false;
+                }
+                if field == crate::model_controls::BackdropField::Exposure {
+                    // No trace resubmission or environment convolution for a raster-only value.
+                    self.preview.set_backdrop(self.controls.backdrop);
+                    return true;
+                }
+            }
+            A::ResetBackdrop => {
+                let mode = self.controls.backdrop.mode;
+                self.controls.backdrop = Default::default();
+                self.controls.backdrop.mode = mode;
+                self.sync_viewport_background(ui);
             }
             A::ResetLighting => {
                 if self.controls.light == SKY_PRESET {

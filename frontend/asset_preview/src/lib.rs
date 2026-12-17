@@ -19,6 +19,7 @@ pub mod material_inspector;
 pub mod material_overlay;
 pub mod material_preview;
 pub mod material_request;
+mod model_backdrop;
 pub mod model_controls;
 pub mod model_data;
 pub mod model_document;

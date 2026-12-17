@@ -23,6 +23,7 @@ const SPEEDS: [f32; 4] = [0.25, 0.5, 1., 2.];
 
 #[derive(Clone, Copy)]
 enum Scalar {
+    Backdrop(BackdropField),
     Exposure,
     Rotation,
     Intensity,
@@ -37,6 +38,7 @@ enum Scalar {
 impl Scalar {
     fn read(self, state: &ModelControlState, d: &ModelControlDetails) -> f32 {
         match self {
+            Self::Backdrop(field) => state.backdrop.read(field, d.backdrop_scale.max(0.01)),
             Self::Exposure => d.exposure,
             Self::Rotation => d.rotation,
             Self::Intensity => d.intensity,
@@ -52,6 +54,7 @@ impl Scalar {
     }
     fn action(self, value: f32) -> ModelControlAction {
         match self {
+            Self::Backdrop(field) => ModelControlAction::BackdropField(field, value),
             Self::Exposure => ModelControlAction::Exposure(value),
             Self::Rotation => ModelControlAction::Rotation(value),
             Self::Intensity => ModelControlAction::Intensity(value),
@@ -73,6 +76,7 @@ enum Binding {
     ThumbnailView,
     Scalar(Scalar),
     Choice(TraceField),
+    BackdropMode,
     TraceProgress,
     TraceSamples,
     TraceSize,
@@ -103,12 +107,20 @@ impl Binding {
                 ValueChanged | Incremented | Decremented | EditConfirmed | EditCancelled,
                 UiActionValue::Number(n),
             ) if n.is_finite() => s.action(*n as f32),
+            (Self::BackdropMode, SelectionChanged, UiActionValue::Selection { index, .. }) => {
+                BackdropMode::ALL.get(*index).copied().map_or(
+                    ModelControlAction::Handled,
+                    ModelControlAction::BackdropMode,
+                )
+            }
             (Self::Choice(field), SelectionChanged, UiActionValue::Selection { index, .. }) => {
                 ModelControlAction::TraceChoice(field, *index)
             }
             (Self::ThumbnailView, SelectionChanged, UiActionValue::Selection { index, .. }) => {
-                cell_3d::asset::ModelThumbnailView::from_index(*index)
-                    .map_or(ModelControlAction::Handled, ModelControlAction::ThumbnailView)
+                cell_3d::asset::ModelThumbnailView::from_index(*index).map_or(
+                    ModelControlAction::Handled,
+                    ModelControlAction::ThumbnailView,
+                )
             }
             (Self::Speed, SelectionChanged, UiActionValue::Selection { index, .. }) => SPEEDS
                 .get(*index)
@@ -388,6 +400,8 @@ impl ModelControlsPanel {
                 ControlTab::Light => {
                     state.light != self.state.light
                         || state.hdr_name != self.state.hdr_name
+                        || state.backdrop.mode != self.state.backdrop.mode
+                        || details.trace_preview != self.details.trace_preview
                         || details.lighting_status != self.details.lighting_status
                 }
                 ControlTab::Ray | ControlTab::Camera => false,
@@ -527,20 +541,34 @@ impl ModelControlsPanel {
                 }
                 if let Binding::Scalar(scalar) = binding {
                     let value = scalar.read(&state, &details);
-                    let camera_domain = match scalar {
+                    let dynamic_domain = match scalar {
                         Scalar::Camera(field) => {
                             let next = field.range_and_step(details.camera_range);
                             (next != field.range_and_step(self.details.camera_range))
                                 .then_some(next)
                         }
+                        Scalar::Backdrop(field) => {
+                            let next = field.range(details.backdrop_scale.max(0.01));
+                            (next != field.range(self.details.backdrop_scale.max(0.01))).then_some(
+                                (
+                                    next,
+                                    if field == BackdropField::Exposure {
+                                        0.1
+                                    } else {
+                                        0.01
+                                    },
+                                ),
+                            )
+                        }
                         _ => None,
                     };
-                    if value == scalar.read(&self.state, &self.details) && camera_domain.is_none() {
+                    if value == scalar.read(&self.state, &self.details) && dynamic_domain.is_none()
+                    {
                         continue;
                     }
                     scene.with_widget_mut_preserving_structure(id, |w| {
                         if let Some(slider) = w.as_any_mut().downcast_mut::<Slider>() {
-                            if let Some(((min, max), step)) = camera_domain {
+                            if let Some(((min, max), step)) = dynamic_domain {
                                 slider.set_bounds(min, max);
                                 slider.set_step(Some(step));
                             }
@@ -549,7 +577,7 @@ impl ModelControlsPanel {
                         if let Some(number) = w.as_any_mut().downcast_mut::<InputNumber>()
                             && !number.has_unconfirmed_edit()
                         {
-                            if let Some(((min, max), step)) = camera_domain {
+                            if let Some(((min, max), step)) = dynamic_domain {
                                 number.set_bounds(Some(min.into()), Some(max.into()));
                                 number.set_step(step.into());
                             }
@@ -586,6 +614,50 @@ impl ModelControlsPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backdrop_controls_only_show_for_panorama_and_keep_numeric_widgets_on_edits() {
+        let (root, mut panel) = ModelControlsPanel::new();
+        let mut scene = UiScene::from_boxed(root);
+        let doc = Some(ExternalImageId::new());
+        let mut state = ModelControlState::default();
+        let mut details = ModelControlDetails {
+            backdrop_scale: 1.,
+            ..Default::default()
+        };
+        let count = |panel: &ModelControlsPanel| {
+            panel.bindings.iter().filter(|(_, b)| {
+            matches!(b, Binding::Scalar(Scalar::Backdrop(field)) if *field != BackdropField::Exposure)
+        }).count()
+        };
+        panel.sync_view(&mut scene, doc, state.clone(), details.clone());
+        assert!(
+            !panel
+                .bindings
+                .iter()
+                .any(|(_, b)| matches!(b, Binding::BackdropMode))
+        );
+        state.light = 10;
+        panel.sync_view(&mut scene, doc, state.clone(), details.clone());
+        assert!(
+            panel
+                .bindings
+                .iter()
+                .any(|(_, b)| matches!(b, Binding::BackdropMode))
+        );
+        assert_eq!(count(&panel), 0);
+        state.backdrop.mode = BackdropMode::Grounded;
+        panel.sync_view(&mut scene, doc, state.clone(), details.clone());
+        assert_eq!(count(&panel), 5);
+        let groups = panel.groups;
+        details.backdrop_scale = 3.;
+        state.backdrop.set(BackdropField::CenterX, 1., 3.);
+        panel.sync_view(&mut scene, doc, state.clone(), details.clone());
+        assert_eq!(panel.groups, groups);
+        state.backdrop.mode = BackdropMode::LightingOnly;
+        panel.sync_view(&mut scene, doc, state, details);
+        assert_eq!(count(&panel), 0);
+    }
 
     #[test]
     fn model_controls_retheme_mounted_and_new_pages_in_place() {

@@ -932,6 +932,78 @@ fn model_lighting_changes_rig_environment_and_surface_without_reloading_geometry
 }
 
 #[test]
+#[ignore = "requires WebGPU renderer and pixel readback"]
+fn model_hdr_backdrop_keeps_detail_and_projection_leaves_subject_unchanged() {
+    use crate::model_backdrop::{BackdropField, BackdropMode, BackdropSettings};
+    let context = context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let image = ExternalImageId::new();
+    let snapshot = mesh_snapshot(false);
+    let source = ModelPreviewSource::Mesh(&snapshot);
+    let mut preview = ModelPreview::default();
+    preview.set_ground(false);
+    let low = vec![[0.46, 0.29, 0.18]; 8];
+    let base = ModelEnvironment::prepare(4, 2, low.clone(), &|| false).unwrap();
+    let high: Vec<_> = (0..1024 * 512)
+        .map(|i| {
+            let x = i % 1024;
+            let y = i / 1024;
+            if (x / 5 + y / 4) % 2 == 0 {
+                [0.13, 0.9, 1.6]
+            } else {
+                [1.4, 0.21, 0.06]
+            }
+        })
+        .collect();
+    let visible =
+        ModelEnvironment::prepare_with_backdrop(4, 2, low, (1024, 512, &high), &|| false).unwrap();
+    preview.set_view_lighting(6, Some(base));
+    let (_, legacy) = pixels(&context, images, &mut preview, image, source, None);
+    let geometry = preview.resource_update_generation();
+    preview.set_view_lighting(6, Some(visible));
+    let (_, infinite) = pixels(&context, images, &mut preview, image, source, None);
+    assert!(changed(&legacy, &infinite) > 500);
+    let mut settings = BackdropSettings::default();
+    settings.mode = BackdropMode::Grounded;
+    assert!(settings.set(BackdropField::Exposure, -0.4, 1.));
+    preview.set_backdrop(settings);
+    let (_, grounded) = pixels(&context, images, &mut preview, image, source, None);
+    assert!(changed(&infinite, &grounded) > 500);
+    settings.mode = BackdropMode::LightingOnly;
+    preview.set_backdrop(settings);
+    let (_, hidden) = pixels(&context, images, &mut preview, image, source, None);
+    assert!(changed(&grounded, &hidden) > 500);
+    let center = ((EDGE * EDGE + EDGE) * 2) as usize;
+    for pixels in [&infinite, &grounded, &hidden] {
+        assert_eq!(legacy[center..center + 4], pixels[center..center + 4]);
+    }
+    assert_eq!(preview.resource_update_generation(), geometry);
+    preview.set_backdrop(BackdropSettings::default());
+    let (_, reset) = pixels(&context, images, &mut preview, image, source, None);
+    assert_eq!(reset, infinite);
+    if let Some(dir) = std::env::var_os("CELL_HDR_QA_IMAGES") {
+        let dir = std::path::PathBuf::from(dir);
+        for (name, rgba) in [
+            ("legacy", legacy),
+            ("infinite", infinite),
+            ("grounded", grounded),
+            ("only-lighting", hidden),
+        ] {
+            image::save_buffer(
+                dir.join(format!("{name}.png")),
+                &rgba,
+                EDGE,
+                EDGE,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires a real GPU"]
 fn queued_mesh_reuses_pixels_but_dropped_or_replaced_images_redraw() {
     let context = context();

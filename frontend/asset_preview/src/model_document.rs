@@ -381,6 +381,7 @@ impl ModelDocument {
 
     fn apply_settings(&mut self) {
         self.preview.set_stage(self.controls.stage_surface());
+        self.preview.set_backdrop(self.controls.backdrop);
         self.preview.set_exposure(2_f32.powf(self.exposure));
         // 棚拍底色只在最终显示时合成，独立于环境照明强度。
         self.preview.set_environment(Some(StudioEnvironment {

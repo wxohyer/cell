@@ -373,7 +373,15 @@ fn begin_drag(app: &mut CellEditor, prefab: db::AssetId) -> UiInputCollector {
 }
 
 fn begin_drag_sized(app: &mut CellEditor, prefab: db::AssetId, size: Vec2) -> UiInputCollector {
-    let source = with_browser(app, |browser| browser.entry_bounds(&entry(prefab))).unwrap();
+    begin_browser_entry_drag(app, entry(prefab), size)
+}
+
+fn begin_browser_entry_drag(
+    app: &mut CellEditor,
+    dragged: ProjectBrowserEntryRef,
+    size: Vec2,
+) -> UiInputCollector {
+    let source = with_browser(app, |browser| browser.entry_bounds(&dragged)).unwrap();
     let mut input = UiInputCollector::default();
     input.pointer_moved(center(source));
     input.primary_pressed();
@@ -386,7 +394,7 @@ fn begin_drag_sized(app: &mut CellEditor, prefab: db::AssetId, size: Vec2) -> Ui
     app.process_frame(moving, size);
     assert_eq!(
         with_browser(app, |browser| browser.drag_payload().to_vec()),
-        vec![entry(prefab)]
+        vec![dragged]
     );
     input
 }
@@ -1405,4 +1413,210 @@ fn engine_editor_switch_latency() {
             pump(&mut app);
         }
     }
+}
+
+#[test]
+fn v3_resource_move_drag_cut_and_saved_reopen() {
+    exercise_v3_resource_move(CUBE_GLB.to_vec(), "Cube.glb", true);
+}
+
+#[test]
+#[ignore = "requires the external R21 GLB; set CELL_V3_MOVE_TEST_ENGINE_GLB"]
+fn v3_resource_move_four_stroke_dependency_closure() {
+    let path = std::env::var_os("CELL_V3_MOVE_TEST_ENGINE_GLB").unwrap();
+    exercise_v3_resource_move(std::fs::read(path).unwrap(), "FourStroke.glb", false);
+}
+
+fn exercise_v3_resource_move(bytes: Vec<u8>, source_name: &str, pointer: bool) {
+    use crate::ui::blueprint_tests::{app, settle as settle_editor};
+    use eui_components::ProjectExplorerItemKind;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("Resource Move.cell");
+    let selection = || ProjectSelection::NativePath(path.to_str().unwrap().into());
+    let mut app = app(&temp);
+    let created = app.project_controller.create_project(selection());
+    settle_editor(&mut app, Some(created));
+
+    let child = |app: &CellEditor, parent: &str| {
+        app.project_controller
+            .model()
+            .items
+            .iter()
+            .find(|item| {
+                item.kind == ProjectExplorerItemKind::Folder
+                    && item.parent_key.as_deref() == Some(parent)
+            })
+            .unwrap()
+            .clone()
+    };
+    let root_id = app.project_controller.current_project_id().unwrap();
+    let root_key = eui_project::entry_key(&cell_project::ProjectEntryRef::Project { id: root_id });
+    let reference = |entry_key: &str| ProjectBrowserEntryRef {
+        source_id: "project".into(),
+        entry_key: entry_key.into(),
+    };
+    let location = |entry_key: &str| ProjectBrowserLocation {
+        source_id: "project".into(),
+        entry_key: entry_key.into(),
+    };
+    app.handle_explorer_action(
+        "project",
+        ProjectExplorerAction::CreateFolder {
+            parent_key: root_key.clone(),
+        },
+    );
+    settle_editor(&mut app, None);
+    let parent = child(&app, &root_key);
+    let (_, destination) = app
+        .project_controller
+        .scene_import_target(&reference(&parent.key))
+        .unwrap();
+    let imported = app.project_controller.scene_import_source_into(
+        crate::gltf_source::GltfSource::self_contained(bytes, source_name.into()),
+        Some(destination),
+    );
+    settle_editor(&mut app, Some(imported));
+    let prefab = app.project_controller.scene_selected_prefab().unwrap();
+    let source_folder = prefab_directory(&app, prefab);
+    show_directory(&mut app, &source_folder, ProjectBrowserViewMode::List);
+    settle_editor(&mut app, None);
+    app.handle_explorer_action(
+        "project",
+        ProjectExplorerAction::CreateFolder {
+            parent_key: source_folder.entry_key.clone(),
+        },
+    );
+    settle_editor(&mut app, None);
+    let empty = child(&app, &source_folder.entry_key);
+    show_directory(
+        &mut app,
+        &location(&parent.key),
+        ProjectBrowserViewMode::List,
+    );
+    settle_editor(&mut app, None);
+
+    let before = app.project_controller.current_catalog_for_test().unwrap();
+    let model = before
+        .assets
+        .values()
+        .find(|asset| asset.kind == db::AssetKind::Model)
+        .unwrap();
+    let model_id = model.id;
+    let import_leaf = before.assets[&prefab]
+        .path
+        .as_str()
+        .rsplit_once('/')
+        .unwrap()
+        .0
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let folder_ref = |path: &str| {
+        eui_project::entry_key(&cell_project::ProjectEntryRef::Folder {
+            path: db::AssetPath::new(path).unwrap(),
+        })
+    };
+    let moved_key = folder_ref(import_leaf);
+    let moved_empty_key = folder_ref(&format!("{import_leaf}/{}", empty.label));
+    let cut = reference(&model_id.to_string());
+
+    if pointer {
+        let root_point =
+            center(with_browser(&app, |view| view.entry_bounds(&reference(&root_key))).unwrap());
+        let mut drag =
+            begin_browser_entry_drag(&mut app, reference(&source_folder.entry_key), SIZE);
+        let release = release_frame(&mut app, &mut drag, root_point);
+        assert!(release.actions.iter().any(|action| matches!(&action.value,
+            UiActionValue::Text(value) if value == "browser_drop")));
+        app.process_frame(release, SIZE);
+    } else {
+        app.handle_browser_action(ProjectBrowserAction::Explorer {
+            source_id: "project".into(),
+            action: ProjectExplorerAction::DropEntries {
+                keys: vec![source_folder.entry_key.clone()],
+                destination_key: root_key.clone(),
+                copy: false,
+            },
+        });
+    }
+    settle_editor(&mut app, None);
+    let check = |app: &CellEditor, model_path: Option<&str>| {
+        let got = app.project_controller.current_catalog_for_test().unwrap();
+        assert_eq!(got.assets.len(), before.assets.len());
+        assert!(
+            !before.dependencies.is_empty(),
+            "imported model must exercise its companions"
+        );
+        assert_eq!(
+            got.dependencies
+                .iter()
+                .map(|edge| (
+                    edge.source,
+                    edge.target,
+                    edge.pinned_revision,
+                    edge.role.as_str()
+                ))
+                .collect::<std::collections::BTreeSet<_>>(),
+            before
+                .dependencies
+                .iter()
+                .map(|edge| (
+                    edge.source,
+                    edge.target,
+                    edge.pinned_revision,
+                    edge.role.as_str()
+                ))
+                .collect::<std::collections::BTreeSet<_>>(),
+        );
+        for (id, asset) in &before.assets {
+            let moved = &got.assets[id];
+            let default_path = asset.path.as_str().split_once('/').unwrap().1;
+            let expected = if *id == model_id {
+                model_path.unwrap_or(default_path)
+            } else {
+                default_path
+            };
+            assert_eq!(moved.path.as_str(), expected);
+            assert_eq!(moved.id, asset.id);
+            assert_eq!(moved.current_revision, asset.current_revision);
+        }
+        assert_eq!(child(app, &moved_key).key, moved_empty_key);
+        assert!(
+            !app.project_controller
+                .model()
+                .items
+                .iter()
+                .any(|item| item.key == source_folder.entry_key || item.key == empty.key)
+        );
+    };
+    show_directory(
+        &mut app,
+        &location(&moved_key),
+        ProjectBrowserViewMode::List,
+    );
+    settle_editor(&mut app, None);
+    check(&app, None);
+    let cut_outcome = app.project_controller.copy_entries(vec![cut], true);
+    assert!(cut_outcome.error_code.is_none(), "{cut_outcome:?}");
+    let paste = app
+        .project_controller
+        .paste_entries(Some(&reference(&parent.key)));
+    settle_editor(&mut app, Some(paste));
+    let model_leaf = model.path.as_str().rsplit('/').next().unwrap();
+    let pasted_path = format!("{}/{model_leaf}", parent.label);
+    check(&app, Some(&pasted_path));
+
+    let saved = app.project_controller.save_project();
+    settle_editor(&mut app, Some(saved));
+    let closed = app.project_controller.close_project();
+    settle_editor(&mut app, Some(closed));
+    let reopened = app.project_controller.open_project(selection());
+    settle_editor(&mut app, Some(reopened));
+    show_directory(
+        &mut app,
+        &location(&moved_key),
+        ProjectBrowserViewMode::List,
+    );
+    settle_editor(&mut app, None);
+    check(&app, Some(&pasted_path));
 }

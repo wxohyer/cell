@@ -32,6 +32,44 @@ pub(super) struct AudioInspector {
 }
 
 impl AudioInspector {
+    fn load(&mut self, controller: &super::ProjectController, scope: Option<AssetVersion>) {
+        if self.scope != scope {
+            self.requested = None;
+            self.scope = scope;
+            self.result = None;
+            self.attempts = 0;
+        }
+        if let Some(reply) = self.tasks.poll() {
+            let requested = self.requested.take();
+            if requested.is_some() && requested == scope {
+                match reply {
+                    Err(error) => self.result = Some(Err(error.to_string())),
+                    Ok(Err(error))
+                        if error.code() == ProjectSessionErrorCode::Busy
+                            && self.attempts < MAX_ATTEMPTS => {}
+                    Ok(result) => self.result = Some(result.map_err(|error| error.to_string())),
+                }
+            }
+        }
+        let Some(scope) = scope else {
+            return;
+        };
+        if self.result.is_none()
+            && !self.tasks.is_pending()
+            && !controller.has_pending_operation()
+            && let Some(session) = controller.audio_asset_session(scope)
+        {
+            match self.tasks.dispatch(move || read_audio(session, scope)) {
+                Ok(ProjectTaskDispatch::Pending) => {
+                    self.requested = Some(scope);
+                    self.attempts += 1;
+                }
+                Ok(ProjectTaskDispatch::Busy) => {}
+                Err(error) => self.result = Some(Err(error.to_string())),
+            }
+        }
+    }
+
     pub(super) fn set_completion_waker(&self, wake: eui_winit::HostWaker) {
         self.tasks.set_completion_waker(Some(wake));
     }
@@ -108,45 +146,76 @@ impl CellEditor {
             .audio_asset_version(entry.entry_key.parse().ok()?)
     }
 
+    pub(super) fn sync_effect_audio(&mut self) {
+        self.sync_effect_logic_preview();
+        if let Some(effect) = self.editor_documents.active_effect_mut() {
+            effect.set_soundtrack_cursor(None);
+        }
+        let track = self.editor_documents.active_effect().and_then(|effect| {
+            if self.application_run_ui.running() || !self.editor_area_visible() {
+                return None;
+            }
+            let asset = effect.particle_preview_asset()?;
+            let audio = asset.preview_audio?;
+            let scope = self.project_controller.audio_asset_version(audio.asset)?;
+            let seconds = effect.particle_phase() * f64::from(asset.duration_ticks)
+                / f64::from(asset.tick_rate);
+            let playing = effect.is_playing()
+                && self.declarative.runtime().scene().is_window_focused()
+                && (self.audio_preview.playing_effect(effect.viewport)
+                    || (!self.particle_workbench.logic.tasks.is_pending()
+                        && effect.soundtrack_ready()));
+            let loop_duration = effect
+                .particle_toolbar_state()
+                .looping
+                .then_some(f64::from(asset.duration_ticks) / f64::from(asset.tick_rate));
+            Some((scope, effect.viewport, seconds, playing, loop_duration))
+        });
+        let scope = track.map(|t| t.0);
+        let changed = self.effect_audio.scope != scope;
+        let loading = changed || self.effect_audio.result.is_none();
+        if changed || !track.is_some_and(|t| t.3) {
+            self.audio_preview.stop_effect(&self.audio_device);
+        }
+        self.effect_audio.load(&self.project_controller, scope);
+        if loading && let Some(Err(error)) = &self.effect_audio.result {
+            self.set_status_left(format!("特效音轨读取失败：{error}"));
+        }
+        let Some((scope, viewport, seconds, true, loop_duration)) = track else {
+            return;
+        };
+        let Some(Ok(info)) = &self.effect_audio.result else {
+            return;
+        };
+        let controller = &self.project_controller;
+        match self.audio_preview.sync_effect(
+            &self.audio_device,
+            viewport,
+            seconds,
+            loop_duration,
+            &info.clip,
+            || {
+                controller
+                    .audio_asset_session(scope)
+                    .ok_or("特效音轨来源已变化")?
+                    .authorize_asset_views(scope.project, &[scope.asset], scope.revision)
+                    .map_err(|error| error.to_string())
+            },
+        ) {
+            Ok(cursor) => {
+                if let Some(effect) = self.editor_documents.active_effect_mut() {
+                    effect.set_soundtrack_cursor(cursor);
+                }
+            }
+            Err(error) => self.set_status_left(format!("特效音轨播放失败：{error}")),
+        }
+    }
+
     pub(super) fn sync_audio_inspector(&mut self) {
         let scope = self.audio_asset_version();
         let inspector = &mut self.audio_inspector;
-        if inspector.scope != scope {
-            inspector.scope = scope;
-            inspector.result = None;
-            inspector.attempts = 0;
-        }
-        if let Some(reply) = inspector.tasks.poll() {
-            let requested = inspector.requested.take();
-            if requested == scope {
-                match reply {
-                    Err(error) => inspector.result = Some(Err(error.to_string())),
-                    Ok(Err(error))
-                        if error.code() == ProjectSessionErrorCode::Busy
-                            && inspector.attempts < MAX_ATTEMPTS => {}
-                    Ok(result) => {
-                        inspector.result = Some(result.map_err(|error| error.to_string()))
-                    }
-                }
-            }
-        }
-        let Some(scope) = scope else {
-            return;
-        };
-        if inspector.result.is_none()
-            && !inspector.tasks.is_pending()
-            && !self.project_controller.has_pending_operation()
-            && let Some(session) = self.project_controller.audio_asset_session(scope)
-        {
-            match inspector.tasks.dispatch(move || read_audio(session, scope)) {
-                Ok(ProjectTaskDispatch::Pending) => {
-                    inspector.requested = Some(scope);
-                    inspector.attempts += 1;
-                }
-                Ok(ProjectTaskDispatch::Busy) => {}
-                Err(error) => inspector.result = Some(Err(error.to_string())),
-            }
-        }
+        inspector.load(&self.project_controller, scope);
+        let Some(scope) = scope else { return };
         let (name, details) = match &inspector.result {
             Some(Ok(info)) => {
                 let meta = &info.clip.metadata;
@@ -251,6 +320,93 @@ mod tests {
     use math::Vec2;
 
     #[test]
+    #[ignore = "requires a disposable project copy, reference WAV and native sound device"]
+    fn soundtrack_device_continues_through_slow_frames() {
+        use crate::ui::scene_tests::particle_acceptance_tests::{pump, reopen_effect_project};
+        let path = std::path::PathBuf::from(std::env::var_os("CELL_QA_EFFECT_PROJECT").unwrap());
+        let id = std::env::var("CELL_QA_EFFECT_ID").unwrap().parse().unwrap();
+        let mut app = reopen_effect_project(&path, id);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        let (viewport, audio, duration) = loop {
+            pump(&mut app);
+            let effect = app.editor_documents.active_effect().unwrap();
+            if let Some(asset) = effect.particle_preview_asset() {
+                break (
+                    effect.viewport,
+                    asset.preview_audio.unwrap(),
+                    f64::from(asset.duration_ticks) / f64::from(asset.tick_rate),
+                );
+            }
+            assert!(std::time::Instant::now() < deadline);
+        };
+        app.audio_preview.stop_effect(&app.audio_device);
+        let scope = app
+            .project_controller
+            .audio_asset_version(audio.asset)
+            .unwrap();
+        let session = app.project_controller.audio_asset_session(scope).unwrap();
+        let info = pollster::block_on(read_audio(session.clone(), scope)).unwrap();
+        let meta = pollster::block_on(session.read_asset_metadata(
+            scope.project,
+            scope.asset,
+            scope.revision,
+        ))
+        .unwrap();
+        let blob = pollster::block_on(session.read_resource_blob(
+            ProjectResourceBlobRequest {
+                project: scope.project,
+                asset: scope.asset,
+                revision: meta.saved_revision.unwrap(),
+                role: "content".into(),
+                max_bytes: MAX_SOURCE_BYTES,
+                expected_project_revision: Some(scope.revision),
+            },
+            OperationContext::default().with_budget(MAX_SOURCE_BYTES),
+        ))
+        .unwrap();
+        let wav = std::fs::read(std::env::var_os("CELL_QA_WAV").unwrap()).unwrap();
+        assert!(blob.bytes == wav);
+        eprintln!(
+            "matched {} source bytes, {:?}",
+            wav.len(),
+            info.clip.metadata
+        );
+        assert!((duration - info.clip.metadata.duration_seconds).abs() < 1e-6);
+        let mut starts = 0;
+        let mut phase = 0.;
+        let mut elapsed = 0.;
+        let mut wraps = 0;
+        let start = std::time::Instant::now();
+        while start.elapsed().as_secs_f64() < duration + 0.6 {
+            let cursor = app
+                .audio_preview
+                .sync_effect(
+                    &app.audio_device,
+                    viewport,
+                    phase,
+                    Some(duration),
+                    &info.clip,
+                    || {
+                        starts += 1;
+                        Ok(())
+                    },
+                )
+                .unwrap()
+                .unwrap();
+            if cursor < phase {
+                wraps += 1;
+            }
+            elapsed += (cursor - phase).rem_euclid(duration);
+            phase = cursor;
+            std::thread::sleep(std::time::Duration::from_millis(127));
+        }
+        app.audio_preview.stop_effect(&app.audio_device);
+        eprintln!("device seconds {elapsed:.3}, starts {starts}, wraps {wraps}");
+        assert_eq!((starts, wraps), (1, 1));
+        assert!((elapsed - start.elapsed().as_secs_f64()).abs() < 0.35);
+    }
+
+    #[test]
     fn selected_audio_asset_installs_its_declarative_inspector() {
         let root = tempfile::tempdir().unwrap();
         let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
@@ -283,35 +439,16 @@ mod tests {
         bytes.extend(1600u32.to_le_bytes());
         bytes.resize(1644, 0);
 
-        use cell_id::{IdGeneratorExt, SystemIdGenerator};
-        let source = app.project_controller.automation_session().unwrap();
-        let session = source.document_session().unwrap();
-        let revision = session.current_revision().unwrap();
-        let command = cell_project::ProjectCommand::ImportDocumentResources {
-            resources: vec![cell_project::ProjectDocumentResourceImport {
-                asset: db::AssetImport {
-                    id: SystemIdGenerator.generate(),
-                    kind: db::AssetKind::Audio,
-                    path: db::AssetPath::new("Tone.wav").unwrap(),
-                    display_name: "Tone".into(),
-                    tags: Default::default(),
-                    message: "导入测试声音".into(),
+        let outcome = app.project_controller.import_selected_audio(
+            crate::image_file_picker::SelectedImages {
+                project,
+                destination: cell_project::ProjectEntryRef::Project { id: project },
+                files: vec![cell_project::ProjectImportFile {
+                    name: "Tone.wav".into(),
                     bytes,
-                },
-                revision: SystemIdGenerator.generate(),
-                blobs: Vec::new(),
-            }],
-        };
-        let receipt = pollster::block_on(session.execute_project_command(
-            revision,
-            SystemIdGenerator.generate(),
-            command,
-        ))
-        .unwrap();
-        let binding = app.project_controller.automation_generation();
-        let outcome = app
-            .project_controller
-            .consume_automation_result(project, binding, receipt);
+                }],
+            },
+        );
         super::super::blueprint_tests::settle(&mut app, Some(outcome));
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);

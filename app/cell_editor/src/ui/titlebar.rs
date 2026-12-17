@@ -846,6 +846,7 @@ impl CellEditor {
                                 !v.hide_curves,
                                 !v.hide_forces,
                                 !v.hide_anchors,
+                                v.show_fire_grid,
                                 tb.white_background,
                             ]);
                             options

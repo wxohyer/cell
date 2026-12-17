@@ -18,12 +18,23 @@ pub struct FireSimulationDefinition {
     pub anchor: LocalId,
     pub grid: FireGrid,
     pub flame: FireFlame,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_ramp: Option<FireColorRamp>,
     pub smoke: FireSmoke,
     pub motion: FireMotion,
     pub fuel: FireFuel,
     pub lighting: FireLighting,
     pub rendering: FireRendering,
     pub objects: Vec<FireObject>,
+}
+
+/// Whole-volume transition in linear light, expressed in effect ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FireColorRamp {
+    pub window: [u32; 2],
+    pub color: [f32; 3],
+    pub brightness: f32,
 }
 
 impl FireSimulationDefinition {
@@ -141,6 +152,12 @@ pub struct FireObject {
     pub name: String,
     pub enabled: bool,
     pub kind: FireObjectKind,
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub motion: Option<FirePathMotion>,
 }
 
 impl FireObject {
@@ -150,6 +167,7 @@ impl FireObject {
             name: name.into(),
             enabled: true,
             kind,
+            motion: None,
         }
     }
 }
@@ -165,6 +183,9 @@ pub enum FireObjectKind {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FireEmitter {
+    /// Half-open effect ticks for a stationary continuous source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emission_window: Option<[u32; 2]>,
     /// 烟火局部坐标，Y 向上。
     pub position: [f32; 3],
     /// XYZ 欧拉角，单位为度。
@@ -318,4 +339,16 @@ impl FireSimulationDefinition {
             }
         }
     }
+}
+
+/// Continuous sphere, disk or translating collider driven by a shared curve in the simulation's local frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirePathMotion {
+    pub path: LocalId,
+    pub window: [u32; 2],
+    pub end_scale: f32,
+    /// Uniform time samples of normalized arc distance, e.g. from a model clip.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub progress: Vec<f32>,
 }

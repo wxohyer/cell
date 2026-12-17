@@ -146,6 +146,7 @@ fn fire_temporal_profile_presented_domains() {
             frame.fire.push(FireDraw {
                 system: LocalId::new(format!("temporal-{i}")).unwrap(),
                 definition: definition.clone(),
+                path_sampler: Default::default(),
                 seed: 3,
                 cycle: 0,
                 request_generation: 0,

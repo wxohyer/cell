@@ -981,6 +981,28 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
             .count()
     };
     assert!(differences(&initial, &mixed) > 10, "可见的实时烟火");
+
+    // 只改变辅助显示，在同一暂停步验证网格、总开关与关闭后的原图。
+    preview.guides = true;
+    let guides = preview_pixels::<384>(&context, images, id, &mut preview);
+    let grid = ParticleVisibilityFilter {
+        show_fire_grid: true,
+        ..Default::default()
+    };
+    preview.set_visibility_and_selection(grid, ParticleSelection::Global);
+    let gridded = preview_pixels::<384>(&context, images, id, &mut preview);
+    let changed = differences(&guides, &gridded);
+    assert!(changed > 100, "活动烟火体素网格变化 {changed} 像素");
+    preview.guides = false;
+    let hidden = campfire_pixels(&context, images, id, &mut preview);
+    assert!(differences(&mixed, &hidden) < 5);
+    preview.set_visibility_and_selection(Default::default(), ParticleSelection::Global);
+    preview.guides = true;
+    let restored = preview_pixels::<384>(&context, images, id, &mut preview);
+    assert!(differences(&guides, &restored) < 5);
+    assert!(!preview.fire.needs_present(&clock));
+    preview.guides = false;
+
     for index in 0..3 {
         let mut filter = ParticleVisibilityFilter::default();
         let key = ParticleSelection::System(index).key(&asset);
@@ -1101,6 +1123,7 @@ fn author_preview_renders_fire_particles_and_water_together() {
     let water = ops::add_system(&mut asset, ops::SystemTemplate::FluidSystem).unwrap();
     let water_anchor = LocalId::new("test-basin").unwrap();
     asset.anchors.push(EffectAnchor {
+        display_name: None,
         id: water_anchor.clone(),
         preview_transform: EffectTransform {
             translation: [0.75, -0.4, 0.2],
@@ -1664,4 +1687,55 @@ fn reference_clip_repaints_and_rewinds_at_fixed_simulation_time() {
             > 100
     );
     assert!(start == draw(0.));
+}
+
+#[test]
+fn soundtrack_clock_tracks_slow_frames_without_resetting_simulation() {
+    let mut preview = EffectPreview::default();
+    let mut clock = cell_3d::runtime::PlaybackGroup::new(8.).unwrap();
+    clock.playing = true;
+    let generation = clock.sample().request_generation;
+    for seconds in [0., 0.156, 3.91, 4.1, 4.1, 7.98, 0.03, 0.42] {
+        preview.soundtrack_cursor = Some(seconds);
+        preview.playback.encoded = true;
+        preview.presented(true, &mut clock).unwrap();
+        assert!((clock.phase_seconds() - seconds).abs() < 1e-6);
+        assert_eq!(clock.sample().request_generation, generation);
+        assert!(!preview.presented(true, &mut clock).unwrap());
+    }
+    assert!((clock.time_seconds() - 8.42).abs() < 1e-6);
+    preview.suspend_presentation();
+    assert!(preview.soundtrack_cursor.is_none());
+}
+
+#[test]
+fn local_behavior_seek_and_wrap_use_the_same_controls_without_changing_author() {
+    let asset = mixed_effect();
+    let mut view = EffectPreview::default();
+    view.install_builtin_program(&asset).unwrap();
+    let mut colors = Vec::new();
+    for color in [[0., 0.5, 1.], [1., 0.25, 0.]] {
+        let mut controls = EffectControls::default();
+        controls
+            .set_fire_simulation_flame_color(&asset, &asset.systems[1].id, color)
+            .unwrap();
+        colors.push(controls);
+    }
+    view.set_behavior_samples(Some(colors.into()));
+    let first = TimeSample::from_ticks(0., 0).unwrap();
+    let next = TimeSample::from_ticks(2., 1).unwrap();
+    view.sample_at_phase(next, 1. / 60.).unwrap();
+    assert_eq!(view.frame.fire[0].definition.flame.color, [1., 0.25, 0.]);
+    view.sample_at_phase(first, 0.).unwrap();
+    assert_eq!(view.frame.fire[0].definition.flame.color, [0., 0.5, 1.]);
+    let wrapped = TimeSample::from_ticks(f64::from(asset.duration_ticks) + 2., 2).unwrap();
+    view.sample_at_phase(wrapped, 1. / 60.).unwrap();
+    assert_eq!(view.frame.fire[0].definition.flame.color, [1., 0.25, 0.]);
+    assert_eq!(view.asset(), Some(&asset));
+    view.set_behavior_samples(None);
+    view.sample_at_phase(wrapped, 1. / 60.).unwrap();
+    assert_eq!(
+        view.frame.fire[0].definition.flame.color,
+        asset.systems[1].fire().unwrap().flame.color
+    );
 }

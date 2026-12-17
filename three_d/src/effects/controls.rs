@@ -9,6 +9,11 @@ use std::{
     sync::Arc,
 };
 
+mod fire;
+mod particle_properties;
+pub use fire::{FireEmitterProperty, FireSimulationProperty};
+pub use particle_properties::EmitterProperty;
+
 // 16 fractional bits, so a whole 60 s emitter window at 4096/s fits well
 // within both u64 and the exact integer range of f64.
 const ONE: u64 = 1 << 16;
@@ -31,17 +36,73 @@ pub struct ParticleSystemControl {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FireSimulationControl {
+    pub heat_rate: Option<f32>,
+    pub opacity: Option<f32>,
+    pub temperature: Option<f32>,
+    pub soot_glow: Option<f32>,
+    pub scattering: Option<f32>,
+    pub shadow_density: Option<f32>,
+    pub smoke_weight: Option<f32>,
+    pub damping: Option<f32>,
+    pub fuel_enabled: Option<bool>,
+    pub ignition_heat: Option<f32>,
+    pub burn_rate: Option<f32>,
+    pub illuminate_scene: Option<bool>,
     pub enabled: Option<bool>,
     pub wind: Option<EffectWind>,
     pub buoyancy: Option<f32>,
     pub vorticity: Option<f32>,
+    pub flame_color: Option<[f32; 3]>,
+    pub smoke_color: Option<[f32; 3]>,
+    pub brightness: Option<f32>,
+    pub lifespan: Option<f32>,
+    pub cooling: Option<f32>,
+    pub expansion_rate: Option<f32>,
+    pub smoke_rate: Option<f32>,
+    pub smoke_density: Option<f32>,
     pub dissipation: Option<f32>,
     pub intensity: Option<f32>,
     pub reset_generation: u64,
 }
 
+impl FireSimulationControl {
+    pub(super) fn has_definition_overrides(&self) -> bool {
+        self.buoyancy.is_some()
+            || self.vorticity.is_some()
+            || self.heat_rate.is_some()
+            || self.opacity.is_some()
+            || self.temperature.is_some()
+            || self.soot_glow.is_some()
+            || self.scattering.is_some()
+            || self.shadow_density.is_some()
+            || self.smoke_weight.is_some()
+            || self.damping.is_some()
+            || self.fuel_enabled.is_some()
+            || self.ignition_heat.is_some()
+            || self.burn_rate.is_some()
+            || self.illuminate_scene.is_some()
+            || self.dissipation.is_some()
+            || self.intensity.is_some()
+            || self.flame_color.is_some()
+            || self.smoke_color.is_some()
+            || self.brightness.is_some()
+            || self.lifespan.is_some()
+            || self.cooling.is_some()
+            || self.expansion_rate.is_some()
+            || self.smoke_rate.is_some()
+            || self.smoke_density.is_some()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FireEmitterControl {
+    /// Normalized arc distance. Independent of the source's velocity and time window.
+    pub path_progress: Option<f32>,
+    pub position: Option<[f32; 3]>,
+    pub rotation: Option<[f32; 3]>,
+    pub radius: Option<f32>,
+    pub size: Option<[f32; 3]>,
+    pub flame_rate: Option<f32>,
     pub enabled: Option<bool>,
     pub temperature: Option<f32>,
     pub fuel_rate: Option<f32>,
@@ -61,6 +122,7 @@ pub struct EmitterOverrideFlags {
     pub speed: bool,
     pub velocity: bool,
     pub lifetime: bool,
+    pub properties: bool,
 }
 
 impl EmitterOverrideFlags {
@@ -72,12 +134,14 @@ impl EmitterOverrideFlags {
             || self.speed
             || self.velocity
             || self.lifetime
+            || self.properties
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EffectControls {
     pub stopped: bool,
+    particle_properties: BTreeMap<LocalId, particle_properties::ParticleOverrides>,
     anchors: BTreeMap<LocalId, EffectTransform>,
     pub(super) sizes: BTreeMap<LocalId, f64>,
     pub(super) size_overrides: BTreeMap<LocalId, f64>,
@@ -285,6 +349,7 @@ impl EffectControls {
                 Arc::make_mut(history).overridden = false;
             }
         }
+        self.particle_properties.remove(id);
         self.sizes.remove(id);
         self.size_overrides.remove(id);
         self.tints.remove(id);
@@ -388,6 +453,7 @@ impl EffectControls {
             speed: self.speeds.contains_key(id),
             velocity: self.velocities.contains_key(id),
             lifetime: self.lifetimes.contains_key(id),
+            properties: self.particle_properties.contains_key(id),
         }
     }
 
@@ -471,7 +537,139 @@ impl EffectControls {
             value.is_finite() && (0.0..=20.0).contains(&value),
             "fire simulation vorticity",
         )?;
-        self.fire_simulations.entry(id.clone()).or_default().vorticity = Some(value as f32);
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .vorticity = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_flame_color(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: [f64; 3],
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require(
+            value.iter().all(|v| (0.0..=1.0).contains(v)),
+            "fire simulation flame color",
+        )?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .flame_color = Some(value.map(|v| v as f32));
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_smoke_color(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: [f64; 3],
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require(
+            value.iter().all(|v| (0.0..=1.0).contains(v)),
+            "fire simulation smoke color",
+        )?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .smoke_color = Some(value.map(|v| v as f32));
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_brightness(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require((0.0..=20.0).contains(&value), "fire simulation brightness")?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .brightness = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_lifespan(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require((0.01..=5.0).contains(&value), "fire simulation lifespan")?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .lifespan = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_cooling(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require((0.0..=20.0).contains(&value), "fire simulation cooling")?;
+        self.fire_simulations.entry(id.clone()).or_default().cooling = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_expansion_rate(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require(
+            (0.0..=20.0).contains(&value),
+            "fire simulation expansion rate",
+        )?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .expansion_rate = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_smoke_rate(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require((0.0..=20.0).contains(&value), "fire simulation smoke rate")?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .smoke_rate = Some(value as f32);
+        Ok(())
+    }
+
+    pub fn set_fire_simulation_smoke_density(
+        &mut self,
+        asset: &EffectAsset,
+        id: &LocalId,
+        value: f64,
+    ) -> AssetResult<()> {
+        Self::require_fire_sim(asset, id)?;
+        require(
+            (0.0..=20.0).contains(&value),
+            "fire simulation smoke density",
+        )?;
+        self.fire_simulations
+            .entry(id.clone())
+            .or_default()
+            .smoke_density = Some(value as f32);
         Ok(())
     }
 
@@ -536,10 +734,13 @@ impl EffectControls {
         enabled: bool,
     ) -> AssetResult<()> {
         Self::require_fire_emitter(asset, system, object)?;
-        self.fire_emitters
-            .entry((system.clone(), object.clone()))
-            .or_default()
-            .enabled = Some(enabled);
+        let key = (system.clone(), object.clone());
+        let mut candidate = self.fire_emitters.get(&key).cloned().unwrap_or_default();
+        candidate.enabled = Some(enabled);
+        if enabled {
+            self.validate_emitter_candidate(asset, &key, &candidate)?;
+        }
+        self.fire_emitters.insert(key, candidate);
         Ok(())
     }
 
@@ -600,6 +801,31 @@ impl EffectControls {
         Ok(())
     }
 
+    /// Override the path pose without changing the author curve or emission gate.
+    pub fn set_fire_emitter_path_progress(
+        &mut self,
+        asset: &EffectAsset,
+        system: &LocalId,
+        object: &LocalId,
+        value: f32,
+    ) -> AssetResult<()> {
+        require((0.0..=1.0).contains(&value), "fire emitter path progress")?;
+        let source = asset
+            .systems
+            .iter()
+            .find(|s| &s.id == system)
+            .and_then(|s| s.fire())
+            .and_then(|fire| fire.objects.iter().find(|o| &o.id == object))
+            .filter(|o| matches!(o.kind, FireObjectKind::Emitter(_)))
+            .ok_or(AssetError::Invalid("unknown fire emitter"))?;
+        require(source.motion.is_some(), "发射器未绑定运动路径")?;
+        self.fire_emitters
+            .entry((system.clone(), object.clone()))
+            .or_default()
+            .path_progress = Some(value);
+        Ok(())
+    }
+
     pub fn set_fire_emitter_velocity(
         &mut self,
         asset: &EffectAsset,
@@ -625,13 +851,7 @@ impl EffectControls {
         system: &LocalId,
         object: &LocalId,
     ) -> AssetResult<()> {
-        Self::require_fire_emitter(asset, system, object)?;
-        let entry = self
-            .fire_emitters
-            .entry((system.clone(), object.clone()))
-            .or_default();
-        entry.enabled = Some(true);
-        Ok(())
+        self.set_fire_emitter_enabled(asset, system, object, true)
     }
 
     pub fn extinguish_fire_emitter(
@@ -640,13 +860,7 @@ impl EffectControls {
         system: &LocalId,
         object: &LocalId,
     ) -> AssetResult<()> {
-        Self::require_fire_emitter(asset, system, object)?;
-        let entry = self
-            .fire_emitters
-            .entry((system.clone(), object.clone()))
-            .or_default();
-        entry.enabled = Some(false);
-        Ok(())
+        self.set_fire_emitter_enabled(asset, system, object, false)
     }
 
     pub fn burst_fire_emitter_fuel(
@@ -683,18 +897,15 @@ impl EffectControls {
         object: &LocalId,
     ) -> AssetResult<()> {
         Self::require_fire_emitter(asset, system, object)?;
-        self.fire_emitters.remove(&(system.clone(), object.clone()));
+        let key = (system.clone(), object.clone());
+        self.validate_emitter_candidate(asset, &key, &FireEmitterControl::default())?;
+        self.fire_emitters.remove(&key);
         Ok(())
     }
 
     pub fn is_fire_simulation_overridden(&self, id: &LocalId) -> bool {
         self.fire_simulations.get(id).is_some_and(|c| {
-            c.enabled.is_some()
-                || c.wind.is_some()
-                || c.buoyancy.is_some()
-                || c.vorticity.is_some()
-                || c.dissipation.is_some()
-                || c.intensity.is_some()
+            c.enabled.is_some() || c.wind.is_some() || c.has_definition_overrides()
         })
     }
 
@@ -704,9 +915,15 @@ impl EffectControls {
             .is_some_and(|c| {
                 c.enabled.is_some()
                     || c.temperature.is_some()
+                    || c.position.is_some()
+                    || c.rotation.is_some()
+                    || c.radius.is_some()
+                    || c.size.is_some()
+                    || c.flame_rate.is_some()
                     || c.fuel_rate.is_some()
                     || c.smoke_rate.is_some()
                     || c.velocity.is_some()
+                    || c.path_progress.is_some()
                     || c.burst_generation > 0
             })
     }
@@ -1194,6 +1411,67 @@ mod tests {
         c.clear_fire_emitter_overrides(&a, system, emitter).unwrap();
         assert!(!active(&c, 30.));
         assert!(!fire.fuel.enabled);
+    }
+
+    #[test]
+    fn fire_shading_and_motion_controls_are_independent_and_reversible() {
+        use crate::effects::ops::{SystemTemplate, add_system};
+        let mut asset = periodic();
+        let index = add_system(&mut asset, SystemTemplate::FireSimulation).unwrap();
+        let id = &asset.systems[index].id;
+        let program = asset.compile().unwrap();
+        let instance = EffectInstance::default();
+        let evaluate = |controls: &EffectControls| {
+            program
+                .evaluate_controlled(sample(10.), &instance, controls)
+                .unwrap()
+                .fire[0]
+                .definition
+                .clone()
+        };
+        let mut c = EffectControls::default();
+        let base = evaluate(&c);
+        assert!(
+            c.set_fire_simulation_flame_color(&asset, id, [0., f64::NAN, 0.])
+                .is_err()
+        );
+        assert!(
+            c.set_fire_simulation_smoke_color(&asset, id, [0., 1.01, 0.])
+                .is_err()
+        );
+        assert!(c.set_fire_simulation_lifespan(&asset, id, 0.).is_err());
+        assert!(
+            c.set_fire_simulation_smoke_density(&asset, id, 20.01)
+                .is_err()
+        );
+        assert!(!c.is_fire_simulation_overridden(id));
+
+        c.set_fire_simulation_flame_color(&asset, id, [0., 0.5, 1.])
+            .unwrap();
+        assert!(c.is_fire_simulation_overridden(id));
+        assert_eq!(evaluate(&c).flame.color, [0., 0.5, 1.]);
+        c.set_fire_simulation_smoke_color(&asset, id, [1., 0., 0.5])
+            .unwrap();
+        c.set_fire_simulation_brightness(&asset, id, 7.).unwrap();
+        c.set_fire_simulation_intensity(&asset, id, 3.).unwrap();
+        c.set_fire_simulation_cooling(&asset, id, 4.).unwrap();
+        c.set_fire_simulation_lifespan(&asset, id, 5.).unwrap();
+        c.set_fire_simulation_smoke_density(&asset, id, 20.)
+            .unwrap();
+        c.set_fire_simulation_expansion_rate(&asset, id, 2.)
+            .unwrap();
+        c.set_fire_simulation_smoke_rate(&asset, id, 6.).unwrap();
+        let live = evaluate(&c);
+        assert_eq!(live.smoke.color, [1., 0., 0.5]);
+        assert_eq!(live.flame.brightness, 7.);
+        assert_eq!(live.lighting.intensity, 3.);
+        assert_eq!(live.flame.cooling, 4.);
+        assert_eq!(live.flame.lifespan, 5.);
+        assert_eq!(live.smoke.density, 20.);
+        assert_eq!(live.flame.expansion_rate, 2.);
+        assert_eq!(live.flame.smoke_rate, 6.);
+        c.clear_fire_simulation_overrides(&asset, id).unwrap();
+        assert_eq!(evaluate(&c), base);
     }
 
     #[test]

@@ -197,7 +197,12 @@ impl BindingList {
             };
             scene.with_widget_mut_preserving_structure(id, |w| {
                 let cb = w.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
-                let label = if object.enabled {
+                let incompatible = matches!(self.kind, BindingKind::Collider)
+                    && object.motion.is_some()
+                    && matches!(target, ForceEmitter::Particle(_));
+                let label = if incompatible {
+                    format!("{}（移动碰撞体仅支持烟火）", object.name)
+                } else if object.enabled {
                     object.name.clone()
                 } else {
                     format!("{}（已停用）", object.name)
@@ -206,7 +211,7 @@ impl BindingList {
                     cb.set_label(label);
                 }
                 cb.set_checked(checked);
-                cb.set_enabled(supported && inspector.is_writable());
+                cb.set_enabled(supported && (!incompatible || checked) && inspector.is_writable());
             });
         }
     }

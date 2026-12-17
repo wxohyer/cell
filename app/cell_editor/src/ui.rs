@@ -101,6 +101,7 @@ mod debug_inspection;
 mod debugger;
 #[path = "ui/debugger_host.rs"]
 mod debugger_host;
+mod effect_logic_preview;
 #[path = "ui/effects.rs"]
 mod effects;
 #[path = "ui/audio_inspector.rs"]
@@ -461,6 +462,7 @@ pub struct CellEditor {
     audio_device: crate::audio_device::SharedAudioDevice,
     audio_preview: crate::audio_preview::AudioPreview,
     audio_inspector: audio_inspector::AudioInspector,
+    effect_audio: audio_inspector::AudioInspector,
     #[cfg(target_arch = "wasm32")]
     project_import_picker: crate::project_import_picker::ProjectImportPicker,
     #[cfg(target_arch = "wasm32")]

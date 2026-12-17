@@ -391,6 +391,7 @@ fn model_preview_placement_is_optional_validated_and_round_trips() {
     assert!(effect.validate().is_err());
     effect.resources[0].preview_transform = None;
     effect.resources.push(EffectResource {
+        display_name: None,
         id: crate::asset::LocalId::new("reference").unwrap(),
         kind: ResourceKind::Model,
         source: EffectResourceSource::Alias {
@@ -429,6 +430,7 @@ fn model_preview_animation_is_exact_optional_and_excluded_from_runtime() {
     assert!(effect.validate().is_err());
     effect.resources[0].preview_animation = None;
     effect.resources.push(EffectResource {
+        display_name: None,
         id: LocalId::new("reference").unwrap(),
         kind: ResourceKind::Model,
         source: EffectResourceSource::Alias {
@@ -676,6 +678,7 @@ fn delete_resource_guards_both_surface_slots() {
     let mut effect = asset();
     let model = LocalId::new("reference").unwrap();
     effect.resources.push(EffectResource {
+        display_name: None,
         id: model.clone(),
         kind: ResourceKind::Model,
         source: EffectResourceSource::Alias {

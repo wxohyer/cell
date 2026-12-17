@@ -131,7 +131,11 @@ impl ParticleTimelineWidget {
                 for (i, s) in a.surfaces.iter().enumerate() {
                     rows.push(TimelineTrack {
                         key: format!("surface:{}", s.id.as_str()),
-                        label: s.id.as_str().to_owned(),
+                        label: s
+                            .display_name
+                            .as_deref()
+                            .unwrap_or(s.id.as_str())
+                            .to_owned(),
                         kind: TrackKind::Surface,
                         window: s.window,
                         bursts: Vec::new(),
@@ -142,7 +146,11 @@ impl ParticleTimelineWidget {
                 for (i, v) in a.volumes.iter().enumerate() {
                     rows.push(TimelineTrack {
                         key: format!("volume:{}", v.id.as_str()),
-                        label: v.id.as_str().to_owned(),
+                        label: v
+                            .display_name
+                            .as_deref()
+                            .unwrap_or(v.id.as_str())
+                            .to_owned(),
                         kind: TrackKind::Volume,
                         window: [0, a.duration_ticks],
                         bursts: Vec::new(),

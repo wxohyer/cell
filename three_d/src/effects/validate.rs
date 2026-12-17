@@ -129,6 +129,23 @@ impl EffectAsset {
             if let Some(fire) = system.fire() {
                 self.anchor(&fire.anchor)?;
                 fire.validate()?;
+                if let Some(ramp) = fire.color_ramp {
+                    self.window(ramp.window)?;
+                }
+                for object in &fire.objects {
+                    if let FireObjectKind::Emitter(e) = &object.kind
+                        && let Some(w) = e.emission_window
+                    {
+                        self.window(w)?;
+                    }
+                    if let Some(motion) = &object.motion {
+                        self.window(motion.window)?;
+                        require(
+                            self.paths.iter().any(|p| p.id == motion.path),
+                            "missing fire motion path",
+                        )?;
+                    }
+                }
                 if let Some(projected) = self.fire_with_forces(&system.id, fire) {
                     projected.validate()?;
                 }
@@ -139,9 +156,51 @@ impl EffectAsset {
         ids(self.paths.iter().map(|v| &v.id))?;
         ids(self.emitters().map(|v| &v.id))?;
         self.validate_collider_bindings()?;
+        for object in &self.colliders {
+            object.validate_motion()?;
+            if let Some(motion) = &object.motion {
+                self.window(motion.window)?;
+                require(
+                    self.paths.iter().any(|p| p.id == motion.path),
+                    "missing collider motion path",
+                )?;
+                require(
+                    !self.collider_bindings.iter().any(|b| {
+                        b.collider == object.id
+                            && b.emitters
+                                .iter()
+                                .any(|e| matches!(e, ForceEmitter::Particle(_)))
+                    }),
+                    "运动碰撞体仅支持烟火发射器",
+                )?;
+            }
+        }
+        require(
+            self.force_fields.iter().all(|f| f.object.motion.is_none()),
+            "unexpected fire path",
+        )?;
         self.validate_collision_groups()?;
         ids(self.surfaces.iter().map(|v| &v.id))?;
         ids(self.volumes.iter().map(|v| &v.id))?;
+        for name in self
+            .resources
+            .iter()
+            .map(|r| &r.display_name)
+            .chain(self.anchors.iter().map(|a| &a.display_name))
+            .chain(self.paths.iter().map(|p| &p.display_name))
+            .chain(self.emitters().map(|e| &e.display_name))
+            .chain(self.surfaces.iter().map(|s| &s.display_name))
+            .chain(self.volumes.iter().map(|v| &v.display_name))
+            .flatten()
+        {
+            require(crate::asset::text_valid(name, 128), "特效对象名称无效")?;
+        }
+        if let Some(audio) = self.preview_audio {
+            require(
+                audio.revision.is_none(),
+                "effect preview audio follows the project sound asset",
+            )?;
+        }
         for r in &self.resources {
             if let Some(animation) = r.preview_animation {
                 require(
@@ -235,7 +294,8 @@ impl EffectAsset {
                     && e.lifetime_ticks[1] <= 3600.min(self.duration_ticks),
                 "effect lifetime",
             )?;
-            let mut burst_count = 0usize;
+            // A dormant emitter can receive runtime bursts. Its frozen asset has
+            // no author attachment, so admission cannot depend on a graph binding.
             for (i, b) in e.bursts.iter().enumerate() {
                 require(
                     b.tick >= e.window[0]
@@ -244,12 +304,7 @@ impl EffectAsset {
                         && (i == 0 || b.tick > e.bursts[i - 1].tick),
                     "effect burst",
                 )?;
-                burst_count += b.count as usize;
             }
-            require(
-                e.rate_per_second > 0 || burst_count > 0,
-                "empty effect emitter",
-            )?;
             candidates += particle_bound(e, self.duration_ticks, self.play_mode);
             if self.play_mode == PlayMode::Once {
                 let n =
@@ -442,4 +497,62 @@ pub(super) fn particle_bound_at_rate(
         .max()
         .unwrap_or(0);
     rate + bursts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{effects::ops::ParticlePreset, runtime::TimeSample};
+
+    #[test]
+    fn dormant_emitter_accepts_runtime_bursts_with_the_same_stationary_appearance() {
+        let mut asset = ParticlePreset::Fountain.build("runtime burst");
+        let emitter = asset.emitter_mut(0).unwrap();
+        emitter.rate_per_second = 0;
+        emitter.bursts = vec![Burst { tick: 24, count: 1 }];
+        emitter.lifetime_ticks = [19; 2];
+        emitter.motion = Motion::Ballistic {
+            speed: [0.; 2],
+            cone_degrees: 0.,
+            acceleration: [0.; 3],
+        };
+        let authored = asset.compile().unwrap();
+        asset.emitter_mut(0).unwrap().bursts.clear();
+        let dormant = asset.compile().unwrap();
+        let instance = EffectInstance::default();
+        let time = |tick| TimeSample::from_ticks(tick, 1).unwrap();
+        assert!(
+            dormant
+                .evaluate(time(24.), &instance)
+                .unwrap()
+                .particles
+                .is_empty()
+        );
+
+        let mut controls = EffectControls::default();
+        controls
+            .emitter_burst(&asset, &asset.emitter(0).unwrap().id, time(24.), 1)
+            .unwrap();
+        for tick in 23..=43 {
+            let at = time(f64::from(tick));
+            let expected = authored.evaluate(at, &instance).unwrap().particles;
+            let actual = dormant
+                .evaluate_controlled(at, &instance, &controls)
+                .unwrap()
+                .particles;
+            assert_eq!(actual.len(), expected.len());
+            for (live, reference) in actual.iter().zip(expected) {
+                assert_eq!(live.position, reference.position);
+                assert_eq!(live.size, reference.size);
+                assert_eq!(live.color, reference.color);
+                assert_eq!(live.output, reference.output);
+            }
+        }
+        asset
+            .emitter_mut(0)
+            .unwrap()
+            .bursts
+            .push(Burst { tick: 24, count: 0 });
+        assert!(asset.validate().is_err());
+    }
 }

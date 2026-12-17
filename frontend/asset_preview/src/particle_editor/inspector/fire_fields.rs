@@ -44,7 +44,7 @@ macro_rules! fire_fields {
                 }
             }
 
-            pub(super) fn write(self, d: &mut EffectAsset, selection: &ParticleSelection, $a: usize, value: f64) -> Option<()> {
+            fn assign(self, d: &mut EffectAsset, selection: &ParticleSelection, $a: usize, value: f64) -> Option<()> {
                 match self {
                     $( Self::$system => {
                         let ParticleSelection::System(system) = *selection else {return None};
@@ -100,6 +100,7 @@ fire_fields! { s, a;
     Rotation: Emitter(e) => e.rotation[a],
     Size: Emitter(e) => e.size[a],
     Radius: Emitter(e) => e.radius,
+    EmissionWindow: Emitter(FireEmitter { burst_mode: false, emission_window: Some(window), .. }) => window[a],
     Flame: Emitter(e) => e.emission.flame,
     Heat: Emitter(e) => e.emission.heat,
     Smoke: Emitter(e) => e.emission.smoke,
@@ -137,4 +138,99 @@ pub(super) fn fire_mut(
         .get_mut(index)
         .and_then(|s| s.fire_mut())
         .ok_or_else(|| "请先选择烟火模拟".into())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RampField {
+    Start,
+    End,
+    Color(usize),
+    Brightness,
+}
+
+impl RampField {
+    pub(super) fn read(self, asset: &EffectAsset, selected: &ParticleSelection) -> Option<f64> {
+        let ParticleSelection::System(i) = *selected else {
+            return None;
+        };
+        let ramp = asset.systems.get(i)?.fire()?.color_ramp.as_ref()?;
+        Some(match self {
+            Self::Start => ramp.window[0].into(),
+            Self::End => ramp.window[1].into(),
+            Self::Color(axis) => ramp.color[axis].into(),
+            Self::Brightness => ramp.brightness.into(),
+        })
+    }
+
+    pub(super) fn write(
+        self,
+        asset: &mut EffectAsset,
+        selected: &ParticleSelection,
+        value: f64,
+    ) -> Result<bool, String> {
+        let ParticleSelection::System(i) = *selected else {
+            return Ok(false);
+        };
+        let Some(ramp) = asset
+            .systems
+            .get_mut(i)
+            .and_then(|s| s.fire_mut()?.color_ramp.as_mut())
+        else {
+            return Ok(false);
+        };
+        match self {
+            Self::Start | Self::End => {
+                return write_window(
+                    &mut ramp.window,
+                    usize::from(self == Self::End),
+                    value,
+                    asset.duration_ticks,
+                );
+            }
+            Self::Color(axis) => ramp.color[axis] = value as f32,
+            Self::Brightness => ramp.brightness = value as f32,
+        }
+        Ok(true)
+    }
+}
+
+fn write_window(
+    window: &mut [u32; 2],
+    axis: usize,
+    value: f64,
+    duration_ticks: u32,
+) -> Result<bool, String> {
+    let mut next = *window;
+    next[axis] = value as u32;
+    if next[0] >= next[1] || next[1] > duration_ticks {
+        return Err(format!(
+            "起点须早于终点，时间不能超出 {duration_ticks} tick。"
+        ));
+    }
+    let changed = *window != next;
+    *window = next;
+    Ok(changed)
+}
+
+impl FireField {
+    pub(super) fn write(
+        self,
+        asset: &mut EffectAsset,
+        selected: &ParticleSelection,
+        axis: usize,
+        value: f64,
+    ) -> Result<bool, String> {
+        if self == Self::EmissionWindow {
+            let (Some(start), Some(end)) =
+                (self.read(asset, selected, 0), self.read(asset, selected, 1))
+            else {
+                return Ok(false);
+            };
+            let mut window = [start as u32, end as u32];
+            if !write_window(&mut window, axis, value, asset.duration_ticks)? {
+                return Ok(false);
+            }
+        }
+        Ok(self.assign(asset, selected, axis, value).is_some())
+    }
 }

@@ -156,6 +156,16 @@ impl EffectDocument {
         }
     }
 
+    pub fn set_behavior_samples(
+        &mut self,
+        samples: Option<std::sync::Arc<[cell_3d::effects::EffectControls]>>,
+    ) {
+        if self.preview.set_behavior_samples(samples) {
+            self.sample();
+            self.feedback = true;
+        }
+    }
+
     pub fn particle_preview_asset(&self) -> Option<&EffectAsset> {
         self.preview.asset()
     }
@@ -172,6 +182,15 @@ impl EffectDocument {
             .orbit
             .camera(size)
             .map_err(|error| error.to_string())
+    }
+
+    /// 使用视口最近一次求值的相位确定交互枢轴。
+    pub fn particle_transform_pose(
+        &self,
+        target: &ParticleTransformTarget,
+        asset: &EffectAsset,
+    ) -> Option<(EffectTransform, Affine3d)> {
+        target.preview_pose(asset, self.preview.sampled_phase())
     }
 
     /// Object mode uses the scene viewport's local-axis translation handles.
@@ -254,6 +273,23 @@ impl EffectDocument {
 
     pub fn set_particle_transform_feedback(&mut self, message: String) {
         self.particle_transform_feedback = Some(message);
+    }
+
+    /// Wait for the first rendered field before handing playback to the audio clock.
+    pub fn soundtrack_ready(&self) -> bool {
+        !self.simulation_pending() && self.preview.fire.ready_for_audio()
+    }
+
+    pub fn simulation_pending(&self) -> bool {
+        self.preview.fluid_pending()
+            || self
+                .clock
+                .as_ref()
+                .is_some_and(|clock| self.preview.fire.needs_present(clock))
+    }
+
+    pub fn set_soundtrack_cursor(&mut self, seconds: Option<f64>) {
+        self.preview.soundtrack_cursor = seconds.filter(|t| t.is_finite() && *t >= 0.);
     }
 
     pub fn particle_phase(&self) -> f64 {
@@ -787,7 +823,11 @@ impl EffectDocument {
             return;
         }
         if let Some(c) = &mut self.clock
-            && let Err(e) = c.advance(f64::from(dt.max(0.)))
+            && let Err(e) = c.advance(
+                self.preview
+                    .soundtrack_delta(c)
+                    .unwrap_or(f64::from(dt.max(0.))),
+            )
         {
             c.playing = false;
             self.error = Some(e.to_string());
@@ -960,14 +1000,7 @@ impl EffectDocument {
     }
 
     pub fn feedback_pending(&self) -> bool {
-        self.feedback
-            || (self.active
-                && self.error.is_none()
-                && (self.preview.fluid_pending()
-                    || self
-                        .clock
-                        .as_ref()
-                        .is_some_and(|clock| self.preview.fire.needs_present(clock))))
+        self.feedback || (self.active && self.error.is_none() && self.simulation_pending())
     }
 
     pub fn flush_feedback(&mut self, _ui: &mut DeclarativeUi) {
@@ -1466,6 +1499,7 @@ mod tests {
             anchors: Vec::new(),
             paths: Vec::new(),
             wind: Default::default(),
+            preview_audio: None,
             systems: Vec::new(),
             surfaces: Vec::new(),
             volumes: Vec::new(),

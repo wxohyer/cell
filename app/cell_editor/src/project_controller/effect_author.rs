@@ -686,10 +686,10 @@ impl ProjectController {
             (
                 ProjectEntryRef::Asset { id },
                 ProjectEntryKind::Asset {
-                    asset_kind: kind @ (AssetKind::Model | AssetKind::Texture),
+                    asset_kind: kind @ (AssetKind::Model | AssetKind::Texture | AssetKind::Audio),
                 },
             ) => Ok((id, kind, item.display_name)),
-            _ => Err(crate::scene_ui::status("请选择项目模型或贴图")),
+            _ => Err(crate::scene_ui::status("请选择项目模型、贴图或声音")),
         }
     }
 }

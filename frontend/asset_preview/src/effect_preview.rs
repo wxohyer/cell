@@ -84,10 +84,12 @@ pub struct EffectPreview {
     deferred: bool,
     candidate_key: Option<(crate::effect_author_inspector::EffectAuthorVersion, u64)>,
     pub(super) builtin_author: Option<crate::effect_author_inspector::EffectAuthorVersion>,
+    behavior: Option<Arc<[EffectControls]>>,
     sampled: Option<(TimeSample, f64, usize)>,
     visibility: ParticleVisibilityFilter,
     selected: ParticleSelection,
     playback: SimulationPlayback,
+    pub(super) soundtrack_cursor: Option<f64>,
     pub(super) fire: FireEffectPreview,
     frozen: bool,
     #[cfg(test)]
@@ -125,6 +127,7 @@ struct PreviewGpu {
     effects: EffectRenderer,
     fluid: render::fluid_scene::SceneFluidRenderer,
     runtime_fire: render::fire_scene::SceneFireRenderer,
+    fire_lighting: render::fire_scene::FirePreviewLighting,
 }
 impl Default for EffectPreview {
     fn default() -> Self {
@@ -158,10 +161,12 @@ impl Default for EffectPreview {
             deferred: false,
             candidate_key: None,
             builtin_author: None,
+            behavior: None,
             sampled: None,
             visibility: ParticleVisibilityFilter::default(),
             selected: ParticleSelection::Global,
             playback: Default::default(),
+            soundtrack_cursor: None,
             fire: FireEffectPreview::default(),
             frozen: false,
             #[cfg(test)]
@@ -257,9 +262,17 @@ impl EffectPreview {
                 .candidate_key
                 .is_some_and(|(current, _)| current == version)
     }
+    pub(super) fn sampled_phase(&self) -> f64 {
+        self.sampled.map_or(0., |(_, phase, _)| phase)
+    }
+
     pub(super) fn frame_selection(&mut self, size: Vec2) -> Result<(), StaticRenderError> {
+        let phase = self.sampled_phase();
         let bounds = self
-            .asset()
+            .spatial_draft
+            .as_ref()
+            .or(self.program.as_ref())
+            .map(EffectProgram::asset)
             .and_then(|asset| {
                 if let ParticleSelection::Resource(i) = self.selected {
                     let index = self
@@ -289,13 +302,19 @@ impl EffectPreview {
                         .emitters
                         .iter()
                         .filter_map(|e| {
-                            ParticleTransformTarget::Emitter(e.id.clone())
-                                .focus_bounds(asset, self.bounds)
+                            ParticleTransformTarget::Emitter(e.id.clone()).focus_bounds(
+                                asset,
+                                self.bounds,
+                                phase,
+                            )
                         })
                         .reduce(union);
                 }
-                ParticleTransformTarget::selected(asset, &self.selected)?
-                    .focus_bounds(asset, self.bounds)
+                ParticleTransformTarget::selected(asset, &self.selected)?.focus_bounds(
+                    asset,
+                    self.bounds,
+                    phase,
+                )
             })
             .or(self.bounds);
         self.orbit.fit(bounds, size)?;
@@ -764,6 +783,16 @@ impl EffectPreview {
         self.candidate_key = Some(key);
         Ok(())
     }
+    pub(super) fn set_behavior_samples(&mut self, samples: Option<Arc<[EffectControls]>>) -> bool {
+        if self.behavior.is_none() && samples.is_none() {
+            return false;
+        }
+        self.behavior = samples;
+        self.sampled = None;
+        self.fire.restart_playback();
+        true
+    }
+
     pub fn sample(&mut self, time: TimeSample) -> Result<usize, String> {
         self.sample_at_phase(time, time.seconds())
     }
@@ -788,9 +817,23 @@ impl EffectPreview {
         {
             self.sample_evaluations += 1;
         }
-        let mut frame = program
-            .evaluate(time, &EffectInstance::default())
+        let mut frame = if let Some(controls) = self
+            .behavior
+            .as_ref()
+            .and_then(|samples| samples.get((phase * 60. + 1e-7).floor() as usize))
+        {
+            // Each cached run begins at local zero. Burst timestamps and rate
+            // histories must sample that same origin after a natural wrap.
+            let local = TimeSample::from_ticks(
+                phase * f64::from(program.asset().tick_rate),
+                time.request_generation,
+            )
             .map_err(|e| e.to_string())?;
+            program.evaluate_controlled(local, &EffectInstance::default(), controls)
+        } else {
+            program.evaluate(time, &EffectInstance::default())
+        }
+        .map_err(|e| e.to_string())?;
         self.visibility
             .filter_frame(&mut frame, &self.selected, program.asset());
         let count = frame.particles.len();
@@ -819,7 +862,18 @@ impl EffectPreview {
         self.gpu.as_ref()?.fluid.warning()
     }
 
+    // Consume mixer time without calling seek: seek would invalidate the
+    // simulation generation and reset continuous emitters on every frame.
+    pub(super) fn soundtrack_delta(&self, clock: &cell_3d::runtime::PlaybackGroup) -> Option<f64> {
+        let mut delta = self.soundtrack_cursor? - clock.phase_seconds();
+        if clock.looping && delta < -clock.duration_seconds() * 0.5 {
+            delta += clock.duration_seconds();
+        }
+        Some(delta.max(0.) / clock.speed)
+    }
+
     pub(super) fn suspend_presentation(&mut self) {
+        self.soundtrack_cursor = None;
         self.playback = Default::default();
         self.fire.suspend();
         if let Some(gpu) = &mut self.gpu {
@@ -841,13 +895,25 @@ impl EffectPreview {
             return Ok(false);
         }
         let now = Instant::now();
-        let running = foreground && clock.playing && !replaying && !self.fire.needs_present(clock);
-        let advance = self.playback.step_due(now, running);
-        if advance {
-            clock.advance(1. / 60.).map_err(|e| e.to_string())?;
+        let playing = foreground && clock.playing;
+        let audio = self.soundtrack_delta(clock).filter(|_| playing);
+        let running = playing && audio.is_none() && !replaying && !self.fire.needs_present(clock);
+        let step = self.playback.step_due(now, running);
+        let elapsed = audio.unwrap_or(if step { 1. / 60. } else { 0. });
+        if elapsed > 0. {
+            clock.advance(elapsed).map_err(|e| e.to_string())?;
         }
-        let fire_changed = self.fire.presented(now, foreground, clock)?;
-        Ok(advance || fire_changed || replaying)
+        let fire_changed = self.fire.presented(
+            now,
+            foreground,
+            clock,
+            audio.is_some(),
+            self.spatial_draft
+                .as_ref()
+                .or(self.program.as_ref())
+                .zip(self.behavior.as_deref()),
+        )?;
+        Ok(elapsed > 0. || fire_changed || replaying)
     }
 
     pub fn suspend_gpu_preparation(&mut self) {
@@ -875,13 +941,14 @@ impl EffectPreview {
             return None;
         }
         let program = self.spatial_draft.as_ref().or(self.program.as_ref())?;
-        crate::particle_editor::collider_wire::pick_collider_wire(
+        crate::particle_editor::collider_wire::pick_collider_wire_at_phase(
             program.asset(),
             &self.selected,
             &self.visibility,
             self.orbit.camera(size).ok()?,
             size,
             position,
+            self.sampled_phase(),
         )
     }
 
@@ -991,9 +1058,12 @@ impl EffectPreview {
                 effects,
                 fluid: Default::default(),
                 runtime_fire: Default::default(),
+                fire_lighting: Default::default(),
             });
         }
         let (palette, clear) = self.prepare_viewport();
+        let phase = self.sampled_phase();
+        let program = self.spatial_draft.as_ref().or(self.program.as_ref());
         let gpu = self.gpu.as_mut().unwrap();
         if !self.references.is_empty() {
             if self.references_dirty {
@@ -1034,8 +1104,34 @@ impl EffectPreview {
         }
         gpu.view.set_viewport_palette(Some(palette));
         let raw = size * frame.scale_factor;
-        self.fire.prepare(frame.context)?;
+        self.fire
+            .prepare(frame.context, self.guides && self.visibility.show_fire_grid)?;
         gpu.view.set_raster_quality(self.fire.quality());
+        // Keep a stable studio rig through prewarm, rewinds and dark intervals.
+        let lit = self.reference_poses.iter().any(|p| p.visible) && self.fire.lights_references();
+        if !gpu
+            .scene
+            .set_studio_environment_with_budget(
+                &mut gpu.view,
+                lit.then_some(render::three_d::StudioEnvironment {
+                    intensity: 1.45,
+                    ..Default::default()
+                }),
+                frame.resources,
+            )
+            .map_err(|e| e.to_string())?
+        {
+            self.deferred = true;
+            return Ok(());
+        }
+        gpu.view.set_shading(if lit {
+            ShadingSettings {
+                mode: ShadingMode::MaterialPreview,
+                ..Default::default()
+            }
+        } else {
+            ShadingSettings::default()
+        });
         let down = if self.fire.is_active() || (self.frozen && !self.frame.fire.is_empty()) {
             (MAX_SIZE[0] / raw.x.max(1.))
                 .min(MAX_SIZE[1] / raw.y.max(1.))
@@ -1063,6 +1159,13 @@ impl EffectPreview {
             });
         }
         let gizmo = self.gizmo_pose.and_then(|(pose, parent)| {
+            let (pose, parent) = if let ParticleSelection::Collider(_) = self.selected {
+                let asset = program?.asset();
+                ParticleTransformTarget::selected(asset, &self.selected)?
+                    .preview_pose(asset, phase)?
+            } else {
+                (pose, parent)
+            };
             let transform = cell_3d::document::SceneTransform {
                 translation: pose.translation,
                 rotation: pose.rotation,
@@ -1072,19 +1175,14 @@ impl EffectPreview {
         });
         let move_mesh = gizmo.as_ref().map(|gizmo| gizmo.mesh(palette));
         let transforms = std::collections::BTreeMap::new();
-        let curve_mesh = Self::curve_mesh(
-            self.curve_gizmo.as_ref(),
-            self.spatial_draft.as_ref().or(self.program.as_ref()),
-            camera,
-            size,
-        );
+        let curve_mesh = Self::curve_mesh(self.curve_gizmo.as_ref(), program, camera, size);
         // Draw object wires first. Preserve the complete active tool even at the
         // overlay budget, and never submit an incomplete triangle.
         let mut overlay = GizmoMesh::default();
         if self.guides
-            && let Some(program) = self.spatial_draft.as_ref().or(self.program.as_ref())
+            && let Some(program) = program
         {
-            crate::particle_editor::collider_wire::append_collider_wire(
+            crate::particle_editor::collider_wire::append_collider_wire_at_phase(
                 &mut overlay,
                 program.asset(),
                 &self.selected,
@@ -1092,6 +1190,7 @@ impl EffectPreview {
                 camera,
                 size,
                 palette,
+                phase,
             );
         }
         if let Some(mut handles) = curve_mesh.or(move_mesh) {
@@ -1238,6 +1337,13 @@ impl EffectPreview {
                 self.fire.quality(),
             )?
         } else {
+            gpu.fire_lighting.prepare(
+                frame.context,
+                frame.encoder,
+                camera,
+                &mut gpu.view,
+                self.fire.lighting_fields(),
+            )?;
             false
         };
         let mut overlay_error = None;

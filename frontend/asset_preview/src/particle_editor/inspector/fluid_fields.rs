@@ -290,7 +290,11 @@ impl FluidPanel {
         );
         options(
             self.anchor,
-            asset.anchors.iter().map(|a| a.id.as_str().into()).collect(),
+            asset
+                .anchors
+                .iter()
+                .map(|a| a.display_name.as_deref().unwrap_or(a.id.as_str()).into())
+                .collect(),
             asset.anchors.iter().position(|a| a.id == f.anchor),
         );
     }

@@ -1,8 +1,8 @@
 //! Scene、Prefab 和运行视图共用的烟火呈现状态。只消费已接受的机械帧，
 //! 只有收到该次呈现回执后才允许提交求解器命令。
-use super::build_scene_with_ignition;
 use super::collisions::{CollisionHistory, SceneBodies};
 use super::lighting::{LightPacker, PackedLights};
+use super::{FirePathBindings, build_scene_with_paths};
 use crate::{
     RenderContext,
     effects::EffectRenderInput,
@@ -17,6 +17,9 @@ use cell_fire::engine::scattering::transport::{MAX_MEDIA, SmokeTransport};
 use cell_fire::library::fire_simulation::{FIXED_DT, FireSimulation};
 use cell_fire::library::scene_volume_renderer::joint::JointVolumeRenderer;
 use std::sync::Arc;
+
+mod path_progress;
+use path_progress::ProgressHistory;
 
 mod particles;
 pub use particles::ParticleProjection;
@@ -33,6 +36,8 @@ struct Layer {
     instance: u64,
     draw: FireDraw,
     scene: FireSimulation,
+    paths: FirePathBindings,
+    progress: ProgressHistory,
     gpu: FirePreview,
     lights: Option<PackedLights>,
     bodies: Arc<SceneBodies>,
@@ -94,8 +99,10 @@ impl FireRayBudget {
 /// Dynamic simulation/emitter parameter changes hot-update the live field in place
 /// without rebuilding the sparse voxel grid. Grid topology, seed or emitter membership changes rebuild the field.
 fn same_field(a: &FireDraw, b: &FireDraw) -> bool {
-    std::sync::Arc::ptr_eq(&a.definition, &b.definition)
-        || (a.definition.grid == b.definition.grid && a.definition.same_emitter_set(&b.definition))
+    a.path_sampler.same_paths(&b.path_sampler)
+        && (std::sync::Arc::ptr_eq(&a.definition, &b.definition)
+            || (a.definition.grid == b.definition.grid
+                && a.definition.same_emitter_set(&b.definition)))
 }
 
 /// Per-field fixed-step origin. Only a presentation receipt can rebase an
@@ -164,14 +171,16 @@ impl Layer {
         if self.rewind() {
             self.gpu.reset(&mut self.scene).map_err(|e| e.to_string())?;
             // Reset clears pending bursts. Recreate their initial state on every replay.
-            self.scene = build_scene_with_ignition(
+            (self.scene, self.paths) = build_scene_with_paths(
                 &self.draw.definition,
                 self.draw.seed,
                 true,
                 self.draw.local_wind,
+                &self.draw.path_sampler,
             )?;
             self.collisions = CollisionHistory::default();
             self.flow.reset_history();
+            self.progress = ProgressHistory::default();
             self.run = None;
             self.step = 0;
         }
@@ -186,12 +195,26 @@ impl Layer {
                 .step(&self.bodies, self.draw.local_to_world, self.scene.grid(), 0);
         }
         for _ in 0..count {
-            let boundaries = self.collisions.step(
+            let (sampler, previous) = self.progress.interval(&self.draw, &target, self.step);
+            self.paths.configure_between(
+                &mut self.scene,
+                sampler,
+                Some(u64::from(self.step)),
+                true,
+                previous,
+            )?;
+            let mut boundaries = self.collisions.step(
                 &self.bodies,
                 self.draw.local_to_world,
                 self.scene.grid(),
                 target.step - self.step,
             );
+            self.paths.append_boundaries(
+                &self.draw.path_sampler,
+                Some(u64::from(self.step)),
+                self.scene.grid(),
+                &mut boundaries,
+            )?;
             self.gpu
                 .step_with(&mut self.scene, |scene, solver| {
                     scene.update_with_boundaries(FIXED_DT, solver, &boundaries)
@@ -201,6 +224,7 @@ impl Layer {
             self.flow
                 .step(&self.gpu, &self.draw, target.ticks, self.step);
         }
+        self.progress.record(&self.draw, &target, self.step);
         // Even the final step must be drawn once if a seek ended on a paused frame.
         let readback = self.flow.capture(&self.gpu);
         Ok(count != 0 || readback)
@@ -318,11 +342,12 @@ impl SceneFireRenderer {
                 }) {
                     self.layers.swap_remove(i)
                 } else {
-                    let scene = build_scene_with_ignition(
+                    let (scene, paths) = build_scene_with_paths(
                         &draw.definition,
                         draw.seed,
                         true,
                         draw.local_wind,
+                        &draw.path_sampler,
                     )?;
                     let gpu = FirePreview::new(
                         context.device(),
@@ -335,6 +360,8 @@ impl SceneFireRenderer {
                         instance,
                         draw: draw.clone(),
                         scene,
+                        paths,
+                        progress: ProgressHistory::default(),
                         gpu,
                         lights: None,
                         bodies: self.bodies.clone(),
@@ -348,16 +375,25 @@ impl SceneFireRenderer {
                 if draw.local_wind != layer.draw.local_wind
                     || layer.draw.definition.objects != draw.definition.objects
                 {
-                    let updated = build_scene_with_ignition(
+                    let (updated, paths) = build_scene_with_paths(
                         &draw.definition,
                         draw.seed,
                         true,
                         draw.local_wind,
+                        &draw.path_sampler,
                     )?;
                     layer
                         .scene
                         .restore_preview_configuration(&updated.preview_configuration())
                         .map_err(|e| e.to_string())?;
+                    paths.trigger_new_bursts(&layer.paths, &mut layer.scene)?;
+                    layer.paths = paths;
+                    layer.paths.configure_step(
+                        &mut layer.scene,
+                        &draw.path_sampler,
+                        Some(u64::from(layer.step.saturating_sub(1))),
+                        true,
+                    )?;
                 }
                 if layer.draw.definition.lighting != draw.definition.lighting
                     || layer.draw.definition.smoke != draw.definition.smoke
@@ -397,7 +433,7 @@ impl SceneFireRenderer {
         }
         // A non-luminous grid still receives directional and neighbouring fire light.
         let emits = |layer: &Layer| {
-            let light = layer.draw.definition.lighting;
+            let light = layer.scene.options().lighting;
             light.illuminate_scene
                 && light.intensity > 0.
                 && layer.draw.tint[3] > 0.
@@ -427,7 +463,7 @@ impl SceneFireRenderer {
                 layer.step != 0
                     && !layer.rewind()
                     && layer.draw.tint[3] > 0.
-                    && layer.draw.definition.smoke.density > 0.
+                    && layer.scene.options().smoke.density > 0.
             });
             for layer in &mut self.layers {
                 let draw = &layer.draw;
@@ -438,7 +474,7 @@ impl SceneFireRenderer {
                     .smoke_slot()
                     .filter(|_| draw.definition.smoke.shadow_density > 0.);
                 let slot = caster_slot.filter(|_| has_fire_light);
-                let receives = draw.definition.smoke.density > 0.;
+                let receives = layer.scene.options().smoke.density > 0.;
                 let mut own_batch = None;
                 let mut medium = 0;
                 // Surface shadows have their own admission and slot numbering.
@@ -476,7 +512,18 @@ impl SceneFireRenderer {
                         let lights = layer
                             .lights
                             .get_or_insert_with(|| PackedLights::new(context.device()));
-                        let batch = packer.encode(context, encoder, lights, sums, camera, draw)?;
+                        let batch = packer.pack(
+                            context,
+                            encoder,
+                            lights,
+                            sums,
+                            camera,
+                            super::lighting::LightSource {
+                                local_to_world: draw.local_to_world,
+                                tint: draw.tint,
+                                intensity: layer.scene.options().lighting.intensity,
+                            },
+                        )?;
                         own_batch = Some(view.gpu_light_batches.len());
                         view.gpu_light_batches.push(batch);
                     }

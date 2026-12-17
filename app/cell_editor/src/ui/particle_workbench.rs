@@ -38,6 +38,7 @@ const PARTICLE_TIMELINE_PAGE: &str = "particle-timeline";
 const PARTICLE_CURVES_PAGE: &str = "particle-curves";
 
 pub(super) struct ParticleWorkbenchDock {
+    pub(super) logic: super::effect_logic_preview::LogicPreview,
     hierarchy: ParticleHierarchyPanel,
     pub(super) resource_drop_rows: Vec<(&'static str, String, math::Rect)>,
     inspector: ParticleInspector,
@@ -165,6 +166,7 @@ impl ParticleWorkbenchDock {
             .with_movable(false);
 
         Self {
+            logic: Default::default(),
             hierarchy,
             resource_drop_rows: Vec::new(),
             inspector,
@@ -475,6 +477,11 @@ impl CellEditor {
             self.particle_workbench.handle_press = false;
             self.set_particle_workbench_context(false);
             self.set_particle_inspector_context(false);
+            if self.particle_workbench.hierarchy_attached {
+                self.particle_workbench
+                    .hierarchy
+                    .dismiss_context(self.declarative.runtime_mut().scene_mut());
+            }
             self.set_particle_hierarchy_context(false);
             if self.particle_workbench.active_asset.take().is_some() {
                 self.park_particle_panel();
@@ -681,6 +688,7 @@ impl CellEditor {
             Some((g.context, kinds))
         });
         let hierarchy = &mut self.particle_workbench.hierarchy;
+        hierarchy.sync_source(scene, &self.particle_workbench.inspector);
         hierarchy.sync(scene, asset_ref, selected, visibility, writable);
         hierarchy.sync_fire_controls(scene, fire_state);
         hierarchy.set_blueprint_drop_geometry(
@@ -910,8 +918,8 @@ impl CellEditor {
                 return Err("该力场没有可旋转的姿态".into());
             }
         }
-        let (transform, parent) = target
-            .pose(baseline)
+        let (transform, parent) = effect
+            .particle_transform_pose(&target, baseline)
             .ok_or("所选对象没有可编辑的空间位置")?;
         let size = self
             .particle_viewport_size(lease.owner)
@@ -1622,14 +1630,22 @@ impl CellEditor {
                     let emitter = effect.emitter(i).ok_or("粒子发射器已不存在")?;
                     (
                         scene_editor::effect_emitter_ref(asset, &emitter.id),
-                        emitter.id.as_str().to_owned(),
+                        emitter
+                            .display_name
+                            .as_deref()
+                            .unwrap_or(emitter.id.as_str())
+                            .to_owned(),
                     )
                 }
                 asset_preview::particle_editor::ParticleSelection::Anchor(i) => {
                     let anchor = effect.anchors.get(i).ok_or("特效锚点已不存在")?;
                     (
                         scene_editor::effect_anchor_ref(asset, &anchor.id),
-                        anchor.id.as_str().to_owned(),
+                        anchor
+                            .display_name
+                            .as_deref()
+                            .unwrap_or(anchor.id.as_str())
+                            .to_owned(),
                     )
                 }
                 asset_preview::particle_editor::ParticleSelection::System(i) => {
@@ -1846,6 +1862,31 @@ impl CellEditor {
                 ParticleHierarchyAction::ShowAll => {
                     self.particle_workbench.visibility.show_all_objects();
                 }
+                ParticleHierarchyAction::ClearAudio if visual => {
+                    self.set_effect_audio(None);
+                }
+                ParticleHierarchyAction::RenameNode(target, name) if visual => {
+                    self.particle_workbench.inspector.rename_hierarchy_node(
+                        &mut self.declarative,
+                        target,
+                        &name,
+                    );
+                }
+                ParticleHierarchyAction::DeleteNode(target) if visual => {
+                    self.particle_workbench
+                        .inspector
+                        .delete_hierarchy_node(&mut self.declarative, target);
+                }
+                ParticleHierarchyAction::AddEmitterTo(target) if visual => {
+                    let inspector = &mut self.particle_workbench.inspector;
+                    inspector.set_selected(&mut self.declarative, target);
+                    inspector.add_emitter(&mut self.declarative);
+                }
+                ParticleHierarchyAction::AddFireObjectTo(target, kind) if visual => {
+                    let inspector = &mut self.particle_workbench.inspector;
+                    inspector.set_selected(&mut self.declarative, target);
+                    inspector.add_fire_object(&mut self.declarative, kind);
+                }
                 ParticleHierarchyAction::AddSystem(template) if visual => {
                     self.particle_workbench
                         .inspector
@@ -1895,7 +1936,12 @@ impl CellEditor {
                     }
                     return true;
                 }
-                ParticleHierarchyAction::AddSystem(_)
+                ParticleHierarchyAction::ClearAudio
+                | ParticleHierarchyAction::RenameNode(..)
+                | ParticleHierarchyAction::DeleteNode(_)
+                | ParticleHierarchyAction::AddEmitterTo(_)
+                | ParticleHierarchyAction::AddFireObjectTo(..)
+                | ParticleHierarchyAction::AddSystem(_)
                 | ParticleHierarchyAction::AddFireObject(_)
                 | ParticleHierarchyAction::AddEmitter
                 | ParticleHierarchyAction::CreateCollider(_)
@@ -2020,6 +2066,7 @@ impl CellEditor {
                 Curves => &mut v.hide_curves,
                 Forces => &mut v.hide_forces,
                 Anchors => &mut v.hide_anchors,
+                FireGrid => &mut v.show_fire_grid,
                 _ => unreachable!(),
             };
             *flag = !*flag;
@@ -2147,6 +2194,23 @@ impl CellEditor {
             .collect()
     }
 
+    fn set_effect_audio(&mut self, audio: Option<cell_3d::asset::AssetRef>) {
+        let inspector = &mut self.particle_workbench.inspector;
+        let Some((version, lease, current)) = inspector.spatial_edit_source() else {
+            return;
+        };
+        if current.preview_audio == audio {
+            return;
+        }
+        let mut definition = current.clone();
+        definition.preview_audio = audio;
+        match inspector.submit_spatial_edit(&mut self.declarative, version, lease, &definition) {
+            Ok(Some(decision)) => self.dispatch_particle_author_decision(version.asset, decision),
+            Ok(None) => (),
+            Err(error) => self.apply_editor_warning(error),
+        }
+    }
+
     pub(super) fn handle_particle_resource_drop(
         &mut self,
         source_id: String,
@@ -2169,7 +2233,7 @@ impl CellEditor {
             });
         let (Some((folder, _, _)), "project", [key]) = (row, source_id.as_str(), keys.as_slice())
         else {
-            self.apply_editor_warning("请将单个项目模型或贴图拖入当前特效的资源槽");
+            self.apply_editor_warning("请将单个项目模型、贴图或声音拖入当前特效的资源槽");
             return;
         };
         let entry = eui_components::ProjectBrowserEntryRef {
@@ -2184,6 +2248,13 @@ impl CellEditor {
             }
         };
         let kind = match kind {
+            db::AssetKind::Audio if matches!(folder, "view" | "group:resources") => {
+                self.set_effect_audio(Some(cell_3d::asset::AssetRef {
+                    asset,
+                    revision: None,
+                }));
+                return;
+            }
             db::AssetKind::Model if folder != "group:textures" => ResourceKind::Model,
             db::AssetKind::Texture if matches!(folder, "group:textures" | "group:resources") => {
                 ResourceKind::Texture
@@ -2223,6 +2294,7 @@ impl CellEditor {
             definition.resources.iter().map(|r| &r.id),
         );
         definition.resources.push(EffectResource {
+            display_name: None,
             id,
             kind,
             source,

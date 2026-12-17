@@ -73,7 +73,15 @@ fn host_operation_label(op: blueprint::HostOperation) -> &'static str {
         EffectSetFireSimulationBuoyancy => "设置热浮力 · Set Buoyancy",
         EffectSetFireSimulationVorticity => "设置涡度扰动 · Set Vorticity",
         EffectSetFireSimulationDissipation => "设置烟雾消散 · Set Dissipation",
-        EffectSetFireSimulationIntensity => "设置火焰强度 · Set Intensity",
+        EffectSetFireSimulationIntensity => "设置火焰光照强度 · Set Intensity",
+        EffectSetFireSimulationFlameColor => "设置火焰颜色 · Set Flame Color",
+        EffectSetFireSimulationSmokeColor => "设置烟雾颜色 · Set Smoke Color",
+        EffectSetFireSimulationBrightness => "设置火焰亮度 · Set Brightness",
+        EffectSetFireSimulationLifespan => "设置火焰寿命 · Set Lifespan",
+        EffectSetFireSimulationCooling => "设置火焰冷却率 · Set Cooling",
+        EffectSetFireSimulationExpansionRate => "设置火焰膨胀率 · Set Expansion Rate",
+        EffectSetFireSimulationSmokeRate => "设置烟雾生成速率 · Set Smoke Rate",
+        EffectSetFireSimulationSmokeDensity => "设置烟雾密度 · Set Smoke Density",
         EffectFireSimulationReset => "重置烟火模拟 · Reset Simulation",
         EffectFireSimulationClearOverrides => "清除烟火模拟蓝图覆写 · Clear Overrides",
         EffectSetFireEmitterEnabled => "设置烟火发射器开关 · Set Enabled",
@@ -85,6 +93,79 @@ fn host_operation_label(op: blueprint::HostOperation) -> &'static str {
         EffectFireEmitterExtinguish => "熄灭 · Extinguish",
         EffectFireEmitterBurstFuel => "燃料爆发 · Burst Fuel",
         EffectFireEmitterClearOverrides => "清除烟火发射器蓝图覆写 · Clear Overrides",
+        EffectGetParticleSystemName => "获取粒子系统名称 · Get Name",
+        EffectGetParticleSystemEnabled => "获取粒子系统启用状态 · Get Enabled",
+        EffectGetParticleSystemTimeScale => "获取时间倍率 · Get Time Scale",
+        EffectGetParticleSystemWind => "获取风场 · Get Wind",
+        EffectGetParticleSystemEmitterCount => "获取发射器数量 · Get Emitter Count",
+        EffectGetParticleSystemOverridden => "获取粒子系统是否已覆写 · Get Overridden",
+        EffectGetEmitterName => "获取发射器名称 · Get Name",
+        EffectGetEmitterEnabled => "获取发射器启用状态 · Get Enabled",
+        EffectGetEmitterRate => "获取发射速率 · Get Rate",
+        EffectGetEmitterSize => "获取尺寸倍率 · Get Size",
+        EffectGetEmitterTint => "获取色调 · Get Tint",
+        EffectGetEmitterVelocity => "获取速度向量 · Get Velocity",
+        EffectGetEmitterOverridden => "获取发射器是否已覆写 · Get Overridden",
+        EffectGetEmitterPosition => "获取局部位置 · Get Position",
+        EffectSetEmitterPosition => "设置局部位置 · Set Position",
+        EffectGetEmitterScale => "获取局部缩放 · Get Scale",
+        EffectSetEmitterScale => "设置局部缩放 · Set Scale",
+        EffectGetEmitterAcceleration => "获取加速度 · Get Acceleration",
+        EffectSetEmitterAcceleration => "设置加速度 · Set Acceleration",
+        EffectGetEmitterConeDegrees => "获取锥角 · Get Cone Degrees",
+        EffectSetEmitterConeDegrees => "设置锥角 · Set Cone Degrees",
+        EffectGetEmitterPathRadius => "获取路径半径 · Get Path Radius",
+        EffectSetEmitterPathRadius => "设置路径半径 · Set Path Radius",
+        EffectGetEmitterFriction => "获取摩擦系数 · Get Friction",
+        EffectSetEmitterFriction => "设置摩擦系数 · Set Friction",
+        EffectGetEmitterRestitution => "获取弹性系数 · Get Restitution",
+        EffectSetEmitterRestitution => "设置弹性系数 · Set Restitution",
+        EffectGetEmitterCollisionResponse => "获取碰撞响应 · Get Collision Response",
+        EffectSetEmitterCollisionResponse => "设置碰撞响应 · Set Collision Response",
+        EffectGetEmitterBurstCount => "获取爆发数量 · Get Burst Count",
+        EffectGetEmitterIsPath => "获取是否路径运动 · Get Is Path",
+        EffectGetEmitterSizeValue => "获取尺寸值 · Get Size Value",
+        EffectGetEmitterRotation => "获取旋转角度 · Get Rotation",
+        EffectSetEmitterRotation => "设置旋转角度 · Set Rotation",
+        EffectGetEmitterIntensity => "获取输出强度 · Get Intensity",
+        EffectSetEmitterIntensity => "设置输出强度 · Set Intensity",
+        EffectGetEmitterSpeed => "获取速度范围 · Get Speed",
+        EffectGetEmitterLifetime => "获取寿命范围 · Get Lifetime",
+        EffectGetEmitterWindow => "获取发射时间窗 · Get Window",
+        EffectGetEmitterBurst => "获取爆发 · Get Burst",
+        EffectSampleEmitterAppearance => "采样粒子外观 · Sample Appearance",
+        EffectSetFireSimulationHeatRate => "设置热量生成率 · Set Heat Rate",
+        EffectSetFireSimulationOpacity => "设置火焰消光 · Set Opacity",
+        EffectSetFireSimulationTemperature => "设置火焰色温 · Set Temperature",
+        EffectSetFireSimulationSootGlow => "设置烟炱辉光 · Set Soot Glow",
+        EffectSetFireSimulationScattering => "设置烟雾散射 · Set Scattering",
+        EffectSetFireSimulationShadowDensity => "设置阴影密度 · Set Shadow Density",
+        EffectSetFireSimulationSmokeWeight => "设置烟雾重量 · Set Smoke Weight",
+        EffectSetFireSimulationDamping => "设置速度阻尼 · Set Damping",
+        EffectSetFireSimulationFuelEnabled => "设置燃料开关 · Set Fuel Enabled",
+        EffectSetFireSimulationIgnitionHeat => "设置点火热量 · Set Ignition Heat",
+        EffectSetFireSimulationBurnRate => "设置燃烧速率 · Set Burn Rate",
+        EffectSetFireSimulationIlluminateScene => "设置照亮场景 · Set Illuminate Scene",
+        EffectSetFireEmitterPosition => "设置发射器局部位置 · Set Position",
+        EffectSetFireEmitterRotation => "设置发射器旋转角度 · Set Rotation",
+        EffectSetFireEmitterRadius => "设置发射器半径 · Set Radius",
+        EffectSetFireEmitterSize => "设置发射器尺寸 · Set Size",
+        EffectSetFireEmitterPathProgress => "设置发射器路径进度 · Set Path Progress",
+        EffectSetFireEmitterFlameRate => "设置火焰注入率 · Set Flame Rate",
+        EffectGetFireSimulationState => "获取烟火模拟名称、开关、风场与覆写状态 · Get State",
+        EffectGetFireSimulationFlame => {
+            "获取火焰颜色、亮度、寿命、冷却、膨胀、产烟、消光、色温与辉光 · Get Flame"
+        }
+        EffectGetFireSimulationSmoke => "获取烟雾颜色、密度、消散、散射与阴影 · Get Smoke",
+        EffectGetFireSimulationMotion => "获取烟火运动、浮力、重量、阻尼与涡度 · Get Motion",
+        EffectGetFireSimulationFuel => "获取燃料开关、点火热量与燃烧速率 · Get Fuel",
+        EffectGetFireSimulationLighting => "获取照亮场景与光照强度 · Get Lighting",
+        EffectGetFireSimulationGrid => "获取烟火网格参数 · Get Grid",
+        EffectGetFireSimulationRendering => "获取烟火渲染参数 · Get Rendering",
+        EffectGetFireEmitterState => "获取发射器名称、开关、时窗、模式与覆写状态 · Get State",
+        EffectGetFireEmitterShape => "获取发射器形状、位置、旋转、半径与尺寸 · Get Shape",
+        EffectGetFireEmitterEmission => "获取火焰、温度、燃料、烟雾注入与喷射速度 · Get Emission",
+        EffectGetFireEmitterBurst => "获取爆发半径、注入、速度与扰动 · Get Burst",
         UiSetText => "设置文本 · Set Text",
         UiGetText => "获取文本 · Get Text",
         UiSetValue => "设置数值 · Set Value",
@@ -2439,8 +2520,68 @@ mod tests {
 
     #[test]
     fn effect_binding_drag_searches_and_connects_without_standalone_creation() {
-        use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
         use blueprint::HostOperation::EffectSetEmitterRate;
+        check_effect_binding_drag(
+            blueprint::ObjectKind::EffectEmitter,
+            &[
+                ("速率", EffectSetEmitterRate),
+                ("rate", EffectSetEmitterRate),
+            ],
+        );
+    }
+
+    #[test]
+    fn fire_simulation_binding_drag_connects_shading_and_solver_commands() {
+        use blueprint::HostOperation::*;
+        check_effect_binding_drag(
+            blueprint::ObjectKind::EffectFireSimulation,
+            &[
+                ("火焰颜色", EffectSetFireSimulationFlameColor),
+                ("smoke color", EffectSetFireSimulationSmokeColor),
+                ("亮度", EffectSetFireSimulationBrightness),
+                ("lifespan", EffectSetFireSimulationLifespan),
+                ("冷却", EffectSetFireSimulationCooling),
+                ("膨胀", EffectSetFireSimulationExpansionRate),
+                ("smoke rate", EffectSetFireSimulationSmokeRate),
+                ("烟雾密度", EffectSetFireSimulationSmokeDensity),
+                ("消散", EffectSetFireSimulationDissipation),
+                ("光照强度", EffectSetFireSimulationIntensity),
+                ("获取火焰颜色", EffectGetFireSimulationFlame),
+                ("设置火焰色温", EffectSetFireSimulationTemperature),
+            ],
+        );
+    }
+
+    #[test]
+    fn emitter_and_particle_bindings_connect_property_reads_and_writes() {
+        use blueprint::HostOperation::*;
+        check_effect_binding_drag(
+            blueprint::ObjectKind::EffectFireEmitter,
+            &[
+                ("获取发射器形状", EffectGetFireEmitterShape),
+                ("设置发射器半径", EffectSetFireEmitterRadius),
+                ("路径进度", EffectSetFireEmitterPathProgress),
+                ("path progress", EffectSetFireEmitterPathProgress),
+            ],
+        );
+        check_effect_binding_drag(
+            blueprint::ObjectKind::EffectEmitter,
+            &[
+                ("获取局部位置", EffectGetEmitterPosition),
+                ("设置输出强度", EffectSetEmitterIntensity),
+            ],
+        );
+        check_effect_binding_drag(
+            blueprint::ObjectKind::EffectParticleSystem,
+            &[("获取时间倍率", EffectGetParticleSystemTimeScale)],
+        );
+    }
+
+    fn check_effect_binding_drag(
+        kind: blueprint::ObjectKind,
+        cases: &[(&str, blueprint::HostOperation)],
+    ) {
+        use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
         use cell_id::IdGeneratorExt;
         let (views, mut scene) = fixture();
         let binding_id = cell_id::SystemIdGenerator.generate();
@@ -2466,10 +2607,7 @@ mod tests {
             doc.node(id).unwrap().clone()
         };
         let context = views.operation_owner_context();
-        views.set_binding_object_kinds(
-            context,
-            [(binding_id, blueprint::ObjectKind::EffectEmitter)].into(),
-        );
+        views.set_binding_object_kinds(context, [(binding_id, kind)].into());
         views.set_operation_availability(BlueprintAvailability {
             context,
             connected_create: false,
@@ -2492,7 +2630,7 @@ mod tests {
             .collect(),
             ..Default::default()
         });
-        for text in ["速率", "rate"] {
+        for &(text, expected) in cases {
             scene.update(SIZE, Default::default());
             let geometry = views.canvas_geometry().unwrap();
             let start = scene
@@ -2516,14 +2654,13 @@ mod tests {
                 .downcast_ref::<View>()
                 .unwrap()
                 .node_search;
-            assert!(
-                popup
-                    .candidates
-                    .contains(&Candidate::HostCall(EffectSetEmitterRate))
+            assert!(popup.candidates.contains(&Candidate::HostCall(expected)));
+            assert_eq!(
+                popup.candidates.contains(&Candidate::HostCall(
+                    blueprint::HostOperation::EffectFireEmitterIgnite
+                )),
+                kind == blueprint::ObjectKind::EffectFireEmitter
             );
-            assert!(!popup.candidates.contains(&Candidate::HostCall(
-                blueprint::HostOperation::EffectFireEmitterIgnite
-            )));
             assert_eq!(scene.focused_widget(), Some(popup.input_id()));
             query(&mut scene, text);
             assert!(views.take_edit_actions().is_empty());
@@ -2534,10 +2671,10 @@ mod tests {
                     kind: BlueprintEditKind::CreateConnected {
                         node: id,
                         pin,
-                        binding: ConnectedBinding::HostTarget(EffectSetEmitterRate),
+                        binding: ConnectedBinding::HostTarget(operation),
                         ..
                     }, ..
-                }] if *id == node.id && Some(*pin) == node.pin_id(0)
+                }] if *operation == expected && *id == node.id && Some(*pin) == node.pin_id(0)
             ));
         }
     }

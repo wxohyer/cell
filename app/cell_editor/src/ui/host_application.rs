@@ -38,6 +38,11 @@ impl EuiApplication for CellEditor {
             .set_completion_waker(Some(wake.clone()));
         self.project_settings.set_completion_waker(wake.clone());
         self.audio_inspector.set_completion_waker(wake.clone());
+        self.effect_audio.set_completion_waker(wake.clone());
+        self.particle_workbench
+            .logic
+            .tasks
+            .set_completion_waker(Some(wake.clone()));
         self.behavior_reuse.set_completion_waker(wake.clone());
         #[cfg(feature = "memory-first-authoring")]
         self.recovery_prompt.set_waker(wake.clone());
@@ -224,6 +229,9 @@ impl EuiApplication for CellEditor {
         Some(FrameOutput::new(mesh, true))
     }
     fn suspended_ui_window_focus(&mut self, focused: bool) {
+        if !focused {
+            self.audio_preview.stop_effect(&self.audio_device);
+        }
         self.declarative
             .runtime_mut()
             .scene_mut()
@@ -408,6 +416,8 @@ impl EuiApplication for CellEditor {
 
         self.audio_preview.needs_frame(&self.audio_device)
             || self.audio_inspector.needs_frame()
+            || self.effect_audio.needs_frame()
+            || self.particle_workbench.logic.tasks.is_pending()
             || self.blueprint_navigation.tasks.is_pending()
             || self.blueprint_navigation.selecting_pending()
             || self.shared_event_navigation.tasks.is_pending()
@@ -573,7 +583,9 @@ impl EuiApplication for CellEditor {
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
-        self.process_editor_frame(frame, size)
+        let output = self.process_editor_frame(frame, size);
+        self.sync_effect_audio();
+        output
     }
 
     fn window_chrome_hit_test(&self, position: Vec2, _window_size: Vec2) -> WindowChromeHitTest {
@@ -602,6 +614,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn gpu_surface_unavailable(&mut self) {
+        self.audio_preview.stop_effect(&self.audio_device);
         self.editor_documents.suspend_fire_presentation();
         self.asset_thumbnail_host.suspend_background_work();
         #[cfg(feature = "pathtrace")]

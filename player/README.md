@@ -5,6 +5,8 @@ Scene 状态、相机、效果与光栅运行呈现的边界见 [Scene 运行模
 `cell_player` 提供编辑器预览、独立 Native 运行器和 WASM 运行器共用的应用运行生命周期。
 产品编译输出由 [Publish](../publish/README.md) 提供，容器由 [Release](../release/README.md) 负责。
 
+粒子与烟火的运行属性、单位和可写范围见[特效蓝图属性](docs/effect-blueprint-properties.md)。
+
 ## 当前职责
 
 - `ApplicationRun` 唯一拥有 `RunSession`、根 Owner、根实例和首次普通 tick 标记。

@@ -34,6 +34,7 @@ fn segments(
     visibility: &ParticleVisibilityFilter,
     camera: StaticCamera,
     size: Vec2,
+    phase: f64,
     mut visit: impl FnMut(usize, bool, Vec2, Vec2, f64, f64),
 ) {
     if !(size.x > 0. && size.y > 0.) {
@@ -47,7 +48,10 @@ fn segments(
         let FireObjectKind::Collider(collider) = &object.kind else {
             continue;
         };
-        let Ok(transform) = RigidTransform::euler_xyz(collider.position, collider.rotation) else {
+        let position = asset
+            .fire_collider_position(index, phase)
+            .unwrap_or(collider.position);
+        let Ok(transform) = RigidTransform::euler_xyz(position, collider.rotation) else {
             continue;
         };
         let mut edge = |from, to| {
@@ -131,12 +135,26 @@ pub fn append_collider_wire(
     size: Vec2,
     palette: ViewportPalette,
 ) {
+    append_collider_wire_at_phase(mesh, asset, selected, visibility, camera, size, palette, 0.);
+}
+
+pub(crate) fn append_collider_wire_at_phase(
+    mesh: &mut GizmoMesh,
+    asset: &EffectAsset,
+    selected: &ParticleSelection,
+    visibility: &ParticleVisibilityFilter,
+    camera: StaticCamera,
+    size: Vec2,
+    palette: ViewportPalette,
+    phase: f64,
+) {
     segments(
         asset,
         selected,
         visibility,
         camera,
         size,
+        phase,
         |_, active, a, b, _, _| {
             if mesh.vertices.len() + 6 > MAX_GIZMO_VERTICES {
                 return;
@@ -174,6 +192,18 @@ pub fn pick_collider_wire(
     size: Vec2,
     pointer: Vec2,
 ) -> Option<usize> {
+    pick_collider_wire_at_phase(asset, selected, visibility, camera, size, pointer, 0.)
+}
+
+pub(crate) fn pick_collider_wire_at_phase(
+    asset: &EffectAsset,
+    selected: &ParticleSelection,
+    visibility: &ParticleVisibilityFilter,
+    camera: StaticCamera,
+    size: Vec2,
+    pointer: Vec2,
+    phase: f64,
+) -> Option<usize> {
     let mut nearest = None;
     segments(
         asset,
@@ -181,6 +211,7 @@ pub fn pick_collider_wire(
         visibility,
         camera,
         size,
+        phase,
         |index, _, a, b, za, zb| {
             let delta = b - a;
             let t = ((pointer - a).dot(delta) / delta.length_squared()).clamp(0., 1.);
@@ -317,6 +348,80 @@ mod tests {
                 ),
                 visible.then_some(index)
             );
+        }
+    }
+
+    #[test]
+    fn moving_collider_wire_pick_and_pivot_follow_phase_without_baking_motion() {
+        use crate::particle_editor::ParticleTransformTarget;
+        use cell_3d::effects::FirePathMotion;
+
+        let mut asset = ops::ParticlePreset::Fountain.build("运动线框");
+        let path = ops::add_default_path(&mut asset).unwrap();
+        asset.paths[path].segments[0] = [
+            [0., 0., 0.],
+            [0.125, 0., 0.],
+            [0.375, 0., 0.],
+            [0.5, 0., 0.],
+        ];
+        let index = ops::add_collider(&mut asset, ops::ColliderPrimitive::Box).unwrap();
+        let FireObjectKind::Collider(collider) = &mut asset.colliders[index].kind else {
+            panic!()
+        };
+        collider.position = [-0.25, 0., 0.5];
+        asset.colliders[index].motion = Some(FirePathMotion {
+            path: asset.paths[path].id.clone(),
+            window: [0, 120],
+            end_scale: 1.,
+            progress: vec![0., 1., 0.],
+        });
+        let original = asset.clone();
+        let selected = ParticleSelection::Collider(index);
+        let target = ParticleTransformTarget::selected(&asset, &selected).unwrap();
+        let filter = ParticleVisibilityFilter::default();
+        let size = Vec2::splat(400.);
+        for (phase, center, edge, stale) in [
+            (0., -0.25, 250., 350.),
+            (0.5, 0.25, 350., 250.),
+            (1., -0.25, 250., 350.),
+        ] {
+            let mut mesh = GizmoMesh::default();
+            append_collider_wire_at_phase(
+                &mut mesh,
+                &asset,
+                &selected,
+                &filter,
+                camera(),
+                size,
+                ViewportPalette::dark(),
+                phase,
+            );
+            let right = mesh
+                .vertices
+                .iter()
+                .map(|v| v.position[0])
+                .fold(f32::NEG_INFINITY, f32::max);
+            assert!((right - edge - 1.1).abs() < 0.01);
+            let pick = |x| {
+                pick_collider_wire_at_phase(
+                    &asset,
+                    &selected,
+                    &filter,
+                    camera(),
+                    size,
+                    Vec2::new(x, 200.),
+                    phase,
+                )
+            };
+            assert_eq!(pick(edge), Some(index));
+            assert_eq!(pick(stale), None);
+            let (pose, parent) = target.preview_pose(&asset, phase).unwrap();
+            assert_eq!(pose.translation, [-0.25, 0., 0.5]);
+            assert_eq!(parent.transform_point(pose.translation), [center, 0., 0.5]);
+            let bounds = target.focus_bounds(&asset, None, phase).unwrap();
+            assert!(((bounds.max[0] + bounds.min[0]) * 0.5 - center).abs() < 1e-6);
+            assert!(target.write_pose(&mut asset, pose));
+            assert_eq!(asset, original);
         }
     }
 

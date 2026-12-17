@@ -1,3 +1,5 @@
+mod fire_motion;
+
 use super::super::{hierarchy::FireObjectType, tests::inspector_fixture};
 use super::system_panel::Control;
 use super::*;
@@ -863,6 +865,7 @@ fn model_transform_fields_share_viewport_draft_and_history() {
     let draft = panel.draft.as_mut().unwrap();
     let index = draft.resources.len();
     draft.resources.push(EffectResource {
+        display_name: None,
         id: LocalId::new("reference_box").unwrap(),
         kind: ResourceKind::Model,
         source: EffectResourceSource::Asset(AssetRef {
@@ -957,6 +960,7 @@ fn delete_selection_protects_shared_slots_and_uses_one_undo_per_object() {
         let draft = panel.draft.as_mut().unwrap();
         let index = draft.resources.len();
         draft.resources.push(EffectResource {
+            display_name: None,
             id: LocalId::new(&format!("unused_{index}")).unwrap(),
             kind,
             source: EffectResourceSource::Asset(AssetRef {
@@ -1235,4 +1239,87 @@ fn curve_draft_undo_redo_keeps_the_selected_nurbs_control_until_tab() {
     assert_eq!(panel.transform_target(panel.draft().unwrap()), Some(target));
     assert!(panel.toggle_path_edit_mode(&mut ui));
     assert!(!panel.path_edit_mode());
+}
+
+#[test]
+fn hierarchy_context_rename_keeps_references_and_applies_one_draft() {
+    use ParticleSelection::*;
+    let (mut ui, mut panel) = inspector();
+    let baseline = panel.draft().unwrap().clone();
+    assert!(!panel.rename_hierarchy_node(&mut ui, Emitter(0), "  "));
+    assert!(!panel.rename_hierarchy_node(&mut ui, Emitter(0), &"水".repeat(43)));
+    assert!(!panel.rename_hierarchy_node(&mut ui, Emitter(0), "core_sparks"));
+    assert_eq!(panel.draft(), Some(&baseline));
+    assert!(!panel.has_unconfirmed_draft());
+    assert!(panel.rename_hierarchy_node(&mut ui, Emitter(0), "  飞火  "));
+    assert_eq!(
+        panel
+            .draft()
+            .unwrap()
+            .emitter(0)
+            .unwrap()
+            .display_name
+            .as_deref(),
+        Some("飞火")
+    );
+    assert!(panel.undo(&mut ui));
+    assert_eq!(panel.draft(), Some(&baseline));
+    assert!(panel.redo(&mut ui));
+    assert!(panel.cancel(&mut ui));
+    assert_eq!(panel.draft(), Some(&baseline));
+    assert!(panel.add_scene_path(&mut ui, true));
+    assert!(panel.create_collider(&mut ui, ops::ColliderPrimitive::Box));
+    assert!(panel.create_force(&mut ui, 0));
+    assert!(panel.add_system(&mut ui, ops::SystemTemplate::FireSimulation));
+    for (target, name) in [
+        (Global, "晚风"),
+        (System(0), "火花"),
+        (Emitter(0), "飞火"),
+        (Anchor(0), "原点"),
+        (Resource(0), "星芒"),
+        (Path(0), "轨迹"),
+        (Collider(0), "石块"),
+        (Force(0), "微风"),
+        (FireObject(1, 0), "营火"),
+    ] {
+        let key = target.key(panel.draft().unwrap());
+        assert!(
+            panel.rename_hierarchy_node(&mut ui, target.clone(), name),
+            "{target:?}"
+        );
+        let draft = panel.draft().unwrap();
+        assert_eq!(target.key(draft), key);
+        assert_eq!(target.editable_name(draft).as_deref(), Some(name));
+    }
+    let expected = panel.draft().unwrap().clone();
+    assert_eq!(
+        expected.emitter(0).unwrap().output.texture,
+        baseline.resources[0].id
+    );
+    assert_eq!(expected.emitter(0).unwrap().anchor, baseline.anchors[0].id);
+    assert!(!panel.delete_hierarchy_node(&mut ui, Resource(0)));
+    assert_eq!(panel.draft(), Some(&expected));
+    assert_eq!(panel.baseline.as_ref().unwrap().definition, baseline);
+    let Some(EffectAuthorDecision::Apply(request)) = panel.apply(&mut ui) else {
+        panic!("missing apply")
+    };
+    assert_eq!(request.definition, expected);
+    assert!(panel.apply(&mut ui).is_none());
+    let document = AssetDocument::new(AssetData::Effect(expected));
+    assert_eq!(
+        AssetDocument::decode(&document.encode().unwrap()).unwrap(),
+        document
+    );
+}
+
+#[test]
+fn hierarchy_context_delete_curve_is_not_a_control_point_edit() {
+    let (mut ui, mut panel) = inspector();
+    assert!(panel.add_scene_path(&mut ui, true));
+    let before = panel.draft().unwrap().clone();
+    assert!(panel.toggle_path_edit_mode(&mut ui));
+    assert!(panel.delete_hierarchy_node(&mut ui, ParticleSelection::Path(0)));
+    assert!(panel.draft().unwrap().paths.is_empty());
+    assert!(panel.undo(&mut ui));
+    assert_eq!(panel.draft(), Some(&before));
 }

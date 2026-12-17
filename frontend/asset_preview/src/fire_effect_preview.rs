@@ -5,7 +5,7 @@ use cell_fire::library::{
     fire_simulation::{FIXED_DT, FireSimulation},
     options::DebugField,
 };
-use render::fire_scene::{build_scene_with_ignition, grid, options};
+use render::fire_scene::{FirePathBindings, build_scene_with_paths, grid, options};
 use render::{
     fire_preview::{FireCheckpoint, FirePreview, FirePreviewLimits},
     three_d::StaticCamera,
@@ -63,7 +63,9 @@ struct FireRun {
     origin_seconds: f64,
 }
 
+type Behavior<'a> = (&'a EffectProgram, &'a [EffectControls]);
 struct FireLayer {
+    live: Option<Arc<FireSimulationDefinition>>,
     id: LocalId,
     index: usize,
     visible: bool,
@@ -72,6 +74,8 @@ struct FireLayer {
     local_to_world: [[f64; 4]; 4],
     wind: EffectWind,
     scene: FireSimulation,
+    sampler: FirePathSampler,
+    paths: FirePathBindings,
     gpu: Option<(Arc<wgpu::Device>, FirePreview)>,
     tick: u64,
     run: Option<FireRun>,
@@ -82,8 +86,26 @@ struct FireLayer {
 }
 
 impl FireLayer {
+    fn warmup_steps(&self) -> u64 {
+        if self.paths.only_moving() {
+            0
+        } else {
+            u64::from(WARMUP[self.view.warmup].0)
+        }
+    }
+
+    fn reconfigure_sources(&mut self) -> Result<(), String> {
+        let elapsed = self.tick.saturating_sub(1).checked_sub(self.warmup_steps());
+        self.paths.configure_step(
+            &mut self.scene,
+            &self.sampler,
+            elapsed,
+            !self.view.extinguished,
+        )
+    }
+
     fn playback(&self, clock: &PlaybackGroup) -> (u64, Option<FireRun>) {
-        let warm = u64::from(WARMUP[self.view.warmup].0);
+        let warm = self.warmup_steps();
         let phase = clock.phase_seconds();
         if !clock.looping || !self.settings.has_continuous_emitter() {
             return (fixed_steps(phase) + warm, None);
@@ -112,7 +134,7 @@ impl FireLayer {
     fn publishable(&self) -> bool {
         // Keep the scene and other systems visible while the hidden field warms.
         // A late start must reach warmup + the requested phase, not merely warmup.
-        !self.restart && (self.view.warmup == 0 || self.caught_up)
+        !self.restart && (self.warmup_steps() == 0 || self.caught_up)
     }
 
     fn apply_quality(&mut self, quality: QualityProfile) -> Result<(), String> {
@@ -134,20 +156,30 @@ impl FireLayer {
     }
 
     // 只有已提交的帧能切换求解器，快照与活动场从不共享可写纹理。
-    fn advance_to(&mut self, clock: &PlaybackGroup) -> Result<(u32, bool), String> {
+    fn advance_to(
+        &mut self,
+        clock: &PlaybackGroup,
+        realtime: bool,
+        behavior: Option<Behavior<'_>>,
+    ) -> Result<(u32, bool), String> {
         let (target, run) = self.playback(clock);
+        let warm = self.warmup_steps();
         let (_, gpu) = self.gpu.as_mut().ok_or("烟火 GPU 尚未就绪")?;
         gpu.submitted();
         gpu.prepare(&self.scene).map_err(|e| e.to_string())?;
         let mut changed = false;
         if self.restart || target < self.tick {
-            let initial = build_scene_with_ignition(
+            let (initial, paths) = build_scene_with_paths(
                 &self.settings,
                 self.scene.grid().seed,
                 !self.view.extinguished,
                 self.wind,
+                &self.sampler,
             )?;
-            if !clock.playing
+            self.paths = paths;
+            self.live = None;
+            if behavior.is_none()
+                && !clock.playing
                 && !self.restart
                 && self.checkpoint.is_none()
                 && gpu
@@ -181,11 +213,87 @@ impl FireLayer {
             self.step_ms = None;
             changed = true;
         }
-        let count = (target - self.tick).min(2) as u32;
+        let count = steps_due(self.tick, target, realtime && self.tick >= warm);
         if count > 0 {
             let start = Instant::now();
             for _ in 0..count {
-                gpu.step(&mut self.scene).map_err(|e| e.to_string())?;
+                if let Some((program, samples)) = behavior {
+                    let tick = self.tick.saturating_sub(warm) * 2;
+                    let duration = u64::from(program.asset().duration_ticks);
+                    let local = if clock.looping {
+                        tick % duration
+                    } else {
+                        tick.min(duration)
+                    };
+                    let time = cell_3d::runtime::TimeSample::from_ticks(local as f64, 0)
+                        .map_err(|e| e.to_string())?;
+                    let controls = samples
+                        .get((local / 2) as usize)
+                        .ok_or("蓝图采样时长与预览不匹配")?;
+                    let frame = program
+                        .evaluate_controlled(time, &EffectInstance::default(), controls)
+                        .map_err(|e| e.to_string())?;
+                    let draw = frame.fire.into_iter().find(|d| {
+                        d.system == self.id && d.definition.same_emitter_set(&self.settings)
+                    });
+                    let previous = self.live.as_deref().unwrap_or(&self.settings);
+                    let current =
+                        draw.as_ref()
+                            .map(|d| d.definition.clone())
+                            .unwrap_or_else(|| {
+                                let mut silent = self.settings.clone();
+                                for obj in &mut silent.objects {
+                                    if matches!(obj.kind, FireObjectKind::Emitter(_)) {
+                                        obj.enabled = false;
+                                    }
+                                }
+                                Arc::new(silent)
+                            });
+                    if let Some(draw) = draw {
+                        self.sampler = draw.path_sampler;
+                        self.local_to_world = draw.local_to_world;
+                        self.wind = draw.local_wind;
+                    }
+                    if current.objects != previous.objects || self.live.is_none() {
+                        let (updated, paths) = build_scene_with_paths(
+                            &current,
+                            self.scene.grid().seed,
+                            !self.view.extinguished,
+                            self.wind,
+                            &self.sampler,
+                        )?;
+                        self.scene
+                            .restore_preview_configuration(&updated.preview_configuration())
+                            .map_err(|e| e.to_string())?;
+                        paths.trigger_new_bursts(&self.paths, &mut self.scene)?;
+                        self.paths = paths;
+                    }
+                    let mut next = options(&current);
+                    next.rendering = self.scene.options().rendering;
+                    self.scene.configure(next).map_err(|e| e.to_string())?;
+                    self.live = Some(current);
+                }
+                self.paths.configure_step(
+                    &mut self.scene,
+                    &self.sampler,
+                    self.tick.checked_sub(warm),
+                    !self.view.extinguished,
+                )?;
+                let mut boundaries = Vec::new();
+                self.paths.append_boundaries(
+                    &self.sampler,
+                    self.tick.checked_sub(warm),
+                    self.scene.grid(),
+                    &mut boundaries,
+                )?;
+                let advanced = gpu
+                    .step_with(&mut self.scene, |scene, solver| {
+                        scene.update_with_boundaries(FIXED_DT, solver, &boundaries)
+                    })
+                    .map_err(|e| e.to_string())?;
+                if !advanced {
+                    return Err("烟火求解器未完成固定步".into());
+                }
                 self.tick += 1;
             }
             self.step_ms = Some(start.elapsed().as_secs_f64() * 1000. / f64::from(count));
@@ -216,11 +324,26 @@ impl FireEffectPreview {
 
     pub(super) fn warmup_label(&self, index: usize) -> Option<&'static str> {
         let layer = self.layers.iter().find(|l| l.index == index)?;
-        Some(WARMUP[layer.view.warmup].1)
+        let choice = if self
+            .layers
+            .iter()
+            .filter(|l| l.index == index)
+            .all(|l| l.paths.only_moving())
+        {
+            0
+        } else {
+            layer.view.warmup
+        };
+        Some(WARMUP[choice].1)
     }
 
     pub(super) fn set_warmup(&mut self, index: usize, choice: usize) {
-        if choice >= WARMUP.len() {
+        if choice >= WARMUP.len()
+            || !self
+                .layers
+                .iter()
+                .any(|l| l.index == index && !l.paths.only_moving())
+        {
             return;
         }
         let mut changed = false;
@@ -229,8 +352,11 @@ impl FireEffectPreview {
             .iter_mut()
             .filter(|l| l.index == index && l.view.warmup != choice)
         {
-            changed = true;
             layer.view.warmup = choice;
+            if layer.paths.only_moving() {
+                continue;
+            }
+            changed = true;
             layer.restart = true;
             layer.checkpoint = None;
         }
@@ -263,7 +389,7 @@ impl FireEffectPreview {
                 info.push_str(&format!("第 {} 组 · ", i + 1));
             }
             let target = layer.target(clock);
-            let warm = u64::from(WARMUP[layer.view.warmup].0);
+            let warm = layer.warmup_steps();
             let stage = if warm > 0 && (layer.restart || layer.tick < warm) {
                 "预热"
             } else if layer.restart || layer.tick != target {
@@ -325,16 +451,27 @@ impl FireEffectPreview {
         let mut replacements = Vec::new();
         for layer in self.layers.iter_mut().filter(|layer| layer.index == index) {
             // 仅切换源，已发射的火焰和烟雾仍可继续流动。再点火会重新触发一次爆发。
-            let scene = build_scene_with_ignition(
+            let (mut scene, paths) = build_scene_with_paths(
                 &layer.settings,
                 layer.scene.grid().seed,
                 layer.view.extinguished,
                 layer.wind,
+                &layer.sampler,
             )?;
-            replacements.push((layer, scene));
+            paths.configure_step(
+                &mut scene,
+                &layer.sampler,
+                layer
+                    .tick
+                    .saturating_sub(1)
+                    .checked_sub(layer.warmup_steps()),
+                layer.view.extinguished,
+            )?;
+            replacements.push((layer, scene, paths));
         }
-        for (layer, scene) in replacements {
+        for (layer, scene, paths) in replacements {
             layer.scene = scene;
+            layer.paths = paths;
             layer.checkpoint = None;
             layer.view.extinguished = !layer.view.extinguished;
             layer.view.apply(&mut layer.scene);
@@ -397,19 +534,22 @@ impl FireEffectPreview {
                     layer.id == system.id && layer.settings.same_emitter_set(settings)
                 });
 
+                let sampler = FirePathSampler::new(asset, settings);
                 let reuse = previous.is_some_and(|layer| {
-                    layer.scene.grid() == grid(settings, asset.seed)
+                    layer.sampler.same_paths(&sampler)
+                        && layer.scene.grid() == grid(settings, asset.seed)
                         && layer.settings.grid.max_voxels == settings.grid.max_voxels
                 });
                 let scene = if !reuse
                     || previous.is_some_and(|layer| layer.wind != wind)
                     || previous.is_some_and(|layer| layer.settings.objects != settings.objects)
                 {
-                    Some(build_scene_with_ignition(
+                    Some(build_scene_with_paths(
                         settings,
                         asset.seed,
                         !view.extinguished,
                         wind,
+                        &sampler,
                     )?)
                 } else {
                     options(settings).validate().map_err(|e| e.to_string())?;
@@ -419,6 +559,7 @@ impl FireEffectPreview {
                     index,
                     system,
                     projected,
+                    sampler,
                     reuse,
                     scene,
                     view,
@@ -429,7 +570,8 @@ impl FireEffectPreview {
         }
 
         let mut layers = Vec::with_capacity(updates.len());
-        for (index, system, projected, reuse, scene, view, local_to_world, wind) in updates {
+        for (index, system, projected, sampler, reuse, scene, view, local_to_world, wind) in updates
+        {
             let settings = projected.as_ref();
             let mut layer = if reuse {
                 let slot = self
@@ -440,16 +582,21 @@ impl FireEffectPreview {
                     })
                     .unwrap();
                 let mut layer = self.layers.swap_remove(slot);
+                layer.sampler = sampler;
                 if layer.settings != *settings
                     || layer.wind != wind
                     || layer.local_to_world != local_to_world
                 {
                     layer.checkpoint = None;
                 }
-                if let Some(scene) = scene {
+                if let Some((scene, paths)) = scene {
+                    let warm = layer.warmup_steps();
+                    layer.paths = paths;
                     if layer.tick == 0 {
                         layer.scene = scene;
-                    } else if bursts(&layer.settings).ne(bursts(settings)) {
+                    } else if warm != layer.warmup_steps()
+                        || bursts(&layer.settings).ne(bursts(settings))
+                    {
                         // 一次性爆发属于初始条件。不能只热换对象配置，否则会丢失待发爆发。
                         layer.restart = true;
                         layer.scene = scene;
@@ -459,6 +606,7 @@ impl FireEffectPreview {
                             .scene
                             .restore_preview_configuration(&scene.preview_configuration())
                             .map_err(|e| e.to_string())?;
+                        layer.reconfigure_sources()?;
                     }
                 } else if &layer.settings != settings {
                     layer
@@ -469,7 +617,9 @@ impl FireEffectPreview {
                 layer.settings.clone_from(settings);
                 layer
             } else {
+                let (scene, paths) = scene.expect("新网格已准备好场景");
                 FireLayer {
+                    live: None,
                     id: system.id.clone(),
                     index,
                     visible: true,
@@ -477,7 +627,9 @@ impl FireEffectPreview {
                     settings: projected.into_owned(),
                     local_to_world,
                     wind,
-                    scene: scene.expect("新网格已准备好场景"),
+                    scene,
+                    paths,
+                    sampler,
                     gpu: None,
                     tick: 0,
                     run: None,
@@ -518,6 +670,19 @@ impl FireEffectPreview {
         }
     }
 
+    pub(super) fn ready_for_audio(&self) -> bool {
+        !self.is_active()
+            || self
+                .layers
+                .iter()
+                .filter(|layer| layer.visible)
+                .all(|layer| {
+                    layer.publishable()
+                        && layer.tick > 0
+                        && layer.gpu.as_ref().is_some_and(|(_, gpu)| gpu.is_prepared())
+                })
+    }
+
     pub(super) fn is_active(&self) -> bool {
         !self.unsupported && self.layers.iter().any(|layer| layer.visible)
     }
@@ -525,6 +690,7 @@ impl FireEffectPreview {
     pub(super) fn prepare(
         &mut self,
         context: &render::core::context::RenderContext<'_>,
+        show_fire_grid: bool,
     ) -> Result<(), String> {
         if self.layers.is_empty() {
             return Ok(());
@@ -554,11 +720,12 @@ impl FireEffectPreview {
                 )
                 .map_err(|e| e.to_string())?;
                 if layer.tick > 0 {
-                    layer.scene = build_scene_with_ignition(
+                    (layer.scene, layer.paths) = build_scene_with_paths(
                         &layer.settings,
                         layer.scene.grid().seed,
                         !layer.view.extinguished,
                         layer.wind,
+                        &layer.sampler,
                     )?;
                     layer.view.apply(&mut layer.scene);
                     layer.tick = 0;
@@ -566,8 +733,32 @@ impl FireEffectPreview {
                 }
                 layer.gpu = Some((device.clone(), preview));
             }
+            layer.scene.show_voxel_grid(show_fire_grid);
         }
         Ok(())
+    }
+
+    pub(super) fn lights_references(&self) -> bool {
+        self.is_active()
+            && self.layers.iter().any(|layer| {
+                let light = layer.scene.options().lighting;
+                layer.visible && light.illuminate_scene && light.intensity > 0.
+            })
+    }
+
+    pub(super) fn lighting_fields(
+        &mut self,
+    ) -> impl Iterator<Item = (&mut FirePreview, &FireSimulation, [[f64; 4]; 4])> {
+        self.layers
+            .iter_mut()
+            .filter(|layer| layer.visible && layer.publishable() && layer.tick > 0)
+            .filter_map(|layer| {
+                Some((
+                    &mut layer.gpu.as_mut()?.1,
+                    &layer.scene,
+                    layer.local_to_world,
+                ))
+            })
     }
 
     pub(super) fn encode(
@@ -606,6 +797,8 @@ impl FireEffectPreview {
         now: Instant,
         foreground: bool,
         clock: &PlaybackGroup,
+        realtime: bool,
+        behavior: Option<Behavior<'_>>,
     ) -> Result<bool, String> {
         if !self.is_active() {
             return Ok(false);
@@ -613,7 +806,7 @@ impl FireEffectPreview {
         let mut changed = false;
         let mut steps = 0;
         for layer in self.layers.iter_mut().filter(|l| l.visible) {
-            let (count, replaced) = layer.advance_to(clock)?;
+            let (count, replaced) = layer.advance_to(clock, realtime, behavior)?;
             changed |= replaced;
             steps = steps.max(count);
         }
@@ -679,6 +872,13 @@ fn bursts(settings: &FireSimulationDefinition) -> impl Iterator<Item = (&LocalId
         })
 }
 
+// Bound GPU submissions per layer and presentation. Outstanding steps carry
+// over: the field cursor only advances after a real solver step.
+fn steps_due(tick: u64, target: u64, realtime: bool) -> u32 {
+    let budget = if realtime { 8 } else { 2 };
+    target.saturating_sub(tick).min(budget) as u32
+}
+
 fn fixed_steps(seconds: f64) -> u64 {
     (seconds / FIXED_DT + 1e-9).floor() as u64
 }
@@ -686,6 +886,108 @@ fn fixed_steps(seconds: f64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_soundtrack_frames_preserve_every_source_and_boundary_step() {
+        let mut tick = 228;
+        let mut sampled = Vec::new();
+        // A slow presentation crosses a short emission window, then the
+        // following frame finishes the remaining work at the same target.
+        for (target, expected) in [(234, 234), (246, 242), (246, 246)] {
+            let count = steps_due(tick, target, true);
+            sampled.extend(tick..tick + u64::from(count));
+            tick += u64::from(count);
+            assert_eq!(tick, expected);
+        }
+        assert_eq!(sampled, (228..246).collect::<Vec<_>>());
+        assert_eq!(steps_due(246, 246, true), 0);
+        assert_eq!(steps_due(0, 480, false), 2);
+    }
+
+    #[test]
+    fn moving_fire_rebinds_on_edits_and_only_warms_stationary_sources() {
+        let mut asset = ops::ParticlePreset::Fountain.build("moving");
+        let i = ops::add_system(&mut asset, ops::SystemTemplate::FireSimulation).unwrap();
+        let path = ops::add_scene_path(&mut asset, false).unwrap();
+        let object = &mut asset.systems[i].fire_mut().unwrap().objects[0];
+        object.kind = FireObjectKind::Emitter(FireEmitter {
+            shape: FireShape::Sphere,
+            radius: 0.3,
+            ..Default::default()
+        });
+        object.motion = Some(FirePathMotion {
+            progress: Vec::new(),
+            path: asset.paths[path].id.clone(),
+            window: [0, 20],
+            end_scale: 0.5,
+        });
+        let mut preview = FireEffectPreview::default();
+        preview.update(&asset).unwrap();
+        preview.set_warmup(i, 2);
+        let mut clock = PlaybackGroup::new(f64::from(asset.duration_ticks) / 120.).unwrap();
+        clock.seek(5. / 60.).unwrap();
+        assert_eq!(preview.warmup_label(i), Some(WARMUP[0].1));
+        let layer = &mut preview.layers[0];
+        assert_eq!(layer.target(&clock), 5);
+        assert!(!layer.restart);
+        let frame = asset
+            .compile()
+            .unwrap()
+            .evaluate(
+                cell_3d::runtime::TimeSample::from_ticks(10., 0).unwrap(),
+                &EffectInstance::default(),
+            )
+            .unwrap();
+        assert_eq!(frame.fire[0].path_sampler, layer.sampler);
+        layer.tick = layer.target(&clock);
+        layer.reconfigure_sources().unwrap();
+        let mid = layer.scene.emitter_preview(1).unwrap();
+        assert!(mid.options.active);
+        for active in [false, true] {
+            preview.toggle_fire_ignition(i).unwrap();
+            let source = preview.layers[0].scene.emitter_preview(1).unwrap();
+            assert_eq!(source.options.active, active);
+            assert_eq!(source.position, mid.position);
+            assert_eq!(source.options.radius, mid.options.radius);
+        }
+        let FireObjectKind::Emitter(emitter) =
+            &mut asset.systems[i].fire_mut().unwrap().objects[0].kind
+        else {
+            unreachable!()
+        };
+        emitter.emission.heat = 5.;
+        preview.update(&asset).unwrap();
+        let layer = &preview.layers[0];
+        assert_eq!(layer.tick, 5);
+        let updated = layer.scene.emitter_preview(1).unwrap();
+        assert_eq!(updated.options.emission.heat, 5.);
+        assert_eq!(updated.position, mid.position);
+        asset.paths[path].transform.translation[0] += 0.5;
+        preview.update(&asset).unwrap();
+        assert_eq!(preview.layers[0].tick, 0);
+        asset.systems[i]
+            .fire_mut()
+            .unwrap()
+            .objects
+            .push(FireObject::new(
+                LocalId::new("fixed").unwrap(),
+                "固定源",
+                FireObjectKind::Emitter(FireEmitter::default()),
+            ));
+        preview.update(&asset).unwrap();
+        preview.set_warmup(i, 2);
+        let layer = &mut preview.layers[0];
+        assert_eq!(layer.target(&clock), 65);
+        for (tick, active) in [(60, false), (61, true), (71, false)] {
+            layer.tick = tick;
+            layer.reconfigure_sources().unwrap();
+            assert_eq!(
+                layer.scene.emitter_preview(1).unwrap().options.active,
+                active
+            );
+            assert!(layer.scene.emitter_preview(2).unwrap().options.active);
+        }
+    }
 
     #[test]
     fn continuous_fire_crosses_wraps_but_seek_and_late_start_are_phase_local() {
@@ -796,6 +1098,55 @@ mod tests {
             clock.advance(FIXED_DT).unwrap();
             assert_eq!(layer.target(&clock), local_tick / 2);
         }
+    }
+
+    #[test]
+    fn soundtrack_waits_only_for_visible_supported_fields() {
+        let mut preview = FireEffectPreview::default();
+        assert!(preview.ready_for_audio());
+        preview
+            .update(&crate::effect_preview::tests::mixed_effect())
+            .unwrap();
+        assert!(!preview.ready_for_audio());
+        preview.unsupported = true;
+        assert!(preview.ready_for_audio());
+        preview.unsupported = false;
+        for layer in &mut preview.layers {
+            layer.visible = false;
+        }
+        assert!(preview.ready_for_audio());
+    }
+
+    #[test]
+    fn only_visible_luminous_systems_enable_reference_lighting() {
+        let mut asset = crate::effect_preview::tests::mixed_effect();
+        for system in &mut asset.systems {
+            if let Some(fire) = system.fire_mut() {
+                fire.lighting.illuminate_scene = false;
+            }
+        }
+        let mut preview = FireEffectPreview::default();
+        preview.update(&asset).unwrap();
+        assert!(!preview.lights_references());
+        let light = &mut asset.systems[1].fire_mut().unwrap().lighting;
+        light.illuminate_scene = true;
+        light.intensity = 1.;
+        preview.update(&asset).unwrap();
+        assert!(preview.lights_references());
+        // A live transition can override lighting without editing the asset.
+        let mut options = preview.layers[0].scene.options();
+        options.lighting.intensity = 0.;
+        preview.layers[0].scene.configure(options).unwrap();
+        assert!(!preview.lights_references());
+        options.lighting.intensity = 1.;
+        preview.layers[0].scene.configure(options).unwrap();
+        assert!(preview.lights_references());
+        preview.layers[0].visible = false;
+        assert!(!preview.lights_references());
+        preview.layers[0].visible = true;
+        asset.systems[1].fire_mut().unwrap().lighting.intensity = 0.;
+        preview.update(&asset).unwrap();
+        assert!(!preview.lights_references());
     }
 
     #[test]

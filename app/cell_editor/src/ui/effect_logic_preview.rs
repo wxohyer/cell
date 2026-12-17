@@ -1,0 +1,210 @@
+//! Scrubbable projection of local, effect-only Blueprint behavior.
+//! No VM state, player objects or command history are retained in the document.
+use super::CellEditor;
+use crate::author_run_service::{AuthorRunEntry, AuthorRunRequest, prepare_source};
+use asset_preview::effect_author_inspector::{EffectAuthorVersion, EffectViewLease};
+use cell_3d::effects::{EffectAsset, EffectControls};
+use cell_project::task_host::{ProjectTaskDispatch, ProjectTaskHost};
+use std::{sync::Arc, time::Duration};
+
+type Key = (EffectAuthorVersion, EffectViewLease, u64);
+type Samples = Arc<[EffectControls]>;
+
+#[derive(Default)]
+pub(super) struct LogicPreview {
+    requested: Option<Key>,
+    installed: Option<Key>,
+    pub tasks: ProjectTaskHost<Result<Samples, String>>,
+}
+
+fn local_behavior(
+    effect: &EffectAsset,
+    version: EffectAuthorVersion,
+) -> Option<crate::author_run_service::TrialSelection> {
+    use blueprint_editor::{BehaviorSource, NodeProperty};
+    let Some(BehaviorSource::Inline { definition }) = effect.attachment.as_ref().map(|a| &a.source)
+    else {
+        return None;
+    };
+    let mut control = false;
+    for n in definition.graphs.iter().flat_map(|g| &g.data.nodes) {
+        match &n.property {
+            NodeProperty::LibraryCall(_) => return None,
+            NodeProperty::HostCall(call) => {
+                let op = call.operation?;
+                if !op.identifier().starts_with("effect.") {
+                    return None;
+                }
+                control = true;
+            }
+            _ => {}
+        }
+    }
+    let ready = definition
+        .handlers
+        .iter()
+        .find(|h| h.target.is_none() && h.host_event == "effect.ready")?;
+    control.then_some(crate::author_run_service::TrialSelection {
+        project: version.project,
+        asset: version.asset,
+        project_revision: version.project_revision,
+        document_revision: version.author_revision,
+        definition: definition.id,
+        graph: ready.graph,
+        selected: Some(ready.entry),
+    })
+}
+
+fn sample(input: Arc<crate::run_compile::PreparedRunInput>) -> Result<Samples, String> {
+    use cell_player::{
+        ApplicationRun, application_runtime_host::ApplicationRuntimeHost, driver::AdvanceOptions,
+        runtime_ui_host::RuntimeUiHost,
+    };
+    let registry = eui::WidgetFactoryRegistry::default();
+    let input = crate::author_run_service::prepare_player(&input, &registry)?;
+    let effect = input
+        .effects
+        .get(&input.frozen.root)
+        .ok_or("特效运行输入不存在")?;
+    let ticks = effect.duration_ticks;
+    let rate = effect.tick_rate;
+    // Bound retained snapshots independently of the VM’s per-frame step budget.
+    let objects = effect
+        .systems
+        .iter()
+        .map(|s| s.fire().map_or(1, |f| 1 + f.objects.len()))
+        .sum::<usize>()
+        + effect.emitters().count()
+        + effect.anchors.len();
+    if objects.saturating_mul(ticks.div_ceil(2) as usize + 1) > 65536 {
+        return Err("预览控制快照超出预算，请使用蓝图试跑".into());
+    }
+    let ui = RuntimeUiHost::new(
+        input.clone(),
+        registry,
+        eui::FontAtlas::default_shared(),
+        eui::UiTextureAtlas::default_shared(),
+        eui::Theme::default(),
+    );
+    let mut host = ApplicationRuntimeHost::new(input.clone(), ui)?;
+    let mut run = ApplicationRun::start(input, &mut host)?;
+    let owner = run.root_owner();
+    let mut epochs = cell_player::functions::diagnostics::LibraryAdvanceDriver::default();
+    let mut samples = Vec::new();
+    let mut previous = Duration::ZERO;
+    let start = web_time::Instant::now();
+    for i in 0..=ticks.div_ceil(2) {
+        if start.elapsed() > Duration::from_secs(4) {
+            return Err("特效蓝图预采样超时，请使用蓝图试跑".into());
+        }
+        let time = Duration::from_secs_f64(f64::from((i * 2).min(ticks)) / f64::from(rate));
+        epochs.begin_frame();
+        let result = run.drive_frame(
+            &mut host,
+            time - previous,
+            AdvanceOptions::default(),
+            epochs.work_epoch(),
+        );
+        epochs.end_frame();
+        result.map_err(|e| e.to_string())?;
+        host.take_outputs();
+        let (_, controls) = host.effect_host.sample_controls(owner)?;
+        samples.push(controls);
+        previous = time;
+    }
+    run.stop(&mut host);
+    Ok(samples.into())
+}
+
+impl CellEditor {
+    pub(super) fn sync_effect_logic_preview(&mut self) {
+        let logic = &mut self.particle_workbench.logic;
+        let scope = self.editor_documents.active_effect().and_then(|view| {
+            let asset = self.project_controller.active_document()?.0;
+            let frame = self.project_controller.effect_author_frame(asset)?;
+            let author = frame.author?;
+            let v = EffectAuthorVersion {
+                project: frame.project,
+                asset,
+                project_revision: frame.project_revision,
+                author_revision: author.document.revision,
+            };
+            Some((
+                v,
+                view.particle_author_lease(),
+                self.project_controller.application_session_generation(),
+            ))
+        });
+        if let Some(result) = logic.tasks.poll() {
+            let requested = logic.requested.take();
+            if requested.is_some() && requested == scope {
+                logic.installed = scope;
+                match result.map_err(|e| e.to_string()).and_then(|v| v) {
+                    Ok(samples) => {
+                        if let Some(view) = self.editor_documents.active_effect_mut() {
+                            view.set_behavior_samples(Some(samples));
+                        }
+                    }
+                    Err(e) => self.set_status_left(format!("特效蓝图预览失败：{e}")),
+                }
+            }
+        }
+        let logic = &mut self.particle_workbench.logic;
+        let Some((version, _, _)) = scope else {
+            logic.installed = None;
+            return;
+        };
+        if scope == logic.installed
+            || scope == logic.requested
+            || self.project_controller.has_pending_operation()
+        {
+            return;
+        }
+        let Some(view) = self.editor_documents.active_effect_mut() else {
+            return;
+        };
+        let Some(effect) = view.particle_preview_asset() else {
+            return;
+        };
+        if view.has_unconfirmed_author_draft() {
+            return;
+        }
+        let Some(selection) = local_behavior(effect, version) else {
+            logic.installed = scope;
+            view.set_behavior_samples(None);
+            return;
+        };
+        view.set_behavior_samples(None);
+        logic.installed = None;
+        let Ok((session, revision, _)) = self.project_controller.application_run_source() else {
+            return;
+        };
+        let Ok(author_cursor) = session.author_cursor() else {
+            return;
+        };
+        let request = AuthorRunRequest {
+            project: version.project,
+            revision,
+            author_cursor,
+            policy: crate::run_input::RunReadPolicy::ConfirmedAuthor,
+            entry: AuthorRunEntry::GraphTrial(selection),
+            limits: Default::default(),
+        };
+        let cache = self.project_controller.application_resource_cache();
+        match logic.tasks.dispatch(move || async move {
+            let input = prepare_source(
+                session.as_ref(),
+                request,
+                &Default::default(),
+                Some(cache),
+                Default::default(),
+            )
+            .await?;
+            sample(input)
+        }) {
+            Ok(ProjectTaskDispatch::Pending) => logic.requested = scope,
+            Ok(ProjectTaskDispatch::Busy) => {}
+            Err(e) => self.set_status_left(format!("特效蓝图预览失败：{e}")),
+        }
+    }
+}

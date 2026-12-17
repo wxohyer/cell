@@ -1,9 +1,11 @@
 //! 特效属性表单。系统、烟火对象与粒子共用临时草稿和一次应用的命令边界。
 mod deletion;
 mod fire_fields;
+mod fire_motion;
 mod fluid_fields;
 mod force_bindings;
 mod model_animation;
+mod rename;
 mod system_panel;
 #[cfg(test)]
 mod tests;
@@ -27,7 +29,8 @@ use eui::{
     Align, DeclarativeUi, LayoutSupport, LinearSlot, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, Widget, WidgetId, WidgetRef,
 };
-use fire_fields::FireField;
+use fire_fields::{FireField, RampField};
+use fire_motion::FirePathField;
 use fluid_fields::FluidField;
 use math::{Color32, CornerRadii, Vec2};
 use system_panel::SystemPanel;
@@ -36,6 +39,8 @@ use transform_fields::TransformField;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NumField {
     Fire(FireField, usize),
+    FirePath(FirePathField),
+    FireRamp(RampField),
     Fluid(FluidField),
     Transform(TransformField, usize),
     // Global
@@ -746,6 +751,12 @@ impl ParticleInspector {
         )
     }
 
+    pub(super) fn hierarchy_source(&self) -> Option<(EffectAuthorVersion, EffectViewLease, u64)> {
+        let baseline = self.baseline.as_ref()?;
+        self.is_writable()
+            .then_some((baseline.version, baseline.lease, self.preview_generation))
+    }
+
     pub fn is_writable(&self) -> bool {
         self.writable && !self.pending && !self.submitted && !self.unknown
     }
@@ -1438,7 +1449,13 @@ impl ParticleInspector {
             return;
         }
         let scene = ui.runtime_mut().scene_mut();
-        scene.retire_widget_edit_session(self.systems.name, true);
+        for id in [
+            self.systems.name,
+            self.systems.emitter_progress,
+            self.systems.collider_progress,
+        ] {
+            scene.retire_widget_edit_session(id, true);
+        }
         let focused = scene.focused_widget();
         for (_, id) in &self.numbers {
             let needs_cancel = editing_id == Some(*id)
@@ -2212,6 +2229,8 @@ impl ParticleInspector {
         match field {
             NumField::Transform(field, axis) => field.read(&self.object_transform()?, d, axis),
             NumField::Fluid(key) => key.read(d, &self.selected),
+            NumField::FireRamp(key) => key.read(d, &self.selected),
+            NumField::FirePath(key) => key.read(d, &self.selected),
             NumField::Fire(key, axis) => key.read(d, &self.selected, axis),
             NumField::DurationTicks => Some(f64::from(d.duration_ticks)),
             NumField::Seed => Some(f64::from(d.seed)),
@@ -2399,7 +2418,9 @@ impl ParticleInspector {
                 field.write(&target, d, self.pre_edit_draft.as_ref(), axis, value)
             }
             NumField::Fluid(key) => key.write(d, &self.selected, value),
-            NumField::Fire(key, axis) => Ok(key.write(d, &self.selected, axis, value).is_some()),
+            NumField::FireRamp(key) => key.write(d, &self.selected, value),
+            NumField::FirePath(key) => key.write(d, &self.selected, value),
+            NumField::Fire(key, axis) => key.write(d, &self.selected, axis, value),
             NumField::DurationTicks => {
                 d.duration_ticks = value as u32;
                 Ok(true)
@@ -2816,28 +2837,48 @@ impl ParticleInspector {
                     super::hierarchy::emitter_name(d, &e.id)
                 })
             }
-            (ParticleSelection::Path(i), Some(d)) => d
-                .paths
-                .get(*i)
-                .map_or("路径".into(), |p| format!("路径 · {}", p.id.as_str())),
-            (ParticleSelection::Anchor(i), Some(d)) => d
-                .anchors
-                .get(*i)
-                .map_or("锚点".into(), |a| format!("锚点 · {}", a.id.as_str())),
-            (ParticleSelection::Surface(i), Some(d)) => d
-                .surfaces
-                .get(*i)
-                .map_or("表面层".into(), |s| format!("表面 · {}", s.id.as_str())),
-            (ParticleSelection::Volume(i), Some(d)) => d
-                .volumes
-                .get(*i)
-                .map_or("体积层".into(), |v| format!("体积 · {}", v.id.as_str())),
+            (ParticleSelection::Path(i), Some(d)) => d.paths.get(*i).map_or("路径".into(), |p| {
+                format!(
+                    "路径 · {}",
+                    p.display_name.as_deref().unwrap_or(p.id.as_str())
+                )
+            }),
+            (ParticleSelection::Anchor(i), Some(d)) => {
+                d.anchors.get(*i).map_or("锚点".into(), |a| {
+                    format!(
+                        "锚点 · {}",
+                        a.display_name.as_deref().unwrap_or(a.id.as_str())
+                    )
+                })
+            }
+            (ParticleSelection::Surface(i), Some(d)) => {
+                d.surfaces.get(*i).map_or("表面层".into(), |s| {
+                    format!(
+                        "表面 · {}",
+                        s.display_name.as_deref().unwrap_or(s.id.as_str())
+                    )
+                })
+            }
+            (ParticleSelection::Volume(i), Some(d)) => {
+                d.volumes.get(*i).map_or("体积层".into(), |v| {
+                    format!(
+                        "体积 · {}",
+                        v.display_name.as_deref().unwrap_or(v.id.as_str())
+                    )
+                })
+            }
             (ParticleSelection::Resource(i), Some(d)) => {
                 d.resources.get(*i).map_or("资源槽".into(), |r| {
                     if transform.is_some() {
-                        format!("参考模型 · {}", r.id.as_str())
+                        format!(
+                            "参考模型 · {}",
+                            r.display_name.as_deref().unwrap_or(r.id.as_str())
+                        )
                     } else {
-                        format!("资源 · {}", r.id.as_str())
+                        format!(
+                            "资源 · {}",
+                            r.display_name.as_deref().unwrap_or(r.id.as_str())
+                        )
                     }
                 })
             }
@@ -2883,7 +2924,12 @@ impl ParticleInspector {
                     .anchors
                     .iter()
                     .enumerate()
-                    .map(|(i, a)| eui::SelectOption::new(format!("{opt_gen}:{i}"), a.id.as_str()))
+                    .map(|(i, a)| {
+                        eui::SelectOption::new(
+                            format!("{opt_gen}:{i}"),
+                            a.display_name.as_deref().unwrap_or(a.id.as_str()),
+                        )
+                    })
                     .collect();
                 let anchor_val = d
                     .anchors
@@ -2922,7 +2968,12 @@ impl ParticleInspector {
                     .paths
                     .iter()
                     .enumerate()
-                    .map(|(i, p)| eui::SelectOption::new(format!("{opt_gen}:{i}"), p.id.as_str()))
+                    .map(|(i, p)| {
+                        eui::SelectOption::new(
+                            format!("{opt_gen}:{i}"),
+                            p.display_name.as_deref().unwrap_or(p.id.as_str()),
+                        )
+                    })
                     .collect();
                 let path_val = match &e.motion {
                     Motion::Path { path, .. } => d
@@ -2971,7 +3022,12 @@ impl ParticleInspector {
                 let tex_opts: Vec<_> = tex_list
                     .iter()
                     .enumerate()
-                    .map(|(i, r)| eui::SelectOption::new(format!("{opt_gen}:{i}"), r.id.as_str()))
+                    .map(|(i, r)| {
+                        eui::SelectOption::new(
+                            format!("{opt_gen}:{i}"),
+                            r.display_name.as_deref().unwrap_or(r.id.as_str()),
+                        )
+                    })
                     .collect();
                 let tex_val = tex_list
                     .iter()
@@ -3179,7 +3235,7 @@ impl ParticleInspector {
                     self.info_label,
                     &format!(
                         "资源槽：{}\n类型：{:?}{}",
-                        r.id.as_str(),
+                        r.display_name.as_deref().unwrap_or(r.id.as_str()),
                         r.kind,
                         if transform.is_some() {
                             "\n变换仅影响参考模型在特效视口中的摆放。"
@@ -3207,7 +3263,7 @@ impl ParticleInspector {
         for (spec, id) in &self.numbers {
             let visible = match spec.field {
                 NumField::Transform(..) => transform.is_some(),
-                NumField::Fire(..) => fire,
+                NumField::Fire(..) | NumField::FirePath(_) | NumField::FireRamp(_) => fire,
                 NumField::Fluid(_) => fluid,
                 NumField::DurationTicks | NumField::Seed | NumField::Wind(_) => is_global,
                 NumField::PathP0X

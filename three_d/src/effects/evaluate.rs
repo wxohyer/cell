@@ -46,6 +46,7 @@ pub struct AtlasFrame {
 /// Immutable solver request. The GPU field belongs to a view, never to a snapshot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FireDraw {
+    pub path_sampler: FirePathSampler,
     pub system: LocalId,
     pub definition: Arc<FireSimulationDefinition>,
     pub local_to_world: [[f64; 4]; 4],
@@ -271,86 +272,19 @@ impl EffectProgram {
         }
         for (system, authored_enabled, definition) in &self.fire {
             let fire_ctrl = controls.and_then(|c| c.fire_simulations.get(system));
-            if !fire_ctrl.and_then(|c| c.enabled).unwrap_or(*authored_enabled) {
+            if !fire_ctrl
+                .and_then(|c| c.enabled)
+                .unwrap_or(*authored_enabled)
+            {
                 continue;
             }
-            let has_emitter_overrides = controls.is_some_and(|c| {
-                c.fire_emitters
-                    .keys()
-                    .any(|(sys_id, _)| sys_id == system)
-            });
-            let has_sim_overrides = fire_ctrl.is_some_and(|c| {
-                c.buoyancy.is_some()
-                    || c.vorticity.is_some()
-                    || c.dissipation.is_some()
-                    || c.intensity.is_some()
-            });
+            let has_emitter_overrides = controls
+                .is_some_and(|c| c.fire_emitters.keys().any(|(sys_id, _)| sys_id == system));
+            let has_sim_overrides = fire_ctrl.is_some_and(|c| c.has_definition_overrides());
             let effective_def = if has_sim_overrides || has_emitter_overrides {
                 let mut cloned = (**definition).clone();
-                if let Some(fc) = fire_ctrl {
-                    if let Some(b) = fc.buoyancy {
-                        cloned.motion.buoyancy = b;
-                    }
-                    if let Some(v) = fc.vorticity {
-                        cloned.motion.vorticity = v;
-                    }
-                    if let Some(d) = fc.dissipation {
-                        cloned.smoke.dissipation = d;
-                    }
-                    if let Some(i) = fc.intensity {
-                        cloned.flame.brightness = i;
-                        cloned.lighting.intensity = i;
-                    }
-                }
                 if let Some(c) = controls {
-                    for obj in &mut cloned.objects {
-                        if let Some(ec) = c.fire_emitters.get(&(system.clone(), obj.id.clone())) {
-                            if let Some(en) = ec.enabled {
-                                obj.enabled = en;
-                            }
-                            if let FireObjectKind::Emitter(em) = &mut obj.kind {
-                                if let Some(temp) = ec.temperature {
-                                    em.emission.heat = temp;
-                                }
-                                if let Some(fuel) = ec.fuel_rate {
-                                    // The default campfire has combustion disabled. Activate the
-                                    // solver only on this evaluated copy for positive fuel input.
-                                    cloned.fuel.enabled |= fuel > 0.0;
-                                    em.emission.fuel = fuel;
-                                }
-                                if let Some(smoke) = ec.smoke_rate {
-                                    em.emission.smoke = smoke;
-                                }
-                                if let Some(vel) = ec.velocity {
-                                    let speed =
-                                        (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
-                                    em.velocity = if speed > 1e-6 {
-                                        Some(FireVelocity {
-                                            direction: [
-                                                vel[0] / speed,
-                                                vel[1] / speed,
-                                                vel[2] / speed,
-                                            ],
-                                            speed,
-                                        })
-                                    } else {
-                                        None
-                                    };
-                                }
-                                const FIRE_BURST_PULSE_TICKS: f64 = 18.0;
-                                if let Some(burst_tick) = ec.last_burst_tick
-                                    && ec.last_burst_amount > 0.0
-                                {
-                                    let age = t - burst_tick;
-                                    if (0.0..FIRE_BURST_PULSE_TICKS).contains(&age) {
-                                        let decay = (1.0 - age / FIRE_BURST_PULSE_TICKS) as f32;
-                                        cloned.fuel.enabled = true;
-                                        em.emission.fuel += ec.last_burst_amount * decay;
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    c.apply_fire_overrides(system, &mut cloned, t);
                 }
                 Arc::new(cloned)
             } else {
@@ -362,7 +296,21 @@ impl EffectProgram {
                 .unwrap_or(self.asset.wind)
                 .in_local_space(local_to_world)?;
             let reset_gen = fire_ctrl.map_or(0, |c| c.reset_generation);
+            let mut path_sampler = FirePathSampler::from_paths(&self.asset, &effective_def, |id| {
+                self.paths.get(id).cloned()
+            });
+            if let Some(c) = controls.filter(|_| has_emitter_overrides) {
+                for ((sys, id), control) in &c.fire_emitters {
+                    if sys == system
+                        && path_sampler.sources.contains_key(id)
+                        && let Some(value) = control.path_progress
+                    {
+                        path_sampler.progress.insert(id.clone(), value);
+                    }
+                }
+            }
             frame.fire.push(FireDraw {
+                path_sampler,
                 system: system.clone(),
                 definition: effective_def,
                 local_to_world,
@@ -390,18 +338,13 @@ impl EffectProgram {
             }
             let effective_wind = ps_ctrl.and_then(|c| c.wind).unwrap_or(self.asset.wind);
             let effective_time_scale = ps_ctrl.and_then(|c| c.time_scale).unwrap_or(1.0);
-            let effective_lifetime = controls
-                .and_then(|c| c.lifetimes.get(&e.id))
-                .map(|&lt| [lt, lt])
-                .unwrap_or(e.lifetime_ticks);
-            let mut effective_motion = e.motion.clone();
-            if let Some(&spd) = controls.and_then(|c| c.speeds.get(&e.id))
-                && let Motion::Ballistic { speed, .. } = &mut effective_motion
-            {
-                *speed = [spd, spd];
-            }
-            let velocity_override = controls.and_then(|c| c.velocities.get(&e.id).copied());
-            let matrix = matrix_mul(self.anchor(&e.anchor, instance), e.transform.matrix());
+            let effective_lifetime =
+                controls.map_or(e.lifetime_ticks, |c| c.emitter_lifetime_ticks(e));
+            let effective_motion =
+                controls.map_or_else(|| e.motion.clone(), |c| c.emitter_motion(e));
+            let velocity_override = controls.and_then(|c| c.emitter_velocity_override(&e.id));
+            let transform = controls.map_or(e.transform, |c| c.emitter_transform(e));
+            let matrix = matrix_mul(self.anchor(&e.anchor, instance), transform.matrix());
             let matrix = match &effective_motion {
                 Motion::Path { path, .. } if velocity_override.is_none() => {
                     matrix_mul(matrix, self.paths[path].transform.matrix())
@@ -415,7 +358,7 @@ impl EffectProgram {
                 lifetime_ticks: effective_lifetime,
                 matrix,
                 wind: effective_wind,
-                collision: e.collision,
+                collision: controls.map_or(e.collision, |c| c.emitter_collision(e)),
                 solids: self.solids.get(&e.id).cloned(),
                 forces: self.forces.get(&e.id).cloned(),
                 motion: effective_motion,
@@ -481,19 +424,11 @@ impl EffectProgram {
                                 - (e.window[0] as u64 * rate as u64 + k as u64 * 120) as f64)
                                 / rate as f64
                         } else {
-                            (local_t * scaled_rate - (e.window[0] as f64 * scaled_rate + k as f64 * 120.))
+                            (local_t * scaled_rate
+                                - (e.window[0] as f64 * scaled_rate + k as f64 * 120.))
                                 / scaled_rate
                         };
-                        self.particle(
-                            e,
-                            &track,
-                            birth_cycle,
-                            0,
-                            k,
-                            age,
-                            instance,
-                            &mut frame,
-                        );
+                        self.particle(e, &track, birth_cycle, 0, k, age, instance, &mut frame);
                     }
                 }
                 let mut index = 0;
@@ -538,6 +473,12 @@ impl EffectProgram {
                                 );
                             }
                         }
+                    }
+                }
+                let intensity = c.emitter_intensity(e);
+                if intensity != e.output.intensity {
+                    for particle in &mut frame.particles[first_particle..] {
+                        particle.output.intensity = (intensity * instance.intensity) as f32;
                     }
                 }
                 let size_override = c.size_overrides.get(&e.id);
@@ -610,7 +551,10 @@ impl EffectProgram {
                 .find(|e| matches!(&e.motion, Motion::Path {path: id, ..} if id == &path.id))
                 .map_or_else(
                     || self.anchor(&self.asset.anchors[0].id, instance),
-                    |e| matrix_mul(self.anchor(&e.anchor, instance), e.transform.matrix()),
+                    |e| {
+                        let transform = controls.map_or(e.transform, |c| c.emitter_transform(e));
+                        matrix_mul(self.anchor(&e.anchor, instance), transform.matrix())
+                    },
                 );
             let matrix = matrix_mul(matrix, path.transform.matrix());
             let scale = (0..3)
@@ -1142,4 +1086,194 @@ pub fn matrix_mul(a: [[f64; 4]; 4], b: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
 }
 pub fn transform_point(m: [[f64; 4]; 4], p: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|r| m[3][r] + (0..3).map(|k| m[k][r] * p[k]).sum::<f64>())
+}
+
+/// The same arc-length table drives the editor and every fixed solver step.
+/// No changes to the simulator or its voxel state are required for path motion.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FirePathSampler {
+    duration: u32,
+    looping: bool,
+    timed: BTreeMap<LocalId, ([u32; 2], [f32; 3], f32)>,
+    ramp: Option<(FireColorRamp, [f32; 3], f32)>,
+    sources: BTreeMap<LocalId, (FirePathMotion, f32, Arc<CompiledPath>)>,
+    progress: BTreeMap<LocalId, f32>,
+}
+impl FirePathSampler {
+    pub fn new(asset: &EffectAsset, definition: &FireSimulationDefinition) -> Self {
+        Self::from_paths(asset, definition, |id| {
+            asset
+                .paths
+                .iter()
+                .find(|p| &p.id == id)
+                .map(|p| Arc::new(CompiledPath::new(p)))
+        })
+    }
+    fn from_paths(
+        asset: &EffectAsset,
+        definition: &FireSimulationDefinition,
+        mut lookup: impl FnMut(&LocalId) -> Option<Arc<CompiledPath>>,
+    ) -> Self {
+        let sources: BTreeMap<_, _> = definition
+            .objects
+            .iter()
+            .filter_map(|obj| {
+                let motion = obj.motion.as_ref()?;
+                let radius = match &obj.kind {
+                    FireObjectKind::Emitter(e) => e.radius,
+                    FireObjectKind::Collider(_) => 0.,
+                    _ => return None,
+                };
+                Some((
+                    obj.id.clone(),
+                    (motion.clone(), radius, lookup(&motion.path)?),
+                ))
+            })
+            .collect();
+        let timed: BTreeMap<_, _> = definition
+            .objects
+            .iter()
+            .filter_map(|o| {
+                let FireObjectKind::Emitter(e) = &o.kind else {
+                    return None;
+                };
+                Some((o.id.clone(), (e.emission_window?, e.position, e.radius)))
+            })
+            .collect();
+        if timed.is_empty() && sources.is_empty() && definition.color_ramp.is_none() {
+            return Self::default();
+        }
+        Self {
+            duration: asset.duration_ticks,
+            looping: asset.play_mode == PlayMode::Periodic,
+            timed,
+            ramp: definition
+                .color_ramp
+                .map(|r| (r, definition.flame.color, definition.flame.brightness)),
+            sources,
+            progress: BTreeMap::new(),
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.timed.is_empty() && self.sources.is_empty() && self.ramp.is_none()
+    }
+    pub fn appearance(&self, step: u64) -> Option<([f32; 3], f32)> {
+        let (ramp, base, brightness) = self.ramp?;
+        let [a, b] = ramp.window.map(f64::from);
+        let u = ((self.tick(step) - a) / (b - a)).clamp(0., 1.) as f32;
+        let t = u * u * (3. - 2. * u);
+        Some((
+            std::array::from_fn(|i| base[i] * (1. - t) + ramp.color[i] * t),
+            brightness * (1. - t) + ramp.brightness * t,
+        ))
+    }
+    fn tick(&self, step: u64) -> f64 {
+        let tick = step.saturating_mul(u64::from(TICK_RATE) / 60);
+        (if self.looping {
+            tick % u64::from(self.duration.max(1))
+        } else {
+            tick
+        }) as f64
+    }
+    /// A live progress change must not invalidate a running simulation.
+    pub fn same_paths(&self, other: &Self) -> bool {
+        self.duration == other.duration
+            && self.looping == other.looping
+            && self.timed == other.timed
+            && self.ramp == other.ramp
+            && self.sources == other.sources
+    }
+
+    pub fn has_progress_overrides(&self) -> bool {
+        !self.progress.is_empty()
+    }
+
+    pub fn sample(&self, object_id: &LocalId, elapsed_steps: u64) -> Option<([f32; 3], f32, bool)> {
+        self.sample_pose(
+            object_id,
+            elapsed_steps,
+            self.progress.get(object_id).copied().map(f64::from),
+        )
+    }
+
+    /// Interpolate distances (not Cartesian positions) when catching up fixed steps
+    /// between two presentations of the same path within a single cycle.
+    pub fn sample_between(
+        &self,
+        previous: &Self,
+        object_id: &LocalId,
+        elapsed_steps: u64,
+        alpha: f64,
+    ) -> Option<([f32; 3], f32, bool)> {
+        let progress = match (
+            previous.progress.get(object_id),
+            self.progress.get(object_id),
+        ) {
+            (Some(&a), Some(&b)) if alpha.is_finite() => {
+                Some(f64::from(a) + (f64::from(b) - f64::from(a)) * alpha.clamp(0., 1.))
+            }
+            (_, v) => v.copied().map(f64::from),
+        };
+        self.sample_pose(object_id, elapsed_steps, progress)
+    }
+
+    fn sample_pose(
+        &self,
+        object_id: &LocalId,
+        elapsed_steps: u64,
+        progress: Option<f64>,
+    ) -> Option<([f32; 3], f32, bool)> {
+        let tick = self.tick(elapsed_steps);
+        if let Some((window, position, radius)) = self.timed.get(object_id) {
+            let [start, end] = window.map(f64::from);
+            return Some((*position, *radius, (start..end).contains(&tick)));
+        }
+        let (motion, radius, path) = self.sources.get(object_id)?;
+        let (center, phase) = match progress {
+            Some(distance) => (FirePathMotion::point_at(path, distance), distance),
+            None => motion.pose(path, tick),
+        };
+        let eased = (phase * phase * (3. - 2. * phase)) as f32;
+        let r = radius * (1. + (motion.end_scale - 1.) * eased);
+        let [start, end] = motion.window.map(f64::from);
+        Some((center, r, (start..end).contains(&tick)))
+    }
+}
+impl FirePathMotion {
+    fn pose(&self, path: &CompiledPath, tick: f64) -> ([f32; 3], f64) {
+        let motion = self;
+        let [start, end] = motion.window.map(f64::from);
+        let phase = ((tick - start) / (end - start)).clamp(0., 1.);
+        let distance = if motion.progress.len() >= 2 {
+            let x = phase * (motion.progress.len() - 1) as f64;
+            let i = (x as usize).min(motion.progress.len() - 2);
+            let a = f64::from(motion.progress[i]);
+            a + (f64::from(motion.progress[i + 1]) - a) * (x - i as f64)
+        } else {
+            phase
+        };
+        (Self::point_at(path, distance), phase)
+    }
+    fn point_at(path: &CompiledPath, distance: f64) -> [f32; 3] {
+        transform_point(path.transform.matrix(), path.sample(distance, 0., 0.)).map(|v| v as f32)
+    }
+}
+impl EffectAsset {
+    pub fn fire_collider_position(&self, index: usize, seconds: f64) -> Option<[f32; 3]> {
+        let object = self.colliders.get(index)?;
+        let FireObjectKind::Collider(c) = &object.kind else {
+            return None;
+        };
+        let motion = object.motion.as_ref()?;
+        let source = self.paths.iter().find(|p| p.id == motion.path)?;
+        if !seconds.is_finite() || source.segments.is_empty() || object.validate_motion().is_err() {
+            return None;
+        }
+        let path = CompiledPath::new(source);
+        let (origin, _) = motion.pose(&path, 0.);
+        let (point, _) = motion.pose(&path, seconds * f64::from(TICK_RATE));
+        Some(std::array::from_fn(|i| {
+            c.position[i] + point[i] - origin[i]
+        }))
+    }
 }

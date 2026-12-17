@@ -1,4 +1,5 @@
 //! Explicit editor audition. Its temporary playback never executes author Blueprint or writes Project.
+mod timeline;
 use crate::audio_device::{SharedAudioDevice, source_config};
 use cell_3d::{
     document::{SceneComponentId, SceneComponentKind},
@@ -26,11 +27,13 @@ pub(crate) struct AssetVersion {
 enum Version {
     Scene(SceneVersion),
     Asset(AssetVersion),
+    Effect(eui::WidgetId),
 }
 
 #[derive(Default)]
 pub(crate) struct AudioPreview {
     target: Option<(Version, OwnerKey, SourceKey)>,
+    timeline: timeline::Transport,
     device_deadline: Option<web_time::Instant>,
 }
 impl AudioPreview {
@@ -151,7 +154,13 @@ impl AudioPreview {
             engine.retire_owner(owner);
             return Err(error);
         }
-        if matches!(version, Version::Asset(_))
+        if matches!(version, Version::Effect(_))
+            && let Err(error) = engine.seek(key, self.timeline.seconds)
+        {
+            engine.retire_owner(owner);
+            return Err(error);
+        }
+        if matches!(version, Version::Asset(_) | Version::Effect(_))
             && engine.device_status() == cell_audio::DeviceStatus::Locked
         {
             // WebAudio may finish resuming after the click handler returns.
@@ -180,11 +189,13 @@ impl AudioPreview {
         device: &SharedAudioDevice,
         scene: Option<SceneVersion>,
         asset: Option<AssetVersion>,
+        effect: Option<eui::WidgetId>,
         listener: Option<ListenerPose>,
     ) -> Result<bool, String> {
         if self.target.as_ref().is_some_and(|(old, _, _)| match old {
             Version::Scene(version) => Some(*version) != scene,
             Version::Asset(version) => Some(*version) != asset,
+            Version::Effect(view) => Some(*view) != effect,
         }) {
             self.retire(device);
             return Ok(false);
@@ -198,7 +209,12 @@ impl AudioPreview {
                 match engine.device_status() {
                     cell_audio::DeviceStatus::Running => {
                         self.device_deadline = None;
-                        start_error = engine.play(key, false).err();
+                        let position = if matches!(version, Version::Effect(_)) {
+                            engine.seek(key, self.timeline.seconds)
+                        } else {
+                            Ok(())
+                        };
+                        start_error = position.and_then(|()| engine.play(key, false)).err();
                     }
                     cell_audio::DeviceStatus::Locked if web_time::Instant::now() < deadline => {
                         return Ok(false);
@@ -217,33 +233,39 @@ impl AudioPreview {
             }
             finished = engine.poll_events().iter().any(|event| event.key == key);
         }
+        let soundtrack = matches!(self.target, Some((Version::Effect(_), _, _)));
+        if soundtrack && (finished || start_error.is_some()) {
+            self.timeline.finished();
+        }
         if finished || start_error.is_some() {
             self.retire(device);
         }
-        start_error.map_or(Ok(finished), Err)
+        start_error.map_or(Ok(finished && !soundtrack), Err)
     }
     pub(crate) fn needs_frame(&self, device: &SharedAudioDevice) -> bool {
         // Keep polling asset audition until its end event clears the button,
         // including clips that finish between two frames.
-        self.asset().is_some()
-            || self.target.is_some_and(|(_, _, key)| {
-                device
-                    .borrow_mut()
-                    .existing()
-                    .is_some_and(|engine| engine.is_playing(key))
-            })
+        matches!(
+            self.target,
+            Some((Version::Asset(_) | Version::Effect(_), _, _))
+        ) || self.target.is_some_and(|(_, _, key)| {
+            device
+                .borrow_mut()
+                .existing()
+                .is_some_and(|engine| engine.is_playing(key))
+        })
     }
     pub(crate) fn component(&self) -> Option<SceneComponentId> {
         match self.target?.0 {
             Version::Scene(version) => Some(version.4),
-            Version::Asset(_) => None,
+            Version::Asset(_) | Version::Effect(_) => None,
         }
     }
 
     pub(crate) fn asset(&self) -> Option<AssetVersion> {
         match self.target?.0 {
             Version::Asset(version) => Some(version),
-            Version::Scene(_) => None,
+            Version::Scene(_) | Version::Effect(_) => None,
         }
     }
 }

@@ -126,6 +126,7 @@ pub struct SceneVolumeRenderer {
     lights: SceneLights,
     debug: DebugField,
     debug_bricks: bool,
+    debug_voxels: bool,
     tint: [f32; 4],
     camera_ray_step_limit: Option<u32>,
     scene_orders: u32,
@@ -311,6 +312,7 @@ impl SceneVolumeRenderer {
             lights: SceneLights::new(device)?,
             debug: DebugField::Beauty,
             debug_bricks: false,
+            debug_voxels: false,
             tint: [1.; 4],
             camera_ray_step_limit: None,
             scene_orders: 3,
@@ -406,6 +408,11 @@ impl SceneVolumeRenderer {
 
     pub fn show_bricks(&mut self, enabled: bool) {
         self.debug_bricks = enabled;
+    }
+
+    /// 在迎向相机的已分配砖块表面显示细网格，独立于砖块边线。
+    pub fn show_voxel_grid(&mut self, enabled: bool) {
+        self.debug_voxels = enabled;
     }
 
     pub fn submitted(&mut self) {
@@ -661,7 +668,7 @@ impl SceneVolumeRenderer {
                 grid.smoke_divisor as u32 as f32,
                 grid.velocity_divisor as u32 as f32,
                 u8::from(self.debug_bricks) as f32,
-                0.0,
+                u8::from(self.debug_voxels) as f32,
             ],
         };
         queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&frame));

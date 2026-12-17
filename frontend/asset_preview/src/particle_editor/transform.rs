@@ -83,6 +83,9 @@ impl ParticleTransformTarget {
             ParticleSelection::FireObject(i, j) => {
                 let system = asset.systems.get(i)?;
                 let object = system.fire()?.objects.get(j)?;
+                if let Some(motion) = &object.motion {
+                    return Some(Self::Path(motion.path.clone()));
+                }
                 Self::FireObject {
                     system: system.id.clone(),
                     object: object.id.clone(),
@@ -106,7 +109,21 @@ impl ParticleTransformTarget {
         let Some(e) = asset.emitters().find(
             |e| matches!(&e.motion, cell_3d::effects::Motion::Path { path, .. } if path == id),
         ) else {
-            let pose = asset.anchors.first()?.preview_transform;
+            let anchor = asset
+                .systems
+                .iter()
+                .filter_map(|s| s.fire())
+                .find(|fire| {
+                    fire.objects
+                        .iter()
+                        .any(|o| o.motion.as_ref().is_some_and(|m| &m.path == id))
+                })
+                .map(|fire| &fire.anchor);
+            let pose = match anchor {
+                Some(id) => asset.anchors.iter().find(|a| &a.id == id)?,
+                None => asset.anchors.first()?,
+            }
+            .preview_transform;
             return Some(Affine3d::from_scale_rotation_translation(
                 pose.scale,
                 pose.rotation,
@@ -381,6 +398,24 @@ impl ParticleTransformTarget {
         Some((local, parent))
     }
 
+    /// 运动只平移预览父空间。交互仍读取、写回原始局部偏移。
+    pub(crate) fn preview_pose(
+        &self,
+        asset: &EffectAsset,
+        phase: f64,
+    ) -> Option<(EffectTransform, Affine3d)> {
+        let (pose, parent) = self.pose(asset)?;
+        if let Self::Collider(id) = self
+            && let Some(index) = asset.colliders.iter().position(|o| o.id == *id)
+            && let Some(position) = asset.fire_collider_position(index, phase)
+        {
+            let mut columns = parent.columns();
+            columns[3] = std::array::from_fn(|i| f64::from(position[i]) - pose.translation[i]);
+            return Some((pose, Affine3d::from_columns(columns)));
+        }
+        Some((pose, parent))
+    }
+
     pub fn write_pose(&self, asset: &mut EffectAsset, pose: EffectTransform) -> bool {
         self.write_pose_with_angles(asset, pose, None)
     }
@@ -596,9 +631,10 @@ impl ParticleTransformTarget {
         &self,
         asset: &EffectAsset,
         full: Option<WorldBounds>,
+        phase: f64,
     ) -> Option<WorldBounds> {
         if let Some(obj) = self.fire_object(asset) {
-            let (_, parent) = self.pose(asset)?;
+            let (_, parent) = self.preview_pose(asset, phase)?;
             let cols = parent.columns();
             let matrix = std::array::from_fn(|i| {
                 [

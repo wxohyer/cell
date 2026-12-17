@@ -131,6 +131,7 @@ pub struct FireSimulation {
     steps: u64,
     debug: DebugField,
     debug_bricks: bool,
+    debug_voxels: bool,
 }
 
 /// 场景配置快照。恢复时保留当前对象标识分配进度，GPU 场和模拟时钟由宿主管理。
@@ -195,6 +196,7 @@ impl FireSimulation {
             steps: 0,
             debug: DebugField::Beauty,
             debug_bricks: false,
+            debug_voxels: false,
         })
     }
 
@@ -649,6 +651,11 @@ impl FireSimulation {
         self.debug_bricks = enabled;
     }
 
+    /// 在迎向相机的已分配砖块表面显示细网格，独立于砖块边线。
+    pub fn show_voxel_grid(&mut self, enabled: bool) {
+        self.debug_voxels = enabled;
+    }
+
     fn collect_frame(&mut self) -> Result<SimulationFrame> {
         let mut sources: Vec<_> = self
             .emitters
@@ -774,6 +781,7 @@ impl FireSimulation {
     ) -> Result<()> {
         renderer.set_debug(self.debug);
         renderer.show_bricks(self.debug_bricks);
+        renderer.show_voxel_grid(self.debug_voxels);
         let source = self.render_source(backend);
         renderer.encode(
             queue,
@@ -867,7 +875,7 @@ impl FireSimulation {
     }
 
     fn render_source<'a>(&self, backend: &'a impl SimulationBackend) -> RenderSource<'a> {
-        if self.debug_bricks {
+        if self.debug_bricks || self.debug_voxels {
             backend.render_source_with_bricks()
         } else {
             backend.render_source()

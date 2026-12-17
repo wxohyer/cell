@@ -193,6 +193,16 @@ impl ProjectController {
         files: Vec<cell_project::ProjectImportFile>,
         label: &str,
     ) -> ProjectControllerOutcome {
+        self.import_document_preview_files_checked(destination, files, label, |_| Ok(()))
+    }
+
+    pub(super) fn import_document_preview_files_checked(
+        &mut self,
+        destination: ProjectEntryRef,
+        files: Vec<cell_project::ProjectImportFile>,
+        label: &str,
+        validate: fn(&[cell_project::ProjectImportFile]) -> Result<(), String>,
+    ) -> ProjectControllerOutcome {
         use cell_id::IdGeneratorExt;
         const OP: &str = "导入预览资源";
         if !self.can_modify_project() {
@@ -214,32 +224,34 @@ impl ProjectController {
         }
         let mut ids = cell_id::SystemIdGenerator;
         let command_id = ids.generate();
-        let resources = files
-            .into_iter()
-            .map(|file| {
-                cell_project::ProjectDocumentResourceImport::raw_preview_source(
-                    file,
-                    &destination,
-                    ids.generate(),
-                    ids.generate(),
-                )
-            })
-            .collect::<Result<Vec<_>, _>>();
-        let resources = match resources {
-            Ok(resources) => resources,
-            Err(error) => {
-                return scene_controller_error(
-                    ProjectSessionErrorCode::InvalidRequest,
-                    format!("无法导入预览资源批次：{error}"),
-                );
-            }
-        };
-        let command = ProjectCommand::ImportDocumentResources { resources };
         let generation = self.session_binding_generation;
         let label = label.to_owned();
         let pending = format!("{label}…");
         self.dispatch_task(
             move || async move {
+                if let Err(error) = validate(&files) {
+                    return ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(error));
+                }
+                let resources = files
+                    .into_iter()
+                    .map(|file| {
+                        cell_project::ProjectDocumentResourceImport::raw_preview_source(
+                            file,
+                            &destination,
+                            ids.generate(),
+                            ids.generate(),
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>();
+                let resources = match resources {
+                    Ok(resources) => resources,
+                    Err(error) => {
+                        return ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(format!(
+                            "无法导入预览资源批次：{error}"
+                        )));
+                    }
+                };
+                let command = ProjectCommand::ImportDocumentResources { resources };
                 let result = crate::session_api::execute_document_resource_command(
                     session
                         .document_session()

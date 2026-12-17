@@ -65,6 +65,7 @@ fn default_effect_document() -> AssetDocument {
         play_mode: PlayMode::Periodic,
         seed: 1,
         resources: vec![EffectResource {
+            display_name: None,
             preview_transform: None,
             preview_animation: None,
             id: tex_id.clone(),
@@ -74,6 +75,7 @@ fn default_effect_document() -> AssetDocument {
             },
         }],
         anchors: vec![EffectAnchor {
+            display_name: None,
             id: anchor_id.clone(),
             preview_transform: EffectTransform::default(),
         }],
@@ -82,7 +84,9 @@ fn default_effect_document() -> AssetDocument {
         collider_bindings: Vec::new(),
         paths: Vec::new(),
         wind: Default::default(),
+        preview_audio: None,
         systems: vec![EffectSystem::initial_particles(vec![Emitter {
+            display_name: None,
             collision: ParticleCollision::default(),
             id: emitter_id,
             anchor: anchor_id,
@@ -146,6 +150,7 @@ fn effect_shell(effect: &EffectAsset) -> EffectAsset {
         play_mode: effect.play_mode,
         seed: effect.seed,
         wind: effect.wind,
+        preview_audio: effect.preview_audio,
         resources: effect.resources.clone(),
         anchors: effect.anchors.clone(),
         paths: effect.paths.clone(),
@@ -321,9 +326,20 @@ fn effect_references(document: &AssetDocument) -> Vec<ProjectDomainAssetReferenc
         .collect();
     if let AssetData::Effect(effect) = &document.data {
         references.extend(preview_animation_references(effect));
+        references.extend(preview_audio_reference(effect));
         references.extend(effect_behavior::attachment_references(effect));
     }
     references
+}
+
+fn preview_audio_reference(effect: &EffectAsset) -> Option<ProjectDomainAssetReference> {
+    effect
+        .preview_audio
+        .map(|audio| ProjectDomainAssetReference {
+            asset: audio.asset,
+            pinned_revision: audio.revision,
+            expected_kind: Some(AssetKind::Audio),
+        })
 }
 
 fn preview_animation_references(
@@ -1087,6 +1103,15 @@ impl ProjectDomainAdapter for EffectAdapter {
                 return Err(invalid("Effect preview clip must be an Animation"));
             }
         }
+        if let Some(reference) = preview_audio_reference(effect) {
+            match descriptors.get(reference.asset, reference.pinned_revision) {
+                None => missing.push(reference),
+                Some(d) if d.kind != AssetKind::Audio => {
+                    return Err(invalid("Effect preview soundtrack must be Audio"));
+                }
+                Some(_) => {}
+            }
+        }
         let visual_check = if !missing.is_empty() {
             ProjectDomainRelationCheck::Require(missing)
         } else {
@@ -1415,6 +1440,7 @@ mod author_tests {
             unreachable!()
         };
         effect.resources.push(EffectResource {
+            display_name: None,
             id: LocalId::new("reference").unwrap(),
             kind: ResourceKind::Model,
             source: EffectResourceSource::Asset(model),
@@ -1431,6 +1457,11 @@ mod author_tests {
             unreachable!()
         };
         effect.resources.last_mut().unwrap().preview_animation = Some(clip);
+        let audio = AssetRef {
+            asset: ids.generate(),
+            revision: None,
+        };
+        effect.preview_audio = Some(audio);
         let after = document.encode().unwrap();
         let request = SemanticActionRequest {
             request_id: ids.generate(),
@@ -1458,6 +1489,11 @@ mod author_tests {
         let references = adapter.referenced_assets(&after).unwrap();
         assert_eq!(reopened.referenced_assets(), references);
         assert_eq!(edit.candidate.referenced_assets(), references);
+        assert!(references.contains(&ProjectDomainAssetReference {
+            asset: audio.asset,
+            pinned_revision: audio.revision,
+            expected_kind: Some(AssetKind::Audio),
+        }));
         assert!(references.contains(&ProjectDomainAssetReference {
             asset: clip.asset,
             pinned_revision: clip.revision,

@@ -146,3 +146,248 @@ fn surface_sampling_budget_counts_scoped_force_visits() {
     }
     assert!(matches!(sim.validate(), Err(AssetError::Budget)));
 }
+
+#[test]
+fn fire_motion_uses_curve_transform_and_tapers_at_fixed_steps() {
+    use crate::effects::{FirePathSampler, ops};
+    let mut doc = AssetDocument::decode(include_bytes!("../fixtures/campfire.fx")).unwrap();
+    let AssetData::Effect(asset) = &mut doc.data else {
+        unreachable!()
+    };
+    let index = ops::add_scene_path(asset, false).unwrap();
+    let path = &mut asset.paths[index];
+    path.transform.translation = [1., 2., 3.];
+    let origin = path.segments[0][0];
+    let path_id = path.id.clone();
+    let object = &mut asset.systems[0].fire_mut().unwrap().objects[0];
+    let FireObjectKind::Emitter(e) = &mut object.kind else {
+        unreachable!()
+    };
+    e.shape = FireShape::Sphere;
+    e.radius = 0.25;
+    object.motion = Some(FirePathMotion {
+        path: path_id,
+        window: [12, 132],
+        progress: Vec::new(),
+        end_scale: 0.4,
+    });
+    let object_id = object.id.clone();
+    let sampler = FirePathSampler::new(asset, asset.systems[0].fire().unwrap());
+    let at = |step| sampler.sample(&object_id, step).unwrap();
+    assert!(!at(5).2);
+    assert!(at(6).2);
+    assert_eq!(
+        at(6).0,
+        std::array::from_fn(|i| (origin[i] + (i + 1) as f64) as f32)
+    );
+    assert_eq!(at(6).1, 0.25);
+    assert!((at(36).1 - 0.175).abs() < 1e-6);
+    assert!((at(66).1 - 0.1).abs() < 1e-6);
+    assert!(!at(66).2);
+    assert_eq!(at(6), at(6 + u64::from(asset.duration_ticks) / 2));
+    assert!(ops::delete_path(asset, index).is_err());
+    assert_eq!(AssetDocument::decode(&doc.encode().unwrap()).unwrap(), doc);
+    let AssetData::Effect(asset) = &mut doc.data else {
+        unreachable!()
+    };
+    let object = &mut asset.systems[0].fire_mut().unwrap().objects[0];
+    let FireObjectKind::Emitter(e) = &mut object.kind else {
+        unreachable!()
+    };
+    e.shape = FireShape::Disk;
+    object.motion.as_mut().unwrap().progress = vec![0., 0.25, 1.];
+    asset.validate().unwrap();
+    let disk = FirePathSampler::new(asset, asset.systems[0].fire().unwrap());
+    assert_eq!(disk.sample(&object_id, 36).unwrap().0, at(21).0);
+    asset.systems[0].fire_mut().unwrap().objects[0]
+        .motion
+        .as_mut()
+        .unwrap()
+        .progress[1] = 2.;
+    assert!(asset.validate().is_err());
+    asset.systems[0].fire_mut().unwrap().objects[0]
+        .motion
+        .as_mut()
+        .unwrap()
+        .progress
+        .clear();
+    asset.paths.clear();
+    assert!(asset.validate().is_err());
+}
+
+#[test]
+fn moving_fire_collider_and_ramp_round_trip_and_follow_the_same_clock() {
+    use crate::effects::{FirePathSampler, ForceEmitter, ops};
+    let mut doc = AssetDocument::decode(include_bytes!("../fixtures/campfire.fx")).unwrap();
+    let AssetData::Effect(asset) = &mut doc.data else {
+        unreachable!()
+    };
+    asset.duration_ticks = 480;
+    let path = ops::add_scene_path(asset, false).unwrap();
+    let i = ops::add_collider(asset, ops::ColliderPrimitive::Box).unwrap();
+    asset.colliders[i].motion = Some(FirePathMotion {
+        path: asset.paths[path].id.clone(),
+        window: [0, 480],
+        progress: vec![0., 1., 0.],
+        end_scale: 1.,
+    });
+    let target = ForceEmitter::Fire {
+        system: asset.systems[0].id.clone(),
+        object: asset.systems[0].fire().unwrap().objects[0].id.clone(),
+    };
+    asset.set_collider_selected(i, target, true).unwrap();
+    let sim = asset.systems[0].fire_mut().unwrap();
+    let initial = (sim.flame.color, sim.flame.brightness);
+    let ramp = FireColorRamp {
+        window: [240, 460],
+        color: [0.3, 0.01, 0.],
+        brightness: 0.2,
+    };
+    sim.color_ramp = Some(ramp);
+    asset.validate().unwrap();
+    let groups = asset.projected_fire_groups(0);
+    let sampler = FirePathSampler::new(asset, &groups[0]);
+    assert_eq!(sampler.appearance(120), Some(initial));
+    assert_eq!(sampler.appearance(230), Some((ramp.color, ramp.brightness)));
+    assert_ne!(sampler.appearance(175), Some(initial));
+    let id = &asset.colliders[i].id;
+    assert_eq!(
+        sampler.sample(id, 0).unwrap().0,
+        sampler.sample(id, 240).unwrap().0
+    );
+    assert_ne!(
+        asset.fire_collider_position(i, 0.),
+        asset.fire_collider_position(i, 2.)
+    );
+    assert_eq!(
+        asset.fire_collider_position(i, 1.),
+        asset.fire_collider_position(i, 3.)
+    );
+    drop(groups);
+    assert!(ops::delete_path(asset, path).is_err());
+    assert_eq!(AssetDocument::decode(&doc.encode().unwrap()).unwrap(), doc);
+    let AssetData::Effect(asset) = &mut doc.data else {
+        unreachable!()
+    };
+    asset.colliders[i].motion.as_mut().unwrap().progress[1] = 1.2;
+    assert!(asset.validate().is_err());
+}
+
+#[test]
+fn live_path_progress_samples_curve_distance_without_restarting_or_retiming_emission() {
+    use crate::effects::{EffectControls, EffectInstance, FirePathSampler, ops};
+    use crate::runtime::TimeSample;
+
+    let doc = AssetDocument::decode(include_bytes!("../fixtures/campfire.fx")).unwrap();
+    let AssetData::Effect(mut asset) = doc.data else {
+        unreachable!()
+    };
+    let system = asset.systems[0].id.clone();
+    let source = asset.systems[0].fire().unwrap().objects[0].id.clone();
+    let mut controls = EffectControls::default();
+    assert!(
+        controls
+            .set_fire_emitter_path_progress(&asset, &system, &source, 0.5)
+            .is_err()
+    );
+
+    let index = ops::add_default_path(&mut asset).unwrap();
+    let path = &mut asset.paths[index];
+    // The midpoint of this symmetric arc is above the chord between its endpoints.
+    path.segments[0] = [[0., 0., 0.], [0., 2., 0.], [2., 2., 0.], [2., 0., 0.]];
+    path.transform.translation = [1., 2., 3.];
+    let object = &mut asset.systems[0].fire_mut().unwrap().objects[0];
+    let FireObjectKind::Emitter(emitter) = &mut object.kind else {
+        unreachable!()
+    };
+    emitter.shape = FireShape::Sphere;
+    emitter.radius = 0.25;
+    object.motion = Some(FirePathMotion {
+        path: path.id.clone(),
+        window: [12, 132],
+        progress: vec![0., 0.25, 1.],
+        end_scale: 0.5,
+    });
+    let program = asset.compile().unwrap();
+    let draw = |c: &EffectControls| {
+        program
+            .evaluate_controlled(
+                TimeSample::from_ticks(72., 1).unwrap(),
+                &EffectInstance::default(),
+                c,
+            )
+            .unwrap()
+            .fire
+            .remove(0)
+    };
+    let base = draw(&controls);
+    let authored = &base.path_sampler;
+    assert!(!authored.has_progress_overrides());
+    assert!(!controls.is_fire_emitter_overridden(&system, &source));
+    controls
+        .set_fire_emitter_path_progress(&asset, &system, &source, 0.)
+        .unwrap();
+    assert!(controls.is_fire_emitter_overridden(&system, &source));
+    let start = draw(&controls);
+    controls
+        .set_fire_emitter_path_progress(&asset, &system, &source, 1.)
+        .unwrap();
+    let end = draw(&controls);
+    assert_eq!(start.definition, base.definition);
+    assert_eq!(end.request_generation, base.request_generation);
+    let a = &start.path_sampler;
+    let b = &end.path_sampler;
+    assert!(b.has_progress_overrides());
+    assert!(a.same_paths(b) && b.same_paths(authored));
+    assert_ne!(a, b);
+    let pose = |step, alpha| b.sample_between(a, &source, step, alpha).unwrap();
+    assert_eq!(pose(6, 0.), ([1., 2., 3.], 0.25, true));
+    assert_eq!(pose(6, 1.), ([3., 2., 3.], 0.125, true));
+    assert_eq!(pose(6, -1.), a.sample(&source, 6).unwrap());
+    assert_eq!(pose(6, 2.), b.sample(&source, 6).unwrap());
+    assert_eq!(pose(6, f64::NAN), b.sample(&source, 6).unwrap());
+    let (center, radius, _) = pose(36, 0.5);
+    assert!((center[0] - 2.).abs() < 1e-5 && (center[1] - 3.5).abs() < 1e-5);
+    assert_eq!(radius, 0.1875);
+    assert_ne!(center, authored.sample(&source, 36).unwrap().0);
+    for (step, active) in [
+        (5, false),
+        (6, true),
+        (65, true),
+        (66, false),
+        (6 + u64::from(asset.duration_ticks) / 2, true),
+    ] {
+        assert_eq!(pose(step, 0.5).2, active);
+        assert_eq!(b.sample(&source, step).unwrap().2, active);
+    }
+    assert_eq!(
+        b.sample_between(authored, &source, 36, 0.),
+        b.sample(&source, 36)
+    );
+    for invalid in [-0.01, 1.01, f32::NAN, f32::INFINITY] {
+        assert!(
+            controls
+                .set_fire_emitter_path_progress(&asset, &system, &source, invalid)
+                .is_err()
+        );
+    }
+    assert!(
+        controls
+            .set_fire_emitter_path_progress(&asset, &system, &id("absent"), 0.5)
+            .is_err()
+    );
+    assert_eq!(draw(&controls), end);
+    controls
+        .clear_fire_emitter_overrides(&asset, &system, &source)
+        .unwrap();
+    assert!(!controls.is_fire_emitter_overridden(&system, &source));
+    let restored = draw(&controls);
+    assert_eq!(restored, base);
+    assert_eq!(
+        restored.path_sampler.sample_between(b, &source, 36, 0.),
+        authored.sample(&source, 36)
+    );
+    asset.paths[index].transform.translation[0] += 1.;
+    let moved = FirePathSampler::new(&asset, asset.systems[0].fire().unwrap());
+    assert!(!b.same_paths(&moved));
+}

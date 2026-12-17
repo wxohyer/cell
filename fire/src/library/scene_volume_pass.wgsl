@@ -57,6 +57,8 @@ fn brick_overlay(uv: vec2f, depth: f32) -> vec4f {
     let direction = select(vec3f(1.0), ray.direction, safe);
     let exit_side = select(vec3f(0.0), vec3f(1.0), ray.direction > vec3f(0.0));
     let epsilon = size * 0.0001;
+    var voxels = frame.divisors.w > 0.5;
+    var grid_color = vec4f(0.0);
     var t = span.x;
     var cursor = FireProCursor(FireProBox(vec3i(0), 0, vec3i(0)), t);
     for (var i = 0u; i < 512u && t < end; i++) {
@@ -70,6 +72,23 @@ fn brick_overlay(uv: vec2f, depth: f32) -> vec4f {
         let side_distance = select(vec3f(1e20), (cell + exit_side - p) * size / direction, safe);
         let next = t + max(epsilon, min3(side_distance));
         if fireProPage(pages, cursor.box, vec3i(cell)) >= 0 {
+            if voxels {
+                // 仅在第一层分配页上画体素边线。入射面有一维恰好落在整数坐标上，
+                // 另两维到最近整数的距离决定线宽。细到无法分辨时淡出。
+                let q = (p - cell) * exp2(frame.grid.y);
+                let d = abs(q - round(q));
+                let edge = max(min(d.x, d.y), min(max(d.x, d.y), d.z));
+                let neighbor = fireProRay(frame.inverse_view_projection, uv + vec2f(0.0, 1.0 / frame.viewport.y));
+                let footprint = neighbor.origin - ray.origin + (neighbor.direction - ray.direction) * t;
+                let pixel = max(0.001, length(footprint) / frame.grid.x);
+                let alpha = 0.55 * (1.0 - smoothstep(0.15, 0.5, pixel))
+                    * (1.0 - smoothstep(0.2 * pixel, 1.1 * pixel, edge));
+                grid_color = vec4f(0.13, 0.65, 0.92, 1.0) * alpha;
+                if frame.divisors.z < 0.5 {
+                    return grid_color;
+                }
+                voxels = false;
+            }
             let width = clamp(t / (size * frame.viewport.y), 0.006, 0.1);
             if brick_edge(p, cell, width) ||
                 (next <= end && brick_edge(p + ray.direction * ((next - t) / size), cell, width)) {
@@ -78,7 +97,7 @@ fn brick_overlay(uv: vec2f, depth: f32) -> vec4f {
         }
         t = min(next, cursor.exit);
     }
-    return vec4f(0.0);
+    return grid_color;
 }
 
 @fragment
@@ -95,7 +114,7 @@ fn volume_fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
         frame.display.yz,
     );
     let color = vec4f(integrated.rgb * frame.tint.rgb, integrated.a) * frame.tint.a;
-    if frame.divisors.z > 0.5 {
+    if frame.divisors.z > 0.5 || frame.divisors.w > 0.5 {
         let overlay = brick_overlay(uv, depth);
         return overlay + color * (1.0 - overlay.a);
     }

@@ -354,6 +354,7 @@ impl AssetDocument {
         // Author behavior attachment is compiled into a separate runtime program/binding chunk.
         if let AssetData::Effect(effect) = &mut frozen.data {
             effect.attachment = None;
+            effect.preview_audio = None;
             for resource in &mut effect.resources {
                 resource.preview_animation = None;
             }
@@ -428,6 +429,9 @@ impl AssetDocument {
                     {
                         return Err(AssetError::Invalid("pinned copy requires revision mapping"));
                     }
+                }
+                if let Some(audio) = &mut v.preview_audio {
+                    remap(audio)?;
                 }
                 for r in &mut v.resources {
                     if let crate::effects::EffectResourceSource::Asset(reference) = &mut r.source {

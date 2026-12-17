@@ -180,6 +180,7 @@ wasm-bindgen-test = "0.3"
 web-time = "1.1.0"
 wgpu = { version = "30.0.1", features = ["wgsl", "webgl"] }
 winit = "0.30.13"
+x11-dl = "2.21.0"
 windows = "=0.62.2"
 web-sys = { version = "0.3", features = [
     "AbortController",

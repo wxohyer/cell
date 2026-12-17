@@ -2218,6 +2218,7 @@ dependencies = [
  "web-sys",
  "wgpu",
  "winit",
+ "x11-dl",
 ]
 
 [[package]]

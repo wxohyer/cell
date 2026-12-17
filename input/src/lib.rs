@@ -23,7 +23,7 @@ pub use config::{
 };
 pub use context::InputContext;
 pub use event::{InputEvent, ModifierKey, ScrollUnit};
-pub use manager::{InputFrame, InputManager};
+pub use manager::{FileDrop, InputFrame, InputManager};
 #[cfg(feature = "ecs")]
 pub use plugin::UiInputPlugin;
 pub use ui::{

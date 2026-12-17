@@ -21,6 +21,8 @@ mod macos_scrub_cursor;
 mod macos_titlebar_zoom;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_dialog;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_file_drop;
 mod native_loop;
 mod native_menu;
 mod platform;

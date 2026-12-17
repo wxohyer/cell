@@ -31,3 +31,6 @@ arboard = { workspace = true }
 muda = { workspace = true }
 accesskit = { workspace = true }
 accesskit_macos = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11-dl = { workspace = true }

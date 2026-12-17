@@ -25,7 +25,29 @@ mod tests {
         assert!(input.next_frame().dropped_file().is_none());
         input.handle_window_event(&drop);
         input.handle_window_event(&drop);
-        assert!(input.next_frame().dropped_file().is_none());
+        let frame = input.next_frame();
+        assert!(frame.dropped_file().is_none());
+        assert_eq!(
+            frame.dropped_files().unwrap().paths(),
+            &[path.clone(), path]
+        );
+        assert!(input.next_frame().dropped_files().is_none());
+    }
+
+    #[test]
+    fn native_drop_keeps_first_drop_position_and_marks_overflow() {
+        let mut input = InputManager::new();
+        let point = Vec2::new(80., 170.);
+        input.drop_file("first.wav".into(), Some(point));
+        for _ in 0..32 {
+            input.drop_file("more.wav".into(), None);
+        }
+        let frame = input.next_frame();
+        let drop = frame.dropped_files().unwrap();
+        assert_eq!(drop.position(), Some(point));
+        assert_eq!(drop.paths().len(), 32);
+        assert!(drop.overflow());
+        assert!(frame.dropped_file().is_none());
     }
 
     #[test]

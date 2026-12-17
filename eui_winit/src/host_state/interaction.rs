@@ -41,9 +41,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         if self.handle_overlay_title_bar_event(event) {
             return;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_arch = "wasm32"))]
         if let WindowEvent::DroppedFile(path) = event {
-            let position = macos_titlebar_zoom::pointer_in_view(&self.window);
+            let position = (!self.input.has_pending_file_drop())
+                .then(|| crate::native_file_drop::position(&self.window))
+                .flatten();
             self.input.drop_file(path.clone(), position);
             return;
         }

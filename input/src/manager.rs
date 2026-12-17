@@ -17,7 +17,7 @@ use crate::trigger::{ActionTriggerRuntime, TriggerInput, evaluate_triggers};
 use crate::ui::{UiInputCollector, UiInputFrame};
 
 pub struct InputManager {
-    // Keep only a single drop per frame. A second file makes the batch ambiguous.
+    // Native hosts emit one event per file in a completed drag.
     pending_drop: Option<FileDrop>,
     contexts: Vec<InputContext>,
     cursor_position: Option<Vec2>,
@@ -94,9 +94,24 @@ struct PendingEdges {
 
 
 #[derive(Clone, Debug)]
-enum FileDrop {
-    Single(std::path::PathBuf, Option<Vec2>),
-    Multiple,
+pub struct FileDrop {
+    paths: Vec<std::path::PathBuf>,
+    position: Option<Vec2>,
+    overflow: bool,
+}
+
+impl FileDrop {
+    pub fn paths(&self) -> &[std::path::PathBuf] {
+        &self.paths
+    }
+
+    pub fn position(&self) -> Option<Vec2> {
+        self.position
+    }
+
+    pub fn overflow(&self) -> bool {
+        self.overflow
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -111,10 +126,16 @@ pub struct InputFrame {
 impl InputFrame {
     /// A single released file and its logical position when supplied by the host.
     pub fn dropped_file(&self) -> Option<(&std::path::Path, Option<Vec2>)> {
-        match &self.file_drop {
-            Some(FileDrop::Single(path, position)) => Some((path, *position)),
+        let drop = self.file_drop.as_ref()?;
+        match drop.paths.as_slice() {
+            [path] if !drop.overflow => Some((path, drop.position)),
             _ => None,
         }
+    }
+
+    /// Completed paths in the frame. An overflowed batch must never be imported in part.
+    pub fn dropped_files(&self) -> Option<&FileDrop> {
+        self.file_drop.as_ref()
     }
 
     /// 当前唯一启用、无 trigger 且纯 aggregate Modifier 的配置 OR mask。

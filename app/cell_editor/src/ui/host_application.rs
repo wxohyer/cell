@@ -262,8 +262,11 @@ impl EuiApplication for CellEditor {
 
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some((path, position)) = input.dropped_file() {
-            self.open_start_page_drop(path, position);
+        if let Some(drop) = input.dropped_files() {
+            if let Some((path, position)) = input.dropped_file() {
+                self.open_start_page_drop(path, position);
+            }
+            self.handle_external_audio_drop(drop);
         }
         self.input_state = EditorInputState {
             delete: input.just_triggered("editor.delete"),

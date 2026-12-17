@@ -361,13 +361,23 @@ impl InputManager {
         true
     }
 
+    pub fn has_pending_file_drop(&self) -> bool {
+        self.pending_drop.is_some()
+    }
+
     /// Record a completed native drop. Drag hover and cancellation never enqueue files.
     pub fn drop_file(&mut self, path: std::path::PathBuf, position: Option<Vec2>) {
-        self.pending_drop = Some(if self.pending_drop.is_none() {
-            FileDrop::Single(path, position)
-        } else {
-            FileDrop::Multiple
+        const MAX_PENDING_PATHS: usize = 32;
+        let drop = self.pending_drop.get_or_insert_with(|| FileDrop {
+            paths: Vec::new(),
+            position,
+            overflow: false,
         });
+        if drop.paths.len() < MAX_PENDING_PATHS {
+            drop.paths.push(path);
+        } else {
+            drop.overflow = true;
+        }
     }
 
     /// 把 winit 窗口事件适配为底层输入事件，并同步收集 EUI 所需的文本/指针输入。

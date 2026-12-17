@@ -138,6 +138,27 @@ impl ProjectBrowser {
         None
     }
 
+    /// Resolve directory rows/tiles or the current directory on the asset pane background.
+    /// The host first checks that the visible Browser owns the hit.
+    pub fn file_import_destination_at(&self, position: Vec2) -> Option<ProjectBrowserEntryRef> {
+        if self.body_message().is_some() {
+            return None;
+        }
+        if let Some(entry) = self.entry_at_pointer(position) {
+            return self.file_import_destination(&entry);
+        }
+        if self.model.state.asset_view_visible
+            && rect_contains(self.panes.asset_scroll().viewport_rect(), position)
+        {
+            let location = self.model.state.current_location.as_ref()?;
+            return self.file_import_destination(&ProjectBrowserEntryRef {
+                source_id: location.source_id.clone(),
+                entry_key: location.entry_key.clone(),
+            });
+        }
+        None
+    }
+
     fn entry_at_pointer(&self, position: Vec2) -> Option<ProjectBrowserEntryRef> {
         if !project_drag::finite_point(position) || self.body_message().is_some() {
             return None;

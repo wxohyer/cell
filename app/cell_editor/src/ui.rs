@@ -104,6 +104,8 @@ mod debugger_host;
 mod effect_logic_preview;
 #[path = "ui/effects.rs"]
 mod effects;
+#[cfg(not(target_arch = "wasm32"))]
+mod audio_drop;
 #[path = "ui/audio_inspector.rs"]
 mod audio_inspector;
 #[path = "ui/inspector_host.rs"]

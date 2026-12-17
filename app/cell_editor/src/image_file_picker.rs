@@ -33,6 +33,12 @@ impl SourcePolicy {
     }
 }
 
+pub(crate) fn is_audio_source(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| AUDIO.accepts_name(name))
+}
+
 pub(crate) fn is_image_source(name: &str) -> bool {
     IMAGES.accepts_name(name)
 }
@@ -78,10 +84,14 @@ pub struct SelectedImages {
     pub files: Vec<ProjectImportFile>,
 }
 
+type SelectionResult = Result<Option<SelectedImages>, String>;
+
 #[derive(Default)]
 struct State {
     pending: bool,
-    result: Option<Result<Option<SelectedImages>, String>>,
+    result: Option<SelectionResult>,
+    #[cfg(not(target_arch = "wasm32"))]
+    drop_read: Option<std::sync::mpsc::Receiver<SelectionResult>>,
 }
 
 pub struct SourcePicker {
@@ -132,9 +142,57 @@ impl SourcePicker {
 
     pub fn poll(&self) -> Option<Result<Option<SelectedImages>, String>> {
         let mut state = self.state.borrow_mut();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(read) = &state.drop_read {
+            use std::sync::mpsc::TryRecvError;
+            state.result = Some(match read.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => Err("声音文件读取任务意外结束".into()),
+            });
+            state.drop_read = None;
+        }
         let result = state.result.take()?;
         state.pending = false;
         Some(result)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read_dropped_audio(
+        &self,
+        project: ProjectId,
+        destination: ProjectEntryRef,
+        paths: &[std::path::PathBuf],
+        overflow: bool,
+    ) -> Result<(), String> {
+        if self.is_pending() {
+            return Err("声音导入正在进行，请稍候".into());
+        }
+        if overflow || paths.is_empty() || paths.len() > AUDIO.max_files {
+            return Err(format!("一次请选择 1 到 {} 个声音文件", AUDIO.max_files));
+        }
+        if !paths.iter().all(|path| is_audio_source(path)) {
+            return Err("声音拖放仅接受 WAV、MP3、OGG，请将其他文件分开拖放".into());
+        }
+        let paths = paths.to_owned();
+        let (send, recv) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("cell-audio-drop".into())
+            .spawn(move || {
+                let result = read_native_sources(&paths, AUDIO).map(|files| {
+                    Some(SelectedImages {
+                        project,
+                        destination,
+                        files,
+                    })
+                });
+                let _ = send.send(result);
+            })
+            .map_err(|error| format!("无法开始读取声音文件：{error}"))?;
+        let mut state = self.state.borrow_mut();
+        state.pending = true;
+        state.drop_read = Some(recv);
+        Ok(())
     }
 
     pub fn pick(&self, project: ProjectId, destination: ProjectEntryRef) -> bool {

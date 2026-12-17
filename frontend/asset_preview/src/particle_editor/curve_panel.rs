@@ -1,6 +1,7 @@
 //! 粒子编辑器底部独立「粒子曲线」面板：左右并排展示尺寸曲线（Size Over Life）与颜色渐变（Color Over Life）。
 use super::curve_preview::{ColorRampWidget, SizeCurveWidget};
 use super::hierarchy::ParticleSelection;
+use super::ui_helpers::{set_btn_enabled, set_select, set_vis};
 use cell_3d::effects::EffectAsset;
 use eui::{
     UiAction, UiActionKind, UiActionValue, UiScene, UiSelectionKey, WidgetId, WidgetRef,
@@ -160,6 +161,7 @@ impl ParticleCurvePanel {
 
     pub fn retire_inputs(&mut self, scene: &mut UiScene) {
         self.editing = None;
+        self.option_generation = self.option_generation.wrapping_add(1);
         for id in self.number_ids() {
             scene.with_widget_mut_preserving_structure(id, |w| {
                 w.as_any_mut()
@@ -232,7 +234,11 @@ impl ParticleCurvePanel {
             Some(&format!("{opt_gen}:{size_idx}")),
             enabled,
         );
-        set_btn_enabled(scene, self.size_key_add, enabled && e.size_over_life.len() < 16);
+        set_btn_enabled(
+            scene,
+            self.size_key_add,
+            enabled && e.size_over_life.len() < 16,
+        );
         set_btn_enabled(
             scene,
             self.size_key_remove,
@@ -541,48 +547,6 @@ fn push_vis(parent: &mut eui::VBox, child: WidgetRef, visible: bool) -> WidgetId
     });
     vis.set_child(child);
     parent.push(vis)
-}
-
-fn set_vis(scene: &mut UiScene, id: WidgetId, visible: bool) {
-    let target = if visible {
-        WidgetVisibility::Visible
-    } else {
-        WidgetVisibility::Collapsed
-    };
-    if scene.with_widget(id, |w| w.visibility()) != Some(target) {
-        scene.with_widget_mut_preserving_structure(id, |w| {
-            w.as_any_mut()
-                .downcast_mut::<eui::Visibility>()
-                .unwrap()
-                .set_visibility(target);
-        });
-    }
-}
-
-fn set_btn_enabled(scene: &mut UiScene, id: WidgetId, enabled: bool) {
-    scene.with_widget_mut_preserving_structure(id, |w| {
-        w.as_any_mut()
-            .downcast_mut::<eui::Button>()
-            .unwrap()
-            .set_enabled(enabled);
-    });
-}
-
-fn set_select(
-    scene: &mut UiScene,
-    id: WidgetId,
-    options: Vec<eui::SelectOption>,
-    value: Option<&str>,
-    enabled: bool,
-) {
-    scene.with_widget_mut_preserving_structure(id, |w| {
-        let s = w.as_any_mut().downcast_mut::<eui::Select>().unwrap();
-        if s.options() != options {
-            s.set_option_items(options);
-        }
-        s.set_value(value);
-        s.set_enabled(enabled);
-    });
 }
 
 fn stretch_vbox(panel: &mut eui::VBox) {

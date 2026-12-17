@@ -1589,6 +1589,136 @@ impl ParticlePreset {
     }
 }
 
+/// 资产资源槽写入结果：命中已有槽位或新增槽位。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceSlotOutcome {
+    Existing(usize),
+    Added(usize),
+}
+
+/// 幂等插入项目模型/贴图资源槽；相同类型与来源返回已有槽位索引。
+pub fn upsert_asset_resource_slot(
+    asset: &mut EffectAsset,
+    kind: ResourceKind,
+    reference: crate::asset::AssetRef,
+    label: &str,
+) -> ResourceSlotOutcome {
+    let source = EffectResourceSource::Asset(reference);
+    if let Some(index) = asset
+        .resources
+        .iter()
+        .position(|r| r.kind == kind && r.source == source)
+    {
+        return ResourceSlotOutcome::Existing(index);
+    }
+    let prefix = match kind {
+        ResourceKind::Texture => "texture",
+        ResourceKind::Model => "model",
+    };
+    let id = next_unique_local_id(
+        &format!("{prefix}_{label}"),
+        asset.resources.iter().map(|r| &r.id),
+    );
+    let index = asset.resources.len();
+    asset.resources.push(EffectResource {
+        display_name: None,
+        id,
+        kind,
+        source,
+        preview_transform: None,
+        preview_animation: None,
+    });
+    ResourceSlotOutcome::Added(index)
+}
+
+fn unique_sound_name(
+    asset: &EffectAsset,
+    target: Option<&LocalId>,
+    label: &str,
+    primary_label: Option<&str>,
+) -> String {
+    let used = |candidate: &str| {
+        primary_label == Some(candidate)
+            || asset
+                .sounds
+                .iter()
+                .any(|s| Some(&s.id) != target && s.name == candidate)
+    };
+    let short = label.trim();
+    let mut name = short[..short.floor_char_boundary(128)].to_owned();
+    let mut index = 2usize;
+    while used(&name) {
+        let suffix = format!(" ({index})");
+        name = format!(
+            "{}{suffix}",
+            &short[..short.floor_char_boundary(128 - suffix.len())]
+        );
+        index += 1;
+    }
+    name
+}
+
+/// 移除指定声音对象；若仍被蓝图引用则拒绝。返回是否发生实际变更。
+pub fn remove_sound_object(asset: &mut EffectAsset, target: &LocalId) -> Result<bool, String> {
+    if asset.attachment.as_ref().is_some_and(|a| {
+        a.slot
+            .targets
+            .values()
+            .any(|t| matches!(t, EffectBehaviorTarget::Sound { id } if id == target))
+    }) {
+        return Err("声音仍被蓝图引用，请先移除绑定，或直接拖入新资源替换声音".into());
+    }
+    if target.as_str() == DEFAULT_SOUND_ID {
+        if asset.preview_audio.is_none() && asset.audio_volume == 1. && !asset.audio_looping {
+            return Ok(false);
+        }
+        asset.preview_audio = None;
+        asset.audio_volume = 1.;
+        asset.audio_looping = false;
+        return Ok(true);
+    }
+    let before = asset.sounds.len();
+    asset.sounds.retain(|s| &s.id != target);
+    Ok(asset.sounds.len() != before)
+}
+
+/// 新增或替换声音对象；保留去重命名、数量上限与对象身份稳定规则。返回是否发生实际变更。
+pub fn upsert_sound_object(
+    asset: &mut EffectAsset,
+    target: Option<&LocalId>,
+    clip: crate::asset::AssetRef,
+    label: &str,
+    primary_label: Option<&str>,
+    new_id: impl FnOnce() -> LocalId,
+) -> Result<bool, String> {
+    let name = unique_sound_name(asset, target, label, primary_label);
+    if let Some(id) = target {
+        if asset.sound(id).is_none_or(|s| s.clip == clip) {
+            return Ok(false);
+        }
+        if id.as_str() == DEFAULT_SOUND_ID {
+            asset.preview_audio = Some(clip);
+        } else if let Some(sound) = asset.sounds.iter_mut().find(|s| &s.id == id) {
+            sound.clip = clip;
+            sound.name = name;
+        } else {
+            return Ok(false);
+        }
+        return Ok(true);
+    }
+    if asset.sound_objects().count() >= MAX_EFFECT_SOUNDS {
+        return Err(format!("每个特效最多支持 {MAX_EFFECT_SOUNDS} 个声音对象"));
+    }
+    asset.sounds.push(EffectSound {
+        id: new_id(),
+        clip,
+        name,
+        volume: 1.,
+        looping: false,
+    });
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1750,6 +1880,36 @@ mod tests {
         let t1 = ensure_builtin_texture_resource(&mut asset, BUILTIN_STAR_GLOW_TEXTURE).unwrap();
         let t2 = ensure_builtin_texture_resource(&mut asset, BUILTIN_STAR_GLOW_TEXTURE).unwrap();
         assert_eq!(t1, t2);
+
+        // Asset resource slot deduplication
+        let clip_ref = crate::asset::AssetRef {
+            asset: cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator),
+            revision: None,
+        };
+        let slot_a = upsert_asset_resource_slot(&mut asset, ResourceKind::Model, clip_ref, "demo");
+        let slot_b = upsert_asset_resource_slot(&mut asset, ResourceKind::Model, clip_ref, "demo");
+        assert!(matches!(
+            slot_a,
+            ResourceSlotOutcome::Added(i) if slot_b == ResourceSlotOutcome::Existing(i)
+        ));
+
+        // Sound object upsert / dedup naming / remove
+        let s1 = LocalId::new("sound_a").unwrap();
+        let s2 = LocalId::new("sound_b").unwrap();
+        assert!(
+            upsert_sound_object(&mut asset, None, clip_ref, "boom", None, || s1.clone()).unwrap()
+        );
+        assert!(
+            upsert_sound_object(&mut asset, None, clip_ref, "boom", None, || s2.clone()).unwrap()
+        );
+        assert_eq!(asset.sounds[0].name, "boom");
+        assert_eq!(asset.sounds[1].name, "boom (2)");
+        assert!(
+            !upsert_sound_object(&mut asset, Some(&s1), clip_ref, "boom", None, || s2.clone())
+                .unwrap()
+        );
+        assert!(remove_sound_object(&mut asset, &s2).unwrap());
+        assert_eq!(asset.sounds.len(), 1);
 
         asset.validate_committed().unwrap();
     }

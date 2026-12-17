@@ -219,7 +219,7 @@ impl FireLayer {
             for _ in 0..count {
                 if let Some((program, samples)) = behavior {
                     let tick = self.tick.saturating_sub(warm) * 2;
-                    let duration = u64::from(program.asset().duration_ticks);
+                    let duration = u64::from(program.asset().duration_ticks).max(1);
                     let local = if clock.looping {
                         tick % duration
                     } else {
@@ -472,6 +472,7 @@ impl FireEffectPreview {
         for (layer, scene, paths) in replacements {
             layer.scene = scene;
             layer.paths = paths;
+            layer.live = None;
             layer.checkpoint = None;
             layer.view.extinguished = !layer.view.extinguished;
             layer.view.apply(&mut layer.scene);
@@ -479,28 +480,28 @@ impl FireEffectPreview {
         Ok(())
     }
 
-    pub(super) fn toggle_fire_bricks(&mut self, index: usize) {
+    fn update_system_view(&mut self, index: usize, mut update: impl FnMut(&mut FireView)) {
         for layer in self.layers.iter_mut().filter(|layer| layer.index == index) {
-            layer.view.bricks = !layer.view.bricks;
+            update(&mut layer.view);
             layer.view.apply(&mut layer.scene);
         }
+    }
+
+    pub(super) fn toggle_fire_bricks(&mut self, index: usize) {
+        self.update_system_view(index, |view| view.bricks = !view.bricks);
     }
 
     pub(super) fn set_debug(&mut self, index: usize, choice: usize) {
         if choice >= DEBUG_FIELDS.len() {
             return;
         }
-        for layer in self.layers.iter_mut().filter(|l| l.index == index) {
-            layer.view.debug_index = choice;
-            layer.view.apply(&mut layer.scene);
-        }
+        self.update_system_view(index, |view| view.debug_index = choice);
     }
 
     pub(super) fn cycle_fire_debug(&mut self, index: usize) {
-        for layer in self.layers.iter_mut().filter(|layer| layer.index == index) {
-            layer.view.debug_index = (layer.view.debug_index + 1) % DEBUG_FIELDS.len();
-            layer.view.apply(&mut layer.scene);
-        }
+        self.update_system_view(index, |view| {
+            view.debug_index = (view.debug_index + 1) % DEBUG_FIELDS.len();
+        });
     }
 
     pub(super) fn update(&mut self, asset: &EffectAsset) -> Result<(), String> {

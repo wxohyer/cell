@@ -231,6 +231,40 @@ impl FireField {
                 return Ok(false);
             }
         }
+        if self == Self::Budget
+            && let ParticleSelection::System(i) = *selected
+            && let Some(fire) = asset.systems.get(i).and_then(|s| s.fire())
+            && fire.grid.brick_size == cell_3d::effects::FireBrickSize::ThirtyTwo
+            && (value as u32) < 32_768
+        {
+            return Err("砖块尺寸 32 需要至少 32768 体素预算。".into());
+        }
+        if matches!(self, Self::Direction | Self::WindDirection | Self::Axis) {
+            let mut dir = [0.0_f64; 3];
+            for (idx, slot) in dir.iter_mut().enumerate() {
+                *slot = if idx == axis {
+                    value
+                } else {
+                    self.read(asset, selected, idx).unwrap_or(0.0)
+                };
+            }
+            if dir.iter().all(|v| v.abs() <= 1e-6) {
+                return Err("方向向量不能为零。".into());
+            }
+        }
+        if self == Self::Radius
+            && let ParticleSelection::FireObject(i, j) = *selected
+            && let Some(motion) = asset
+                .systems
+                .get(i)
+                .and_then(|s| s.fire()?.objects.get(j))
+                .and_then(|o| o.motion.as_ref())
+        {
+            let end_radius = value as f32 * motion.end_scale;
+            if !(0.01..=16.0).contains(&end_radius) {
+                return Err("末端半径（半径 × 末端扩散）须在 0.01 至 16 之间。".into());
+            }
+        }
         Ok(self.assign(asset, selected, axis, value).is_some())
     }
 }

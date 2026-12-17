@@ -1,8 +1,8 @@
 # 特效参数编辑
 
-`EffectAuthorInspector` 提供特效参数表单，`EffectDocument` / `EffectPreview` 呈现当前作者或草稿效果。
+`ParticleInspector` 提供特效参数表单，`EffectDocument` / `EffectPreview` 呈现当前作者或草稿效果。
 表单产生 `EffectApplyRequest`；Host 负责授权读取、原 ProjectSession 命令、回执与保存。
-源码入口：[表单](../src/effect_author_inspector.rs)、[文档](../src/effect_document.rs)、[预览](../src/effect_preview.rs)。
+源码入口：[表单](../src/particle_editor/inspector.rs)、[作者协议](../src/effect_author_inspector.rs)、[文档](../src/effect_document.rs)、[预览](../src/effect_preview.rs)。
 
 ## 参考模型动画
 

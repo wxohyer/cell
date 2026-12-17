@@ -104,14 +104,7 @@ pub(crate) fn build_particle_guides_with_palette(
         for segment in &path.segments {
             let points = segment.map(|p| parent.transform_point(p));
             for step in 0..=48 {
-                let t = step as f64 / 48.;
-                let q = 1. - t;
-                let p = std::array::from_fn(|i| {
-                    q * q * q * points[0][i]
-                        + 3. * q * q * t * points[1][i]
-                        + 3. * q * t * t * points[2][i]
-                        + t * t * t * points[3][i]
-                });
+                let p = eval_cubic_bezier(&points, step as f64 / 48.);
                 push_dot(p, dot_size * 1.4, line);
             }
             if !active || path.curve.is_some() {
@@ -153,14 +146,7 @@ pub(crate) fn build_particle_guides_with_palette(
                     let matrix = matrix_mul(matrix, p.transform.matrix());
                     for segment in &p.segments {
                         for k in 0..=8 {
-                            let t = k as f64 / 8.;
-                            let q = 1. - t;
-                            let pt = std::array::from_fn(|i| {
-                                q * q * q * segment[0][i]
-                                    + 3. * q * q * t * segment[1][i]
-                                    + 3. * q * t * t * segment[2][i]
-                                    + t * t * t * segment[3][i]
-                            });
+                            let pt = eval_cubic_bezier(segment, k as f64 / 8.);
                             push_dot(transform_point(matrix, pt), dot_size, color);
                         }
                     }
@@ -365,4 +351,14 @@ fn fire_outline(kind: &FireObjectKind, mut dot: impl FnMut([f64; 3])) {
             }
         }
     }
+}
+
+fn eval_cubic_bezier(points: &[[f64; 3]; 4], t: f64) -> [f64; 3] {
+    let q = 1. - t;
+    std::array::from_fn(|i| {
+        q * q * q * points[0][i]
+            + 3. * q * q * t * points[1][i]
+            + 3. * q * t * t * points[2][i]
+            + t * t * t * points[3][i]
+    })
 }

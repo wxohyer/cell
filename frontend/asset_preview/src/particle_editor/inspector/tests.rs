@@ -603,8 +603,8 @@ fn native_path_mode_changes_only_view_state_and_never_writes_baked_segments() {
         for id in [panel.path_seg_add, panel.path_seg_remove] {
             panel.action(&mut ui, &UiAction::new(id, UiActionKind::Activated));
         }
-        assert!(panel.read_number(NumField::PathP0X).is_none());
-        assert!(!panel.write_number(NumField::PathP0X, 2.).unwrap());
+        assert!(panel.read_number(NumField::PathPoint(0, 0)).is_none());
+        assert!(!panel.write_number(NumField::PathPoint(0, 0), 2.).unwrap());
         assert_eq!(panel.draft(), Some(&original));
         panel.set_selected(&mut ui, ParticleSelection::Global);
         assert!(!panel.path_edit_mode());
@@ -1039,7 +1039,8 @@ fn delete_in_curve_edit_mode_removes_only_one_vertex_and_preserves_minimum() {
 
 #[test]
 fn particle_collision_response_gates_coefficients_and_preserves_draft_history() {
-    use NumField::{Friction, Restitution};
+    let restitution = NumField::Emitter(EmitterField::Restitution);
+    let friction = NumField::Emitter(EmitterField::Friction);
     use cell_3d::effects::{CollisionResponse::*, ParticleCollision};
     let (mut ui, mut panel) = inspector();
     assert!(panel.create_collider(&mut ui, ops::ColliderPrimitive::Box));
@@ -1050,7 +1051,7 @@ fn particle_collision_response_gates_coefficients_and_preserves_draft_history() 
         panel.action(ui, &event);
     };
     let enabled = |ui: &DeclarativeUi, panel: &ParticleInspector| {
-        [Restitution, Friction].map(|field| {
+        [restitution, friction].map(|field| {
             ui.runtime()
                 .scene()
                 .with_widget(panel.number_widget(field), |w| {
@@ -1086,10 +1087,10 @@ fn particle_collision_response_gates_coefficients_and_preserves_draft_history() 
     panel.action(&mut ui, &stale);
     assert_eq!(current(&panel).response, Bounce);
     assert_eq!(enabled(&ui, &panel), [true, true]);
-    edit(&mut ui, &mut panel, Restitution, 1.);
-    edit(&mut ui, &mut panel, Friction, 0.);
-    edit(&mut ui, &mut panel, Restitution, 1.01);
-    edit(&mut ui, &mut panel, Friction, -0.01);
+    edit(&mut ui, &mut panel, restitution, 1.);
+    edit(&mut ui, &mut panel, friction, 0.);
+    edit(&mut ui, &mut panel, restitution, 1.01);
+    edit(&mut ui, &mut panel, friction, -0.01);
     assert_eq!(
         current(&panel),
         ParticleCollision {
@@ -1100,8 +1101,8 @@ fn particle_collision_response_gates_coefficients_and_preserves_draft_history() 
     );
     mode(&mut ui, &mut panel, 1);
     assert_eq!(enabled(&ui, &panel), [false, true]);
-    edit(&mut ui, &mut panel, Restitution, 0.1);
-    edit(&mut ui, &mut panel, Friction, 0.75);
+    edit(&mut ui, &mut panel, restitution, 0.1);
+    edit(&mut ui, &mut panel, friction, 0.75);
     let slide = ParticleCollision {
         response: Slide,
         restitution: 1.,
@@ -1110,7 +1111,7 @@ fn particle_collision_response_gates_coefficients_and_preserves_draft_history() 
     assert_eq!(current(&panel), slide);
     mode(&mut ui, &mut panel, 3);
     assert_eq!(enabled(&ui, &panel), [false, false]);
-    edit(&mut ui, &mut panel, Friction, 0.5);
+    edit(&mut ui, &mut panel, friction, 0.5);
     assert_eq!(
         current(&panel),
         ParticleCollision {

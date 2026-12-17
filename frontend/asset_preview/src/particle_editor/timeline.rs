@@ -1,5 +1,6 @@
 //! 特效工作台的共用时间轴，按系统顺序展示粒子、烟火及其他轨道。
 use super::hierarchy::{ParticleSelection, ParticleVisibilityFilter};
+use super::ui_helpers::rect_contains;
 use cell_3d::effects::EffectAsset;
 use eui::{
     EventContext, PointerButton, PointerEventKind, Renderer, StrokeStyle, Theme, UiAction,
@@ -46,6 +47,7 @@ pub struct ParticleTimelineWidget {
     id: WidgetId,
     bounds: Rect,
     duration_ticks: u32,
+    tick_rate: u32,
     phase: f64,
     tracks: Vec<TimelineTrack>,
     scrubbing: bool,
@@ -60,6 +62,7 @@ impl ParticleTimelineWidget {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             duration_ticks: 120,
+            tick_rate: 120,
             phase: 0.,
             tracks: Vec::new(),
             scrubbing: false,
@@ -84,7 +87,7 @@ impl ParticleTimelineWidget {
         phase: f64,
     ) {
         let clamped_phase = phase.clamp(0., 1.);
-        let (duration_ticks, tracks) = match asset {
+        let (duration_ticks, tick_rate, tracks) = match asset {
             Some(a) => {
                 let mut rows = Vec::new();
                 let mut emitter_index = 0;
@@ -118,8 +121,9 @@ impl ParticleTimelineWidget {
                                 .filter(|n| (12..=7200).contains(n))
                                 .map(|n| {
                                     // 到达周期末尾时已回到零相位，单次播放则结束。
-                                    (n..a.duration_ticks.min(7200))
+                                    (n..a.duration_ticks)
                                         .step_by(n as usize)
+                                        .take(600)
                                         .collect()
                                 })
                                 .unwrap_or_default(),
@@ -158,16 +162,18 @@ impl ParticleTimelineWidget {
                         selected: *selected == ParticleSelection::Volume(i),
                     });
                 }
-                (a.duration_ticks.max(1), rows)
+                (a.duration_ticks.max(1), a.tick_rate.max(1), rows)
             }
-            None => (120, Vec::new()),
+            None => (120, 120, Vec::new()),
         };
 
         if self.duration_ticks != duration_ticks
+            || self.tick_rate != tick_rate
             || (self.phase - clamped_phase).abs() > 1e-4
             || self.tracks != tracks
         {
             self.duration_ticks = duration_ticks;
+            self.tick_rate = tick_rate;
             self.phase = clamped_phase;
             self.tracks = tracks;
             self.dirty = true;
@@ -322,10 +328,16 @@ impl Widget for ParticleTimelineWidget {
                     self.emit_scrub(ctx, pointer.position.x);
                 }
             }
-            PointerEventKind::Move if self.scrubbing && pointer.pressed => {
-                self.emit_scrub(ctx, pointer.position.x);
+            PointerEventKind::Move if self.scrubbing => {
+                if pointer.pressed {
+                    self.emit_scrub(ctx, pointer.position.x);
+                } else {
+                    self.scrubbing = false;
+                    ctx.release_pointer();
+                    ctx.emit_action(UiActionKind::EditConfirmed);
+                }
             }
-            PointerEventKind::Up if self.scrubbing => {
+            PointerEventKind::Up if self.scrubbing && pointer.button == PointerButton::Primary => {
                 self.scrubbing = false;
                 self.emit_scrub(ctx, pointer.position.x);
                 ctx.release_pointer();
@@ -370,7 +382,7 @@ impl Widget for ParticleTimelineWidget {
             None,
         );
 
-        let dur_sec = f64::from(self.duration_ticks) / 120.;
+        let dur_sec = f64::from(self.duration_ticks) / f64::from(self.tick_rate.max(1));
         let tick_steps = 4usize;
         for i in 0..=tick_steps {
             let frac = i as f32 / tick_steps as f32;
@@ -527,10 +539,6 @@ impl Widget for ParticleTimelineWidget {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
-}
-
-fn rect_contains(rect: Rect, p: Vec2) -> bool {
-    p.x >= rect.min.x && p.x <= rect.max.x && p.y >= rect.min.y && p.y <= rect.max.y
 }
 
 fn truncate_label(s: &str, max_chars: usize) -> String {

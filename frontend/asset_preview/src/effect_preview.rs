@@ -1,5 +1,11 @@
 //! 窗口持有的不可变特效资源与采样帧组合。
 mod model_pick;
+
+macro_rules! active_program {
+    ($self:expr) => {
+        $self.spatial_draft.as_ref().or($self.program.as_ref())
+    };
+}
 use crate::fire_effect_preview::{FireEffectPreview, MAX_SIZE};
 use crate::particle_editor::{
     ParticleSelection, ParticleTransformTarget, ParticleVisibilityFilter,
@@ -238,17 +244,8 @@ impl EffectPreview {
         self.fire = FireEffectPreview::default();
         self.bounds = None;
     }
-    pub fn volume_count(&self) -> usize {
-        self.frame.volumes.len()
-    }
     pub fn surface_count(&self) -> usize {
         self.frame.surfaces.len()
-    }
-    pub fn peak_particle_candidates(&self) -> usize {
-        self.program
-            .as_ref()
-            .and_then(|p| p.asset().max_particle_candidates().ok())
-            .unwrap_or(0)
     }
     pub fn asset(&self) -> Option<&EffectAsset> {
         self.program.as_ref().map(|p| p.asset())
@@ -352,7 +349,7 @@ impl EffectPreview {
         if let Some(gpu) = &mut self.gpu {
             gpu.picture = None;
         }
-        if let Some(program) = self.spatial_draft.as_ref().or(self.program.as_ref()) {
+        if let Some(program) = active_program!(self) {
             for pose in &mut self.reference_poses {
                 let visible = self.visibility.is_visible(
                     &ParticleSelection::Resource(pose.slot),
@@ -408,17 +405,6 @@ impl EffectPreview {
             .as_ref()
             .map_or("特效", |p| p.asset().name.as_str())
     }
-    pub fn mode_label(&self) -> &str {
-        if self
-            .program
-            .as_ref()
-            .is_some_and(|p| p.asset().play_mode == PlayMode::Periodic)
-        {
-            "周期预热 · 教学示意"
-        } else {
-            "有限播放 · 教学示意"
-        }
-    }
     pub fn set_source(
         &mut self,
         snapshot: Arc<AssetResourceSnapshot>,
@@ -426,7 +412,7 @@ impl EffectPreview {
         if self.has_source(&snapshot) {
             let a = self.program.as_ref().ok_or("特效尚未编译")?.asset();
             return Ok((
-                f64::from(a.duration_ticks) / 120.,
+                f64::from(a.duration_ticks) / f64::from(a.tick_rate.max(1)),
                 a.play_mode == PlayMode::Periodic,
             ));
         }
@@ -435,7 +421,7 @@ impl EffectPreview {
             .get(&snapshot.root)
             .ok_or("特效描述不在授权快照中")?;
         let metadata = (
-            f64::from(asset.duration_ticks) / 120.,
+            f64::from(asset.duration_ticks) / f64::from(asset.tick_rate.max(1)),
             asset.play_mode == PlayMode::Periodic,
         );
         if self.source.as_ref().map(|s| s.root.asset) != Some(snapshot.root.asset) {
@@ -533,7 +519,7 @@ impl EffectPreview {
         let Some(source) = &self.source else {
             return Ok(());
         };
-        let Some(program) = self.spatial_draft.as_ref().or(self.program.as_ref()) else {
+        let Some(program) = active_program!(self) else {
             return Ok(());
         };
         let mut changes = Vec::new();
@@ -544,6 +530,9 @@ impl EffectPreview {
             .zip(&self.references)
             .enumerate()
         {
+            if !pose.visible {
+                continue;
+            }
             let version = projection.model;
             let clip = program
                 .asset()
@@ -603,7 +592,7 @@ impl EffectPreview {
 
     // Always derive from the original pose to avoid drift during long drags and cancellation.
     fn refresh_reference_transforms(&mut self) {
-        let Some(program) = self.spatial_draft.as_ref().or(self.program.as_ref()) else {
+        let Some(program) = active_program!(self) else {
             return;
         };
         for (pose, projection) in self.reference_poses.iter_mut().zip(&mut self.references) {
@@ -808,20 +797,17 @@ impl EffectPreview {
         {
             return Ok(count);
         }
-        let program = self
-            .spatial_draft
-            .as_ref()
-            .or(self.program.as_ref())
-            .ok_or("特效尚未就绪")?;
+        let program = active_program!(self).ok_or("特效尚未就绪")?;
         #[cfg(test)]
         {
             self.sample_evaluations += 1;
         }
-        let mut frame = if let Some(controls) = self
-            .behavior
-            .as_ref()
-            .and_then(|samples| samples.get((phase * 60. + 1e-7).floor() as usize))
-        {
+        let step_rate = f64::from(program.asset().tick_rate.max(1)) * 0.5;
+        let mut frame = if let Some(controls) = self.behavior.as_ref().and_then(|samples| {
+            let idx =
+                ((phase * step_rate + 1e-7).floor() as usize).min(samples.len().saturating_sub(1));
+            samples.get(idx)
+        }) {
             // Each cached run begins at local zero. Burst timestamps and rate
             // histories must sample that same origin after a natural wrap.
             let local = TimeSample::from_ticks(
@@ -868,6 +854,9 @@ impl EffectPreview {
         let mut delta = self.soundtrack_cursor? - clock.phase_seconds();
         if clock.looping && delta < -clock.duration_seconds() * 0.5 {
             delta += clock.duration_seconds();
+        }
+        if !clock.speed.is_finite() || clock.speed <= 0. {
+            return None;
         }
         Some(delta.max(0.) / clock.speed)
     }
@@ -940,7 +929,7 @@ impl EffectPreview {
         if !self.guides {
             return None;
         }
-        let program = self.spatial_draft.as_ref().or(self.program.as_ref())?;
+        let program = active_program!(self)?;
         crate::particle_editor::collider_wire::pick_collider_wire_at_phase(
             program.asset(),
             &self.selected,
@@ -1063,7 +1052,7 @@ impl EffectPreview {
         }
         let (palette, clear) = self.prepare_viewport();
         let phase = self.sampled_phase();
-        let program = self.spatial_draft.as_ref().or(self.program.as_ref());
+        let program = active_program!(self);
         let gpu = self.gpu.as_mut().unwrap();
         if !self.references.is_empty() {
             if self.references_dirty {

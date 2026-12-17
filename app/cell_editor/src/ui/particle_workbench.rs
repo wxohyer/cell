@@ -16,7 +16,7 @@ use asset_preview::project_port::PreviewProjectPort;
 use cell_3d::{
     asset::{AssetRef, LocalId},
     document::SceneTransform,
-    effects::{DEFAULT_SOUND_ID, EffectAsset, EffectSound, EffectTransform, MAX_EFFECT_SOUNDS},
+    effects::{EffectAsset, EffectTransform},
 };
 use eui::{UiAction, Widget, WidgetId};
 use eui_components::{
@@ -33,10 +33,85 @@ use scene_editor_frontend::{
     scene_transform::ModalTransform,
 };
 
+macro_rules! current_particle_asset {
+    ($self:expr) => {
+        $self.particle_workbench.inspector.draft().or_else(|| {
+            $self
+                .editor_documents
+                .active_effect()
+                .and_then(|effect| effect.particle_preview_asset())
+        })
+    };
+}
+
 pub(super) const PARTICLE_HIERARCHY_PAGE: &str = "particle-hierarchy";
 const PARTICLE_INSPECTOR_PAGE: &str = "particle-inspector";
 const PARTICLE_TIMELINE_PAGE: &str = "particle-timeline";
 const PARTICLE_CURVES_PAGE: &str = "particle-curves";
+
+/// 设备无关的特效视口与曲线编辑语义意图。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParticleCurveShortcutIntent {
+    ToggleSolo,
+    ToggleCurveEditMode,
+    BeginModal { extrude: bool },
+    CancelModal,
+    ConfirmModal,
+    PopNumeric,
+    ToggleAxis(usize),
+    TogglePlane(usize),
+    PushNumeric(char),
+}
+
+/// 窄输入适配：将归一化键盘事件解释为设备无关语义意图。
+fn interpret_particle_curve_shortcut(
+    key: &input::UiInputKey,
+    mods: input::UiModifiers,
+    modal_active: bool,
+) -> Option<ParticleCurveShortcutIntent> {
+    use ParticleCurveShortcutIntent::*;
+    use input::UiInputKey;
+    if mods.command || mods.control || mods.alt {
+        return None;
+    }
+    if !mods.shift && matches!(key, UiInputKey::Character(ch) if ch == "/") {
+        return Some(ToggleSolo);
+    }
+    if *key == UiInputKey::Tab && !mods.shift {
+        return Some(ToggleCurveEditMode);
+    }
+    if modal_active {
+        return match key {
+            UiInputKey::Escape => Some(CancelModal),
+            UiInputKey::Enter => Some(ConfirmModal),
+            UiInputKey::Backspace => Some(PopNumeric),
+            UiInputKey::Character(ch) => {
+                if let Some(axis) = ["x", "y", "z"]
+                    .iter()
+                    .position(|a| ch.eq_ignore_ascii_case(a))
+                {
+                    Some(if mods.shift {
+                        TogglePlane(axis)
+                    } else {
+                        ToggleAxis(axis)
+                    })
+                } else {
+                    ch.chars().next().map(PushNumeric)
+                }
+            }
+            _ => None,
+        };
+    }
+    if !mods.shift
+        && let UiInputKey::Character(ch) = key
+        && (ch.eq_ignore_ascii_case("e") || ch.eq_ignore_ascii_case("g"))
+    {
+        return Some(BeginModal {
+            extrude: ch.eq_ignore_ascii_case("e"),
+        });
+    }
+    None
+}
 
 pub(super) struct ParticleWorkbenchDock {
     pub(super) logic: super::effect_logic_preview::LogicPreview,
@@ -267,6 +342,38 @@ impl CellEditor {
         });
     }
 
+    fn toggle_sidebar_page(
+        scene: &mut eui::UiScene,
+        host_id: WidgetId,
+        active: bool,
+        page_key: &str,
+        activate_on_attach: bool,
+        detached: &mut Option<eui_components::SideBarPage>,
+        prev_key: &mut Option<String>,
+    ) {
+        scene.with_widget_mut(host_id, |widget| {
+            let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
+            if active {
+                *prev_key = host.active_key().map(str::to_owned);
+                if let Some(page) = detached.take() {
+                    host.insert_page(0, page);
+                }
+                if activate_on_attach {
+                    host.set_active_key(page_key);
+                }
+            } else {
+                let restore = host.active_key() == Some(page_key);
+                if let Some(page) = host.remove_page(page_key) {
+                    *detached = Some(page);
+                }
+                if restore && let Some(prev) = prev_key.as_deref() {
+                    host.set_active_key(prev);
+                }
+                *prev_key = None;
+            }
+        });
+    }
+
     fn set_particle_hierarchy_context(&mut self, active: bool) {
         if self.particle_workbench.hierarchy_attached == active {
             return;
@@ -275,24 +382,15 @@ impl CellEditor {
         let scene = self.declarative.runtime_mut().scene_mut();
         let restore_activity = (!active).then(|| dock.prev_primary_key.clone()).flatten();
         // 1. 左侧主侧边栏：特效层级
-        scene.with_widget_mut(self.ids.primary_side_bar, |widget| {
-            let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
-            if active {
-                dock.prev_primary_key = host.active_key().map(str::to_owned);
-                if let Some(page) = dock.detached_hierarchy.take() {
-                    host.insert_page(0, page);
-                }
-            } else {
-                let restore = host.active_key() == Some(PARTICLE_HIERARCHY_PAGE);
-                if let Some(page) = host.remove_page(PARTICLE_HIERARCHY_PAGE) {
-                    dock.detached_hierarchy = Some(page);
-                }
-                if restore && let Some(prev) = dock.prev_primary_key.as_deref() {
-                    host.set_active_key(prev);
-                }
-                dock.prev_primary_key = None;
-            }
-        });
+        Self::toggle_sidebar_page(
+            scene,
+            self.ids.primary_side_bar,
+            active,
+            PARTICLE_HIERARCHY_PAGE,
+            false,
+            &mut dock.detached_hierarchy,
+            &mut dock.prev_primary_key,
+        );
 
         scene.with_widget_mut(self.ids.activity_bar, |widget| {
             let bar = widget.as_any_mut().downcast_mut::<ActivityBar>().unwrap();
@@ -324,25 +422,15 @@ impl CellEditor {
         let scene = self.declarative.runtime_mut().scene_mut();
 
         // 2. 右侧副侧边栏：特效属性
-        scene.with_widget_mut(self.ids.secondary_side_bar, |widget| {
-            let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
-            if active {
-                dock.prev_secondary_key = host.active_key().map(str::to_owned);
-                if let Some(page) = dock.detached_inspector.take() {
-                    host.insert_page(0, page);
-                }
-                host.set_active_key(PARTICLE_INSPECTOR_PAGE);
-            } else {
-                let restore = host.active_key() == Some(PARTICLE_INSPECTOR_PAGE);
-                if let Some(page) = host.remove_page(PARTICLE_INSPECTOR_PAGE) {
-                    dock.detached_inspector = Some(page);
-                }
-                if restore && let Some(prev) = dock.prev_secondary_key.as_deref() {
-                    host.set_active_key(prev);
-                }
-                dock.prev_secondary_key = None;
-            }
-        });
+        Self::toggle_sidebar_page(
+            scene,
+            self.ids.secondary_side_bar,
+            active,
+            PARTICLE_INSPECTOR_PAGE,
+            true,
+            &mut dock.detached_inspector,
+            &mut dock.prev_secondary_key,
+        );
 
         if active && dock.detached_inspector.is_none() {
             // Selection and write access can both change while the page is detached.
@@ -483,11 +571,15 @@ impl CellEditor {
         }
     }
 
+    fn reset_particle_spatial_input(&mut self) {
+        self.cancel_particle_spatial_draft();
+        self.particle_workbench.pointer = None;
+        self.particle_workbench.handle_press = false;
+    }
+
     pub(super) fn sync_particle_workbench(&mut self) {
         let Some(asset) = self.particle_scope_asset() else {
-            self.cancel_particle_spatial_draft();
-            self.particle_workbench.pointer = None;
-            self.particle_workbench.handle_press = false;
+            self.reset_particle_spatial_input();
             self.set_particle_workbench_context(false);
             self.set_particle_inspector_context(false);
             if self.particle_workbench.hierarchy_attached {
@@ -504,9 +596,7 @@ impl CellEditor {
         };
 
         if self.particle_workbench.active_asset != Some(asset) {
-            self.cancel_particle_spatial_draft();
-            self.particle_workbench.pointer = None;
-            self.particle_workbench.handle_press = false;
+            self.reset_particle_spatial_input();
             self.park_particle_panel();
             self.particle_workbench.visibility = ParticleVisibilityFilter::default();
             self.particle_workbench.active_asset = Some(asset);
@@ -520,9 +610,7 @@ impl CellEditor {
             self.editor_documents.active_effect().is_none(),
         );
         if !visual {
-            self.cancel_particle_spatial_draft();
-            self.particle_workbench.pointer = None;
-            self.particle_workbench.handle_press = false;
+            self.reset_particle_spatial_input();
         }
 
         if let Some((version, lease, result)) = self.project_controller.take_effect_author_receipt()
@@ -558,11 +646,7 @@ impl CellEditor {
         let canvas_binding = (!visual)
             .then(|| self.particle_canvas().selected_binding_id())
             .flatten();
-        let asset_ref = self.particle_workbench.inspector.draft().or_else(|| {
-            self.editor_documents
-                .active_effect()
-                .and_then(|effect| effect.particle_preview_asset())
-        });
+        let asset_ref = current_particle_asset!(self);
         let mut pending_synced_sel = None;
         if canvas_binding != self.particle_workbench.last_synced_blueprint_binding {
             self.particle_workbench.last_synced_blueprint_binding = canvas_binding;
@@ -663,11 +747,7 @@ impl CellEditor {
             .editor_documents
             .active_effect()
             .map_or(0., |effect| effect.particle_phase());
-        let asset_ref = self.particle_workbench.inspector.draft().or_else(|| {
-            self.editor_documents
-                .active_effect()
-                .and_then(|effect| effect.particle_preview_asset())
-        });
+        let asset_ref = current_particle_asset!(self);
         let writable = visual && self.particle_workbench.inspector.is_writable();
         let selected = self.particle_workbench.inspector.selected();
         let visibility = &self.particle_workbench.visibility;
@@ -763,11 +843,7 @@ impl CellEditor {
             return;
         };
         let selected = self.particle_workbench.inspector.selected();
-        let asset_ref = self.particle_workbench.inspector.draft().or_else(|| {
-            self.editor_documents
-                .active_effect()
-                .and_then(|effect| effect.particle_preview_asset())
-        });
+        let asset_ref = current_particle_asset!(self);
         let override_note = asset_ref.and_then(|effect_asset| {
             let shared = self.application_run_ui.shared.borrow();
             let live = shared.as_ref()?;
@@ -848,9 +924,7 @@ impl CellEditor {
 
     /// 失焦只中断正在进行的交互，不等同于“取消草稿”。
     pub(super) fn interrupt_particle_input(&mut self) {
-        self.cancel_particle_spatial_draft();
-        self.particle_workbench.pointer = None;
-        self.particle_workbench.handle_press = false;
+        self.reset_particle_spatial_input();
         if self.particle_workbench.attached {
             if let Some(effect) = self.editor_documents.active_effect_mut() {
                 effect.finish_particle_scrub(true);
@@ -1184,25 +1258,32 @@ impl CellEditor {
         Ok(())
     }
 
+    fn particle_shortcut_surface_ready(&self, require_focus: bool) -> bool {
+        let scene = self.declarative.runtime().scene();
+        let focus = scene.focused_widget();
+        if require_focus && focus.is_none() {
+            return false;
+        }
+        let dock = &self.particle_workbench;
+        !self.author_surface_is_blueprint()
+            && self.editor_area_visible()
+            && !self.application_run_ui.running()
+            && self.preview_error.is_none()
+            && !scene.overlay_keyboard_owned()
+            && focus
+                .is_none_or(|f| f == dock.hierarchy.tree_id() || Some(f) == dock.inspector.owner())
+    }
+
     /// The same editor.delete intent is shared with Scene and Project Browser.
     /// Only the focused effect tree or viewport may consume it.
     pub(super) fn handle_particle_delete(&mut self) -> bool {
-        let scene = self.declarative.runtime().scene();
-        let Some(focus) = scene.focused_widget() else {
-            return false;
-        };
-        let dock = &self.particle_workbench;
-        if !dock.attached
+        if !self.particle_workbench.attached
             || self.particle_scope_asset().is_none()
-            || self.author_surface_is_blueprint()
-            || !self.editor_area_visible()
-            || self.application_run_ui.running()
-            || self.preview_error.is_some()
-            || scene.overlay_keyboard_owned()
-            || (focus != dock.hierarchy.tree_id() && Some(focus) != dock.inspector.owner())
+            || !self.particle_shortcut_surface_ready(true)
         {
             return false;
         }
+        let dock = &self.particle_workbench;
         // Backspace edits the transform's numeric input while a modal tool owns it.
         if dock.spatial_draft.is_none()
             && dock.inspector.is_writable()
@@ -1216,27 +1297,17 @@ impl CellEditor {
         true
     }
 
+    /// 窄输入适配：将原始按键事件解释为设备无关的特效/曲线语义意图，再交给用例处理器。
     pub(super) fn handle_particle_curve_shortcuts(&mut self, input: &eui::UiInputFrame) -> bool {
-        use input::{UiInputEventKind, UiInputKey};
-        let panel = &self.particle_workbench.inspector;
         let Some(asset) = self.particle_scope_asset() else {
             return false;
         };
-        let focus = self.declarative.runtime().scene().focused_widget();
-        if self.author_surface_is_blueprint()
-            || !self.editor_area_visible()
-            || self.application_run_ui.running()
-            || self.preview_error.is_some()
-            || self.declarative.runtime().scene().overlay_keyboard_owned()
-            || (focus.is_some()
-                && focus != panel.owner()
-                && focus != Some(self.particle_workbench.hierarchy.tree_id()))
-        {
+        if !self.particle_shortcut_surface_ready(false) {
             return false;
         }
         let mut handled = false;
         for event in input.events() {
-            let UiInputEventKind::Key {
+            let input::UiInputEventKind::Key {
                 key,
                 pressed: true,
                 repeat: false,
@@ -1244,86 +1315,95 @@ impl CellEditor {
             else {
                 continue;
             };
-            let mods = event.modifiers;
-            if mods.command || mods.control || mods.alt {
-                continue;
-            }
-            if !mods.shift
-                && matches!(key, UiInputKey::Character(ch) if ch == "/")
-                && self.particle_workbench.spatial_draft.is_none()
-            {
-                self.particle_workbench.visibility.toggle_solo();
-                self.sync_particle_workbench();
-                return true;
-            }
-            let panel = &self.particle_workbench.inspector;
-            if !panel.is_writable()
-                || !matches!(
-                    panel.selected(),
-                    asset_preview::particle_editor::ParticleSelection::Path(_)
-                )
-            {
-                continue;
-            }
-            if *key == UiInputKey::Tab && !mods.shift {
-                self.cancel_particle_spatial_draft();
-                if self
-                    .particle_workbench
-                    .inspector
-                    .toggle_path_edit_mode(&mut self.declarative)
-                {
-                    self.sync_particle_workbench();
-                    handled = true;
-                }
-                continue;
-            }
-            if !self.particle_workbench.inspector.path_edit_mode() {
-                continue;
-            }
-            if let Some((solver, _, _)) = self
+            let modal_active = self
                 .particle_workbench
                 .spatial_draft
-                .as_mut()
-                .and_then(|d| d.curve_modal.as_mut())
-            {
-                match key {
-                    UiInputKey::Escape => return self.cancel_particle_spatial_draft(),
-                    UiInputKey::Enter => return self.confirm_particle_spatial_draft(asset),
-                    UiInputKey::Backspace => {
-                        solver.pop_numeric_char();
-                    }
-                    UiInputKey::Character(ch) => {
-                        if let Some(axis) = ["x", "y", "z"]
-                            .iter()
-                            .position(|a| ch.eq_ignore_ascii_case(a))
-                        {
-                            if mods.shift {
-                                solver.toggle_plane(axis)
-                            } else {
-                                solver.toggle_axis(axis)
-                            }
-                        } else if let Some(c) = ch.chars().next() {
-                            solver.push_numeric_char(c);
-                        }
-                    }
-                    _ => continue,
-                }
-                self.preview_particle_spatial_draft();
-                handled = true;
-            } else if self.particle_workbench.spatial_draft.is_none()
-                && !mods.shift
-                && let UiInputKey::Character(ch) = key
-                && (ch.eq_ignore_ascii_case("e") || ch.eq_ignore_ascii_case("g"))
-            {
-                if let Err(error) = self.begin_particle_curve_modal(ch.eq_ignore_ascii_case("e")) {
-                    #[cfg(test)]
-                    eprintln!("curve modal: {error}");
-                    self.apply_editor_warning(error);
-                }
-                handled = true;
+                .as_ref()
+                .is_some_and(|d| d.curve_modal.is_some());
+            let Some(intent) =
+                interpret_particle_curve_shortcut(key, event.modifiers, modal_active)
+            else {
+                continue;
+            };
+            let (consumed, stop_frame) = self.apply_particle_curve_shortcut(asset, intent);
+            if stop_frame {
+                return consumed;
             }
+            handled |= consumed;
         }
         handled
+    }
+
+    fn apply_particle_curve_shortcut(
+        &mut self,
+        asset: db::AssetId,
+        intent: ParticleCurveShortcutIntent,
+    ) -> (bool, bool) {
+        use ParticleCurveShortcutIntent::*;
+        if matches!(intent, ToggleSolo) {
+            if self.particle_workbench.spatial_draft.is_none() {
+                self.particle_workbench.visibility.toggle_solo();
+                self.sync_particle_workbench();
+                return (true, true);
+            }
+            return (false, false);
+        }
+        let panel = &self.particle_workbench.inspector;
+        if !panel.is_writable()
+            || !matches!(
+                panel.selected(),
+                asset_preview::particle_editor::ParticleSelection::Path(_)
+            )
+        {
+            return (false, false);
+        }
+        if matches!(intent, ToggleCurveEditMode) {
+            self.cancel_particle_spatial_draft();
+            let changed = self
+                .particle_workbench
+                .inspector
+                .toggle_path_edit_mode(&mut self.declarative);
+            if changed {
+                self.sync_particle_workbench();
+            }
+            return (changed, false);
+        }
+        if !self.particle_workbench.inspector.path_edit_mode() {
+            return (false, false);
+        }
+        if let Some((solver, _, _)) = self
+            .particle_workbench
+            .spatial_draft
+            .as_mut()
+            .and_then(|d| d.curve_modal.as_mut())
+        {
+            match intent {
+                CancelModal => return (self.cancel_particle_spatial_draft(), true),
+                ConfirmModal => return (self.confirm_particle_spatial_draft(asset), true),
+                PopNumeric => {
+                    solver.pop_numeric_char();
+                }
+                ToggleAxis(axis) => solver.toggle_axis(axis),
+                TogglePlane(axis) => solver.toggle_plane(axis),
+                PushNumeric(ch) => {
+                    solver.push_numeric_char(ch);
+                }
+                BeginModal { .. } | ToggleSolo | ToggleCurveEditMode => return (false, false),
+            }
+            self.preview_particle_spatial_draft();
+            return (true, false);
+        }
+        if self.particle_workbench.spatial_draft.is_none()
+            && let BeginModal { extrude } = intent
+        {
+            if let Err(error) = self.begin_particle_curve_modal(extrude) {
+                #[cfg(test)]
+                eprintln!("curve modal: {error}");
+                self.apply_editor_warning(error);
+            }
+            return (true, false);
+        }
+        (false, false)
     }
 
     fn begin_particle_handle_drag(&mut self, position: Vec2) -> bool {
@@ -1557,11 +1637,7 @@ impl CellEditor {
         &self,
         sel: &asset_preview::particle_editor::ParticleSelection,
     ) -> Option<blueprint_editor::BindingId> {
-        let effect_asset = self.particle_workbench.inspector.draft().or_else(|| {
-            self.editor_documents
-                .active_effect()
-                .and_then(|effect| effect.particle_preview_asset())
-        })?;
+        let effect_asset = current_particle_asset!(self)?;
         let target = match sel {
             asset_preview::particle_editor::ParticleSelection::AudioTrack(id) => effect_asset
                 .sound(id)
@@ -2318,84 +2394,48 @@ impl CellEditor {
     fn set_effect_audio(&mut self, target: Option<&LocalId>, audio: Option<(AssetRef, String)>) {
         let inspector = &mut self.particle_workbench.inspector;
         let Some((version, lease, current)) = inspector.spatial_edit_source() else {
+            if inspector.has_unconfirmed_draft() {
+                self.apply_editor_warning("请先应用或取消当前属性草稿后再修改音轨");
+            }
             return;
         };
         let mut definition = current.clone();
-        let audio = audio.map(|(clip, label)| {
-            // Same-source objects must remain distinguishable in the tree and
-            // in newly dragged references. Reserve space for a numeric suffix.
-            let primary = current
-                .preview_audio
-                .and_then(|clip| self.project_controller.effect_sound_label(clip.asset));
-            let used = |candidate: &str| {
-                primary == Some(candidate)
-                    || current
-                        .sounds
-                        .iter()
-                        .any(|s| Some(&s.id) != target && s.name == candidate)
-            };
-            let short = label.trim();
-            let mut name = short[..short.floor_char_boundary(128)].to_owned();
-            let mut index = 2;
-            while used(&name) {
-                let suffix = format!(" ({index})");
-                name = format!(
-                    "{}{suffix}",
-                    &short[..short.floor_char_boundary(128 - suffix.len())]
-                );
-                index += 1;
-            }
-            (clip, name)
-        });
-        match (target, audio) {
-            (Some(id), None) => {
-                if current.attachment.as_ref().is_some_and(|a| a.slot.targets.values().any(|t|
-                    matches!(t, cell_3d::effects::EffectBehaviorTarget::Sound { id: bound } if bound == id))) {
-                    self.apply_editor_warning("声音仍被蓝图引用，请先移除绑定，或直接拖入新资源替换声音");
-                    return;
-                }
-                if id.as_str() == DEFAULT_SOUND_ID {
-                    definition.preview_audio = None;
-                    definition.audio_volume = 1.;
-                    definition.audio_looping = false;
-                } else {
-                    definition.sounds.retain(|s| &s.id != id);
-                }
-            }
-            (Some(id), Some((clip, name))) => {
-                if current.sound(id).is_none_or(|s| s.clip == clip) {
-                    return;
-                }
-                if id.as_str() == DEFAULT_SOUND_ID {
-                    definition.preview_audio = Some(clip);
-                } else if let Some(sound) = definition.sounds.iter_mut().find(|s| &s.id == id) {
-                    sound.clip = clip;
-                    sound.name = name;
-                }
-            }
-            (None, Some((clip, name))) => {
-                if current.sound_objects().count() >= MAX_EFFECT_SOUNDS {
-                    self.apply_editor_warning(format!(
-                        "每个特效最多支持 {MAX_EFFECT_SOUNDS} 个声音对象"
-                    ));
-                    return;
-                }
-                // Object identity survives clip replacement and is never reused after deletion.
-                let id: db::AssetId =
-                    cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator);
-                definition.sounds.push(EffectSound {
-                    id: LocalId::new(format!("sound_{}", id.into_raw()))
-                        .expect("generated local id"),
+        let changed = match (target, audio) {
+            (Some(id), None) => cell_3d::effects::ops::remove_sound_object(&mut definition, id),
+            (target, Some((clip, label))) => {
+                let primary = current
+                    .preview_audio
+                    .and_then(|clip| self.project_controller.effect_sound_label(clip.asset));
+                cell_3d::effects::ops::upsert_sound_object(
+                    &mut definition,
+                    target,
                     clip,
-                    name,
-                    volume: 1.,
-                    looping: false,
-                });
+                    &label,
+                    primary,
+                    || {
+                        // Object identity survives clip replacement and is never reused after deletion.
+                        let id: db::AssetId =
+                            cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator);
+                        LocalId::new(format!("sound_{}", id.into_raw()))
+                            .expect("generated local id")
+                    },
+                )
             }
             (None, None) => return,
+        };
+        match changed {
+            Ok(false) => return,
+            Ok(true) => {}
+            Err(error) => {
+                self.apply_editor_warning(error);
+                return;
+            }
         }
         match inspector.submit_spatial_edit(&mut self.declarative, version, lease, &definition) {
-            Ok(Some(decision)) => self.dispatch_particle_author_decision(version.asset, decision),
+            Ok(Some(decision)) => {
+                self.dispatch_particle_author_decision(version.asset, decision);
+                self.sync_particle_workbench();
+            }
             Ok(None) => (),
             Err(error) => self.apply_editor_warning(error),
         }
@@ -2408,9 +2448,7 @@ impl CellEditor {
         target: String,
         position: Vec2,
     ) {
-        use cell_3d::effects::{
-            EffectResource, EffectResourceSource, ResourceKind, ops::next_unique_local_id,
-        };
+        use cell_3d::effects::ResourceKind;
         let row = self
             .particle_resource_drop_rows()
             .into_iter()
@@ -2473,43 +2511,36 @@ impl CellEditor {
         };
         let inspector = &mut self.particle_workbench.inspector;
         let Some((version, lease, current)) = inspector.spatial_edit_source() else {
+            if inspector.has_unconfirmed_draft() {
+                self.apply_editor_warning("请先应用或取消当前属性草稿后再拖入资源");
+            }
             return;
         };
-        let source = EffectResourceSource::Asset(cell_3d::asset::AssetRef {
-            asset,
-            revision: None,
-        });
-        if let Some(index) = current
-            .resources
-            .iter()
-            .position(|r| r.kind == kind && r.source == source)
-        {
-            inspector.set_selected(
-                &mut self.declarative,
-                asset_preview::particle_editor::ParticleSelection::Resource(index),
-            );
-            self.show_particle_inspector();
-            return;
-        }
         let mut definition = current.clone();
-        let prefix = match kind {
-            ResourceKind::Texture => "texture",
-            ResourceKind::Model => "model",
-        };
-        let id = next_unique_local_id(
-            &format!("{prefix}_{name}"),
-            definition.resources.iter().map(|r| &r.id),
-        );
-        definition.resources.push(EffectResource {
-            display_name: None,
-            id,
+        match cell_3d::effects::ops::upsert_asset_resource_slot(
+            &mut definition,
             kind,
-            source,
-            preview_transform: None,
-            preview_animation: None,
-        });
+            cell_3d::asset::AssetRef {
+                asset,
+                revision: None,
+            },
+            &name,
+        ) {
+            cell_3d::effects::ops::ResourceSlotOutcome::Existing(index) => {
+                inspector.set_selected(
+                    &mut self.declarative,
+                    asset_preview::particle_editor::ParticleSelection::Resource(index),
+                );
+                self.show_particle_inspector();
+                return;
+            }
+            cell_3d::effects::ops::ResourceSlotOutcome::Added(_) => {}
+        }
         match inspector.submit_spatial_edit(&mut self.declarative, version, lease, &definition) {
-            Ok(Some(decision)) => self.dispatch_particle_author_decision(version.asset, decision),
+            Ok(Some(decision)) => {
+                self.dispatch_particle_author_decision(version.asset, decision);
+                self.sync_particle_workbench();
+            }
             Ok(None) => (),
             Err(error) => self.apply_editor_warning(error),
         }

@@ -194,6 +194,17 @@ impl CellEditor {
                 }
             }
         }
+        if let Some(view) = self.editor_documents.active_effect_mut()
+            && view.has_unconfirmed_author_draft()
+        {
+            let logic = &mut self.particle_workbench.logic;
+            if logic.installed.is_some() {
+                logic.audio.clear();
+                logic.installed = None;
+                view.set_behavior_samples(None);
+            }
+            return;
+        }
         let logic = &mut self.particle_workbench.logic;
         let Some((version, _, _)) = scope else {
             logic.installed = None;
@@ -211,9 +222,6 @@ impl CellEditor {
         let Some(effect) = view.particle_preview_asset() else {
             return;
         };
-        if view.has_unconfirmed_author_draft() {
-            return;
-        }
         let Some(selection) = local_behavior(effect, version) else {
             logic.installed = scope;
             view.set_behavior_samples(None);

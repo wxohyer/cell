@@ -124,29 +124,15 @@ impl ParticleTransformTarget {
                 None => asset.anchors.first()?,
             }
             .preview_transform;
-            return Some(Affine3d::from_scale_rotation_translation(
-                pose.scale,
-                pose.rotation,
-                pose.translation,
-            ));
+            return Some(effect_affine(pose));
         };
         let (local, parent) = Self::Emitter(e.id.clone()).pose(asset)?;
-        Some(
-            parent
-                * Affine3d::from_scale_rotation_translation(
-                    local.scale,
-                    local.rotation,
-                    local.translation,
-                ),
-        )
+        Some(parent * effect_affine(local))
     }
 
     pub fn path_world(asset: &EffectAsset, id: &LocalId) -> Option<Affine3d> {
         let t = asset.paths.iter().find(|p| &p.id == id)?.transform;
-        Some(
-            Self::path_parent(asset, id)?
-                * Affine3d::from_scale_rotation_translation(t.scale, t.rotation, t.translation),
-        )
+        Some(Self::path_parent(asset, id)? * effect_affine(t))
     }
     pub fn curve_geometry(
         asset: &EffectAsset,
@@ -429,6 +415,9 @@ impl ParticleTransformTarget {
     ) -> bool {
         let field = match self {
             Self::Force(id) => {
+                if pose.validate().is_err() {
+                    return false;
+                }
                 let Some(field) = asset.force_fields.iter_mut().find(|f| f.object.id == *id) else {
                     return false;
                 };
@@ -497,7 +486,8 @@ impl ParticleTransformTarget {
                     }
                     return true;
                 }
-                return pose
+                let original = asset.paths[index].clone();
+                if pose
                     .translation
                     .into_iter()
                     .enumerate()
@@ -506,7 +496,12 @@ impl ParticleTransformTarget {
                             asset, index, *segment, *point, axis, value,
                         )
                         .is_ok()
-                    });
+                    })
+                {
+                    return true;
+                }
+                asset.paths[index] = original;
+                return false;
             }
             Self::FluidBaffle(id) => {
                 let Some(f) = asset
@@ -555,7 +550,8 @@ impl ParticleTransformTarget {
                     return false;
                 };
                 if !matches!(obj.kind, FireObjectKind::Collider(_))
-                    && pose.scale.iter().any(|v| (v - 1.).abs() > 1e-6)
+                    && (pose.validate().is_err()
+                        || pose.scale.iter().any(|v| (v - 1.).abs() > 1e-6))
                 {
                     return false;
                 }
@@ -697,12 +693,7 @@ impl ParticleTransformTarget {
             max: center.map(|axis| axis + margin),
         };
         if let Some((min, max)) = local {
-            let world = parent
-                * Affine3d::from_scale_rotation_translation(
-                    pose.scale,
-                    pose.rotation,
-                    pose.translation,
-                );
+            let world = parent * effect_affine(pose);
             for bits in 0..8 {
                 let point = world.transform_point(std::array::from_fn(|axis| {
                     if bits & (1 << axis) == 0 {
@@ -719,6 +710,10 @@ impl ParticleTransformTarget {
         }
         Some(bounds)
     }
+}
+
+fn effect_affine(t: EffectTransform) -> Affine3d {
+    Affine3d::from_scale_rotation_translation(t.scale, t.rotation, t.translation)
 }
 
 #[cfg(test)]

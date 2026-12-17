@@ -97,6 +97,7 @@ impl ParticleInspector {
             self.burst_index = 0;
             self.size_key_index = 0;
             self.color_key_index = 0;
+            self.vol_color_index = 0;
             self.path_seg_index = 0;
             self.path_point_index = 0;
         }

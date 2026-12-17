@@ -437,11 +437,13 @@ impl EffectDocument {
                 }
             }
             ParticleCommand::StepPrevious => {
+                self.preview.suspend_presentation();
                 if let Some(c) = &mut self.clock {
                     c.step_frame(false);
                 }
             }
             ParticleCommand::StepNext => {
+                self.preview.suspend_presentation();
                 if let Some(c) = &mut self.clock {
                     c.step_frame(true);
                 }
@@ -515,6 +517,7 @@ impl EffectDocument {
         if !phase.is_finite() {
             return;
         }
+        self.preview.suspend_presentation();
         if let Some(c) = &mut self.clock {
             c.playing = false;
             if let Err(e) = c.seek(phase.clamp(0., 1.) * c.duration_seconds()) {
@@ -635,6 +638,7 @@ impl EffectDocument {
                 return;
             }
         }
+        let mut decode_error = None;
         let author = frame
             .as_ref()
             .filter(|frame| frame.lease == lease && frame.error.is_none())
@@ -646,22 +650,27 @@ impl EffectDocument {
                 {
                     return None;
                 }
-                let cell_3d::asset::AssetData::Effect(effect) =
-                    cell_3d::asset::AssetDocument::decode(&author.document.bytes)
-                        .ok()?
-                        .data
-                else {
-                    return None;
-                };
-                Some((
-                    EffectAuthorVersion {
-                        project: author.project,
-                        asset,
-                        project_revision: author.project_revision,
-                        author_revision: author.document.revision,
+                match cell_3d::asset::AssetDocument::decode(&author.document.bytes) {
+                    Ok(doc) => match doc.data {
+                        cell_3d::asset::AssetData::Effect(effect) => Some((
+                            EffectAuthorVersion {
+                                project: author.project,
+                                asset,
+                                project_revision: author.project_revision,
+                                author_revision: author.document.revision,
+                            },
+                            effect,
+                        )),
+                        _ => {
+                            decode_error = Some("文档不是有效的特效资源".to_owned());
+                            None
+                        }
                     },
-                    effect,
-                ))
+                    Err(err) => {
+                        decode_error = Some(format!("解码特效文档失败：{err}"));
+                        None
+                    }
+                }
             });
         // 分页作者文档可以直接预览内置贴图，包括尚未保存的新粒子文档。
         if let Some((version, effect)) = &author
@@ -675,13 +684,18 @@ impl EffectDocument {
             return;
         }
         if self.preview.builtin_author.is_some() {
-            if author.is_none() && frame.as_ref().is_none_or(|frame| frame.error.is_none()) {
+            if author.is_none()
+                && decode_error.is_none()
+                && frame.as_ref().is_none_or(|frame| frame.error.is_none())
+            {
                 return;
             }
             self.preview.clear_resources();
         }
         let Some((version, effect)) = author else {
-            self.retire_particle_preview(frame.and_then(|frame| frame.error).map(str::to_owned));
+            self.retire_particle_preview(
+                decode_error.or_else(|| frame.and_then(|frame| frame.error).map(str::to_owned)),
+            );
             return;
         };
 
@@ -724,11 +738,17 @@ impl EffectDocument {
                             .as_ref()
                             .is_none_or(|clock| clock.duration_seconds() != duration)
                     {
-                        self.clock = PlaybackGroup::new(duration).ok();
-                        if let Some(c) = &mut self.clock {
-                            c.looping = periodic;
-                            c.playing = true;
-                        }
+                        self.scrub_origin = None;
+                        let old_clock = self.clock.take().filter(|_| same_document);
+                        self.clock = PlaybackGroup::new(duration).ok().map(|mut clock| {
+                            clock.looping = old_clock.as_ref().map_or(periodic, |c| c.looping);
+                            clock.playing = old_clock.as_ref().is_none_or(|c| c.playing);
+                            if let Some(old_clock) = old_clock {
+                                clock.speed = old_clock.speed;
+                                let _ = clock.seek(old_clock.phase_seconds());
+                            }
+                            clock
+                        });
                     }
                     self.version = Some(snapshot.root);
                     if self.transform_handoff.is_some_and(|old| old != version) {
@@ -797,9 +817,13 @@ impl EffectDocument {
             return;
         }
         if let Some(clock) = &self.clock {
+            let tick_rate = self
+                .preview
+                .asset()
+                .map_or(120., |a| f64::from(a.tick_rate.max(1)));
             let sample = if clock.looping && self.preview.is_once() {
                 cell_3d::runtime::TimeSample::from_ticks(
-                    clock.phase_seconds() * 120.,
+                    clock.phase_seconds() * tick_rate,
                     clock.sample().request_generation,
                 )
                 .unwrap()

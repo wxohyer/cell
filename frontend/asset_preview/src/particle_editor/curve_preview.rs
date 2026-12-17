@@ -1,4 +1,5 @@
 //! 粒子生命周期曲线与颜色渐变条可视化控件（SizeCurveWidget & ColorRampWidget）。
+use super::ui_helpers::rect_contains;
 use cell_3d::effects::CurveKey;
 use eui::{
     EventContext, PointerButton, PointerEventKind, Renderer, StrokeStyle, Theme, UiActionKind,
@@ -45,11 +46,7 @@ impl SizeCurveWidget {
     }
 
     fn max_value(&self) -> f64 {
-        self.keys
-            .iter()
-            .map(|k| k.value)
-            .fold(0.5_f64, f64::max)
-            .max(0.1)
+        self.keys.iter().map(|k| k.value).fold(0.5_f64, f64::max)
     }
 
     fn key_point(&self, plot: Rect, max_v: f64, k: &CurveKey<f64>) -> Vec2 {
@@ -382,10 +379,6 @@ impl Widget for ColorRampWidget {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
-}
-
-fn rect_contains(rect: Rect, p: Vec2) -> bool {
-    p.x >= rect.min.x && p.x <= rect.max.x && p.y >= rect.min.y && p.y <= rect.max.y
 }
 
 fn linear_rgba_to_color32(rgba: [f64; 4]) -> Color32 {

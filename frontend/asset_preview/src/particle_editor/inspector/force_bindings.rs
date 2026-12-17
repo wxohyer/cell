@@ -21,8 +21,8 @@ impl CollisionControls {
         let mut group = inspector_vbox();
         let response = add_select_row(&mut group, "碰撞响应");
         for (label, field) in [
-            ("反弹系数", NumField::Restitution),
-            ("摩擦系数", NumField::Friction),
+            ("反弹系数", NumField::Emitter(EmitterField::Restitution)),
+            ("摩擦系数", NumField::Emitter(EmitterField::Friction)),
         ] {
             add_num_row(
                 &mut group,
@@ -232,8 +232,10 @@ impl ParticleInspector {
 
     pub(super) fn number_applicable(&self, field: NumField) -> bool {
         match field {
-            NumField::Restitution => self.collision_response() == Some(CollisionResponse::Bounce),
-            NumField::Friction => matches!(
+            NumField::Emitter(EmitterField::Restitution) => {
+                self.collision_response() == Some(CollisionResponse::Bounce)
+            }
+            NumField::Emitter(EmitterField::Friction) => matches!(
                 self.collision_response(),
                 Some(CollisionResponse::Bounce | CollisionResponse::Slide)
             ),

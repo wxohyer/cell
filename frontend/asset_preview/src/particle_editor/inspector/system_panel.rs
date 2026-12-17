@@ -1290,7 +1290,7 @@ impl ParticleInspector {
 
         let progress =
             source == self.systems.emitter_progress || source == self.systems.collider_progress;
-        if source == self.systems.name || progress {
+        let text_edit_key = if source == self.systems.name || progress {
             let Some(base) = &self.baseline else { return };
             let key = (source, base.version, base.lease);
             match action.kind {
@@ -1298,7 +1298,10 @@ impl ParticleInspector {
                     self.editing = Some(key);
                     return;
                 }
-                UiActionKind::Submitted if self.editing == Some(key) => self.editing = None,
+                UiActionKind::Submitted if self.editing == Some(key) => {
+                    self.editing = None;
+                    Some(key)
+                }
                 UiActionKind::EditCancelled => {
                     self.editing = None;
                     self.refresh(ui);
@@ -1306,7 +1309,9 @@ impl ParticleInspector {
                 }
                 _ => return,
             }
-        }
+        } else {
+            None
+        };
         let Some(asset) = self.draft.as_mut() else {
             return;
         };
@@ -1336,7 +1341,10 @@ impl ParticleInspector {
                     self.mark_dirty();
                 }
                 Ok(_) => self.message = None,
-                Err(msg) => self.message = Some(msg.into()),
+                Err(msg) => {
+                    self.editing = text_edit_key;
+                    self.message = Some(msg.into());
+                }
             }
         } else if source == self.systems.name || source == self.systems.enabled {
             let (name, enabled) = if let Some(index) = collider {
@@ -1371,8 +1379,32 @@ impl ParticleInspector {
                     if text.is_empty() || text.len() > 128 || text.chars().any(char::is_control) {
                         self.message = Some("名称不能为空、含控制字符或超过 128 字节".into());
                     } else if name != text {
-                        *name = text.to_owned();
-                        self.mark_dirty();
+                        let prev = std::mem::replace(name, text.to_owned());
+                        if let Err(err) = asset.validate() {
+                            if let Some(target_name) = match (collider, independent, target) {
+                                (Some(index), _, _) => {
+                                    asset.colliders.get_mut(index).map(|c| &mut c.name)
+                                }
+                                (_, Some(index), _) => asset
+                                    .force_fields
+                                    .get_mut(index)
+                                    .map(|f| &mut f.object.name),
+                                (_, _, Some((i, Some(j)))) => asset
+                                    .systems
+                                    .get_mut(i)
+                                    .and_then(|s| s.fire_mut()?.objects.get_mut(j))
+                                    .map(|o| &mut o.name),
+                                (_, _, Some((i, None))) => {
+                                    asset.systems.get_mut(i).map(|s| &mut s.name)
+                                }
+                                _ => None,
+                            } {
+                                *target_name = prev;
+                            }
+                            self.message = Some(err.to_string());
+                        } else {
+                            self.mark_dirty();
+                        }
                     }
                 }
                 (UiActionKind::ValueChanged, UiActionValue::Bool(value))

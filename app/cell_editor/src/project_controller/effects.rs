@@ -63,7 +63,6 @@ impl ProjectController {
                 .authorize_asset_views(snapshot.project, &assets, snapshot.project_revision)
                 .map_err(|cause| cause.to_string())?;
         }
-        self.current_scene_snapshot().map_err(|e| e.status)?;
         result.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
         Ok(result)
     }

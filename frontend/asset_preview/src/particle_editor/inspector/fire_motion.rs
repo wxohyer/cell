@@ -185,7 +185,14 @@ impl FirePathField {
             ParticleSelection::Collider(i) if self.collider() => asset.colliders.get_mut(i),
             _ => None,
         };
-        let Some(motion) = item.and_then(|o| o.motion.as_mut()) else {
+        let Some(item) = item else {
+            return Ok(false);
+        };
+        let emitter_radius = match &item.kind {
+            FireObjectKind::Emitter(emitter) => Some(emitter.radius),
+            _ => None,
+        };
+        let Some(motion) = item.motion.as_mut() else {
             return Ok(false);
         };
         match self {
@@ -207,10 +214,17 @@ impl FirePathField {
                 motion.window[index] = tick;
             }
             Self::EndScale => {
-                if motion.end_scale == value as f32 {
+                let scale = value as f32;
+                if let Some(radius) = emitter_radius {
+                    let end_radius = radius * scale;
+                    if !(0.01..=16.0).contains(&end_radius) {
+                        return Err("末端半径（半径 × 末端扩散）须在 0.01 至 16 之间。".into());
+                    }
+                }
+                if motion.end_scale == scale {
                     return Ok(false);
                 }
-                motion.end_scale = value as f32;
+                motion.end_scale = scale;
             }
         }
         Ok(true)

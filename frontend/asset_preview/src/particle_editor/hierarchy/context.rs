@@ -42,7 +42,9 @@ impl EffectHierarchyDragHost {
     fn begin_rename(&mut self, key: &str, name: String) {
         self.menu.set_visible(false);
         self.rename_key = Some(key.to_owned());
-        self.tree_mut().unwrap().set_inline_edit_key(Some(key));
+        if let Some(tree) = self.tree_mut() {
+            tree.set_inline_edit_key(Some(key));
+        }
         self.rename.set_enabled(true);
         self.rename.set_text_silent(name);
         self.rename.select_all();
@@ -155,7 +157,8 @@ impl ParticleHierarchyPanel {
             if action.kind != UiActionKind::SelectionChanged {
                 return Some(ParticleHierarchyAction::Handled);
             }
-            let key = scene
+            let writable = self.last_key.as_ref()?.writable;
+            let Some(key) = scene
                 .with_widget(self.menu, |w| {
                     w.as_any()
                         .downcast_ref::<eui::ContextMenu>()?
@@ -165,14 +168,17 @@ impl ParticleHierarchyPanel {
                         .key
                         .clone()
                 })
-                .flatten()?;
+                .flatten()
+            else {
+                return (!writable).then_some(Handled);
+            };
             if let Some(row) = key.strip_prefix("jump-blueprint/") {
                 return Some(match ParticleSelection::from_key(row, asset) {
                     Some(target @ ParticleSelection::AudioTrack(_)) => JumpToBlueprint(target),
                     _ => Handled,
                 });
             }
-            if !self.last_key.as_ref()?.writable {
+            if !writable {
                 return Some(Handled);
             }
             match key.as_str() {
@@ -229,8 +235,16 @@ impl ParticleHierarchyPanel {
                     },
                 );
             }
-            let index = key.strip_prefix("force:")?.parse().ok()?;
-            return Some(ParticleHierarchyAction::CreateForce(index));
+            let index: usize = key.strip_prefix("force:")?.parse().ok()?;
+            return Some(
+                if index < FORCE_KINDS.len()
+                    && asset.force_fields.len() < cell_3d::effects::MAX_EFFECT_FORCES
+                {
+                    ParticleHierarchyAction::CreateForce(index)
+                } else {
+                    ParticleHierarchyAction::Handled
+                },
+            );
         }
         if action.source != self.tree || action.kind != UiActionKind::ContextRequested {
             return None;
@@ -381,6 +395,11 @@ impl ParticleHierarchyPanel {
             }
         }
         if items.is_empty() {
+            scene.with_widget_mut_preserving_structure(self.menu, |w| {
+                if let Some(menu) = w.as_any_mut().downcast_mut::<eui::ContextMenu>() {
+                    menu.set_visible(false);
+                }
+            });
             return None;
         }
         let row = self.resource_row_bounds(scene, key)?;

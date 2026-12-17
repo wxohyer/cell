@@ -31,7 +31,7 @@ Effect 工作台可在同一时间轴中预览粒子、烟火和 [FluidSystem �
 | [材质](src/material_document.rs)、[展示台](src/material_preview.rs) | `MaterialDocument`、`MaterialPreview` | 球体、圆柱或项目模型的材质预览，以及当前来源状态 |
 | [材质属性](src/material_definition_inspector.rs)、[属性行](src/material_definition_rows.rs) | `MaterialDefinitionInspector` | 正式材质定义资产面板，按折叠组挂载双列字段并投影临时草稿 |
 | [材质作者接口](src/material_inspector.rs) | `MaterialAuthorVersion`、`MaterialApplyRequest` | 向 Host 提供材质来源身份、基础 PBR 命令和回执类型 |
-| [特效文档](src/effect_document.rs)、[作者表单](src/effect_author_inspector.rs) | `EffectDocument`、`EffectPreview`、`EffectAuthorInspector` | 特效回放、参数 Draft 和一次 Apply |
+| [特效文档](src/effect_document.rs)、[作者表单](src/particle_editor/inspector.rs) | `EffectDocument`、`EffectPreview`、`ParticleInspector` | 特效回放、参数 Draft 和一次 Apply |
 | [配方文档](src/render_recipe_document.rs)、[表单](src/render_recipe_inspector.rs) | `RenderRecipeDocument`、`RenderRecipeInspector` | 配方相机、来源、环境、质量、展示及输出设置 |
 | [配方渲染](src/render_recipe_preview.rs)、[光追生产者](src/trace_recipe_preview.rs) | `RenderRecipePreview`、`TraceRecipePreview` | 复用光栅渲染器或在 Host 帧中编码有限光追批次 |
 | [读取端口](src/project_port.rs)、各 `*_request` 模块 | `PreviewProjectPort`、`ImagePreviewInterest`、`ModelPreviewInterest`、`MaterialPreviewInterest` | 只读兴趣、精确版本、迟到结果过滤和有界重试 |

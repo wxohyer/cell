@@ -938,14 +938,15 @@ fn verify_overlay_menu(app: &mut CellEditor) {
 #[test]
 #[ignore = "profiling benchmark for Effect Editor cold-open and hot-switch"]
 fn effect_editor_cold_and_hot_switch_profile() {
-    use crate::ui::{
-        EuiApplication, InspectorOwner, PlatformCapabilities, ProjectExplorerAction,
-    };
+    use crate::ui::{EuiApplication, InspectorOwner, PlatformCapabilities, ProjectExplorerAction};
     use eui_winit::PlatformKind;
     use std::time::Instant;
     const QA_SIZE: Vec2 = Vec2::new(1440., 1000.);
 
-    fn settle(app: &mut CellEditor, initial: Option<crate::project_controller::ProjectControllerOutcome>) {
+    fn settle(
+        app: &mut CellEditor,
+        initial: Option<crate::project_controller::ProjectControllerOutcome>,
+    ) {
         if let Some(outcome) = initial {
             assert!(outcome.error_code.is_none(), "{outcome:?}");
             app.apply_project_outcome(outcome);
@@ -992,7 +993,8 @@ fn effect_editor_cold_and_hot_switch_profile() {
 
     // 2. Measure fresh CellEditor cold open of the Effect document WITH engine model!
     let t_new = Instant::now();
-    let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
+    let mut app =
+        CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
     app.project_controller
         .set_product_user_state_provider_for_test(path.parent().unwrap().join("user-state"));
     let editor_new_ms = t_new.elapsed().as_secs_f64() * 1000.0;
@@ -1042,13 +1044,27 @@ fn effect_editor_cold_and_hot_switch_profile() {
     eprintln!("CellEditor::new: {editor_new_ms:.2} ms | open_project: {open_proj_ms:.2} ms");
     eprintln!("cold_open total (open+settle+2 frames): {cold_total_ms:.2} ms");
     eprintln!("  settle: {cold_settle_ms:.2} ms");
-    eprintln!("  update1: {cold_upd1_ms:.2} ms (layout={:.2}ms inter={:.2}ms mesh={:.2}ms nodes={} adv={} passes={} mesh_rebuilt={})",
-        tim1.layout.as_secs_f64()*1000.0, tim1.interaction.as_secs_f64()*1000.0, tim1.mesh.as_secs_f64()*1000.0,
-        tim1.tree_nodes_visited, tim1.widgets_advanced, tim1.layout_passes, tim1.mesh_rebuilt);
+    eprintln!(
+        "  update1: {cold_upd1_ms:.2} ms (layout={:.2}ms inter={:.2}ms mesh={:.2}ms nodes={} adv={} passes={} mesh_rebuilt={})",
+        tim1.layout.as_secs_f64() * 1000.0,
+        tim1.interaction.as_secs_f64() * 1000.0,
+        tim1.mesh.as_secs_f64() * 1000.0,
+        tim1.tree_nodes_visited,
+        tim1.widgets_advanced,
+        tim1.layout_passes,
+        tim1.mesh_rebuilt
+    );
     eprintln!("  process_frame1: {cold_proc1_ms:.2} ms");
-    eprintln!("  update2: {cold_upd2_ms:.2} ms (layout={:.2}ms inter={:.2}ms mesh={:.2}ms nodes={} adv={} passes={} mesh_rebuilt={})",
-        tim2.layout.as_secs_f64()*1000.0, tim2.interaction.as_secs_f64()*1000.0, tim2.mesh.as_secs_f64()*1000.0,
-        tim2.tree_nodes_visited, tim2.widgets_advanced, tim2.layout_passes, tim2.mesh_rebuilt);
+    eprintln!(
+        "  update2: {cold_upd2_ms:.2} ms (layout={:.2}ms inter={:.2}ms mesh={:.2}ms nodes={} adv={} passes={} mesh_rebuilt={})",
+        tim2.layout.as_secs_f64() * 1000.0,
+        tim2.interaction.as_secs_f64() * 1000.0,
+        tim2.mesh.as_secs_f64() * 1000.0,
+        tim2.tree_nodes_visited,
+        tim2.widgets_advanced,
+        tim2.layout_passes,
+        tim2.mesh_rebuilt
+    );
 
     // Wait for effect draft to settle.
     wait(&mut app, "cold_reopen_ready", |a| !a.resources.is_empty());
@@ -1086,9 +1102,15 @@ fn effect_editor_cold_and_hot_switch_profile() {
         let sw_proc_ms = t_p.elapsed().as_secs_f64() * 1000.0;
         let sw_total_ms = t_sw.elapsed().as_secs_f64() * 1000.0;
 
-        eprintln!("  [iter {iter}] -> Effect: total={sw_total_ms:.2}ms settle={sw_settle_ms:.2}ms upd={sw_upd_ms:.2}ms (layout={:.2}ms inter={:.2}ms mesh={:.2}ms nodes={} adv={} passes={}) proc={sw_proc_ms:.2}ms",
-            tim.layout.as_secs_f64()*1000.0, tim.interaction.as_secs_f64()*1000.0, tim.mesh.as_secs_f64()*1000.0,
-            tim.tree_nodes_visited, tim.widgets_advanced, tim.layout_passes);
+        eprintln!(
+            "  [iter {iter}] -> Effect: total={sw_total_ms:.2}ms settle={sw_settle_ms:.2}ms upd={sw_upd_ms:.2}ms (layout={:.2}ms inter={:.2}ms mesh={:.2}ms nodes={} adv={} passes={}) proc={sw_proc_ms:.2}ms",
+            tim.layout.as_secs_f64() * 1000.0,
+            tim.interaction.as_secs_f64() * 1000.0,
+            tim.mesh.as_secs_f64() * 1000.0,
+            tim.tree_nodes_visited,
+            tim.widgets_advanced,
+            tim.layout_passes
+        );
 
         // Switch Effect -> Model
         let t_back = Instant::now();
@@ -1103,8 +1125,12 @@ fn effect_editor_cold_and_hot_switch_profile() {
         let tim_m = f_m.timings;
         app.process_frame(f_m, QA_SIZE);
         let back_total_ms = t_back.elapsed().as_secs_f64() * 1000.0;
-        eprintln!("  [iter {iter}] -> Model:  total={back_total_ms:.2}ms (layout={:.2}ms mesh={:.2}ms nodes={})",
-            tim_m.layout.as_secs_f64()*1000.0, tim_m.mesh.as_secs_f64()*1000.0, tim_m.tree_nodes_visited);
+        eprintln!(
+            "  [iter {iter}] -> Model:  total={back_total_ms:.2}ms (layout={:.2}ms mesh={:.2}ms nodes={})",
+            tim_m.layout.as_secs_f64() * 1000.0,
+            tim_m.mesh.as_secs_f64() * 1000.0,
+            tim_m.tree_nodes_visited
+        );
     }
 
     // 4. Measure Inspector selection switches.
@@ -1118,9 +1144,7 @@ fn effect_editor_cold_and_hot_switch_profile() {
     pump(&mut app);
 
     let draft = app.particle_workbench.inspector.draft().cloned().unwrap();
-    let mut selections = vec![
-        ("Global", ParticleSelection::Global),
-    ];
+    let mut selections = vec![("Global", ParticleSelection::Global)];
     if !draft.systems.is_empty() {
         selections.push(("System0", ParticleSelection::System(0)));
     }
@@ -1132,15 +1156,22 @@ fn effect_editor_cold_and_hot_switch_profile() {
     eprintln!("=== PROFILE: INSPECTOR SELECTION SWITCH ===");
     for (name, sel) in selections {
         let t_sel = Instant::now();
-        app.particle_workbench.inspector.set_selected(&mut app.declarative, sel);
+        app.particle_workbench
+            .inspector
+            .set_selected(&mut app.declarative, sel);
         let sel_ms = t_sel.elapsed().as_secs_f64() * 1000.0;
         let t_u = Instant::now();
         let f = app.update(&Default::default(), QA_SIZE);
         let upd_ms = t_u.elapsed().as_secs_f64() * 1000.0;
         let tim = f.timings;
         app.process_frame(f, QA_SIZE);
-        eprintln!("  select {name}: set_selected={sel_ms:.2}ms upd={upd_ms:.2}ms (layout={:.2}ms mesh={:.2}ms nodes={} passes={})",
-            tim.layout.as_secs_f64()*1000.0, tim.mesh.as_secs_f64()*1000.0, tim.tree_nodes_visited, tim.layout_passes);
+        eprintln!(
+            "  select {name}: set_selected={sel_ms:.2}ms upd={upd_ms:.2}ms (layout={:.2}ms mesh={:.2}ms nodes={} passes={})",
+            tim.layout.as_secs_f64() * 1000.0,
+            tim.mesh.as_secs_f64() * 1000.0,
+            tim.tree_nodes_visited,
+            tim.layout_passes
+        );
     }
 
     // Clean up temp project dir created by fresh_effect_project

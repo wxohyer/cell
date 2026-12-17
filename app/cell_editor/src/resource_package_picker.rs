@@ -1,6 +1,10 @@
 //! External file IO only; project reads/writes belong to the project package commands.
 use std::sync::{Arc, Mutex};
 
+#[path = "resource_import_selection.rs"]
+mod import_selection;
+pub(crate) use import_selection::{ImportTarget, ResourceFiles};
+
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
 
 pub(crate) struct SelectedPackage {
@@ -11,7 +15,7 @@ pub(crate) struct SelectedPackage {
 }
 
 pub(crate) enum PackageFileResult {
-    Import(Option<SelectedPackage>),
+    Import(Result<Option<import_selection::SelectedResources>, String>),
     #[cfg(any(test, target_arch = "wasm32"))]
     Saved(bool),
     #[cfg(target_arch = "wasm32")]
@@ -52,6 +56,8 @@ struct State {
     test_save_selection: Option<Option<std::path::PathBuf>>,
     #[cfg(all(test, not(target_arch = "wasm32")))]
     test_save_requests: usize,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    test_import_selection: Option<Option<Vec<std::path::PathBuf>>>,
 }
 
 #[derive(Default)]
@@ -94,47 +100,6 @@ impl ResourcePackagePicker {
         let result = state.result.take()?;
         state.pending = false;
         Some(result)
-    }
-    pub fn pick(
-        &self,
-        project: db::ProjectId,
-        destination: cell_project::ProjectEntryRef,
-        revision: cell_project::ProjectRevision,
-    ) {
-        if self.is_pending() {
-            return;
-        }
-        self.0.lock().unwrap().pending = true;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            // Native dialogs stay on the main thread; reading a large archive does not.
-            let path = rfd::FileDialog::new()
-                .set_title("导入 Cell 资源包")
-                .add_filter("Cell 资源包", &["cellpack"])
-                .pick_file();
-            if let Some(path) = path {
-                self.dispatch_native(move || {
-                    read_native(&path).map(|bytes| {
-                        PackageFileResult::Import(Some(SelectedPackage {
-                            project,
-                            destination,
-                            revision,
-                            bytes,
-                        }))
-                    })
-                });
-            } else {
-                self.0.lock().unwrap().result = Some(Ok(PackageFileResult::Import(None)));
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let state = self.0.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                let result = pick_web(project, destination, revision).await;
-                state.lock().unwrap().result = Some(result);
-            });
-        }
     }
     #[cfg(target_arch = "wasm32")]
     pub fn save(&self, bytes: Vec<u8>) {
@@ -366,36 +331,6 @@ fn validate_export_path(path: &std::path::Path) -> Result<(), String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn pick_web(
-    project: db::ProjectId,
-    destination: cell_project::ProjectEntryRef,
-    revision: cell_project::ProjectRevision,
-) -> Result<PackageFileResult, String> {
-    let Some(file) =
-        crate::web_resource_file_dialog::select_file("导入 Cell 资源包", ".cellpack").await?
-    else {
-        return Ok(PackageFileResult::Import(None));
-    };
-    let size = file.size();
-    if !size.is_finite() || size < 0.0 || size > MAX_BYTES as f64 {
-        return Err("资源包超过 512 MiB 输入上限".into());
-    }
-    let value = wasm_bindgen_futures::JsFuture::from(file.array_buffer())
-        .await
-        .map_err(|e| format!("读取资源包失败：{e:?}"))?;
-    let data = js_sys::Uint8Array::new(&value);
-    if f64::from(data.length()) != size {
-        return Err("资源包读取长度不一致".into());
-    }
-    Ok(PackageFileResult::Import(Some(SelectedPackage {
-        project,
-        destination,
-        revision,
-        bytes: data.to_vec(),
-    })))
-}
-
-#[cfg(target_arch = "wasm32")]
 async fn save_web(bytes: Vec<u8>, kind: ExportKind) -> Result<PackageFileResult, String> {
     use wasm_bindgen::{JsCast, JsValue, closure::Closure};
     fn error(value: JsValue) -> String {
@@ -443,7 +378,7 @@ async fn save_web(bytes: Vec<u8>, kind: ExportKind) -> Result<PackageFileResult,
         #cell-package-export-dialog :focus-visible { outline:2px solid #75c5ff; outline-offset:3px; }
         #cell-package-export-dialog #cell-package-export-download { background:#39a9ed; border-color:#39a9ed; color:#081b29; }
       </style>
-      <h2 id="cell-package-export-title">导出资源包</h2>
+      <h2 id="cell-package-export-title">导出资源</h2>
       <p id="cell-package-export-help">资源包已准备好，包含选中的资源及其依赖。点击下载后，由浏览器保存到本机；请将文件保存在项目文件夹外。</p>
       <div class="actions">
         <button id="cell-package-export-cancel" type="button">取消</button>

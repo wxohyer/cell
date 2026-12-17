@@ -417,7 +417,6 @@ impl CellEditor {
             function_libraries: function_libraries::FunctionLibraryUi::new(),
             function_catalog_scope: None,
             function_catalog_retries: 0,
-            effect_picker: Default::default(),
             scene_import_feedback_pending: false,
             image_picker: crate::image_file_picker::ImagePicker::default(),
             hdr_texture_picker: crate::image_file_picker::SourcePicker::hdr_texture(),

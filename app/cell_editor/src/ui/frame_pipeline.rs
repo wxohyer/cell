@@ -405,20 +405,6 @@ impl CellEditor {
             };
             self.apply_project_outcome(outcome);
         }
-        if let Some(result) = self.effect_picker.poll() {
-            let outcome = match result {
-                Ok(Some(file)) => self.project_controller.import_effect_descriptor(
-                    file.project,
-                    file.destination,
-                    file.name,
-                    file.bytes,
-                    Default::default(),
-                ),
-                Ok(None) => crate::scene_ui::status("已取消特效导入"),
-                Err(error) => crate::scene_ui::status(error),
-            };
-            self.apply_project_outcome(outcome);
-        }
         if let Some(result) = self.scene_gltf_picker.poll() {
             let outcome = match result {
                 Ok(Some(file))
@@ -431,20 +417,7 @@ impl CellEditor {
                 Ok(None) => crate::scene_ui::status("已取消导入"),
                 Err(error) => crate::scene_ui::status(error),
             };
-            if outcome.status.starts_with("正在导入 glTF") {
-                self.scene_import_feedback_pending = true;
-                self.show_scene_import_message(
-                    "正在导入 3D 资源，完成后会显示结果…",
-                    eui::MessageKind::Loading,
-                    true,
-                );
-            } else if outcome.error_code.is_some() {
-                self.show_scene_import_message(
-                    outcome.status.clone(),
-                    eui::MessageKind::Error,
-                    true,
-                );
-            }
+            self.show_model_import_result(&outcome);
             self.apply_project_outcome(outcome);
         }
         if input.cancel_requested() || input.window_focused() == Some(false) {

@@ -480,7 +480,6 @@ impl EuiApplication for CellEditor {
             || self.pending_settings_navigation.is_some()
             || self.pending_preview_status.is_some()
             || self.scene_gltf_picker.is_pending()
-            || self.effect_picker.is_pending()
             || self.image_picker.is_pending()
             || self.hdr_texture_picker.is_pending()
             || self.audio_picker.is_pending()

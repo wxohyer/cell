@@ -5,7 +5,7 @@ use cell_project::{ProjectEntryRef, ProjectImportFile};
 use db::ProjectId;
 use std::{cell::RefCell, rc::Rc};
 
-const MAX_FILES: usize = 32;
+pub(crate) const MAX_FILES: usize = 32;
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_BATCH_BYTES: u64 = 128 * 1024 * 1024;
 const EXTENSIONS: &[&str] = &[
@@ -14,17 +14,31 @@ const EXTENSIONS: &[&str] = &[
 ];
 
 #[derive(Clone, Copy)]
-struct SourcePolicy {
+pub(crate) struct SourcePolicy {
     title: &'static str,
     label: &'static str,
-    extensions: &'static [&'static str],
-    max_files: usize,
+    pub(crate) extensions: &'static [&'static str],
+    pub(crate) max_files: usize,
     max_file_bytes: u64,
     max_batch_bytes: u64,
 }
 
+pub(crate) const fn single_resource_source(
+    extensions: &'static [&'static str],
+    max_file_bytes: u64,
+) -> SourcePolicy {
+    SourcePolicy {
+        title: "",
+        label: "",
+        extensions,
+        max_files: 1,
+        max_file_bytes,
+        max_batch_bytes: max_file_bytes,
+    }
+}
+
 impl SourcePolicy {
-    fn accepts_name(self, name: &str) -> bool {
+    pub(crate) fn accepts_name(self, name: &str) -> bool {
         name.rsplit_once('.').is_some_and(|(_, extension)| {
             self.extensions
                 .iter()
@@ -44,7 +58,7 @@ pub(crate) fn is_image_source(name: &str) -> bool {
     IMAGES.accepts_name(name)
 }
 
-const IMAGES: SourcePolicy = SourcePolicy {
+pub(crate) const IMAGES: SourcePolicy = SourcePolicy {
     title: "导入图片 · 最多 32 张",
     label: "图片与纹理来源",
     extensions: EXTENSIONS,
@@ -61,7 +75,7 @@ const HDR_TEXTURE: SourcePolicy = SourcePolicy {
     max_file_bytes: MAX_FILE_BYTES,
     max_batch_bytes: MAX_BATCH_BYTES,
 };
-const GAUSSIAN: SourcePolicy = SourcePolicy {
+pub(crate) const GAUSSIAN: SourcePolicy = SourcePolicy {
     title: "导入高斯模型 · 选择一个 PLY、SPLAT 或 KSPLAT 文件",
     label: "高斯模型来源",
     extensions: &["ply", "splat", "ksplat"],
@@ -69,7 +83,7 @@ const GAUSSIAN: SourcePolicy = SourcePolicy {
     max_file_bytes: 128 * 1024 * 1024,
     max_batch_bytes: 128 * 1024 * 1024,
 };
-const AUDIO: SourcePolicy = SourcePolicy {
+pub(crate) const AUDIO: SourcePolicy = SourcePolicy {
     title: "导入声音 · WAV / MP3 / OGG · 最多 8 个",
     label: "声音来源",
     extensions: &["wav", "mp3", "ogg"],
@@ -356,7 +370,7 @@ pub(crate) fn read_model_environment(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn read_native_sources(
+pub(crate) fn read_native_sources(
     paths: &[std::path::PathBuf],
     policy: SourcePolicy,
 ) -> Result<Vec<ProjectImportFile>, String> {
@@ -485,7 +499,7 @@ pub(crate) async fn pick_model_environment() -> Result<Option<ProjectImportFile>
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn read_web_sources(
+pub(crate) async fn read_web_sources(
     selected: Vec<web_sys::File>,
     policy: SourcePolicy,
 ) -> Result<Vec<ProjectImportFile>, String> {

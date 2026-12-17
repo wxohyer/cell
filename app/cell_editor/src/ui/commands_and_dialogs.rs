@@ -125,6 +125,31 @@ impl CellEditor {
         }
     }
 
+    pub(super) fn open_resource_import_picker(
+        &mut self,
+        destination: Option<&ProjectBrowserEntryRef>,
+    ) {
+        if self.package_picker.is_pending() || self.project_switch_pending() {
+            return;
+        }
+        match self
+            .project_controller
+            .resolve_resource_import_target(destination)
+        {
+            Ok((project, destination, revision)) => {
+                let generation = self.project_controller.application_session_generation();
+                self.package_picker
+                    .pick_resources(crate::resource_package_picker::ImportTarget {
+                        project,
+                        destination,
+                        revision,
+                        generation,
+                    });
+            }
+            Err(outcome) => self.apply_project_outcome(outcome),
+        }
+    }
+
     pub(super) fn command_context(&self) -> CellEditorCommandContext {
         self.declarative
             .runtime()
@@ -321,12 +346,15 @@ impl CellEditor {
             self.open_audio_import_picker(context.destination.as_ref());
             return true;
         }
+        if execution == CellEditorCommandExecution::NeedsResourceSelection {
+            self.open_resource_import_picker(context.destination.as_ref());
+            return true;
+        }
         if matches!(
             execution,
             CellEditorCommandExecution::NeedsImageSelection
                 | CellEditorCommandExecution::NeedsHdrTextureSelection
                 | CellEditorCommandExecution::NeedsGaussianSelection
-                | CellEditorCommandExecution::NeedsEffectSelection
                 | CellEditorCommandExecution::NeedsGlbSelection
         ) {
             match self
@@ -347,11 +375,6 @@ impl CellEditor {
                         CellEditorCommandExecution::NeedsGaussianSelection
                     ) {
                         self.gaussian_picker.pick(project, destination);
-                    } else if matches!(
-                        execution,
-                        CellEditorCommandExecution::NeedsEffectSelection
-                    ) {
-                        self.effect_picker.pick(project, destination);
                     } else if matches!(
                         execution,
                         CellEditorCommandExecution::NeedsHdrTextureSelection
@@ -587,7 +610,7 @@ impl CellEditor {
             && !(command == CellEditorCommand::ImportFunctionPackage
                 && self.function_package_picker.is_pending())
             && !(command == CellEditorCommand::ImportGaussian && self.gaussian_picker.is_pending())
-            && !(command == CellEditorCommand::ImportEffect && self.effect_picker.is_pending())
+            && !(command == CellEditorCommand::ImportResources && self.package_picker.is_pending())
             && !(command == CellEditorCommand::ImportGlb && self.scene_gltf_picker.is_pending())
             && !(self.text_editor_focused()
                 && matches!(
@@ -1255,14 +1278,85 @@ impl CellEditor {
         }
     }
 
+    fn import_selected_resources(
+        &mut self,
+        target: crate::resource_package_picker::ImportTarget,
+        files: crate::resource_package_picker::ResourceFiles,
+    ) -> ProjectControllerOutcome {
+        use crate::image_file_picker::SelectedImages;
+        use crate::resource_package_picker::{ResourceFiles, SelectedPackage};
+        let crate::resource_package_picker::ImportTarget {
+            project,
+            destination,
+            generation,
+            revision,
+        } = target;
+        if self.project_switch_pending()
+            || generation != self.project_controller.application_session_generation()
+            || self.project_controller.current_project_id() != Some(project)
+        {
+            return crate::scene_ui::warning("项目会话已切换，未导入此前选择的资源");
+        }
+        match files {
+            ResourceFiles::Package(bytes) => {
+                self.project_controller
+                    .import_resource_package(SelectedPackage {
+                        project,
+                        destination,
+                        revision,
+                        bytes,
+                    })
+            }
+            ResourceFiles::Effect(file) => self.project_controller.import_effect_descriptor(
+                project,
+                destination,
+                file.name,
+                file.bytes,
+                Default::default(),
+            ),
+            ResourceFiles::Model(source) => {
+                let outcome = self
+                    .project_controller
+                    .scene_import_source_into(source, Some(destination));
+                self.show_model_import_result(&outcome);
+                outcome
+            }
+            ResourceFiles::Audio(files) => {
+                self.project_controller
+                    .import_selected_audio(SelectedImages {
+                        project,
+                        destination,
+                        files,
+                    })
+            }
+            ResourceFiles::Images(files) => {
+                self.project_controller
+                    .import_selected_images(SelectedImages {
+                        project,
+                        destination,
+                        files,
+                    })
+            }
+            ResourceFiles::Gaussian(file) => self.project_controller.import_gaussian_file(
+                project,
+                destination,
+                file.name,
+                file.bytes,
+            ),
+        }
+    }
+
     pub(super) fn poll_package_file_result(&mut self) -> bool {
         if let Some(result) = self.package_picker.poll() {
             use crate::resource_package_picker::PackageFileResult;
             let outcome = match result {
-                Ok(PackageFileResult::Import(Some(selected))) => {
-                    self.project_controller.import_resource_package(selected)
+                Ok(PackageFileResult::Import(Ok(Some(selected)))) => {
+                    self.import_selected_resources(selected.target, selected.files)
                 }
-                Ok(PackageFileResult::Import(None)) => crate::scene_ui::status("已取消导入资源包"),
+                Ok(PackageFileResult::Import(Ok(None))) => {
+                    crate::scene_ui::status("已取消导入资源")
+                }
+                Ok(PackageFileResult::Import(Err(error))) => crate::scene_ui::warning(error),
                 #[cfg(any(test, target_arch = "wasm32"))]
                 Ok(PackageFileResult::Saved(true)) => {
                     crate::scene_ui::status(if cfg!(target_arch = "wasm32") {

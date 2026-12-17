@@ -409,7 +409,7 @@ impl SceneViewParts {
             "scene-step",
             "scene-step-back",
             "scene-stop",
-            "effect-import",
+            "resource-import",
             "effect-bindings",
             "scene-display-toggle",
             "scene-display-reset",
@@ -554,7 +554,7 @@ mod tests {
                 .iter()
                 .any(|(_, command)| *command == "effect-enable")
         );
-        for current in ["effect-import", "effect-bindings"] {
+        for current in ["resource-import", "effect-bindings"] {
             let id = first
                 .document_template
                 .id(current)

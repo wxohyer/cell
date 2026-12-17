@@ -57,7 +57,7 @@ pub enum CellEditorCommand {
     ImportAudio,
     ImportFunctionPackage,
     ImportGaussian,
-    ImportEffect,
+    ImportResources,
     Undo,
     Redo,
     Cut,
@@ -122,7 +122,7 @@ impl CellEditorCommand {
             Self::ImportAudio => "file.import-audio",
             Self::ImportFunctionPackage => "file.import-function-package",
             Self::ImportGaussian => "file.import-gaussian",
-            Self::ImportEffect => "file.import-effect",
+            Self::ImportResources => "file.import-resources",
             Self::Undo => "edit.undo",
             Self::Redo => "edit.redo",
             Self::Cut => "edit.cut",
@@ -187,7 +187,7 @@ impl CellEditorCommand {
             Self::ImportAudio => "导入声音…",
             Self::ImportFunctionPackage => "导入函数包…",
             Self::ImportGaussian => "导入高斯模型",
-            Self::ImportEffect => "导入特效…",
+            Self::ImportResources => "导入资源…",
             Self::Undo => "撤销",
             Self::Redo => "恢复",
             Self::Cut => "剪切",
@@ -255,7 +255,7 @@ impl CellEditorCommand {
             | Self::ExportSavedNativeRun
             | Self::ExportSavedWebRun
             | Self::ImportGaussian
-            | Self::ImportEffect
+            | Self::ImportResources
             | Self::NewPrefab
             | Self::NewRenderRecipe
             | Self::NewParticleSystem
@@ -337,7 +337,7 @@ impl CellEditorCommand {
             | Self::ImportProject
             | Self::ImportGlb
             | Self::ImportGaussian
-            | Self::ImportEffect
+            | Self::ImportResources
             | Self::SceneHierarchy
             | Self::ModelHierarchy
             | Self::UiHierarchy
@@ -384,7 +384,7 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::ImportAudio,
     CellEditorCommand::ImportFunctionPackage,
     CellEditorCommand::ImportGaussian,
-    CellEditorCommand::ImportEffect,
+    CellEditorCommand::ImportResources,
 ];
 
 pub const EDIT_COMMANDS: &[CellEditorCommand] = &[
@@ -480,7 +480,7 @@ pub enum CellEditorCommandExecution {
     NeedsFunctionPackageSelection,
     OpenFunctionLibraries,
     NeedsGaussianSelection,
-    NeedsEffectSelection,
+    NeedsResourceSelection,
     NeedsProjectImport,
     NeedsProjectSettings,
     NeedsGlbSelection,
@@ -520,6 +520,12 @@ impl CellEditorCommandRegistry {
     }
 
     pub fn resolve(&self, id: &str) -> Option<CellEditorCommand> {
+        // Older menu bindings keep working, but now enter the format-dispatching chooser.
+        let id = if id == "file.import-effect" {
+            "file.import-resources"
+        } else {
+            id
+        };
         self.commands.get(id).copied()
     }
 
@@ -654,7 +660,7 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::ImportAudio
             | CellEditorCommand::ImportFunctionPackage
             | CellEditorCommand::ImportGaussian
-            | CellEditorCommand::ImportEffect => project.can_modify_project(),
+            | CellEditorCommand::ImportResources => project.can_modify_project(),
             CellEditorCommand::SetMainEntrypoint => {
                 project.can_set_main_entrypoint(&context.selected_entries)
             }
@@ -766,8 +772,8 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::ImportGaussian => {
                 return CellEditorCommandExecution::NeedsGaussianSelection;
             }
-            CellEditorCommand::ImportEffect => {
-                return CellEditorCommandExecution::NeedsEffectSelection;
+            CellEditorCommand::ImportResources => {
+                return CellEditorCommandExecution::NeedsResourceSelection;
             }
             CellEditorCommand::NewBlueprint => project.create_asset(
                 context.destination.as_ref(),
@@ -1321,16 +1327,17 @@ mod tests {
     }
 
     #[test]
-    fn effect_import_has_a_semantic_selection_request_and_write_gate() {
+    fn resource_import_has_a_semantic_selection_request_and_write_gate() {
         let registry = CellEditorCommandRegistry::new();
         let mut project = ProjectController::new();
-        let command = registry.resolve("file.import-effect").unwrap();
-        assert_eq!(command, CellEditorCommand::ImportEffect);
-        assert_eq!(command.title(), "导入特效…");
+        let command = registry.resolve("file.import-resources").unwrap();
+        assert_eq!(registry.resolve("file.import-effect"), Some(command));
+        assert_eq!(command, CellEditorCommand::ImportResources);
+        assert_eq!(command.title(), "导入资源…");
         assert!(!registry.is_enabled(command, &CellEditorCommandContext::default(), &project));
         assert_eq!(
             registry.execute(command, CellEditorCommandContext::default(), &mut project),
-            CellEditorCommandExecution::NeedsEffectSelection
+            CellEditorCommandExecution::NeedsResourceSelection
         );
     }
 

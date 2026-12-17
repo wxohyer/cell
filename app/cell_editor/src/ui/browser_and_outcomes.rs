@@ -60,16 +60,8 @@ impl CellEditor {
                     }
                 }
             }
-            ProjectBrowserAction::ImportPackage { destination } => {
-                if self.package_picker.is_pending() {
-                    return;
-                }
-                match self.project_controller.package_import_target(&destination) {
-                    Ok((project, destination, revision)) => {
-                        self.package_picker.pick(project, destination, revision)
-                    }
-                    Err(error) => self.apply_project_outcome(error),
-                }
+            ProjectBrowserAction::ImportResources { destination } => {
+                self.open_resource_import_picker(Some(&destination));
             }
             ProjectBrowserAction::ExportPackage { entries } => {
                 if self.package_picker.is_pending() {
@@ -105,41 +97,6 @@ impl CellEditor {
                 self.handle_explorer_action(&source_id, action);
                 if begin_rename && source_id == "project" {
                     self.request_project_browser_rename_focus();
-                }
-            }
-            ProjectBrowserAction::Import3d { destination } => {
-                match self.project_controller.scene_import_target(&destination) {
-                    Ok((project, target)) => {
-                        if self.scene_gltf_picker.pick_into(project, Some(target)) {
-                            self.apply_project_outcome(crate::scene_ui::status(
-                                "选择 glTF / GLB 模型导入到该文件夹",
-                            ));
-                        }
-                    }
-                    Err(error) => self.apply_project_outcome(error),
-                }
-            }
-            ProjectBrowserAction::ImportAudio { destination } => {
-                let context = CellEditorCommandContext {
-                    destination: Some(destination),
-                    ..CellEditorCommandContext::default()
-                };
-                if self.command_enabled(CellEditorCommand::ImportAudio, &context) {
-                    self.open_audio_import_picker(context.destination.as_ref());
-                }
-            }
-            ProjectBrowserAction::ImportEffect { destination } => {
-                if self.effect_picker.is_pending() {
-                    return;
-                }
-                match self
-                    .project_controller
-                    .image_import_target(Some(&destination))
-                {
-                    Ok((project, destination)) => {
-                        self.effect_picker.pick(project, destination);
-                    }
-                    Err(error) => self.apply_project_outcome(error),
                 }
             }
             ProjectBrowserAction::MaximizeRequested { maximized } => {

@@ -163,16 +163,7 @@ pub enum ProjectBrowserAction {
         source_id: String,
         action: ProjectExplorerAction,
     },
-    Import3d {
-        destination: ProjectBrowserEntryRef,
-    },
-    ImportAudio {
-        destination: ProjectBrowserEntryRef,
-    },
-    ImportEffect {
-        destination: ProjectBrowserEntryRef,
-    },
-    ImportPackage {
+    ImportResources {
         destination: ProjectBrowserEntryRef,
     },
     ExportPackage {

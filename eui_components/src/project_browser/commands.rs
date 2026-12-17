@@ -448,33 +448,22 @@ impl ProjectBrowser {
         let file_import_enabled = self.file_import_destination(&target).is_some();
         let create_enabled = self.creation_destination(&target).is_some();
         let package_export_enabled = self.package_export_allowed(&self.context.entries);
-        let (import_enabled, rename_enabled, delete_enabled) = self
+        let (rename_enabled, delete_enabled) = self
             .model.sources
             .get(&target.source_id)
             .and_then(|source| {
                 source.items.get(&target.entry_key).map(|item| {
                     (
-                        source.source.capabilities.browse
-                            && source.source.capabilities.mutate
-                            && source.source.capabilities.import
-                            && matches!(item.kind, ProjectExplorerItemKind::Folder),
                         source.source.capabilities.mutate && item.capabilities.rename,
                         source.source.capabilities.mutate && item.capabilities.delete,
                     )
                 })
             })
-            .unwrap_or((false, false, false));
-        // Only directories offer a 3D import action. Preserve the menu item identity so an
-        // action cannot be mistaken for another entry when the menu is rebuilt.
-        let mut import_item = ContextMenuItem::new("导入 3D 资源…");
-        import_item.id = self.context.import_3d;
-        let mut effect_import_item = ContextMenuItem::new("导入特效…");
-        effect_import_item.id = self.context.import_effect;
-        effect_import_item.enabled = file_import_enabled;
-        let mut package_import_item = ContextMenuItem::new("导入资源包…");
-        package_import_item.id = self.context.import_package;
-        package_import_item.enabled = file_import_enabled;
-        let mut package_export_item = ContextMenuItem::new("导出资源包…");
+            .unwrap_or((false, false));
+        let mut resource_import_item = ContextMenuItem::new("导入资源…");
+        resource_import_item.id = self.context.import_resources;
+        resource_import_item.enabled = file_import_enabled;
+        let mut package_export_item = ContextMenuItem::new("导出资源…");
         package_export_item.id = self.context.export_package;
         package_export_item.enabled = package_export_enabled;
         let mut rename_item = ContextMenuItem::new("重命名");
@@ -526,15 +515,7 @@ impl ProjectBrowser {
         create.id = self.context.create;
         create.enabled = create_enabled;
         menu_items.push(create);
-        if import_enabled {
-            menu_items.push(import_item);
-        }
-        let mut audio_import_item = ContextMenuItem::new("导入声音…");
-        audio_import_item.id = self.context.import_audio;
-        audio_import_item.enabled = file_import_enabled;
-        menu_items.push(audio_import_item);
-        menu_items.push(effect_import_item);
-        menu_items.push(package_import_item);
+        menu_items.push(resource_import_item);
         menu_items.push(package_export_item);
         if self.file_manager_action(&target).is_some() {
             let (label, _) = &self.model.file_manager_hosts[&target.source_id];

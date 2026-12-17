@@ -23,6 +23,25 @@ pub(crate) async fn select_file_with_help(
     accept: &str,
     help: &str,
 ) -> Result<Option<web_sys::File>, String> {
+    Ok(select_files_impl(title, accept, help, false)
+        .await?
+        .and_then(|mut files| files.pop()))
+}
+
+pub(crate) async fn select_files(
+    title: &str,
+    accept: &str,
+    help: &str,
+) -> Result<Option<Vec<web_sys::File>>, String> {
+    select_files_impl(title, accept, help, true).await
+}
+
+async fn select_files_impl(
+    title: &str,
+    accept: &str,
+    help: &str,
+    multiple: bool,
+) -> Result<Option<Vec<web_sys::File>>, String> {
     let document = web_sys::window()
         .and_then(|window| window.document())
         .ok_or("浏览器页面不可用")?;
@@ -95,7 +114,7 @@ pub(crate) async fn select_file_with_help(
     input.set_id("cell-resource-file-input");
     input.set_type("file");
     input.set_accept(accept);
-    input.set_multiple(false);
+    input.set_multiple(multiple);
     input.set_hidden(true);
     dialog.append_child(&input).map_err(error)?;
     let picker_input = input.clone();
@@ -141,11 +160,25 @@ pub(crate) async fn select_file_with_help(
         let result = wasm_bindgen_futures::JsFuture::from(promise)
             .await
             .map_err(error)?;
-        Ok(if result.as_bool() == Some(true) {
-            input.files().and_then(|files| files.get(0))
+        if result.as_bool() != Some(true) {
+            return Ok(None);
+        }
+        let Some(files) = input.files() else {
+            return Ok(None);
+        };
+        // Only acquire a bounded set of immutable handles. The import policy checks
+        // each byte extent and the batch budget before allocating an ArrayBuffer.
+        let max = if multiple {
+            crate::image_file_picker::MAX_FILES
         } else {
-            None
-        })
+            1
+        };
+        if files.length() as usize > max {
+            return Err(format!("一次最多选择 {max} 个文件，请分批导入"));
+        }
+        Ok(Some(
+            (0..files.length()).filter_map(|i| files.get(i)).collect(),
+        ))
     }
     .await;
     choose.set_onclick(None);

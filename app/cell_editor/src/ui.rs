@@ -455,7 +455,6 @@ pub struct CellEditor {
     function_libraries: function_libraries::FunctionLibraryUi,
     function_catalog_scope: Option<(db::ProjectId, u64, Vec<(db::AssetId, String)>)>,
     function_catalog_retries: u8,
-    effect_picker: crate::effect_file_picker::EffectPicker,
     scene_import_feedback_pending: bool,
     image_picker: crate::image_file_picker::ImagePicker,
     hdr_texture_picker: crate::image_file_picker::ImagePicker,

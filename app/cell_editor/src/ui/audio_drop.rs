@@ -122,7 +122,10 @@ mod audio_drop_tests {
 
     fn await_audio_import(app: &mut CellEditor) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while app.audio_picker.is_pending() || app.project_controller.has_pending_operation() {
+        while app.audio_picker.is_pending()
+            || app.package_picker.is_pending()
+            || app.project_controller.has_pending_operation()
+        {
             let frame = app.update(&Default::default(), SIZE);
             app.process_frame(frame, SIZE);
             assert!(
@@ -164,15 +167,17 @@ mod audio_drop_tests {
         ] {
             let path = temporary.path().join(source);
             std::fs::write(&path, test_wave()).unwrap();
-            app.audio_picker.select_native_paths_for_test(vec![path]);
             if context_menu {
-                app.handle_browser_action(ProjectBrowserAction::ImportAudio {
+                app.package_picker.select_import_files_for_test(vec![path]);
+                app.handle_browser_action(ProjectBrowserAction::ImportResources {
                     destination: destination.clone(),
                 });
+                assert!(app.package_picker.is_pending());
             } else {
+                app.audio_picker.select_native_paths_for_test(vec![path]);
                 assert!(app.execute_command_id("file.import-audio"));
+                assert!(app.audio_picker.is_pending());
             }
-            assert!(app.audio_picker.is_pending());
             if source == "Stale.wav" {
                 app.audio_import_generation = Some(
                     app.project_controller

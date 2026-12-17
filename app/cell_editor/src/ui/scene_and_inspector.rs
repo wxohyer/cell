@@ -382,6 +382,19 @@ impl CellEditor {
             .filter(|bounds| bounds.width() > 0. && bounds.height() > 0.)
     }
 
+    pub(super) fn show_model_import_result(&mut self, outcome: &ProjectControllerOutcome) {
+        if outcome.status.starts_with("正在导入 glTF") {
+            self.scene_import_feedback_pending = true;
+            self.show_scene_import_message(
+                "正在导入 3D 资源，完成后会显示结果…",
+                eui::MessageKind::Loading,
+                true,
+            );
+        } else if outcome.error_code.is_some() {
+            self.show_scene_import_message(outcome.status.clone(), eui::MessageKind::Error, true);
+        }
+    }
+
     pub(super) fn refresh_scene_drop_target(&mut self) {
         let configuration = self
             .project_controller
@@ -791,17 +804,9 @@ impl CellEditor {
                 .map_or_else(crate::scene_ui::warning, |_| {
                     crate::scene_ui::status("修改为临时草稿；确认一次写入，取消不改作品")
                 }),
-            "effect-import" => {
+            "resource-import" | "effect-import" => {
                 let context = self.command_context();
-                match self
-                    .project_controller
-                    .image_import_target(context.destination.as_ref())
-                {
-                    Ok((project, destination)) => {
-                        self.effect_picker.pick(project, destination);
-                    }
-                    Err(error) => self.apply_project_outcome(error),
-                }
+                self.open_resource_import_picker(context.destination.as_ref());
                 return;
             }
             "scene-import" => {

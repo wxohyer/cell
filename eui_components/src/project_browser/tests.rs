@@ -1148,87 +1148,7 @@ fn rename_context_menu_and_immediate_delete_emit_complete_actions() {
 }
 
 #[test]
-fn folder_context_import_captures_exact_target_and_rejects_other_entries() {
-    let mut browser = ProjectBrowser::new();
-    browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
-    browser.set_model(model()).unwrap();
-    let folder = ProjectBrowserEntryRef {
-        source_id: DEFAULT_SOURCE_ID.into(),
-        entry_key: "materials".into(),
-    };
-    let context = UiAction::new(browser.source_tree_id(), UiActionKind::ContextRequested)
-        .with_value(UiActionValue::Selection {
-            index: 0,
-            key: Some(UiSelectionKey::Text(tree_ui_key(
-                DEFAULT_SOURCE_ID,
-                "materials",
-            ))),
-        });
-    browser.actions_from_ui(&context);
-    assert_eq!(browser.context.target, Some(folder.clone()));
-    assert!(
-        browser
-            .context.menu
-            .items()
-            .iter()
-            .any(|item| { item.id == browser.context.import_3d && item.enabled })
-    );
-    let import = UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged)
-        .with_value(UiActionValue::Selection {
-            index: 0,
-            key: Some(UiSelectionKey::StableId(browser.context.import_3d)),
-        });
-    assert_eq!(
-        browser.actions_from_ui(&import),
-        vec![ProjectBrowserAction::Import3d {
-            destination: folder.clone()
-        }]
-    );
-
-    let model_entry = ProjectBrowserEntryRef {
-        source_id: DEFAULT_SOURCE_ID.into(),
-        entry_key: "robot".into(),
-    };
-    browser.open_context_menu(model_entry, Vec2::new(80.0, 80.0));
-    assert!(
-        !browser
-            .context.menu
-            .items()
-            .iter()
-            .any(|item| item.id == browser.context.import_3d)
-    );
-    assert!(browser.actions_from_ui(&import).is_empty());
-
-    browser.open_context_menu(folder, Vec2::new(80.0, 80.0));
-    let mut stale = model();
-    stale
-        .items
-        .retain(|item| item.key != "materials" && item.key != "stone");
-    stale.generation += 1;
-    browser.set_model(stale).unwrap();
-    assert!(browser.actions_from_ui(&import).is_empty());
-
-    let mut read_only = model();
-    read_only.state = ProjectExplorerState::ReadOnly;
-    browser.set_model(read_only).unwrap();
-    browser.open_context_menu(
-        ProjectBrowserEntryRef {
-            source_id: DEFAULT_SOURCE_ID.into(),
-            entry_key: "materials".into(),
-        },
-        Vec2::new(80.0, 80.0),
-    );
-    assert!(
-        !browser
-            .context.menu
-            .items()
-            .iter()
-            .any(|item| item.id == browser.context.import_3d)
-    );
-}
-
-#[test]
-fn package_menu_import_resolves_parent_and_read_only_export_remains_available() {
+fn resource_menu_has_one_import_one_export_and_captures_destination() {
     let mut browser = ProjectBrowser::new();
     browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
     browser.set_model(model()).unwrap();
@@ -1250,14 +1170,41 @@ fn package_menu_import_resolves_parent_and_read_only_export_remains_available() 
         ("root", "root"),
     ] {
         browser.open_context_menu(entry(key), Vec2::ZERO);
-        let import = menu_action(&browser, browser.context.import_package);
+        let browser_items = browser.context.menu.items();
+        assert_eq!(
+            browser_items
+                .iter()
+                .filter(|item| item.label.starts_with("导入"))
+                .map(|item| item.label.as_str())
+                .collect::<Vec<_>>(),
+            ["导入资源…"]
+        );
+        assert_eq!(
+            browser_items
+                .iter()
+                .filter(|item| item.label.starts_with("导出"))
+                .map(|item| item.label.as_str())
+                .collect::<Vec<_>>(),
+            ["导出资源…"]
+        );
+        let import = menu_action(&browser, browser.context.import_resources);
         assert_eq!(
             browser.actions_from_ui(&import),
-            vec![ProjectBrowserAction::ImportPackage {
+            vec![ProjectBrowserAction::ImportResources {
                 destination: entry(destination),
             }]
         );
     }
+    browser.open_context_menu(entry("materials"), Vec2::ZERO);
+    let stale_import = menu_action(&browser, browser.context.import_resources);
+    let mut stale = model();
+    stale
+        .items
+        .retain(|item| item.key != "materials" && item.key != "stone");
+    stale.generation += 1;
+    browser.set_model(stale).unwrap();
+    assert!(browser.actions_from_ui(&stale_import).is_empty());
+
     let mut read_only = model();
     read_only.state = ProjectExplorerState::ReadOnly;
     browser.set_model(read_only).unwrap();
@@ -1267,7 +1214,7 @@ fn package_menu_import_resolves_parent_and_read_only_export_remains_available() 
             .context.menu
             .items()
             .iter()
-            .find(|item| item.id == browser.context.import_package)
+            .find(|item| item.id == browser.context.import_resources)
             .unwrap()
             .enabled
     );
@@ -1280,7 +1227,7 @@ fn package_menu_import_resolves_parent_and_read_only_export_remains_available() 
             .unwrap()
             .enabled
     );
-    let import = menu_action(&browser, browser.context.import_package);
+    let import = menu_action(&browser, browser.context.import_resources);
     assert!(browser.actions_from_ui(&import).is_empty());
     browser.open_context_menu(entry("robot"), Vec2::ZERO);
     let export = menu_action(&browser, browser.context.export_package);
@@ -1294,104 +1241,6 @@ fn package_menu_import_resolves_parent_and_read_only_export_remains_available() 
         browser.actions_from_ui(&export).is_empty(),
         "consumed menu cannot export twice"
     );
-}
-
-#[test]
-fn effect_menu_import_resolves_parent_and_rejects_read_only() {
-    let mut browser = ProjectBrowser::new();
-    browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
-    browser.set_model(model()).unwrap();
-    let entry = |key: &str| ProjectBrowserEntryRef {
-        source_id: DEFAULT_SOURCE_ID.into(),
-        entry_key: key.into(),
-    };
-    let menu_action = |browser: &ProjectBrowser, id| {
-        UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged).with_value(
-            UiActionValue::Selection {
-                index: 0,
-                key: Some(UiSelectionKey::StableId(id)),
-            },
-        )
-    };
-    for (key, destination) in [
-        ("robot", "assets"),
-        ("materials", "materials"),
-        ("root", "root"),
-    ] {
-        browser.open_context_menu(entry(key), Vec2::ZERO);
-        let import = menu_action(&browser, browser.context.import_effect);
-        assert_eq!(
-            browser.actions_from_ui(&import),
-            vec![ProjectBrowserAction::ImportEffect {
-                destination: entry(destination),
-            }]
-        );
-    }
-    let mut read_only = model();
-    read_only.state = ProjectExplorerState::ReadOnly;
-    browser.set_model(read_only).unwrap();
-    browser.open_context_menu(entry("robot"), Vec2::ZERO);
-    assert!(
-        !browser
-            .context
-            .menu
-            .items()
-            .iter()
-            .find(|item| item.id == browser.context.import_effect)
-            .unwrap()
-            .enabled
-    );
-    let import = menu_action(&browser, browser.context.import_effect);
-    assert!(browser.actions_from_ui(&import).is_empty());
-}
-
-#[test]
-fn audio_menu_import_resolves_parent_and_rejects_read_only() {
-    let mut browser = ProjectBrowser::new();
-    browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
-    browser.set_model(model()).unwrap();
-    let entry = |key: &str| ProjectBrowserEntryRef {
-        source_id: DEFAULT_SOURCE_ID.into(),
-        entry_key: key.into(),
-    };
-    let menu_action = |browser: &ProjectBrowser, id| {
-        UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged).with_value(
-            UiActionValue::Selection {
-                index: 0,
-                key: Some(UiSelectionKey::StableId(id)),
-            },
-        )
-    };
-    for (key, destination) in [
-        ("robot", "assets"),
-        ("materials", "materials"),
-        ("root", "root"),
-    ] {
-        browser.open_context_menu(entry(key), Vec2::ZERO);
-        let import = menu_action(&browser, browser.context.import_audio);
-        assert_eq!(
-            browser.actions_from_ui(&import),
-            vec![ProjectBrowserAction::ImportAudio {
-                destination: entry(destination),
-            }]
-        );
-    }
-    let mut read_only = model();
-    read_only.state = ProjectExplorerState::ReadOnly;
-    browser.set_model(read_only).unwrap();
-    browser.open_context_menu(entry("robot"), Vec2::ZERO);
-    assert!(
-        !browser
-            .context
-            .menu
-            .items()
-            .iter()
-            .find(|item| item.id == browser.context.import_audio)
-            .unwrap()
-            .enabled
-    );
-    let import = menu_action(&browser, browser.context.import_audio);
-    assert!(browser.actions_from_ui(&import).is_empty());
 }
 
 #[test]

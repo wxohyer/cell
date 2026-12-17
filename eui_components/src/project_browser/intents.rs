@@ -26,10 +26,7 @@ impl EntryGesture {
 pub(super) enum ContextCommand {
     Create(ProjectBrowserAssetTemplate),
     CreateFolder,
-    Import3d,
-    ImportAudio,
-    ImportEffect,
-    ImportPackage,
+    ImportResources,
     ExportPackage,
     RevealInFileManager,
     Rename,
@@ -116,14 +113,8 @@ impl ProjectBrowser {
                 Some(ContextCommand::Create(template))
             } else if selected == Some(self.context.create_folder) {
                 Some(ContextCommand::CreateFolder)
-            } else if selected == Some(self.context.import_3d) {
-                Some(ContextCommand::Import3d)
-            } else if selected == Some(self.context.import_audio) {
-                Some(ContextCommand::ImportAudio)
-            } else if selected == Some(self.context.import_effect) {
-                Some(ContextCommand::ImportEffect)
-            } else if selected == Some(self.context.import_package) {
-                Some(ContextCommand::ImportPackage)
+            } else if selected == Some(self.context.import_resources) {
+                Some(ContextCommand::ImportResources)
             } else if selected == Some(self.context.export_package) {
                 Some(ContextCommand::ExportPackage)
             } else if selected == Some(self.context.reveal) {

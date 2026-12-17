@@ -99,33 +99,11 @@ impl ProjectBrowser {
                         })
                         .into_iter()
                         .collect(),
-                    Some(ContextCommand::ImportPackage) => self
+                    Some(ContextCommand::ImportResources) => self
                         .file_import_destination(&target)
-                        .map(|destination| ProjectBrowserAction::ImportPackage { destination })
+                        .map(|destination| ProjectBrowserAction::ImportResources { destination })
                         .into_iter()
                         .collect(),
-                    Some(ContextCommand::ImportAudio) => self
-                        .file_import_destination(&target)
-                        .map(|destination| ProjectBrowserAction::ImportAudio { destination })
-                        .into_iter()
-                        .collect(),
-                    Some(ContextCommand::ImportEffect) => self
-                        .file_import_destination(&target)
-                        .map(|destination| ProjectBrowserAction::ImportEffect { destination })
-                        .into_iter()
-                        .collect(),
-                    Some(ContextCommand::Import3d)
-                        if self.entry_can_mutate(&target, |item| {
-                            matches!(item.kind, ProjectExplorerItemKind::Folder)
-                        }) && self
-                            .model.sources
-                            .get(&target.source_id)
-                            .is_some_and(|source| source.source.capabilities.import) =>
-                    {
-                        vec![ProjectBrowserAction::Import3d {
-                            destination: target,
-                        }]
-                    }
                     Some(ContextCommand::Rename) if self.begin_rename(target.clone()) => vec![
                         ProjectBrowserAction::Explorer {
                             source_id: target.source_id,

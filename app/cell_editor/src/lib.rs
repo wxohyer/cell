@@ -93,7 +93,6 @@ pub mod trace_recipe_input;
 mod ui_editor_document;
 mod ui_test_layer;
 use scene_editor_frontend::effect_binding_dialog;
-mod effect_file_picker;
 pub(crate) use cell_editor_host::gltf_source;
 use editor_ui_shared::hierarchy_tree as hierarchy_views;
 #[cfg(all(feature = "image-browser-acceptance", not(target_arch = "wasm32")))]

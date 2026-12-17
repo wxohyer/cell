@@ -11,7 +11,7 @@
       <EditToolbarButton id="scene-import-cancel" text="取消导入" icon-ref="cell/actions/close" on-click="scene-import-cancel" />
       <EditToolbarButton id="scene-create" text="创建实体" icon-ref="cell/actions/add" on-click="scene-create" />
       <EditToolbarButton id="scene-place" text="放置 Prefab" icon-ref="cell/resources/prefab" on-click="scene-place" />
-      <EditToolbarButton id="effect-import" text="导入特效" icon-ref="cell/actions/add" on-click="effect-import" />
+      <EditToolbarButton id="resource-import" text="导入资源" icon-ref="cell/actions/add" on-click="resource-import" />
       <EditToolbarButton id="effect-bindings" text="特效绑定" icon-ref="cell/editor/pin-connect" on-click="effect-bindings" />
       <EditToolbarButton id="scene-refresh" text="刷新" icon-ref="cell/navigation/refresh" on-click="scene-refresh" />
       <EditToolbarButton id="scene-delete" text="删除选中" icon-ref="cell/actions/trash" on-click="scene-delete" />

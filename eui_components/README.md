@@ -246,13 +246,12 @@ Asset View 当前会输出选择、激活和上下文请求；Browser 已实现�
 F2/菜单聚焦、取消与成功收起、一次触发的删除和实际右键菜单，也提供复制、程序化
 `begin_drag/drop_on` 和导入 Action 辅助方法。Tiles、List 与隐藏 Asset View 后的资源 Tree 已接入
 真实指针拖放；Browser 与旧 Explorer 共用 6 logical px 阈值、捕获接管、取消和完成意图队列。
-可写项目的文件夹右键菜单还输出携带原文件夹身份的“导入 3D 资源”意图；资源叶子和只读来源不显示该项。
 Asset View 的 Tiles/List 共享虚拟 ListItem 语义与真实 item bounds，Focus/Activate/ShowContextMenu
 复用同一选择、打开和上下文意图。语义身份绑定实际 source、项目根 key 和 source generation；
 切项目或资源快照更新后旧目标失效，纯显示模式与相同条目排序保留身份。切换来源上下文同时关闭旧菜单。
-节点右键菜单提供“导入资源包…”与“导出资源包…”：导入目标为当前节点文件夹/项目根，资源叶子则使用其父目录；
+节点右键菜单提供“导入资源…”与“导出资源…”：导入目标为当前节点文件夹/项目根，资源叶子则使用其父目录；
 导入须来源可浏览、可修改且允许导入。导出支持只读来源与同来源多选，菜单打开时冻结完整节点身份，执行时再次校验；
-右键已选资源保留多选，跨来源或已失效成员会拒绝整批导出。两项分别输出 `ImportPackage` / `ExportPackage`，
+右键已选资源保留多选，跨来源或已失效成员会拒绝整批导出。两项分别输出 `ImportResources` / `ExportPackage`，
 资源依赖收集、压缩格式、系统文件选择和项目事务均由宿主负责。
 选择文件及执行 Project Command 由应用负责，Browser 不读取来源文件，也不写工程。
 

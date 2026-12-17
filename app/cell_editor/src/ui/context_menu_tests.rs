@@ -268,3 +268,126 @@ fn project_menu_delete_preserves_main_entry_and_reports_rejection() {
         .expect("protected deletion must not be silent");
     assert!(notice.2.contains("入口"), "{notice:?}");
 }
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[test]
+fn project_menu_imports_fx_through_unified_picker() {
+    use cell_project::ProjectDomainAdapter;
+
+    let (temp, mut editor, ui) = fixture(ProjectAssetTemplate::Ui);
+    let path = temp.path().join("Menu Sparks.fx");
+    let bytes = scene_editor::EffectAdapter::new()
+        .create_document(ui)
+        .unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    editor
+        .package_picker
+        .select_import_files_for_test(vec![path]);
+    import_from_project_menu(&mut editor, ui);
+    let catalog = editor
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap();
+    let imported = catalog
+        .assets
+        .values()
+        .filter(|asset| {
+            asset.path.as_str() == "Menu Sparks.fx"
+                && asset.kind == scene_editor::effect_asset_kind()
+        })
+        .count();
+    assert_eq!(
+        imported,
+        1,
+        "descriptor must import once beside the clicked leaf: {:?}; {:?}",
+        catalog
+            .assets
+            .values()
+            .map(|asset| &asset.path)
+            .collect::<Vec<_>>(),
+        super::super::application_run_tests::project_notice(&editor, "editor-operation"),
+    );
+}
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+fn import_from_project_menu(editor: &mut CellEditor, asset: db::AssetId) {
+    let point = project_point(editor, asset);
+    let mut pointer = click_context_item(editor, point, "导入资源…");
+    assert!(
+        editor.package_picker.test_import_selection_consumed(),
+        "context action did not reach the picker: {:?}",
+        super::super::application_run_tests::project_notice(editor, "editor-operation"),
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while editor.package_picker.is_pending() {
+        input(editor, &mut pointer);
+        assert!(
+            std::time::Instant::now() < deadline,
+            "resource picker did not deliver"
+        );
+        std::thread::yield_now();
+    }
+    settle(editor, None);
+}
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[test]
+fn project_menu_imports_glb_through_unified_picker() {
+    let (temp, mut editor, ui) = fixture(ProjectAssetTemplate::Ui);
+    let before = editor
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap();
+    let path = temp.path().join("Menu Cube.glb");
+    std::fs::write(
+        &path,
+        include_bytes!("../../fixtures/two-material-cube.glb"),
+    )
+    .unwrap();
+    editor
+        .package_picker
+        .select_import_files_for_test(vec![path]);
+    import_from_project_menu(&mut editor, ui);
+    let catalog = editor
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap();
+    let imported = catalog
+        .assets
+        .values()
+        .filter(|asset| !before.assets.contains_key(&asset.id))
+        .collect::<Vec<_>>();
+    let source = imported
+        .iter()
+        .find(|asset| {
+            asset.kind == db::AssetKind::Custom(cell_3d::import_record::IMPORT_RECORD_KIND.into())
+                && asset.display_name == "Menu Cube.glb source"
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "source record not committed: {:?}; {:?}",
+                imported
+                    .iter()
+                    .map(|asset| (&asset.display_name, &asset.path))
+                    .collect::<Vec<_>>(),
+                super::super::application_run_tests::project_notice(&editor, "editor-operation"),
+            )
+        });
+    let (folder, leaf) = source
+        .path
+        .as_str()
+        .rsplit_once('/')
+        .expect("one completed import group");
+    assert_eq!(leaf, "source.cellimport");
+    let sibling = |kind| {
+        imported.iter().any(|asset| {
+            asset.kind == kind
+                && asset
+                    .path
+                    .as_str()
+                    .rsplit_once('/')
+                    .is_some_and(|(parent, _)| parent == folder)
+        })
+    };
+    assert!(sibling(db::AssetKind::Model));
+    assert!(sibling(db::AssetKind::Prefab));
+}

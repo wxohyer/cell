@@ -119,6 +119,15 @@ impl CellEditor {
                     Err(error) => self.apply_project_outcome(error),
                 }
             }
+            ProjectBrowserAction::ImportAudio { destination } => {
+                let context = CellEditorCommandContext {
+                    destination: Some(destination),
+                    ..CellEditorCommandContext::default()
+                };
+                if self.command_enabled(CellEditorCommand::ImportAudio, &context) {
+                    self.open_audio_import_picker(context.destination.as_ref());
+                }
+            }
             ProjectBrowserAction::ImportEffect { destination } => {
                 if self.effect_picker.is_pending() {
                     return;
@@ -1013,6 +1022,7 @@ impl CellEditor {
                 .scene_mut()
                 .with_widget_mut(host_id, |widget| {
                     let host = widget
+
                         .as_any_mut()
                         .downcast_mut::<eui_components::SideBarHost>()
                         .unwrap();
@@ -1022,5 +1032,4 @@ impl CellEditor {
             self.with_workbench_mut(|workbench| workbench.set_region_visible(region, true));
         }
     }
-
 }

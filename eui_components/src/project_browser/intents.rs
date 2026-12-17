@@ -27,6 +27,7 @@ pub(super) enum ContextCommand {
     Create(ProjectBrowserAssetTemplate),
     CreateFolder,
     Import3d,
+    ImportAudio,
     ImportEffect,
     ImportPackage,
     ExportPackage,
@@ -117,6 +118,8 @@ impl ProjectBrowser {
                 Some(ContextCommand::CreateFolder)
             } else if selected == Some(self.context.import_3d) {
                 Some(ContextCommand::Import3d)
+            } else if selected == Some(self.context.import_audio) {
+                Some(ContextCommand::ImportAudio)
             } else if selected == Some(self.context.import_effect) {
                 Some(ContextCommand::ImportEffect)
             } else if selected == Some(self.context.import_package) {

@@ -113,6 +113,15 @@ impl CellEditor {
             .flatten()
     }
 
+    pub(super) fn open_audio_import_picker(&mut self, target: Option<&ProjectBrowserEntryRef>) {
+        match self.project_controller.audio_import_target(target) {
+            Ok((project, destination)) => {
+                self.audio_picker.pick(project, destination);
+            }
+            Err(outcome) => self.apply_project_outcome(outcome),
+        }
+    }
+
     pub(super) fn command_context(&self) -> CellEditorCommandContext {
         self.declarative
             .runtime()
@@ -305,11 +314,14 @@ impl CellEditor {
             }
             return true;
         }
+        if execution == CellEditorCommandExecution::NeedsAudioSelection {
+            self.open_audio_import_picker(context.destination.as_ref());
+            return true;
+        }
         if matches!(
             execution,
             CellEditorCommandExecution::NeedsImageSelection
                 | CellEditorCommandExecution::NeedsHdrTextureSelection
-                | CellEditorCommandExecution::NeedsAudioSelection
                 | CellEditorCommandExecution::NeedsGaussianSelection
                 | CellEditorCommandExecution::NeedsEffectSelection
                 | CellEditorCommandExecution::NeedsGlbSelection
@@ -342,8 +354,6 @@ impl CellEditor {
                         CellEditorCommandExecution::NeedsHdrTextureSelection
                     ) {
                         self.hdr_texture_picker.pick(project, destination);
-                    } else if matches!(execution, CellEditorCommandExecution::NeedsAudioSelection) {
-                        self.audio_picker.pick(project, destination);
                     } else {
                         self.image_picker.pick(project, destination);
                     }

@@ -1346,6 +1346,55 @@ fn effect_menu_import_resolves_parent_and_rejects_read_only() {
 }
 
 #[test]
+fn audio_menu_import_resolves_parent_and_rejects_read_only() {
+    let mut browser = ProjectBrowser::new();
+    browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
+    browser.set_model(model()).unwrap();
+    let entry = |key: &str| ProjectBrowserEntryRef {
+        source_id: DEFAULT_SOURCE_ID.into(),
+        entry_key: key.into(),
+    };
+    let menu_action = |browser: &ProjectBrowser, id| {
+        UiAction::new(browser.context.menu.id(), UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::StableId(id)),
+            },
+        )
+    };
+    for (key, destination) in [
+        ("robot", "assets"),
+        ("materials", "materials"),
+        ("root", "root"),
+    ] {
+        browser.open_context_menu(entry(key), Vec2::ZERO);
+        let import = menu_action(&browser, browser.context.import_audio);
+        assert_eq!(
+            browser.actions_from_ui(&import),
+            vec![ProjectBrowserAction::ImportAudio {
+                destination: entry(destination),
+            }]
+        );
+    }
+    let mut read_only = model();
+    read_only.state = ProjectExplorerState::ReadOnly;
+    browser.set_model(read_only).unwrap();
+    browser.open_context_menu(entry("robot"), Vec2::ZERO);
+    assert!(
+        !browser
+            .context
+            .menu
+            .items()
+            .iter()
+            .find(|item| item.id == browser.context.import_audio)
+            .unwrap()
+            .enabled
+    );
+    let import = menu_action(&browser, browser.context.import_audio);
+    assert!(browser.actions_from_ui(&import).is_empty());
+}
+
+#[test]
 fn package_export_freezes_selection_and_rejects_stale_or_mixed_sources() {
     let mut browser = ProjectBrowser::new();
     browser.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));

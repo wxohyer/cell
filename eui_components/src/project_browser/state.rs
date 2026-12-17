@@ -122,6 +122,7 @@ pub(super) struct ProjectBrowserContextMenu {
     pub(super) create_folder: MenuItemId,
     pub(super) create_items: [MenuItemId; ProjectBrowserAssetTemplate::ALL.len()],
     pub(super) import_3d: MenuItemId,
+    pub(super) import_audio: MenuItemId,
     pub(super) import_effect: MenuItemId,
     pub(super) import_package: MenuItemId,
     pub(super) export_package: MenuItemId,

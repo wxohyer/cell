@@ -155,6 +155,20 @@ impl ProjectController {
         options.sort_by(|a, b| a.label.cmp(&b.label).then(a.asset.cmp(&b.asset)));
         Ok(options)
     }
+    pub fn audio_import_target(
+        &self,
+        destination: Option<&ProjectBrowserEntryRef>,
+    ) -> Result<(ProjectId, ProjectEntryRef), ProjectControllerOutcome> {
+        let project = self
+            .current_project_id()
+            .ok_or_else(|| outcome("请先打开项目"))?;
+        if !self.can_modify_project() {
+            return Err(outcome("当前项目不可导入声音"));
+        }
+        let destination = self.resolve_destination(destination)?;
+        Ok((project, destination))
+    }
+
     pub fn import_selected_audio(
         &mut self,
         selected: crate::image_file_picker::SelectedImages,

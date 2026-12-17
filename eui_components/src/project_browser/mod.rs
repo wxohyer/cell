@@ -122,6 +122,7 @@ impl ProjectBrowser {
         let context_create = Uuid::new_v4();
         let context_create_items = std::array::from_fn(|_| Uuid::new_v4());
         let context_import_3d = context_menu.add_item(ContextMenuItem::new("导入 3D 资源…"));
+        let context_import_audio = context_menu.add_item(ContextMenuItem::new("导入声音…"));
         let context_import_effect = context_menu.add_item(ContextMenuItem::new("导入特效…"));
         let context_import_package = context_menu.add_item(ContextMenuItem::new("导入资源包…"));
         let context_export_package = context_menu.add_item(ContextMenuItem::new("导出资源包…"));
@@ -148,6 +149,7 @@ impl ProjectBrowser {
                 create_folder: Uuid::new_v4(),
                 create_items: context_create_items,
                 import_3d: context_import_3d,
+                import_audio: context_import_audio,
                 import_effect: context_import_effect,
                 import_package: context_import_package,
                 export_package: context_export_package,
@@ -545,8 +547,8 @@ impl Widget for ProjectBrowser {
     }
 }
 
-impl eui::OverlayWidget for ProjectBrowser {
 
+impl eui::OverlayWidget for ProjectBrowser {
     fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
         self.drag_preview()
             .map(|(_, bounds, _)| crate::project_drag::preview_descriptor(bounds))
@@ -557,15 +559,15 @@ impl eui::OverlayWidget for ProjectBrowser {
     }
 }
 
-impl eui::BoundedSemanticsWidget for ProjectBrowser {
 
+impl eui::BoundedSemanticsWidget for ProjectBrowser {
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::with_role(SemanticsRole::Group).with_label("Project Browser")
     }
 }
 
-impl eui::WidgetSurface for ProjectBrowser {
 
+impl eui::WidgetSurface for ProjectBrowser {
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
         if let Some((item, bounds, _)) = self.drag_preview() {
             collector.request(

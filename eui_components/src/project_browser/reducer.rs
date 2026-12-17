@@ -100,12 +100,17 @@ impl ProjectBrowser {
                         .into_iter()
                         .collect(),
                     Some(ContextCommand::ImportPackage) => self
-                        .package_import_destination(&target)
+                        .file_import_destination(&target)
                         .map(|destination| ProjectBrowserAction::ImportPackage { destination })
                         .into_iter()
                         .collect(),
+                    Some(ContextCommand::ImportAudio) => self
+                        .file_import_destination(&target)
+                        .map(|destination| ProjectBrowserAction::ImportAudio { destination })
+                        .into_iter()
+                        .collect(),
                     Some(ContextCommand::ImportEffect) => self
-                        .package_import_destination(&target)
+                        .file_import_destination(&target)
                         .map(|destination| ProjectBrowserAction::ImportEffect { destination })
                         .into_iter()
                         .collect(),

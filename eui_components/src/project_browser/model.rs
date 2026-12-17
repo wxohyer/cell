@@ -166,6 +166,9 @@ pub enum ProjectBrowserAction {
     Import3d {
         destination: ProjectBrowserEntryRef,
     },
+    ImportAudio {
+        destination: ProjectBrowserEntryRef,
+    },
     ImportEffect {
         destination: ProjectBrowserEntryRef,
     },

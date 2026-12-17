@@ -23,10 +23,20 @@ impl<S: AsyncStorage> Session<S> {
         requirements: &mut BTreeSet<AuthorizationRequirement>,
     ) -> Result<EntryEdit> {
         let project = self.project();
-        let deleting = matches!(command, ProjectCommand::DeleteEntries { .. });
-        if let ProjectCommand::DeleteEntries { targets } = command && targets.len() > 256 {
-            return Err(super::super::budget("too many resource targets"));
-        }
+        let (capability, deleting) = match command {
+            ProjectCommand::RenameEntry { .. } => ("project.resource.rename", false),
+            ProjectCommand::MoveEntries { targets, .. } | ProjectCommand::DeleteEntries { targets } => {
+                if targets.len() > 256 {
+                    return Err(super::super::budget("too many resource targets"));
+                }
+                if matches!(command, ProjectCommand::DeleteEntries { .. }) {
+                    ("project.resource.delete", true)
+                } else {
+                    ("project.resource.move", false)
+                }
+            }
+            _ => return Err(invalid("unsupported directory edit")),
+        };
         let mut rows = reader.directory_entries(
             DocumentDirectorySource::Author(head.author_directory), None, DIRECTORY_MAX_ASSETS + 1, budget,
         ).await?;
@@ -67,13 +77,31 @@ impl<S: AsyncStorage> Session<S> {
             catalog, folders, entrypoints: manifest.entrypoints.clone(),
             tombstones: Vec::new(), working_copies: BTreeMap::new(),
         };
+        if let ProjectCommand::MoveEntries { targets, destination } = command {
+            let folders = targets.iter().filter_map(|target| match target {
+                ProjectEntryRef::Folder { path } => Some(path.as_str()),
+                _ => None,
+            }).collect::<Vec<_>>();
+            let in_moving_folder = |path: &str| folders.iter().any(|root| {
+                path == *root || path.strip_prefix(*root).is_some_and(|suffix| suffix.starts_with('/'))
+            });
+            if matches!(destination, ProjectEntryRef::Folder { path } if in_moving_folder(path.as_str())) {
+                return Err(invalid("folder cannot be moved into itself"));
+            }
+            if targets.iter().any(|target| match target {
+                ProjectEntryRef::Asset { id } => state.catalog.assets.get(id)
+                    .is_some_and(|asset| in_moving_folder(asset.path.as_str())),
+                _ => false,
+            }) {
+                return Err(invalid("不能同时移动目录和该目录内的资源，请只选目录"));
+            }
+        }
         let mut candidate = if deleting {
             transaction::prepare_resource_lifecycle_candidate(&state, command)?
         } else {
             transaction::prepare_resource_path_candidate(&state, command)?
         };
         let mut entries = EntryUpdates::new();
-        let capability = if deleting { "project.resource.delete" } else { "project.resource.rename" };
         for &id in &candidate.affected {
             for cap in ["asset.view", capability] {
                 let required = requirement(project, Some(id), cap)?;
@@ -123,6 +151,43 @@ impl<S: AsyncStorage> Session<S> {
                         _ => Ok(old),
                     }
                 }).collect::<Result<_>>()?;
+            }
+            ProjectCommand::MoveEntries { .. } => {
+                // Folder keys are paths. Rewrite the original explicit paths using the
+                // accepted root moves (not inferred ancestors or loaded UI rows).
+                let prefix_moves = candidate.forward.iter().filter_map(|change| {
+                    match change {
+                        ProjectChange::EntryMoved {
+                            target: ProjectEntryRef::Folder { path },
+                            after_parent: Some(parent),
+                            ..
+                        } => Some((path, parent)),
+                        _ => None,
+                    }
+                }).map(|(path, parent)| {
+                    let parent = transaction::destination_folder(&state, parent)?;
+                    let leaf = path.as_str().rsplit('/').next().expect("non-empty path");
+                    let moved = transaction::join_optional(parent.as_deref(), leaf)?;
+                    Ok((path, moved))
+                }).collect::<Result<Vec<_>>>()?;
+                folders = folders.into_iter().map(|old| {
+                    if let Some((after, suffix)) = prefix_moves.iter().find_map(|(before, after)| {
+                        old.as_str().strip_prefix(before.as_str())
+                            .filter(|suffix| suffix.is_empty() || suffix.starts_with('/'))
+                            .map(|suffix| (after, suffix))
+                    }) {
+                        AssetPath::new(format!("{}{suffix}", after.as_str()))
+                            .map_err(|e| invalid(e.to_string()))
+                    } else {
+                        Ok(old)
+                    }
+                }).collect::<Result<_>>()?;
+                candidate.forward.retain(|change| match change {
+                    ProjectChange::EntryMoved { target: ProjectEntryRef::Asset { id }, .. } => {
+                        entries.contains_key(id)
+                    }
+                    _ => true,
+                });
             }
             ProjectCommand::DeleteEntries { .. } => folders.retain(|p| candidate.state.folders.contains(p)),
             _ => {}

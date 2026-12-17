@@ -307,6 +307,7 @@ impl<S: AsyncStorage> Session<S> {
                 "project.resource.create"
             }
             ProjectCommand::RenameEntry { .. } => "project.resource.rename",
+            ProjectCommand::MoveEntries { .. } => "project.resource.move",
             ProjectCommand::DeleteEntries { .. } => "project.resource.delete",
             ProjectCommand::ImportDocumentResources { .. } => "project.resource.import",
             ProjectCommand::SetEntrypoint { .. } => "project.resource.set_entrypoint",
@@ -417,7 +418,9 @@ impl<S: AsyncStorage> Session<S> {
                     entry: Box::new(entry),
                 }]
             }
-            ProjectCommand::RenameEntry { .. } | ProjectCommand::DeleteEntries { .. } => {
+            ProjectCommand::RenameEntry { .. }
+            | ProjectCommand::MoveEntries { .. }
+            | ProjectCommand::DeleteEntries { .. } => {
                 let edit = self.prepare_entry_edit(&reader, &head, &manifest, &command, &mut segment, &mut budget, &mut requirements)
                     .await.map_err(|error| port(operation, error))?;
                 next.author = edit.directory;

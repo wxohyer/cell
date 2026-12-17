@@ -41,7 +41,7 @@ pub struct DirectoryRecords {
 
 impl DirectoryRecords {
     fn apply_entry_changes(&mut self, changes: &[cell_project::ProjectChange]) {
-        use cell_project::ProjectChange::{EntryRemoved, EntryRenamed};
+        use cell_project::ProjectChange::{EntryMoved, EntryRemoved, EntryRenamed};
         for change in changes {
             match change {
                 EntryRenamed { target, after, .. } => {
@@ -67,6 +67,58 @@ impl DirectoryRecords {
                                 record.path = path;
                             }
                         }
+                    }
+                }
+                EntryMoved {
+                    target,
+                    before_parent,
+                    after_parent: Some(destination),
+                } => {
+                    let parent = match destination {
+                        ProjectEntryRef::Project { .. } => None,
+                        ProjectEntryRef::Folder { path } => Some(path.as_str()),
+                        ProjectEntryRef::Asset { .. } => continue,
+                    };
+                    let join = |leaf: &str| {
+                        parent.map_or_else(|| leaf.to_owned(), |path| format!("{path}/{leaf}"))
+                    };
+                    match target {
+                        ProjectEntryRef::Asset { id } => {
+                            let Some(record) = self.assets.get_mut(id) else { continue };
+                            let (old_parent, leaf) = record
+                                .path
+                                .as_str()
+                                .rsplit_once('/')
+                                .map_or((None, record.path.as_str()), |(path, leaf)| {
+                                    (Some(path), leaf)
+                                });
+                            let matches_old_parent = match before_parent {
+                                Some(ProjectEntryRef::Project { .. }) => old_parent.is_none(),
+                                Some(ProjectEntryRef::Folder { path }) => {
+                                    old_parent == Some(path.as_str())
+                                }
+                                _ => false,
+                            };
+                            if matches_old_parent && let Ok(path) = AssetPath::new(join(leaf)) {
+                                record.path = path;
+                            }
+                        }
+                        ProjectEntryRef::Folder { path } => {
+                            let old = path.as_str();
+                            let leaf = old.rsplit_once('/').map_or(old, |(_, leaf)| leaf);
+                            let new_root = join(leaf);
+                            // One folder move describes the whole active subtree. Match a
+                            // path-component prefix, not a sibling such as "Folder Backup".
+                            let prefix = format!("{old}/");
+                            for record in self.assets.values_mut() {
+                                if let Some(suffix) = record.path.as_str().strip_prefix(&prefix)
+                                    && let Ok(path) = AssetPath::new(format!("{new_root}/{suffix}"))
+                                {
+                                    record.path = path;
+                                }
+                            }
+                        }
+                        ProjectEntryRef::Project { .. } => {}
                     }
                 }
                 EntryRemoved { target: ProjectEntryRef::Asset { id } } => { self.assets.remove(id); }
@@ -379,7 +431,9 @@ impl SelectedDocumentPort {
             return;
         }
         if result.diff.changes.iter().any(|change| matches!(change,
-            cell_project::ProjectChange::EntryRemoved { .. } | cell_project::ProjectChange::EntryRenamed { .. }))
+            cell_project::ProjectChange::EntryRemoved { .. }
+                | cell_project::ProjectChange::EntryRenamed { .. }
+                | cell_project::ProjectChange::EntryMoved { .. }))
             && let Ok(mut records) = self.records()
             && self.exact_project(self.manifest().project_id, result.revision).is_ok()
         {
@@ -1051,6 +1105,7 @@ fn is_project_command(command: &ProjectCommand) -> bool {
             | ProjectCommand::CreateAsset { .. }
             | ProjectCommand::CreateFolder { .. }
             | ProjectCommand::RenameEntry { .. }
+            | ProjectCommand::MoveEntries { .. }
             | ProjectCommand::DeleteEntries { .. }
             | ProjectCommand::SetEntrypoint { .. }
             | ProjectCommand::ReplaceAssetContent { .. }
@@ -1169,5 +1224,75 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
 impl ProjectSessionExternalPort for SelectedDocumentPort {
     fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
         Box::pin(async { Err(unavailable()) })
+    }
+}
+
+#[cfg(test)]
+mod directory_move_tests {
+    use super::*;
+    use cell_project::ProjectChange;
+
+    fn folder(path: &str) -> ProjectEntryRef {
+        ProjectEntryRef::Folder {
+            path: AssetPath::new(path).unwrap(),
+        }
+    }
+
+    fn record(directory: &mut DirectoryRecords, path: &str) -> AssetId {
+        let id = SystemIdGenerator.generate();
+        let timestamp = std::time::SystemTime::UNIX_EPOCH.into();
+        directory.assets.insert(
+            id,
+            AssetRecord {
+                id,
+                kind: AssetKind::Model,
+                path: AssetPath::new(path).unwrap(),
+                display_name: "User-visible title".into(),
+                tags: Default::default(),
+                current_revision: Some(SystemIdGenerator.generate()),
+                created_at: timestamp,
+                updated_at: timestamp,
+            },
+        );
+        id
+    }
+
+    #[test]
+    fn moving_a_resource_to_root_keeps_its_identity_and_rejects_a_stale_projection() {
+        let mut directory = DirectoryRecords::default();
+        let id = record(&mut directory, "old/engine.model");
+        let before = directory.assets[&id].clone();
+        let root = ProjectEntryRef::Project {
+            id: SystemIdGenerator.generate(),
+        };
+        let change = |source| ProjectChange::EntryMoved {
+            target: ProjectEntryRef::Asset { id },
+            before_parent: Some(source),
+            after_parent: Some(root.clone()),
+        };
+        directory.apply_entry_changes(&[change(folder("unrelated"))]);
+        assert_eq!(directory.assets[&id], before);
+        directory.apply_entry_changes(&[change(folder("old")), change(folder("old"))]);
+        let mut expected = before;
+        expected.path = AssetPath::new("engine.model").unwrap();
+        assert_eq!(directory.assets[&id], expected);
+    }
+
+    #[test]
+    fn moving_a_folder_rewrites_exact_descendant_paths_without_affecting_a_sibling() {
+        let mut directory = DirectoryRecords::default();
+        let child = record(&mut directory, "before/Group/nested/engine.model");
+        let sibling = record(&mut directory, "before/Group backup/nested/light.model");
+        let sibling_before = directory.assets[&sibling].clone();
+        directory.apply_entry_changes(&[ProjectChange::EntryMoved {
+            target: folder("before/Group"),
+            before_parent: Some(folder("before")),
+            after_parent: Some(folder("after")),
+        }]);
+        assert_eq!(
+            directory.assets[&child].path.as_str(),
+            "after/Group/nested/engine.model"
+        );
+        assert_eq!(directory.assets[&sibling], sibling_before);
     }
 }

@@ -926,3 +926,83 @@ fn full_noop_ledger_preserves_dedup_but_does_not_block_real_edits() {
         assert_eq!(saved.status, ProjectCommandStatus::Applied);
     });
 }
+
+#[test]
+fn v3_move_paths_preserve_explicit_empty_subtrees_and_open_asset_identity() {
+    pollster::block_on(async {
+        use ProjectDocumentSource::{Author, Saved};
+        let temp = tempfile::tempdir().unwrap();
+        let locator = ProjectLocator::DesktopPath(temp.path().join("Moves.cell"));
+        let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+        provider.register_domain_adapters(vec![Arc::new(Adapter)]).unwrap();
+        let id = SystemIdGenerator.generate();
+        let session = ProjectLifecycleCommands::trusted_local(&provider).create_document_project(
+            ProjectCreateRequest { name: "Moves".into(), locator: Some(locator.clone()) },
+            ProjectDocumentInitialState {
+                main: Some(id),
+                assets: vec![AssetImport {
+                    id, kind: AssetKind::Document,
+                    path: AssetPath::new("Nested/Box/Model.test").unwrap(),
+                    display_name: "Model.test".into(), tags: Default::default(),
+                    message: String::new(), bytes: b"before".to_vec(),
+                }],
+            },
+        ).await.unwrap();
+        let root = ProjectEntryRef::Project { id: session.manifest().project_id };
+        let folder = |name: &str| ProjectEntryRef::Folder { path: AssetPath::new(name).unwrap() };
+        let mv = |targets, destination| ProjectCommand::MoveEntries { targets, destination };
+        let execute = |command| session.execute_project_command(
+            session.current_revision().unwrap(), SystemIdGenerator.generate(), command,
+        );
+        execute(ProjectCommand::CreateFolder {
+            parent: folder("Nested/Box"), name: "Empty".into(),
+        }).await.unwrap();
+        session.flush_document_recovery().await.unwrap();
+        execute(ProjectCommand::CreateFolder {
+            parent: root.clone(), name: "Box".into(),
+        }).await.unwrap();
+        session.flush_document_recovery().await.unwrap();
+        let revision = session.current_revision().unwrap();
+        let asset = ProjectEntryRef::Asset { id };
+        let same = execute(mv(vec![asset.clone()], folder("Nested/Box"))).await.unwrap();
+        assert_eq!(same.status, ProjectCommandStatus::Validated);
+        assert!(same.diff.changes.is_empty());
+        for rejected in [
+            mv(vec![folder("Nested/Box")], root.clone()),
+            mv(vec![folder("Nested/Box")], folder("Nested/Box/Empty")),
+            mv(vec![folder("Nested/Box"), asset], root.clone()),
+        ] {
+            assert!(execute(rejected).await.is_err());
+        }
+        assert_eq!(revision, session.current_revision().unwrap());
+        execute(ProjectCommand::DeleteEntries { targets: vec![folder("Box")] }).await.unwrap();
+        session.flush_document_recovery().await.unwrap();
+
+        let before = session.open_document(id).await.unwrap();
+        let moved = execute(mv(vec![folder("Nested/Box")], root)).await.unwrap();
+        assert_eq!(moved.status, ProjectCommandStatus::AcceptedInSession);
+        assert!(matches!(
+            moved.diff.changes.as_slice(),
+            [ProjectChange::EntryMoved { target: ProjectEntryRef::Folder { .. }, .. }]
+        ));
+        let opened = session.current_open_document(id).unwrap();
+        assert_eq!(opened.asset.id, before.asset.id);
+        assert_eq!(opened.asset.current_revision, before.asset.current_revision);
+        assert_eq!(opened.asset.path.as_str(), "Box/Model.test");
+        assert_eq!(opened.working.encode(), before.working.encode());
+        let explicit = session.project_manifest(Author).unwrap().document_folder_paths().unwrap();
+        assert!(explicit.contains(&AssetPath::new("Box/Empty").unwrap()));
+        assert!(!explicit.contains(&AssetPath::new("Nested/Box/Empty").unwrap()));
+        assert_eq!(session.read_project_document_metadata(Saved, id).await.unwrap().path.as_str(), "Nested/Box/Model.test");
+        assert_eq!(session.project_manifest(Author).unwrap().entrypoints["main"], id);
+        session.flush_document_recovery().await.unwrap();
+        execute(ProjectCommand::SaveAll).await.unwrap();
+        session.flush_document_recovery().await.unwrap();
+        drop(session);
+        let reopened = provider.open_document_project(locator, ProjectAccessMode::ReadOnly).await.unwrap();
+        assert_eq!(reopened.open_saved_document(id).await.unwrap().asset, opened.asset);
+        assert_eq!(reopened.project_manifest(Saved).unwrap().document_folder_paths().unwrap(), explicit);
+        let read_only_move = mv(vec![folder("Box")], ProjectEntryRef::Project { id: reopened.manifest().project_id });
+        assert!(reopened.execute_project_command(reopened.current_revision().unwrap(), SystemIdGenerator.generate(), read_only_move).await.is_err());
+    });
+}

@@ -116,11 +116,12 @@ pub(crate) enum OverlayOption {
     Curves,
     Forces,
     Anchors,
+    FireGrid,
     WhiteBackground,
 }
 
 impl OverlayOption {
-    const ITEMS: [(Self, &'static str, &'static str); 10] = [
+    const ITEMS: [(Self, &'static str, &'static str); 11] = [
         (Self::Grid, "grid", "网格"),
         (Self::Floor, "floor", "地面"),
         (Self::Shadows, "shadows", "阴影"),
@@ -130,6 +131,7 @@ impl OverlayOption {
         (Self::Curves, "curves", "曲线辅助线"),
         (Self::Forces, "forces", "力场"),
         (Self::Anchors, "anchors", "锚点"),
+        (Self::FireGrid, "fire-grid", "烟火体素网格"),
         (Self::WhiteBackground, "white", "白色背景"),
     ];
 }

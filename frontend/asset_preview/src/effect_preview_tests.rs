@@ -981,6 +981,28 @@ fn mixed_preview_renders_both_fire_systems_and_particles_with_shared_playback() 
             .count()
     };
     assert!(differences(&initial, &mixed) > 10, "可见的实时烟火");
+
+    // 只改变辅助显示，在同一暂停步验证网格、总开关与关闭后的原图。
+    preview.guides = true;
+    let guides = preview_pixels::<384>(&context, images, id, &mut preview);
+    let grid = ParticleVisibilityFilter {
+        show_fire_grid: true,
+        ..Default::default()
+    };
+    preview.set_visibility_and_selection(grid, ParticleSelection::Global);
+    let gridded = preview_pixels::<384>(&context, images, id, &mut preview);
+    let changed = differences(&guides, &gridded);
+    assert!(changed > 100, "活动烟火体素网格变化 {changed} 像素");
+    preview.guides = false;
+    let hidden = campfire_pixels(&context, images, id, &mut preview);
+    assert!(differences(&mixed, &hidden) < 5);
+    preview.set_visibility_and_selection(Default::default(), ParticleSelection::Global);
+    preview.guides = true;
+    let restored = preview_pixels::<384>(&context, images, id, &mut preview);
+    assert!(differences(&guides, &restored) < 5);
+    assert!(!preview.fire.needs_present(&clock));
+    preview.guides = false;
+
     for index in 0..3 {
         let mut filter = ParticleVisibilityFilter::default();
         let key = ParticleSelection::System(index).key(&asset);

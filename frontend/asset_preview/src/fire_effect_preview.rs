@@ -690,6 +690,7 @@ impl FireEffectPreview {
     pub(super) fn prepare(
         &mut self,
         context: &render::core::context::RenderContext<'_>,
+        show_fire_grid: bool,
     ) -> Result<(), String> {
         if self.layers.is_empty() {
             return Ok(());
@@ -732,6 +733,7 @@ impl FireEffectPreview {
                 }
                 layer.gpu = Some((device.clone(), preview));
             }
+            layer.scene.show_voxel_grid(show_fire_grid);
         }
         Ok(())
     }

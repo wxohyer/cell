@@ -1104,7 +1104,8 @@ impl EffectPreview {
         }
         gpu.view.set_viewport_palette(Some(palette));
         let raw = size * frame.scale_factor;
-        self.fire.prepare(frame.context)?;
+        self.fire
+            .prepare(frame.context, self.guides && self.visibility.show_fire_grid)?;
         gpu.view.set_raster_quality(self.fire.quality());
         // Keep a stable studio rig through prewarm, rewinds and dark intervals.
         let lit = self.reference_poses.iter().any(|p| p.visible) && self.fire.lights_references();

@@ -2053,6 +2053,7 @@ impl CellEditor {
                 Curves => &mut v.hide_curves,
                 Forces => &mut v.hide_forces,
                 Anchors => &mut v.hide_anchors,
+                FireGrid => &mut v.show_fire_grid,
                 _ => unreachable!(),
             };
             *flag = !*flag;

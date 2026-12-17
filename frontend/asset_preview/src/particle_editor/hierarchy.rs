@@ -256,6 +256,7 @@ pub struct ParticleVisibilityFilter {
     pub hide_curves: bool,
     pub hide_forces: bool,
     pub hide_anchors: bool,
+    pub show_fire_grid: bool,
 }
 
 impl ParticleVisibilityFilter {

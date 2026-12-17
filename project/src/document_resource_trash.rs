@@ -52,6 +52,7 @@ pub(super) enum TransferMode {
     Restore,
     Create,
     Import,
+    Copy,
 }
 pub(super) struct Transfer {
     pub batch: TrashBatch,
@@ -198,7 +199,7 @@ impl<S: AsyncStorage> Session<S> {
         let project = self.project();
         let add = (t.mode == TransferMode::Delete) == undo;
         let cap = match (add, t.mode) {
-            (true, TransferMode::Import) => "project.resource.import",
+            (true, TransferMode::Import | TransferMode::Copy) => "project.resource.import",
             (true, TransferMode::Create) => "project.resource.create",
             (true, _) => "project.resource.restore",
             (false, _) => "project.resource.delete",
@@ -210,6 +211,10 @@ impl<S: AsyncStorage> Session<S> {
             Ok(())
         };
         require(None, cap)?;
+        if add && t.mode == TransferMode::Copy {
+            require(None, "project.resource.create")?;
+            require(None, "project.resource.duplicate")?;
+        }
         let batch = &t.batch;
         let archived = reader
             .directory_entries(

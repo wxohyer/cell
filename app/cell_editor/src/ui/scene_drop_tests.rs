@@ -1742,3 +1742,85 @@ fn exercise_v3_resource_move(bytes: Vec<u8>, source_name: &str, pointer: bool) {
     settle_editor(&mut app, None);
     check(&app, Some(&pasted_path));
 }
+
+#[test]
+fn v3_resource_copy_only_remaps_selected_ids_and_reuses_shared_dependencies() {
+    use crate::ui::blueprint_tests::{app, settle as settle_editor};
+    let temp = tempfile::tempdir().unwrap();
+    let mut editor = app(&temp);
+    let file = temp.path().join("Resource Copy.cell");
+    let created = editor
+        .project_controller
+        .create_project(ProjectSelection::NativePath(file.to_str().unwrap().into()));
+    settle_editor(&mut editor, Some(created));
+    let imported = editor
+        .project_controller
+        .scene_import_glb(CUBE_GLB.to_vec(), "Cube.glb".into());
+    settle_editor(&mut editor, Some(imported));
+    let prefab = editor.project_controller.scene_selected_prefab().unwrap();
+    let save = editor.project_controller.save_project();
+    settle_editor(&mut editor, Some(save));
+    let before = editor
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap();
+    let clip = editor
+        .project_controller
+        .copy_entries(vec![entry(prefab)], false);
+    assert!(clip.error_code.is_none(), "{clip:?}");
+    let paste = editor.project_controller.paste_entries(None);
+    settle_editor(&mut editor, Some(paste));
+    let after = editor
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap();
+    assert_eq!(after.assets.len(), before.assets.len() + 1);
+    let copy = *after
+        .assets
+        .keys()
+        .find(|id| !before.assets.contains_key(*id))
+        .unwrap();
+    let linked = |id| {
+        after
+            .dependencies
+            .iter()
+            .filter(|edge| edge.source == id)
+            .map(|edge| (edge.target, edge.pinned_revision, edge.role.clone()))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert!(!linked(prefab).is_empty());
+    assert_eq!(linked(prefab), linked(copy));
+    assert!(
+        editor
+            .project_controller
+            .resource_history()
+            .unwrap()
+            .undo
+            .unwrap()
+            .contains("复制")
+    );
+    let undo = editor
+        .project_controller
+        .execute_resource_action(cell_project::ProjectCommand::Undo, "撤销复制".into());
+    settle_editor(&mut editor, Some(undo));
+    assert_eq!(
+        editor
+            .project_controller
+            .current_catalog_for_test()
+            .unwrap()
+            .assets,
+        before.assets
+    );
+    let redo = editor
+        .project_controller
+        .execute_resource_action(cell_project::ProjectCommand::Redo, "重做复制".into());
+    settle_editor(&mut editor, Some(redo));
+    assert_eq!(
+        editor
+            .project_controller
+            .current_catalog_for_test()
+            .unwrap()
+            .assets,
+        after.assets
+    );
+}

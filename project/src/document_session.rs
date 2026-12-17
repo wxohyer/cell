@@ -314,6 +314,20 @@ pub trait ProjectDocumentSessionPort {
         &self,
         plan: ProjectPreparedCommand,
     ) -> ProjectSessionFuture<'_, ProjectCommandResult>;
+    /// Resolve an in-project copy at the exact browser revision. Selected IDs
+    /// are remapped together; other dependencies retain their original identity.
+    fn prepare_asset_copy<'a>(
+        &'a self,
+        _source: &'a dyn crate::ProjectSessionPort,
+        _assets: Vec<AssetId>,
+        _destination: crate::ProjectEntryRef,
+        _expected: ProjectRevision,
+        _command_id: ProjectCommandId,
+    ) -> ProjectSessionFuture<'a, ProjectPreparedCommand> {
+        Box::pin(async { Err(ProjectSessionPortError::new(
+            crate::ProjectSessionErrorCode::Unsupported,"duplicate resources","provider does not support in-project copies",
+        )) })
+    }
     /// Resolve a portable package with this session's adapters and return a frozen,
     /// project-scoped ImportDocumentResources plan. No resources are published here.
     fn prepare_portable_package_import<'a>(

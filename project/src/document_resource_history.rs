@@ -50,6 +50,7 @@ impl ResourceStep {
         let name = match mode {
             TransferMode::Create => "新建",
             TransferMode::Import => "导入",
+            TransferMode::Copy => "复制",
             _ => unreachable!(),
         };
         Ok(Self {

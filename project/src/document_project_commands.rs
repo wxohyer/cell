@@ -310,6 +310,16 @@ impl<S: AsyncStorage> Session<S> {
         command_id: ProjectCommandId,
         command: ProjectCommand,
     ) -> PortResult<ProjectPreparedCommand> {
+        self.prepare_project_with_copy(expected,command_id,command,&[]).await
+    }
+
+    pub(super) async fn prepare_project_with_copy(
+        &self,
+        expected: ProjectRevision,
+        command_id: ProjectCommandId,
+        command: ProjectCommand,
+        copy_sources:&[AssetId],
+    ) -> PortResult<ProjectPreparedCommand> {
         let _generation = self.read_generation()?;
         self.writer()?;
         let operation = "prepare document project command";
@@ -340,6 +350,16 @@ impl<S: AsyncStorage> Session<S> {
                 .map_err(|error| port(operation, error))?;
             self.check(&required)?;
             requirements.insert(required);
+        }
+        if !copy_sources.is_empty() {
+            for cap in ["project.resource.duplicate","project.resource.create"]{
+                requirements.insert(requirement(self.project(),None,cap).map_err(|e|port(operation,e))?);
+            }
+            for &id in copy_sources {
+                for cap in ["asset.view","project.resource.duplicate"]{
+                    requirements.insert(requirement(self.project(),Some(id),cap).map_err(|e|port(operation,e))?);
+                }
+            }
         }
         let (head, image, manifest, result_index, mut history_update) = {
             let state = self.lock()?;
@@ -557,7 +577,8 @@ impl<S: AsyncStorage> Session<S> {
                     .await
                     .map_err(|error| port(operation, error))?;
                 history_update.reserve_ids(&reader,&inserted,&mut budget).await.map_err(|e|port(operation,e))?;
-                push=Some(ResourceStep::inserted(self.project(),command_id,TransferMode::Import,
+                let mode=if copy_sources.is_empty(){TransferMode::Import}else{TransferMode::Copy};
+                push=Some(ResourceStep::inserted(self.project(),command_id,mode,
                     roots,inserted,&mut segment).map_err(|e|port(operation,e))?);
                 resource_segments = segments;
                 changes

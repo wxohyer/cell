@@ -58,6 +58,26 @@ async fn import_folder(
     expected: ProjectRevision,
     context: &OperationContext,
 ) -> Result<String> {
+    let (prefix, children) = destination_children(session, destination, expected, context).await?;
+    for i in 1..=10_000 {
+        let name = if i == 1 {
+            "Imported Package".to_owned()
+        } else {
+            format!("Imported Package ({i})")
+        };
+        if !children.contains(&name) {
+            return Ok(format!("{prefix}{name}"));
+        }
+    }
+    Err(invalid("no available package destination folder"))
+}
+
+async fn destination_children(
+    session: &dyn ProjectDocumentSessionPort,
+    destination: ProjectEntryRef,
+    expected: ProjectRevision,
+    context: &OperationContext,
+) -> Result<(String, BTreeSet<String>)> {
     let prefix = match destination {
         ProjectEntryRef::Project { id } if id == session.manifest().project_id => String::new(),
         ProjectEntryRef::Folder { path } => format!("{}/", path.as_str()),
@@ -110,17 +130,51 @@ async fn import_folder(
     if !found {
         return Err(invalid("package destination folder not found"));
     }
-    for i in 1..=10_000 {
-        let name = if i == 1 {
-            "Imported Package".to_owned()
-        } else {
-            format!("Imported Package ({i})")
-        };
-        if !children.contains(&name) {
-            return Ok(format!("{prefix}{name}"));
-        }
+    Ok((prefix, children))
+}
+
+// Reuse the portable verifier and each domain's own remapper, not its import
+// policy: only selected rows get new identities and paths. Companion blobs
+// carried by a selected descriptor are private; outside references are not.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn copy_selection(
+    session: &dyn ProjectDocumentSessionPort,
+    domains: &Domains,
+    bytes: &[u8],
+    destination: ProjectEntryRef,
+    expected: ProjectRevision,
+    command: ProjectCommandId,
+    selected: &BTreeSet<AssetId>,
+    context: &OperationContext,
+) -> Result<Vec<ProjectDocumentResourceImport>> {
+    let (prefix, mut occupied) =
+        destination_children(session, destination, expected, context).await?;
+    let (mut resources, _) = resolve_selected(
+        bytes,
+        session.manifest().project_id,
+        command,
+        "",
+        domains,
+        context,
+        Some(selected),
+    )?;
+    if resources.len() != selected.len() {
+        return Err(invalid("incomplete copy selection"));
     }
-    Err(invalid("no available package destination folder"))
+    for resource in &mut resources {
+        let next = crate::transaction::next_available_copy_path(
+            prefix.strip_suffix('/'),
+            &resource.asset.path,
+            |candidate| !occupied.contains(candidate.as_str().rsplit('/').next().unwrap()),
+        )
+        .map_err(convert)?;
+        let leaf = next.as_str().rsplit('/').next().unwrap().to_owned();
+        occupied.insert(leaf.clone());
+        resource.asset.display_name = leaf;
+        resource.asset.path = next;
+        resource.asset.message = "复制资源".into();
+    }
+    Ok(resources)
 }
 
 fn adapter<'a>(
@@ -249,6 +303,18 @@ fn resolve(
     domains: &Domains,
     context: &OperationContext,
 ) -> Result<(Vec<ProjectDocumentResourceImport>, Imports)> {
+    resolve_selected(bytes, project, command, folder, domains, context, None)
+}
+
+fn resolve_selected(
+    bytes: &[u8],
+    project: db::ProjectId,
+    command: ProjectCommandId,
+    folder: &str,
+    domains: &Domains,
+    context: &OperationContext,
+    selected: Option<&BTreeSet<AssetId>>,
+) -> Result<(Vec<ProjectDocumentResourceImport>, Imports)> {
     let (package, objects) = decode(bytes)?;
     if package.assets.len() > PROJECT_DOCUMENT_IMPORT_MAX_ASSETS {
         return Err(budget());
@@ -256,6 +322,10 @@ fn resolve(
     let origin = package
         .source_project
         .ok_or_else(|| invalid("missing package origin"))?;
+    if selected.is_some() && origin != project {
+        return Err(invalid("cannot copy from a different project"));
+    }
+    let copying = |asset: &AssetId| selected.is_none_or(|ids| ids.contains(asset));
     let names = NamespacedIdGenerator::new(*command.as_raw());
     let mut mapping = ProjectDocumentIdentityMap {
         destination_project: Some(project),
@@ -302,6 +372,9 @@ fn resolve(
             domain.validate_commit(body).map_err(convert)?;
         }
         sources.add(origin, source, &entry.kind, body)?;
+        if !copying(&source.asset) {
+            continue;
+        }
         let asset = names.derive(format!("import/asset/{}", source.asset));
         let revision = names.derive(format!("import/revision/{}", source.asset));
         mapping.assets.insert(source.asset, asset);
@@ -323,10 +396,21 @@ fn resolve(
     for entry in &package.assets {
         check(context, 0)?;
         let source = entry.source.asset;
+        if !copying(&source) {
+            let body = entry
+                .raw_content
+                .map_or(entry.document.as_slice(), |hash| objects[&hash].as_slice());
+            destinations.add(project, entry.source, &entry.kind, body)?;
+            continue;
+        }
         let key = CandidateAssetKey::new(source.to_string()).map_err(convert)?;
         let identity = imports[&key];
-        let path = AssetPath::new(format!("{folder}/{}", entry.path.as_str()))
-            .map_err(|e| invalid(e.to_string()))?;
+        let path = if selected.is_some() {
+            entry.path.clone()
+        } else {
+            AssetPath::new(format!("{folder}/{}", entry.path.as_str()))
+                .map_err(|e| invalid(e.to_string()))?
+        };
         if path.as_str().chars().any(char::is_control)
             || path.as_str().split('/').count() > 32
             || entry.display_name.chars().any(char::is_control)
@@ -408,7 +492,12 @@ fn resolve(
         });
     }
     let destinations = destinations.finish(project)?;
-    for (entry, resource) in package.assets.iter().zip(&resources) {
+    for (entry, resource) in package
+        .assets
+        .iter()
+        .filter(|entry| copying(&entry.source.asset))
+        .zip(&resources)
+    {
         check(context, 0)?;
         let Some(domain) = adapter(domains, &entry.kind)? else {
             continue;

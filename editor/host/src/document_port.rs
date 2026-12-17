@@ -1341,6 +1341,9 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
     ) -> ProjectSessionFuture<'_, ProjectPreparedCommand> {
         Box::pin(async move {
             let command_id = SystemIdGenerator.generate();
+            if let ProjectCommand::DuplicateAssets { assets, destination } = command {
+                return self.session.prepare_asset_copy(self, assets, destination, expected_revision, command_id).await;
+            }
             if is_project_command(&command) {
                 return self
                     .session

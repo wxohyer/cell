@@ -1764,6 +1764,31 @@ fn v3_resource_copy_only_remaps_selected_ids_and_reuses_shared_dependencies() {
         .project_controller
         .current_catalog_for_test()
         .unwrap();
+    // The browser's projected dependency index covers import outputs,
+    // not the asset slots stored in the actual prefab document.
+    let linked = |app: &CellEditor, asset| {
+        let port = app.project_controller.workbench_layout_source().unwrap();
+        let docs = port.document_session().unwrap();
+        let context = cell_storage::OperationContext::default();
+        let request = cell_project::ProjectAuthorDocumentRequest {
+            project: docs.manifest().project_id,
+            asset,
+            expected_project_revision: docs.current_revision().unwrap(),
+            max_bytes: 32 << 20,
+        };
+        let mut refs = pollster::block_on(cell_project::retry_immutable_session_read(
+            &context,
+            "read prefab copy references",
+            || docs.read_execution_document(request.clone(), None, context.clone()),
+        ))
+        .unwrap()
+        .references;
+        refs.sort_by_key(|r| (r.asset, r.pinned_revision));
+        refs
+    };
+    let shared = linked(&editor, prefab);
+    assert!(!shared.is_empty(), "fixture must reference companion assets");
+    assert!(shared.iter().all(|r| before.assets.contains_key(&r.asset)));
     let clip = editor
         .project_controller
         .copy_entries(vec![entry(prefab)], false);
@@ -1780,16 +1805,8 @@ fn v3_resource_copy_only_remaps_selected_ids_and_reuses_shared_dependencies() {
         .keys()
         .find(|id| !before.assets.contains_key(*id))
         .unwrap();
-    let linked = |id| {
-        after
-            .dependencies
-            .iter()
-            .filter(|edge| edge.source == id)
-            .map(|edge| (edge.target, edge.pinned_revision, edge.role.clone()))
-            .collect::<std::collections::BTreeSet<_>>()
-    };
-    assert!(!linked(prefab).is_empty());
-    assert_eq!(linked(prefab), linked(copy));
+    assert_eq!(linked(&editor, prefab), shared);
+    assert_eq!(linked(&editor, copy), shared);
     assert!(
         editor
             .project_controller
@@ -1823,4 +1840,5 @@ fn v3_resource_copy_only_remaps_selected_ids_and_reuses_shared_dependencies() {
             .assets,
         after.assets
     );
+    assert_eq!(linked(&editor, copy), shared);
 }

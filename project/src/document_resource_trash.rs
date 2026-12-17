@@ -113,7 +113,8 @@ impl<S: AsyncStorage> Session<S> {
             ProjectCommand::RestoreEntries { targets } => {
                 transaction::validate_target_batch(targets)?;
                 let mut matches = history.trash.iter().filter(|b| {
-                    b.targets.len() == targets.len()
+                    !b.hidden
+                        && b.targets.len() == targets.len()
                         && b.targets.iter().all(|t| targets.contains(t))
                 });
                 let id = matches
@@ -130,7 +131,9 @@ impl<S: AsyncStorage> Session<S> {
         let batch = history
             .trash
             .iter()
-            .find(|b| b.id == id)
+            // Fail as if absent even for a known batch ID. A path-conflict
+            // diagnostic must not reveal hidden names before per-row checks.
+            .find(|b| !b.hidden && b.id == id)
             .cloned()
             .ok_or_else(|| invalid("回收站批次已失效"))?;
         if matches!(command, ProjectCommand::PurgeResourceBatch { .. }) {

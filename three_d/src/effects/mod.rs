@@ -39,7 +39,20 @@ pub use volume::*;
 pub const TICK_RATE: u32 = 120;
 pub const MAX_PARTICLES: usize = 4096;
 pub const MAX_EFFECT_COLLIDERS: usize = 32;
+pub const MAX_EFFECT_SOUNDS: usize = 16;
+pub const DEFAULT_SOUND_ID: &str = "audio";
 pub const EFFECT_SCHEMA: &str = include_str!("../../docs/effect-format-v1.schema.json");
+
+/// Stable, owner-local sound object. Multiple objects may share the same clip.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectSound {
+    pub id: LocalId,
+    pub clip: AssetRef,
+    pub volume: f32,
+    pub looping: bool,
+    pub name: String,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,7 +66,7 @@ pub struct EffectAsset {
     /// Uniform acceleration in world coordinates, shared by ballistic particles and fire.
     #[serde(default, skip_serializing_if = "EffectWind::is_calm")]
     pub wind: EffectWind,
-    /// Single project sound track, explicitly triggered by the effect blueprint.
+    /// Static initial slot with the reserved ID `audio`. It never starts playback.
     #[serde(
         default,
         deserialize_with = "crate::asset::present",
@@ -67,6 +80,8 @@ pub struct EffectAsset {
     pub audio_volume: f32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub audio_looping: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sounds: Vec<EffectSound>,
     pub resources: Vec<EffectResource>,
     pub anchors: Vec<EffectAnchor>,
     pub paths: Vec<EffectPath>,
@@ -95,6 +110,45 @@ pub struct EffectAsset {
     )]
     pub attachment: Option<EffectBehaviorAttachment>,
 }
+
+impl EffectAsset {
+    fn initial_sound(&self) -> Option<EffectSound> {
+        self.preview_audio.map(|clip| EffectSound {
+            id: LocalId::new(DEFAULT_SOUND_ID).expect("valid initial sound ID"),
+            clip,
+            volume: self.audio_volume,
+            looping: self.audio_looping,
+            name: String::new(),
+        })
+    }
+
+    pub fn sound_objects(&self) -> impl Iterator<Item = EffectSound> + '_ {
+        self.initial_sound()
+            .into_iter()
+            .chain(self.sounds.iter().cloned())
+    }
+
+    pub fn sound(&self, id: &LocalId) -> Option<EffectSound> {
+        if id.as_str() == DEFAULT_SOUND_ID {
+            self.initial_sound()
+        } else {
+            self.sounds.iter().find(|sound| &sound.id == id).cloned()
+        }
+    }
+
+    pub fn sound_clips(&self) -> impl Iterator<Item = AssetRef> + '_ {
+        self.preview_audio
+            .into_iter()
+            .chain(self.sounds.iter().map(|sound| sound.clip))
+    }
+
+    pub fn sound_clips_mut(&mut self) -> impl Iterator<Item = &mut AssetRef> {
+        self.preview_audio
+            .iter_mut()
+            .chain(self.sounds.iter_mut().map(|sound| &mut sound.clip))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayMode {

@@ -556,6 +556,7 @@ pub(super) fn choice_values(
         Field::HostOperation => result.extend(
             ctx.host_specs
                 .iter()
+                .filter(|s| !s.operation.is_legacy_effect_audio())
                 .filter(|s| match node.template {
                     T::HostQuery => s.kind == crate::HostOperationKind::Query,
                     T::HostCommand => s.kind == crate::HostOperationKind::Command,

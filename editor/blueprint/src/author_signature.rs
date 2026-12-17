@@ -10,6 +10,18 @@ mod flow_output_shape;
 pub(crate) use flow_output_shape::{LocalSignatureSummary, local_wire_shapes};
 pub(crate) use flow_outputs::edit_graph_outputs;
 
+/// Existing signatures remain valid for inspection, deletion and rebinding only.
+pub(crate) fn validate_new_host_operation(
+    operation: blueprint::HostOperation,
+) -> Result<(), ProjectCommandError> {
+    if operation.is_legacy_effect_audio() {
+        return Err(failure(
+            "旧版隐式声音操作已停用，请从声音绑定创建带目标的声音节点",
+        ));
+    }
+    Ok(())
+}
+
 /// Resolve an optional declaration before generating the new node's typed signature.
 /// The caller supplies the current graph owner, never an identity inferred from the name.
 pub(crate) fn creation_binding(
@@ -36,6 +48,7 @@ pub(crate) fn creation_binding(
         let op: blueprint::HostOperation = identifier
             .parse()
             .map_err(|_| failure("unknown typed host operation"))?;
+        validate_new_host_operation(op)?;
         let expected_template = match op.kind() {
             blueprint::HostOperationKind::Query => NodeTemplate::HostQuery,
             blueprint::HostOperationKind::Command => NodeTemplate::HostCommand,
@@ -900,6 +913,7 @@ fn project_signature_fields<'a>(
                     .and_then(SignatureArgument::text)
                     .and_then(|text| text.parse().ok())
                     .ok_or_else(|| failure("typed host operation required"))?;
+                validate_new_host_operation(op)?;
                 let version = value
                     .field("blueprint.host_version")
                     .and_then(SignatureArgument::integer)

@@ -397,27 +397,27 @@ const EFFECT_PRESETS: [(&str, &str); 11] = [
     ),
     (
         "播放声音",
-        blueprint::HostOperation::EffectPlayAudio.identifier(),
+        blueprint::HostOperation::EffectSoundPlay.identifier(),
     ),
     (
         "暂停声音",
-        blueprint::HostOperation::EffectPauseAudio.identifier(),
+        blueprint::HostOperation::EffectSoundPause.identifier(),
     ),
     (
         "停止声音",
-        blueprint::HostOperation::EffectStopAudio.identifier(),
+        blueprint::HostOperation::EffectSoundStop.identifier(),
     ),
     (
         "从指定秒数播放声音",
-        blueprint::HostOperation::EffectSeekAudio.identifier(),
+        blueprint::HostOperation::EffectSoundSeek.identifier(),
     ),
     (
         "设置声音音量",
-        blueprint::HostOperation::EffectSetAudioVolume.identifier(),
+        blueprint::HostOperation::EffectSoundSetVolume.identifier(),
     ),
     (
         "设置声音循环",
-        blueprint::HostOperation::EffectSetAudioLooping.identifier(),
+        blueprint::HostOperation::EffectSoundSetLooping.identifier(),
     ),
 ];
 fn presets(effect: bool) -> &'static [(&'static str, &'static str)] {

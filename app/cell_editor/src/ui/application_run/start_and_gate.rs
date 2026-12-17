@@ -373,6 +373,7 @@ impl CellEditor {
             self.stop_application_run();
         }
         self.audio_preview.retire(&self.audio_device);
+        self.effect_audio.stop(&self.audio_device);
         // Also request activation before asynchronous frozen-resource reads.
         let audio_error = self.audio_device.borrow_mut().unlock().err();
         if let Some(error) = audio_error {

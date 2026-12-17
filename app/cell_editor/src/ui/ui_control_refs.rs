@@ -194,6 +194,46 @@ impl CellEditor {
                 .collect();
             self.blueprint_views
                 .set_widget_reference_labels(Some(context), labels);
+        } else if let Some(context) = self.project_controller.blueprint_edit_context()
+            && let Some(graph) = self.project_controller.blueprint_snapshot()
+            && graph.asset == context.asset
+            && graph.document_revision == context.document_revision
+            && let Some(effect) = self
+                .editor_documents
+                .active_effect()
+                .and_then(|view| view.particle_preview_asset())
+        {
+            // The node title is author-editable. Show the current clip separately
+            // when it differs, e.g. after replacing a WAV on an existing object.
+            let sounds: BTreeMap<_, _> = effect
+                .sound_objects()
+                .filter_map(|s| {
+                    Some((
+                        s.id,
+                        self.project_controller.effect_sound_label(s.clip.asset)?,
+                    ))
+                })
+                .collect();
+            let labels = graph
+                .document
+                .nodes
+                .iter()
+                .filter_map(|node| {
+                    let blueprint_editor::NodeProperty::Binding(Some(binding)) = node.property
+                    else {
+                        return None;
+                    };
+                    let cell_3d::effects::EffectBehaviorTarget::Sound { id } =
+                        graph.effect_targets.get(&binding)?
+                    else {
+                        return None;
+                    };
+                    let name = *sounds.get(id)?;
+                    (node.title != name).then(|| (node.id, (format!("声音：{name}"), false)))
+                })
+                .collect();
+            self.blueprint_views
+                .set_widget_reference_labels(Some(context), labels);
         } else {
             self.blueprint_views
                 .set_widget_reference_labels(None, BTreeMap::new());

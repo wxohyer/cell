@@ -439,9 +439,14 @@ impl CellEditor {
                 .items
                 .iter()
                 .filter(|item| match item.kind {
-                    Kind::Audio => matches!(key, "view" | "group:resources"),
-                    Kind::Model => key != "group:textures",
-                    Kind::Texture => matches!(key, "group:textures" | "group:resources"),
+                    Kind::Audio => {
+                        matches!(key.as_str(), "view" | "group:resources" | "group:audio")
+                            || key.starts_with("audio:")
+                    }
+                    Kind::Model => {
+                        matches!(key.as_str(), "view" | "group:resources" | "group:models")
+                    }
+                    Kind::Texture => matches!(key.as_str(), "group:textures" | "group:resources"),
                     _ => false,
                 })
                 .take(65_537)

@@ -159,6 +159,7 @@ impl<R> LibraryRequirements<R> {
                                 | ObjectKind::EffectParticleSystem
                                 | ObjectKind::EffectFireSimulation
                                 | ObjectKind::EffectFireEmitter
+                                | ObjectKind::EffectSound
                         ),
                     };
                     if !valid {

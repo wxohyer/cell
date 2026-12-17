@@ -24,7 +24,6 @@ impl BlueprintViews {
         if !matches!(
             action.kind,
             Create { .. }
-                | CreateHostCall { .. }
                 | CreateConnected { .. }
                 | CreateVariableAccess { .. }
                 | CreateInterfaceCall { .. }

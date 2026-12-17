@@ -264,8 +264,11 @@ impl AssetDocument {
                         ));
                     }
                 }
-                if let Some(audio) = v.preview_audio {
-                    refs.push((audio, AssetKind::Audio));
+                for clip in v.sound_clips() {
+                    let reference = (clip, AssetKind::Audio);
+                    if !refs.contains(&reference) {
+                        refs.push(reference);
+                    }
                 }
                 refs
             }
@@ -357,8 +360,9 @@ impl AssetDocument {
         // Author behavior attachment is compiled into a separate runtime program/binding chunk.
         if let AssetData::Effect(effect) = &mut frozen.data {
             effect.attachment = None;
-            if let Some(track) = &mut effect.preview_audio
-                && track.revision.is_none()
+            for track in effect
+                .sound_clips_mut()
+                .filter(|clip| clip.revision.is_none())
             {
                 let version = versions
                     .get(&track.asset)
@@ -443,7 +447,12 @@ impl AssetDocument {
                         return Err(AssetError::Invalid("pinned copy requires revision mapping"));
                     }
                 }
-                if let Some(audio) = &mut v.preview_audio {
+                if v.sound_clips()
+                    .any(|clip| clip.revision.is_some() && assets.contains_key(&clip.asset))
+                {
+                    return Err(AssetError::Invalid("pinned copy requires revision mapping"));
+                }
+                for audio in v.sound_clips_mut() {
                     remap(audio)?;
                 }
                 for r in &mut v.resources {

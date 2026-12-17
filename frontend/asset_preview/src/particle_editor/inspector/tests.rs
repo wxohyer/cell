@@ -1332,6 +1332,15 @@ fn audio_track_uses_inspector_draft_and_one_apply() {
         asset: SystemIdGenerator.generate(),
         revision: None,
     });
+    // The two objects intentionally share their source, but not their settings.
+    let extra = EffectSound {
+        id: cell_3d::asset::LocalId::new("voice").unwrap(),
+        clip: track.preview_audio.unwrap(),
+        volume: 0.5,
+        looping: false,
+        name: "Voice.wav".into(),
+    };
+    track.sounds.push(extra.clone());
     let original = AssetDocument::new(AssetData::Effect(track.clone()))
         .encode()
         .unwrap();
@@ -1350,7 +1359,7 @@ fn audio_track_uses_inspector_draft_and_one_apply() {
             error: None,
         }),
     );
-    let selected = ParticleSelection::from_key("audio:track", &track).unwrap();
+    let selected = ParticleSelection::from_key("audio:audio", &track).unwrap();
     panel.set_selected(&mut ui, selected);
     assert_eq!(
         panel.audio_audition_action(&UiAction::new(panel.audio_play, UiActionKind::Activated)),
@@ -1370,6 +1379,7 @@ fn audio_track_uses_inspector_draft_and_one_apply() {
     panel.action(&mut ui, &action);
     assert_eq!(panel.draft().unwrap().audio_volume, 0.25);
     assert!(panel.draft().unwrap().audio_looping);
+    assert_eq!(panel.draft().unwrap().sounds[0], extra);
     assert!(panel.undo(&mut ui));
     assert!(!panel.draft().unwrap().audio_looping);
     assert!(panel.redo(&mut ui));
@@ -1379,10 +1389,36 @@ fn audio_track_uses_inspector_draft_and_one_apply() {
     assert_eq!(panel.draft(), Some(&track));
 
     edit_field(&mut ui, &mut panel, NumField::AudioVolume, 35.);
+    panel.set_selected(&mut ui, ParticleSelection::AudioTrack(extra.id.clone()));
+    assert_eq!(panel.selected_sound(), Some(extra.clone()));
+    // A stale dropdown from the first object must not retarget the second.
+    panel.action(&mut ui, &action);
+    assert_eq!(panel.selected_sound(), Some(extra.clone()));
+    edit_field(&mut ui, &mut panel, NumField::AudioVolume, 75.);
+    let enable_loop = UiAction::new(panel.audio_looping, UiActionKind::SelectionChanged)
+        .with_value(UiActionValue::Selection {
+            index: 1,
+            key: Some(UiSelectionKey::Text(format!(
+                "{}:loop",
+                panel.option_generation
+            ))),
+        });
+    panel.action(&mut ui, &enable_loop);
+    let expected = EffectSound {
+        volume: 0.75,
+        looping: true,
+        ..extra
+    };
+    assert_eq!(panel.selected_sound(), Some(expected.clone()));
+    assert!(panel.undo(&mut ui));
+    assert!(!panel.selected_sound().unwrap().looping);
+    assert!(panel.redo(&mut ui));
     let Some(EffectAuthorDecision::Apply(request)) = panel.apply(&mut ui) else {
         panic!("apply")
     };
     assert_eq!(request.definition.audio_volume, 0.35);
+    assert!(!request.definition.audio_looping);
+    assert_eq!(request.definition.sounds, vec![expected]);
     assert!(
         request
             .semantic_request(SystemIdGenerator.generate())

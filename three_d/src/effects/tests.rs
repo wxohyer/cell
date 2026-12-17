@@ -782,6 +782,73 @@ fn particle_collision_rejects_invalid_coefficients_even_without_bindings() {
 }
 
 #[test]
+fn effect_audio_objects_have_stable_local_identity_and_a_shared_slot_limit() {
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    let mut ids = SequenceIdGenerator::new(1_745_320);
+    let mut fx = asset();
+    assert!(fx.sound_objects().next().is_none());
+    assert!(serde_json::to_value(&fx).unwrap().get("sounds").is_none());
+    let clip = AssetRef {
+        asset: ids.generate(),
+        revision: None,
+    };
+    let sound = EffectSound {
+        id: LocalId::new("voice").unwrap(),
+        name: "解说".into(),
+        clip,
+        volume: 0.75,
+        looping: true,
+    };
+    let before = fx.clone();
+    fx.sounds.push(sound.clone());
+    assert!(diff_effect_assets(&before, &fx).global_changed);
+    assert_eq!(fx.sound(&sound.id), Some(sound.clone()));
+    for bad in ["audio", "..", ".", "a/b"] {
+        fx.sounds[0].id = LocalId::new(bad).unwrap();
+        assert!(fx.validate().is_err());
+    }
+    fx.sounds[0] = sound.clone();
+    for bad in [f32::NAN, f32::INFINITY, -0.1, 1.1] {
+        fx.sounds[0].volume = bad;
+        assert!(fx.validate().is_err());
+    }
+    fx.sounds[0] = sound.clone();
+    fx.sounds[0].name = " ".into();
+    assert!(fx.validate().is_err());
+    fx.sounds[0] = sound.clone();
+    fx.sounds.push(sound.clone());
+    assert!(fx.validate().is_err());
+    fx.sounds.pop();
+    for i in 1..MAX_EFFECT_SOUNDS {
+        fx.sounds.push(EffectSound {
+            id: LocalId::new(format!("voice_{i}")).unwrap(),
+            ..sound.clone()
+        });
+    }
+    fx.validate().unwrap();
+    fx.preview_audio = Some(clip);
+    assert!(matches!(fx.validate(), Err(AssetError::Budget)));
+    fx.sounds.pop();
+    fx.validate().unwrap();
+    let initial = fx.sound_objects().next().unwrap();
+    assert_eq!(initial.id.as_str(), DEFAULT_SOUND_ID);
+    assert_eq!(initial.clip, clip);
+    assert_eq!(fx.sound_objects().count(), MAX_EFFECT_SOUNDS);
+    let owner: db::AssetId = ids.generate();
+    let target = EffectBehaviorTarget::Sound {
+        id: sound.id.clone(),
+    };
+    let key = target.runtime_object_id(owner.into_raw());
+    assert_ne!(key, effect_emitter_object_id(owner.into_raw(), &sound.id));
+    assert_ne!(key, effect_sound_object_id(owner.into_raw(), &initial.id));
+    fx.sounds.reverse();
+    assert_eq!(fx.sound(&sound.id), Some(sound));
+    fx.validate_behavior_target(&target).unwrap();
+    fx.sounds.pop();
+    assert!(fx.validate_behavior_target(&target).is_err());
+}
+
+#[test]
 fn audio_track_defaults_validation_and_roundtrip() {
     let before = asset();
     assert_eq!(before.audio_volume, 1.0);

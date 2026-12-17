@@ -12,7 +12,7 @@ use cell_3d::effects::{
     EffectAsset, EffectControls, EffectFrame, EffectInstance, EffectProgram, EffectTransform,
     FireObjectKind, PlayMode, TICK_RATE, effect_anchor_object_id, effect_emitter_object_id,
     effect_fire_emitter_object_id, effect_fire_simulation_object_id,
-    effect_particle_system_object_id,
+    effect_particle_system_object_id, effect_sound_object_id,
 };
 use cell_3d::{projection::ProjectedComponentId, runtime::TimeSample};
 use cell_resources::RuntimeAssetKey;
@@ -58,8 +58,9 @@ struct EffectOwnerRecord {
     fire_simulations: BTreeMap<RuntimeObjectHandle, LocalId>,
     fire_emitters: BTreeMap<RuntimeObjectHandle, (LocalId, LocalId)>,
     playback: EffectPlaybackState,
-    audio: EffectAudioState,
-    audio_duration: Option<f64>,
+    sound_ids: BTreeMap<cell_id::CellId, LocalId>,
+    sound_handles: BTreeMap<RuntimeObjectHandle, LocalId>,
+    audio: BTreeMap<LocalId, audio::SoundPlayback>,
     program: Option<Arc<EffectProgram>>,
     controls: EffectControls,
     // Public elapsed_seconds remains cycle-relative. Birth identity must not wrap.
@@ -88,14 +89,14 @@ impl EffectOwnerRecord {
     }
 
     fn reset(&mut self) {
-        self.audio.stop();
+        for sound in self.audio.values_mut() {
+            sound.reset();
+        }
         self.playback.elapsed_seconds = 0.;
         self.playback.completed = false;
         self.playback.paused = false;
         self.playback.anchor_transforms.clear();
         if let Some(effect) = &self.effect {
-            self.audio.volume = effect.audio_volume;
-            self.audio.looping = effect.audio_looping;
             for e in effect.emitters() {
                 self.playback.emitter_enabled.insert(e.id.clone(), true);
                 self.playback
@@ -217,6 +218,16 @@ impl RuntimeEffectHost {
             kind: ObjectKind::EffectInstance,
             object: owner_asset,
         });
+        sources.extend(
+            self.owners[&owner]
+                .sound_ids
+                .keys()
+                .map(|&object| LocalSource {
+                    owner: source_owner,
+                    kind: ObjectKind::EffectSound,
+                    object,
+                }),
+        );
         for anchor in &effect.anchors {
             sources.push(LocalSource {
                 owner: source_owner,
@@ -273,6 +284,16 @@ impl RuntimeEffectHost {
             kind: ObjectKind::EffectInstance,
             object: owner_asset,
         });
+        sources.extend(
+            self.owners[&owner]
+                .sound_ids
+                .keys()
+                .map(|&object| OwnerLocalSource {
+                    owner: site,
+                    kind: ObjectKind::EffectSound,
+                    object,
+                }),
+        );
         for anchor in &effect.anchors {
             sources.push(OwnerLocalSource {
                 owner: site,
@@ -350,8 +371,13 @@ impl RuntimeEffectHost {
         record.program = Some(program);
         record.key = Some(asset.key);
         record.effect = Some(effect.clone());
-        record.audio.volume = effect.audio_volume;
-        record.audio.looping = effect.audio_looping;
+        for sound in effect.sound_objects() {
+            let object = effect_sound_object_id(owner_asset, &sound.id);
+            record.sound_ids.insert(object, sound.id.clone());
+            record
+                .audio
+                .insert(sound.id.clone(), audio::SoundPlayback::new(&sound));
+        }
         for anchor in &effect.anchors {
             record.anchor_ids.insert(
                 effect_anchor_object_id(owner_asset, &anchor.id),
@@ -411,6 +437,7 @@ impl RuntimeEffectHost {
                 ObjectKind::EffectInstance => {
                     record.self_object = Some(*handle);
                 }
+                ObjectKind::EffectSound => record.bind_sound(owner, source.object, *handle)?,
                 ObjectKind::EffectAnchor => {
                     if let Some(id) = record.anchor_ids.get(&source.object).cloned() {
                         record.anchors.insert(*handle, id);
@@ -456,6 +483,7 @@ impl RuntimeEffectHost {
                 ObjectKind::EffectInstance => {
                     record.self_object = Some(*handle);
                 }
+                ObjectKind::EffectSound => record.bind_sound(owner, source.object, *handle)?,
                 ObjectKind::EffectAnchor => {
                     if let Some(id) = record.anchor_ids.get(&source.object).cloned() {
                         record.anchors.insert(*handle, id);
@@ -532,18 +560,18 @@ impl RuntimeEffectHost {
                 builtin_operation_specs()
                     .into_iter()
                     .filter(|spec| {
-                        spec.operation.is_effect_audio()
-                            || matches!(
-                                spec.inputs.first().and_then(|param| param.object_kind),
-                                Some(
-                                    ObjectKind::EffectInstance
-                                        | ObjectKind::EffectAnchor
-                                        | ObjectKind::EffectParticleSystem
-                                        | ObjectKind::EffectEmitter
-                                        | ObjectKind::EffectFireSimulation
-                                        | ObjectKind::EffectFireEmitter
-                                )
+                        matches!(
+                            spec.inputs.first().and_then(|param| param.object_kind),
+                            Some(
+                                ObjectKind::EffectInstance
+                                    | ObjectKind::EffectSound
+                                    | ObjectKind::EffectAnchor
+                                    | ObjectKind::EffectParticleSystem
+                                    | ObjectKind::EffectEmitter
+                                    | ObjectKind::EffectFireSimulation
+                                    | ObjectKind::EffectFireEmitter
                             )
+                        )
                     })
                     .map(|spec| (spec.operation, spec))
                     .collect()
@@ -596,13 +624,8 @@ impl RuntimeEffectHost {
             let Some(effect) = &record.effect else {
                 continue;
             };
-            if record.audio.playing {
-                record.audio.position_seconds += delta_seconds;
-                record.audio.normalize(record.audio_duration);
-                if self.gate == RunState::Paused {
-                    // A debugger step advances the logical clock but not the paused device.
-                    record.audio.generation = record.audio.generation.wrapping_add(1);
-                }
+            for sound in record.audio.values_mut() {
+                sound.advance(delta_seconds, self.gate == RunState::Paused);
             }
             record.absolute_seconds += delta_seconds;
             record.playback.elapsed_seconds += delta_seconds;
@@ -611,7 +634,9 @@ impl RuntimeEffectHost {
             if duration > 0.0 && record.playback.elapsed_seconds >= duration {
                 match effect.play_mode {
                     PlayMode::Once => {
-                        record.audio.stop();
+                        for sound in record.audio.values_mut() {
+                            sound.stop();
+                        }
                         record.playback.elapsed_seconds = duration;
                         record.playback.playing = false;
                         record.playback.completed = true;
@@ -759,20 +784,11 @@ impl RuntimeEffectHost {
         operation: HostOperation,
         arguments: HostValues,
     ) -> Result<HostValues, String> {
+        let (record, target) = self.resolve_target(scope, call, &arguments)?;
         if operation.is_effect_audio() {
-            let record = self.resolve_owner(scope, call)?;
-            if record
-                .effect
-                .as_ref()
-                .is_none_or(|asset| asset.preview_audio.is_none())
-            {
-                return Err("当前特效未绑定声音".into());
-            }
-            record.audio.command(operation, &arguments)?;
-            record.audio.normalize(record.audio_duration);
+            record.sound_command(target, operation, &arguments)?;
             return Ok(HostValues::default());
         }
-        let (record, target) = self.resolve_target(scope, call, &arguments)?;
         match operation {
             HostOperation::EffectPlay => {
                 if record.self_object != Some(target) {

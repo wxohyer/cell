@@ -174,6 +174,7 @@ pub fn diff_effect_assets(before: &EffectAsset, after: &EffectAsset) -> EffectAs
         || before.preview_audio != after.preview_audio
         || before.audio_volume != after.audio_volume
         || before.audio_looping != after.audio_looping
+        || before.sounds != after.sounds
         || before.metadata != after.metadata
         || before.attachment != after.attachment;
 

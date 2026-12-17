@@ -32,6 +32,8 @@ Handle/Resource 是独立类型；Object 字符串不会取得运行引用权限
 Scene/Prefab Library 可声明 targeted `audio.ended`；抽象绑定必须要求 AudioSource，
 事件参数固定为 `serial: Integer` 和 `reason: Text`。其他宿主家族不取得这项能力。
 
+特效使用单独的 `ObjectKind::EffectSound` 绑定。播放、暂停、停止、定位播放、设置音量和设置循环六个命令都要求首个输入为 `target: Handle<EffectSound>`，不能用 `AudioSource` 或资源路径替代。旧版无目标命令的签名仅供打开并替换既有节点，新建或重新配置时请选择 `effect.sound_*`。
+
 独立 Blueprint 的 `InputEvent` 将同一输入绑定的开始、结束声明挂在一个节点上，提供
 `Pressed`、`Released` 和 `Key` 输出。规范宿主名称示例为
 `blueprint.input.pressed.key.a` 和 `blueprint.input.released.mouse.primary`，

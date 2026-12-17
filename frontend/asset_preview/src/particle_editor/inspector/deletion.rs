@@ -31,7 +31,7 @@ impl ParticleInspector {
             return false;
         }
         match self.selected {
-            Global | AudioTrack | CurveFolder | ForceField | ColliderFolder | FluidBaffle(_) => {
+            Global | AudioTrack(_) | CurveFolder | ForceField | ColliderFolder | FluidBaffle(_) => {
                 return false;
             }
             Path(index) if point => return self.delete_path_point(ui, index),
@@ -86,7 +86,7 @@ impl ParticleInspector {
                     *asset = next;
                     Global
                 }
-                Global | AudioTrack | CurveFolder | ForceField | ColliderFolder
+                Global | AudioTrack(_) | CurveFolder | ForceField | ColliderFolder
                 | FluidBaffle(_) => {
                     return Err("该项不可删除".into());
                 }

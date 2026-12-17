@@ -450,10 +450,11 @@ impl BlueprintPaint {
             heading.title.unwrap_or_else(|| {
                 if let blueprint_editor::NodeProperty::HostCall(call) = &node.property
                     && let Some(op) = call.operation
-                    && op.is_effect_audio()
-                    && (node.title.is_empty()
-                        || node.title == node.template.title()
-                        || node.title == op.identifier())
+                    && (op.is_legacy_effect_audio()
+                        || (op.is_effect_audio()
+                            && (node.title.is_empty()
+                                || node.title == node.template.title()
+                                || node.title == op.identifier())))
                 {
                     return crate::blueprint_surface::host_operation_label(op);
                 }

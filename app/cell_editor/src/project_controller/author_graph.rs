@@ -329,6 +329,19 @@ pub(super) fn spatial_local_choices(
                 reference: scene_editor::effect_emitter_ref(asset, &emitter.id),
             });
         }
+        for sound in effect.sound_objects() {
+            choices.push(SpatialLocalChoice {
+                label: format!(
+                    "声音 · {}",
+                    if sound.name.is_empty() {
+                        sound.id.as_str()
+                    } else {
+                        &sound.name
+                    }
+                ),
+                reference: scene_editor::effect_sound_ref(asset, &sound.id),
+            });
+        }
         for system in &effect.systems {
             if system.particles().is_some() {
                 choices.push(SpatialLocalChoice {
@@ -345,9 +358,7 @@ pub(super) fn spatial_local_choices(
                         choices.push(SpatialLocalChoice {
                             label: format!("烟火发射器 · {}", obj.name),
                             reference: scene_editor::effect_fire_emitter_ref(
-                                asset,
-                                &system.id,
-                                &obj.id,
+                                asset, &system.id, &obj.id,
                             ),
                         });
                     }

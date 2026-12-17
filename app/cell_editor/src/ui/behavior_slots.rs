@@ -259,6 +259,7 @@ fn entries(read: &SlotRead) -> Result<Vec<SlotEntry>, String> {
                                 }
                                 "effect_anchor" => candidate.kind.as_str() == "effect.anchor",
                                 "effect_emitter" => candidate.kind.as_str() == "effect.emitter",
+                                "effect_sound" => candidate.kind.as_str() == "effect.sound",
                                 _ => false,
                             })
                             .map(|candidate| (candidate.label.clone(), candidate.reference.clone()))

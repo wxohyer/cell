@@ -105,6 +105,8 @@ Project 准备蓝图环境后，符合组件预算的图在打开时建立带索
 先前直接将 JSON 分块放在角色 1 的工程内作者页不能由 CFXD 解码，当前没有自动迁移。
 见[分页与保存重开测试](tests/effect_paging_benchmark.rs)及[边界回归](tests/effect_paging_benchmark/regressions.rs)。
 
+特效的[声音对象](../../three_d/README.md)与发射器使用相同的本地蓝图绑定。查询中的 `effect.sound` 对象以所属文档和 `effect/sound/{id}` 标识，提供 `effect.sound.id`、`effect.sound.clip`（项目资产 ID）、`effect.sound.volume` 和 `effect.sound.looping`。修改声音槽通过 `effect.replace_document` 提交，创建「获取绑定」使用 `behavior.local_reference_create` 和完整的 `effect_sound_ref`。删除前须先解除蓝图绑定。多个槽可共享同一声音资源，复制时只重映射项目资源与所属文档，不改变槽的本地 ID。
+
 Scene 和 Prefab 可引用同一份包含 `ParticleSystem`、`FireSimulation` 与 `FluidSystem` 的 `.fx`。
 `scene.effect_instantiate` 和 `prefab.effect_instantiate` 在一个命令中创建实体与组件，
 将资源声明的锚点绑定到新实体的 Transform。已有实体使用对应域的 `effect_add`，

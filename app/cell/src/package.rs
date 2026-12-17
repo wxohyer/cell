@@ -321,18 +321,18 @@ pub fn load_with_limits<S: RangeSource>(
                 {
                     return Err("资源实际 codec/类型与 Manifest 不一致".into());
                 }
-                if let cell_3d::asset::AssetData::Effect(effect) = &document.data
-                    && let Some(track) = effect.preview_audio
-                {
-                    let key = ResourceKey {
-                        source_project: record.key.source_project,
-                        asset: track.asset,
-                        revision: track.revision.ok_or("特效音轨缺少确切版本")?,
-                    };
-                    if !record.dependencies.contains(&key) {
-                        return Err("特效音轨缺少匹配的发行声音依赖".into());
+                if let cell_3d::asset::AssetData::Effect(effect) = &document.data {
+                    for track in effect.sound_clips() {
+                        let key = ResourceKey {
+                            source_project: record.key.source_project,
+                            asset: track.asset,
+                            revision: track.revision.ok_or("特效音轨缺少确切版本")?,
+                        };
+                        if !record.dependencies.contains(&key) {
+                            return Err("特效音轨缺少匹配的发行声音依赖".into());
+                        }
+                        effect_audio.insert(key);
                     }
-                    effect_audio.insert(key);
                 }
                 LoadedDomain::Asset
             }

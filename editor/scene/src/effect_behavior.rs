@@ -38,6 +38,14 @@ pub fn effect_emitter_ref(asset: AssetId, id: &LocalId) -> SemanticRef {
     )
 }
 
+pub fn effect_sound_ref(asset: AssetId, id: &LocalId) -> SemanticRef {
+    SemanticRef::document_path(
+        n("effect.sound"),
+        asset.into_raw(),
+        SemanticPath::new(format!("effect/sound/{}", id.as_str())).expect("valid sound path"),
+    )
+}
+
 pub fn effect_particle_system_ref(asset: AssetId, id: &LocalId) -> SemanticRef {
     SemanticRef::document_path(
         n("effect.particle_system"),
@@ -143,13 +151,7 @@ pub(crate) fn local_kind(
     effect
         .validate_behavior_target(target)
         .map_err(|e| invalid(e.to_string()))?;
-    Ok(match target {
-        EffectBehaviorTarget::Anchor { .. } => ObjectKind::EffectAnchor,
-        EffectBehaviorTarget::Emitter { .. } => ObjectKind::EffectEmitter,
-        EffectBehaviorTarget::ParticleSystem { .. } => ObjectKind::EffectParticleSystem,
-        EffectBehaviorTarget::FireSimulation { .. } => ObjectKind::EffectFireSimulation,
-        EffectBehaviorTarget::FireEmitter { .. } => ObjectKind::EffectFireEmitter,
-    })
+    Ok(target.object_kind())
 }
 
 impl BehaviorHost<EffectBehaviorResource, EffectBehaviorTarget> for EffectBehaviorHost<'_> {
@@ -196,6 +198,12 @@ impl BehaviorHost<EffectBehaviorResource, EffectBehaviorTarget> for EffectBehavi
             EffectBehaviorTarget::Emitter {
                 id: emitter.id.clone(),
             }
+        } else if let Some(sound) = self
+            .effect
+            .sound_objects()
+            .find(|sound| effect_sound_ref(asset, &sound.id) == *reference)
+        {
+            EffectBehaviorTarget::Sound { id: sound.id }
         } else if let Some(system) = self.effect.systems.iter().find(|system| {
             system.particles().is_some()
                 && effect_particle_system_ref(asset, &system.id) == *reference
@@ -224,7 +232,7 @@ impl BehaviorHost<EffectBehaviorResource, EffectBehaviorTarget> for EffectBehavi
             }
         } else {
             return Err(invalid(
-                "behavior local target must be a complete current anchor/emitter/system reference in the owning Effect",
+                "behavior local target must be a complete current anchor/emitter/system/sound reference in the owning Effect",
             ));
         };
         self.validate_local(&target)?;

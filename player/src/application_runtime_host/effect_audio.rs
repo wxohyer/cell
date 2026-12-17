@@ -5,6 +5,7 @@ use crate::{
     prepared::{PlayerResourceDirectory, frozen_asset},
     runtime_effect_host::EffectAudioState,
 };
+use cell_3d::asset::LocalId;
 use cell_audio::{
     AudioClip, AudioEngine, AudioSpatialMode, DeviceStatus, OwnerKey, SourceConfig, SourceKey,
 };
@@ -12,7 +13,8 @@ use cell_audio::{
 #[derive(Default)]
 pub(super) struct Tracks {
     muted: bool,
-    voices: BTreeMap<OwnerHandle, Track>,
+    // A clip can be bound to several independently controlled sound objects.
+    voices: BTreeMap<OwnerHandle, BTreeMap<LocalId, Track>>,
     clips: BTreeMap<FrozenResourceRef, ClipEntry>,
 }
 
@@ -58,8 +60,12 @@ impl Tracks {
         directory: &PlayerResourceDirectory,
         scene: &RuntimeSceneHost,
     ) -> Result<(), String> {
-        host.sync_audio(|owner, reference, state| {
-            if let Some(track) = self.voices.get_mut(&owner) {
+        host.sync_audio(|owner, sound, reference, state| {
+            if let Some(track) = self
+                .voices
+                .get_mut(&owner)
+                .and_then(|voices| voices.get_mut(sound))
+            {
                 track.sync(state)?;
                 return Ok(None);
             }
@@ -124,7 +130,10 @@ impl Tracks {
                 let mut output = device.borrow_mut();
                 track.apply(output.engine()?, state)?;
             }
-            self.voices.insert(owner, track);
+            self.voices
+                .entry(owner)
+                .or_default()
+                .insert(sound.clone(), track);
             Ok(Some(duration))
         })
     }

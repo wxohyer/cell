@@ -1023,6 +1023,8 @@
     },
     "effect": {
       "type": "object",
+      "if": { "required": ["preview_audio"] },
+      "then": { "properties": { "sounds": { "maxItems": 15 } } },
       "properties": {
         "collider_bindings": {
           "type": "array",
@@ -1119,12 +1121,36 @@
           "maximum": 4294967295
         },
         "preview_audio": {
-          "description": "Single project sound track triggered by the effect blueprint. Author references follow the current saved sound.",
+          "description": "Optional initial sound slot with reserved local identity audio. A binding does not trigger playback.",
           "$ref": "#/$defs/assetRef",
           "properties": { "revision": { "type": "null" } }
         },
         "audio_volume": { "type": "number", "minimum": 0, "maximum": 1, "default": 1 },
         "audio_looping": { "type": "boolean", "default": false },
+        "sounds": {
+          "description": "Owner-local sound objects. Stable IDs are unique; multiple slots may refer to one source.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "clip", "name", "volume", "looping"],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/localId",
+                "pattern": "^[^/]+$",
+                "not": { "enum": ["audio", ".", ".."] }
+              },
+              "clip": {
+                "$ref": "#/$defs/assetRef",
+                "properties": { "revision": { "type": "null" } }
+              },
+              "name": { "$ref": "#/$defs/displayName" },
+              "volume": { "type": "number", "minimum": 0, "maximum": 1 },
+              "looping": { "type": "boolean" }
+            }
+          }
+        },
         "wind": {
           "type": "array",
           "minItems": 3,

@@ -35,8 +35,13 @@ fn double_mount_with_cue(with_cue: bool) -> Arc<PreparedPlayerInput> {
             asset: sound.asset,
             revision: Some(sound.revision),
         });
-        effect.audio_volume = 0.6;
-        effect.audio_looping = true;
+        effect.sounds.push(cell_3d::effects::EffectSound {
+            id: LocalId::new("cue").unwrap(),
+            name: "Timeline cue".into(),
+            clip: effect.preview_audio.unwrap(),
+            volume: 0.6,
+            looping: true,
+        });
     }
     let (version, effect) = source.effects.first_key_value().unwrap();
     let (version, effect) = (*version, effect.clone());
@@ -192,21 +197,36 @@ fn double_mount_with_cue(with_cue: bool) -> Arc<PreparedPlayerInput> {
         .connect("fade", "scale", "size", "size_multiplier")
         .unwrap();
     graph.connect("color", "out", "tint", "tint").unwrap();
+    let sound_binding = ids.generate();
     if with_cue {
-        let operation = HostOperation::EffectPlayAudio;
+        let operation = HostOperation::EffectSoundPlay;
+        program.required_bindings.insert(
+            sound_binding,
+            CompiledBindingRequirement::Local {
+                object_kind: ObjectKind::EffectSound,
+            },
+        );
         program.required_specs.extend(
             builtin_operation_specs()
                 .into_iter()
                 .filter(|s| s.operation == operation),
         );
         graph.add_node(Node::new(
+            "sound",
+            NodeKind::GetBinding {
+                binding: sound_binding,
+                ty: ValueType::Handle,
+            },
+        ));
+        graph.add_node(Node::new(
             "cue",
             NodeKind::HostCommand {
                 operation,
-                inputs: BTreeMap::new(),
+                inputs: BTreeMap::from([("target".into(), ValueType::Handle)]),
                 outputs: BTreeMap::new(),
             },
         ));
+        graph.connect("sound", "out", "cue", "target").unwrap();
         graph.connect_execution("fade", "finished", "cue").unwrap();
     }
     let id = ids.generate();
@@ -222,7 +242,7 @@ fn double_mount_with_cue(with_cue: bool) -> Arc<PreparedPlayerInput> {
         },
     );
     program.startup.push(entry);
-    let plan = InstanceBindingPlan {
+    let mut plan = InstanceBindingPlan {
         binding_owner,
         endpoint_source: fx_ref,
         definition_source,
@@ -241,6 +261,16 @@ fn double_mount_with_cue(with_cue: bool) -> Arc<PreparedPlayerInput> {
         variable_bindings: Default::default(),
         imports: Default::default(),
     };
+    if with_cue {
+        plan.bindings.insert(
+            sound_binding,
+            ResolvedBinding::Local(OwnerLocalSource {
+                owner: binding_owner,
+                kind: ObjectKind::EffectSound,
+                object: effect_sound_object_id(fx.asset.into_raw(), &effect.sounds[0].id),
+            }),
+        );
+    }
     let mut input = PreparedPlayerInput {
         published_content_id: None,
         installation: None,
@@ -518,8 +548,13 @@ fn effect_audio_timeline_cue_drives_silent_bake_and_wraps_at_clip_duration() {
         )
         .unwrap();
         driver.end_frame();
-        assert_eq!(host.effect_host.audio_states().count(), 2);
-        for (_, _, state) in host.effect_host.audio_states() {
+        assert_eq!(host.effect_host.audio_states().count(), 4);
+        for (_, id, _, state) in host.effect_host.audio_states() {
+            if id.as_str() == "audio" {
+                assert_eq!(state, EffectAudioState::default());
+                continue;
+            }
+            assert_eq!(id.as_str(), "cue");
             assert_eq!(state.playing, ms == 110 || ms == 25);
             assert_eq!(state.volume, 0.6);
             assert!(state.looping);
@@ -533,9 +568,14 @@ fn effect_audio_timeline_cue_drives_silent_bake_and_wraps_at_clip_duration() {
     }
     run.pause().unwrap();
     host.synchronize_gate(run.observe().state).unwrap();
-    let (owner, _, held) = host.effect_host.audio_states().next().unwrap();
+    let id = LocalId::new("cue").unwrap();
+    let (owner, _, _, held) = host
+        .effect_host
+        .audio_states()
+        .find(|(_, key, _, _)| **key == id)
+        .unwrap();
     assert!(!host.effect_host.advance(run.session_mut(), 0.1).unwrap());
-    assert_eq!(host.effect_host.audio_state(owner), Some(held));
+    assert_eq!(host.effect_host.audio_state(owner, &id), Some(held));
     assert!(
         host.effect_host
             .step_frame_while_paused(run.session_mut(), 0.003)
@@ -543,7 +583,7 @@ fn effect_audio_timeline_cue_drives_silent_bake_and_wraps_at_clip_duration() {
     );
     run.resume().unwrap();
     host.synchronize_gate(run.observe().state).unwrap();
-    let stepped = host.effect_host.audio_state(owner).unwrap();
+    let stepped = host.effect_host.audio_state(owner, &id).unwrap();
     assert!((stepped.position_seconds - 0.008).abs() < 1e-8);
     assert_ne!(stepped.generation, held.generation);
     assert!(
@@ -561,7 +601,7 @@ fn effect_audio_timeline_cue_drives_silent_bake_and_wraps_at_clip_duration() {
 #[test]
 fn effect_audio_commands_are_scoped_and_follow_each_playhead() {
     use HostOperation::*;
-    let input = double_mount();
+    let input = double_mount_with_cue(true);
     let ui = crate::ui::host::RuntimeUiHost::new(
         input.clone(),
         eui::WidgetFactoryRegistry::default(),
@@ -591,60 +631,98 @@ fn effect_audio_commands_are_scoped_and_follow_each_playhead() {
         fx.command(&scope, &call, EffectPlayAudio, HostValues::new())
             .is_err()
     );
-    let source = cell_3d::asset::AssetRef {
-        asset: SystemIdGenerator.generate(),
-        revision: None,
+    assert!(fx.operation_spec(EffectPlayAudio).is_none());
+    assert!(
+        fx.command(&scope, &call, EffectSoundPlay, HostValues::new())
+            .is_err()
+    );
+    let audio = LocalId::new("audio").unwrap();
+    let cue = LocalId::new("cue").unwrap();
+    let handle = |record: &EffectOwnerRecord, id: &LocalId| {
+        *record
+            .sound_handles
+            .iter()
+            .find(|(_, key)| *key == id)
+            .unwrap()
+            .0
     };
-    for record in fx.owners.values_mut() {
-        Arc::make_mut(record.effect.as_mut().unwrap()).preview_audio = Some(source);
+    let primary = handle(&fx.owners[&owner], &audio);
+    let second = handle(&fx.owners[&owner], &cue);
+    let foreign = handle(fx.owners.values().nth(1).unwrap(), &audio);
+    let args = |target| {
+        HostValues::from([(
+            "target".into(),
+            Value::Handle(RuntimeHandle::Object(target)),
+        )])
+    };
+    let mut stale = primary;
+    stale.generation += 1;
+    for invalid in [foreign, stale, fx.owners[&owner].self_object.unwrap()] {
+        assert!(
+            fx.command(&scope, &call, EffectSoundPlay, args(invalid))
+                .is_err()
+        );
     }
+    assert!(
+        fx.command(&scope, &call, EffectPlayAudio, args(primary))
+            .is_err()
+    );
     let send = |fx: &mut RuntimeEffectHost, op, value: Option<Value>| {
         assert!(fx.operation_spec(op).is_some());
-        fx.command(
-            &scope,
-            &call,
-            op,
-            value.into_iter().map(|v| ("value".into(), v)).collect(),
-        )
+        let mut arguments = args(primary);
+        if let Some(value) = value {
+            arguments.insert("value".into(), value);
+        }
+        fx.command(&scope, &call, op, arguments)
     };
-    send(fx, EffectPlayAudio, None).unwrap();
+    let sample = |fx: &RuntimeEffectHost| fx.audio_state(owner, &audio).unwrap();
+    send(fx, EffectSoundPlay, None).unwrap();
     fx.advance_clocks(0.01);
-    assert_eq!(fx.audio_states().count(), 2);
-    assert_eq!(fx.audio_states().filter(|(_, _, s)| s.playing).count(), 1);
-    send(fx, EffectPauseAudio, None).unwrap();
+    assert_eq!(fx.audio_states().count(), 4);
+    assert_eq!(
+        fx.audio_states().filter(|(_, _, _, s)| s.playing).count(),
+        1
+    );
+    fx.command(&scope, &call, EffectSoundPlay, args(second))
+        .unwrap();
+    send(fx, EffectSoundPause, None).unwrap();
     fx.advance_clocks(0.01);
-    assert!(fx.audio_state(owner).unwrap().paused);
-    send(fx, EffectPlayAudio, None).unwrap();
-    assert_eq!(fx.audio_state(owner).unwrap().position_seconds, 0.01);
-    send(fx, EffectPlayAudio, None).unwrap();
-    assert_eq!(fx.audio_state(owner).unwrap().position_seconds, 0.);
-    send(fx, EffectStopAudio, None).unwrap();
-    send(fx, EffectSeekAudio, Some(Value::Float(1.5))).unwrap();
-    send(fx, EffectSetAudioVolume, Some(Value::Float(0.25))).unwrap();
-    send(fx, EffectSetAudioLooping, Some(Value::Bool(true))).unwrap();
-    let state = fx.audio_state(owner).unwrap();
+    let other = fx.audio_state(owner, &cue).unwrap();
+    assert!(other.playing && other.looping);
+    assert_eq!((other.position_seconds, other.volume), (0.01, 0.6));
+    assert!(sample(fx).paused);
+    send(fx, EffectSoundPlay, None).unwrap();
+    assert_eq!(sample(fx).position_seconds, 0.01);
+    send(fx, EffectSoundPlay, None).unwrap();
+    assert_eq!(sample(fx).position_seconds, 0.);
+    send(fx, EffectSoundStop, None).unwrap();
+    send(fx, EffectSoundSeek, Some(Value::Float(1.5))).unwrap();
+    send(fx, EffectSoundSetVolume, Some(Value::Float(0.25))).unwrap();
+    send(fx, EffectSoundSetLooping, Some(Value::Bool(true))).unwrap();
+    assert_eq!(fx.audio_state(owner, &cue), Some(other));
+    let state = sample(fx);
     assert!(state.playing && state.looping);
     assert_eq!((state.position_seconds, state.volume), (1.5, 0.25));
     for (op, v) in [
-        (EffectSeekAudio, -1.),
-        (EffectSeekAudio, f64::INFINITY),
-        (EffectSetAudioVolume, 1.2),
-        (EffectSetAudioVolume, f64::NAN),
+        (EffectSoundSeek, -1.),
+        (EffectSoundSeek, f64::INFINITY),
+        (EffectSoundSetVolume, 1.2),
+        (EffectSoundSetVolume, f64::NAN),
     ] {
         assert!(send(fx, op, Some(Value::Float(v))).is_err());
-        assert_eq!(fx.audio_state(owner), Some(state));
+        assert_eq!(sample(fx), state);
     }
     let mut wrong_call = call.clone();
     wrong_call.invocation = SystemIdGenerator.generate();
     assert!(
-        fx.command(&scope, &wrong_call, EffectStopAudio, HostValues::new())
+        fx.command(&scope, &wrong_call, EffectSoundStop, args(primary))
             .is_err()
     );
-    assert_eq!(fx.audio_state(owner), Some(state));
+    assert_eq!(sample(fx), state);
 
     // Once the clip length is known, switching off looping finishes the current lap.
-    fx.sync_audio(|_, _, _| Ok(Some(1.))).unwrap();
-    assert_eq!(fx.audio_state(owner).unwrap().position_seconds, 0.5);
+    fx.sync_audio(|_, _, _, _| Ok(Some(1.))).unwrap();
+    assert_eq!(sample(fx).position_seconds, 0.5);
     let target = fx.owners[&owner].self_object.unwrap();
     let effect = |fx: &mut RuntimeEffectHost, op| {
         fx.command(
@@ -660,23 +738,27 @@ fn effect_audio_commands_are_scoped_and_follow_each_playhead() {
     };
     effect(fx, EffectPause);
     fx.advance_clocks(0.25);
-    assert!(fx.audio_state(owner).unwrap().paused);
+    assert!(sample(fx).paused);
+    assert!(fx.audio_state(owner, &cue).unwrap().paused);
     effect(fx, EffectPlay);
-    assert_eq!(fx.audio_state(owner).unwrap().position_seconds, 0.5);
-    send(fx, EffectSetAudioLooping, Some(Value::Bool(false))).unwrap();
+    assert_eq!(sample(fx).position_seconds, 0.5);
+    send(fx, EffectSoundSetLooping, Some(Value::Bool(false))).unwrap();
     fx.advance_clocks(0.5);
-    assert!(!fx.audio_state(owner).unwrap().playing);
-    send(fx, EffectSetAudioLooping, Some(Value::Bool(true))).unwrap();
-    assert!(!fx.audio_state(owner).unwrap().playing);
-    send(fx, EffectSeekAudio, Some(Value::Float(3.25))).unwrap();
-    assert_eq!(fx.audio_state(owner).unwrap().position_seconds, 0.25);
-    send(fx, EffectStopAudio, None).unwrap();
-    let state = fx.audio_state(owner).unwrap();
+    assert!(!sample(fx).playing);
+    send(fx, EffectSoundSetLooping, Some(Value::Bool(true))).unwrap();
+    assert!(!sample(fx).playing);
+    send(fx, EffectSoundSeek, Some(Value::Float(3.25))).unwrap();
+    assert_eq!(sample(fx).position_seconds, 0.25);
+    send(fx, EffectSoundStop, None).unwrap();
+    let state = sample(fx);
     assert!(!state.playing && !state.paused);
     assert_eq!(state.position_seconds, 0.);
-    send(fx, EffectPlayAudio, None).unwrap();
+    assert!(fx.audio_state(owner, &cue).unwrap().playing);
+    send(fx, EffectSoundPlay, None).unwrap();
     effect(fx, EffectRestart);
-    let reset = fx.audio_state(owner).unwrap();
+    let reset = sample(fx);
+    let other = fx.audio_state(owner, &cue).unwrap();
+    assert!(!other.playing && other.looping && other.volume == 0.6);
     assert!(!reset.playing && !reset.paused);
     let asset = fx.owners[&owner].effect.as_ref().unwrap();
     assert_eq!(

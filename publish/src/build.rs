@@ -947,19 +947,19 @@ async fn publish_3d(
     }
     // Public compiled inputs can supply a stale reference list. An unrelated
     // audio in the same closure must not substitute for the Effect's own edge.
-    if let cell_3d::asset::AssetData::Effect(effect) = &original.data
-        && let Some(track) = effect.preview_audio
-    {
-        let target = &input.assets[&resolve_reference(input, track.asset, track.revision)?];
-        if target.kind != AssetKind::Audio
-            || target.bytes.is_empty()
-            || !asset.references.iter().any(|reference| {
-                reference.asset == track.asset
-                    && reference.pinned_revision == track.revision
-                    && reference.expected_kind == Some(AssetKind::Audio)
-            })
-        {
-            return Err("effect soundtrack lacks its matching saved Audio dependency".into());
+    if let cell_3d::asset::AssetData::Effect(effect) = &original.data {
+        for track in effect.sound_clips() {
+            let target = &input.assets[&resolve_reference(input, track.asset, track.revision)?];
+            if target.kind != AssetKind::Audio
+                || target.bytes.is_empty()
+                || !asset.references.iter().any(|reference| {
+                    reference.asset == track.asset
+                        && reference.pinned_revision == track.revision
+                        && reference.expected_kind == Some(AssetKind::Audio)
+                })
+            {
+                return Err("effect soundtrack lacks its matching saved Audio dependency".into());
+            }
         }
     }
     let document = original

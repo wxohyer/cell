@@ -264,7 +264,10 @@ impl AudioPreview {
                 engine.set_listener_enabled(true);
                 let _ = engine.set_listener(listener);
             }
-            finished = engine.poll_events().iter().any(|event| event.key == key);
+            // The effect mixer drains this queue once for all concurrent objects.
+            if !matches!(version, Version::Effect(_)) {
+                finished = engine.poll_events().iter().any(|event| event.key == key);
+            }
         }
         let soundtrack = matches!(self.target, Some((Version::Effect(_), _, _)));
         if soundtrack && (finished || start_error.is_some()) {
@@ -291,6 +294,15 @@ impl AudioPreview {
                 .existing()
                 .is_some_and(|engine| engine.is_playing(key))
         })
+    }
+    pub(crate) fn effect_finished(&mut self, device: &SharedAudioDevice, ended: SourceKey) {
+        if matches!(self.target, Some((Version::Effect(_), _, key)) if key == ended) {
+            self.timeline.finished();
+            self.retire(device);
+        }
+    }
+    pub(crate) fn active(&self) -> bool {
+        self.target.is_some()
     }
     pub(crate) fn component(&self) -> Option<SceneComponentId> {
         match self.target?.0 {

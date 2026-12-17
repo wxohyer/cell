@@ -72,10 +72,6 @@ pub enum BlueprintEditKind {
         interface: SemanticRef,
         position: Vec2,
     },
-    CreateHostCall {
-        operation: blueprint::HostOperation,
-        position: Vec2,
-    },
     CreateVariableAccess {
         template: NodeTemplate,
         variable: SemanticRef,
@@ -405,27 +401,6 @@ impl BlueprintAuthorPlan {
                     "blueprint.library_call_create",
                     "创建函数库节点",
                 )
-            }
-            BlueprintEditKind::CreateHostCall {
-                operation,
-                position,
-            } => {
-                if !position_valid(position) || document.nodes.len() >= 4096 {
-                    return Err(invalid("节点位置无效或已超过节点预算"));
-                }
-                arguments.insert(
-                    name("behavior.operation"),
-                    SemanticValue::Text(operation.identifier().into()),
-                );
-                arguments.insert(
-                    name("blueprint.position_x"),
-                    SemanticValue::Number(position.x.into()),
-                );
-                arguments.insert(
-                    name("blueprint.position_y"),
-                    SemanticValue::Number(position.y.into()),
-                );
-                (graph_ref(), "behavior.host_node_create", "创建宿主节点")
             }
             create @ (BlueprintEditKind::Create { template, position }
             | BlueprintEditKind::CreateConnected {

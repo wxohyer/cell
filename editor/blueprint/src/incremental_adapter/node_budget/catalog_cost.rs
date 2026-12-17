@@ -52,25 +52,6 @@ fn type_label_bytes(ty: HostValueTypeView<'_>) -> Result<u64, ProjectCommandErro
     )
     .len() as u64)
 }
-fn object_kind_label(kind: blueprint::ObjectKind) -> &'static str {
-    use blueprint::ObjectKind::*;
-    match kind {
-        UiInstance => "ui_instance",
-        UiWidget => "ui_widget",
-        SceneInstance => "scene_instance",
-        PrefabInstance => "prefab_instance",
-        Entity => "entity",
-        Component => "component",
-        Animator => "animator",
-        AudioSource => "audio_source",
-        EffectInstance => "effect_instance",
-        EffectAnchor => "effect_anchor",
-        EffectEmitter => "effect_emitter",
-        EffectParticleSystem => "effect_particle_system",
-        EffectFireSimulation => "effect_fire_simulation",
-        EffectFireEmitter => "effect_fire_emitter",
-    }
-}
 /// The callback is the existing opening budget. Both declaration and inventory
 /// metadata visits are paid before inspecting fields; only numeric data survives.
 pub(super) fn build(
@@ -154,7 +135,7 @@ pub(super) fn build(
                         self.shape.string_bytes = sum(&[
                             self.shape.string_bytes,
                             "blueprint.object_kind".len() as u64,
-                            object_kind_label(kind).len() as u64,
+                            kind.identifier().len() as u64,
                         ])?;
                     }
                 }

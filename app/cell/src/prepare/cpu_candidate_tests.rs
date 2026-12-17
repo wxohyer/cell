@@ -324,7 +324,7 @@ fn effect_audio_requires_its_own_exact_edge_and_shares_the_verified_source() {
     );
     let scene = SceneRuntimeData::from_scene(&scene, &BTreeMap::new()).unwrap();
     manifest.resources[0].dependencies.push(fx.clone());
-    let encode = |track: AssetRef, dependencies: Vec<ResourceKey>| {
+    let encode = |track: AssetRef, additional: Option<AssetRef>, dependencies: Vec<ResourceKey>| {
         let mut manifest = manifest.clone();
         let mut chunks = vec![chunk(
             "scene",
@@ -364,6 +364,15 @@ fn effect_audio_requires_its_own_exact_edge_and_shares_the_verified_source() {
         ]);
         let mut definition = ParticlePreset::Fountain.build("Soundtrack");
         definition.preview_audio = Some(track);
+        if let Some(clip) = additional {
+            definition.sounds.push(cell_3d::effects::EffectSound {
+                id: LocalId::new("voice").unwrap(),
+                name: "讲解".into(),
+                clip,
+                volume: 0.25,
+                looping: true,
+            });
+        }
         chunks.push(chunk(
             "fx",
             ChunkRole::RuntimeDescriptor,
@@ -402,26 +411,38 @@ fn effect_audio_requires_its_own_exact_edge_and_shares_the_verified_source() {
         ),
     ] {
         assert!(
-            open(&encode(track, edges))
+            open(&encode(track, None, edges))
                 .err()
                 .unwrap()
                 .contains("特效音轨")
         );
     }
-    let bytes = encode(exact, vec![sound.clone()]);
+    let second = AssetRef {
+        asset: other.asset,
+        revision: Some(other.revision),
+    };
+    assert!(
+        open(&encode(exact, Some(second), vec![sound.clone()]))
+            .err()
+            .unwrap()
+            .contains("特效音轨")
+    );
+    let bytes = encode(exact, Some(second), vec![sound.clone(), other.clone()]);
     let loaded = open(&bytes).unwrap();
     let prepared = pollster::block_on(
         loaded.prepare_player(&eui::WidgetFactoryRegistry::new(), Default::default()),
     )
     .unwrap();
     assert_eq!(prepared.effects[&asset_key(&fx)].preview_audio, Some(exact));
+    assert_eq!(prepared.effects[&asset_key(&fx)].sounds[0].clip, second);
     assert!(!prepared.frozen.floating.contains_key(&sound.asset));
     let Some(EncodedAudio::Shared(bytes)) = &prepared.frozen.assets[&asset_key(&sound)].audio
     else {
         panic!("missing shared effect audio")
     };
     let scene = &prepared.scenes[&prepared.frozen.root].source;
-    assert_eq!(scene.audios.len(), 1);
+    assert_eq!(scene.audios.len(), 2);
+    assert_eq!(scene.audios[&version(&other)].as_ref(), b"other");
     assert!(Arc::ptr_eq(&scene.audios[&version(&sound)], bytes));
     assert!(Arc::ptr_eq(
         loaded.resources[&sound].raw_source.as_ref().unwrap(),

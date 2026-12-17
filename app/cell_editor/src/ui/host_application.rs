@@ -230,7 +230,7 @@ impl EuiApplication for CellEditor {
     }
     fn suspended_ui_window_focus(&mut self, focused: bool) {
         if !focused {
-            self.audio_preview.stop_effect(&self.audio_device);
+            self.effect_audio.stop(&self.audio_device);
         }
         self.declarative
             .runtime_mut()
@@ -614,7 +614,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn gpu_surface_unavailable(&mut self) {
-        self.audio_preview.stop_effect(&self.audio_device);
+        self.effect_audio.stop(&self.audio_device);
         self.editor_documents.suspend_fire_presentation();
         self.asset_thumbnail_host.suspend_background_work();
         #[cfg(feature = "pathtrace")]

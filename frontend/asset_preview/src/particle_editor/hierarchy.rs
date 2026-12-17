@@ -32,7 +32,7 @@ pub enum ParticleSelection {
     Global,
     ForceField,
     Force(usize),
-    AudioTrack,
+    AudioTrack(LocalId),
     CurveFolder,
     ColliderFolder,
     Collider(usize),
@@ -59,7 +59,7 @@ impl ParticleSelection {
     pub fn key(&self, asset: &EffectAsset) -> String {
         match *self {
             Self::Global => "global".into(),
-            Self::AudioTrack => "audio:track".into(),
+            Self::AudioTrack(ref id) => format!("audio:{}", id.as_str()),
             Self::Force(i) => asset.force_fields.get(i).map_or_else(
                 || "global".into(),
                 |f| format!("force:{}", f.object.id.as_str()),
@@ -115,9 +115,6 @@ impl ParticleSelection {
     }
 
     pub fn from_key(key: &str, asset: &EffectAsset) -> Option<Self> {
-        if key == "audio:track" {
-            return asset.preview_audio.map(|_| Self::AudioTrack);
-        }
         if key == "field:wind" {
             return Some(Self::ForceField);
         }
@@ -132,6 +129,9 @@ impl ParticleSelection {
         }
         let (kind, id) = key.split_once(':')?;
         match kind {
+            "audio" => asset
+                .sound(&LocalId::new(id).ok()?)
+                .map(|sound| Self::AudioTrack(sound.id)),
             "collider" => asset
                 .colliders
                 .iter()
@@ -198,7 +198,7 @@ impl ParticleSelection {
             Self::Global | Self::CurveFolder | Self::ColliderFolder | Self::ForceField => {
                 self.clone()
             }
-            Self::AudioTrack if asset.preview_audio.is_some() => self.clone(),
+            Self::AudioTrack(ref id) if asset.sound(id).is_some() => self.clone(),
             Self::Collider(i) if i < asset.colliders.len() => self.clone(),
             Self::Force(i) if i < asset.force_fields.len() => self.clone(),
             Self::System(i) if i < asset.systems.len() => Self::System(i),
@@ -286,7 +286,7 @@ impl ParticleVisibilityFilter {
         self.solo
             && match *selected {
                 ParticleSelection::Global
-                | ParticleSelection::AudioTrack
+                | ParticleSelection::AudioTrack(_)
                 | ParticleSelection::CurveFolder
                 | ParticleSelection::ColliderFolder
                 | ParticleSelection::ForceField => false,
@@ -385,7 +385,7 @@ impl ParticleVisibilityFilter {
                 .get(i)
                 .is_some_and(|f| active || (!solo && f.object.enabled)),
             Anchor(i) => i < asset.anchors.len() && (!solo || active),
-            Global | AudioTrack | CurveFolder | ColliderFolder | ForceField => !solo,
+            Global | AudioTrack(_) | CurveFolder | ColliderFolder | ForceField => !solo,
         }
     }
 
@@ -543,7 +543,8 @@ impl ParticleVisibilityFilter {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParticleHierarchyAction {
-    ClearAudio,
+    ClearAudio(LocalId),
+    JumpToBlueprint(ParticleSelection),
     AddSystem(SystemTemplate),
     ToggleIgnition(usize),
     ToggleBricks(usize),
@@ -577,7 +578,7 @@ struct EffectDragState {
     active: bool,
 }
 
-/// 包装特效层级树，支持将可控节点（粒子系统/发射器/烟火模拟/烟火发射器/锚点）直接拖入右侧内嵌蓝图画布。
+/// 包装特效层级树，支持将可控节点（含声音对象）直接拖入右侧内嵌蓝图画布。
 struct EffectHierarchyDragHost {
     id: WidgetId,
     bounds: math::Rect,
@@ -626,6 +627,7 @@ impl EffectHierarchyDragHost {
             || key.starts_with("emitter:")
             || key.starts_with("object:")
             || key.starts_with("anchor:")
+            || key.starts_with("audio:")
             || key.starts_with("resource:")
     }
 
@@ -828,7 +830,7 @@ pub enum FireObjectType {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct HierarchySnapshotKey {
-    has_audio: bool,
+    sounds: Vec<(LocalId, String)>,
     name: String,
     systems: Vec<TreeSystem>,
     paths: Vec<(
@@ -890,6 +892,7 @@ pub struct ParticleHierarchyPanel {
     fire_warmup: WidgetId,
     fire_index: Option<usize>,
     query: String,
+    primary_audio_name: Option<String>,
     last_key: Option<HierarchySnapshotKey>,
 }
 
@@ -1137,6 +1140,7 @@ impl ParticleHierarchyPanel {
                 fire_warmup,
                 fire_index: None,
                 query: String::new(),
+                primary_audio_name: None,
                 last_key: None,
             },
         )
@@ -1237,6 +1241,14 @@ impl ParticleHierarchyPanel {
         self.query = query;
     }
 
+    /// The original slot has no stored label; only the host can resolve its authorized clip name.
+    pub fn set_primary_audio_name(&mut self, name: Option<&str>) {
+        let name = name.filter(|s| !s.is_empty());
+        if self.primary_audio_name.as_deref() != name {
+            self.primary_audio_name = name.map(str::to_owned);
+        }
+    }
+
     pub fn sync(
         &mut self,
         scene: &mut UiScene,
@@ -1283,7 +1295,20 @@ impl ParticleHierarchyPanel {
             .iter()
             .any(|r| r.kind == ResourceKind::Texture);
         let key = HierarchySnapshotKey {
-            has_audio: asset.preview_audio.is_some(),
+            sounds: asset
+                .sound_objects()
+                .map(|sound| {
+                    let name = if sound.id.as_str() == cell_3d::effects::DEFAULT_SOUND_ID {
+                        self.primary_audio_name
+                            .as_deref()
+                            .unwrap_or("音轨")
+                            .to_owned()
+                    } else {
+                        sound.name
+                    };
+                    (sound.id, name)
+                })
+                .collect(),
             name: asset.name.clone(),
             labels: asset
                 .emitters()
@@ -1399,7 +1424,14 @@ impl ParticleHierarchyPanel {
         if !writable {
             self.dismiss_context(scene);
         }
-        let roots = build_tree_nodes(self.tree, asset, selected, visibility, &self.query);
+        let roots = build_tree_nodes(
+            self.tree,
+            asset,
+            selected,
+            visibility,
+            &self.query,
+            &key.sounds,
+        );
         let selected_key = selected.key(asset);
         scene.with_widget_mut_preserving_structure(self.tree, |w| {
             if let Some(tree) = w.as_any_mut().downcast_mut::<TreeView>() {
@@ -1636,6 +1668,7 @@ fn build_tree_nodes(
     selected: &ParticleSelection,
     visibility: &ParticleVisibilityFilter,
     query: &str,
+    sounds: &[(LocalId, String)],
 ) -> Vec<TreeNode> {
     let q = query.trim().to_lowercase();
     let matches = |label: &str| q.is_empty() || label.to_lowercase().contains(&q);
@@ -2044,25 +2077,25 @@ fn build_tree_nodes(
             .with_icon_beside_toggle(icon("cell/navigation/folder")),
         );
     }
-    if matches("资源槽") || matches("声音") || (asset.preview_audio.is_some() && matches("音轨"))
-    {
-        let tracks = asset
-            .preview_audio
-            .map(|_| {
-                leaf(
-                    ParticleSelection::AudioTrack.key(asset),
-                    "音轨",
-                    "cell/resources/audio",
-                )
-            })
-            .into_iter()
-            .collect::<Vec<_>>();
+    let show_sounds = matches("资源槽") || matches("声音") || matches("音轨");
+    let tracks = sounds
+        .iter()
+        .filter(|(id, name)| show_sounds || matches(name) || matches(id.as_str()))
+        .map(|(id, name)| {
+            leaf(
+                ParticleSelection::AudioTrack(id.clone()).key(asset),
+                name,
+                "cell/resources/audio",
+            )
+        })
+        .collect::<Vec<_>>();
+    if show_sounds || !tracks.is_empty() {
         folders.push(
             group_node(
                 owner,
                 "group:audio",
                 "声音",
-                format!("{}/1", tracks.len()),
+                format!("{}/{}", tracks.len(), cell_3d::effects::MAX_EFFECT_SOUNDS),
                 tracks,
             )
             .with_icon_beside_toggle(icon("cell/navigation/folder")),
@@ -2199,6 +2232,7 @@ mod layout_tests {
             &ParticleSelection::Global,
             &Default::default(),
             "",
+            &[],
         );
         let fields = roots.iter().find(|node| node.key == "field:wind").unwrap();
         assert!(
@@ -2330,7 +2364,7 @@ mod layout_tests {
         for item in &items {
             let key = item.key(&asset);
             let row = |filter: &ParticleVisibilityFilter| {
-                build_tree_nodes(owner, &asset, item, filter, "")
+                build_tree_nodes(owner, &asset, item, filter, "", &[])
                     .into_iter()
                     .find(|r| r.key == "group:resources")
                     .unwrap()
@@ -2503,7 +2537,7 @@ mod layout_tests {
         for (index, query, expected) in [(0, "盒体", COLLIDER_BOX), (1, "球体", COLLIDER_SPHERE)]
         {
             let selected = ParticleSelection::Collider(index);
-            let roots = build_tree_nodes(owner, &asset, &selected, &Default::default(), query);
+            let roots = build_tree_nodes(owner, &asset, &selected, &Default::default(), query, &[]);
             let resources = roots
                 .iter()
                 .find(|row| row.key == "group:resources")
@@ -2543,6 +2577,7 @@ mod layout_tests {
             &ParticleSelection::Global,
             &Default::default(),
             "",
+            &[],
         );
         let resources = roots.iter().find(|n| n.key == "group:resources").unwrap();
         let paths = resources
@@ -2566,7 +2601,12 @@ mod layout_tests {
     fn hierarchy_drag_releases_on_captured_host_once_and_cancels_outside() {
         let mut tree = TreeView::new();
         let tree_id = tree.id();
-        let keys = ["emitter:emitter_1", "resource:soft_particle"];
+        let keys = [
+            "emitter:emitter_1",
+            "resource:soft_particle",
+            "audio:audio",
+            "audio:chime",
+        ];
         tree.set_roots(keys.map(|key| TreeNode::new(key).with_key(key)).into());
         let pending = Default::default();
         let mut host =
@@ -2660,6 +2700,7 @@ mod layout_tests {
                 &ParticleSelection::Global,
                 &ParticleVisibilityFilter::default(),
                 name,
+                &[],
             );
             let [row] = rows.as_slice() else {
                 panic!("expected one matching system");
@@ -2710,6 +2751,7 @@ mod layout_tests {
             &ParticleSelection::Global,
             &ParticleVisibilityFilter::default(),
             "碰撞体",
+            &[],
         );
         // Searching for 碰撞体 also matches the independent resources folder.
         let resources = rows

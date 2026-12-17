@@ -83,6 +83,7 @@ fn default_effect_document() -> AssetDocument {
         preview_audio: None,
         audio_volume: 1.0,
         audio_looping: false,
+        sounds: Vec::new(),
         systems: vec![EffectSystem::initial_particles(vec![Emitter {
             display_name: None,
             collision: ParticleCollision::default(),
@@ -160,6 +161,7 @@ fn effect_shell(effect: &EffectAsset) -> EffectAsset {
         preview_audio: effect.preview_audio,
         audio_volume: effect.audio_volume,
         audio_looping: effect.audio_looping,
+        sounds: effect.sounds.clone(),
         resources: effect.resources.clone(),
         anchors: effect.anchors.clone(),
         paths: effect.paths.clone(),
@@ -340,23 +342,10 @@ fn effect_references(document: &AssetDocument) -> Vec<ProjectDomainAssetReferenc
 }
 
 fn validate_author_effect(effect: &EffectAsset) -> Result<(), ProjectCommandError> {
-    if effect
-        .preview_audio
-        .is_some_and(|audio| audio.revision.is_some())
-    {
+    if effect.sound_clips().any(|audio| audio.revision.is_some()) {
         return Err(invalid("Effect 作者音轨必须跟随项目声音资源"));
     }
     effect.validate_committed().map_err(invalid)
-}
-
-fn preview_audio_reference(effect: &EffectAsset) -> Option<ProjectDomainAssetReference> {
-    effect
-        .preview_audio
-        .map(|audio| ProjectDomainAssetReference {
-            asset: audio.asset,
-            pinned_revision: audio.revision,
-            expected_kind: Some(AssetKind::Audio),
-        })
 }
 
 fn preview_animation_references(
@@ -490,6 +479,55 @@ impl EffectAdapter {
                             mutable: false,
                             sensitive: false,
                         },
+                    ),
+                ]),
+                relations: vec![SemanticRelation {
+                    kind: n("semantic.contained_by"),
+                    source: reference,
+                    target: root_ref.clone(),
+                    label: None,
+                }],
+                affordances: Vec::new(),
+                origin: None,
+            });
+        }
+
+        for sound in effect.sound_objects() {
+            let reference = effect_behavior::effect_sound_ref(asset, &sound.id);
+            let readonly = |value| SemanticProperty {
+                value,
+                mutable: false,
+                sensitive: false,
+            };
+            snapshot.nodes.push(SemanticNode {
+                reference: reference.clone(),
+                kind: n("effect.sound"),
+                label: if sound.name.is_empty() {
+                    sound.id.as_str().into()
+                } else {
+                    sound.name
+                },
+                description: None,
+                state: SemanticState {
+                    enabled: true,
+                    ..Default::default()
+                },
+                properties: BTreeMap::from([
+                    (
+                        n("effect.sound.id"),
+                        readonly(SemanticValue::Text(sound.id.as_str().into())),
+                    ),
+                    (
+                        n("effect.sound.clip"),
+                        readonly(SemanticValue::Text(sound.clip.asset.to_string())),
+                    ),
+                    (
+                        n("effect.sound.volume"),
+                        readonly(SemanticValue::Number(sound.volume.into())),
+                    ),
+                    (
+                        n("effect.sound.looping"),
+                        readonly(SemanticValue::Bool(sound.looping)),
                     ),
                 ]),
                 relations: vec![SemanticRelation {
@@ -1114,9 +1152,18 @@ impl ProjectDomainAdapter for EffectAdapter {
                 });
             }
         }
-        if let Some(reference) = preview_audio_reference(effect) {
-            match descriptors.get(reference.asset, reference.pinned_revision) {
-                None => missing.push(reference),
+        for clip in effect.sound_clips() {
+            match descriptors.get(clip.asset, clip.revision) {
+                None => {
+                    let reference = ProjectDomainAssetReference {
+                        asset: clip.asset,
+                        pinned_revision: clip.revision,
+                        expected_kind: Some(AssetKind::Audio),
+                    };
+                    if !missing.contains(&reference) {
+                        missing.push(reference);
+                    }
+                }
                 Some(d) if d.kind != AssetKind::Audio => {
                     return Err(invalid("Effect soundtrack must be Audio"));
                 }
@@ -1490,6 +1537,14 @@ mod author_tests {
         effect.preview_audio = Some(audio);
         effect.audio_volume = 0.375;
         effect.audio_looping = true;
+        // Two independent objects may share one project dependency.
+        effect.sounds.push(cell_3d::effects::EffectSound {
+            id: LocalId::new("second").unwrap(),
+            name: "第二声部".into(),
+            clip: audio,
+            volume: 0.5,
+            looping: false,
+        });
         let after = document.encode().unwrap();
         let audio_version = cell_3d::projection::ResourceVersion {
             asset: audio.asset,
@@ -1540,6 +1595,11 @@ mod author_tests {
         );
         assert!(runtime.audio_looping);
         assert_eq!(runtime.audio_volume, 0.375);
+        assert_eq!(runtime.sounds[0].clip, runtime.preview_audio.unwrap());
+        assert_eq!(runtime.sounds[0].volume, 0.5);
+        let mut pinned = runtime;
+        pinned.preview_audio = None;
+        assert!(validate_author_effect(&pinned).is_err());
         assert_eq!(document.encode().unwrap(), after);
         let request = SemanticActionRequest {
             request_id: ids.generate(),
@@ -1604,6 +1664,11 @@ mod author_tests {
             .duplicate_document_with_identities(owner, destination, &after, &identities)
             .unwrap();
         let copied_refs = adapter.referenced_assets(&copied).unwrap();
+        let AssetData::Effect(copy) = adapter.decode(&copied).unwrap().data else {
+            unreachable!()
+        };
+        assert_eq!(copy.sounds[0].clip.asset, copied_audio);
+        assert_eq!(copy.sounds[0].id.as_str(), "second");
         assert!(copied_refs.contains(&ProjectDomainAssetReference {
             asset: copied_audio,
             pinned_revision: None,
@@ -1762,6 +1827,80 @@ mod author_tests {
             .unwrap();
         assert_eq!(def.events.len(), 1);
         assert_eq!(def.events[0].host_event.as_deref(), Some("effect.ready"));
+
+        let graph = blueprint_editor::graph_semantic_ref(
+            asset.into_raw(),
+            blueprint_editor::GraphTarget::Definition {
+                definition: def.id,
+                graph: def.handlers[0].graph,
+            },
+        );
+        let mut doc = with_event_doc;
+        let AssetData::Effect(effect) = &mut doc.data else {
+            unreachable!()
+        };
+        let id = cell_3d::asset::LocalId::new("narration").unwrap();
+        let clip = cell_3d::asset::AssetRef {
+            asset: ids.generate(),
+            revision: None,
+        };
+        effect.sounds.push(cell_3d::effects::EffectSound {
+            id: id.clone(),
+            clip,
+            volume: 0.75,
+            looping: false,
+            name: "讲解".into(),
+        });
+        let bytes = doc.encode().unwrap();
+        let snapshot = adapter
+            .query_snapshot_with_project(project, asset, &bytes, 2)
+            .unwrap();
+        let reference = crate::effect_sound_ref(asset, &id);
+        let row = snapshot
+            .nodes
+            .iter()
+            .find(|node| node.reference == reference)
+            .unwrap();
+        assert_eq!(row.label, "讲解");
+        assert_eq!(
+            row.properties[&n("effect.sound.clip")].value,
+            SemanticValue::Text(clip.asset.to_string())
+        );
+        let mut bind = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: graph,
+            operation: n("behavior.local_reference_create"),
+            expected_revision: Some(2),
+            dry_run: false,
+            arguments: BTreeMap::from([
+                (
+                    n("behavior.target"),
+                    SemanticValue::Reference(Box::new(reference)),
+                ),
+                (
+                    n("behavior.name"),
+                    SemanticValue::Text("声音 · 讲解".into()),
+                ),
+                (n("blueprint.position_x"), SemanticValue::Number(20.)),
+                (n("blueprint.position_y"), SemanticValue::Number(30.)),
+            ]),
+        };
+        let bound = adapter.apply_action(asset, &bytes, 2, &bind).unwrap();
+        let AssetData::Effect(mut bound) = adapter.decode(&bound.bytes).unwrap().data else {
+            unreachable!()
+        };
+        let context = crate::effect_library_binding_context(&bound).unwrap();
+        assert_eq!(
+            context.bindings.values().copied().collect::<Vec<_>>(),
+            vec![blueprint_definition::ObjectKind::EffectSound]
+        );
+        bound.sounds.clear();
+        assert!(bound.validate().is_err());
+        bind.arguments.insert(
+            n("behavior.target"),
+            SemanticValue::Reference(Box::new(crate::effect_sound_ref(ids.generate(), &id))),
+        );
+        assert!(adapter.apply_action(asset, &bytes, 2, &bind).is_err());
     }
 }
 

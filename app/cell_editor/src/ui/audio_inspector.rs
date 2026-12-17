@@ -1,6 +1,8 @@
 //! Inspect one authorized sound asset and audition its decoded clip through the editor audio device.
 use super::{CellEditor, InspectorOwner};
-use crate::audio_preview::AssetVersion;
+use crate::audio_device::SharedAudioDevice;
+use crate::audio_preview::{AssetVersion, AudioPreview};
+use cell_3d::asset::LocalId;
 use cell_audio::AudioClip;
 use cell_project::{
     ProjectResourceBlobRequest, ProjectSessionErrorCode, ProjectSessionHandle,
@@ -10,10 +12,64 @@ use cell_project::{
 use cell_storage::OperationContext;
 use eui::{Button, UiAction, UiActionKind, UiValue};
 use eui_components::ProjectExplorerItemKind;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ATTEMPTS: u8 = 3;
+
+/// Clip data is shared by source. Transport and completion belong to a single
+/// sound object, including when two objects reference the same WAV.
+#[derive(Default)]
+pub(super) struct EffectAudio {
+    clips: BTreeMap<db::AssetId, AudioInspector>,
+    voices: BTreeMap<LocalId, (AssetVersion, AudioPreview)>,
+    wake: Option<eui_winit::HostWaker>,
+    pub(super) audition: Option<(LocalId, AssetVersion)>,
+}
+
+impl EffectAudio {
+    pub(super) fn set_completion_waker(&mut self, wake: eui_winit::HostWaker) {
+        for clip in self.clips.values() {
+            clip.set_completion_waker(wake.clone());
+        }
+        self.wake = Some(wake);
+    }
+    pub(super) fn needs_frame(&self) -> bool {
+        self.clips.values().any(AudioInspector::needs_frame)
+            || self.voices.values().any(|(_, voice)| voice.active())
+    }
+    pub(super) fn stop(&mut self, device: &SharedAudioDevice) {
+        for (_, voice) in self.voices.values_mut() {
+            voice.stop_effect(device);
+        }
+        self.voices.clear();
+    }
+    pub(super) fn effect_track(
+        &self,
+        scope: Option<AssetVersion>,
+    ) -> (&str, Option<&Arc<AudioClip>>) {
+        match scope.and_then(|s| self.clips.get(&s.asset)) {
+            Some(inspector) => inspector.effect_track(scope),
+            None => ("等待声音资源…", None),
+        }
+    }
+    fn poll(&mut self, device: &SharedAudioDevice) {
+        if self.voices.is_empty() {
+            return;
+        }
+        let events = device
+            .borrow_mut()
+            .existing()
+            .map(|e| e.poll_events())
+            .unwrap_or_default();
+        for event in events {
+            for (_, voice) in self.voices.values_mut() {
+                voice.effect_finished(device, event.key);
+            }
+        }
+    }
+}
 
 struct AudioDetails {
     name: String,
@@ -151,83 +207,132 @@ impl CellEditor {
         if let Some(effect) = self.editor_documents.active_effect_mut() {
             effect.set_soundtrack_cursor(None);
         }
-        let track = self.editor_documents.active_effect().and_then(|effect| {
-            if self.application_run_ui.running() || !self.editor_area_visible() {
-                return None;
+        let device = &self.audio_device;
+        let focused = self.declarative.runtime().scene().is_window_focused();
+        let Some((effect, asset)) = self
+            .editor_documents
+            .active_effect()
+            .filter(|_| !self.application_run_ui.running() && self.editor_area_visible())
+            .and_then(|view| Some((view, view.particle_preview_asset()?)))
+        else {
+            self.effect_audio.stop(device);
+            self.effect_audio.clips.clear();
+            if self.audio_preview.auditioning_effect() {
+                self.audio_preview.stop(device);
             }
-            let asset = effect.particle_preview_asset()?;
-            let audio = asset.preview_audio?;
-            let scope = self.project_controller.audio_asset_version(audio.asset)?;
-            let seconds = effect.particle_phase() * f64::from(asset.duration_ticks)
-                / f64::from(asset.tick_rate);
-            let state = self
-                .particle_workbench
-                .logic
-                .audio_at(seconds, asset.tick_rate)
-                .unwrap_or_default();
-            let playing = state.playing
-                && effect.is_playing()
-                && self.declarative.runtime().scene().is_window_focused()
-                && (self.audio_preview.playing_effect(effect.viewport)
-                    || (!self.particle_workbench.logic.tasks.is_pending()
-                        && effect.soundtrack_ready()));
-            let loop_duration = effect
-                .particle_toolbar_state()
-                .looping
-                .then_some(f64::from(asset.duration_ticks) / f64::from(asset.tick_rate));
-            // Only a one-to-one, zero-offset cue may drive the visual clock.
-            // Seeking a soundtrack must never seek the effect itself.
-            let clock = loop_duration.filter(|_| (state.position_seconds - seconds).abs() < 1e-5);
-            Some((scope, effect.viewport, state, playing, clock))
-        });
-        let scope = track.map(|t| t.0);
-        let changed = self.effect_audio.scope != scope;
-        let loading = changed || self.effect_audio.result.is_none();
-        if self.audio_preview.auditioning_effect()
-            && (changed
-                || track.is_none()
-                || self
-                    .editor_documents
-                    .active_effect()
-                    .is_some_and(|view| view.is_playing())
-                || !self.declarative.runtime().scene().is_window_focused())
-        {
-            self.audio_preview.stop(&self.audio_device);
-        }
-        if changed || !track.is_some_and(|t| t.3) {
-            self.audio_preview.stop_effect(&self.audio_device);
-        }
-        self.effect_audio.load(&self.project_controller, scope);
-        if loading && let Some(Err(error)) = &self.effect_audio.result {
-            self.set_status_left(format!("特效音轨读取失败：{error}"));
-        }
-        let Some((scope, viewport, state, true, loop_duration)) = track else {
-            return;
-        };
-        let Some(Ok(info)) = &self.effect_audio.result else {
             return;
         };
         let controller = &self.project_controller;
-        match self.audio_preview.sync_effect(
-            &self.audio_device,
-            viewport,
-            state,
-            loop_duration,
-            &info.clip,
-            || {
+        let logic = &self.particle_workbench.logic;
+        let duration = f64::from(asset.duration_ticks) / f64::from(asset.tick_rate);
+        let seconds = effect.particle_phase() * duration;
+        let viewport = effect.viewport;
+        let tracks: Vec<_> = asset
+            .sound_objects()
+            .filter_map(|sound| {
+                let scope = controller.audio_asset_version(sound.clip.asset)?;
+                let state = logic.audio_at(&sound.id, seconds, asset.tick_rate);
+                if state.is_none() && self.particle_workbench.selected_sound_id() != Some(&sound.id)
+                {
+                    return None;
+                }
+                Some((sound.id, scope, state.unwrap_or_default()))
+            })
+            .collect();
+        let mixer = &mut self.effect_audio;
+        if self.audio_preview.auditioning_effect()
+            && (!focused
+                || effect.is_playing()
+                || !tracks.iter().any(|(id, scope, _)| {
+                    mixer
+                        .audition
+                        .as_ref()
+                        .is_some_and(|(a, s)| a == id && s == scope)
+                }))
+        {
+            self.audio_preview.stop(device);
+        }
+        let playing = focused && effect.is_playing() && !self.audio_preview.active();
+        mixer.voices.retain(|id, (scope, voice)| {
+            if playing
+                && tracks
+                    .iter()
+                    .any(|(k, s, state)| k == id && s == scope && state.playing)
+            {
+                return true;
+            }
+            voice.stop_effect(device);
+            false
+        });
+        mixer.poll(device);
+        mixer
+            .clips
+            .retain(|asset, _| tracks.iter().any(|(_, s, _)| s.asset == *asset));
+        let mut cursor = None;
+        let mut error = None;
+        let mut busy = mixer.clips.values().any(|clip| clip.tasks.is_pending());
+        for (id, scope, state) in tracks {
+            // Decode at most one distinct asset at a time. Only scheduled or
+            // selected objects need a decoded clip; the others are inert.
+            let clip = mixer.clips.entry(scope.asset).or_insert_with(|| {
+                let clip = AudioInspector::default();
+                if let Some(wake) = &mixer.wake {
+                    clip.set_completion_waker(wake.clone());
+                }
+                clip
+            });
+            let loading = clip.scope != Some(scope) || clip.result.is_none();
+            if !busy || clip.tasks.is_pending() {
+                clip.load(controller, Some(scope));
+                busy = clip.tasks.is_pending();
+            }
+            if clip.scope != Some(scope) {
+                continue;
+            }
+            if loading && let Some(Err(e)) = &clip.result {
+                error = Some(format!("声音读取失败：{e}"));
+            }
+            let Some(Ok(info)) = &clip.result else {
+                continue;
+            };
+            if !playing || !state.playing {
+                continue;
+            }
+            let (_, voice) = mixer
+                .voices
+                .entry(id)
+                .or_insert_with(|| (scope, AudioPreview::default()));
+            if !voice.playing_effect(viewport)
+                && (logic.tasks.is_pending() || !effect.soundtrack_ready())
+            {
+                continue;
+            }
+            if let Err(e) = voice.tick(device, None, None, Some(viewport), None) {
+                error = Some(e);
+                continue;
+            }
+            // Only an aligned, zero-offset looping cue may clock the viewport.
+            let clock = (cursor.is_none()
+                && effect.particle_toolbar_state().looping
+                && (state.position_seconds - seconds).abs() < 1e-5)
+                .then_some(duration);
+            match voice.sync_effect(device, viewport, state, clock, &info.clip, || {
                 controller
                     .audio_asset_session(scope)
                     .ok_or("特效音轨来源已变化")?
                     .authorize_asset_views(scope.project, &[scope.asset], scope.revision)
                     .map_err(|error| error.to_string())
-            },
-        ) {
-            Ok(cursor) => {
-                if let Some(effect) = self.editor_documents.active_effect_mut() {
-                    effect.set_soundtrack_cursor(cursor);
-                }
+            }) {
+                Ok(Some(position)) => cursor = Some(position),
+                Ok(None) => (),
+                Err(e) => error = Some(format!("声音播放失败：{e}")),
             }
-            Err(error) => self.set_status_left(format!("特效音轨播放失败：{error}")),
+        }
+        if let Some(effect) = self.editor_documents.active_effect_mut() {
+            effect.set_soundtrack_cursor(cursor);
+        }
+        if let Some(error) = error {
+            self.set_status_left(error);
         }
     }
 
@@ -347,11 +452,15 @@ mod tests {
         let id = std::env::var("CELL_QA_EFFECT_ID").unwrap().parse().unwrap();
         let mut app = reopen_effect_project(&path, id);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-        let (viewport, audio, duration, rate) = loop {
+        let (viewport, sound, duration, rate) = loop {
             pump(&mut app);
             let effect = app.editor_documents.active_effect().unwrap();
             if let Some(asset) = effect.particle_preview_asset()
-                && let Some(state) = app.particle_workbench.logic.audio_at(0., asset.tick_rate)
+                && let Some(sound) = asset.sound_objects().next()
+                && let Some(state) =
+                    app.particle_workbench
+                        .logic
+                        .audio_at(&sound.id, 0., asset.tick_rate)
             {
                 assert!(
                     state.playing && state.looping,
@@ -359,17 +468,17 @@ mod tests {
                 );
                 break (
                     effect.viewport,
-                    asset.preview_audio.unwrap(),
+                    sound,
                     f64::from(asset.duration_ticks) / f64::from(asset.tick_rate),
                     asset.tick_rate,
                 );
             }
             assert!(std::time::Instant::now() < deadline);
         };
-        app.audio_preview.stop_effect(&app.audio_device);
+        app.effect_audio.stop(&app.audio_device);
         let scope = app
             .project_controller
-            .audio_asset_version(audio.asset)
+            .audio_asset_version(sound.clip.asset)
             .unwrap();
         let session = app.project_controller.audio_asset_session(scope).unwrap();
         let info = pollster::block_on(read_audio(session.clone(), scope)).unwrap();
@@ -415,7 +524,10 @@ mod tests {
                 .sync_effect(
                     &app.audio_device,
                     viewport,
-                    app.particle_workbench.logic.audio_at(phase, rate).unwrap(),
+                    app.particle_workbench
+                        .logic
+                        .audio_at(&sound.id, phase, rate)
+                        .unwrap(),
                     Some(duration),
                     &info.clip,
                     || {

@@ -580,7 +580,7 @@ fn program_inventory() -> Value {
             "ports":d.ports.iter().map(|p| json!({"key":p.key,"label":p.label,"type":p.data_type,"direction":p.direction})).collect::<Vec<_>>()})
     }).collect();
     let parameter = |p: &blueprint::HostParameter| {
-        use blueprint::{ObjectKind as K, ValueType as T};
+        use blueprint::ValueType as T;
         let ty = match &p.ty {
             T::Int => "integer",
             T::Float => "number",
@@ -598,22 +598,7 @@ fn program_inventory() -> Value {
             T::Any => "any",
             T::Typed(_) => "nominal",
         };
-        let kind = p.object_kind.map(|k| match k {
-            K::UiInstance => "ui_instance",
-            K::UiWidget => "ui_widget",
-            K::SceneInstance => "scene_instance",
-            K::PrefabInstance => "prefab_instance",
-            K::Entity => "entity",
-            K::Component => "component",
-            K::Animator => "animator",
-            K::AudioSource => "audio_source",
-            K::EffectInstance => "effect_instance",
-            K::EffectAnchor => "effect_anchor",
-            K::EffectEmitter => "effect_emitter",
-            K::EffectParticleSystem => "effect_particle_system",
-            K::EffectFireSimulation => "effect_fire_simulation",
-            K::EffectFireEmitter => "effect_fire_emitter",
-        });
+        let kind = p.object_kind.map(blueprint::ObjectKind::identifier);
         let nominal = match &p.ty {
             T::Typed(key) => Some(match key.source.definition() {
                 Some(source) => {
@@ -1170,7 +1155,7 @@ mod program_inventory_tests {
             assert_eq!(row["outputs"].as_array().unwrap().len(), spec.outputs.len());
             for (input, formal) in row["inputs"].as_array().unwrap().iter().zip(&spec.inputs) {
                 assert_eq!(input["name"], formal.name);
-                assert_eq!(input["object_kind"].is_null(), formal.object_kind.is_none());
+                assert_eq!(input["object_kind"], json!(formal.object_kind));
             }
         }
         assert_eq!(

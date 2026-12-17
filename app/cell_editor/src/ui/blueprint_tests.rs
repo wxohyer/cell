@@ -1848,6 +1848,126 @@ fn standalone_effect_trial_keeps_one_instance_across_canvas_and_run_view() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+#[ignore = "adds another instance of a clip to a disposable effect project"]
+fn effect_sound_hierarchy_drag_creates_a_real_binding_and_undo_restores_graph() {
+    use super::scene_tests::particle_acceptance_tests::{pump, reopen_effect_project};
+    let path = std::path::PathBuf::from(std::env::var_os("CELL_QA_EFFECT_PROJECT").unwrap());
+    let asset = std::env::var("CELL_QA_EFFECT_ID").unwrap().parse().unwrap();
+    let mut app = reopen_effect_project(&path, asset);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let (source, count, drop_id, point) = loop {
+        pump(&mut app);
+        if let Some(effect) = app
+            .editor_documents
+            .active_effect()
+            .unwrap()
+            .particle_preview_asset()
+            && let Some((_, drop_id, bounds)) = app
+                .particle_resource_drop_rows()
+                .into_iter()
+                .find(|r| r.0 == "view")
+        {
+            break (
+                effect.sound_objects().next().unwrap(),
+                effect.sound_objects().count(),
+                drop_id,
+                (bounds.min + bounds.max) * 0.5,
+            );
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "drop target did not appear"
+        );
+    };
+    app.handle_particle_resource_drop(
+        "project".into(),
+        vec![source.clip.asset.to_string()],
+        drop_id,
+        point,
+    );
+    let id = loop {
+        pump(&mut app);
+        if let Some(effect) = app
+            .editor_documents
+            .active_effect()
+            .unwrap()
+            .particle_preview_asset()
+            && effect.sound_objects().count() == count + 1
+        {
+            let added = effect.sounds.last().unwrap();
+            assert_eq!(source.clip, added.clip);
+            assert_ne!(source.id, added.id);
+            break added.id.clone();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "second sound did not appear"
+        );
+    };
+    settle(&mut app, None);
+    app.set_spatial_author_surface(crate::spatial_author_document::SceneAuthorSurface::Logic)
+        .unwrap();
+    settle(&mut app, None);
+    if !app.tool_view_visible("particle-hierarchy") {
+        assert!(app.execute_command_id("view.particle-hierarchy"));
+    }
+    app.particle_workbench.filter_hierarchy_for_test("声音");
+    app.sync_particle_workbench();
+    settle(&mut app, None);
+    let key = format!("audio:{}", id.as_str());
+    let tree = app.particle_workbench.hierarchy_tree_id_for_test();
+    let row = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(tree, |w| {
+            w.as_any()
+                .downcast_ref::<eui::TreeView>()
+                .unwrap()
+                .label_bounds_for_key(&key)
+        })
+        .flatten()
+        .expect("sound row in Logic");
+    let canvas = app.blueprint_views.canvas_geometry().unwrap();
+    let before = nodes(&app);
+    let start = (row.min + row.max) * 0.5;
+    assert!(start.y < SIZE.y, "sound row outside workbench: {row:?}");
+    let mut pointer = UiInputCollector::default();
+    pointer.pointer_moved(start);
+    pointer.primary_pressed();
+    input(&mut app, &mut pointer);
+    for point in [
+        start + Vec2::new(12., 0.),
+        (canvas.bounds.min + canvas.bounds.max) * 0.5,
+    ] {
+        pointer.pointer_moved(point);
+        input(&mut app, &mut pointer);
+    }
+    assert_eq!(nodes(&app), before);
+    pointer.primary_released();
+    input(&mut app, &mut pointer);
+    settle(&mut app, None);
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(snapshot.document.nodes.len(), before.len() + 1);
+    let node = snapshot
+        .document
+        .nodes
+        .iter()
+        .find(|n| !before.contains(&n.id))
+        .unwrap();
+    let blueprint_editor::NodeProperty::Binding(Some(binding)) = node.property else {
+        panic!("sound drop did not create a binding")
+    };
+    assert_eq!(
+        snapshot.effect_targets.get(&binding),
+        Some(&cell_3d::effects::EffectBehaviorTarget::Sound { id })
+    );
+    click(&mut app, "撤销");
+    assert_eq!(nodes(&app), before);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 #[ignore = "moves a zero-time audio cue in a disposable saved project; needs native sound"]
 fn effect_audio_timeline_edit_survives_reopen_and_gates_preview_and_trial() {
     use super::scene_tests::particle_acceptance_tests::{pump, reopen_effect_project, save};
@@ -1855,6 +1975,11 @@ fn effect_audio_timeline_edit_survives_reopen_and_gates_preview_and_trial() {
     let path = std::path::PathBuf::from(std::env::var_os("CELL_QA_EFFECT_PROJECT").unwrap());
     let asset = std::env::var("CELL_QA_EFFECT_ID").unwrap().parse().unwrap();
     let track = std::env::var("CELL_QA_AUDIO_TRACK").unwrap();
+    let sound = cell_3d::asset::LocalId::new(
+        std::env::var("CELL_QA_SOUND_ID")
+            .unwrap_or_else(|_| cell_3d::effects::DEFAULT_SOUND_ID.into()),
+    )
+    .unwrap();
     let logic = |app: &mut CellEditor| {
         app.set_spatial_author_surface(crate::spatial_author_document::SceneAuthorSurface::Logic)
             .unwrap();
@@ -1913,13 +2038,16 @@ fn effect_audio_timeline_edit_survives_reopen_and_gates_preview_and_trial() {
             .active_effect()
             .unwrap()
             .particle_preview_asset()
-            && let Some(before) = app.particle_workbench.logic.audio_at(0.4, effect.tick_rate)
+            && let Some(before) =
+                app.particle_workbench
+                    .logic
+                    .audio_at(&sound, 0.4, effect.tick_rate)
         {
             assert!(!before.playing, "binding must not start playback");
             let after = app
                 .particle_workbench
                 .logic
-                .audio_at(0.8, effect.tick_rate)
+                .audio_at(&sound, 0.8, effect.tick_rate)
                 .unwrap();
             assert!(
                 after.playing && (after.position_seconds - 0.3).abs() < 0.02,
@@ -1952,7 +2080,7 @@ fn effect_audio_timeline_edit_survives_reopen_and_gates_preview_and_trial() {
         let live = shared.as_ref().unwrap();
         live.host
             .effect_host
-            .audio_state(live.run.root_owner())
+            .audio_state(live.run.root_owner(), &sound)
             .unwrap()
     };
     assert!(!state(&app).playing);
@@ -2057,12 +2185,12 @@ fn standalone_effect_palette_creates_typed_controls_and_timeline() {
         HostOperation::EffectSetEmitterSize,
         HostOperation::EffectSetEmitterTint,
         HostOperation::EffectSetAnchorTransform,
-        HostOperation::EffectPlayAudio,
-        HostOperation::EffectPauseAudio,
-        HostOperation::EffectStopAudio,
-        HostOperation::EffectSeekAudio,
-        HostOperation::EffectSetAudioVolume,
-        HostOperation::EffectSetAudioLooping,
+        HostOperation::EffectSoundPlay,
+        HostOperation::EffectSoundPause,
+        HostOperation::EffectSoundStop,
+        HostOperation::EffectSoundSeek,
+        HostOperation::EffectSoundSetVolume,
+        HostOperation::EffectSoundSetLooping,
     ]
     .into_iter()
     .enumerate()

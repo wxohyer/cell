@@ -124,6 +124,13 @@ fn operation_view(
             Some(ObjectKind::EffectFireEmitter),
         )
     };
+    let effect_sound = || {
+        param(
+            "target",
+            Existing(&ValueType::Handle),
+            Some(ObjectKind::EffectSound),
+        )
+    };
     let resource = || param("resource", Existing(&ValueType::Resource), None);
     // This array lives on the stack throughout the visitor call.
     let plot_ports = [
@@ -394,6 +401,21 @@ fn operation_view(
             (&[param("value", Existing(&ValueType::Float), None)], &[])
         }
         EffectSetAudioLooping => (&[param("value", Existing(&ValueType::Bool), None)], &[]),
+        EffectSoundPlay | EffectSoundPause | EffectSoundStop => (&[effect_sound()], &[]),
+        EffectSoundSeek | EffectSoundSetVolume => (
+            &[
+                effect_sound(),
+                param("value", Existing(&ValueType::Float), None),
+            ],
+            &[],
+        ),
+        EffectSoundSetLooping => (
+            &[
+                effect_sound(),
+                param("value", Existing(&ValueType::Bool), None),
+            ],
+            &[],
+        ),
         EffectPlay | EffectPause | EffectStop | EffectRestart => (&[effect_instance()], &[]),
         EffectSetAnchorTransform => (
             &[

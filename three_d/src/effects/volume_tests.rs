@@ -65,6 +65,7 @@ fn asset() -> EffectAsset {
         preview_audio: None,
         audio_volume: 1.0,
         audio_looping: false,
+        sounds: Vec::new(),
         systems: vec![],
         surfaces: vec![],
         metadata: None,

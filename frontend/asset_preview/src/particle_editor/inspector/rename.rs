@@ -45,7 +45,7 @@ impl ParticleInspector {
                 Resource(i) => next.resources[i].display_name = Some(name.into()),
                 Surface(i) => next.surfaces[i].display_name = Some(name.into()),
                 Volume(i) => next.volumes[i].display_name = Some(name.into()),
-                AudioTrack | CurveFolder | ForceField | ColliderFolder | FluidBaffle(_) => {
+                AudioTrack(_) | CurveFolder | ForceField | ColliderFolder | FluidBaffle(_) => {
                     return Err("该项不可重命名".into());
                 }
             }

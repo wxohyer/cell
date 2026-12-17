@@ -332,27 +332,44 @@ fn fire_emitter_path_progress_is_a_typed_command() {
 }
 
 #[test]
-fn effect_audio_commands_are_owner_local() {
-    use crate::{ValueType, builtin_operation_specs};
+fn effect_audio_commands_require_a_typed_target_and_preserve_readable_legacy_signatures() {
+    use crate::{ObjectKind, ValueType, builtin_operation_specs};
     use HostOperation::*;
     let specs = builtin_operation_specs();
-    for (op, value) in [
-        (EffectPlayAudio, None),
-        (EffectPauseAudio, None),
-        (EffectStopAudio, None),
-        (EffectSeekAudio, Some(ValueType::Float)),
-        (EffectSetAudioVolume, Some(ValueType::Float)),
-        (EffectSetAudioLooping, Some(ValueType::Bool)),
+    for (op, old, value) in [
+        (EffectSoundPlay, EffectPlayAudio, None),
+        (EffectSoundPause, EffectPauseAudio, None),
+        (EffectSoundStop, EffectStopAudio, None),
+        (EffectSoundSeek, EffectSeekAudio, Some(ValueType::Float)),
+        (
+            EffectSoundSetVolume,
+            EffectSetAudioVolume,
+            Some(ValueType::Float),
+        ),
+        (
+            EffectSoundSetLooping,
+            EffectSetAudioLooping,
+            Some(ValueType::Bool),
+        ),
     ] {
+        assert!(op.is_effect_audio() && !op.is_legacy_effect_audio());
+        assert!(!old.is_effect_audio() && old.is_legacy_effect_audio());
         assert_eq!(op.identifier().parse(), Ok(op));
+        assert_eq!(old.identifier().parse(), Ok(old));
         let spec = specs.iter().find(|spec| spec.operation == op).unwrap();
+        let legacy = specs.iter().find(|spec| spec.operation == old).unwrap();
         assert_eq!(spec.kind, crate::HostOperationKind::Command);
         assert!(spec.outputs.is_empty());
-        assert_eq!(spec.inputs.len(), usize::from(value.is_some()));
+        assert_eq!(spec.inputs.len(), 1 + usize::from(value.is_some()));
+        assert_eq!(spec.inputs[0].name, "target");
+        assert_eq!(spec.inputs[0].ty, ValueType::Handle);
+        assert_eq!(spec.inputs[0].object_kind, Some(ObjectKind::EffectSound));
+        assert_eq!(&spec.inputs[1..], legacy.inputs.as_slice());
         if let Some(ty) = value {
-            assert_eq!(spec.inputs[0].name, "value");
-            assert_eq!(spec.inputs[0].ty, ty);
+            assert_eq!(spec.inputs[1].name, "value");
+            assert_eq!(spec.inputs[1].ty, ty);
         }
         spec.validate().unwrap();
+        legacy.validate().unwrap();
     }
 }

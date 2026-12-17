@@ -2,6 +2,15 @@
 use super::*;
 use scene_editor_frontend::inspector_audio::AudioClipOption;
 impl ProjectController {
+    pub(crate) fn effect_sound_label(&self, asset: AssetId) -> Option<&str> {
+        let key = asset.to_string();
+        self.model()
+            .items
+            .iter()
+            .find(|i| i.key == key && i.kind == eui_components::ProjectExplorerItemKind::Audio)
+            .map(|i| i.label.as_str())
+    }
+
     pub(crate) fn audio_asset_version(
         &self,
         asset: AssetId,

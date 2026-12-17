@@ -470,10 +470,21 @@ fn effect_audio_publication_freezes_the_author_edge_and_rejects_altered_compiled
         b"encoded sound".to_vec(),
         vec![],
     );
+    let second = add(AssetKind::Audio, "voice.wav", b"voice".to_vec(), vec![]);
     let mut definition = cell_3d::effects::ops::ParticlePreset::Fountain.build("Sound");
     definition.preview_audio = Some(AssetRef {
         asset: audio.asset,
         revision: None,
+    });
+    definition.sounds.push(cell_3d::effects::EffectSound {
+        id: cell_3d::asset::LocalId::new("voice").unwrap(),
+        name: "讲解".into(),
+        clip: AssetRef {
+            asset: second.asset,
+            revision: None,
+        },
+        volume: 0.25,
+        looping: true,
     });
     let bytes = AssetDocument::new(AssetData::Effect(definition))
         .encode()
@@ -505,22 +516,22 @@ fn effect_audio_publication_freezes_the_author_edge_and_rejects_altered_compiled
         .iter()
         .find(|r| r.key.asset == fx.asset)
         .unwrap();
-    assert_eq!(
-        record.dependencies,
-        vec![super::super::exact_key(&compiled.frozen, audio).unwrap()]
-    );
+    let mut expected =
+        [audio, second].map(|key| super::super::exact_key(&compiled.frozen, key).unwrap());
+    expected.sort();
+    assert_eq!(record.dependencies, expected);
     let descriptor = reader
         .read_chunk(&record.runtime_descriptor_chunk, &context)
         .unwrap();
     assert_eq!(
         AssetDocument::decode(&descriptor).unwrap().references(),
-        vec![(
+        [audio, second].map(|key| (
             AssetRef {
-                asset: audio.asset,
-                revision: audio.pinned
+                asset: key.asset,
+                revision: key.pinned
             },
             AssetKind::Audio
-        )]
+        ))
     );
     Arc::make_mut(&mut compiled.frozen)
         .floating
@@ -533,7 +544,12 @@ fn effect_audio_publication_freezes_the_author_edge_and_rejects_altered_compiled
     );
     let input = Arc::make_mut(&mut compiled.frozen);
     input.floating.insert(audio.asset, audio);
-    input.assets.get_mut(&fx).unwrap().references.clear();
+    input
+        .assets
+        .get_mut(&fx)
+        .unwrap()
+        .references
+        .retain(|edge| edge.asset != second.asset);
     assert!(
         publish(&compiled, &session)
             .err()

@@ -17,6 +17,7 @@ pub struct EffectBehaviorResource {
 pub enum EffectBehaviorTarget {
     Anchor { id: LocalId },
     Emitter { id: LocalId },
+    Sound { id: LocalId },
     ParticleSystem { id: LocalId },
     FireSimulation { id: LocalId },
     FireEmitter { system: LocalId, object: LocalId },
@@ -29,6 +30,10 @@ pub fn effect_anchor_object_id(owner: cell_id::CellId, id: &LocalId) -> cell_id:
 pub fn effect_emitter_object_id(owner: cell_id::CellId, id: &LocalId) -> cell_id::CellId {
     cell_id::NamespacedIdGenerator::new(owner)
         .derive_raw(format!("effect/emitter/{}", id.as_str()))
+}
+
+pub fn effect_sound_object_id(owner: cell_id::CellId, id: &LocalId) -> cell_id::CellId {
+    cell_id::NamespacedIdGenerator::new(owner).derive_raw(format!("effect/sound/{}", id.as_str()))
 }
 
 pub fn effect_particle_system_object_id(owner: cell_id::CellId, id: &LocalId) -> cell_id::CellId {
@@ -55,10 +60,24 @@ pub fn effect_fire_emitter_object_id(
 }
 
 impl EffectBehaviorTarget {
+    /// Author bindings and compiled instance plans must use the same object type.
+    pub fn object_kind(&self) -> blueprint_definition::ObjectKind {
+        use blueprint_definition::ObjectKind;
+        match self {
+            Self::Anchor { .. } => ObjectKind::EffectAnchor,
+            Self::Emitter { .. } => ObjectKind::EffectEmitter,
+            Self::Sound { .. } => ObjectKind::EffectSound,
+            Self::ParticleSystem { .. } => ObjectKind::EffectParticleSystem,
+            Self::FireSimulation { .. } => ObjectKind::EffectFireSimulation,
+            Self::FireEmitter { .. } => ObjectKind::EffectFireEmitter,
+        }
+    }
+
     pub fn runtime_object_id(&self, owner: cell_id::CellId) -> cell_id::CellId {
         match self {
             Self::Anchor { id } => effect_anchor_object_id(owner, id),
             Self::Emitter { id } => effect_emitter_object_id(owner, id),
+            Self::Sound { id } => effect_sound_object_id(owner, id),
             Self::ParticleSystem { id } => effect_particle_system_object_id(owner, id),
             Self::FireSimulation { id } => effect_fire_simulation_object_id(owner, id),
             Self::FireEmitter { system, object } => {
@@ -125,6 +144,13 @@ impl EffectAsset {
                 if !self.emitters().any(|emitter| &emitter.id == id) {
                     return Err(AssetError::Invalid(
                         "effect behavior target emitter is absent",
+                    ));
+                }
+            }
+            EffectBehaviorTarget::Sound { id } => {
+                if self.sound(id).is_none() {
+                    return Err(AssetError::Invalid(
+                        "effect behavior target sound is absent",
                     ));
                 }
             }

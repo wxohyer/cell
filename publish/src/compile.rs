@@ -508,26 +508,7 @@ fn prepare_run_internal(
                             pinned_revision: resource.revision,
                             expected_kind: Some(resource.kind.clone()),
                         },
-                        |target| {
-                            let kind = match target {
-                                cell_3d::effects::EffectBehaviorTarget::Anchor { .. } => {
-                                    ObjectKind::EffectAnchor
-                                }
-                                cell_3d::effects::EffectBehaviorTarget::Emitter { .. } => {
-                                    ObjectKind::EffectEmitter
-                                }
-                                cell_3d::effects::EffectBehaviorTarget::ParticleSystem { .. } => {
-                                    ObjectKind::EffectParticleSystem
-                                }
-                                cell_3d::effects::EffectBehaviorTarget::FireSimulation { .. } => {
-                                    ObjectKind::EffectFireSimulation
-                                }
-                                cell_3d::effects::EffectBehaviorTarget::FireEmitter { .. } => {
-                                    ObjectKind::EffectFireEmitter
-                                }
-                            };
-                            Ok((kind, target.runtime_object_id(owner)))
-                        },
+                        |target| Ok((target.object_kind(), target.runtime_object_id(owner))),
                     )?;
                     binding_plans.insert(*key, plan);
                     Some(program)

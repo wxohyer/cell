@@ -180,6 +180,12 @@ pub enum HostOperation {
     EffectSeekAudio,
     EffectSetAudioVolume,
     EffectSetAudioLooping,
+    EffectSoundPlay,
+    EffectSoundPause,
+    EffectSoundStop,
+    EffectSoundSeek,
+    EffectSoundSetVolume,
+    EffectSoundSetLooping,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -272,7 +278,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 177] = [
+    pub const ALL: [Self; 183] = [
         Self::BlueprintCreate,
         Self::BlueprintStart,
         Self::BlueprintClose,
@@ -450,8 +456,27 @@ impl HostOperation {
         Self::EffectSeekAudio,
         Self::EffectSetAudioVolume,
         Self::EffectSetAudioLooping,
+        Self::EffectSoundPlay,
+        Self::EffectSoundPause,
+        Self::EffectSoundStop,
+        Self::EffectSoundSeek,
+        Self::EffectSoundSetVolume,
+        Self::EffectSoundSetLooping,
     ];
     pub const fn is_effect_audio(self) -> bool {
+        matches!(
+            self,
+            Self::EffectSoundPlay
+                | Self::EffectSoundPause
+                | Self::EffectSoundStop
+                | Self::EffectSoundSeek
+                | Self::EffectSoundSetVolume
+                | Self::EffectSoundSetLooping
+        )
+    }
+
+    /// Keep the original signatures readable for removing or replacing old nodes.
+    pub const fn is_legacy_effect_audio(self) -> bool {
         matches!(
             self,
             Self::EffectPlayAudio
@@ -544,6 +569,12 @@ impl HostOperation {
             Self::EffectSeekAudio => "effect.seek_audio",
             Self::EffectSetAudioVolume => "effect.set_audio_volume",
             Self::EffectSetAudioLooping => "effect.set_audio_looping",
+            Self::EffectSoundPlay => "effect.sound_play",
+            Self::EffectSoundPause => "effect.sound_pause",
+            Self::EffectSoundStop => "effect.sound_stop",
+            Self::EffectSoundSeek => "effect.sound_seek",
+            Self::EffectSoundSetVolume => "effect.sound_set_volume",
+            Self::EffectSoundSetLooping => "effect.sound_set_looping",
             Self::EffectSetAnchorTransform => "effect.set_anchor_transform",
             Self::EffectSetEmitterEnabled => "effect.set_emitter_enabled",
             Self::EffectSetEmitterRate => "effect.set_emitter_rate",

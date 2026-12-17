@@ -116,6 +116,7 @@ pub(super) fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 .iter()
                 .find(|spec| spec.operation.identifier() == operation)
                 .ok_or_else(|| failure("host operation is unavailable for this owner"))?;
+            crate::author_signature::validate_new_host_operation(spec.operation)?;
             let position = optional_node_position(request)?;
             let binding_ref = reference_argument(request, "behavior.binding")?;
             let source_ref = reference_argument(request, "behavior.source_node")?;
@@ -1145,31 +1146,9 @@ pub fn host_operation_inventory(
                                     ),
                                 ]);
                                 if let Some(kind) = p.object_kind {
-                                    let kind = match kind {
-                                        blueprint::ObjectKind::UiInstance => "ui_instance",
-                                        blueprint::ObjectKind::UiWidget => "ui_widget",
-                                        blueprint::ObjectKind::SceneInstance => "scene_instance",
-                                        blueprint::ObjectKind::PrefabInstance => "prefab_instance",
-                                        blueprint::ObjectKind::Entity => "entity",
-                                        blueprint::ObjectKind::Component => "component",
-                                        blueprint::ObjectKind::Animator => "animator",
-                                        blueprint::ObjectKind::AudioSource => "audio_source",
-                                        blueprint::ObjectKind::EffectInstance => "effect_instance",
-                                        blueprint::ObjectKind::EffectAnchor => "effect_anchor",
-                                        blueprint::ObjectKind::EffectEmitter => "effect_emitter",
-                                        blueprint::ObjectKind::EffectParticleSystem => {
-                                            "effect_particle_system"
-                                        }
-                                        blueprint::ObjectKind::EffectFireSimulation => {
-                                            "effect_fire_simulation"
-                                        }
-                                        blueprint::ObjectKind::EffectFireEmitter => {
-                                            "effect_fire_emitter"
-                                        }
-                                    };
                                     fields.insert(
                                         name("blueprint.object_kind"),
-                                        SemanticValue::Text(kind.into()),
+                                        SemanticValue::Text(kind.identifier().into()),
                                     );
                                 }
                                 Ok(SemanticValue::Object(fields))

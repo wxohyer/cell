@@ -78,6 +78,7 @@ impl EffectAsset {
         }
         require((1..=7200).contains(&self.duration_ticks), "effect duration")?;
         if self.resources.len() > 32
+            || self.sounds.len() + usize::from(self.preview_audio.is_some()) > MAX_EFFECT_SOUNDS
             || !(1..=8).contains(&self.anchors.len())
             || self.paths.len() > 8
             || self.colliders.len() > MAX_EFFECT_COLLIDERS
@@ -199,6 +200,22 @@ impl EffectAsset {
             (0.0..=1.0).contains(&self.audio_volume),
             "effect audio volume must be between zero and one",
         )?;
+        ids(self.sounds.iter().map(|sound| &sound.id))?;
+        for sound in &self.sounds {
+            let id = sound.id.as_str();
+            require(
+                !matches!(id, DEFAULT_SOUND_ID | "." | "..") && !id.contains('/'),
+                "invalid or reserved effect sound ID",
+            )?;
+            require(
+                crate::asset::text_valid(&sound.name, 128),
+                "effect sound name",
+            )?;
+            require(
+                (0.0..=1.0).contains(&sound.volume),
+                "effect sound volume must be between zero and one",
+            )?;
+        }
         for r in &self.resources {
             if let Some(animation) = r.preview_animation {
                 require(

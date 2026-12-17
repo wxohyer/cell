@@ -55,7 +55,7 @@ pub(crate) fn asset_document_exact_resources(
             }
         }
         cell_3d::asset::AssetData::Effect(effect) => {
-            if let Some(audio) = &mut effect.preview_audio {
+            for audio in effect.sound_clips_mut() {
                 remap(audio)?;
             }
             for resource in &mut effect.resources {

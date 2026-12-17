@@ -187,6 +187,7 @@ impl BlueprintWorkingDefinition {
                 .iter()
                 .find(|s| s.operation.identifier() == operation)
                 .ok_or_else(|| invalid("operation absent from current host"))?;
+            crate::author_signature::validate_new_host_operation(spec.operation)?;
             let p = NodeProperty::HostCall(HostCallProperty {
                 operation: Some(spec.operation),
                 version: spec.version,

@@ -14,8 +14,9 @@ use asset_preview::particle_editor::{
 };
 use asset_preview::project_port::PreviewProjectPort;
 use cell_3d::{
+    asset::{AssetRef, LocalId},
     document::SceneTransform,
-    effects::{EffectAsset, EffectTransform},
+    effects::{DEFAULT_SOUND_ID, EffectAsset, EffectSound, EffectTransform, MAX_EFFECT_SOUNDS},
 };
 use eui::{UiAction, Widget, WidgetId};
 use eui_components::{
@@ -40,7 +41,7 @@ const PARTICLE_CURVES_PAGE: &str = "particle-curves";
 pub(super) struct ParticleWorkbenchDock {
     pub(super) logic: super::effect_logic_preview::LogicPreview,
     hierarchy: ParticleHierarchyPanel,
-    pub(super) resource_drop_rows: Vec<(&'static str, String, math::Rect)>,
+    pub(super) resource_drop_rows: Vec<(String, String, math::Rect)>,
     inspector: ParticleInspector,
     timeline_id: WidgetId,
     curve_panel: ParticleCurvePanel,
@@ -121,6 +122,18 @@ impl ParticleSpatialDraft {
 }
 
 impl ParticleWorkbenchDock {
+    pub(super) fn selected_sound_id(&self) -> Option<&LocalId> {
+        match self.inspector.selected() {
+            asset_preview::particle_editor::ParticleSelection::AudioTrack(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn filter_hierarchy_for_test(&mut self, query: &str) {
+        self.hierarchy.set_query(query.to_owned());
+    }
+
     #[cfg(test)]
     pub(super) fn hierarchy_tree_id_for_test(&self) -> WidgetId {
         self.hierarchy.tree_id()
@@ -559,6 +572,9 @@ impl CellEditor {
                     .and_then(|targets| targets.get(&binding_id))
             {
                 let synced_sel = match target {
+                    cell_3d::effects::EffectBehaviorTarget::Sound { id } => effect_asset
+                        .sound(id)
+                        .map(|s| asset_preview::particle_editor::ParticleSelection::AudioTrack(s.id)),
                     cell_3d::effects::EffectBehaviorTarget::Anchor { id } => effect_asset
                         .anchors
                         .iter()
@@ -616,21 +632,26 @@ impl CellEditor {
                 .sync_texture_preview(&mut self.declarative, effect.texture_preview_image());
         }
 
-        if visual
-            && self.particle_workbench.inspector.selected()
-                == &asset_preview::particle_editor::ParticleSelection::AudioTrack
-        {
+        if visual && let Some(sound) = self.particle_workbench.inspector.selected_sound() {
             let panel = &self.particle_workbench.inspector;
-            let scope = panel
-                .draft()
-                .and_then(|d| d.preview_audio)
-                .and_then(|audio| self.project_controller.audio_asset_version(audio.asset));
+            let scope = self
+                .project_controller
+                .audio_asset_version(sound.clip.asset);
+            let auditioning = self.audio_preview.auditioning_effect()
+                && self
+                    .effect_audio
+                    .audition
+                    .as_ref()
+                    .is_some_and(|(id, key)| *id == sound.id && Some(*key) == scope);
+            if self.audio_preview.auditioning_effect() && !auditioning {
+                self.audio_preview.stop(&self.audio_device);
+            }
             let (name, clip) = self.effect_audio.effect_track(scope);
             panel.sync_audio_track(
                 &mut self.declarative,
                 name,
                 clip.is_some() && !self.application_run_ui.running(),
-                self.audio_preview.auditioning_effect(),
+                auditioning,
             );
         } else if self.audio_preview.auditioning_effect() {
             self.audio_preview.stop(&self.audio_device);
@@ -666,6 +687,9 @@ impl CellEditor {
                     .fire_warmup_label(i)?;
                 Some((i, lit, bricks, debug, warmup))
             });
+        let primary_sound = asset_ref
+            .and_then(|a| a.preview_audio)
+            .and_then(|a| self.project_controller.effect_sound_label(a.asset));
         let scene = self.declarative.runtime_mut().scene_mut();
         let diagnostic = asset_ref
             .filter(|_| visual)
@@ -682,31 +706,15 @@ impl CellEditor {
             .filter(|g| {
                 g.context.asset == asset && g.bounds.width() > 0. && g.bounds.height() > 0.
             });
-        let binding_object_kinds = blueprint_drop_geometry.and_then(|g| {
+        let binding_object_kinds = blueprint_drop_geometry.map(|g| {
             let mut kinds = std::collections::BTreeMap::new();
             for (binding_id, target) in targets.as_deref().into_iter().flatten() {
-                let kind = match target {
-                    cell_3d::effects::EffectBehaviorTarget::Anchor { .. } => {
-                        blueprint::ObjectKind::EffectAnchor
-                    }
-                    cell_3d::effects::EffectBehaviorTarget::Emitter { .. } => {
-                        blueprint::ObjectKind::EffectEmitter
-                    }
-                    cell_3d::effects::EffectBehaviorTarget::ParticleSystem { .. } => {
-                        blueprint::ObjectKind::EffectParticleSystem
-                    }
-                    cell_3d::effects::EffectBehaviorTarget::FireSimulation { .. } => {
-                        blueprint::ObjectKind::EffectFireSimulation
-                    }
-                    cell_3d::effects::EffectBehaviorTarget::FireEmitter { .. } => {
-                        blueprint::ObjectKind::EffectFireEmitter
-                    }
-                };
-                kinds.insert(*binding_id, kind);
+                kinds.insert(*binding_id, target.object_kind());
             }
-            Some((g.context, kinds))
+            (g.context, kinds)
         });
         let hierarchy = &mut self.particle_workbench.hierarchy;
+        hierarchy.set_primary_audio_name(primary_sound);
         hierarchy.sync_source(scene, &self.particle_workbench.inspector);
         hierarchy.sync(scene, asset_ref, selected, visibility, writable);
         hierarchy.sync_fire_controls(scene, fire_state);
@@ -1555,6 +1563,9 @@ impl CellEditor {
                 .and_then(|effect| effect.particle_preview_asset())
         })?;
         let target = match sel {
+            asset_preview::particle_editor::ParticleSelection::AudioTrack(id) => effect_asset
+                .sound(id)
+                .map(|s| cell_3d::effects::EffectBehaviorTarget::Sound { id: s.id }),
             asset_preview::particle_editor::ParticleSelection::Anchor(i) => effect_asset
                 .anchors
                 .get(*i)
@@ -1645,6 +1656,18 @@ impl CellEditor {
                 asset_preview::particle_editor::ParticleSelection::from_key(key, effect)
                     .ok_or("拖入的特效对象已不存在")?;
             let (semantic_target, label) = match selection {
+                asset_preview::particle_editor::ParticleSelection::AudioTrack(id) => {
+                    let sound = effect.sound(&id).ok_or("声音对象已不存在")?;
+                    let label = if sound.name.is_empty() {
+                        self.project_controller
+                            .effect_sound_label(sound.clip.asset)
+                            .unwrap_or("声音")
+                            .to_owned()
+                    } else {
+                        sound.name
+                    };
+                    (scene_editor::effect_sound_ref(asset, &id), label)
+                }
                 asset_preview::particle_editor::ParticleSelection::Emitter(i) => {
                     let emitter = effect.emitter(i).ok_or("粒子发射器已不存在")?;
                     (
@@ -1834,7 +1857,6 @@ impl CellEditor {
             });
             let panel = &self.particle_workbench.hierarchy;
             asset_ref
-                .filter(|_| visual)
                 .and_then(|asset| {
                     panel.context_action(self.declarative.runtime_mut().scene_mut(), asset, action)
                 })
@@ -1893,8 +1915,14 @@ impl CellEditor {
                 ParticleHierarchyAction::ShowAll => {
                     self.particle_workbench.visibility.show_all_objects();
                 }
-                ParticleHierarchyAction::ClearAudio if visual => {
-                    self.set_effect_audio(None);
+                ParticleHierarchyAction::JumpToBlueprint(target) => {
+                    self.particle_workbench
+                        .inspector
+                        .set_selected(&mut self.declarative, target);
+                    self.jump_to_selected_effect_blueprint_node();
+                }
+                ParticleHierarchyAction::ClearAudio(id) if visual => {
+                    self.set_effect_audio(Some(&id), None);
                 }
                 ParticleHierarchyAction::RenameNode(target, name) if visual => {
                     self.particle_workbench.inspector.rename_hierarchy_node(
@@ -1967,7 +1995,7 @@ impl CellEditor {
                     }
                     return true;
                 }
-                ParticleHierarchyAction::ClearAudio
+                ParticleHierarchyAction::ClearAudio(_)
                 | ParticleHierarchyAction::RenameNode(..)
                 | ParticleHierarchyAction::DeleteNode(_)
                 | ParticleHierarchyAction::AddEmitterTo(_)
@@ -2172,7 +2200,7 @@ impl CellEditor {
 }
 
 impl CellEditor {
-    pub(super) fn particle_resource_drop_rows(&self) -> Vec<(&'static str, String, math::Rect)> {
+    pub(super) fn particle_resource_drop_rows(&self) -> Vec<(String, String, math::Rect)> {
         let dock = &self.particle_workbench;
         if !dock.attached
             || dock.spatial_draft.is_some()
@@ -2181,7 +2209,7 @@ impl CellEditor {
         {
             return vec![];
         }
-        let Some((version, lease, _)) = dock.inspector.spatial_edit_source() else {
+        let Some((version, lease, current)) = dock.inspector.spatial_edit_source() else {
             return vec![];
         };
         let scene = self.declarative.runtime().scene();
@@ -2206,16 +2234,21 @@ impl CellEditor {
             "group:models",
             "group:textures",
             "group:audio",
-            "audio:track",
             "group:resources",
             "view",
         ]
         .into_iter()
+        .map(str::to_owned)
+        .chain(
+            current
+                .sound_objects()
+                .map(|s| format!("audio:{}", s.id.as_str())),
+        )
         .filter_map(|key| {
             let bounds = if key == "view" {
                 self.visible_viewport_bounds(self.editor_documents.active_effect()?.viewport)?
             } else if show_tree {
-                dock.hierarchy.resource_row_bounds(scene, key)?
+                dock.hierarchy.resource_row_bounds(scene, &key)?
             } else {
                 return None;
             };
@@ -2242,14 +2275,14 @@ impl CellEditor {
         if self.application_run_ui.running() || !self.editor_area_visible() {
             return Ok(());
         }
-        let definition = self
+        let sound = self
             .particle_workbench
             .inspector
-            .draft()
-            .ok_or("特效已关闭")?;
-        let scope = definition
-            .preview_audio
-            .and_then(|audio| self.project_controller.audio_asset_version(audio.asset))
+            .selected_sound()
+            .ok_or("声音对象已不存在")?;
+        let scope = self
+            .project_controller
+            .audio_asset_version(sound.clip.asset)
             .ok_or("特效音轨来源已变化")?;
         let (_, Some(clip)) = self.effect_audio.effect_track(Some(scope)) else {
             return Err("声音尚未就绪".into());
@@ -2270,25 +2303,97 @@ impl CellEditor {
                 ParticleCommand::TogglePlay,
             );
         }
+        let clip = clip.clone();
+        self.effect_audio.stop(&self.audio_device);
+        self.effect_audio.audition = Some((sound.id, scope));
         self.audio_preview.audition_effect(
             &self.audio_device,
             scope,
-            clip.clone(),
-            definition.audio_volume,
-            definition.audio_looping,
+            clip,
+            sound.volume,
+            sound.looping,
         )
     }
 
-    fn set_effect_audio(&mut self, audio: Option<cell_3d::asset::AssetRef>) {
+    fn set_effect_audio(&mut self, target: Option<&LocalId>, audio: Option<(AssetRef, String)>) {
         let inspector = &mut self.particle_workbench.inspector;
         let Some((version, lease, current)) = inspector.spatial_edit_source() else {
             return;
         };
-        if current.preview_audio == audio {
-            return;
-        }
         let mut definition = current.clone();
-        definition.preview_audio = audio;
+        let audio = audio.map(|(clip, label)| {
+            // Same-source objects must remain distinguishable in the tree and
+            // in newly dragged references. Reserve space for a numeric suffix.
+            let primary = current
+                .preview_audio
+                .and_then(|clip| self.project_controller.effect_sound_label(clip.asset));
+            let used = |candidate: &str| {
+                primary == Some(candidate)
+                    || current
+                        .sounds
+                        .iter()
+                        .any(|s| Some(&s.id) != target && s.name == candidate)
+            };
+            let short = label.trim();
+            let mut name = short[..short.floor_char_boundary(128)].to_owned();
+            let mut index = 2;
+            while used(&name) {
+                let suffix = format!(" ({index})");
+                name = format!(
+                    "{}{suffix}",
+                    &short[..short.floor_char_boundary(128 - suffix.len())]
+                );
+                index += 1;
+            }
+            (clip, name)
+        });
+        match (target, audio) {
+            (Some(id), None) => {
+                if current.attachment.as_ref().is_some_and(|a| a.slot.targets.values().any(|t|
+                    matches!(t, cell_3d::effects::EffectBehaviorTarget::Sound { id: bound } if bound == id))) {
+                    self.apply_editor_warning("声音仍被蓝图引用，请先移除绑定，或直接拖入新资源替换声音");
+                    return;
+                }
+                if id.as_str() == DEFAULT_SOUND_ID {
+                    definition.preview_audio = None;
+                    definition.audio_volume = 1.;
+                    definition.audio_looping = false;
+                } else {
+                    definition.sounds.retain(|s| &s.id != id);
+                }
+            }
+            (Some(id), Some((clip, name))) => {
+                if current.sound(id).is_none_or(|s| s.clip == clip) {
+                    return;
+                }
+                if id.as_str() == DEFAULT_SOUND_ID {
+                    definition.preview_audio = Some(clip);
+                } else if let Some(sound) = definition.sounds.iter_mut().find(|s| &s.id == id) {
+                    sound.clip = clip;
+                    sound.name = name;
+                }
+            }
+            (None, Some((clip, name))) => {
+                if current.sound_objects().count() >= MAX_EFFECT_SOUNDS {
+                    self.apply_editor_warning(format!(
+                        "每个特效最多支持 {MAX_EFFECT_SOUNDS} 个声音对象"
+                    ));
+                    return;
+                }
+                // Object identity survives clip replacement and is never reused after deletion.
+                let id: db::AssetId =
+                    cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator);
+                definition.sounds.push(EffectSound {
+                    id: LocalId::new(format!("sound_{}", id.into_raw()))
+                        .expect("generated local id"),
+                    clip,
+                    name,
+                    volume: 1.,
+                    looping: false,
+                });
+            }
+            (None, None) => return,
+        }
         match inspector.submit_spatial_edit(&mut self.declarative, version, lease, &definition) {
             Ok(Some(decision)) => self.dispatch_particle_author_decision(version.asset, decision),
             Ok(None) => (),
@@ -2332,17 +2437,25 @@ impl CellEditor {
                 return;
             }
         };
+        let folder = folder.as_str();
         let kind = match kind {
             db::AssetKind::Audio
-                if matches!(
-                    folder,
-                    "view" | "group:resources" | "group:audio" | "audio:track"
-                ) =>
+                if matches!(folder, "view" | "group:resources" | "group:audio")
+                    || folder.starts_with("audio:") =>
             {
-                self.set_effect_audio(Some(cell_3d::asset::AssetRef {
-                    asset,
-                    revision: None,
-                }));
+                let id = folder
+                    .strip_prefix("audio:")
+                    .map(|id| LocalId::new(id).expect("validated drop row"));
+                self.set_effect_audio(
+                    id.as_ref(),
+                    Some((
+                        AssetRef {
+                            asset,
+                            revision: None,
+                        },
+                        name,
+                    )),
+                );
                 return;
             }
             db::AssetKind::Model

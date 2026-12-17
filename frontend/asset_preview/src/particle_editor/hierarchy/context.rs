@@ -81,7 +81,9 @@ impl ParticleSelection {
                 let r = asset.resources.get(i)?;
                 r.display_name.as_deref().unwrap_or(r.id.as_str())
             }
-            FluidBaffle(_) | AudioTrack | CurveFolder | ColliderFolder | ForceField => return None,
+            FluidBaffle(_) | AudioTrack(_) | CurveFolder | ColliderFolder | ForceField => {
+                return None;
+            }
         };
         Some(name.to_owned())
     }
@@ -150,7 +152,7 @@ impl ParticleHierarchyPanel {
             else {
                 return Some(ParticleHierarchyAction::Handled);
             };
-            if action.kind != UiActionKind::SelectionChanged || !self.last_key.as_ref()?.writable {
+            if action.kind != UiActionKind::SelectionChanged {
                 return Some(ParticleHierarchyAction::Handled);
             }
             let key = scene
@@ -164,11 +166,19 @@ impl ParticleHierarchyPanel {
                         .clone()
                 })
                 .flatten()?;
+            if let Some(row) = key.strip_prefix("jump-blueprint/") {
+                return Some(match ParticleSelection::from_key(row, asset) {
+                    Some(target @ ParticleSelection::AudioTrack(_)) => JumpToBlueprint(target),
+                    _ => Handled,
+                });
+            }
+            if !self.last_key.as_ref()?.writable {
+                return Some(Handled);
+            }
             match key.as_str() {
                 "new-particles" => return Some(AddSystem(SystemTemplate::ParticleSystem)),
                 "new-fire" => return Some(AddSystem(SystemTemplate::FireSimulation)),
                 "new-fluid" => return Some(AddSystem(SystemTemplate::FluidSystem)),
-                "clear-audio" if asset.preview_audio.is_some() => return Some(ClearAudio),
                 "new-anchor" => return Some(AddAnchor),
                 _ => {}
             }
@@ -176,6 +186,10 @@ impl ParticleHierarchyPanel {
                 && let Some(target) = ParticleSelection::from_key(target_key, asset)
             {
                 return Some(match command {
+                    "clear-audio" => match target {
+                        ParticleSelection::AudioTrack(id) => ClearAudio(id),
+                        _ => Handled,
+                    },
                     "rename" => {
                         let name = target.editable_name(asset)?;
                         scene.with_widget_mut_preserving_structure(self.drag_host, |w| {
@@ -294,18 +308,19 @@ impl ParticleHierarchyPanel {
                 .collect(),
             _ => Vec::new(),
         };
+        if matches!(target, Some(ParticleSelection::AudioTrack(_))) {
+            items.push(MenuItem::new("定位蓝图节点").with_key(format!("jump-blueprint/{key}")));
+            let mut remove = MenuItem::new("移除音轨")
+                .with_danger(true)
+                .with_key(format!("clear-audio/{key}"));
+            remove.enabled = writable;
+            items.push(remove);
+        }
         let mut add = |title: &str, command: &str, enabled: bool| {
             let mut item = MenuItem::new(title).with_key(command);
             item.enabled = writable && enabled;
             items.push(item);
         };
-        if matches!(
-            group,
-            "group:resources" | "global" | "group:audio" | "audio:track"
-        ) && asset.preview_audio.is_some()
-        {
-            add("移除音轨", "clear-audio", true);
-        }
         if group == "global" {
             let room = asset.systems.len() < MAX_EFFECT_SYSTEMS;
             add(
@@ -386,6 +401,106 @@ mod tests {
     use super::*;
     use ParticleHierarchyAction::*;
     use eui::UiInput;
+
+    #[test]
+    fn audio_rows_follow_the_sound_id_for_search_selection_jump_and_removal() {
+        use cell_id::{IdGeneratorExt, SystemIdGenerator};
+        let mut asset = super::super::super::tests::sample_particle_asset();
+        let clip = cell_3d::asset::AssetRef {
+            asset: SystemIdGenerator.generate(),
+            revision: None,
+        };
+        asset.preview_audio = Some(clip);
+        for label in ["voice", "chime"] {
+            asset.sounds.push(cell_3d::effects::EffectSound {
+                id: LocalId::new(label).unwrap(),
+                clip,
+                name: format!("{label}.wav"),
+                volume: 1.,
+                looping: false,
+            });
+        }
+        let (root, mut panel) = ParticleHierarchyPanel::new();
+        let mut scene = UiScene::from_boxed(root);
+        let size = Vec2::new(320., 850.);
+        scene.update(size, UiInput::default());
+        let selected = ParticleSelection::from_key("audio:audio", &asset).unwrap();
+        let row_key = "audio:chime";
+        let id = asset.sounds[1].id.clone();
+        let chime = ParticleSelection::AudioTrack(id.clone());
+        panel.set_primary_audio_name(Some("Main.wav"));
+        panel.set_query("wav".into());
+        panel.sync(
+            &mut scene,
+            Some(&asset),
+            &selected,
+            &Default::default(),
+            true,
+        );
+        scene.update(size, UiInput::default());
+        scene.with_widget(panel.tree, |w| {
+            let tree = w.as_any().downcast_ref::<TreeView>().unwrap();
+            let rows = &tree.roots()[0].children[0].children;
+            assert_eq!(rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Main.wav", "voice.wav", "chime.wav"]);
+            assert!(rows.iter().all(|r| matches!(&r.icon, Some(TreeNodeIcon::Ref(icon)) if icon.as_str() == "cell/resources/audio")));
+        }).unwrap();
+        let row_action = |kind| {
+            UiAction::new(panel.tree, kind).with_value(UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::Text(row_key.into())),
+            })
+        };
+        assert_eq!(
+            panel.action(Some(&asset), &row_action(UiActionKind::SelectionChanged)),
+            Some(Select(chime.clone()))
+        );
+        let open = row_action(UiActionKind::ContextRequested);
+        assert_eq!(
+            panel.context_action(&mut scene, &asset, &open),
+            Some(Handled)
+        );
+        let menu = |label: &str| {
+            scene
+                .with_widget(panel.menu, |w| {
+                    let items = w
+                        .as_any()
+                        .downcast_ref::<eui::ContextMenu>()
+                        .unwrap()
+                        .items();
+                    let (index, item) = items
+                        .iter()
+                        .enumerate()
+                        .find(|(_, item)| item.label == label)
+                        .unwrap();
+                    UiAction::new(panel.menu, UiActionKind::SelectionChanged).with_value(
+                        UiActionValue::Selection {
+                            index,
+                            key: Some(UiSelectionKey::StableId(item.id)),
+                        },
+                    )
+                })
+                .unwrap()
+        };
+        let jump = menu("定位蓝图节点");
+        let remove = menu("移除音轨");
+        asset.sounds.reverse();
+        assert_eq!(chime.clamp(&asset), chime);
+        assert_eq!(
+            panel.context_action(&mut scene, &asset, &jump),
+            Some(JumpToBlueprint(chime.clone()))
+        );
+        assert_eq!(
+            panel.context_action(&mut scene, &asset, &remove),
+            Some(ClearAudio(id))
+        );
+        asset.sounds.remove(0);
+        assert_ne!(chime.clamp(&asset), chime);
+        assert_eq!(
+            panel.context_action(&mut scene, &asset, &jump),
+            Some(Handled)
+        );
+        assert_eq!(ParticleSelection::from_key(row_key, &asset), None);
+    }
 
     #[test]
     fn hierarchy_context_right_click_targets_the_row_and_accepts_inline_text() {
@@ -512,8 +627,14 @@ mod tests {
         assert!(asset.emitter(0).unwrap().display_name.is_none());
         asset.emitter_mut(0).unwrap().display_name = Some("火星".into());
         for search in ["火星", "core_sparks"] {
-            let roots =
-                build_tree_nodes(panel.tree, &asset, &selected, &Default::default(), search);
+            let roots = build_tree_nodes(
+                panel.tree,
+                &asset,
+                &selected,
+                &Default::default(),
+                search,
+                &[],
+            );
             let child = &roots[0].children[0];
             assert_eq!(child.key, key);
             assert_eq!(child.label, "火星");

@@ -263,7 +263,7 @@ impl ProjectController {
                 asset: changed,
                 before_author_revision: Some(before),
                 after_author_revision: Some(after),
-                ..
+                diff,
             },
             cell_project::ProjectChange::WorkingCopyChanged {
                 asset: dirty_asset,
@@ -325,6 +325,11 @@ impl ProjectController {
         } else {
             None
         };
+        let effect = if geometry.is_none() && content.is_none() {
+            accepted_effect_graph(snapshot, &body, &diff.changes)
+        } else {
+            None
+        };
         let before_context = BlueprintEditContext {
             project,
             asset,
@@ -340,7 +345,7 @@ impl ProjectController {
         if source.current_revision().ok() != Some(result.revision) {
             return false;
         }
-        if geometry.is_none() && content.is_none()
+        if effect.is_none() && geometry.is_none() && content.is_none()
             || content.as_ref().is_some_and(|patches| {
                 snapshot
                     .author_definition
@@ -362,7 +367,13 @@ impl ProjectController {
                 .as_mut()
                 .expect("checked snapshot"),
         );
-        if let Some((nodes, groups)) = geometry {
+        if let Some((projection, choices)) = effect {
+            snapshot.document = Arc::new(projection.editor);
+            snapshot.author_definition = projection.definition;
+            snapshot.effect_targets = projection.effect_targets;
+            snapshot.library_bindings = projection.library_bindings;
+            snapshot.spatial_local_choices = choices;
+        } else if let Some((nodes, groups)) = geometry {
             apply_geometry_patches(Arc::make_mut(&mut snapshot.document), &nodes, &groups);
         } else if let Some(nodes) = content {
             let document = Arc::make_mut(&mut snapshot.document);

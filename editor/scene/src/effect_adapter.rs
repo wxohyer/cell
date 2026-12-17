@@ -288,6 +288,14 @@ impl ProjectDomainWorkingState for EffectWorking {
         Some(self)
     }
 
+    fn component(&self, schema: &str) -> Option<&dyn std::any::Any> {
+        if schema == blueprint_editor::BlueprintWorkingDefinition::COMPONENT_SCHEMA {
+            self.document.definition_index()
+        } else {
+            None
+        }
+    }
+
     fn encoded_size_upper_bound(&self) -> usize {
         self.encoded_upper
     }
@@ -380,6 +388,15 @@ fn effect_visual_references(effect: &EffectAsset) -> Vec<(cell_3d::asset::AssetR
 }
 
 impl EffectAdapter {
+    /// 短时读取同一作者代次的完整特效，不把物化副本留在历史栈里。
+    pub fn working_document(
+        asset: AssetId,
+        state: &dyn ProjectDomainWorkingState,
+    ) -> Option<std::borrow::Cow<'_, AssetDocument>> {
+        let root = state.as_any()?.downcast_ref::<EffectWorking>()?;
+        (root.owner == asset).then(|| root.document.current())
+    }
+
     fn snapshot_with_source(
         &self,
         asset: AssetId,

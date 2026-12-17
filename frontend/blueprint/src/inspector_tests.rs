@@ -1459,9 +1459,8 @@ fn horizontal_move_reads_only_visible_x_and_keeps_every_control_mounted() {
                 &views,
                 &mut ui,
             );
-            ui.runtime_mut()
-                .scene_mut()
-                .update(Vec2::new(400., 600.), Default::default());
+            // 在折叠区展开和行挂载结束后测量，避免把首次布局记到 X 的更新。
+            settle_group_motion(&mut ui);
         }
         let y_id = expanded.then(|| control(&mut inspector, "position.y", "blueprint-row-number"));
         let title = control(&mut inspector, "title", "blueprint-row-text");

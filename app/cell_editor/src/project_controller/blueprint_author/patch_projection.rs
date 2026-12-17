@@ -351,6 +351,40 @@ pub(super) fn project_session_blueprint_fields(
     )))
 }
 
+/// Effect 的整理命令（包含 Reroute）交付整图和宿主记录，而非局部坐标。
+/// 从同一份已接受的作者根重投影，不能只替换路径并沿用旧的声明、绑定和选择器。
+pub(super) fn accepted_effect_graph(
+    snapshot: &BlueprintAuthorSnapshot,
+    body: &cell_project::ProjectDocumentBytes,
+    changes: &[SemanticChange],
+) -> Option<(
+    super::author_graph::AuthorGraphProjection,
+    Vec<super::author_graph::SpatialLocalChoice>,
+)> {
+    if !changes.iter().any(|change| matches!(change,
+        SemanticChange::PropertyChanged { target, property, .. }
+        if property.as_str() == "effect.document" && *target == scene_editor::effect_root_ref(snapshot.asset)
+    )) {
+        return None;
+    }
+    let root = scene_editor::EffectAdapter::working_document(
+        snapshot.asset,
+        body.working_state()?.as_ref(),
+    )?;
+    let cell_3d::asset::AssetData::Effect(effect) = &root.data else {
+        return None;
+    };
+    let projection = super::author_graph::project_effect(effect, Some(snapshot.graph)).ok()?;
+    if projection.attachment_slot != snapshot.attachment_slot
+        || projection.editor.nodes.len() > 4096
+        || projection.editor.connections.len() > 16384
+    {
+        return None;
+    }
+    let choices = super::author_graph::effect_local_choices(effect, snapshot.asset).ok()?;
+    Some((projection, choices))
+}
+
 /// Derive presentation patches only from exact before/after values in the owning working graph.
 pub(super) type GeometryPatches = (
     Vec<blueprint_editor_frontend::geometry_receipt::BlueprintGeometryNodePatch>,

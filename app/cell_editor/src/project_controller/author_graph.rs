@@ -154,27 +154,7 @@ pub(super) fn decode_owner_graph(
                     "目标资源不是特效文档",
                 ));
             };
-            let definition = inline_owner_definition(document.attachment.as_ref(), requested)?;
-            let requested = requested.or_else(|| {
-                definition
-                    .handlers
-                    .iter()
-                    .find(|handler| {
-                        handler.host_event == "effect.ready" && handler.target.is_none()
-                    })
-                    .map(|handler| GraphTarget::Definition {
-                        definition: definition.id,
-                        graph: handler.graph,
-                    })
-            });
-            let mut projection = project_definition(definition, requested)?;
-            projection.attachment_slot = document.attachment.as_ref().map(|a| a.slot_id);
-            projection.library_bindings =
-                Some(scene_editor::effect_library_binding_context(&document).map_err(invalid)?);
-            if let Some(attachment) = document.attachment {
-                projection.effect_targets = Arc::new(attachment.slot.targets);
-            }
-            Ok(projection)
+            project_effect(&document, requested)
         }
         _ => Err(error(
             ProjectSessionErrorCode::Unsupported,
@@ -182,6 +162,34 @@ pub(super) fn decode_owner_graph(
         )),
     }
 }
+pub(super) fn project_effect(
+    document: &cell_3d::effects::EffectAsset,
+    requested: Option<GraphTarget>,
+) -> Result<AuthorGraphProjection, ProjectSessionPortError> {
+    let invalid = |e: cell_project::ProjectCommandError| {
+        error(ProjectSessionErrorCode::InvalidRequest, e.to_string())
+    };
+    let definition = inline_owner_definition(document.attachment.as_ref(), requested)?;
+    let requested = requested.or_else(|| {
+        definition
+            .handlers
+            .iter()
+            .find(|handler| handler.host_event == "effect.ready" && handler.target.is_none())
+            .map(|handler| GraphTarget::Definition {
+                definition: definition.id,
+                graph: handler.graph,
+            })
+    });
+    let mut projection = project_definition(definition, requested)?;
+    projection.attachment_slot = document.attachment.as_ref().map(|a| a.slot_id);
+    projection.library_bindings =
+        Some(scene_editor::effect_library_binding_context(document).map_err(invalid)?);
+    if let Some(attachment) = &document.attachment {
+        projection.effect_targets = Arc::new(attachment.slot.targets.clone());
+    }
+    Ok(projection)
+}
+
 fn project_definition(
     definition: &BlueprintDefinition,
     requested: Option<GraphTarget>,
@@ -310,62 +318,7 @@ pub(super) fn spatial_local_choices(
                 "目标资源不是特效文档",
             ));
         };
-        if effect.anchors.len() + effect.emitter_count() > 8192 {
-            return Err(error(
-                ProjectSessionErrorCode::BudgetExceeded,
-                "局部目标选择器超出预算",
-            ));
-        }
-        let mut choices = Vec::with_capacity(effect.anchors.len() + effect.emitter_count());
-        for anchor in &effect.anchors {
-            choices.push(SpatialLocalChoice {
-                label: format!("锚点 · {}", anchor.id.as_str()),
-                reference: scene_editor::effect_anchor_ref(asset, &anchor.id),
-            });
-        }
-        for emitter in effect.emitters() {
-            choices.push(SpatialLocalChoice {
-                label: format!("发射器 · {}", emitter.id.as_str()),
-                reference: scene_editor::effect_emitter_ref(asset, &emitter.id),
-            });
-        }
-        for sound in effect.sound_objects() {
-            choices.push(SpatialLocalChoice {
-                label: format!(
-                    "声音 · {}",
-                    if sound.name.is_empty() {
-                        sound.id.as_str()
-                    } else {
-                        &sound.name
-                    }
-                ),
-                reference: scene_editor::effect_sound_ref(asset, &sound.id),
-            });
-        }
-        for system in &effect.systems {
-            if system.particles().is_some() {
-                choices.push(SpatialLocalChoice {
-                    label: format!("粒子系统 · {}", system.name),
-                    reference: scene_editor::effect_particle_system_ref(asset, &system.id),
-                });
-            } else if let Some(fire) = system.fire() {
-                choices.push(SpatialLocalChoice {
-                    label: format!("烟火模拟 · {}", system.name),
-                    reference: scene_editor::effect_fire_simulation_ref(asset, &system.id),
-                });
-                for obj in &fire.objects {
-                    if matches!(obj.kind, cell_3d::effects::FireObjectKind::Emitter(_)) {
-                        choices.push(SpatialLocalChoice {
-                            label: format!("烟火发射器 · {}", obj.name),
-                            reference: scene_editor::effect_fire_emitter_ref(
-                                asset, &system.id, &obj.id,
-                            ),
-                        });
-                    }
-                }
-            }
-        }
-        return Ok(choices);
+        return effect_local_choices(&effect, asset);
     }
     let scene = match domain {
         "cell.scene" => scene_editor::SceneProjectAdapter::new()
@@ -614,4 +567,66 @@ mod reuse_projection_tests {
             .unwrap();
         assert_eq!(error.code(), ProjectSessionErrorCode::Unsupported);
     }
+}
+
+pub(super) fn effect_local_choices(
+    effect: &cell_3d::effects::EffectAsset,
+    asset: db::AssetId,
+) -> Result<Vec<SpatialLocalChoice>, ProjectSessionPortError> {
+    if effect.anchors.len() + effect.emitter_count() > 8192 {
+        return Err(error(
+            ProjectSessionErrorCode::BudgetExceeded,
+            "局部目标选择器超出预算",
+        ));
+    }
+    let mut choices = Vec::with_capacity(effect.anchors.len() + effect.emitter_count());
+    for anchor in &effect.anchors {
+        choices.push(SpatialLocalChoice {
+            label: format!("锚点 · {}", anchor.id.as_str()),
+            reference: scene_editor::effect_anchor_ref(asset, &anchor.id),
+        });
+    }
+    for emitter in effect.emitters() {
+        choices.push(SpatialLocalChoice {
+            label: format!("发射器 · {}", emitter.id.as_str()),
+            reference: scene_editor::effect_emitter_ref(asset, &emitter.id),
+        });
+    }
+    for sound in effect.sound_objects() {
+        choices.push(SpatialLocalChoice {
+            label: format!(
+                "声音 · {}",
+                if sound.name.is_empty() {
+                    sound.id.as_str()
+                } else {
+                    &sound.name
+                }
+            ),
+            reference: scene_editor::effect_sound_ref(asset, &sound.id),
+        });
+    }
+    for system in &effect.systems {
+        if system.particles().is_some() {
+            choices.push(SpatialLocalChoice {
+                label: format!("粒子系统 · {}", system.name),
+                reference: scene_editor::effect_particle_system_ref(asset, &system.id),
+            });
+        } else if let Some(fire) = system.fire() {
+            choices.push(SpatialLocalChoice {
+                label: format!("烟火模拟 · {}", system.name),
+                reference: scene_editor::effect_fire_simulation_ref(asset, &system.id),
+            });
+            for obj in &fire.objects {
+                if matches!(obj.kind, cell_3d::effects::FireObjectKind::Emitter(_)) {
+                    choices.push(SpatialLocalChoice {
+                        label: format!("烟火发射器 · {}", obj.name),
+                        reference: scene_editor::effect_fire_emitter_ref(
+                            asset, &system.id, &obj.id,
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    Ok(choices)
 }

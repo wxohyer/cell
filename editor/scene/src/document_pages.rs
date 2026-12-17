@@ -124,6 +124,9 @@ impl ProjectDomainWorkingState for Working {
     }
 
     fn component(&self, schema: &str) -> Option<&dyn std::any::Any> {
+        if schema == blueprint_editor::BlueprintWorkingDefinition::COMPONENT_SCHEMA {
+            return self.scene.definition_index();
+        }
         (schema == self.schema()).then(|| self.scene.component() as &dyn std::any::Any)
     }
 

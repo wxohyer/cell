@@ -77,10 +77,20 @@ pub fn project_working_graph(
     target: GraphTarget,
 ) -> Option<BlueprintWorkingGraph> {
     let GraphTarget::Definition { definition, .. } = target;
+    // 内嵌宿主保存自己的壳和分页；直接借用其当前的只读定义索引。
+    // 不物化整个 Scene/Effect，也不把宿主壳误作独立蓝图。
+    if let Some(index) = bytes.component(BlueprintWorkingDefinition::COMPONENT_SCHEMA)
+        && let Some(definition) = index.downcast_ref::<BlueprintWorkingDefinition>()
+    {
+        return definition.graph(target);
+    }
     project_working_definition_for(bytes, definition)?.graph(target)
 }
 
 impl BlueprintWorkingDefinition {
+    /// 宿主通过 ProjectDomainWorkingState::component 暴露只读定义租约。
+    pub const COMPONENT_SCHEMA: &'static str = DEFINITION_COMPONENT_SCHEMA;
+
     /// Branch/path work of the latest transition (summed for move batches),
     /// including declaration/name roots and reverse-validation group scratch.
     /// This does not count scans, payload bytes, allocator traffic or live memory.

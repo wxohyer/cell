@@ -547,6 +547,114 @@ fn drag_create(app: &mut CellEditor, template: NodeTemplate) -> NodeId {
     id
 }
 
+/// 真实 Effect 宿主会分别交付局部节点坐标和整张图的组织回执。
+/// 只验证 settle 后的终态会漏掉首次交付时树、属性来源和画布短暂归零的问题。
+#[cfg(unix)]
+#[test]
+fn effect_logic_drag_never_drops_the_active_graph_during_delivery() {
+    use super::spatial_logic_tests::{click_logic, open};
+    use crate::hierarchy_views::HierarchyKind;
+    use blueprint_editor::organization::{OrganizationOperation, new_presentation_id};
+    let (_temp, mut app, _) = fixture();
+    let asset = create_asset(&mut app, ProjectAssetTemplate::ParticleSystem);
+    open(&mut app, asset);
+    click_logic(&mut app);
+    let from = create_node(&mut app, NodeTemplate::Float);
+    edit(
+        &mut app,
+        BlueprintEditKind::Create {
+            template: NodeTemplate::Add,
+            position: Vec2::new(500., 120.),
+        },
+    );
+    let to = nodes(&app).into_iter().find(|id| *id != from).unwrap();
+    connect(&mut app, from, 0, to);
+    let doc = &app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document;
+    let id = new_presentation_id();
+    let route = blueprint_editor::WireRoute {
+        id,
+        connection: doc.to_graph_data().unwrap().connections[0].clone(),
+        points: vec![[380., 220.]],
+        name: None,
+    };
+    edit(
+        &mut app,
+        BlueprintEditKind::Organize {
+            operation: OrganizationOperation::PutRoute { route },
+        },
+    );
+    let outcome = app.project_controller.blueprint_select_node(Some(from));
+    settle(&mut app, Some(outcome));
+    let tree = app
+        .hierarchy_views
+        .tree_id(HierarchyKind::Blueprint)
+        .unwrap();
+    let assert_visible = |app: &CellEditor| {
+        let snapshot = app
+            .project_controller
+            .blueprint_snapshot()
+            .expect("snapshot handoff");
+        assert_eq!(snapshot.asset, asset);
+        assert_eq!(app.project_controller.blueprint_selected_node(), Some(from));
+        assert!(app.blueprint_views.canvas_geometry().is_some());
+        let count = app.declarative.runtime().scene().with_widget(tree, |w| {
+            w.as_any()
+                .downcast_ref::<eui::TreeView>()
+                .unwrap()
+                .roots()
+                .len()
+        });
+        assert_eq!(count, Some(2));
+    };
+    let mut pointer = UiInputCollector::default();
+    for (is_route, pos) in [
+        (false, Vec2::new(130., 114.)),
+        (true, Vec2::new(380., 220.)),
+    ] {
+        let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+        let before = snapshot.document_revision;
+        let original = snapshot.document.node(from).unwrap().position;
+        let geometry = app.blueprint_views.canvas_geometry().unwrap();
+        let start = geometry.origin + pos * geometry.scale;
+        let movement = Vec2::new(36., 24.);
+        pointer.pointer_moved(start);
+        input(&mut app, &mut pointer);
+        pointer.primary_pressed();
+        input(&mut app, &mut pointer);
+        pointer.pointer_moved(start + movement);
+        input(&mut app, &mut pointer);
+        assert_visible(&app);
+        pointer.primary_released();
+        input(&mut app, &mut pointer);
+        assert_visible(&app);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            input(&mut app, &mut pointer);
+            assert_visible(&app);
+            if !app.project_controller.has_pending_operation() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+        assert_eq!(snapshot.document_revision, before + 1);
+        let (actual, expected) = if is_route {
+            (
+                Vec2::from(snapshot.document.presentation.routes[&id].points[0]),
+                pos,
+            )
+        } else {
+            (snapshot.document.node(from).unwrap().position, original)
+        };
+        assert!(actual.distance(expected + movement / geometry.scale) < 0.01);
+    }
+}
+
 #[test]
 fn node_release_keeps_its_pose_through_real_host_busy_and_snapshot_delivery() {
     let (_temporary, mut app, _) = fixture();

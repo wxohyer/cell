@@ -126,6 +126,11 @@ impl<T: Host> Document<T> {
         current
     }
 
+    pub(crate) fn definition_index(&self) -> Option<&dyn std::any::Any> {
+        let (definition, _) = self.indexed.as_ref()?;
+        Some(definition)
+    }
+
     pub(crate) fn component(&self) -> &T {
         if self.indexed.is_none() && self.positions.is_empty() {
             return &self.base;

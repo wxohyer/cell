@@ -372,7 +372,6 @@ impl<S: AsyncStorage> Session<S> {
                 | ProjectCommand::ImportDocumentResources { .. }
                 | ProjectCommand::ReplaceAssetContent { .. }
         );
-        let is_replay = matches!(command,ProjectCommand::Undo|ProjectCommand::Redo);
         let changes = match command {
             ProjectCommand::CreateAsset { parent, name, kind } => {
                 let (doc, directory) = self
@@ -394,6 +393,9 @@ impl<S: AsyncStorage> Session<S> {
                 let mut entry = crate::transaction::asset_snapshot(self.project(), &doc.asset);
                 entry.state = ProjectEntryState::Dirty;
                 let asset = doc.asset.id;
+                history_update.reserve_ids(&reader,&[doc.source],&mut budget).await.map_err(|e|port(operation,e))?;
+                push=Some(ResourceStep::inserted(self.project(),command_id,TransferMode::Create,
+                    vec![doc.asset.path.clone()],vec![doc.source],&mut segment).map_err(|e|port(operation,e))?);
                 created = Some(Arc::new(doc));
                 vec![
                     ProjectChange::EntryCreated {
@@ -537,7 +539,8 @@ impl<S: AsyncStorage> Session<S> {
                 }]
             }
             ProjectCommand::ImportDocumentResources { resources } => {
-                let (changes, segments) = self
+                let roots=resources.iter().map(|item|item.asset.path.clone()).collect();
+                let (changes, segments, inserted) = self
                     .prepare_resource_import(
                         &reader,
                         &head,
@@ -553,6 +556,9 @@ impl<S: AsyncStorage> Session<S> {
                     )
                     .await
                     .map_err(|error| port(operation, error))?;
+                history_update.reserve_ids(&reader,&inserted,&mut budget).await.map_err(|e|port(operation,e))?;
+                push=Some(ResourceStep::inserted(self.project(),command_id,TransferMode::Import,
+                    roots,inserted,&mut segment).map_err(|e|port(operation,e))?);
                 resource_segments = segments;
                 changes
             }
@@ -601,9 +607,6 @@ impl<S: AsyncStorage> Session<S> {
         let revision = ProjectRevision::new(next.sequence);
         if let Some(step) = push {
             history_update.push(step).map_err(|e|port(operation,e))?;
-        } else if changes.iter().any(|c|matches!(c,ProjectChange::EntryCreated{..}|ProjectChange::EntryRemoved{..})) {
-            // Unsupported catalog mutations must not be replayed across.
-            if !is_replay { history_update = ResourceHistory::mount(history_update.trash); }
         }
         let history = history_update.describe().state;
         let result = ProjectCommandResult {

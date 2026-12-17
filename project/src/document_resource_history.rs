@@ -26,6 +26,50 @@ pub(super) struct PathDelta {
 }
 
 impl ResourceStep {
+    pub(super) fn inserted(
+        project: ProjectId,
+        id: ProjectCommandId,
+        mode: TransferMode,
+        roots: Vec<AssetPath>,
+        mut rows: Vec<DocumentDirectoryEntry>,
+        segment: &mut DocumentSegment,
+    ) -> Result<Self> {
+        if roots.len() != rows.len() || rows.is_empty() {
+            return Err(invalid("empty creation batch"));
+        }
+        let targets = rows
+            .iter()
+            .map(|row| ProjectEntryRef::Asset { id: row.asset })
+            .collect();
+        rows.sort_unstable_by_key(|row| row.asset);
+        let label = if rows.len() == 1 {
+            roots[0].as_str().to_owned()
+        } else {
+            format!("{} 项资源", rows.len())
+        };
+        let name = match mode {
+            TransferMode::Create => "新建",
+            TransferMode::Import => "导入",
+            _ => unreachable!(),
+        };
+        Ok(Self {
+            label: format!("{name} {label}"),
+            edit: ResourceEdit::Transfer(Transfer {
+                batch: TrashBatch {
+                    id,
+                    targets,
+                    count: rows.len(),
+                    directory: append_directory(project, rows, segment)?,
+                    roots,
+                    folders: Default::default(),
+                    label,
+                },
+                mode,
+                destination: None,
+            }),
+        })
+    }
+
     pub(super) fn folder(forward: Vec<ProjectChange>, name: String) -> Self {
         let [ProjectChange::EntryCreated { entry }] = forward.as_slice() else {
             unreachable!()
@@ -94,6 +138,44 @@ impl ResourceHistory {
         self.cursor = 0;
         self.bytes = 0;
         self.trash.retain(|item| item.id != id);
+    }
+
+    // Reusing a trashed identity would allow a new import to hijack references
+    // and make a subsequent exact restore impossible. Only check immutable
+    // directory rows; never open a payload or a document to reserve IDs.
+    pub(super) async fn reserve_ids<S: AsyncStorage>(
+        &self,
+        reader: &Reader<'_, S>,
+        rows: &[DocumentDirectoryEntry],
+        budget: &mut DocumentStorageReadBudget,
+    ) -> Result<()> {
+        if self.trash.is_empty() {
+            return Ok(());
+        }
+        let ids = rows.iter().map(|row| row.asset).collect::<BTreeSet<_>>();
+        let revisions = rows
+            .iter()
+            .filter_map(|row| row.saved_revision)
+            .collect::<BTreeSet<_>>();
+        for t in &self.trash {
+            let old = reader
+                .directory_entries(
+                    DocumentDirectorySource::Author(t.directory),
+                    None,
+                    DIRECTORY_MAX_ASSETS + 1,
+                    budget,
+                )
+                .await?;
+            if old.len() != t.count
+                || old.iter().any(|r| {
+                    ids.contains(&r.asset)
+                        || r.saved_revision.is_some_and(|pin| revisions.contains(&pin))
+                })
+            {
+                return Err(invalid("资源或版本标识仍由项目回收站保留"));
+            }
+        }
+        Ok(())
     }
 
     pub(in super::super) fn list_trash(&self) -> Vec<ProjectTrashItem> {

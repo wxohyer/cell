@@ -1437,6 +1437,8 @@ fn exercise_v3_resource_move(bytes: Vec<u8>, source_name: &str, pointer: bool) {
     let created = app.project_controller.create_project(selection());
     settle_editor(&mut app, Some(created));
 
+    let independent =
+        super::blueprint_tests::create_asset(&mut app, ProjectAssetTemplate::Blueprint);
     let child = |app: &CellEditor, parent: &str| {
         app.project_controller
             .model()
@@ -1570,6 +1572,10 @@ fn exercise_v3_resource_move(bytes: Vec<u8>, source_name: &str, pointer: bool) {
         );
         for (id, asset) in &before.assets {
             let moved = &got.assets[id];
+            if *id == independent {
+                assert_eq!(asset.path, moved.path);
+                continue;
+            }
             let default_path = asset.path.as_str().split_once('/').unwrap().1;
             let expected = if *id == model_id {
                 model_path.unwrap_or(default_path)
@@ -1589,6 +1595,122 @@ fn exercise_v3_resource_move(bytes: Vec<u8>, source_name: &str, pointer: bool) {
                 .any(|item| item.key == source_folder.entry_key || item.key == empty.key)
         );
     };
+    show_directory(
+        &mut app,
+        &location(&moved_key),
+        ProjectBrowserViewMode::List,
+    );
+    settle_editor(&mut app, None);
+    check(&app, None);
+
+    // Edit a *different*, active document after the folder move. Exercise
+    // the real global shortcut, not a direct call to ProjectCommand::Undo.
+    super::blueprint_tests::open(&mut app, independent);
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    app.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
+        context,
+        kind: crate::blueprint_actions::BlueprintEditKind::Create {
+            template: blueprint_editor::NodeTemplate::Float,
+            position: Vec2::new(150., 80.),
+        },
+    });
+    settle_editor(&mut app, None);
+    let graph = |app: &CellEditor| {
+        let port = app.project_controller.application_run_source().unwrap().0;
+        let docs = port.document_session().unwrap();
+        let doc = docs.current_open_document(independent).unwrap();
+        (
+            doc.working.encode(),
+            docs.document_history(doc.baseline).unwrap(),
+        )
+    };
+    let edited = graph(&app);
+    assert!(edited.1.can_undo);
+    let focus = |app: &mut CellEditor| {
+        app.request_project_browser_focus();
+        present(app, &Default::default());
+        assert_eq!(
+            app.declarative.runtime().scene().focused_widget(),
+            Some(with_browser(app, |b| b.asset_view_id()))
+        );
+    };
+    focus(&mut app);
+    assert!(
+        app.history_command_title(CellEditorCommand::Undo)
+            .contains("移动")
+    );
+    {
+        use winit::{event::ElementState, keyboard::KeyCode};
+        let mut manager = input::InputManager::new();
+        manager
+            .apply_config(CellEditorCommandRegistry::new().input_config())
+            .unwrap();
+        for key in [KeyCode::ControlLeft, KeyCode::KeyZ] {
+            manager.handle_input_event(input::InputEvent::keyboard(key, ElementState::Pressed));
+        }
+        let frame = manager.next_frame_with_delta(0.);
+        assert_eq!(
+            app.commands.triggered_command(&frame),
+            Some(CellEditorCommand::Undo)
+        );
+        app.process_input(&frame, SIZE);
+        present(&mut app, frame.ui());
+    }
+    settle_editor(&mut app, None);
+    assert_eq!(graph(&app), edited);
+    assert_eq!(
+        app.project_controller
+            .current_catalog_for_test()
+            .unwrap()
+            .assets[&model_id]
+            .path,
+        model.path
+    );
+    assert_eq!(child(&app, &source_folder.entry_key).key, empty.key);
+    focus(&mut app);
+    assert!(app.execute_command_id(CellEditorCommand::Redo.id()));
+    settle_editor(&mut app, None);
+    check(&app, None);
+    assert_eq!(graph(&app), edited);
+
+    // Drop the complete dependency closure, including its explicit empty
+    // child. Close and reopen between save and restore to exclude RAM history.
+    let save = app.project_controller.save_project();
+    settle_editor(&mut app, Some(save));
+    app.handle_explorer_action(
+        "project",
+        ProjectExplorerAction::DeleteConfirmed {
+            key: moved_key.clone(),
+        },
+    );
+    settle_editor(&mut app, None);
+    assert!(
+        !app.project_controller
+            .current_catalog_for_test()
+            .unwrap()
+            .assets
+            .contains_key(&model_id)
+    );
+    let save = app.project_controller.save_project();
+    settle_editor(&mut app, Some(save));
+    let close = app.project_controller.close_project();
+    settle_editor(&mut app, Some(close));
+    let reopen = app.project_controller.open_project(selection());
+    settle_editor(&mut app, Some(reopen));
+    assert!(
+        app.project_controller
+            .resource_history()
+            .unwrap()
+            .undo
+            .is_none()
+    );
+    let batches = app.trash_native_items();
+    assert_eq!(batches.len(), 1);
+    let restore = &batches[0].children.as_ref().unwrap()[0].command;
+    assert!(app.execute_command_id(restore));
+    settle_editor(&mut app, None);
+    let save = app.project_controller.save_project();
+    settle_editor(&mut app, Some(save));
     show_directory(
         &mut app,
         &location(&moved_key),

@@ -50,6 +50,8 @@ pub(in super::super) fn validate_trash(items: &[TrashBatch]) -> Result<()> {
 pub(super) enum TransferMode {
     Delete,
     Restore,
+    Create,
+    Import,
 }
 pub(super) struct Transfer {
     pub batch: TrashBatch,
@@ -195,10 +197,11 @@ impl<S: AsyncStorage> Session<S> {
     ) -> Result<entry_edits::EntryEdit> {
         let project = self.project();
         let add = (t.mode == TransferMode::Delete) == undo;
-        let cap = if add {
-            "project.resource.restore"
-        } else {
-            "project.resource.delete"
+        let cap = match (add, t.mode) {
+            (true, TransferMode::Import) => "project.resource.import",
+            (true, TransferMode::Create) => "project.resource.create",
+            (true, _) => "project.resource.restore",
+            (false, _) => "project.resource.delete",
         };
         let mut require = |id, cap| -> Result<()> {
             let req = requirement(project, id, cap)?;
@@ -333,6 +336,7 @@ impl<S: AsyncStorage> Session<S> {
                     || live.saved_revision != row.saved_revision
                     || value.path != path
                     || value.kind != record.kind
+                    || value.display_name != record.display_name
                 {
                     return Err(invalid(format!(
                         "{} 已编辑或已变化，不能覆盖后续修改",
@@ -399,14 +403,17 @@ impl<S: AsyncStorage> Session<S> {
             .map_err(invalid)?;
         Ok(entry_edits::EntryEdit {
             history: None,
-            trash: Some((batch.clone(), !add)),
+            // Undoing creation is not a user deletion. Its immutable rows
+            // belong to the in-session redo stack, never to persisted trash.
+            trash: matches!(t.mode, TransferMode::Delete | TransferMode::Restore)
+                .then(|| (batch.clone(), !add)),
             flush: add,
             directory: if entries.is_empty() {
                 head.author_directory
             } else {
                 append_directory(project, rows, segment)?
             },
-            manifest: Some(updated),
+            manifest: (!batch.folders.is_empty()).then_some(updated),
             entries,
             changes,
         })

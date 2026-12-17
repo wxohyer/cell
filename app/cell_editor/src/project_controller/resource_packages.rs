@@ -1276,6 +1276,17 @@ mod tests {
         );
         assert_eq!(documents.current_revision().unwrap(), current);
         assert_eq!(target.current_catalog().unwrap().assets, copied.assets);
+        let undo=target.execute_resource_action(ProjectCommand::Undo,"撤销导入".into());
+        drain(&mut target,undo);
+        assert!(target.current_catalog().unwrap().assets.is_empty());
+        assert!(target.resource_trash().is_empty());
+        let save=target.save_project();
+        drain(&mut target,save);
+        let redo=target.execute_resource_action(ProjectCommand::Redo,"重做导入".into());
+        drain(&mut target,redo);
+        let save=target.save_project();
+        drain(&mut target,save);
+        assert_eq!(target.current_catalog().unwrap().assets, copied.assets);
     }
 
     #[test]

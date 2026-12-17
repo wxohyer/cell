@@ -192,7 +192,7 @@ impl<S: AsyncStorage> Session<S> {
         segment: &mut DocumentSegment,
         read_budget: &mut DocumentStorageReadBudget,
         requirements: &mut BTreeSet<AuthorizationRequirement>,
-    ) -> Result<(Vec<ProjectChange>, Vec<DocumentSegment>)> {
+    ) -> Result<(Vec<ProjectChange>, Vec<DocumentSegment>, Vec<DocumentDirectoryEntry>)> {
         // Request binding already checked lengths, limits and digests before any staging.
         let max_assets = crate::document_storage::DIRECTORY_MAX_ASSETS;
         let mut author = reader
@@ -314,6 +314,7 @@ impl<S: AsyncStorage> Session<S> {
         let mut changes = Vec::new();
         let mut domain_budget = crate::reference_format::Budget::cold();
         let mut references_left = MAX_REFERENCE_COUNT;
+        let mut inserted=Vec::with_capacity(resources.len());
         for resource in resources {
             let asset = resource.asset;
             let view = requirement(project, Some(asset.id), "asset.view")?;
@@ -505,6 +506,7 @@ impl<S: AsyncStorage> Session<S> {
             };
             author.push(entry);
             saved.push(entry);
+            inserted.push(entry);
             let mut record = record;
             record.current_revision = Some(resource.revision);
             changes.push(ProjectChange::EntryCreated {
@@ -530,7 +532,7 @@ impl<S: AsyncStorage> Session<S> {
                 .checked_add(1)
                 .ok_or_else(|| invalid("document sequence exhausted"))?;
         }
-        Ok((changes, chunks.segments))
+        Ok((changes, chunks.segments, inserted))
     }
 
     #[allow(clippy::too_many_arguments)]

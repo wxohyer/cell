@@ -479,6 +479,7 @@ pub struct CellEditor {
     scene_demo_request: Option<cell_project::ProjectCreateRequest>,
     inspector_owner: InspectorOwner,
     commands: CellEditorCommandRegistry,
+    pending_trash_purge: Option<String>,
     pending_recent_project: Option<(u64, ProjectSelection)>,
     pending_settings_navigation: Option<(CellEditorCommand, u64)>,
     global_settings: global_settings::GlobalSettingsState,

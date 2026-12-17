@@ -46,6 +46,15 @@ pub enum ProjectCommand {
     DeleteEntries {
         targets: Vec<ProjectEntryRef>,
     },
+    /// Restore one exact, complete project trash batch (not a path lookup).
+    RestoreResourceBatch {
+        batch: ProjectCommandId,
+        destination: Option<ProjectEntryRef>,
+    },
+    /// Irreversible. An explicit batch identity is required.
+    PurgeResourceBatch {
+        batch: ProjectCommandId,
+    },
     RestoreEntries {
         targets: Vec<ProjectEntryRef>,
     },

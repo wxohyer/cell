@@ -100,6 +100,9 @@ pub(in super::super) async fn select_mount<S: AsyncStorage>(storage: &S) -> Resu
         crate::host::local_principal(head.project, crate::host::DOCUMENT_OWNER_NAMESPACE);
     let scope = requirement(head.project, None, "project.view")?;
     authorize(&metadata.policies, &principal, &scope)?;
+    for batch in &metadata.trash {
+        reader.verify_directory_root(DocumentDirectorySource::Author(batch.directory),&mut read_budget).await?;
+    }
     let result_index = read_result_index(&reader, head.result_root, &mut read_budget).await?;
     if result_index.through() != head.sequence
         || committed_commands.iter().any(|(id, (sequence, binding))| {
@@ -225,6 +228,7 @@ pub(in super::super) async fn open_session<S: AsyncStorage>(
             .and_then(|scope| authorize(&metadata.policies, &principal, &scope))
             .is_ok()
     });
+    let resource_history = project_commands::ResourceHistory::mount(std::mem::take(&mut metadata.trash));
     Ok(Session {
         publisher: ProjectPublisher::new(storage),
         writer,
@@ -241,7 +245,8 @@ pub(in super::super) async fn open_session<S: AsyncStorage>(
             author_manifest,
             saved_manifest,
             durable_image: image,
-            resource_history: Default::default(),
+            resource_history,
+            pending_catalog: None,
             opened: BTreeMap::new(),
             next_view: 1,
             saved_preview: None,
@@ -293,7 +298,7 @@ pub(in super::super) async fn initialize<S: AsyncStorage>(
 ) -> Result<()> {
     let project = manifest.project_id;
     let context = OperationContext::default();
-    let metadata = ProjectMetadata { manifest, policies };
+    let metadata = ProjectMetadata { manifest, policies, trash: Vec::new() };
     let mut entries = Vec::new();
     let mut domain_budget = crate::reference_format::Budget::cold();
     let initial_kinds = initial

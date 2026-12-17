@@ -5,6 +5,8 @@ use crate::{ProjectResourceState, transaction};
 
 pub(super) struct EntryEdit {
     pub history: Option<ResourceStep>,
+    pub trash: Option<(TrashBatch,bool)>,
+    pub flush:bool,
     pub directory: Record,
     pub changes: Vec<ProjectChange>,
     pub entries: EntryUpdates,
@@ -19,6 +21,7 @@ impl<S: AsyncStorage> Session<S> {
         head: &DocumentStorageHead,
         manifest: &ProjectManifest,
         command: &ProjectCommand,
+        command_id:ProjectCommandId,
         segment: &mut DocumentSegment,
         budget: &mut DocumentStorageReadBudget,
         requirements: &mut BTreeSet<AuthorizationRequirement>,
@@ -116,6 +119,29 @@ impl<S: AsyncStorage> Session<S> {
             }
             self.verify_resource_removal(reader, head, &candidate.affected, budget).await?;
         }
+        let archive = if let ProjectCommand::DeleteEntries{targets}=command {
+            let removed:Vec<_>=rows.iter().filter(|row|candidate.affected.contains(&row.asset)).copied().collect();
+            for row in &removed {
+                let saved=reader.lookup(DocumentDirectorySource::Saved(head.saved_directory),row.asset,budget).await?;
+                if saved.is_some_and(|s|s.root!=row.root) || (saved.is_none() && row.author_revision>1) {
+                    return Err(invalid(format!("{} 有未保存编辑，请先保存",state.catalog.assets[&row.asset].path.as_str())));
+                }
+            }
+            let roots=targets.iter().map(|target|match target {
+                ProjectEntryRef::Asset{id}=>Ok(state.catalog.assets[id].path.clone()),
+                ProjectEntryRef::Folder{path}=>Ok(path.clone()),
+                _=>Err(invalid("不能删除项目根目录")),
+            }).collect::<Result<Vec<_>>>()?;
+            let label=if roots.len()==1 {roots[0].as_str().to_owned()}else{format!("{} 等 {} 项",roots[0].as_str(),roots.len())};
+            let batch=TrashBatch {
+                id:command_id,label,roots,
+                folders:explicit.difference(&candidate.state.folders).cloned().collect(),
+                count:removed.len(),
+                directory:append_directory(project,removed,segment)?,
+                targets:targets.clone(),
+            };
+            Some(batch)
+        } else {None};
         let mut directory = head.author_directory;
         for row in &mut rows {
             if !candidate.affected.contains(&row.asset) { continue; }
@@ -193,7 +219,11 @@ impl<S: AsyncStorage> Session<S> {
             ProjectCommand::DeleteEntries { .. } => folders.retain(|p| candidate.state.folders.contains(p)),
             _ => {}
         }
-        let history = if !deleting && (!entries.is_empty() || folders != explicit) {
+        let history = if let Some(batch)=&archive {
+            Some(ResourceStep{label:format!("删除 {}",batch.label),edit:ResourceEdit::Transfer(Transfer{
+                batch:batch.clone(),destination:None,mode:TransferMode::Delete,
+            })})
+        } else if !deleting && (!entries.is_empty() || folders != explicit) {
             let mut paths = BTreeMap::new();
             for (&id, update) in &entries {
                 let Some((_, new)) = update else { return Err(invalid("missing changed path")); };
@@ -233,6 +263,6 @@ impl<S: AsyncStorage> Session<S> {
             Some(updated)
         } else { None };
         if manifest.is_none() && entries.is_empty() { candidate.forward.clear(); }
-        Ok(EntryEdit { history, directory, entries, manifest, changes: candidate.forward })
+        Ok(EntryEdit { history, trash:archive.map(|b|(b,true)),flush:false,directory, entries, manifest, changes: candidate.forward })
     }
 }

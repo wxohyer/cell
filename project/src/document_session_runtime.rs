@@ -86,6 +86,7 @@ struct State {
     saved_manifest: Arc<ProjectManifest>,
     durable_image: BlobId,
     resource_history: project_commands::ResourceHistory,
+    pending_catalog: Option<(project_commands::ResourceHistory, Option<Arc<ProjectManifest>>)>,
     opened: BTreeMap<AssetId, DocumentViews>,
     next_view: u64,
     saved_preview: Option<Arc<Opened>>,

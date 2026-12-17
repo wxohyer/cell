@@ -1186,6 +1186,9 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                         "undo",
                         "redo",
                         "delete_entries",
+                        "restore_entries",
+                        "restore_resource_batch",
+                        "purge_resource_batch",
                         "set_entrypoint",
                         "apply_semantic_action",
                     ]
@@ -1321,6 +1324,9 @@ fn is_project_command(command: &ProjectCommand) -> bool {
             | ProjectCommand::Undo | ProjectCommand::Redo
             | ProjectCommand::MoveEntries { .. }
             | ProjectCommand::DeleteEntries { .. }
+            | ProjectCommand::RestoreEntries { .. }
+            | ProjectCommand::RestoreResourceBatch { .. }
+            | ProjectCommand::PurgeResourceBatch { .. }
             | ProjectCommand::SetEntrypoint { .. }
             | ProjectCommand::ReplaceAssetContent { .. }
     )

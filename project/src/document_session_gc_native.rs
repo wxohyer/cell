@@ -315,7 +315,7 @@ impl Runner {
         sweep: &mut Sweep,
         allow_compaction: bool,
     ) -> Result<ProjectDocumentMaintenanceReceipt> {
-        let (head, image, history) = {
+        let (head, image, history, archives) = {
             let state = self
                 .state
                 .lock()
@@ -333,6 +333,7 @@ impl Runner {
                 state.durable.clone(),
                 state.durable_image,
                 gc_roots::history_snapshot(&state)?,
+                state.resource_history.retained(),
             )
         };
         let mut live = BTreeSet::new();
@@ -368,6 +369,7 @@ impl Runner {
             &head,
             &mut budget,
         ))?);
+        pollster::block_on(sweep.cache.retain_archives(&reader,archives,&mut budget,&mut live))?;
         if allow_compaction
             && head.author_directory == head.saved_directory
             && head.project_metadata == head.saved_project_metadata

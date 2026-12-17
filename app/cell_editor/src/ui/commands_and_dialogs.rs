@@ -214,6 +214,9 @@ impl CellEditor {
     }
 
     pub(super) fn execute_command_id(&mut self, id: &str) -> bool {
+        if id.starts_with("trash.") {
+            return self.execute_trash_command(id);
+        }
         if id.starts_with("file.recent.") {
             return self.open_recent_project(id);
         }

@@ -362,6 +362,10 @@ fn append_child(
 pub(super) struct ProjectMetadata {
     pub manifest: ProjectManifest,
     pub policies: PolicySet,
+    // Keep strong references outside public, extensible project settings. An
+    // older GC must fail closed rather than silently reclaim unknown roots.
+    #[serde(default, skip_serializing_if="Vec::is_empty")]
+    pub trash: Vec<project_commands::TrashBatch>,
 }
 
 impl ProjectMetadata {
@@ -371,6 +375,7 @@ impl ProjectMetadata {
 
     pub(super) fn decode(project: ProjectId, bytes: &[u8]) -> Result<Self> {
         let decoded: Self = decode_metadata(project, PROJECT_METADATA_ROLE, None, bytes)?;
+        project_commands::validate_trash(&decoded.trash)?;
         let manifest = &decoded.manifest;
         if manifest.project_id != project
             || manifest.format != db::DOCUMENT_STORAGE_FORMAT

@@ -440,6 +440,7 @@ impl CellEditor {
             scene_demo_request: crate::scene_demo::startup_request(),
             inspector_owner: InspectorOwner::Editor,
             commands: CellEditorCommandRegistry::new(),
+            pending_trash_purge: None,
             pending_recent_project: None,
             pending_settings_navigation: None,
             global_settings: Default::default(),

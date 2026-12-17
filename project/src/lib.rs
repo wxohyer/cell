@@ -53,7 +53,7 @@ pub use document_session::{
     ProjectDocumentPageGroup, ProjectDocumentPageSplice, ProjectDocumentPages,
     ProjectDocumentPreparedCommand, ProjectDocumentProjectHandle, ProjectDocumentResourceImport,
     ProjectDocumentSessionPort, ProjectDocumentSessionState, ProjectDocumentSnapshot,
-    ProjectDocumentSource, ProjectResourceHistory,
+    ProjectDocumentSource, ProjectResourceHistory, ProjectTrashItem,
 };
 mod domain_preparation;
 #[cfg(feature = "memory-first-authoring")]

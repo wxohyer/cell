@@ -76,6 +76,11 @@ impl ProjectController {
             .push_back(scene_port_outcome(error));
     }
 
+    pub(crate) fn resource_trash(&self) -> Vec<cell_project::ProjectTrashItem> {
+        self.session.as_ref().and_then(|s|s.document_session())
+            .and_then(|s|s.project_trash().ok()).unwrap_or_default()
+    }
+
     pub(crate) fn resource_history(&self) -> Option<cell_project::ProjectResourceHistory> {
         let documents = self.session.as_ref()?.document_session()?;
         // A missing history must never fall through to the active document.

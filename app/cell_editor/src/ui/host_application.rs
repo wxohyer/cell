@@ -523,6 +523,7 @@ impl EuiApplication for CellEditor {
                                             "Open Recent",
                                             self.recent_native_items(),
                                         ),
+                                        NativeMenuItem::submenu("项目回收站", self.trash_native_items()),
                                     ]
                                 } else {
                                     vec![item]

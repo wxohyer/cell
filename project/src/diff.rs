@@ -33,6 +33,9 @@ pub enum ProjectChange {
         before: Box<db::ProjectSettings>,
         after: Box<db::ProjectSettings>,
     },
+    ResourceTrashPurged {
+        batch: crate::ProjectCommandId,
+    },
     EntryCreated {
         entry: Box<ProjectEntrySnapshot>,
     },

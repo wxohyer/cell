@@ -21,6 +21,11 @@ fn preference_path(key: &str) -> PortResult<VirtualPath> {
 }
 
 impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
+    fn project_trash(&self)->PortResult<Vec<ProjectTrashItem>> {
+        self.authorize_project_view()?;
+        self.check(&requirement(self.project(),None,"project.resource.restore").map_err(|e|port("list trash",e))?)?;
+        Ok(self.lock()?.resource_history.list_trash())
+    }
     fn project_resource_history(&self) -> PortResult<ProjectResourceHistory> {
         self.authorize_project_view()?;
         Ok(self.lock()?.resource_history.describe())

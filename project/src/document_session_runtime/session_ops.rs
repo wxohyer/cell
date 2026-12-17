@@ -318,7 +318,7 @@ impl<S: AsyncStorage> Session<S> {
             if !adapter.supports_document_project_creation() {
                 return Err(unsupported("immutable resource has no paged editor"));
             }
-            if metadata.current_revision != Some(revision) || entry.saved_revision != Some(revision)
+            if metadata.current_revision.is_some_and(|pin|pin!=revision) || entry.saved_revision != Some(revision)
             {
                 return Err(damaged("raw resource author and Saved revision differ"));
             }
@@ -435,10 +435,13 @@ impl<S: AsyncStorage> Session<S> {
             } else {
                 DocumentDirectorySource::Author(head.author_directory)
             };
-            let entry = reader
-                .lookup(directory, reference.asset, limit)
-                .await?
-                .ok_or_else(|| {
+            let selected = reader.lookup(directory, reference.asset, limit).await?;
+            // A restored exact pin is Author-only until SaveAll. Never substitute
+            // an Author row for a different selected Saved revision.
+            let selected=if !saved && selected.is_none() && reference.pinned_revision.is_some() {
+                reader.lookup(DocumentDirectorySource::Author(head.author_directory),reference.asset,limit).await?
+            }else{selected};
+            let entry = selected.ok_or_else(|| {
                     ProjectCommandError::new(
                         ProjectErrorCode::TargetNotFound,
                         "a selected document dependency is absent",

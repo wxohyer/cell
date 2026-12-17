@@ -13,6 +13,10 @@ const PROJECT_DIRECTORY_RANGES: u32 = 8192;
 mod entry_edits;
 #[path = "document_resource_history.rs"]
 mod resource_history;
+#[path = "document_resource_trash.rs"]
+mod resource_trash;
+use resource_trash::*;
+pub(super) use resource_trash::{TrashBatch,validate_trash};
 use resource_history::*;
 pub(super) use resource_history::ResourceHistory;
 pub(super) type EntryUpdates = BTreeMap<AssetId, Option<(Record, AssetRecord)>>;
@@ -316,7 +320,8 @@ impl<S: AsyncStorage> Session<S> {
             }
             ProjectCommand::RenameEntry { .. } => "project.resource.rename",
             ProjectCommand::MoveEntries { .. } => "project.resource.move",
-            ProjectCommand::DeleteEntries { .. } => "project.resource.delete",
+            ProjectCommand::DeleteEntries { .. } | ProjectCommand::PurgeResourceBatch{..} => "project.resource.delete",
+            ProjectCommand::RestoreEntries{..}|ProjectCommand::RestoreResourceBatch{..}=>"project.resource.restore",
             ProjectCommand::ImportDocumentResources { .. } => "project.resource.import",
             ProjectCommand::SetEntrypoint { .. } => "project.resource.set_entrypoint",
             ProjectCommand::ReplaceAssetContent { .. } => "project.domain.edit",
@@ -361,7 +366,7 @@ impl<S: AsyncStorage> Session<S> {
         let mut entries = EntryUpdates::new();
         let mut created = None;
         let mut push = None;
-        let saving = matches!(
+        let mut saving = matches!(
             command,
             ProjectCommand::SaveAll
                 | ProjectCommand::ImportDocumentResources { .. }
@@ -419,6 +424,7 @@ impl<S: AsyncStorage> Session<S> {
                     .map_err(|error| port(operation, invalid(error)))?;
                 let metadata = ProjectMetadata {
                     manifest,
+                    trash:history_update.trash.clone(),
                     policies: self.metadata.policies.clone(),
                 };
                 next.metadata = segment
@@ -434,20 +440,37 @@ impl<S: AsyncStorage> Session<S> {
             ProjectCommand::RenameEntry { .. }
             | ProjectCommand::MoveEntries { .. }
             | ProjectCommand::DeleteEntries { .. }
+            | ProjectCommand::RestoreEntries { .. } | ProjectCommand::RestoreResourceBatch{..}
+            | ProjectCommand::PurgeResourceBatch{..}
             | ProjectCommand::Undo | ProjectCommand::Redo => {
                 let edit = if matches!(command, ProjectCommand::Undo | ProjectCommand::Redo) {
                     let undo=matches!(command,ProjectCommand::Undo);
                     let step=history_update.replay(undo).map_err(|error|port(operation,error))?;
                     self.replay_resource(&reader,&head,&manifest,&step,undo,&mut segment,&mut budget,&mut requirements).await
+                } else if matches!(command,ProjectCommand::RestoreResourceBatch{..}|ProjectCommand::RestoreEntries{..}|ProjectCommand::PurgeResourceBatch{..}) {
+                    self.prepare_trash_command(&reader,&head,&manifest,&command,&mut history_update,&mut segment,&mut budget,&mut requirements).await
                 } else {
-                    self.prepare_entry_edit(&reader, &head, &manifest, &command, &mut segment, &mut budget, &mut requirements).await
+                    self.prepare_entry_edit(&reader, &head, &manifest, &command, command_id, &mut segment, &mut budget, &mut requirements).await
                 }.map_err(|error| port(operation, error))?;
                 push = edit.history;
                 next.author = edit.directory;
                 entries = edit.entries;
-                if let Some(manifest) = edit.manifest {
+                saving |= edit.flush;
+                let update_metadata=edit.trash.is_some()||edit.manifest.is_some()||matches!(command,ProjectCommand::PurgeResourceBatch{..});
+                if let Some((batch,add))=edit.trash {
+                    if add {
+                        if history_update.trash.iter().any(|b|b.id==batch.id) {return Err(port(operation,invalid("重复的回收站批次")));}
+                        history_update.trash.push(batch);
+                        validate_trash(&history_update.trash).map_err(|e|port(operation,e))?;
+                    } else {
+                        let Some(index)=history_update.trash.iter().position(|b|*b==batch) else{return Err(port(operation,invalid("回收站批次已变化")));};
+                        history_update.trash.remove(index);
+                    }
+                }
+                if update_metadata {
                     let metadata = ProjectMetadata {
-                        manifest,
+                        manifest: edit.manifest.unwrap_or_else(||(*manifest).clone()),
+                        trash: history_update.trash.clone(),
                         policies: self.metadata.policies.clone(),
                     };
                     next.metadata = segment
@@ -500,6 +523,7 @@ impl<S: AsyncStorage> Session<S> {
                 }
                 let metadata = ProjectMetadata {
                     manifest,
+                    trash:history_update.trash.clone(),
                     policies: self.metadata.policies.clone(),
                 };
                 next.metadata = segment
@@ -579,7 +603,7 @@ impl<S: AsyncStorage> Session<S> {
             history_update.push(step).map_err(|e|port(operation,e))?;
         } else if changes.iter().any(|c|matches!(c,ProjectChange::EntryCreated{..}|ProjectChange::EntryRemoved{..})) {
             // Unsupported catalog mutations must not be replayed across.
-            if !is_replay { history_update = Default::default(); }
+            if !is_replay { history_update = ResourceHistory::mount(history_update.trash); }
         }
         let history = history_update.describe().state;
         let result = ProjectCommandResult {
@@ -706,8 +730,10 @@ impl<S: AsyncStorage> Session<S> {
                 return Err(conflict("project HEAD changed since command preparation"));
             }
             if let Some(publication) = publication {
-                state.resource_history = history_update;
-                if !publication.saving {
+                if publication.saving {
+                    state.pending_catalog = Some((history_update,manifest_update));
+                } else {
+                    state.resource_history = history_update;
                     state.author = publication.plan.target().clone();
                     if let Some(manifest) = manifest_update {
                         state.author_manifest = manifest;
@@ -999,6 +1025,19 @@ impl<S: AsyncStorage> Session<S> {
                     // change reuses its exact content root and saved revision.
                     changes.push(ProjectChange::WorkingCopyChanged { asset: author.asset, dirty: false });
                     continue;
+                }
+                if saved.is_none() {
+                    let bytes=reader.read_record(author.metadata,PAGE_LIMIT,&mut budget).await?;
+                    let (record,raw)=decode_asset_with_manifest(self.project(),author.asset,&bytes)?;
+                    if raw.is_some() || !self.domains.iter().any(|adapter|adapter.supports(&record.kind)&&adapter.supports_document_project_creation()) {
+                        // A restored immutable payload is not an editable document.
+                        // Recheck the descriptor and its references in Author only.
+                        let request=crate::ProjectAuthorDocumentRequest{project:self.project(),asset:author.asset,expected_project_revision:ProjectRevision::new(head.sequence),max_bytes:OPEN_BYTES};
+                        let source=self.read_raw_execution_source(reader,head,&request,None,&mut budget).await?.ok_or_else(||damaged("missing restored descriptor"))?;
+                        for reference in source.references {requirements.insert(requirement(self.project(),Some(reference.asset),"asset.view")?);}
+                        changes.push(ProjectChange::AssetRevisionChanged{asset:author.asset,before:None,after:author.saved_revision});
+                        continue;
+                    }
                 }
                 let cached = self
                     .lock()

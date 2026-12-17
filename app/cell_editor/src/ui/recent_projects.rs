@@ -35,8 +35,118 @@ impl CellEditor {
             .map(|(id, title)| NativeMenuItem::new(id, title).with_enabled(enabled))
             .collect()
     }
+    fn trash_target(&self) -> Option<(String, cell_project::ProjectEntryRef)> {
+        if self.application_input_owned()
+            || self.ui_behavior_test_active()
+            || self.project_switch_pending()
+        {
+            return None;
+        }
+        let context = self.command_context();
+        let (project, dir, revision) = self
+            .project_controller
+            .resolve_resource_import_target(context.destination.as_ref())
+            .ok()?;
+        let generation = self.project_controller.application_session_generation();
+        Some((format!("{project}.{generation}.{}", revision.value()), dir))
+    }
+
+    pub(super) fn trash_native_items(&self) -> Vec<NativeMenuItem> {
+        let batches = self.project_controller.resource_trash();
+        if batches.is_empty() {
+            return vec![NativeMenuItem::new("trash.empty", "回收站为空").with_enabled(false)];
+        }
+        let target = self.trash_target();
+        batches
+            .into_iter()
+            .map(|item| {
+                let suffix = format!(
+                    "{}.{}",
+                    target.as_ref().map_or("", |t| t.0.as_str()),
+                    item.id
+                );
+                let here = target
+                    .as_ref()
+                    .map(|(_, dir)| eui_project::entry_key(dir))
+                    .unwrap_or_default();
+                let purge = if self.pending_trash_purge.as_deref() == Some(&suffix) {
+                    NativeMenuItem::new(
+                        format!("trash.confirm.{suffix}"),
+                        "确认永久删除并清除资源撤销记录，不可撤销",
+                    )
+                } else {
+                    NativeMenuItem::new(format!("trash.purge.{suffix}"), "永久删除…")
+                };
+                NativeMenuItem::submenu(
+                    format!("{}（{} 项）", item.label, item.asset_count),
+                    [
+                        NativeMenuItem::new(format!("trash.restore.{suffix}"), "恢复到原位置"),
+                        NativeMenuItem::new(
+                            format!("trash.here.{suffix}.{here}"),
+                            "恢复到当前目录",
+                        ),
+                        purge,
+                    ],
+                )
+                .with_enabled(target.is_some())
+            })
+            .collect()
+    }
+
+    pub(super) fn execute_trash_command(&mut self, id: &str) -> bool {
+        let Some((stamp, dir)) = self.trash_target() else {
+            return false;
+        };
+        for item in self.project_controller.resource_trash() {
+            let suffix = format!("{stamp}.{}", item.id);
+            let batch = item.id;
+            let (cmd, label) = if id == format!("trash.restore.{suffix}") {
+                (
+                    cell_project::ProjectCommand::RestoreResourceBatch {
+                        batch,
+                        destination: None,
+                    },
+                    "恢复资源",
+                )
+            } else if id == format!("trash.here.{suffix}.{}", eui_project::entry_key(&dir)) {
+                (
+                    cell_project::ProjectCommand::RestoreResourceBatch {
+                        batch,
+                        destination: Some(dir.clone()),
+                    },
+                    "恢复资源",
+                )
+            } else if id == format!("trash.purge.{suffix}") {
+                self.pending_trash_purge = Some(suffix);
+                self.with_workbench_mut(|w| {
+                    w.chrome_mut().status_left =
+                        "请在项目回收站再次确认永久删除；这会清除资源撤销记录".into()
+                });
+                self.sync_recent_project_menu();
+                return true;
+            } else if id == format!("trash.confirm.{suffix}")
+                && self.pending_trash_purge.as_deref() == Some(&suffix)
+            {
+                (
+                    cell_project::ProjectCommand::PurgeResourceBatch { batch },
+                    "永久删除资源",
+                )
+            } else {
+                continue;
+            };
+            self.pending_trash_purge = None;
+            let outcome = self
+                .project_controller
+                .execute_resource_action(cmd, format!("{label}「{}」", item.label));
+            self.apply_project_outcome(outcome);
+            return true;
+        }
+        false
+    }
+
     pub(super) fn sync_recent_project_menu(&mut self) {
         let items = self.recent_native_items();
+        let trash = self.trash_native_items();
         self.declarative
             .runtime_mut()
             .scene_mut()
@@ -45,28 +155,39 @@ impl CellEditor {
                     return;
                 };
                 let mut entries = menu.entries().to_vec();
-                fn update(entries: &mut [eui::MenuEntry], items: &[NativeMenuItem]) {
+                fn children(items: &[NativeMenuItem], prefix: &str) -> Vec<eui::MenuEntry> {
+                    items
+                        .iter()
+                        .enumerate()
+                        .map(|(i, item)| {
+                            if let Some(nested) = &item.children {
+                                let key = format!("{prefix}.{i}");
+                                let mut submenu = eui::NavigationSubMenu::new(&key, &item.title)
+                                    .with_children(children(nested, &key));
+                                submenu.enabled = item.enabled;
+                                eui::MenuEntry::SubMenu(submenu)
+                            } else {
+                                let mut entry =
+                                    eui::NavigationMenuItem::new(&item.command, &item.title);
+                                entry.enabled = item.enabled;
+                                eui::MenuEntry::Item(entry)
+                            }
+                        })
+                        .collect()
+                }
+                fn update(entries: &mut [eui::MenuEntry], key: &str, items: &[NativeMenuItem]) {
                     for entry in entries {
                         if let eui::MenuEntry::SubMenu(submenu) = entry {
-                            if submenu.key == "file.open-recent" {
-                                submenu.children = items
-                                    .iter()
-                                    .map(|item| {
-                                        let mut entry = eui::NavigationMenuItem::new(
-                                            &item.command,
-                                            &item.title,
-                                        );
-                                        entry.enabled = item.enabled;
-                                        eui::MenuEntry::Item(entry)
-                                    })
-                                    .collect();
+                            if submenu.key == key {
+                                submenu.children = children(items, key);
                             } else {
-                                update(&mut submenu.children, items);
+                                update(&mut submenu.children, key, items);
                             }
                         }
                     }
                 }
-                update(&mut entries, &items);
+                update(&mut entries, "file.open-recent", &items);
+                update(&mut entries, "file.trash", &trash);
                 if entries != menu.entries() {
                     menu.clear();
                     for entry in entries {

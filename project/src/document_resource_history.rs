@@ -4,7 +4,8 @@ use super::*;
 
 #[derive(Default, Clone)]
 pub(in super::super) struct ResourceHistory {
-    steps: VecDeque<Arc<ResourceStep>>,
+    pub(super) trash: Vec<TrashBatch>,
+    pub(super) steps: VecDeque<Arc<ResourceStep>>,
     cursor: usize,
     bytes: usize,
 }
@@ -15,6 +16,7 @@ pub(super) struct ResourceStep {
 }
 pub(super) enum ResourceEdit {
     Paths(PathDelta),
+    Transfer(Transfer),
 }
 pub(super) struct PathDelta {
     pub capability: &'static str,
@@ -49,6 +51,7 @@ impl ResourceStep {
 
     fn charge(&self) -> usize {
         match &self.edit {
+            ResourceEdit::Transfer(t) => t.charge() + self.label.len(),
             ResourceEdit::Paths(d) => {
                 let paths = d
                     .paths
@@ -77,6 +80,45 @@ impl ResourceStep {
 }
 
 impl ResourceHistory {
+    pub(in super::super) fn mount(trash: Vec<TrashBatch>) -> Self {
+        Self {
+            trash,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn purge(&mut self, id: ProjectCommandId) {
+        // An older create, import or restore may own the same identity in
+        // another batch. Never leave a redo path to permanently purged data.
+        self.steps.clear();
+        self.cursor = 0;
+        self.bytes = 0;
+        self.trash.retain(|item| item.id != id);
+    }
+
+    pub(in super::super) fn list_trash(&self) -> Vec<ProjectTrashItem> {
+        self.trash
+            .iter()
+            .rev()
+            .map(|t| ProjectTrashItem {
+                id: t.id,
+                label: t.label.clone(),
+                asset_count: t.count,
+            })
+            .collect()
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(in super::super) fn retained(&self) -> Vec<Record> {
+        self.steps
+            .iter()
+            .filter_map(|step| match &step.edit {
+                ResourceEdit::Transfer(t) => Some(t.batch.directory),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub(in super::super) fn describe(&self) -> ProjectResourceHistory {
         ProjectResourceHistory {
             state: ProjectHistoryState {
@@ -141,6 +183,20 @@ impl<S: AsyncStorage> Session<S> {
         requirements: &mut BTreeSet<AuthorizationRequirement>,
     ) -> Result<entry_edits::EntryEdit> {
         let delta = match &step.edit {
+            ResourceEdit::Transfer(t) => {
+                return self
+                    .transfer_resources(
+                        reader,
+                        head,
+                        manifest,
+                        t,
+                        undo,
+                        segment,
+                        budget,
+                        requirements,
+                    )
+                    .await;
+            }
             ResourceEdit::Paths(d) => d,
         };
         let from = usize::from(undo);
@@ -211,6 +267,17 @@ impl<S: AsyncStorage> Session<S> {
         if entries.len() != delta.paths.len() {
             return Err(invalid("资源已被移除"));
         }
+        if undo && delta.capability == "project.resource.create" {
+            for path in &delta.folders[from] {
+                if current
+                    .iter()
+                    .chain(&folders)
+                    .any(|p| nested(p.as_str(), path.as_str()))
+                {
+                    return Err(invalid("目录已包含其他项目，不能撤销创建"));
+                }
+            }
+        }
         validate_paths(&current, &folders)?;
         let mut updated = manifest.clone();
         updated
@@ -218,6 +285,8 @@ impl<S: AsyncStorage> Session<S> {
             .map_err(invalid)?;
         Ok(entry_edits::EntryEdit {
             history: None,
+            trash: None,
+            flush: false,
             directory: if entries.is_empty() {
                 head.author_directory
             } else {

@@ -89,13 +89,48 @@ fn project_menu_rename_focuses_inline_input_with_stationary_pointer() {
         "ByMenu.eui"
     );
     editor.request_project_browser_focus();
+    input(&mut editor, &mut UiInputCollector::default());
+    assert!(
+        editor
+            .project_controller
+            .resource_history()
+            .unwrap()
+            .undo
+            .is_some()
+    );
+    assert!(
+        editor
+            .history_command_title(crate::command::CellEditorCommand::Undo)
+            .contains("重命名")
+    );
     assert!(editor.execute_command_id(crate::command::CellEditorCommand::Undo.id()));
-    settle(&mut editor,None);
-    assert_ne!(editor.project_controller.model().items.iter().find(|it|it.key==asset.to_string()).unwrap().label,"ByMenu.eui");
+    settle(&mut editor, None);
+    assert_ne!(
+        editor
+            .project_controller
+            .model()
+            .items
+            .iter()
+            .find(|it| it.key == asset.to_string())
+            .unwrap()
+            .label,
+        "ByMenu.eui"
+    );
     editor.request_project_browser_focus();
+    input(&mut editor, &mut UiInputCollector::default());
     assert!(editor.execute_command_id(crate::command::CellEditorCommand::Redo.id()));
-    settle(&mut editor,None);
-    assert_eq!(editor.project_controller.model().items.iter().find(|it|it.key==asset.to_string()).unwrap().label,"ByMenu.eui");
+    settle(&mut editor, None);
+    assert_eq!(
+        editor
+            .project_controller
+            .model()
+            .items
+            .iter()
+            .find(|it| it.key == asset.to_string())
+            .unwrap()
+            .label,
+        "ByMenu.eui"
+    );
 }
 #[test]
 fn project_menu_delete_retires_the_active_document() {
@@ -117,6 +152,25 @@ fn project_menu_delete_retires_the_active_document() {
             .iter()
             .any(|it| it.key == asset.to_string())
     );
+    let trash = editor.trash_native_items();
+    assert_eq!(trash.len(), 1);
+    let actions = trash[0].children.as_ref().unwrap();
+    let restore = &actions[0].command;
+    let purge = &actions[2].command;
+    assert!(editor.execute_command_id(purge));
+    assert_eq!(editor.project_controller.resource_trash().len(), 1);
+    assert!(editor.execute_command_id(restore));
+    settle(&mut editor, None);
+    assert!(editor.project_controller.resource_trash().is_empty());
+    assert!(
+        editor
+            .project_controller
+            .model()
+            .items
+            .iter()
+            .any(|it| it.key == asset.to_string())
+    );
+    assert!(!editor.execute_command_id(restore));
 }
 #[cfg(unix)]
 #[test]

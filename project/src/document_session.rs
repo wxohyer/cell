@@ -262,7 +262,17 @@ pub struct ProjectResourceHistory {
     pub redo: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct ProjectTrashItem {
+    pub id: ProjectCommandId,
+    pub label: String,
+    pub asset_count: usize,
+}
+
 pub trait ProjectDocumentSessionPort {
+    fn project_trash(&self) -> Result<Vec<ProjectTrashItem>, ProjectSessionPortError> {
+        Ok(Vec::new())
+    }
     fn project_resource_history(&self) -> Result<ProjectResourceHistory, ProjectSessionPortError> {
         Ok(ProjectResourceHistory::default())
     }

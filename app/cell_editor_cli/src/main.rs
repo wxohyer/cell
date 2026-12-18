@@ -71,6 +71,7 @@ fn main() -> std::process::ExitCode {
                         args::Command::ProjectCreate
                             | args::Command::AssetList
                             | args::Command::ProjectCompact
+                            | args::Command::ProjectRecoveryInfo
                     ) {
                     cell_editor_cli::run_local_document(&args, &mut std::io::empty())
                 } else {

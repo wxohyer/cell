@@ -21,6 +21,7 @@ use crate::args::{CliArgs, Command, ProjectSource};
 enum Operation {
     Create(String),
     Info,
+    RecoveryInfo,
     List {
         after: Option<AssetId>,
         limit: usize,
@@ -82,6 +83,13 @@ pub(super) fn run(args: &CliArgs, stdin: &mut dyn Read, delivery: &mut Option<De
             )
         }
         Command::ProjectInfo | Command::ProjectOpen => Operation::Info,
+        Command::ProjectRecoveryInfo => {
+            crate::require_empty_input(stdin)?;
+            if args.write {
+                return Err(invalid("project recovery-info is read-only"));
+            }
+            Operation::RecoveryInfo
+        }
         Command::AssetList => {
             let input = crate::read_input_or_empty(&args.input, stdin, true)?;
             let mut input = into_object(input)?;
@@ -164,6 +172,16 @@ async fn execute(
             .map_err(document_store_error)?;
         return project_info(&session, path, source);
     }
+    if matches!(operation, Operation::RecoveryInfo) {
+        let session = provider
+            .open_document_recovery(locator)
+            .await
+            .map_err(document_store_error)?;
+        let mut info = project_info(&session, path, source)?;
+        info["selection"] = json!("previous_verified_commit");
+        info["read_only"] = json!(true);
+        return Ok(info);
+    }
     let mode = if write {
         ProjectAccessMode::Writable
     } else {
@@ -174,7 +192,7 @@ async fn execute(
         .await
         .map_err(document_store_error)?;
     match operation {
-        Operation::Create(_) => unreachable!("creation has a dedicated lifecycle"),
+        Operation::Create(_) | Operation::RecoveryInfo => unreachable!("dedicated lifecycle"),
         Operation::Info => project_info(&session, path, source),
         Operation::List { after, limit } => {
             let page = session.list_project_documents(source, after, limit).await?;

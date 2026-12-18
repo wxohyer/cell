@@ -479,10 +479,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
             Command::DocumentResultGet => {}
             Command::ProjectCreate
             | Command::ProjectOpen
+            | Command::ProjectRecoveryInfo
             | Command::ProjectInfo
             | Command::AssetList
             | Command::DocumentQuery => {
-                if write || (command == Command::ProjectOpen && input.is_some()) {
+                if write
+                    || (matches!(command, Command::ProjectOpen | Command::ProjectRecoveryInfo)
+                        && input.is_some())
+                {
                     return Err(ParseError::invalid(
                         "document project create/open/info/list/query uses a terminal invocation without --write",
                     ));
@@ -501,6 +505,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
             | Command::DocumentResultGet
             | Command::DocumentResultAck
             | Command::ProjectCompact
+            | Command::ProjectRecoveryInfo
     ) {
         return Err(ParseError::invalid(
             "document project command requires --project PATH",
@@ -661,6 +666,7 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["project", "recover-creation"] => Command::ProjectRecoverCreation,
         ["project", "open"] => Command::ProjectOpen,
         ["project", "compact"] => Command::ProjectCompact,
+        ["project", "recovery-info"] => Command::ProjectRecoveryInfo,
         ["import3d", "prepare"] => Command::Import3dPrepare,
         ["import3d", "glb"] => Command::Import3dGlb,
         ["import3d", "cancel"] => Command::Import3dCancel { prepared: None },

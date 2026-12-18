@@ -1535,3 +1535,29 @@ fn returning_to_a_rejected_submission_recovers_only_its_matching_draft() {
     assert_eq!(request.lease, returned_lease);
     assert_eq!(request.definition.seed, 77);
 }
+
+#[test]
+fn retained_effect_ticket_can_be_verified_when_reopened_author_read_fails() {
+    let (mut ui, mut panel, author, lease) = inspector_fixture();
+    let command = cell_id::IdGeneratorExt::generate(&mut SystemIdGenerator);
+    assert!(panel.baseline.is_none());
+    panel.sync(
+        &mut ui,
+        Some(EffectAuthorFrame {
+            project: author.project,
+            asset: author.asset,
+            project_revision: author.project_revision,
+            lease,
+            author: None,
+            writable: false,
+            pending: false,
+            unknown: Some(command),
+            error: Some("作者读取未就绪"),
+        }),
+    );
+    assert!(matches!(
+        panel.action(&mut ui, &UiAction::new(panel.verify, UiActionKind::Activated)),
+        Some(EffectAuthorDecision::Verify(target))
+            if target.command == command && target.lease == lease && target.asset == author.asset
+    ));
+}

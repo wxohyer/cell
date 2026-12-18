@@ -18,7 +18,7 @@ use super::hierarchy::ParticleSelection;
 use super::ui_helpers::{set_btn_enabled, set_label, set_select, set_vis};
 use crate::effect_author_inspector::{
     EffectApplyRequest, EffectAuthorDecision, EffectAuthorFrame, EffectAuthorVersion,
-    EffectSubmissionResult, EffectViewLease,
+    EffectSubmissionResult, EffectVerifyTarget, EffectViewLease,
 };
 use cell_3d::{
     asset::{AssetData, AssetDocument},
@@ -185,7 +185,7 @@ pub struct ParticleInspector {
     pending: bool,
     submitted: bool,
     submitted_pose: Option<Box<EffectAsset>>,
-    unknown: Option<cell_project::ProjectCommandId>,
+    unknown: Option<EffectVerifyTarget>,
     dirty: bool,
     message: Option<String>,
     blueprint_override_note: Option<String>,
@@ -1734,7 +1734,12 @@ impl ParticleInspector {
             self.cancel_draft(ui);
             content_changed = true;
         }
-        self.unknown = frame.unknown;
+        self.unknown = frame.unknown.map(|command| EffectVerifyTarget {
+            project: frame.project,
+            asset: frame.asset,
+            lease: frame.lease,
+            command,
+        });
         if !visual
             || self.baseline.as_ref().is_some_and(|base| {
                 base.version.project != frame.project
@@ -1834,7 +1839,6 @@ impl ParticleInspector {
                         self.dirty = false;
                         self.submitted_pose = None;
                         self.submitted = false;
-                        self.unknown = frame.unknown;
                         self.message = None;
                     }
                     Ok(_) => {
@@ -1924,7 +1928,12 @@ impl ParticleInspector {
             }
             EffectSubmissionResult::Unknown { command, error } => {
                 self.submitted = true;
-                self.unknown = Some(command);
+                self.unknown = Some(EffectVerifyTarget {
+                    project: version.project,
+                    asset: version.asset,
+                    lease,
+                    command,
+                });
                 self.message = Some(format!("结果尚未确定，保留原命令，未重试：{error}"));
             }
         }
@@ -2011,17 +2020,8 @@ impl ParticleInspector {
             if action.source == self.retry && self.unknown.is_none() {
                 return Some(EffectAuthorDecision::Retry);
             }
-            if action.source == self.verify
-                && let (Some(command), Some(base)) = (self.unknown, self.baseline.as_ref())
-            {
-                return Some(EffectAuthorDecision::Verify(
-                    crate::effect_author_inspector::EffectVerifyTarget {
-                        project: base.version.project,
-                        asset: base.version.asset,
-                        lease: base.lease,
-                        command,
-                    },
-                ));
+            if action.source == self.verify && let Some(target) = self.unknown {
+                return Some(EffectAuthorDecision::Verify(target));
             }
         }
         if action.kind == UiActionKind::EditCancelled && !self.submitted {

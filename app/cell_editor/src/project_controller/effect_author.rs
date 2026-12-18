@@ -429,7 +429,31 @@ impl ProjectController {
                 self.current_project_id(),
                 self.session_binding_generation,
             )
-        })?;
+        });
+        let Some(key) = key else {
+            // A retained receipt is independent of a new author read. This
+            // projection exposes only the exact receipt for the active view.
+            let project = self.current_project_id()?;
+            if self.active_document() != Some((asset, EditorKind::Effect))
+                || self.effect_author.wanted != Some(asset)
+            {
+                return None;
+            }
+            let owner = self.effect_author.unknown.get(&(project, asset))?;
+            return Some(EffectAuthorFrame {
+                project,
+                asset,
+                project_revision: self
+                    .document_revision
+                    .unwrap_or(owner.version.project_revision),
+                author: None,
+                writable: false,
+                pending: self.has_pending_operation(),
+                unknown: Some(owner.ticket.command_id),
+                error: self.effect_author.error.as_deref(),
+                lease: self.effect_author.lease?,
+            });
+        };
         Some(EffectAuthorFrame {
             project: key.project,
             asset,
@@ -866,6 +890,12 @@ mod tests {
                 })
                 .is_none()
         );
+        controller.effect_author.wanted = Some(b);
+        let frame = controller
+            .effect_author_frame(b)
+            .expect("retained ticket, no author key");
+        assert!(frame.author.is_none());
+        assert_eq!(frame.unknown, Some(target.command));
         controller.active_document = Some((c, EditorKind::Effect));
         assert!(controller.effect_write_to_verify(target).is_none());
         assert_eq!(

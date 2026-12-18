@@ -617,14 +617,17 @@ impl RequestFuture {
             finish(&success_state, result);
         });
         let error_state = state.clone();
+        let error_request = request.clone();
         let error = Closure::<dyn FnMut(Event)>::new(move |_event| {
-            finish(
-                &error_state,
-                Err(StorageError::Io {
+            let failure = match error_request.error() {
+                Ok(Some(error)) => js_error("complete IndexedDB request", error.into()),
+                Err(error) => js_error("read IndexedDB request error", error),
+                Ok(None) => StorageError::Io {
                     operation: "complete IndexedDB request",
-                    message: "IndexedDB request failed".to_owned(),
-                }),
-            );
+                    message: "IndexedDB request failed without an exception".into(),
+                },
+            };
+            finish(&error_state, Err(failure));
         });
         request.set_onsuccess(Some(success.as_ref().unchecked_ref()));
         request.set_onerror(Some(error.as_ref().unchecked_ref()));
@@ -673,25 +676,21 @@ impl TransactionFuture {
         let complete = Closure::<dyn FnMut(Event)>::new(move |_event| {
             finish(&complete_state, Ok(()));
         });
-        let error_state = state.clone();
-        let error = Closure::<dyn FnMut(Event)>::new(move |_event| {
-            finish(
-                &error_state,
-                Err(StorageError::Io {
-                    operation: "commit IndexedDB transaction",
-                    message: "IndexedDB transaction failed".to_owned(),
-                }),
-            );
-        });
+        // Abort is the terminal signal. A request error can bubble before
+        // transaction.error is populated; do not replace a known quota error
+        // with a generic intermediate event.
+        let error = Closure::<dyn FnMut(Event)>::new(move |_event| {});
         let abort_state = state.clone();
+        let abort_transaction = transaction.clone();
         let abort = Closure::<dyn FnMut(Event)>::new(move |_event| {
-            finish(
-                &abort_state,
-                Err(StorageError::Io {
+            let failure = abort_transaction.error().map_or_else(
+                || StorageError::Io {
                     operation: "commit IndexedDB transaction",
-                    message: "IndexedDB transaction was aborted".to_owned(),
-                }),
+                    message: "IndexedDB transaction was aborted without an exception".into(),
+                },
+                |error| js_error("commit IndexedDB transaction", error.into()),
             );
+            finish(&abort_state, Err(failure));
         });
         transaction.set_oncomplete(Some(complete.as_ref().unchecked_ref()));
         transaction.set_onerror(Some(error.as_ref().unchecked_ref()));
@@ -729,8 +728,43 @@ impl Drop for TransactionFuture {
 }
 
 fn js_error(operation: &'static str, value: JsValue) -> StorageError {
-    StorageError::Io {
-        operation,
-        message: value.as_string().unwrap_or_else(|| format!("{value:?}")),
+    let property = |name| {
+        js_sys::Reflect::get(&value, &JsValue::from_str(name))
+            .ok()
+            .and_then(|value| value.as_string())
+    };
+    let name = property("name");
+    if name.as_deref() == Some("QuotaExceededError") {
+        return StorageError::QuotaExceeded { operation };
+    }
+    let message = match (name, property("message"), value.as_string()) {
+        (Some(name), Some(message), _) => format!("{name}: {message}"),
+        (_, _, Some(message)) => message,
+        _ => format!("{value:?}"),
+    };
+    StorageError::Io { operation, message }
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::*;
+    use wasm_bindgen_test::wasm_bindgen_test;
+    wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+    #[wasm_bindgen_test]
+    fn quota_exhaustion_is_distinct_from_other_browser_abort() {
+        let quota =
+            web_sys::DomException::new_with_message_and_name("no room", "QuotaExceededError")
+                .unwrap();
+        assert_eq!(
+            js_error("write", quota.into()),
+            StorageError::QuotaExceeded { operation: "write" }
+        );
+        let abort =
+            web_sys::DomException::new_with_message_and_name("interrupted", "AbortError").unwrap();
+        assert!(
+            matches!(js_error("write", abort.into()), StorageError::Io { message, .. }
+            if message.contains("AbortError") && message.contains("interrupted"))
+        );
     }
 }

@@ -35,6 +35,8 @@ pub enum StorageError {
     NotDirectory(VirtualPath),
     #[error("storage backend does not support {0}")]
     Unsupported(&'static str),
+    #[error("存储空间不足（{operation}）；腾出空间或提高浏览器存储配额后重试")]
+    QuotaExceeded { operation: &'static str },
     #[error("storage I/O failed during {operation}: {message}")]
     Io {
         operation: &'static str,
@@ -47,6 +49,9 @@ pub enum StorageError {
 impl StorageError {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn io(operation: &'static str, error: std::io::Error) -> Self {
+        if error.kind() == std::io::ErrorKind::StorageFull {
+            return Self::QuotaExceeded { operation };
+        }
         Self::Io {
             operation,
             message: error.to_string(),

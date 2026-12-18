@@ -375,7 +375,8 @@ impl BuildOutput {
     /// 返回值表示是否有控件内容或外观因此发生变化。
     pub fn apply_bindings(&self, scene: &mut UiScene, values: &BTreeMap<String, UiValue>) -> bool {
         let mut changed = false;
-        for binding in &self.bindings {
+        let mut deferred_structural = Vec::new();
+        for (index, binding) in self.bindings.iter().enumerate() {
             let Some(value) = values.get(&binding.path) else {
                 continue;
             };
@@ -423,12 +424,22 @@ impl BuildOutput {
                     })
                     .unwrap_or(false);
             } else {
-                changed |= scene
-                    .with_widget_mut(binding.widget, |widget| {
-                        adapter.apply(widget, binding.property, value)
-                    })
-                    .unwrap_or(false);
+                deferred_structural.push(index);
             }
+        }
+        for index in deferred_structural {
+            let binding = &self.bindings[index];
+            let Some(value) = values.get(&binding.path) else {
+                continue;
+            };
+            let Some(adapter) = self.binding_adapters.get(&binding.widget).copied() else {
+                continue;
+            };
+            changed |= scene
+                .with_widget_mut(binding.widget, |widget| {
+                    adapter.apply(widget, binding.property, value)
+                })
+                .unwrap_or(false);
         }
         changed
     }
@@ -441,12 +452,22 @@ impl BuildOutput {
         values: &mut BTreeMap<String, UiValue>,
     ) -> bool {
         let mut changed = false;
+        let index_by_widget = (frame.actions.len() > 1 && self.bindings.len() > 8).then(|| {
+            let mut map = HashMap::with_capacity(self.bindings.len());
+            for (index, binding) in self.bindings.iter().enumerate() {
+                map.entry(binding.widget).or_insert(index);
+            }
+            map
+        });
         for action in &frame.actions {
-            let Some(binding) = self
-                .bindings
-                .iter()
-                .find(|binding| binding.widget == action.source)
-            else {
+            let Some(binding) = index_by_widget.as_ref().map_or_else(
+                || {
+                    self.bindings
+                        .iter()
+                        .find(|binding| binding.widget == action.source)
+                },
+                |map| map.get(&action.source).map(|&idx| &self.bindings[idx]),
+            ) else {
                 continue;
             };
             let Some(adapter) = self.binding_adapters.get(&binding.widget) else {

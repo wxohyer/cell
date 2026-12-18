@@ -911,36 +911,37 @@ impl UiScene {
     }
 
     /// 通过回调作用域内的借用修改单个控件。
+    ///
+    /// 先复用或构建一次路径索引；若被修改节点前后均为叶节点且身份未变，
+    /// 保留稳定路径索引以避免连续批量更新退化为 O(K*N) 全树扫描。
     pub fn with_widget_mut<R>(
         &mut self,
         id: WidgetId,
         visitor: impl FnOnce(&mut dyn Widget) -> R,
     ) -> Option<R> {
-        if !self.widget_paths_dirty {
-            if self.widget_index.all_duplicates.contains(&id) {
-                return None;
-            }
-            let path = self.widget_index.all_path(id)?.to_vec();
-            self.block_surface_reuse_for(id);
-            if self.surfaces.has_boundaries() || self.surfaces.tracks_embedded_paint() {
-                self.surface_composition_dirty = true;
-            }
-            self.widget_index_dirty = true;
-            self.widget_paths_dirty = true;
-            self.dirty = true;
-            return visit_widget_mut_on_path(self.root.as_mut(), &path, visitor);
-        }
-        if count_widget_matches(self.root(), id) != 1 {
+        self.ensure_widget_paths();
+        if self.widget_index.all_duplicates.contains(&id) {
             return None;
         }
+        let path = self.widget_index.all_path(id)?.to_vec();
         self.block_surface_reuse_for(id);
         if self.surfaces.has_boundaries() || self.surfaces.tracks_embedded_paint() {
             self.surface_composition_dirty = true;
         }
         self.widget_index_dirty = true;
-        self.widget_paths_dirty = true;
         self.dirty = true;
-        visit_widget_mut(self.root.as_mut(), id, visitor)
+        let mut structure_may_have_changed = false;
+        let checked_visitor = |widget: &mut dyn Widget| {
+            let before_has_children = has_any_child(widget);
+            let result = visitor(widget);
+            let after_has_children = has_any_child(widget);
+            structure_may_have_changed =
+                before_has_children || after_has_children || widget.id() != id;
+            result
+        };
+        let result = visit_widget_mut_on_path(self.root.as_mut(), &path, checked_visitor);
+        self.widget_paths_dirty |= structure_may_have_changed;
+        result
     }
 
     /// 修改控件状态而不使稳定控件路径索引失效。

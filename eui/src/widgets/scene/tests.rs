@@ -967,6 +967,39 @@ fn typed_widget_helpers_visit_matching_type_and_reject_mismatches() {
 }
 
 #[test]
+fn batch_leaf_with_widget_mut_preserves_widget_paths_without_rescanning() {
+    let mut root = Panel::new();
+    let root_id = root.id();
+    let mut ids = Vec::with_capacity(64);
+    for i in 0..64 {
+        let label = Label::new(format!("init-{i}"));
+        ids.push(label.id());
+        root.add_child(Box::new(label));
+    }
+    let mut scene = UiScene::new(root);
+    scene.render(Vec2::new(320.0, 240.0));
+    assert!(!scene.widget_paths_dirty);
+
+    for (i, &id) in ids.iter().enumerate() {
+        scene
+            .with_widget_mut_as::<Label, _>(id, |label| label.set_text(format!("next-{i}")))
+            .unwrap();
+        assert!(
+            !scene.widget_paths_dirty,
+            "leaf mutation #{i} must keep widget_paths_dirty false"
+        );
+    }
+    assert_eq!(
+        scene.with_widget_as::<Label, _>(ids[63], |l| l.text().to_owned()),
+        Some("next-63".to_owned())
+    );
+
+    // 修改容器节点仍必须保守标脏路径索引。
+    scene.with_widget_mut(root_id, |_| ()).unwrap();
+    assert!(scene.widget_paths_dirty);
+}
+
+#[test]
 fn structure_preserving_widget_mutation_reuses_the_widget_index() {
     let label = Label::new("before");
     let label_id = label.id();

@@ -748,37 +748,39 @@ pub(super) fn with_event_child_mut<R>(
     }
 }
 
-/// 子树交互签名的单节点快照，用于判断修改是否需要重建路由索引。
-#[derive(PartialEq)]
-pub(super) struct InteractionState {
-    id: WidgetId,
-    visibility: crate::widgets::widget::WidgetVisibility,
-    enabled: bool,
-    hit_test_visible: bool,
-    hit_test_behavior: crate::HitTestBehavior,
-    blocks_disabled_descendants: bool,
-    focus_policy: crate::widgets::widget::FocusPolicy,
-    tab_index: i32,
+/// O(1) 检查控件是否存在任意子节点（含折叠/隐藏子节点）。
+pub(super) fn has_any_child(widget: &dyn Widget) -> bool {
+    let mut found = false;
+    widget.visit_all_children(&mut |_| {
+        found = true;
+    });
+    found
 }
 
-/// 仅检查被编辑子树；纯值/绘制变化保留原索引。
-pub(super) fn interaction_signature(widget: &dyn Widget) -> Vec<InteractionState> {
-    fn collect(widget: &dyn Widget, states: &mut Vec<InteractionState>) {
-        states.push(InteractionState {
-            id: widget.id(),
-            visibility: widget.visibility(),
-            enabled: widget.is_enabled(),
-            hit_test_visible: widget.hit_test_visible(),
-            hit_test_behavior: widget.hit_test_behavior(),
-            blocks_disabled_descendants: widget.blocks_disabled_descendants(),
-            focus_policy: widget.focus_policy(),
-            tab_index: widget.tab_index(),
-        });
-        widget.visit_all_children(&mut |child| collect(child, states));
+/// 仅检查被编辑子树；纯值/绘制变化保留原索引（零堆分配哈希）。
+pub(super) fn interaction_signature(widget: &dyn Widget) -> u64 {
+    use std::hash::{Hash, Hasher};
+    fn collect(
+        widget: &dyn Widget,
+        hasher: &mut std::collections::hash_map::DefaultHasher,
+        count: &mut u64,
+    ) {
+        *count = count.wrapping_add(1);
+        widget.id().hash(hasher);
+        std::mem::discriminant(&widget.visibility()).hash(hasher);
+        widget.is_enabled().hash(hasher);
+        widget.hit_test_visible().hash(hasher);
+        std::mem::discriminant(&widget.hit_test_behavior()).hash(hasher);
+        widget.blocks_disabled_descendants().hash(hasher);
+        std::mem::discriminant(&widget.focus_policy()).hash(hasher);
+        widget.tab_index().hash(hasher);
+        widget.visit_all_children(&mut |child| collect(child, hasher, count));
     }
-    let mut states = Vec::new();
-    collect(widget, &mut states);
-    states
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut count = 0u64;
+    collect(widget, &mut hasher, &mut count);
+    count.hash(&mut hasher);
+    hasher.finish()
 }
 
 pub(super) fn with_child_mut<F, R>(widget: &mut dyn Widget, child_id: WidgetId, f: F) -> Option<R>

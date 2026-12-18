@@ -1045,7 +1045,7 @@ impl ProjectController {
                 #[cfg(target_arch = "wasm32")]
                 let event = match scene_demo_document::create_demo(provider.as_ref(), request).await
                 {
-                    Ok(source) => finish_web_document_open(
+                    Ok(source) => crate::project_controller::task_polling::finish_web_document_open(
                         &provider,
                         source,
                         known,

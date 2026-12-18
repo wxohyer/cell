@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 LIMIT = 25 * 1024 * 1024
 
 
-def prepare(directory: Path) -> dict[str, object]:
+def prepare(directory: Path, *, public_url: str = "/", max_bytes: int = LIMIT) -> dict[str, object]:
     directory = directory.resolve(strict=True)
     entry = directory / "index.html"
     html = entry.read_text(encoding="utf-8")
@@ -32,7 +32,12 @@ def prepare(directory: Path) -> dict[str, object]:
     parsed = urlsplit(url)
     if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
         raise ValueError("Only a local Trunk wasm URL is supported")
-    relative = parsed.path.lstrip("/")
+    prefix = "/" + public_url.strip("/") + "/" if public_url.strip("/") else "/"
+    path_str = parsed.path
+    if prefix != "/" and path_str.startswith(prefix):
+        relative = path_str[len(prefix):]
+    else:
+        relative = path_str.lstrip("/")
     raw_path = (directory / relative).resolve(strict=True)
     if not raw_path.is_relative_to(directory) or not raw_path.is_file():
         raise ValueError("Wasm must belong to the selected static directory")
@@ -40,11 +45,11 @@ def prepare(directory: Path) -> dict[str, object]:
     if not raw.startswith(b"\0asm\x01\0\0\0"):
         raise ValueError("Expected a WebAssembly v1 module")
     packed = gzip.compress(raw, compresslevel=9, mtime=0)
-    if gzip.decompress(packed) != raw or len(packed) > LIMIT:
+    if gzip.decompress(packed) != raw or len(packed) > max_bytes:
         raise ValueError("Compressed wasm failed roundtrip or exceeds static asset limit")
     for asset in directory.rglob("*"):
-        if asset.is_file() and asset != raw_path and asset.stat().st_size > LIMIT:
-            raise ValueError(f"Static asset still exceeds 25 MiB: {asset.relative_to(directory)}")
+        if asset.is_file() and asset != raw_path and asset.stat().st_size > max_bytes:
+            raise ValueError(f"Static asset still exceeds {max_bytes} bytes: {asset.relative_to(directory)}")
     compressed_path = raw_path.with_suffix(raw_path.suffix + ".gz")
     if compressed_path.exists():
         raise ValueError("Compressed output already exists; rebuild the clean Trunk export first")
@@ -83,5 +88,7 @@ const wasm = await init({{ module_or_path: new Response(cellWasmStream, {{ heade
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("static_directory", type=Path)
+    parser.add_argument("--public-url", default="/", help="Trunk public URL prefix (e.g. /cell/)")
+    parser.add_argument("--max-bytes", type=int, default=LIMIT, help="Maximum allowed static asset size in bytes")
     args = parser.parse_args()
-    print(json.dumps(prepare(args.static_directory), indent=2))
+    print(json.dumps(prepare(args.static_directory, public_url=args.public_url, max_bytes=args.max_bytes), indent=2))

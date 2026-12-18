@@ -44,6 +44,7 @@ jobs:
         working-directory: app/cell_editor
         run: |
           trunk build --release --locked --features scene-demo --public-url /cell/ --dist "${{ github.workspace }}/target/pages-dist"
+          python3 "${{ github.workspace }}/scripts/prepare_cell_editor_sites.py" "${{ github.workspace }}/target/pages-dist" --public-url /cell/ --max-bytes 100000000
           touch "${{ github.workspace }}/target/pages-dist/.nojekyll"
           ls -lh "${{ github.workspace }}/target/pages-dist"
 

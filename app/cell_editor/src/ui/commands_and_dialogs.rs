@@ -1377,7 +1377,7 @@ impl CellEditor {
             destination,
             generation,
             revision,
-            document_limits: _,
+            document_limits,
         } = target;
         if self.project_switch_pending()
             || generation != self.project_controller.application_session_generation()
@@ -1397,7 +1397,11 @@ impl CellEditor {
             }
             ResourceFiles::Effect(file) => self.begin_effect_alias_import(
                 crate::resource_package_picker::ImportTarget {
-                    project, destination, generation, revision,
+                    project,
+                    destination,
+                    generation,
+                    revision,
+                    document_limits,
                 },
                 file,
             ),

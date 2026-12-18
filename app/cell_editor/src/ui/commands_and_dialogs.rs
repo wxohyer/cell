@@ -1065,7 +1065,7 @@ impl CellEditor {
     ) {
         self.reset_workbench_layout();
         self.browser_state_generation = self.project_controller.application_session_generation();
-        let collapsed = state.is_some_and(|state| state.panel_collapsed);
+        let collapsed = state.map_or(true, |state| state.panel_collapsed);
         let maximized = state.is_some_and(|state| state.browser.maximized);
         self.project_panel_collapsed = collapsed;
         self.with_workbench_mut(|workbench| {

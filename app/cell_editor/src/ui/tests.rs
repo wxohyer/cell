@@ -594,8 +594,36 @@ fn browser_maximize_preserves_identity_and_inspector_owner() {
 }
 
 #[test]
+fn first_run_starts_with_side_bars_and_bottom_panel_closed() {
+    let app = CellEditor::new();
+    let (primary, secondary, panel) = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.workbench, |widget| {
+            let layout = widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .layout_state();
+            (
+                layout.primary_side_bar_visible,
+                layout.secondary_side_bar_visible,
+                layout.panel_visible,
+            )
+        })
+        .unwrap();
+    assert!(!primary, "left side bar should be closed on first run");
+    assert!(!secondary, "right side bar should be closed on first run");
+    assert!(!panel, "bottom panel should be closed on first run");
+}
+
+#[test]
 fn browser_write_shortcuts_require_project_owner_and_visible_panel() {
     let mut app = CellEditor::new();
+    app.with_workbench_mut(|workbench| {
+        workbench.set_region_visible(WorkbenchRegion::Panel, true);
+    });
     install_selected_project_asset(&mut app);
     app.request_project_browser_focus();
     app.update(&eui::UiInputFrame::default(), Vec2::new(1200.0, 800.0));
@@ -639,7 +667,10 @@ fn moved_tool_views_keep_browser_shortcuts_and_menu_activation() {
         assert!(host.insert_page(1, project));
         host.set_active_key("project");
     });
-    app.with_workbench_mut(|w| w.set_region_visible(WorkbenchRegion::Panel, false));
+    app.with_workbench_mut(|w| {
+        w.set_region_visible(WorkbenchRegion::Panel, false);
+        w.set_region_visible(WorkbenchRegion::SecondarySideBar, true);
+    });
     app.request_project_browser_focus();
     app.update(&eui::UiInputFrame::default(), Vec2::new(1200., 800.));
     assert!(app.project_browser_write_context_active());
@@ -709,6 +740,9 @@ fn moved_tool_views_keep_browser_shortcuts_and_menu_activation() {
 fn editor_area_focus_blocks_resource_rename_duplicate_and_delete_shortcuts() {
     let mut app = CellEditor::new();
     let size = Vec2::new(1200.0, 800.0);
+    app.with_workbench_mut(|workbench| {
+        workbench.set_region_visible(WorkbenchRegion::Panel, true);
+    });
     install_selected_project_asset(&mut app);
     app.request_project_browser_focus();
     app.update(&eui::UiInputFrame::default(), size);
@@ -883,20 +917,20 @@ fn project_panel_collapse_returns_editor_height_and_survives_switch_and_restart(
 
     let mut app = new_app();
     create(&mut app, &first);
-    let (visible, open_height) = layout(&mut app);
-    assert!(visible);
-    toggle(&mut app);
     let (visible, collapsed_height) = layout(&mut app);
     assert!(!visible);
+    toggle(&mut app);
+    let (visible, open_height) = layout(&mut app);
+    assert!(visible);
     assert!(collapsed_height > open_height);
 
     create(&mut app, &second);
-    assert!(layout(&mut app).0);
+    assert!(!layout(&mut app).0);
     open(&mut app, &first);
-    assert_eq!(layout(&mut app), (false, collapsed_height));
+    assert_eq!(layout(&mut app), (true, open_height));
 
-    app.show_run_output();
-    assert!(layout(&mut app).0);
+    toggle(&mut app);
+    assert_eq!(layout(&mut app), (false, collapsed_height));
     app.persist_browser_state();
     drop(app);
 

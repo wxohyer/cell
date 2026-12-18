@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ApplicationLayerHost id="application-layers">
   <Content>
-    <Workbench id="workbench" render-surface="cached" class="ce-shell" primary-side="left" panel-position="bottom" primary-size="260" secondary-size="300" panel-size="280">
+    <Workbench id="workbench" render-surface="cached" class="ce-shell" primary-side="left" panel-position="bottom" primary-visible="false" secondary-visible="false" panel-visible="false" primary-size="260" secondary-size="300" panel-size="280">
       <TitleBar>
         <LayoutControl target="primary-side-bar" placement="leading"/>
         <LayoutControl target="panel" placement="trailing"/>

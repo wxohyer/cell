@@ -292,6 +292,7 @@ mod tests {
                 destination: cell_project::ProjectEntryRef::Project { id: project },
                 generation: 0,
                 revision: cell_project::ProjectRevision::new(0),
+                document_limits: false,
             },
             file: ProjectImportFile {
                 name: "test.fx".into(),

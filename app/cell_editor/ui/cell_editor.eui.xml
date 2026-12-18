@@ -206,6 +206,21 @@
         </Frame>
       </SizeBox>
     </Modal>
+    <Modal id="effect-alias-modal" open="false" dismiss-on-background="false" dismiss-on-escape="true">
+      <SizeBox width="520" padding="0">
+        <Frame role="window">
+          <VBox padding="20" spacing="12">
+            <Label class="ce-project-dialog-title" text="绑定特效资源"/>
+            <Label id="effect-alias-label" text=""/>
+            <Select id="effect-alias-choice" show-search="true" placeholder="请选择现有项目资源…"/>
+            <HBox class="ce-project-dialog-actions">
+              <Button id="effect-alias-cancel" text="取消"/>
+              <Button id="effect-alias-next" text="确认绑定"/>
+            </HBox>
+          </VBox>
+        </Frame>
+      </SizeBox>
+    </Modal>
     <Modal id="project-switch-modal" open="false" dismiss-on-background="false" dismiss-on-escape="true">
       <SizeBox width="460" padding="0">
         <Frame role="window">

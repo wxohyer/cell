@@ -4,6 +4,7 @@
 mod bootstrap;
 mod browser_and_outcomes;
 mod commands_and_dialogs;
+mod effect_alias_import;
 mod frame_pipeline;
 mod blueprint_spawn_input;
 mod workbench_layout;
@@ -296,6 +297,11 @@ struct CellEditorIds {
     title_menu: WidgetId,
     project_modal: WidgetId,
     project_settings_modal: WidgetId,
+    effect_alias_modal: WidgetId,
+    effect_alias_label: WidgetId,
+    effect_alias_choice: WidgetId,
+    effect_alias_next: WidgetId,
+    effect_alias_cancel: WidgetId,
     global_settings: global_settings::GlobalSettingsIds,
     project_switch_modal: WidgetId,
     debugger_panel: WidgetId,
@@ -450,6 +456,7 @@ pub struct CellEditor {
     )>,
     scene_gltf_picker: crate::scene_file_picker::GltfPicker,
     package_picker: crate::resource_package_picker::ResourcePackagePicker,
+    effect_alias_import: Option<effect_alias_import::EffectAliasImport>,
     function_package_picker: crate::function_package_picker::FunctionPackagePicker,
     function_execution_approvals: crate::frozen_function_input::FunctionExecutionApprovals,
     function_libraries: function_libraries::FunctionLibraryUi,

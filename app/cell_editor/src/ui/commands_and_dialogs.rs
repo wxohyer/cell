@@ -173,7 +173,7 @@ impl CellEditor {
         &mut self,
         destination: Option<&ProjectBrowserEntryRef>,
     ) {
-        if self.package_picker.is_pending() || self.project_switch_pending() {
+        if self.package_picker.is_pending() || self.project_switch_pending() || self.effect_alias_import.is_some() {
             return;
         }
         match self
@@ -1378,12 +1378,11 @@ impl CellEditor {
                         bytes,
                     })
             }
-            ResourceFiles::Effect(file) => self.project_controller.import_effect_descriptor(
-                project,
-                destination,
-                file.name,
-                file.bytes,
-                Default::default(),
+            ResourceFiles::Effect(file) => self.begin_effect_alias_import(
+                crate::resource_package_picker::ImportTarget {
+                    project, destination, generation, revision,
+                },
+                file,
             ),
             ResourceFiles::Model(source) => {
                 let outcome = self

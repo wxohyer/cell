@@ -513,21 +513,10 @@ struct Palette {
 }
 impl Palette {
     fn new(state: Rc<RefCell<State>>) -> Self {
-        let mut search = TextInput::new();
-        search.set_placeholder("搜索节点类型…");
-        search.set_allow_clear(true);
-        search.style_mut().font_size = 12.;
-        search.style_mut().min_size = Vec2::new(120., 28.);
-        search.style_mut().padding = Vec2::new(26., 5.);
+        let search = eui_components::palette_search_input("搜索节点类型…", 28., true);
         let id = WidgetId::new_v4();
         state.borrow_mut().roots.push((id, search.id()));
-        let mut scroll = ScrollView::new();
-        scroll.set_padding(Vec2::ZERO);
-        scroll.set_allow_horizontal_scroll(false);
-        scroll.style_mut().background = Some(Color32::from_rgba_unmultiplied(0, 0, 0, 0));
-        scroll.style_mut().border_width = 0.;
-        scroll.style_mut().border_color = None;
-        scroll.style_mut().shadow = None;
+        let scroll = eui_components::palette_scroll_view();
         let mut p = Self {
             theme: Default::default(),
             id,
@@ -565,9 +554,8 @@ impl Palette {
         let [row] = item
             .content()
             .as_any()
-            .downcast_ref::<Rows>()?
-            .rows
-            .as_slice()
+            .downcast_ref::<eui_components::PaletteList<Row>>()?
+            .items()
         else {
             return None;
         };
@@ -624,22 +612,16 @@ impl Palette {
         crate::blueprint_theme::CanvasColors::from_theme(&self.theme)
     }
     fn group_style(&self) -> CollapseStyle {
-        CollapseStyle {
-            min_width: 120.,
-            header_height: 32.,
-            header_padding: Vec2::new(8., 4.),
-            body_padding: Vec2::new(0., 8.),
-            font_size: 11.,
-            extra_font_size: 11.,
-            border_width: 0.,
-            background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
-            body_background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
-            header_background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
-            text_color: self.colors().palette.muted,
-            arrow_color: self.colors().palette.muted,
-            header_hover_background: self.colors().palette.elevated,
-            ..CollapseStyle::from_theme(&self.theme)
-        }
+        let mut style = eui_components::palette_collapse_style(
+            &self.theme,
+            120.,
+            Vec2::new(8., 4.),
+            Vec2::new(0., 8.),
+        );
+        style.text_color = self.colors().palette.muted;
+        style.arrow_color = self.colors().palette.muted;
+        style.header_hover_background = self.colors().palette.elevated;
+        style
     }
     fn rebuild(&mut self) {
         let style = self.group_style();
@@ -659,10 +641,8 @@ impl Palette {
                 continue;
             }
             let count = templates.len();
-            let body = Rows {
-                id: WidgetId::new_v4(),
-                bounds: empty_rect(),
-                rows: templates
+            let body = eui_components::PaletteList::new(
+                templates
                     .into_iter()
                     .map(|template| {
                         let mut row = Row::new(template, self.state.clone());
@@ -671,8 +651,7 @@ impl Palette {
                         row
                     })
                     .collect(),
-                dirty: true,
-            };
+            );
             let mut item = CollapseItem::new(key, key, body)
                 .with_expanded(!self.query.is_empty() || self.saved.iter().any(|v| v == key));
             item.set_extra(count.to_string());
@@ -705,11 +684,8 @@ impl Palette {
             let key = format!("library:{category}");
             let label = format!("函数库 · {category}");
             let count = entries.len();
-            let body = Rows {
-                id: WidgetId::new_v4(),
-                bounds: empty_rect(),
-                dirty: true,
-                rows: entries
+            let body = eui_components::PaletteList::new(
+                entries
                     .into_iter()
                     .map(|entry| {
                         let mut row = Row::library(entry, self.state.clone());
@@ -718,7 +694,7 @@ impl Palette {
                         row
                     })
                     .collect(),
-            };
+            );
             let mut item = CollapseItem::new(&key, label, body)
                 .with_expanded(!self.query.is_empty() || self.saved.contains(&key));
             item.set_extra(count.to_string());
@@ -992,66 +968,8 @@ impl eui::WidgetSurface for Palette {
         }
     }
 }
-/// 节点库可见条目容器，负责子行布局及失效传播。
-struct Rows {
-    id: WidgetId,
-    bounds: Rect,
-    rows: Vec<Row>,
-    dirty: bool,
-}
-impl Widget for Rows {
-    fn id(&self) -> WidgetId {
-        self.id
-    }
-    fn bounds(&self) -> Rect {
-        self.bounds
-    }
-    fn preferred_size(&self) -> Vec2 {
-        Vec2::new(160., self.rows.iter().map(Row::height).sum())
-    }
-    fn layout(&mut self, p: Vec2, size: Vec2) {
-        self.bounds = Rect::from_min_max(p, p + size);
-        let mut y = 0.;
-        for row in &mut self.rows {
-            let height = row.height();
-            row.layout(p + Vec2::new(0., y), Vec2::new(size.x, height));
-            y += height;
-        }
-        self.dirty = true;
-    }
-    fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
-        for row in &self.rows {
-            v(row);
-        }
-    }
-    fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
-        for row in &mut self.rows {
-            v(row);
-        }
-    }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.visit_children_mut(&mut |child| child.mark_clean());
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-    fn render(&self, r: &mut Renderer) {
-        for row in &self.rows {
-            row.render(r);
-        }
-    }
-    fn invalidation(&self) -> eui::WidgetInvalidation {
-        if self.dirty {
-            eui::WidgetInvalidation::Layout
-        } else {
-            eui::WidgetInvalidation::Clean
-        }
-    }
-}
+type Rows = eui_components::PaletteList<Row>;
+
 /// 单条节点库条目的本地拖动状态，绑定原目录和画布代际。
 #[derive(Clone)]
 struct Drag {
@@ -1648,7 +1566,7 @@ mod tests {
         let mut found = false;
         (widget.collapse() as &dyn Widget).visit_all_children(&mut |body| {
             let rows = body.as_any().downcast_ref::<Rows>().unwrap();
-            for row in &rows.rows {
+            for row in rows.items() {
                 assert_eq!(row.colors.palette, theme.palette);
                 found = true;
             }
@@ -1911,7 +1829,7 @@ mod tests {
             .as_any()
             .downcast_ref::<Rows>()
             .unwrap();
-        let start = rows.rows[1].bounds.min + Vec2::new(60., 17.) - p.scroll.scroll_offset();
+        let start = rows.items()[1].bounds.min + Vec2::new(60., 17.) - p.scroll.scroll_offset();
         let target = Vec2::new(500., 140.);
         for (position, kind) in [
             (start, PointerEventKind::Down),
@@ -2005,11 +1923,11 @@ mod tests {
             .as_any()
             .downcast_ref::<Rows>()
             .unwrap();
-        assert_eq!(rows.rows.len(), 2);
-        assert_eq!(rows.rows[0].title(), "相加");
-        assert_eq!(rows.rows[1].title(), "相加");
-        assert_ne!(rows.rows[0].subtitle, rows.rows[1].subtitle);
-        for (row, expected) in rows.rows.iter().zip([&first, &second]) {
+        assert_eq!(rows.items().len(), 2);
+        assert_eq!(rows.items()[0].title(), "相加");
+        assert_eq!(rows.items()[1].title(), "相加");
+        assert_ne!(rows.items()[0].subtitle, rows.items()[1].subtitle);
+        for (row, expected) in rows.items().iter().zip([&first, &second]) {
             let drop = row.intent().unwrap();
             assert_eq!(drop.template, NodeTemplate::LibraryCall);
             assert_eq!(drop.library.as_ref(), Some(expected));
@@ -2024,8 +1942,8 @@ mod tests {
             .as_any()
             .downcast_ref::<Rows>()
             .unwrap();
-        assert_eq!(rows.rows.len(), 1);
-        assert_eq!(rows.rows[0].library.as_ref(), Some(&second));
+        assert_eq!(rows.items().len(), 1);
+        assert_eq!(rows.items()[0].library.as_ref(), Some(&second));
         assert!(
             !groups()
                 .into_iter()
@@ -2065,7 +1983,7 @@ mod tests {
             .as_any()
             .downcast_ref::<Rows>()
             .unwrap()
-            .rows
+            .items()
             .first()
             .unwrap();
         assert_eq!(row.intent().unwrap().library.as_ref(), Some(&replacement));
@@ -2123,7 +2041,7 @@ mod tests {
             .as_any()
             .downcast_ref::<Rows>()
             .unwrap();
-        let start = rows.rows[0].bounds.min + Vec2::new(60., 16.);
+        let start = rows.items()[0].bounds.min + Vec2::new(60., 16.);
         let target = Vec2::new(500., 140.);
         for (position, kind) in [
             (start, PointerEventKind::Down),
@@ -2184,8 +2102,8 @@ fn object_package_palette_routes_field_and_event_search_to_exact_nodes() {
                 .as_any()
                 .downcast_ref::<Rows>()
                 .unwrap();
-            assert_eq!(rows.rows.len(), 1);
-            let row = &rows.rows[0];
+            assert_eq!(rows.items().len(), 1);
+            let row = &rows.items()[0];
             assert_eq!(row.title(), title);
             assert!(row.subtitle.as_ref().unwrap().contains(kind));
             assert_eq!(row.visual_template(), NodeTemplate::CallTask);

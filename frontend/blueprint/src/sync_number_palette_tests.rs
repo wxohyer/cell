@@ -119,8 +119,8 @@ fn sync_number_palette_uses_original_function_row_and_exact_library_call_command
         .as_any()
         .downcast_ref::<Rows>()
         .unwrap();
-    assert_eq!(rows.rows.len(), 1);
-    let row = &rows.rows[0];
+    assert_eq!(rows.items().len(), 1);
+    let row = &rows.items()[0];
     assert_eq!(row.title(), "同步数值变换");
     assert_eq!(row.visual_template(), NodeTemplate::LibraryCall);
     assert!(row.subtitle.as_ref().unwrap().contains("WASM"));

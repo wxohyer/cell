@@ -37,7 +37,7 @@ fn snapshot(
         let group = item.content().as_any().downcast_ref::<Rows>().unwrap();
         rows.extend(
             group
-                .rows
+                .items()
                 .iter()
                 .map(|r| (r.id, r.bounds, r.visually_enabled())),
         );

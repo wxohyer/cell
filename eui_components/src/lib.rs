@@ -17,6 +17,7 @@ mod image_viewport;
 pub mod inspector;
 mod inspector_alignment;
 mod log_view;
+pub mod palette;
 pub mod plot;
 mod project_browser;
 pub mod project_drag;
@@ -59,6 +60,9 @@ pub use viewport_transform_input::{
     ViewportTransformAction, ViewportTransformAxis, ViewportTransformKind,
 };
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle, LogViewStylePatch};
+pub use palette::{
+    PaletteCardGrid, PaletteList, palette_collapse_style, palette_scroll_view, palette_search_input,
+};
 pub use project_browser::{
     ProjectBrowser, ProjectBrowserAction, ProjectBrowserAssetTemplate, ProjectBrowserDropTarget,
     ProjectBrowserDropTargetError, ProjectBrowserEntryRef, ProjectBrowserLocation,

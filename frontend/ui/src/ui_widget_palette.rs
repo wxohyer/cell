@@ -31,24 +31,9 @@ pub(super) struct UiWidgetPalette {
 }
 impl UiWidgetPalette {
     pub(super) fn new(state: Rc<RefCell<State>>) -> Self {
-        let mut search = TextInput::new();
-        search.set_placeholder("搜索组件…");
-        search.set_theme_style(|_, style| {
-            style.font_size = 12.;
-            style.min_size = Vec2::new(120., 30.);
-            style.padding = Vec2::new(26., 5.);
-        });
+        let search = eui_components::palette_search_input("搜索组件…", 30., false);
         let theme = state.borrow().resources.theme;
-        let mut scroll = ScrollView::new();
-        scroll.set_theme_style(|_, style| {
-            style.background = None;
-            style.border_color = None;
-            style.border_width = 0.;
-            style.shadow = None;
-            style.scrollbar.overlay = true;
-        });
-        scroll.set_padding(Vec2::ZERO);
-        scroll.set_allow_horizontal_scroll(false);
+        let scroll = eui_components::palette_scroll_view();
         let mut result = Self {
             id: WidgetId::new_v4(),
             bounds: rect(),
@@ -81,19 +66,12 @@ impl UiWidgetPalette {
         }
     }
     fn group_style(&self) -> CollapseStyle {
-        let mut style = CollapseStyle::from_theme(&self.theme);
-        style.min_width = self.bounds.width().max(120.);
-        style.header_height = 32.;
-        style.header_padding = Vec2::new(PANEL_INSET, 4.);
-        style.body_padding = Vec2::new(PANEL_INSET, 0.);
-        style.font_size = 11.;
-        style.extra_font_size = 11.;
-        style.border_width = 0.;
-        style.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
-        style.body_background = style.background;
-        style.header_background = style.background;
-        style.header_hover_background = self.theme.palette.field;
-        style
+        eui_components::palette_collapse_style(
+            &self.theme,
+            self.bounds.width(),
+            Vec2::new(PANEL_INSET, 4.),
+            Vec2::new(PANEL_INSET, 0.),
+        )
     }
     fn rebuild(&mut self) {
         self.rendered.set(false);
@@ -114,14 +92,7 @@ impl UiWidgetPalette {
             let mut item = CollapseItem::new(
                 name,
                 name,
-                PaletteRows {
-                    id: WidgetId::new_v4(),
-                    bounds: rect(),
-                    rows,
-                    columns: 1,
-                    dirty: true,
-                    rendered: Cell::new(false),
-                },
+                eui_components::PaletteCardGrid::new(rows, MIN_CARD_WIDTH, CARD_GAP, 48., 40.),
             )
             .with_expanded(!self.query.is_empty() || self.expanded.iter().any(|key| key == name));
             item.set_extra(count.to_string());
@@ -370,7 +341,7 @@ impl eui::WidgetSurface for UiWidgetPalette {
                     .downcast_mut::<PaletteRows>()
                 {
                     // Collapse 在排列分类内容前先读取其首选高度。
-                    rows.columns = rows.columns_for_width(content_width);
+                    rows.update_columns_for_width(content_width);
                 }
             }
         }
@@ -394,98 +365,8 @@ impl eui::WidgetSurface for UiWidgetPalette {
     }
 }
 /// 同分类卡片的响应式排列容器，只在实际绘制后确认本轮脏状态。
-struct PaletteRows {
-    id: WidgetId,
-    bounds: Rect,
-    rows: Vec<PaletteRow>,
-    columns: usize,
-    dirty: bool,
-    rendered: Cell<bool>,
-}
+type PaletteRows = eui_components::PaletteCardGrid<PaletteRow>;
 
-impl PaletteRows {
-    fn columns_for_width(&self, width: f32) -> usize {
-        if self.rows.len() > 1 && width >= MIN_CARD_WIDTH * 2. + CARD_GAP {
-            2
-        } else {
-            1
-        }
-    }
-}
-
-impl Widget for PaletteRows {
-    fn id(&self) -> WidgetId {
-        self.id
-    }
-    fn bounds(&self) -> Rect {
-        self.bounds
-    }
-    fn preferred_size(&self) -> Vec2 {
-        Vec2::new(
-            MIN_CARD_WIDTH * 2. + CARD_GAP,
-            self.rows.len().div_ceil(self.columns) as f32 * 48.,
-        )
-    }
-    fn measure(&self, c: eui::LayoutConstraints) -> Vec2 {
-        Vec2::new(
-            c.max.x.min(MIN_CARD_WIDTH * 2. + CARD_GAP),
-            self.rows.len().div_ceil(self.columns_for_width(c.max.x)) as f32 * 48.,
-        )
-    }
-    fn layout(&mut self, p: Vec2, size: Vec2) {
-        self.rendered.set(false);
-        self.bounds = Rect::from_min_max(p, p + size);
-        self.columns = self.columns_for_width(size.x);
-        let width = (size.x - CARD_GAP * (self.columns - 1) as f32) / self.columns as f32;
-        for (i, row) in self.rows.iter_mut().enumerate() {
-            row.layout(
-                p + Vec2::new(
-                    (i % self.columns) as f32 * (width + CARD_GAP),
-                    (i / self.columns) as f32 * 48.,
-                ),
-                Vec2::new(width, 40.),
-            );
-        }
-        self.dirty = true;
-    }
-    fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
-        for row in &self.rows {
-            v(row);
-        }
-    }
-    fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
-        for row in &mut self.rows {
-            v(row);
-        }
-    }
-    fn invalidation(&self) -> eui::WidgetInvalidation {
-        if self.dirty {
-            eui::WidgetInvalidation::Paint
-        } else {
-            eui::WidgetInvalidation::Clean
-        }
-    }
-    fn mark_clean(&mut self) {
-        if self.rendered.replace(false) {
-            self.dirty = false;
-            for row in &mut self.rows {
-                row.mark_clean();
-            }
-        }
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-    fn render(&self, r: &mut Renderer) {
-        self.rendered.set(true);
-        for row in &self.rows {
-            r.render_widget(row);
-        }
-    }
-}
 #[derive(Clone, Copy, PartialEq)]
 /// 卡片按下时冻结的作者目标与代际，用于阻止切换目标后继续执行旧创建动作。
 struct Lease {
@@ -864,7 +745,7 @@ mod tests {
                 .items()
                 .iter()
                 .filter_map(|item| item.content().as_any().downcast_ref::<PaletteRows>())
-                .flat_map(|rows| &rows.rows)
+                .flat_map(|rows| rows.items())
                 .any(|row| row.bounds.min.y > viewport.max.y),
             "fixture must include actual cards below the 500px viewport clip"
         );
@@ -987,8 +868,8 @@ mod tests {
                     .as_any()
                     .downcast_ref::<PaletteRows>()
                     .unwrap();
-                assert_eq!(rows.rows[0].palette, theme.palette);
-                assert_eq!(rows.rows[0].mode, theme.mode);
+                assert_eq!(rows.items()[0].palette, theme.palette);
+                assert_eq!(rows.items()[0].mode, theme.mode);
             }
             palette.search.set_text("button");
             assert!(palette.filter());
@@ -1021,10 +902,10 @@ mod tests {
                 .as_any()
                 .downcast_ref::<PaletteRows>()
                 .unwrap();
-            assert!(rows.dirty);
-            assert!(!rows.rendered.get());
+            assert!(rows.is_dirty());
+            assert!(!rows.was_rendered());
             assert!(
-                rows.rows
+                rows.items()
                     .iter()
                     .all(|row| row.is_dirty() && row.rendered_epoch.get().is_none())
             );
@@ -1070,24 +951,24 @@ mod tests {
             let search = palette.search.bounds();
             assert_eq!(search.min.x - origin.x, 12.);
             assert_eq!(origin.x + width - search.max.x, 12.);
-            assert_eq!(rows.bounds.min.x, search.min.x);
-            assert_eq!(rows.bounds.max.x, search.max.x);
-            assert_eq!(rows.rows[0].bounds.min.x, search.min.x);
-            assert_eq!(rows.rows[columns - 1].bounds.max.x, search.max.x);
+            assert_eq!(rows.bounds().min.x, search.min.x);
+            assert_eq!(rows.bounds().max.x, search.max.x);
+            assert_eq!(rows.items()[0].bounds.min.x, search.min.x);
+            assert_eq!(rows.items()[columns - 1].bounds.max.x, search.max.x);
             let scrollbar = &palette.scroll.style().scrollbar;
-            assert!(rows.rows.iter().all(|row| {
+            assert!(rows.items().iter().all(|row| {
                 row.bounds.max.x < viewport.max.x - scrollbar.thickness - scrollbar.padding
             }));
-            assert_eq!(rows.rows[0].bounds.height(), 40.);
+            assert_eq!(rows.items()[0].bounds.height(), 40.);
             assert_eq!(
                 rows.preferred_size().y,
-                rows.rows.len().div_ceil(columns) as f32 * 48.
+                rows.items().len().div_ceil(columns) as f32 * 48.
             );
             if columns == 2 {
-                assert_eq!(rows.rows[1].bounds.min.x - rows.rows[0].bounds.max.x, 4.);
-                assert_eq!(rows.rows[0].bounds.width(), rows.rows[1].bounds.width());
+                assert_eq!(rows.items()[1].bounds.min.x - rows.items()[0].bounds.max.x, 4.);
+                assert_eq!(rows.items()[0].bounds.width(), rows.items()[1].bounds.width());
             } else {
-                assert_eq!(rows.rows[1].bounds.min.y - rows.rows[0].bounds.min.y, 48.);
+                assert_eq!(rows.items()[1].bounds.min.y - rows.items()[0].bounds.min.y, 48.);
             }
         }
         palette.search.set_text("滑块");
@@ -1106,11 +987,11 @@ mod tests {
             .as_any()
             .downcast_ref::<PaletteRows>()
             .unwrap();
-        assert_eq!(rows.rows.len(), 1);
-        assert_eq!(rows.rows[0].tag, "Slider");
+        assert_eq!(rows.items().len(), 1);
+        assert_eq!(rows.items()[0].tag, "Slider");
         assert!(collapse.bounds().height() <= palette.scroll.viewport_rect().height());
-        assert_eq!(rows.rows[0].bounds.min.x, palette.search.bounds().min.x);
-        assert_eq!(rows.rows[0].bounds.max.x, palette.search.bounds().max.x);
+        assert_eq!(rows.items()[0].bounds.min.x, palette.search.bounds().min.x);
+        assert_eq!(rows.items()[0].bounds.max.x, palette.search.bounds().max.x);
     }
     #[test]
     fn card_actions_reject_old_document_revision_and_busy_context() {

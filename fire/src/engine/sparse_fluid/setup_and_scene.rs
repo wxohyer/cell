@@ -84,7 +84,7 @@ impl SparseFluid {
             field: texture("标量场", brick + 1, F::Rgba16Float),
             field_forward: texture("标量预测", brick + 1, F::Rgba16Float),
             field_corrected: texture("标量修正", brick + 1, F::Rgba16Float),
-            expansion: texture("火焰目标散度", brick + 1, F::R16Float),
+            expansion: texture("火焰目标散度", brick + 1, r16_storage_format(device)),
             donors: Texture::new(
                 device,
                 "对流供体",
@@ -98,7 +98,8 @@ impl SparseFluid {
                 field_usage,
             ),
             smoke: (grid.smoke_divisor != GridDivisor::Full).then(|| {
-                ["烟雾 A", "烟雾预测", "烟雾 B"].map(|name| texture(name, smoke + 1, F::R16Float))
+                let smoke_format = r16_storage_format(device);
+                ["烟雾 A", "烟雾预测", "烟雾 B"].map(|name| texture(name, smoke + 1, smoke_format))
             }),
         };
         use wgpu::BufferUsages as U;
@@ -129,20 +130,25 @@ impl SparseFluid {
         };
         let pressure_solver =
             PressureSolver::new(device, velocity_params.clone(), velocity, bricks)?;
+        let narrow_float_storage = supports_narrow_float_storage(device);
+        let raw_source = if grid.scalar_correction {
+            std::borrow::Cow::Borrowed(FLUID_SOURCE)
+        } else {
+            std::borrow::Cow::Owned(fluid_first_order_source())
+        };
+        let adapted_source = adapt_storage_formats_wgsl(&raw_source, narrow_float_storage);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("稀疏烟火求解"),
-            source: wgpu::ShaderSource::Wgsl(if grid.scalar_correction {
-                FLUID_SOURCE.into()
-            } else {
-                fluid_first_order_source().into()
-            }),
+            source: wgpu::ShaderSource::Wgsl(adapted_source),
         });
         let pipelines = FLUID_KERNELS
             .iter()
             .map(|&(name, bindings)| {
                 let entries = bindings
                     .iter()
-                    .map(|&binding| fluid_binding_layout(binding, grid.scalar_correction))
+                    .map(|&binding| {
+                        fluid_binding_layout(binding, grid.scalar_correction, narrow_float_storage)
+                    })
                     .collect::<Vec<_>>();
                 let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some(name),

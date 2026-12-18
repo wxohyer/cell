@@ -97,7 +97,7 @@ pub(super) fn atlas(device: &wgpu::Device, count: u32) -> wgpu::TextureView {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::R16Float,
+            format: cell_fire::library::smoke_shadow::smoke_atlas_format(device),
             usage,
             view_formats: &[],
         })

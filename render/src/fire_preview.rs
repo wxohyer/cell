@@ -18,8 +18,12 @@ use math::core::{Affine3d, Mat4, Vec4};
 use crate::three_d::StaticCamera;
 pub use cell_fire::library::scene_volume_renderer::VolumeView;
 
+/// 稀疏烟火求解与渲染的最低必需特性（WebGPU 与原生均支持）。
+pub const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::SHADER_F16;
+
+/// 优先请求的可选特性：原生适配器额外启用窄半精度存储纹理以节省显存，WebGPU 缺少时自动回退到 `Rgba16Float`。
 pub const OPTIONAL_FEATURES: wgpu::Features =
-    wgpu::Features::SHADER_F16.union(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
+    REQUIRED_FEATURES.union(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
 
 #[derive(Clone, Copy, Debug)]
 pub struct FirePreviewLimits {
@@ -62,7 +66,7 @@ pub struct FirePreview {
 
 impl FirePreview {
     pub fn supported(device: &wgpu::Device) -> bool {
-        device.features().contains(OPTIONAL_FEATURES)
+        device.features().contains(REQUIRED_FEATURES)
             && device.limits().max_storage_buffers_per_shader_stage >= 8
             && device.limits().max_storage_textures_per_shader_stage >= 4
     }

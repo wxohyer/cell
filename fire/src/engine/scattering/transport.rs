@@ -73,7 +73,12 @@ impl TransportInput {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            density: atlas(device, edge, count.max(1), wgpu::TextureFormat::R16Float),
+            density: atlas(
+                device,
+                edge,
+                count.max(1),
+                crate::library::smoke_shadow::smoke_atlas_format(device),
+            ),
             indirect: atlas(device, edge, count.max(1), wgpu::TextureFormat::Rgba16Float),
         }
     }

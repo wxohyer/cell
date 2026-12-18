@@ -186,9 +186,12 @@ impl VolumeLighting {
             include_str!("shaders/lighting.wgsl"),
         ]
         .join("\n");
+        let narrow_float_storage =
+            super::shader_sources::supports_narrow_float_storage(device);
+        let source = super::shader_sources::adapt_storage_formats_wgsl(&source, narrow_float_storage);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("稀疏体积光照"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl(source),
         });
         let pipelines = LIGHTING_KERNELS
             .iter()
@@ -383,7 +386,7 @@ impl VolumeLighting {
                 "砖块占用标志",
                 occupancy_extent,
                 wgpu::TextureDimension::D3,
-                wgpu::TextureFormat::Rg16Float,
+                super::shader_sources::rg16_storage_format(&self.device),
                 usage,
             ),
             incident: texture(

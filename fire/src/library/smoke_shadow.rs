@@ -8,6 +8,11 @@ use wgpu::util::DeviceExt;
 /// 每个系统使用一个立方体，沿 Z 紧密排列。
 pub const SMOKE_EDGE: u32 = 64;
 
+/// 烟雾阴影/散射图集的存储纹理格式：原生支持窄格式时使用 `R16Float`，WebGPU 回退到 `Rgba16Float`。
+pub fn smoke_atlas_format(device: &wgpu::Device) -> wgpu::TextureFormat {
+    crate::engine::shader_sources::r16_storage_format(device)
+}
+
 /// 纹理边界或槽位变化时更换缓冲，已经编码但尚未提交的帧仍引用原参数。
 pub(super) struct SmokeParams {
     region: [[i32; 4]; 3],
@@ -80,18 +85,20 @@ pub struct SmokePacker(wgpu::ComputePipeline);
 
 impl SmokePacker {
     pub fn new(device: &wgpu::Device) -> Self {
+        let raw_source = concat!(
+            include_str!("../engine/shaders/pool.wgsl"),
+            "\n",
+            include_str!("../engine/shaders/volume-bricks.wgsl"),
+            "\n",
+            include_str!("../engine/shaders/smoke-shadow.wgsl")
+        );
+        let source = crate::engine::shader_sources::adapt_storage_formats_wgsl(
+            raw_source,
+            crate::engine::shader_sources::supports_narrow_float_storage(device),
+        );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("稀疏烟影"),
-            source: wgpu::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("../engine/shaders/pool.wgsl"),
-                    "\n",
-                    include_str!("../engine/shaders/volume-bricks.wgsl"),
-                    "\n",
-                    include_str!("../engine/shaders/smoke-shadow.wgsl")
-                )
-                .into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(source),
         });
         Self(
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {

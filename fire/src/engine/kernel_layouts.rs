@@ -141,7 +141,11 @@ fn entry(binding: u32, ty: BindingType) -> BindGroupLayoutEntry {
 }
 
 /// 一阶标量对流使用单通道供体纹理，其他格式与 WGSL 声明一致。
-pub fn fluid_binding_layout(binding: u32, scalar_correction: bool) -> BindGroupLayoutEntry {
+pub fn fluid_binding_layout(
+    binding: u32,
+    scalar_correction: bool,
+    narrow_float_storage: bool,
+) -> BindGroupLayoutEntry {
     use TextureFormat::*;
     use TextureViewDimension::{D2, D3};
     let ty = match binding {
@@ -162,7 +166,14 @@ pub fn fluid_binding_layout(binding: u32, scalar_correction: bool) -> BindGroupL
             },
             D3,
         ),
-        16 | 74 | 75 => storage_texture(R16Float, D3),
+        16 | 74 | 75 => storage_texture(
+            if narrow_float_storage {
+                R16Float
+            } else {
+                Rgba16Float
+            },
+            D3,
+        ),
         67 => storage_texture(Rgba32Sint, D2),
         69 => storage_texture(R32Sint, D2),
         63..=66 => texture(TextureSampleType::Sint, D2),
@@ -184,7 +195,10 @@ pub fn pressure_binding_layout(binding: u32) -> BindGroupLayoutEntry {
 }
 
 /// 页表和包围盒使用非过滤的浮点纹理。
-pub fn render_binding_layout(binding: u32) -> Option<BindGroupLayoutEntry> {
+pub fn render_binding_layout(
+    binding: u32,
+    narrow_float_storage: bool,
+) -> Option<BindGroupLayoutEntry> {
     use TextureFormat::*;
     use TextureViewDimension::{D2, D3};
     let ty = match binding {
@@ -196,9 +210,23 @@ pub fn render_binding_layout(binding: u32) -> Option<BindGroupLayoutEntry> {
         6 | 12 | 13 | 14 | 15 => buffer(BufferBindingType::Storage { read_only: true }),
         2 => BindingType::Sampler(SamplerBindingType::Filtering),
         3 | 7 => storage_texture(Rgba16Float, D3),
-        4 => storage_texture(Rg16Float, D3),
+        4 => storage_texture(
+            if narrow_float_storage {
+                Rg16Float
+            } else {
+                Rgba16Float
+            },
+            D3,
+        ),
         5 => storage_texture(R32Float, D2),
-        17 => storage_texture(R16Float, D3),
+        17 => storage_texture(
+            if narrow_float_storage {
+                R16Float
+            } else {
+                Rgba16Float
+            },
+            D3,
+        ),
         32 => buffer(BufferBindingType::Uniform),
         1 | 8 | 20 | 21 | 31 => texture(TextureSampleType::Float { filterable: true }, D3),
         9 | 10 => texture(TextureSampleType::Float { filterable: false }, D2),
@@ -215,10 +243,11 @@ pub fn render_pipeline(
     entry_point: &str,
     bindings: &[u32],
 ) -> anyhow::Result<wgpu::ComputePipeline> {
+    let narrow_float_storage = super::shader_sources::supports_narrow_float_storage(device);
     let entries = bindings
         .iter()
         .map(|&binding| {
-            render_binding_layout(binding)
+            render_binding_layout(binding, narrow_float_storage)
                 .ok_or_else(|| anyhow::anyhow!("未知体积渲染绑定 {binding}"))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
@@ -241,4 +270,39 @@ pub fn render_pipeline(
             cache: None,
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layouts_fall_back_to_rgba16float_without_narrow_storage_feature() {
+        for binding in [16, 74, 75] {
+            assert_eq!(
+                fluid_binding_layout(binding, true, false).ty,
+                storage_texture(TextureFormat::Rgba16Float, TextureViewDimension::D3)
+            );
+            assert_eq!(
+                fluid_binding_layout(binding, true, true).ty,
+                storage_texture(TextureFormat::R16Float, TextureViewDimension::D3)
+            );
+        }
+        assert_eq!(
+            render_binding_layout(4, false).unwrap().ty,
+            storage_texture(TextureFormat::Rgba16Float, TextureViewDimension::D3)
+        );
+        assert_eq!(
+            render_binding_layout(4, true).unwrap().ty,
+            storage_texture(TextureFormat::Rg16Float, TextureViewDimension::D3)
+        );
+        assert_eq!(
+            render_binding_layout(17, false).unwrap().ty,
+            storage_texture(TextureFormat::Rgba16Float, TextureViewDimension::D3)
+        );
+        assert_eq!(
+            render_binding_layout(17, true).unwrap().ty,
+            storage_texture(TextureFormat::R16Float, TextureViewDimension::D3)
+        );
+    }
 }

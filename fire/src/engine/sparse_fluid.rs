@@ -17,7 +17,10 @@ use super::{
     pool_layout::{GridDivisor, PoolLayout, PoolLimits},
     pressure_solver::{PressureBricks, PressureSolver},
     scene_geometry::{Bounds, MeshRasterizer, UploadedTileLists, tile_lists},
-    shader_sources::{FLUID_SOURCE, fluid_first_order_source},
+    shader_sources::{
+        FLUID_SOURCE, adapt_storage_formats_wgsl, fluid_first_order_source, r16_storage_format,
+        supports_narrow_float_storage,
+    },
     tile_directory::{
         BRICKS_PER_TILE, HASH_ROW, RECORD_WORDS, TILE_BRICK_COUNT, TileDirectory, hash_capacity,
     },

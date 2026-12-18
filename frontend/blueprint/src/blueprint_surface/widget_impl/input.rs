@@ -94,6 +94,23 @@ impl View {
             self.route_wheel(ctx, wheel, &document);
             return;
         }
+        if let UiEventKind::Zoom { position, factor } = &event.kind
+            && position.x.is_finite()
+            && position.y.is_finite()
+            && factor.is_finite()
+            && *factor > 0.0
+        {
+            self.route_pinch_zoom(ctx, *position, *factor as f32, &document);
+            return;
+        }
+        if let UiEventKind::TouchpadScroll { delta, .. } = &event.kind
+            && delta.x.is_finite()
+            && delta.y.is_finite()
+            && *delta != Vec2::ZERO
+        {
+            self.route_touchpad_pan(ctx, *delta, &document);
+            return;
+        }
         // 只读 Pin 预览也要接收修饰键释放，不能先过滤掉非指针事件。
         let pointer = editor_input::pointer(event);
         if matches!(self.kind, Kind::Canvas)
@@ -377,6 +394,90 @@ impl View {
             }
         } else {
             self.camera.scroll = (self.camera.scroll - wheel.delta.y).clamp(
+                0.,
+                (document.nodes.len() as f32 * 28. - self.bounds.height() + 110.).max(0.),
+            );
+        }
+        self.dirty = true;
+        ctx.request_layout();
+        ctx.stop_propagation();
+    }
+
+    fn route_pinch_zoom(
+        &mut self,
+        ctx: &mut EventContext<'_>,
+        position: Vec2,
+        factor: f32,
+        document: &BlueprintEditor,
+    ) {
+        if !matches!(self.kind, Kind::Canvas) {
+            return;
+        }
+        self.cancel_organization_point();
+        self.org.organization_menu.set_visible(false);
+        {
+            let mut state = self.state.borrow_mut();
+            state.org.organization_menu = None;
+            state.context_flow_pin = None;
+        }
+        self.close_event_once_menu();
+        if self.state.borrow().viewport.suppress_wheel {
+            ctx.stop_propagation();
+            return;
+        }
+        if self.interaction.gesture.is_some()
+            || self.interaction.pin_effects_drag.take().is_some()
+        {
+            ctx.set_cursor_icon(eui::CursorIcon::Default);
+        }
+        self.interaction.gesture = None;
+        self.interaction.drag = None;
+        ctx.release_pointer();
+        self.zoom_by(position, factor, document);
+        if self.pan_overscroll(document).length_squared() > 0.01 {
+            self.camera.pan_bouncing = true;
+            self.state.borrow_mut().viewport.pan_inertia_active = true;
+        }
+        self.dirty = true;
+        ctx.request_layout();
+        ctx.stop_propagation();
+    }
+
+    fn route_touchpad_pan(
+        &mut self,
+        ctx: &mut EventContext<'_>,
+        delta: Vec2,
+        document: &BlueprintEditor,
+    ) {
+        self.cancel_organization_point();
+        self.org.organization_menu.set_visible(false);
+        {
+            let mut state = self.state.borrow_mut();
+            state.org.organization_menu = None;
+            state.context_flow_pin = None;
+        }
+        self.close_event_once_menu();
+        if matches!(self.kind, Kind::Canvas) {
+            if self.state.borrow().viewport.suppress_wheel {
+                ctx.stop_propagation();
+                return;
+            }
+            if self.interaction.gesture.is_some()
+                || self.interaction.pin_effects_drag.take().is_some()
+            {
+                ctx.set_cursor_icon(eui::CursorIcon::Default);
+            }
+            self.interaction.gesture = None;
+            self.interaction.drag = None;
+            ctx.release_pointer();
+            self.camera.cancel_animations();
+            self.apply_rubber_band_pan(-delta, document);
+            if self.pan_overscroll(document).length_squared() > 0.01 {
+                self.camera.pan_bouncing = true;
+                self.state.borrow_mut().viewport.pan_inertia_active = true;
+            }
+        } else {
+            self.camera.scroll = (self.camera.scroll + delta.y).clamp(
                 0.,
                 (document.nodes.len() as f32 * 28. - self.bounds.height() + 110.).max(0.),
             );

@@ -809,7 +809,7 @@ impl Widget for ImageViewport {
                 position,
                 delta,
                 modifiers,
-            } if self.blender_navigation && rect_contains(self.bounds(), *position) => {
+            } if rect_contains(self.bounds(), *position) => {
                 if self.press.is_none() && finite(*delta) && *delta != Vec2::ZERO {
                     let navigation = DragNavigation::with_modifiers(*modifiers);
                     // EUI 滚动量表示浏览方向，环绕和平移需要画面跟随的位移方向。
@@ -822,8 +822,7 @@ impl Widget for ImageViewport {
                 ctx.stop_propagation();
             }
             UiEventKind::Zoom { position, factor }
-                if self.blender_navigation
-                    && rect_contains(self.bounds(), *position)
+                if rect_contains(self.bounds(), *position)
                     && factor.is_finite()
                     && *factor > 0. =>
             {

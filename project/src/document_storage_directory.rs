@@ -103,7 +103,7 @@ impl<S: AsyncStorage + ?Sized> DocumentStorageReader<'_, S> {
     }
 
     /// Copy the insertion path, splitting only the full pages on that path.
-    pub(crate) async fn insert_author_entry(
+    pub(crate) async fn insert_directory_entry(
         &self,
         root: DocumentStorageRecordRef,
         entry: DocumentDirectoryEntry,

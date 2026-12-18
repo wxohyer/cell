@@ -112,7 +112,7 @@ fn document_directory_split_retains_saved_rows_and_paginates_by_asset() {
         let mut changed_segment = segment::DocumentSegment::new(project, ids.generate(), 0);
         let mut budget = DocumentStorageReadBudget::new(256 << 10, 24);
         let author = reader
-            .insert_author_entry(saved, new, &mut changed_segment, &mut budget)
+            .insert_directory_entry(saved, new, &mut changed_segment, &mut budget)
             .await
             .unwrap();
         changed_segment.stage(&publisher, &context).await.unwrap();

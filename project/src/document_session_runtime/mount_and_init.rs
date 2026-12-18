@@ -22,22 +22,35 @@ async fn validate_selected_folders<S: AsyncStorage>(
     reader: &Reader<'_, S>,
     project: ProjectId,
     source: DocumentDirectorySource,
-    folders: &BTreeSet<AssetPath>,
-) -> Result<()> {
-    // The format allows 65,536 assets. Use one bounded read window at a
-    // time, not one range allowance shared by every asset in the project.
-    // The strict cursor, enforced total row limit and per-window budgets
-    // also bound total work on malformed or unusually sparse directories.
+    folder_sets: &[BTreeSet<AssetPath>],
+) -> Result<usize> {
+    // One bounded walking window with independent logical budgets. A shared
+    // immutable directory can be validated against both folder projections in
+    // a single pass even if unrelated project settings differ.
     const WINDOW: usize = 128;
-    let folder_paths: BTreeSet<_> = folders
+    struct FolderCheck<'a> {
+        paths: BTreeSet<&'a str>,
+        parents: BTreeSet<&'a str>,
+    }
+    let mut checks = folder_sets
         .iter()
-        .map(|folder| folder.as_str().to_owned())
-        .collect();
-    let mut parents: BTreeSet<_> = folder_paths
-        .iter()
-        .filter_map(|path| path.rsplit_once('/').map(|(parent, _)| parent))
-        .filter(|parent| !folder_paths.contains(*parent))
-        .collect();
+        .filter(|folders| !folders.is_empty())
+        .map(|folders| {
+            let paths = folders
+                .iter()
+                .map(AssetPath::as_str)
+                .collect::<BTreeSet<_>>();
+            let parents = paths
+                .iter()
+                .filter_map(|path| path.rsplit_once('/').map(|(p, _)| p))
+                .filter(|parent| !paths.contains(parent))
+                .collect();
+            FolderCheck { paths, parents }
+        })
+        .collect::<Vec<_>>();
+    if checks.is_empty() {
+        return Ok(0);
+    }
     let mut after = None;
     let mut seen = 0usize;
     loop {
@@ -54,7 +67,9 @@ async fn validate_selected_folders<S: AsyncStorage>(
         }
         let full = rows.len() == WINDOW;
         let records: Vec<_> = rows.iter().map(|row| row.metadata).collect();
-        let metadata = reader.read_records(&records, PAGE_LIMIT, &mut budget).await?;
+        let metadata = reader
+            .read_records(&records, PAGE_LIMIT, &mut budget)
+            .await?;
         for (row, bytes) in rows.into_iter().zip(metadata) {
             if after.is_some_and(|last| row.asset <= last) {
                 return Err(damaged("document directory asset cursor did not advance"));
@@ -63,26 +78,29 @@ async fn validate_selected_folders<S: AsyncStorage>(
             let asset = decode_asset(project, row.asset, &bytes)?;
             let path = asset.path.as_str();
             let prefix = format!("{path}/");
-            if folder_paths.contains(path)
-                || folder_paths
-                    .range(prefix.clone()..)
-                    .next()
-                    .is_some_and(|folder| folder.starts_with(&prefix))
-            {
-                return Err(damaged("document directory conflicts with a resource path"));
-            }
-            for (offset, _) in path.match_indices('/') {
-                parents.remove(&path[..offset]);
+            for check in &mut checks {
+                if check.paths.contains(path)
+                    || check
+                        .paths
+                        .range(prefix.as_str()..)
+                        .next()
+                        .is_some_and(|folder| folder.starts_with(&prefix))
+                {
+                    return Err(damaged("document directory conflicts with a resource path"));
+                }
+                for (offset, _) in path.match_indices('/') {
+                    check.parents.remove(&path[..offset]);
+                }
             }
         }
         if !full {
             break;
         }
     }
-    if !parents.is_empty() {
+    if checks.iter().any(|check| !check.parents.is_empty()) {
         return Err(damaged("document directory parent is missing"));
     }
-    Ok(())
+    Ok(seen)
 }
 
 pub(in super::super) async fn select_mount<S: AsyncStorage>(storage: &S) -> Result<SelectedMount> {
@@ -161,52 +179,40 @@ pub(in super::super) async fn select_mount<S: AsyncStorage>(storage: &S) -> Resu
         }
         Arc::new(saved.manifest)
     };
-    for (manifest, source) in [
-        (
-            &metadata.manifest,
-            if head.author_directory == head.saved_directory {
-                DocumentDirectorySource::Saved(head.saved_directory)
-            } else {
-                DocumentDirectorySource::Author(head.author_directory)
-            },
-        ),
-        (
-            saved_manifest.as_ref(),
-            DocumentDirectorySource::Saved(head.saved_directory),
-        ),
-    ]
-    .into_iter()
-    .take(
-        if head.author_directory == head.saved_directory
-            && head.project_metadata == head.saved_project_metadata
-        {
-            1
+    if head.author_directory == head.saved_directory {
+        let manifests = [&metadata.manifest, saved_manifest.as_ref()];
+        let selected = if head.project_metadata == head.saved_project_metadata {
+            &manifests[..1]
         } else {
-            2
-        },
-    ) {
-        let folders = manifest.document_folder_paths().map_err(damaged)?;
-        if !folders.is_empty() {
-            validate_selected_folders(&reader, head.project, source, &folders).await?;
-        }
-        if manifest.entrypoints.is_empty() {
-            reader
-                .verify_directory_root(source, &mut read_budget)
-                .await?;
-        }
-        for asset in manifest
-            .entrypoints
-            .values()
-            .copied()
-            .collect::<BTreeSet<_>>()
-        {
-            if reader
-                .lookup(source, asset, &mut read_budget)
-                .await?
-                .is_none()
-            {
-                return Err(damaged("entrypoint is absent from its selected directory"));
-            }
+            &manifests[..]
+        };
+        validate_selected_manifests(
+            &reader,
+            head.project,
+            DocumentDirectorySource::Saved(head.saved_directory),
+            selected,
+            &mut read_budget,
+        )
+        .await?;
+    } else {
+        for (manifest, source) in [
+            (
+                &metadata.manifest,
+                DocumentDirectorySource::Author(head.author_directory),
+            ),
+            (
+                saved_manifest.as_ref(),
+                DocumentDirectorySource::Saved(head.saved_directory),
+            ),
+        ] {
+            validate_selected_manifests(
+                &reader,
+                head.project,
+                source,
+                &[manifest],
+                &mut read_budget,
+            )
+            .await?;
         }
     }
     Ok(SelectedMount {
@@ -218,6 +224,34 @@ pub(in super::super) async fn select_mount<S: AsyncStorage>(storage: &S) -> Resu
         result_index: Arc::new(result_index),
         principal,
     })
+}
+
+async fn validate_selected_manifests<S: AsyncStorage>(
+    reader: &Reader<'_, S>,
+    project: ProjectId,
+    source: DocumentDirectorySource,
+    manifests: &[&ProjectManifest],
+    read_budget: &mut DocumentStorageReadBudget,
+) -> Result<()> {
+    let mut folders = Vec::new();
+    let mut entrypoints = BTreeSet::new();
+    for manifest in manifests {
+        let paths = manifest.document_folder_paths().map_err(damaged)?;
+        if !folders.contains(&paths) {
+            folders.push(paths);
+        }
+        entrypoints.extend(manifest.entrypoints.values().copied());
+    }
+    validate_selected_folders(reader, project, source, &folders).await?;
+    if entrypoints.is_empty() {
+        reader.verify_directory_root(source, read_budget).await?;
+    }
+    for asset in entrypoints {
+        if reader.lookup(source, asset, read_budget).await?.is_none() {
+            return Err(damaged("entrypoint is absent from its selected directory"));
+        }
+    }
+    Ok(())
 }
 
 pub(in super::super) async fn open_session<S: AsyncStorage>(
@@ -565,10 +599,122 @@ fn folder_scan_reaches_assets_beyond_the_old_global_range_limit() {
         segment.stage(&publisher, &context).await.unwrap();
         let reader = Reader::new(publisher.storage(), project, &context);
         let source = DocumentDirectorySource::Author(root);
-        let mut folders = BTreeSet::from([AssetPath::new("content/folder").unwrap()]);
-        validate_selected_folders(&reader, project, source, &folders).await.unwrap();
-        folders.insert(AssetPath::new("content/asset-8192").unwrap());
-        let err = validate_selected_folders(&reader, project, source, &folders).await.unwrap_err();
+        let folders = BTreeSet::from([AssetPath::new("content/folder").unwrap()]);
+        let mut second = BTreeSet::from([AssetPath::new("content/other").unwrap()]);
+        assert_eq!(
+            validate_selected_folders(&reader, project, source, &[folders.clone(), second.clone()])
+                .await
+                .unwrap(),
+            8193,
+            "both folder projections must use exactly one traversal"
+        );
+        second.insert(AssetPath::new("content/asset-8192").unwrap());
+        let err = validate_selected_folders(&reader, project, source, &[folders, second])
+            .await
+            .unwrap_err();
         assert_eq!(err.code, ProjectErrorCode::RecoveryRequired);
+    });
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn sparse_metadata_import_exceeds_old_range_limit_without_rewriting_the_directory() {
+    pollster::block_on(async {
+        const EXISTING: usize = 8193;
+        let project: ProjectId = SystemIdGenerator.generate();
+        let publisher = ProjectPublisher::new(cell_storage::MemoryStorage::default());
+        let namespace = crate::host::DOCUMENT_OWNER_NAMESPACE;
+        let principal = crate::host::local_principal(project, namespace);
+        let mut policies = PolicySet::new();
+        crate::host::bootstrap_local_policy(project, &mut policies, &principal, namespace).unwrap();
+        let mut manifest = ProjectManifest::new(project, "Sparse metadata");
+        manifest.format = db::DOCUMENT_STORAGE_FORMAT.into();
+        manifest.format_version = db::DOCUMENT_STORAGE_VERSION;
+        let asset = |name: String| db::AssetImport {
+            id: SystemIdGenerator.generate(),
+            kind: AssetKind::Binary,
+            path: AssetPath::new(name.as_str()).unwrap(),
+            display_name: name,
+            tags: Default::default(),
+            message: String::new(),
+            bytes: vec![17],
+        };
+        let initial = ProjectDocumentInitialState {
+            main: None,
+            assets: (0..EXISTING)
+                .map(|i| asset(format!("Assets/item-{i}.bin")))
+                .collect(),
+        };
+        // initialize places each entry in a different segment; even perfect
+        // coalescing cannot turn these into fewer than EXISTING range reads.
+        initialize(
+            &publisher,
+            manifest,
+            initial,
+            &[],
+            policies,
+            SystemIdGenerator.generate(),
+        )
+        .await
+        .unwrap();
+        let selected = select_mount(publisher.storage()).await.unwrap();
+        let head = selected.head.clone();
+        let session = open_session(
+            publisher.into_storage(),
+            ProjectAccessMode::ReadOnly,
+            selected,
+            None,
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+        let context = OperationContext::default();
+        let reader = Reader::new(session.publisher.storage(), project, &context);
+        let principal_command = SystemIdGenerator.generate();
+        let mut delta = DocumentSegment::new(project, principal_command, 0);
+        let mut next = Checkpoint::selected(&head);
+        let mut reads = DocumentStorageReadBudget::new(64 << 20, 8192);
+        let imported = asset("Assets/one-more.bin".to_owned());
+        let expected = imported.id;
+        let revision = SystemIdGenerator.generate();
+        let (_, raw, inserted) = session
+            .prepare_resource_import(
+                &reader,
+                &head,
+                &mut next,
+                vec![ProjectDocumentResourceImport {
+                    asset: imported,
+                    revision,
+                    blobs: Vec::new(),
+                }],
+                &BTreeSet::new(),
+                principal_command,
+                &mut delta,
+                &mut reads,
+                &mut BTreeSet::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(inserted.len(), 1);
+        assert_eq!(next.author, next.saved);
+        assert!(
+            delta.inventory_entry().1 < (64 << 10),
+            "writing one new row must not rebuild an 8K-entry directory"
+        );
+        assert!(
+            reads.usage().range_attempts >= EXISTING as u32
+                && reads.usage().range_attempts < (EXISTING + 1024) as u32,
+            "sparse ranges remain observable and shared Author/Saved metadata is read once"
+        );
+        assert!(reads.usage().requested_bytes > EXISTING as u64);
+        for segment in raw.into_iter().chain([delta]) {
+            segment.stage(&session.publisher, &context).await.unwrap();
+        }
+        let selected = reader
+            .lookup(DocumentDirectorySource::Saved(next.saved), expected, &mut reads)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected.saved_revision, Some(revision));
     });
 }

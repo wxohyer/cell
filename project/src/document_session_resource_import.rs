@@ -199,15 +199,15 @@ impl<S: AsyncStorage> Session<S> {
     )> {
         // Request binding already checked lengths, limits and digests before any staging.
         let max_assets = crate::document_storage::DIRECTORY_MAX_ASSETS;
-        let mut author = reader
-            .directory_entries(
-                DocumentDirectorySource::Author(head.author_directory),
-                None,
-                max_assets,
-                read_budget,
-            )
-            .await?;
         let clean_directory = head.author_directory == head.saved_directory;
+        let author_source = if clean_directory {
+            DocumentDirectorySource::Saved(head.saved_directory)
+        } else {
+            DocumentDirectorySource::Author(head.author_directory)
+        };
+        let mut author = reader
+            .directory_entries(author_source, None, max_assets, read_budget)
+            .await?;
         let mut saved = if clean_directory {
             author.clone()
         } else {
@@ -228,39 +228,45 @@ impl<S: AsyncStorage> Session<S> {
         let mut existing = BTreeMap::new();
         let mut asset_ids = BTreeSet::new();
         let mut revision_ids = BTreeSet::new();
-        let mut metadata_by_record = BTreeMap::<_, AssetRecord>::new();
+        // The format bounds each selection to 65,536 rows. Keep only record
+        // references in the worklist, share immutable metadata across roots,
+        // and decode a window at a time in physical offset order. This permits
+        // coalescing without reading unselected gaps or ignoring any digest.
+        let mut metadata_records = BTreeMap::new();
         for entry in author.iter().chain(&saved) {
             asset_ids.insert(entry.asset);
             revision_ids.extend(entry.saved_revision);
             let key = (
-                entry.asset,
                 entry.metadata.segment,
                 entry.metadata.offset,
                 entry.metadata.length,
                 entry.metadata.digest,
+                entry.asset,
             );
-            if let std::collections::btree_map::Entry::Vacant(slot) = metadata_by_record.entry(key)
-            {
-                let bytes = reader
-                    .read_record(entry.metadata, PAGE_LIMIT, read_budget)
-                    .await?;
-                let record = decode_asset(self.project(), entry.asset, &bytes)?;
-                paths.insert(record.path.as_str().to_owned());
-                slot.insert(record);
-            }
+            metadata_records.insert(key, entry.metadata);
         }
-        for entry in &saved {
-            // A resolved import is installed in both selections. A dependency
-            // removed from Author cannot be revived from the older Saved root.
-            if author.binary_search_by_key(&entry.asset, |r| r.asset).is_err() { continue; }
-            let record = &metadata_by_record[&(
-                entry.asset,
-                entry.metadata.segment,
-                entry.metadata.offset,
-                entry.metadata.length,
-                entry.metadata.digest,
-            )];
-            existing.insert(entry.asset, (record.kind.clone(), entry.saved_revision));
+        let mut work = metadata_records.into_iter();
+        loop {
+            let window = work.by_ref().take(128).collect::<Vec<_>>();
+            if window.is_empty() {
+                break;
+            }
+            let records = window.iter().map(|(_, record)| *record).collect::<Vec<_>>();
+            let bytes = reader
+                .read_directory_metadata_window(&records, read_budget)
+                .await?;
+            for (((_, _, _, _, id), metadata), bytes) in window.into_iter().zip(bytes) {
+                let record = decode_asset(self.project(), id, &bytes)?;
+                paths.insert(record.path.as_str().to_owned());
+                // Do not revive a resource that was removed from Author, and
+                // use the exact Saved kind/revision, not the current draft.
+                if author.binary_search_by_key(&id, |row| row.asset).is_ok()
+                    && let Ok(index) = saved.binary_search_by_key(&id, |row| row.asset)
+                    && saved[index].metadata == metadata
+                {
+                    existing.insert(id, (record.kind, saved[index].saved_revision));
+                }
+            }
         }
         let folder_paths: BTreeSet<_> = folders
             .iter()
@@ -508,8 +514,6 @@ impl<S: AsyncStorage> Session<S> {
                 metadata,
                 root,
             };
-            author.push(entry);
-            saved.push(entry);
             inserted.push(entry);
             let mut record = record;
             record.current_revision = Some(resource.revision);
@@ -522,14 +526,31 @@ impl<S: AsyncStorage> Session<S> {
                 after: Some(resource.revision),
             });
         }
-        author.sort_unstable_by_key(|entry| entry.asset);
-        saved.sort_unstable_by_key(|entry| entry.asset);
-        next.author = append_directory(project, author, segment)?;
-        next.saved = if clean_directory {
-            next.author
+        if let [entry] = inserted.as_slice() {
+            // A one-resource import changes just the insertion paths. The old
+            // routine rebuilt both complete trees even when one leaf changed.
+            next.author = reader
+                .insert_directory_entry(head.author_directory, *entry, segment, read_budget)
+                .await?;
+            next.saved = if clean_directory {
+                next.author
+            } else {
+                reader
+                    .insert_directory_entry(head.saved_directory, *entry, segment, read_budget)
+                    .await?
+            };
         } else {
-            append_directory(project, saved, segment)?
-        };
+            author.extend(inserted.iter().copied());
+            author.sort_unstable_by_key(|entry| entry.asset);
+            next.author = append_directory(project, author, segment)?;
+            next.saved = if clean_directory {
+                next.author
+            } else {
+                saved.extend(inserted.iter().copied());
+                saved.sort_unstable_by_key(|entry| entry.asset);
+                append_directory(project, saved, segment)?
+            };
+        }
         if clean_directory && head.project_metadata == head.saved_project_metadata {
             next.saved_through = next
                 .sequence

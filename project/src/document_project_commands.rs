@@ -1036,7 +1036,7 @@ impl<S: AsyncStorage> Session<S> {
             saved_revision: Some(SystemIdGenerator.generate()),
         };
         let directory = reader
-            .insert_author_entry(head.author_directory, entry, segment, budget)
+            .insert_directory_entry(head.author_directory, entry, segment, budget)
             .await?;
         Ok((
             Opened {

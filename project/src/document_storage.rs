@@ -53,6 +53,7 @@ pub(crate) struct DocumentStorageReadUsage {
 pub(crate) struct DocumentStorageReadBudget {
     byte_limit: u64,
     range_limit: u32,
+    lookup_range_attempts: u32,
     usage: DocumentStorageReadUsage,
 }
 
@@ -61,6 +62,7 @@ impl DocumentStorageReadBudget {
         Self {
             byte_limit,
             range_limit,
+            lookup_range_attempts: 0,
             usage: DocumentStorageReadUsage::default(),
         }
     }
@@ -87,10 +89,15 @@ impl DocumentStorageReadBudget {
             .range_attempts
             .checked_add(1)
             .ok_or_else(exhausted)?;
-        if requested_bytes > self.byte_limit || range_attempts > self.range_limit {
+        let lookup_range_attempts = self
+            .lookup_range_attempts
+            .checked_add(1)
+            .ok_or_else(exhausted)?;
+        if requested_bytes > self.byte_limit || lookup_range_attempts > self.range_limit {
             return Err(exhausted());
         }
         context.check(requested_bytes).map_err(storage_read_error)?;
+        self.lookup_range_attempts = lookup_range_attempts;
         self.usage = DocumentStorageReadUsage {
             requested_bytes,
             range_attempts,
@@ -315,6 +322,40 @@ impl<'a, S: AsyncStorage + ?Sized> DocumentStorageReader<'a, S> {
                 }
             },
         }
+    }
+
+    /// Charge a structurally bounded metadata scan to the calling operation's
+    /// byte limit, without using its random lookup allowance for every row.
+    /// The caller bounds the total number of records by the directory format;
+    /// each call bounds decoded memory and physical attempts independently.
+    pub(crate) async fn read_directory_metadata_window(
+        &self,
+        records: &[DocumentStorageRecordRef],
+        budget: &mut DocumentStorageReadBudget,
+    ) -> Result<Vec<Vec<u8>>> {
+        if records.len() > 128 {
+            return Err(damaged("document directory metadata window is too large"));
+        }
+        let mut window = DocumentStorageReadBudget::new(
+            budget
+                .byte_limit
+                .min(self.context.byte_budget.unwrap_or(u64::MAX))
+                .saturating_sub(budget.usage.requested_bytes),
+            records.len() as u32,
+        );
+        let result = self
+            .read_records(records, DOCUMENT_PAGE_MAX_BYTES, &mut window)
+            .await;
+        budget.usage.requested_bytes += window.usage.requested_bytes;
+        budget.usage.range_attempts = budget
+            .usage
+            .range_attempts
+            .checked_add(window.usage.range_attempts)
+            .ok_or_else(|| damaged("document directory range accounting overflow"))?;
+        self.context
+            .check(budget.usage.requested_bytes)
+            .map_err(storage_read_error)?;
+        result
     }
 
     /// Reads multiple immutable spans, coalescing contiguous or overlapping ranges

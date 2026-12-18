@@ -138,6 +138,7 @@ jobs:
       run: |
         test_status=0
         cargo test --locked -p cell_storage --target wasm32-unknown-unknown --test web_storage --no-fail-fast || test_status=1
+        cargo test --locked -p cell_storage --target wasm32-unknown-unknown --lib --no-fail-fast || test_status=1
         # publication is shared with native; web_* are browser-only integration targets.
         project_args=(--test publication)
         for src in project/tests/web_*.rs; do

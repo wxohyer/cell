@@ -11,6 +11,35 @@ mod tests {
     }
 
     #[test]
+    fn recovery_info_requires_a_local_project_and_is_read_only() {
+        let command = arguments(&["--project", "Broken.cell", "project", "recovery-info"]).unwrap();
+        assert!(command.local_document_project());
+        assert_eq!(command.command, Command::ProjectRecoveryInfo);
+        assert!(arguments(&["project", "recovery-info"]).is_err());
+        assert!(
+            arguments(&[
+                "--project",
+                "Broken.cell",
+                "--write",
+                "project",
+                "recovery-info"
+            ])
+            .is_err()
+        );
+        assert!(
+            arguments(&[
+                "--project",
+                "Broken.cell",
+                "--file",
+                "body.json",
+                "project",
+                "recovery-info"
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
     fn selectors_and_flags_preserve_the_same_command_in_either_position() {
         let before = arguments(&["--json", "--instance", "editor-a", "project", "info"]).unwrap();
         let after = arguments(&["project", "--json", "info", "--instance", "editor-a"]).unwrap();

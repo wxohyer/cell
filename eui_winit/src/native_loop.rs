@@ -286,7 +286,15 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             state.render_screenshot_offscreen();
             let frame_flow = state.poll_and_schedule_native_frame(&mut scheduler, &accessibility_proxy);
             let redraw = state.service_native_cursor_redraw(scheduler.is_active());
-            target.set_control_flow(application_work.preserve_queued_turn(merge_control_flow(redraw, frame_flow)));
+            let mut flow = merge_control_flow(redraw, frame_flow);
+            if state.input.has_pending_touch_long_press() {
+                window.request_redraw();
+                flow = merge_control_flow(
+                    flow,
+                    ControlFlow::WaitUntil(Instant::now() + std::time::Duration::from_millis(32)),
+                );
+            }
+            target.set_control_flow(application_work.preserve_queued_turn(flow));
         }
         #[cfg(target_os = "macos")]
         Event::LoopExiting => retire_native_menu(

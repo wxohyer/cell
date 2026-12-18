@@ -319,9 +319,40 @@ pub(crate) fn browser_is_macos_host(platform: &str, user_agent: &str) -> bool {
     ua.contains("macintosh") || ua.contains("mac os x")
 }
 
+/// 统一识别常见平板触屏浏览器宿主（三星 Galaxy Tab、苹果 iPad、华为 MatePad 及通用触控平板）。
+///
+/// iPadOS 13+ 默认桌面 UA 会上报 `MacIntel` + `max_touch_points > 1`，这里一并归入平板触屏类。
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn browser_is_tablet_touch_host(
+    platform: &str,
+    user_agent: &str,
+    max_touch_points: u32,
+) -> bool {
+    let platform = platform.to_ascii_lowercase();
+    let ua = user_agent.to_ascii_lowercase();
+    if ua.contains("ipad")
+        || ua.contains("android")
+        || ua.contains("harmonyos")
+        || ua.contains("openharmony")
+        || ua.contains("arkweb")
+        || ua.contains("huawei")
+        || ua.contains("hmscore")
+        || ua.contains("matepad")
+        || ua.contains("samsungbrowser")
+        || ua.contains("tablet")
+    {
+        return true;
+    }
+    // iPadOS 13+ 桌面模式：platform 为 MacIntel/Macintosh 且支持多点触控。
+    if max_touch_points > 1 && (platform.contains("mac") || ua.contains("macintosh")) {
+        return true;
+    }
+    false
+}
+
 #[cfg(test)]
 mod web_pinch_tests {
-    use super::{browser_is_macos_host, browser_pinch_delta};
+    use super::{browser_is_macos_host, browser_is_tablet_touch_host, browser_pinch_delta};
 
     #[test]
     fn ctrl_wheel_delta_preserves_pinch_direction_and_bounds() {
@@ -346,6 +377,54 @@ mod web_pinch_tests {
         assert!(!browser_is_macos_host(
             "Linux x86_64",
             "Mozilla/5.0 (X11; Linux x86_64)"
+        ));
+    }
+
+    #[test]
+    fn browser_tablet_detection_unifies_samsung_apple_huawei_tablets() {
+        // Samsung Galaxy Tab (Android Chrome / Samsung Internet)
+        assert!(browser_is_tablet_touch_host(
+            "Linux armv8l",
+            "Mozilla/5.0 (Linux; Android 14; SM-X910) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+            10
+        ));
+        assert!(browser_is_tablet_touch_host(
+            "Linux aarch64",
+            "Mozilla/5.0 (Linux; Android 14; SM-X810) SamsungBrowser/25.0",
+            10
+        ));
+        // Apple iPad (classic UA & iPadOS 13+ desktop UA)
+        assert!(browser_is_tablet_touch_host(
+            "iPad",
+            "Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15",
+            5
+        ));
+        assert!(browser_is_tablet_touch_host(
+            "MacIntel",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+            5
+        ));
+        // Huawei MatePad (HarmonyOS / ArkWeb)
+        assert!(browser_is_tablet_touch_host(
+            "Linux aarch64",
+            "Mozilla/5.0 (Phone; OpenHarmony 5.0) AppleWebKit/537.36 ArkWeb/4.1.6.1",
+            10
+        ));
+        assert!(browser_is_tablet_touch_host(
+            "Linux armv8l",
+            "Mozilla/5.0 (Linux; Android 12; HarmonyOS; HUAWEI DBY2-W09) AppleWebKit/537.36",
+            10
+        ));
+        // Desktop hosts must remain non-tablet
+        assert!(!browser_is_tablet_touch_host(
+            "MacIntel",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+            0
+        ));
+        assert!(!browser_is_tablet_touch_host(
+            "Win32",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+            0
         ));
     }
 }
@@ -426,6 +505,80 @@ mod web {
         }
     }
 
+    /// 平板浏览器统一触控防护层：
+    /// 屏蔽三星/华为/苹果平板浏览器接管双指缩放、下拉刷新、长按原生右键菜单与文本选中，
+    /// 确保所有触控事件完整送达 Cell 的统一平板手势识别器。
+    struct WebTouchSupport {
+        canvas: web_sys::HtmlCanvasElement,
+        prevent_default: Closure<dyn FnMut(web_sys::Event)>,
+    }
+
+    impl WebTouchSupport {
+        const BLOCKED_EVENTS: [&'static str; 4] = [
+            "contextmenu",
+            "gesturestart",
+            "gesturechange",
+            "gestureend",
+        ];
+
+        fn apply_touch_css(style: &web_sys::CssStyleDeclaration) {
+            let _ = style.set_property("touch-action", "none");
+            let _ = style.set_property("overscroll-behavior", "none");
+            let _ = style.set_property("user-select", "none");
+            let _ = style.set_property("-webkit-user-select", "none");
+            let _ = style.set_property("-webkit-touch-callout", "none");
+        }
+
+        fn install(window: &Arc<Window>) -> anyhow::Result<Self> {
+            let canvas = window
+                .canvas()
+                .ok_or_else(|| anyhow::anyhow!("browser canvas missing"))?;
+            Self::apply_touch_css(&canvas.style());
+            if let Some(document) = web_sys::window().and_then(|win| win.document()) {
+                if let Some(root) = document
+                    .document_element()
+                    .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+                {
+                    Self::apply_touch_css(&root.style());
+                }
+                if let Some(body) = document.body() {
+                    Self::apply_touch_css(&body.style());
+                }
+            }
+            let prevent_default =
+                Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+                    event.prevent_default();
+                });
+            for event_name in Self::BLOCKED_EVENTS {
+                canvas
+                    .add_event_listener_with_callback_and_bool(
+                        event_name,
+                        prevent_default.as_ref().unchecked_ref(),
+                        true,
+                    )
+                    .map_err(|error| {
+                        anyhow::anyhow!("install browser touch guard '{event_name}': {error:?}")
+                    })?;
+            }
+            Ok(Self {
+                canvas,
+                prevent_default,
+            })
+        }
+    }
+
+    impl Drop for WebTouchSupport {
+        fn drop(&mut self) {
+            for event_name in Self::BLOCKED_EVENTS {
+                let _ = self.canvas.remove_event_listener_with_callback_and_bool(
+                    event_name,
+                    self.prevent_default.as_ref().unchecked_ref(),
+                    true,
+                );
+            }
+        }
+    }
+
     thread_local! {
         static GPU_STARTUP: RefCell<WebGpuStartup> = RefCell::new(WebGpuStartup::default());
         static CURRENT_HOST: RefCell<(u64, std::rc::Weak<Cell<bool>>)> = RefCell::new((0, std::rc::Weak::new()));
@@ -454,6 +607,7 @@ mod web {
         scheduler: FrameScheduler,
         initializing: bool,
         pinch: Option<WebPinchInput>,
+        touch_support: Option<WebTouchSupport>,
         file_drop: Option<crate::web_file_drop::WebFileDrop>,
         proxy: winit::event_loop::EventLoopProxy<HostUserEvent>,
         application_work: PendingApplicationWork,
@@ -506,7 +660,13 @@ mod web {
                 let navigator = browser.navigator();
                 let platform = navigator.platform().unwrap_or_default();
                 let user_agent = navigator.user_agent().unwrap_or_default();
-                input::set_macos_host(browser_is_macos_host(&platform, &user_agent));
+                let max_touch_points = navigator.max_touch_points().max(0) as u32;
+                let is_tablet_touch =
+                    browser_is_tablet_touch_host(&platform, &user_agent, max_touch_points);
+                input::set_tablet_touch_host(is_tablet_touch);
+                input::set_macos_host(
+                    !is_tablet_touch && browser_is_macos_host(&platform, &user_agent),
+                );
             }
             set_startup_status("WASM started · creating browser canvas…");
 
@@ -528,6 +688,13 @@ mod web {
                 Ok(pinch) => Some(pinch),
                 Err(error) => {
                     log::warn!("browser pinch input unavailable: {error}");
+                    None
+                }
+            };
+            self.touch_support = match WebTouchSupport::install(&window) {
+                Ok(support) => Some(support),
+                Err(error) => {
+                    log::warn!("browser touch support unavailable: {error}");
                     None
                 }
             };
@@ -804,6 +971,7 @@ mod web {
                 return;
             }
             let ready = self.application_work.take();
+            let mut pending_touch_long_press = false;
             if let Some(state) = self.state.borrow_mut().as_mut() {
                 for notified in ready {
                     if application_work_requires_frame(&mut state.app, state.window.id(), notified)
@@ -817,6 +985,10 @@ mod web {
                 state.collect_resource_completions(self.scheduler.is_active());
                 state.retry_deferred_gpu_frame(self.scheduler.is_active());
                 self.scheduler.request_redraw_if_due(&state.window);
+                if state.input.has_pending_touch_long_press() {
+                    pending_touch_long_press = true;
+                    state.window.request_redraw();
+                }
             }
             if self.try_exit(event_loop) {
                 return;
@@ -826,9 +998,13 @@ mod web {
             // through the browser animation-frame loop; the scheduler above
             // still gates actual redraw requests to the selected fixed rate.
             // A truly idle dirty-only policy keeps using `Wait`.
-            let control_flow = match self.scheduler.control_flow() {
-                ControlFlow::Wait => ControlFlow::Wait,
-                ControlFlow::Poll | ControlFlow::WaitUntil(_) => ControlFlow::Poll,
+            let control_flow = if pending_touch_long_press {
+                ControlFlow::Poll
+            } else {
+                match self.scheduler.control_flow() {
+                    ControlFlow::Wait => ControlFlow::Wait,
+                    ControlFlow::Poll | ControlFlow::WaitUntil(_) => ControlFlow::Poll,
+                }
             };
             event_loop.set_control_flow(control_flow);
         }
@@ -836,6 +1012,7 @@ mod web {
         fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
             self.disposed.set(true);
             self.pinch = None;
+            self.touch_support = None;
             self.file_drop = None;
             if let Some(mut state) = self.state.borrow_mut().take() {
                 state.app.can_close_host_window();
@@ -1099,6 +1276,7 @@ mod web {
             scheduler: FrameScheduler::default(),
             initializing: false,
             pinch: None,
+            touch_support: None,
             file_drop: None,
             proxy,
             application_work: PendingApplicationWork::default(),

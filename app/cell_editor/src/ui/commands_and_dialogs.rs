@@ -160,7 +160,11 @@ impl CellEditor {
     pub(super) fn open_audio_import_picker(&mut self, target: Option<&ProjectBrowserEntryRef>) {
         match self.project_controller.audio_import_target(target) {
             Ok((project, destination)) => {
-                if self.audio_picker.pick(project, destination) {
+                if self.audio_picker.pick(
+                    project,
+                    destination,
+                    self.project_controller.uses_document_import_limits(),
+                ) {
                     self.audio_import_generation =
                         Some(self.project_controller.application_session_generation());
                 }
@@ -188,6 +192,7 @@ impl CellEditor {
                         destination,
                         revision,
                         generation,
+                        document_limits: self.project_controller.uses_document_import_limits(),
                     });
             }
             Err(outcome) => self.apply_project_outcome(outcome),
@@ -436,14 +441,22 @@ impl CellEditor {
                         execution,
                         CellEditorCommandExecution::NeedsGaussianSelection
                     ) {
-                        self.gaussian_picker.pick(project, destination);
+                        self.gaussian_picker.pick(
+                            project,
+                            destination,
+                            self.project_controller.uses_document_import_limits(),
+                        );
                     } else if matches!(
                         execution,
                         CellEditorCommandExecution::NeedsHdrTextureSelection
                     ) {
-                        self.hdr_texture_picker.pick(project, destination);
+                        self.hdr_texture_picker.pick(project, destination, false);
                     } else {
-                        self.image_picker.pick(project, destination);
+                        self.image_picker.pick(
+                            project,
+                            destination,
+                            self.project_controller.uses_document_import_limits(),
+                        );
                     }
                 }
                 Err(outcome) => self.apply_project_outcome(outcome),
@@ -601,9 +614,9 @@ impl CellEditor {
                         Some((
                             _,
                             EditorKind::Ui
-                            | EditorKind::Scene
-                            | EditorKind::Prefab
-                            | EditorKind::Effect,
+                                | EditorKind::Scene
+                                | EditorKind::Prefab
+                                | EditorKind::Effect,
                         ))
                     )
                     && self.project_controller.blueprint_snapshot().is_none()
@@ -1046,7 +1059,10 @@ impl CellEditor {
         );
     }
 
-    pub(super) fn restore_project_panel(&mut self, state: Option<&resource_browser::ProjectBrowserViewState>) {
+    pub(super) fn restore_project_panel(
+        &mut self,
+        state: Option<&resource_browser::ProjectBrowserViewState>,
+    ) {
         self.reset_workbench_layout();
         self.browser_state_generation = self.project_controller.application_session_generation();
         let collapsed = state.is_some_and(|state| state.panel_collapsed);
@@ -1361,6 +1377,7 @@ impl CellEditor {
             destination,
             generation,
             revision,
+            document_limits: _,
         } = target;
         if self.project_switch_pending()
             || generation != self.project_controller.application_session_generation()

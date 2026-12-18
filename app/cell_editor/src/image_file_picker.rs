@@ -38,6 +38,22 @@ pub(crate) const fn single_resource_source(
 }
 
 impl SourcePolicy {
+    /// Cap raw V3 resources before opening a byte buffer. Legacy and local
+    /// preview sources still use their own decoder limits.
+    pub(crate) const fn for_document_import(mut self, document: bool) -> Self {
+        if document {
+            let resource = cell_project::PROJECT_DOCUMENT_RESOURCE_MAX_BYTES as u64;
+            let batch = cell_project::PROJECT_DOCUMENT_IMPORT_MAX_BYTES as u64;
+            if self.max_file_bytes > resource {
+                self.max_file_bytes = resource;
+            }
+            if self.max_batch_bytes > batch {
+                self.max_batch_bytes = batch;
+            }
+        }
+        self
+    }
+
     pub(crate) fn accepts_name(self, name: &str) -> bool {
         name.rsplit_once('.').is_some_and(|(_, extension)| {
             self.extensions
@@ -186,6 +202,7 @@ impl SourcePicker {
         destination: ProjectEntryRef,
         paths: &[std::path::PathBuf],
         overflow: bool,
+        document: bool,
     ) -> Result<(), String> {
         if self.is_pending() {
             return Err("声音导入正在进行，请稍候".into());
@@ -196,12 +213,13 @@ impl SourcePicker {
         if !paths.iter().all(|path| is_audio_source(path)) {
             return Err("声音拖放仅接受 WAV、MP3、OGG，请将其他文件分开拖放".into());
         }
+        let policy = AUDIO.for_document_import(document);
         let paths = paths.to_owned();
         let (send, recv) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("cell-audio-drop".into())
             .spawn(move || {
-                let result = read_native_sources(&paths, AUDIO).map(|files| {
+                let result = read_native_sources(&paths, policy).map(|files| {
                     Some(SelectedImages {
                         project,
                         destination,
@@ -223,6 +241,7 @@ impl SourcePicker {
         project: ProjectId,
         destination: ProjectEntryRef,
         dropped: web_sys::FileList,
+        document: bool,
     ) -> Result<(), String> {
         if self.is_pending() {
             return Err("声音导入正在进行，请稍候".into());
@@ -241,8 +260,9 @@ impl SourcePicker {
             .collect::<Result<Vec<_>, _>>()?;
         self.state.borrow_mut().pending = true;
         let state = self.state.clone();
+        let policy = AUDIO.for_document_import(document);
         wasm_bindgen_futures::spawn_local(async move {
-            let result = read_web_sources(files, AUDIO).await.map(|files| {
+            let result = read_web_sources(files, policy).await.map(|files| {
                 Some(SelectedImages {
                     project,
                     destination,
@@ -254,16 +274,17 @@ impl SourcePicker {
         Ok(())
     }
 
-    pub fn pick(&self, project: ProjectId, destination: ProjectEntryRef) -> bool {
+    pub fn pick(&self, project: ProjectId, destination: ProjectEntryRef, document: bool) -> bool {
         if self.is_pending() {
             return false;
         }
         self.state.borrow_mut().pending = true;
+        let policy = self.policy.for_document_import(document);
         #[cfg(all(test, not(target_arch = "wasm32")))]
         {
             let mut state = self.state.borrow_mut();
             if let Some(paths) = state.next_native_paths.take() {
-                state.result = Some(read_native_sources(&paths, self.policy).map(|files| {
+                state.result = Some(read_native_sources(&paths, policy).map(|files| {
                     Some(SelectedImages {
                         project,
                         destination,
@@ -275,12 +296,11 @@ impl SourcePicker {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.state.borrow_mut().result = Some(pick_native(project, destination, self.policy));
+            self.state.borrow_mut().result = Some(pick_native(project, destination, policy));
         }
         #[cfg(target_arch = "wasm32")]
         {
             let state = self.state.clone();
-            let policy = self.policy;
             wasm_bindgen_futures::spawn_local(async move {
                 let result = pick_web(project, destination, policy).await;
                 state.borrow_mut().result = Some(result);
@@ -288,6 +308,40 @@ impl SourcePicker {
         }
         true
     }
+}
+
+pub(crate) fn validate_document_preview_sizes(files: &[ProjectImportFile]) -> Result<(), String> {
+    let limit = cell_project::PROJECT_DOCUMENT_RESOURCE_MAX_BYTES as u64;
+    let batch = cell_project::PROJECT_DOCUMENT_IMPORT_MAX_BYTES as u64;
+    let mut total = 0u64;
+    for file in files {
+        total = check_source_size(&file.name, file.bytes.len() as u64, total, limit, batch)?;
+    }
+    Ok(())
+}
+
+fn check_source_size(
+    name: &str,
+    size: u64,
+    total: u64,
+    max_file_bytes: u64,
+    max_batch_bytes: u64,
+) -> Result<u64, String> {
+    if size > max_file_bytes {
+        return Err(format!(
+            "文件“{name}”超过单文件 {} MiB 导入限制",
+            max_file_bytes / (1024 * 1024)
+        ));
+    }
+    total
+        .checked_add(size)
+        .filter(|total| *total <= max_batch_bytes)
+        .ok_or_else(|| {
+            format!(
+                "所选文件总量超过 {} MiB，请分批导入",
+                max_batch_bytes / (1024 * 1024)
+            )
+        })
 }
 
 fn validate_sources<'a>(
@@ -315,21 +369,13 @@ fn validate_sources<'a>(
         {
             return Err(format!("SVG 文件“{name}”超过 1 MiB 导入限制"));
         }
-        if size > policy.max_file_bytes {
-            return Err(format!(
-                "文件“{name}”超过单文件 {} MiB 导入限制",
-                policy.max_file_bytes / (1024 * 1024)
-            ));
-        }
-        total = total
-            .checked_add(size)
-            .filter(|total| *total <= policy.max_batch_bytes)
-            .ok_or_else(|| {
-                format!(
-                    "所选文件总量超过 {} MiB，请分批导入",
-                    policy.max_batch_bytes / (1024 * 1024)
-                )
-            })?;
+        total = check_source_size(
+            name,
+            size,
+            total,
+            policy.max_file_bytes,
+            policy.max_batch_bytes,
+        )?;
     }
     Ok(())
 }
@@ -513,15 +559,9 @@ pub(crate) async fn read_web_sources(
     for file in selected {
         let name = file.name();
         let size = file.size();
-        if !size.is_finite()
-            || size < 0.0
-            || size.fract() != 0.0
-            || size > policy.max_file_bytes as f64
+        if !size.is_finite() || size < 0.0 || size.fract() != 0.0 || size > 9_007_199_254_740_991.0
         {
-            return Err(format!(
-                "文件“{name}”超过单文件 {} MiB 限制或文件长度无效",
-                policy.max_file_bytes / (1024 * 1024)
-            ));
+            return Err(format!("文件“{name}”的长度无效"));
         }
         entries.push((name, size as u64, file));
     }
@@ -672,5 +712,70 @@ mod tests {
         let gaussian_link = directory.path().join("linked.ply");
         std::os::unix::fs::symlink(&source, &gaussian_link).unwrap();
         assert!(read_native_sources(&[gaussian_link], GAUSSIAN).is_err());
+    }
+}
+
+#[cfg(test)]
+mod document_limits_tests {
+    use super::*;
+
+    #[test]
+    fn document_input_policies_cap_only_the_selected_v3_project() {
+        const MIB: u64 = 1 << 20;
+        let max = cell_project::PROJECT_DOCUMENT_RESOURCE_MAX_BYTES as u64;
+        for (name, policy) in [
+            ("voice.wav", AUDIO),
+            ("photo.png", IMAGES),
+            ("scan.splat", GAUSSIAN),
+        ] {
+            assert!(validate_sources([(name, max)], policy.for_document_import(true)).is_ok());
+            let error =
+                validate_sources([(name, max + 1)], policy.for_document_import(true)).unwrap_err();
+            assert!(error.contains(name) && error.contains("48 MiB"));
+            assert!(validate_sources([(name, max + 1)], policy.for_document_import(false)).is_ok());
+        }
+        let limit = cell_project::PROJECT_DOCUMENT_IMPORT_MAX_BYTES as u64;
+        let policy = AUDIO.for_document_import(true);
+        assert!(
+            validate_sources(
+                [("a.wav", max), ("b.wav", max), ("c.wav", limit - 2 * max)],
+                policy
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_sources(
+                [
+                    ("a.wav", max),
+                    ("b.wav", max),
+                    ("c.wav", limit - 2 * max + 1)
+                ],
+                policy
+            )
+            .unwrap_err()
+            .contains("128 MiB")
+        );
+        assert!(
+            validate_sources([("figure.svg", MIB + 1)], IMAGES.for_document_import(true))
+                .unwrap_err()
+                .contains("SVG")
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn desktop_source_metadata_rejects_the_whole_over_budget_batch() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = [
+            directory.path().join("short.wav"),
+            directory.path().join("too large.wav"),
+        ];
+        std::fs::write(&paths[0], [0; 1]).unwrap();
+        std::fs::File::create(&paths[1])
+            .unwrap()
+            .set_len(cell_project::PROJECT_DOCUMENT_RESOURCE_MAX_BYTES as u64 + 1)
+            .unwrap();
+        let error = read_native_sources(&paths, AUDIO.for_document_import(true)).unwrap_err();
+        assert!(error.contains("too large.wav") && error.contains("48 MiB"));
     }
 }

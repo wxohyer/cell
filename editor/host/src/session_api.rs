@@ -54,6 +54,42 @@ pub struct DocumentResourceCommandError {
     pub ticket: Option<Box<cell_project::ProjectDocumentCommandTicket>>,
 }
 
+/// A host-side size diagnostic before a ticket is created. The authoritative
+/// document command still validates the resource identities, contents and limits.
+fn preflight_document_resource_sizes<'a>(
+    sizes: impl IntoIterator<Item = (&'a str, usize, impl IntoIterator<Item = usize>)>,
+) -> Result<(), ProjectSessionPortError> {
+    const RESOURCE: usize = cell_project::PROJECT_DOCUMENT_RESOURCE_MAX_BYTES;
+    const BATCH: usize = cell_project::PROJECT_DOCUMENT_IMPORT_MAX_BYTES;
+    let error = |message: String| {
+        ProjectSessionPortError::new(
+            ProjectSessionErrorCode::BudgetExceeded,
+            "import document resources",
+            message,
+        )
+    };
+    let mut total = 0usize;
+    for (name, body, attachments) in sizes {
+        let bytes = attachments.into_iter().try_fold(body, usize::checked_add);
+        let bytes = bytes.filter(|&bytes| bytes <= RESOURCE).ok_or_else(|| {
+            error(format!(
+                "资源“{name}”的正文与附件合计超过 {} MiB",
+                RESOURCE >> 20
+            ))
+        })?;
+        total = total
+            .checked_add(bytes)
+            .filter(|&bytes| bytes <= BATCH)
+            .ok_or_else(|| {
+                error(format!(
+                    "资源批次的正文与附件合计超过 {} MiB，请分批导入",
+                    BATCH >> 20
+                ))
+            })?;
+    }
+    Ok(())
+}
+
 /// Execute the original command once. If the call loses the receipt, look up
 /// that same ticket and preserve it for the caller when the outcome is unknown.
 pub async fn execute_document_resource_command(
@@ -68,6 +104,19 @@ pub async fn execute_document_resource_command(
     ),
     DocumentResourceCommandError,
 > {
+    if let cell_project::ProjectCommand::ImportDocumentResources { resources } = &command {
+        preflight_document_resource_sizes(resources.iter().map(|resource| {
+            (
+                resource.asset.display_name.as_str(),
+                resource.asset.bytes.len(),
+                resource.blobs.iter().map(|blob| blob.bytes.len()),
+            )
+        }))
+        .map_err(|error| DocumentResourceCommandError {
+            error,
+            ticket: None,
+        })?;
+    }
     let ticket = session
         .project_command_result_ticket(revision, id, &command)
         .map_err(|error| DocumentResourceCommandError {
@@ -616,5 +665,41 @@ mod tests {
         );
         port.published = Ok(true);
         assert!(check_session_fully_published(&port, project).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod document_import_budget_tests {
+    use super::*;
+
+    #[test]
+    fn document_budget_counts_attachments_per_resource_and_across_batch() {
+        let limit = cell_project::PROJECT_DOCUMENT_RESOURCE_MAX_BYTES;
+        let batch = cell_project::PROJECT_DOCUMENT_IMPORT_MAX_BYTES;
+        assert!(preflight_document_resource_sizes([("模型", limit - 2, [1, 1])]).is_ok());
+        let oversized =
+            preflight_document_resource_sizes([("模型", limit - 1, [1, 1])]).unwrap_err();
+        assert_eq!(oversized.code(), ProjectSessionErrorCode::BudgetExceeded);
+        assert!(oversized.to_string().contains("模型"));
+        assert!(oversized.to_string().contains("48 MiB"));
+        assert!(
+            preflight_document_resource_sizes([
+                ("模型", limit - 1, [1]),
+                ("纹理", limit - 1, [1]),
+                ("音频", batch - limit * 2 - 1, [1]),
+            ])
+            .is_ok()
+        );
+        assert!(
+            preflight_document_resource_sizes([
+                ("模型", limit - 1, [1]),
+                ("纹理", limit - 1, [1]),
+                ("音频", batch - limit * 2, [1]),
+            ])
+            .unwrap_err()
+            .to_string()
+            .contains("128 MiB")
+        );
+        assert!(preflight_document_resource_sizes([("模型", usize::MAX, [1])]).is_err());
     }
 }

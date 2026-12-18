@@ -214,6 +214,9 @@ impl ProjectController {
         let Some(document) = session.document_session() else {
             return outcome("当前工程没有文档资源导入端口");
         };
+        if let Err(message) = crate::image_file_picker::validate_document_preview_sizes(&files) {
+            return scene_controller_error(ProjectSessionErrorCode::BudgetExceeded, message);
+        }
         let revision = match document.current_revision() {
             Ok(revision) => revision,
             Err(error) => return scene_port_outcome(error),

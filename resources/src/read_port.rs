@@ -106,6 +106,7 @@ fn context_error(cause: cell_storage::StorageError) -> ResourceError {
         StorageError::Unsupported(_) => ResourceErrorCode::Unsupported,
         StorageError::PathEscape(_) => ResourceErrorCode::PermissionDenied,
         StorageError::Io { .. }
+        | StorageError::QuotaExceeded { .. }
         | StorageError::InjectedFailure(_)
         | StorageError::Unmounted(_)
         | StorageError::MountBusy(_) => ResourceErrorCode::StorageUnavailable,

@@ -41,9 +41,15 @@ pub(super) struct EffectAuthorState {
     retries: u8,
     receipt: Option<(EffectAuthorVersion, EffectViewLease, EffectSubmissionResult)>,
     pub(super) lease: Option<EffectViewLease>,
-    unknown: Option<Arc<UnknownEffectWrite>>,
-    queued: Option<EffectApplyRequest>,
+    unknown: BTreeMap<(ProjectId, AssetId), Arc<UnknownEffectWrite>>,
+    queued: Option<QueuedEffectApply>,
     presentation_write_access: bool,
+}
+struct QueuedEffectApply {
+    request: EffectApplyRequest,
+    session: ProjectSessionHandle,
+    session_generation: u64,
+    baseline: cell_project::ProjectDocumentBaseline,
 }
 pub(super) struct UnknownEffectWrite {
     session: ProjectSessionHandle,
@@ -124,7 +130,6 @@ impl ProjectController {
         self.effect_author.lease = Some(lease);
         self.effect_author.wanted = asset;
         let Some(asset) = asset else {
-            self.effect_author.queued = None;
             if !self.effect_author.reading {
                 self.effect_author.key = None;
                 self.effect_author.snapshot = None;
@@ -253,7 +258,6 @@ impl ProjectController {
         self.effect_author.snapshot = None;
         self.effect_author.author_hash = None;
         self.effect_author.error = None;
-        self.effect_author.queued = None;
     }
     pub(super) fn effect_author_queued(&self) -> bool {
         self.effect_author.queued.is_some()
@@ -262,10 +266,32 @@ impl ProjectController {
         if self.tasks.is_pending() || self.background_read_in_flight() {
             return None;
         }
-        let request = self.effect_author.queued.take()?;
-        let version = request.version;
-        let request_lease = request.lease;
-        let outcome = self.apply_effect_author(request);
+        let queued = self.effect_author.queued.take()?;
+        let version = queued.request.version;
+        let request_lease = queued.request.lease;
+        let same_session = queued.session_generation == self.session_binding_generation
+            && self.session.as_ref().is_some_and(|current| {
+                std::ptr::addr_eq(current.as_ref(), queued.session.as_ref())
+            });
+        let outcome = if self
+            .effect_author
+            .unknown
+            .contains_key(&(version.project, version.asset))
+        {
+            scene_controller_error(
+                ProjectSessionErrorCode::RecoveryRequired,
+                "特效写入结果未知，保留原会话与命令见证，不能盲重试",
+            )
+        } else if !same_session {
+            scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "项目会话已切换，原特效提交已取消",
+            )
+        } else if !self.query_write_access() {
+            scene_controller_error(ProjectSessionErrorCode::ReadOnly, "项目不可写")
+        } else {
+            self.dispatch_effect_apply(queued.session, queued.baseline, queued.request)
+        };
         if outcome.error_code.is_some() {
             self.effect_author.receipt = Some((
                 version,
@@ -299,7 +325,16 @@ impl ProjectController {
                 "等待项目操作完成后核实特效写入结果",
             );
         }
-        let Some(owner) = self.effect_author.unknown.clone() else {
+        let active_key = self.current_project_id().and_then(|project| {
+            let (asset, EditorKind::Effect) = self.active_document()? else {
+                return None;
+            };
+            Some((project, asset))
+        });
+        let owner = active_key
+            .and_then(|key| self.effect_author.unknown.get(&key).cloned())
+            .or_else(|| self.effect_author.unknown.values().next().cloned());
+        let Some(owner) = owner else {
             return outcome("没有未知特效写入结果");
         };
         self.dispatch_task(
@@ -324,10 +359,11 @@ impl ProjectController {
         result: Result<cell_project::ProjectDocumentCommandOutcome, ProjectSessionPortError>,
     ) -> ProjectControllerOutcome {
         use cell_project::ProjectDocumentCommandOutcome;
+        let unknown_key = (owner.version.project, owner.version.asset);
         if !self
             .effect_author
             .unknown
-            .as_ref()
+            .get(&unknown_key)
             .is_some_and(|current| Arc::ptr_eq(current, &owner))
         {
             return scene_controller_error(
@@ -354,7 +390,7 @@ impl ProjectController {
                 );
             }
         };
-        self.effect_author.unknown = None;
+        self.effect_author.unknown.remove(&unknown_key);
         self.finish_effect_author_apply(owner.version, owner.lease, owner.session.clone(), result)
     }
     pub fn cached_effect_author(
@@ -384,12 +420,14 @@ impl ProjectController {
             project_revision: key.revision,
             author: self.cached_effect_author(asset),
             writable: self.effect_write_access(),
-            pending: self.has_pending_operation() || self.effect_author.queued.is_some(),
+            pending: self.has_pending_operation()
+                || self.effect_author.queued.as_ref().is_some_and(|q| {
+                    q.request.version.project == key.project && q.request.version.asset == asset
+                }),
             unknown: self
                 .effect_author
                 .unknown
-                .as_ref()
-                .is_some_and(|u| u.version.project == key.project && u.version.asset == asset),
+                .contains_key(&(key.project, asset)),
             error: self.effect_author.error.as_deref(),
             lease: key.lease,
         })
@@ -452,9 +490,11 @@ impl ProjectController {
         }
     }
     pub fn apply_effect_author(&mut self, request: EffectApplyRequest) -> ProjectControllerOutcome {
-        if self.effect_author.unknown.as_ref().is_some_and(|u| {
-            u.version.project == request.version.project && u.version.asset == request.version.asset
-        }) {
+        if self
+            .effect_author
+            .unknown
+            .contains_key(&(request.version.project, request.version.asset))
+        {
             return scene_controller_error(
                 ProjectSessionErrorCode::RecoveryRequired,
                 "特效写入结果未知，保留原会话与命令见证，不能盲重试",
@@ -496,11 +536,6 @@ impl ProjectController {
                 "特效来源或作者版本已变化，请读取当前参数后重试",
             );
         }
-        self.cancel_background_reads();
-        if self.background_read_in_flight() {
-            self.effect_author.queued = Some(request);
-            return outcome("正在结束预览读取，然后应用已确认的特效参数…");
-        }
         let session = self.session.clone().expect("validated session");
         let Some(baseline) = self.effect_author.key.as_ref().map(|key| key.baseline) else {
             return scene_controller_error(
@@ -508,6 +543,25 @@ impl ProjectController {
                 "特效文档编辑视图已改变",
             );
         };
+        self.cancel_background_reads();
+        if self.background_read_in_flight() {
+            self.effect_author.queued = Some(QueuedEffectApply {
+                request,
+                session,
+                session_generation: self.session_binding_generation,
+                baseline,
+            });
+            return outcome("正在结束预览读取，然后应用已确认的特效参数…");
+        }
+        self.dispatch_effect_apply(session, baseline, request)
+    }
+    fn dispatch_effect_apply(
+        &mut self,
+        session: ProjectSessionHandle,
+        baseline: cell_project::ProjectDocumentBaseline,
+        request: EffectApplyRequest,
+    ) -> ProjectControllerOutcome {
+        let version = request.version;
         self.dispatch_task(
             move || async move {
                 let command_id = cell_id::SystemIdGenerator.generate();
@@ -549,12 +603,15 @@ impl ProjectController {
                 ticket,
                 result: Err(error),
             } => {
-                self.effect_author.unknown = Some(Arc::new(UnknownEffectWrite {
-                    session,
-                    version,
-                    lease,
-                    ticket,
-                }));
+                self.effect_author.unknown.insert(
+                    (version.project, version.asset),
+                    Arc::new(UnknownEffectWrite {
+                        session,
+                        version,
+                        lease,
+                        ticket,
+                    }),
+                );
                 (
                     EffectSubmissionResult::Unknown(error.to_string()),
                     scene_port_outcome(error),
@@ -577,12 +634,15 @@ impl ProjectController {
                         )
                     })
                 {
-                    self.effect_author.unknown = Some(Arc::new(UnknownEffectWrite {
-                        session,
-                        version,
-                        lease,
-                        ticket,
-                    }));
+                    self.effect_author.unknown.insert(
+                        (version.project, version.asset),
+                        Arc::new(UnknownEffectWrite {
+                            session,
+                            version,
+                            lease,
+                            ticket,
+                        }),
+                    );
                     let message = "特效文档修改需要核实原命令结果";
                     (
                         EffectSubmissionResult::Unknown(message.into()),

@@ -66,6 +66,7 @@ pub struct EffectDocument {
     // While the reopened tab awaits a new lease, its old frame cannot be sampled.
     suspended_preview: Option<Box<EffectPreview>>,
     clock: Option<PlaybackGroup>,
+    clock_identity: Option<(db::ProjectId, AssetId)>,
     scrub_origin: Option<PlaybackGroup>,
     version: Option<ResourceVersion>,
     active: bool,
@@ -111,6 +112,7 @@ impl EffectDocument {
                 preview,
                 suspended_preview: None,
                 clock: None,
+                clock_identity: None,
                 scrub_origin: None,
                 version: None,
                 active: false,
@@ -724,7 +726,7 @@ impl EffectDocument {
                 suspended.white_background = self.preview.white_background;
                 self.preview = *suspended;
             }
-            let same_document = self.version.is_some_and(|previous| previous.asset == asset);
+            let same_document = self.clock_identity == Some((version.project, asset));
             let preserve_camera = same_document && !self.preview.is_ready();
             let previous_fit = self.preview.fit_requested;
             match self.preview.set_source(snapshot.clone()) {
@@ -732,24 +734,7 @@ impl EffectDocument {
                     if preserve_camera {
                         self.preview.fit_requested = previous_fit;
                     }
-                    if !same_document
-                        || self
-                            .clock
-                            .as_ref()
-                            .is_none_or(|clock| clock.duration_seconds() != duration)
-                    {
-                        self.scrub_origin = None;
-                        let old_clock = self.clock.take().filter(|_| same_document);
-                        self.clock = PlaybackGroup::new(duration).ok().map(|mut clock| {
-                            clock.looping = old_clock.as_ref().map_or(periodic, |c| c.looping);
-                            clock.playing = old_clock.as_ref().is_none_or(|c| c.playing);
-                            if let Some(old_clock) = old_clock {
-                                clock.speed = old_clock.speed;
-                                let _ = clock.seek(old_clock.phase_seconds());
-                            }
-                            clock
-                        });
-                    }
+                    self.sync_playback_clock(version.project, asset, duration, periodic);
                     self.version = Some(snapshot.root);
                     if self.transform_handoff.is_some_and(|old| old != version) {
                         self.transform_handoff = None;
@@ -779,6 +764,36 @@ impl EffectDocument {
         self.error = error;
     }
 
+    fn sync_playback_clock(
+        &mut self,
+        project: db::ProjectId,
+        asset: AssetId,
+        duration: f64,
+        periodic: bool,
+    ) {
+        let same_document = self.clock_identity == Some((project, asset));
+        self.clock_identity = Some((project, asset));
+        if same_document
+            && self
+                .clock
+                .as_ref()
+                .is_some_and(|clock| clock.duration_seconds() == duration)
+        {
+            return;
+        }
+        self.scrub_origin = None;
+        let old_clock = self.clock.take().filter(|_| same_document);
+        self.clock = PlaybackGroup::new(duration).ok().map(|mut clock| {
+            clock.looping = old_clock.as_ref().map_or(periodic, |c| c.looping);
+            clock.playing = old_clock.as_ref().is_none_or(|c| c.playing);
+            if let Some(old_clock) = old_clock {
+                clock.speed = old_clock.speed;
+                let _ = clock.seek(old_clock.phase_seconds());
+            }
+            clock
+        });
+    }
+
     fn sync_builtin_particle_author(&mut self, version: EffectAuthorVersion, effect: &EffectAsset) {
         let previous = self.preview.builtin_author;
         if previous == Some(version) {
@@ -790,25 +805,8 @@ impl EffectDocument {
         }
         self.version = None;
         let duration = f64::from(effect.duration_ticks) / f64::from(effect.tick_rate);
-        if previous.is_none()
-            || self
-                .clock
-                .as_ref()
-                .is_none_or(|c| c.duration_seconds() != duration)
-        {
-            self.scrub_origin = None;
-            let periodic = effect.play_mode == cell_3d::effects::PlayMode::Periodic;
-            let old_clock = self.clock.take().filter(|_| previous.is_some());
-            self.clock = PlaybackGroup::new(duration).ok().map(|mut clock| {
-                clock.looping = old_clock.as_ref().map_or(periodic, |c| c.looping);
-                clock.playing = old_clock.as_ref().is_none_or(|c| c.playing);
-                if let Some(old_clock) = old_clock {
-                    clock.speed = old_clock.speed;
-                    let _ = clock.seek(old_clock.phase_seconds());
-                }
-                clock
-            });
-        }
+        let periodic = effect.play_mode == cell_3d::effects::PlayMode::Periodic;
+        self.sync_playback_clock(version.project, version.asset, duration, periodic);
         self.sample();
     }
 
@@ -1541,5 +1539,45 @@ mod tests {
         );
         assert!(doc.error.is_none());
         assert_eq!(doc.particle_status_summary(), "正在加载…");
+    }
+
+    #[test]
+    fn switching_between_builtin_and_external_resources_preserves_clock_state() {
+        use cell_id::{IdGeneratorExt, SystemIdGenerator};
+        let mut ids = SystemIdGenerator;
+        let project = ids.generate();
+        let asset_a = ids.generate();
+        let asset_b = ids.generate();
+        let (_, mut doc) = EffectDocument::new();
+
+        // 1. 初始内置预览：4 秒周期，暂停并定位到第 2 秒（phase = 0.5），调整倍速与循环。
+        doc.sync_playback_clock(project, asset_a, 4.0, true);
+        let clock = doc.clock.as_mut().unwrap();
+        clock.playing = false;
+        clock.looping = false;
+        clock.speed = 0.5;
+        clock.seek(2.0).unwrap();
+
+        // 2. 同一资产切到外部资源快照（如拖入外部模型），应保留暂停、位置、倍速与循环设置。
+        doc.sync_playback_clock(project, asset_a, 4.0, true);
+        let clock = doc.clock.as_ref().unwrap();
+        assert!(!clock.playing);
+        assert!(!clock.looping);
+        assert!((clock.speed - 0.5).abs() < 1e-6);
+        assert!((clock.phase_seconds() - 2.0).abs() < 1e-6);
+
+        // 3. 同一资产修改时长（如 4s -> 6s）仍应保留暂停状态与原相位。
+        doc.sync_playback_clock(project, asset_a, 6.0, true);
+        let clock = doc.clock.as_ref().unwrap();
+        assert!(!clock.playing);
+        assert!((clock.duration_seconds() - 6.0).abs() < 1e-6);
+        assert!((clock.phase_seconds() - 2.0).abs() < 1e-6);
+
+        // 4. 切换到不同资产时应重置为新文档的默认播放状态。
+        doc.sync_playback_clock(project, asset_b, 3.0, true);
+        let clock = doc.clock.as_ref().unwrap();
+        assert!(clock.playing);
+        assert!(clock.looping);
+        assert!((clock.phase_seconds() - 0.0).abs() < 1e-6);
     }
 }

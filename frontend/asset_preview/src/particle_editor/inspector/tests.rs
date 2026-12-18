@@ -1427,3 +1427,54 @@ fn audio_track_uses_inspector_draft_and_one_apply() {
     );
     assert!(panel.apply(&mut ui).is_none());
 }
+
+#[test]
+fn unknown_submission_blocks_blind_retry_and_only_allows_verify() {
+    let (mut ui, mut panel) = inspector();
+    edit_field(
+        &mut ui,
+        &mut panel,
+        NumField::Global(GlobalField::Seed),
+        77.,
+    );
+    let Some(EffectAuthorDecision::Apply(request)) = panel.apply(&mut ui) else {
+        panic!("expected apply request");
+    };
+    panel.complete(
+        &mut ui,
+        request.version,
+        request.lease,
+        EffectSubmissionResult::Unknown("网络中断，写入结果未知".into()),
+    );
+    // 未知回执状态下禁止盲重试，只能核实原命令结果。
+    assert!(panel.apply(&mut ui).is_none());
+    let btn_enabled = |ui: &DeclarativeUi, id: WidgetId| {
+        ui.runtime()
+            .scene()
+            .with_widget(id, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::Button>()
+                    .unwrap()
+                    .is_enabled()
+            })
+            .unwrap()
+    };
+    assert!(btn_enabled(&ui, panel.verify));
+    assert!(!btn_enabled(&ui, panel.retry));
+    assert!(matches!(
+        panel.action(
+            &mut ui,
+            &UiAction::new(panel.verify, UiActionKind::Activated)
+        ),
+        Some(EffectAuthorDecision::Verify)
+    ));
+    // 核实确认成功后清除未知状态并进入等待新作者快照状态。
+    panel.complete(
+        &mut ui,
+        request.version,
+        request.lease,
+        EffectSubmissionResult::Applied,
+    );
+    assert!(!panel.unknown);
+    assert!(panel.submitted);
+}

@@ -45,34 +45,53 @@ pub(super) struct LogicPreview {
     pub tasks: ProjectTaskHost<Result<Samples, String>>,
 }
 
-fn local_behavior(
-    effect: &EffectAsset,
-    version: EffectAuthorVersion,
-) -> Option<crate::author_run_service::TrialSelection> {
+enum LocalBehaviorPlan {
+    None,
+    Unsupported(&'static str),
+    Runnable(crate::author_run_service::TrialSelection),
+}
+
+fn local_behavior(effect: &EffectAsset, version: EffectAuthorVersion) -> LocalBehaviorPlan {
     use blueprint_editor::{BehaviorSource, NodeProperty};
     let Some(BehaviorSource::Inline { definition }) = effect.attachment.as_ref().map(|a| &a.source)
     else {
-        return None;
+        return LocalBehaviorPlan::None;
+    };
+    let Some(ready) = definition
+        .handlers
+        .iter()
+        .find(|h| h.target.is_none() && h.host_event == "effect.ready")
+    else {
+        return LocalBehaviorPlan::None;
     };
     let mut control = false;
+    let mut unsupported = false;
     for n in definition.graphs.iter().flat_map(|g| &g.data.nodes) {
         match &n.property {
-            NodeProperty::LibraryCall(_) => return None,
+            NodeProperty::LibraryCall(_) => unsupported = true,
             NodeProperty::HostCall(call) => {
-                let op = call.operation?;
-                if !op.identifier().starts_with("effect.") {
-                    return None;
+                let Some(op) = call.operation else {
+                    unsupported = true;
+                    continue;
+                };
+                if op.identifier().starts_with("effect.") {
+                    control = true;
+                } else {
+                    unsupported = true;
                 }
-                control = true;
             }
             _ => {}
         }
     }
-    let ready = definition
-        .handlers
-        .iter()
-        .find(|h| h.target.is_none() && h.host_event == "effect.ready")?;
-    control.then_some(crate::author_run_service::TrialSelection {
+    if !control {
+        return LocalBehaviorPlan::None;
+    }
+    if unsupported {
+        return LocalBehaviorPlan::Unsupported(
+            "特效蓝图包含函数库或外部宿主调用，工作台不自动预演，请使用蓝图试跑",
+        );
+    }
+    LocalBehaviorPlan::Runnable(crate::author_run_service::TrialSelection {
         project: version.project,
         asset: version.asset,
         project_revision: version.project_revision,
@@ -178,7 +197,11 @@ impl CellEditor {
         if logic.installed != scope {
             logic.audio.clear();
             logic.installed = None;
+            if let Some(view) = self.editor_documents.active_effect_mut() {
+                view.set_behavior_samples(None);
+            }
         }
+        let logic = &mut self.particle_workbench.logic;
         if let Some(result) = logic.tasks.poll() {
             let requested = logic.requested.take();
             if requested.is_some() && requested == scope {
@@ -222,10 +245,19 @@ impl CellEditor {
         let Some(effect) = view.particle_preview_asset() else {
             return;
         };
-        let Some(selection) = local_behavior(effect, version) else {
-            logic.installed = scope;
-            view.set_behavior_samples(None);
-            return;
+        let selection = match local_behavior(effect, version) {
+            LocalBehaviorPlan::Runnable(selection) => selection,
+            LocalBehaviorPlan::None => {
+                logic.installed = scope;
+                view.set_behavior_samples(None);
+                return;
+            }
+            LocalBehaviorPlan::Unsupported(reason) => {
+                logic.installed = scope;
+                view.set_behavior_samples(None);
+                self.set_status_left(reason.to_owned());
+                return;
+            }
         };
         view.set_behavior_samples(None);
         logic.installed = None;

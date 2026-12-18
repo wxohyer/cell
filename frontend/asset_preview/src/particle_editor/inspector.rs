@@ -1903,16 +1903,19 @@ impl ParticleInspector {
         }
         match result {
             EffectSubmissionResult::Applied => {
+                self.unknown = false;
                 self.submitted = true;
                 self.message = Some("已确认；等待新作者状态，保存将发布项目".into());
             }
             EffectSubmissionResult::NoChange => {
+                self.unknown = false;
                 self.submitted_pose = None;
                 self.submitted = false;
                 self.dirty = false;
                 self.message = Some("参数没有变化".into());
             }
             EffectSubmissionResult::Rejected(error) => {
+                self.unknown = false;
                 self.submitted_pose = None;
                 self.submitted = false;
                 self.message = Some(error);

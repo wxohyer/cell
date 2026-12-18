@@ -1,15 +1,17 @@
 use super::*;
 use crate::global_preferences::{Appearance, GlobalPreferences, RenderQuality};
+use crate::i18n;
 use crate::ui::appearance_card::AppearanceCard;
 use eui::{
-    Button, Checkbox, Label, Modal, SegmentedControl, Switch, TextInput, TreeView, Typography,
-    UiScene,
+    Button, Checkbox, IconRef, Label, Modal, SegmentedControl, Select, SelectOption, Switch,
+    TextInput, TreeNode, TreeNodeIcon, TreeView, Typography, UiScene,
 };
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 enum Category {
     #[default]
     All,
+    General,
     Appearance,
     Editor,
     Status,
@@ -23,6 +25,7 @@ impl Category {
     fn from_key(key: &str) -> Option<Self> {
         match key {
             "all" => Some(Self::All),
+            "general" => Some(Self::General),
             "appearance" => Some(Self::Appearance),
             "editor" => Some(Self::Editor),
             "status" => Some(Self::Status),
@@ -37,6 +40,7 @@ impl Category {
     fn key(self) -> &'static str {
         match self {
             Self::All => "all",
+            Self::General => "general",
             Self::Appearance => "appearance",
             Self::Editor => "editor",
             Self::Status => "status",
@@ -47,17 +51,22 @@ impl Category {
         }
     }
 
-    fn title(self) -> &'static str {
+    fn title_key(self) -> &'static str {
         match self {
-            Self::All => "常用设置",
-            Self::Appearance => "外观",
-            Self::Editor => "编辑器",
-            Self::Status => "状态栏",
-            Self::Accessibility => "辅助功能",
-            Self::Interaction => "交互设置",
-            Self::Render => "渲染",
-            Self::Mcp => "MCP 自动化",
+            Self::All => "settings.category.all",
+            Self::General => "settings.category.general",
+            Self::Appearance => "settings.category.appearance",
+            Self::Editor => "settings.category.editor",
+            Self::Status => "settings.category.status",
+            Self::Accessibility => "settings.category.accessibility",
+            Self::Interaction => "settings.category.interaction",
+            Self::Render => "settings.category.render",
+            Self::Mcp => "settings.category.mcp",
         }
+    }
+
+    fn title(self) -> String {
+        i18n::t(self.title_key())
     }
 
     fn includes(self, category: Self) -> bool {
@@ -69,6 +78,14 @@ impl Category {
                     Self::Status | Self::Accessibility | Self::Interaction
                 ))
     }
+}
+
+const LANGUAGE_SEARCH_TEXT: &str =
+    "常规 语言 中文 简体中文 英文 语言包 国际化 general language locale i18n chinese english pack";
+
+fn language_matches_query(query: &str) -> bool {
+    let contents = LANGUAGE_SEARCH_TEXT.to_lowercase();
+    query.split_whitespace().all(|part| contents.contains(part))
 }
 
 const APPEARANCE_SEARCH_TEXT: &str =
@@ -132,19 +149,46 @@ impl Preference {
         } = checked;
     }
 
-    fn unavailable_reason(self) -> Option<&'static str> {
+    fn unavailable_reason(self) -> Option<String> {
         match self {
             Self::Accessibility if !cfg!(target_os = "macos") => {
-                Some("macOS 版支持向系统提供原生无障碍信息。")
+                Some(i18n::t("settings.unavailable.macos_accessibility"))
             }
             Self::ModelRayTracing if !cfg!(feature = "pathtrace") => {
-                Some("当前编辑器构建未启用光线追踪。")
+                Some(i18n::t("settings.unavailable.pathtrace"))
             }
             Self::McpEnabled | Self::McpAllowWrite
                 if !cfg!(all(unix, not(target_arch = "wasm32"))) =>
             {
-                Some("桌面版（macOS / Linux）支持本机 MCP 自动化服务。")
+                Some(i18n::t("settings.unavailable.mcp"))
             }
+            _ => None,
+        }
+    }
+
+    fn i18n_slug(self) -> &'static str {
+        match self {
+            Self::Fps => "fps",
+            Self::Accessibility => "accessibility",
+            Self::BlueprintNodeGuides => "blueprint_node_guides",
+            Self::BlueprintNodeSnapping => "blueprint_node_snapping",
+            Self::UiRealtime => "ui_realtime",
+            Self::SceneRealtime => "scene_realtime",
+            Self::UiOffscreen => "ui_offscreen",
+            Self::ModelRayTracing => "model_ray_tracing",
+            Self::McpEnabled => "mcp_enabled",
+            Self::McpAllowWrite => "mcp_allow_write",
+        }
+    }
+
+    fn mode_keys(self) -> Option<[&'static str; 2]> {
+        match self {
+            Self::UiRealtime | Self::SceneRealtime => {
+                Some(["settings.mode.on_demand", "settings.mode.realtime"])
+            }
+            Self::ModelRayTracing => Some(["settings.mode.raster", "settings.mode.pathtrace"]),
+            Self::McpEnabled => Some(["settings.mode.disabled", "settings.mode.enabled"]),
+            Self::McpAllowWrite => Some(["settings.mode.readonly", "settings.mode.writable"]),
             _ => None,
         }
     }
@@ -165,15 +209,37 @@ struct Setting {
 }
 
 impl Setting {
+    fn localized_title(&self) -> String {
+        let key = format!("settings.row.{}.title", self.preference.i18n_slug());
+        let translated = i18n::t(&key);
+        if translated == key {
+            self.title.to_owned()
+        } else {
+            translated
+        }
+    }
+
+    fn localized_description(&self) -> String {
+        let key = format!("settings.row.{}.description", self.preference.i18n_slug());
+        let translated = i18n::t(&key);
+        if translated == key {
+            self.description.to_owned()
+        } else {
+            translated
+        }
+    }
+
     fn matches(&self, query: &str) -> bool {
         let category = self.category.title();
         let parent = if Category::Editor.includes(self.category) {
             Category::Editor.title()
         } else {
-            ""
+            String::new()
         };
+        let localized_title = self.localized_title();
+        let localized_desc = self.localized_description();
         let contents = format!(
-            "{category} {parent} {} {} {}",
+            "{category} {parent} {} {} {localized_title} {localized_desc} {}",
             self.title, self.description, self.aliases,
         )
         .to_lowercase();
@@ -290,10 +356,27 @@ struct RowIds {
 }
 
 #[derive(Clone, Copy)]
+struct LanguageRowIds {
+    row: WidgetId,
+    modified_marker: WidgetId,
+    category_visibility: WidgetId,
+    category: WidgetId,
+    title: WidgetId,
+    description: WidgetId,
+    pack_info: WidgetId,
+    restore_visibility: WidgetId,
+    restore: WidgetId,
+    control: WidgetId,
+}
+
+#[derive(Clone, Copy)]
 struct AppearanceRowIds {
     row: WidgetId,
     modified_marker: WidgetId,
     category_visibility: WidgetId,
+    category: WidgetId,
+    title: WidgetId,
+    description: WidgetId,
     restore_visibility: WidgetId,
     restore: WidgetId,
     cards: [WidgetId; 3],
@@ -304,6 +387,9 @@ struct RenderQualityRowIds {
     row: WidgetId,
     modified_marker: WidgetId,
     category_visibility: WidgetId,
+    category: WidgetId,
+    title: WidgetId,
+    description: WidgetId,
     restore_visibility: WidgetId,
     restore: WidgetId,
     control: WidgetId,
@@ -321,6 +407,7 @@ struct McpInfoIds {
 #[derive(Clone, Copy)]
 pub(super) struct GlobalSettingsIds {
     modal: WidgetId,
+    title: WidgetId,
     search: WidgetId,
     filter: WidgetId,
     navigation: WidgetId,
@@ -331,6 +418,7 @@ pub(super) struct GlobalSettingsIds {
     empty: WidgetId,
     message: WidgetId,
     close: WidgetId,
+    language: LanguageRowIds,
     appearance: AppearanceRowIds,
     render_quality: RenderQualityRowIds,
     rows: [RowIds; SETTINGS.len()],
@@ -381,6 +469,7 @@ impl GlobalSettingsIds {
         ] = &SETTINGS;
         Ok(Self {
             modal: id("modal")?,
+            title: id("title")?,
             search: id("search")?,
             filter: id("modified")?,
             navigation: id("navigation")?,
@@ -391,10 +480,25 @@ impl GlobalSettingsIds {
             empty: id("empty")?,
             message: id("message")?,
             close: id("close")?,
+            language: LanguageRowIds {
+                row: id("language-row")?,
+                modified_marker: id("language-modified-marker")?,
+                category_visibility: id("language-category-visible")?,
+                category: id("language-category")?,
+                title: id("language-title")?,
+                description: id("language-description")?,
+                pack_info: id("language-pack-info")?,
+                restore_visibility: id("language-restore-visible")?,
+                restore: id("language-restore")?,
+                control: id("language")?,
+            },
             appearance: AppearanceRowIds {
                 row: id("appearance-row")?,
                 modified_marker: id("appearance-modified-marker")?,
                 category_visibility: id("appearance-category-visible")?,
+                category: id("appearance-category")?,
+                title: id("appearance-title")?,
+                description: id("appearance-description")?,
                 restore_visibility: id("appearance-restore-visible")?,
                 restore: id("appearance-restore")?,
                 cards: [
@@ -407,6 +511,9 @@ impl GlobalSettingsIds {
                 row: id("render-quality-row")?,
                 modified_marker: id("render-quality-modified-marker")?,
                 category_visibility: id("render-quality-category-visible")?,
+                category: id("render-quality-category")?,
+                title: id("render-quality-title")?,
+                description: id("render-quality-description")?,
                 restore_visibility: id("render-quality-restore-visible")?,
                 restore: id("render-quality-restore")?,
                 control: id("render-quality")?,
@@ -434,31 +541,112 @@ impl GlobalSettingsIds {
     }
 
     fn prepare_rows(&self, scene: &mut UiScene) {
+        label(scene, self.title, &i18n::t("settings.title"));
+        update::<TextInput>(scene, self.search, |field| {
+            field.set_placeholder(i18n::t("settings.search.placeholder"));
+        });
+        update::<Button>(scene, self.close, |button| {
+            button.set_label(i18n::t("settings.done"));
+        });
+        update::<TreeView>(scene, self.navigation, |tree| {
+            let mut editor = TreeNode::new(Category::Editor.title()).with_key(Category::Editor.key());
+            editor.children = vec![
+                TreeNode::new(Category::Status.title()).with_key(Category::Status.key()),
+                TreeNode::new(Category::Accessibility.title())
+                    .with_key(Category::Accessibility.key()),
+                TreeNode::new(Category::Interaction.title()).with_key(Category::Interaction.key()),
+            ];
+            tree.set_roots(vec![
+                TreeNode::new(Category::All.title())
+                    .with_key(Category::All.key())
+                    .with_icon(TreeNodeIcon::reference(IconRef::from_static("cell/navigation/list-view"))),
+                TreeNode::new(Category::General.title())
+                    .with_key(Category::General.key())
+                    .with_icon(TreeNodeIcon::reference(IconRef::from_static("cell/editor/settings"))),
+                TreeNode::new(Category::Appearance.title())
+                    .with_key(Category::Appearance.key())
+                    .with_icon(TreeNodeIcon::reference(IconRef::from_static("cell/widgets/color-picker"))),
+                editor,
+                TreeNode::new(Category::Render.title())
+                    .with_key(Category::Render.key())
+                    .with_icon(TreeNodeIcon::reference(IconRef::from_static("cell/editor/view-trace"))),
+                TreeNode::new(Category::Mcp.title())
+                    .with_key(Category::Mcp.key())
+                    .with_icon(TreeNodeIcon::reference(IconRef::from_static("cell/editor/mcp"))),
+            ]);
+        });
+
+        let language_title = i18n::t("settings.language.title");
+        label(scene, self.language.category, &Category::General.title());
+        label(scene, self.language.title, &language_title);
+        update::<Typography>(scene, self.language.description, |description| {
+            description.set_text(i18n::t("settings.language.description"));
+        });
+        update::<Button>(scene, self.language.restore, |button| {
+            button.set_semantics_label(Some(i18n::t_args(
+                "settings.restore_default_item",
+                &[("item", &language_title)],
+            )));
+        });
+
+        let appearance_title = i18n::t("settings.appearance.title");
+        label(
+            scene,
+            self.appearance.category,
+            &Category::Appearance.title(),
+        );
+        label(scene, self.appearance.title, &appearance_title);
+        update::<Typography>(scene, self.appearance.description, |description| {
+            description.set_text(i18n::t("settings.appearance.description"));
+        });
         update::<Button>(scene, self.appearance.restore, |button| {
-            button.set_semantics_label(Some("恢复默认 · 外观".into()));
+            button.set_semantics_label(Some(i18n::t_args(
+                "settings.restore_default_item",
+                &[("item", &appearance_title)],
+            )));
+        });
+
+        let quality_title = i18n::t("settings.render_quality.title");
+        label(
+            scene,
+            self.render_quality.category,
+            &Category::Render.title(),
+        );
+        label(scene, self.render_quality.title, &quality_title);
+        update::<Typography>(scene, self.render_quality.description, |description| {
+            description.set_text(i18n::t("settings.render_quality.description"));
         });
         update::<Button>(scene, self.render_quality.restore, |button| {
-            button.set_semantics_label(Some("恢复默认 · 渲染质量".into()));
+            button.set_semantics_label(Some(i18n::t_args(
+                "settings.restore_default_item",
+                &[("item", &quality_title)],
+            )));
         });
         update::<SegmentedControl>(scene, self.render_quality.control, |control| {
-            control.set_semantics_label(Some("渲染质量".into()));
+            control.set_semantics_label(Some(quality_title.clone()));
         });
+
         for (setting, row) in SETTINGS.iter().zip(self.rows) {
             let unavailable = setting.preference.unavailable_reason();
-            label(scene, row.category, setting.category.title());
-            label(scene, row.title, setting.title);
+            let title = setting.localized_title();
+            let desc = setting.localized_description();
+            label(scene, row.category, &setting.category.title());
+            label(scene, row.title, &title);
             update::<Typography>(scene, row.description, |description| {
-                description.set_text(unavailable.unwrap_or(setting.description));
+                description.set_text(unavailable.as_deref().unwrap_or(&desc));
             });
             update::<Switch>(scene, row.switch, |control| {
-                control.set_semantics_label(Some(setting.title.into()));
+                control.set_semantics_label(Some(title.clone()));
                 control.set_enabled(unavailable.is_none());
             });
             if let Some(id) = row.restart_note {
                 visible(scene, id, unavailable.is_none());
             }
             update::<Button>(scene, row.restore, |button| {
-                button.set_semantics_label(Some(format!("恢复默认 · {}", setting.title)));
+                button.set_semantics_label(Some(i18n::t_args(
+                    "settings.restore_default_item",
+                    &[("item", &title)],
+                )));
             });
         }
     }
@@ -538,6 +726,14 @@ impl GlobalSettingsState {
         }
     }
 
+    fn shows_language(&self, modified: bool) -> bool {
+        if self.filtering() {
+            (!self.modified_only || modified) && language_matches_query(&self.query)
+        } else {
+            self.category.includes(Category::General)
+        }
+    }
+
     fn shows_appearance(&self, modified: bool) -> bool {
         if self.filtering() {
             (!self.modified_only || modified) && appearance_matches_query(&self.query)
@@ -559,6 +755,53 @@ impl GlobalSettingsState {
         let mut total_modified = 0;
         let mut total_visible = 0;
         let mut mcp_rows_visible = false;
+
+        let language_modified = self.preferences.language != defaults.language;
+        total_modified += usize::from(language_modified);
+        let language_shown = self.shows_language(language_modified);
+        total_visible += usize::from(language_shown);
+        visible(scene, ids.language.row, language_shown);
+        set_visibility(
+            scene,
+            ids.language.modified_marker,
+            if language_modified {
+                eui::WidgetVisibility::Visible
+            } else {
+                eui::WidgetVisibility::Hidden
+            },
+        );
+        visible(
+            scene,
+            ids.language.category_visibility,
+            self.filtering() || self.category == Category::All,
+        );
+        visible(scene, ids.language.restore_visibility, language_modified);
+        let available_locales = i18n::available_locales();
+        let active_meta = i18n::active_pack_meta();
+        let source_label = match active_meta.source {
+            i18n::LanguagePackSource::Builtin => i18n::t("settings.language.source.builtin"),
+            i18n::LanguagePackSource::External => i18n::t("settings.language.source.external"),
+        };
+        let pack_dir = i18n::external_packs_location_hint();
+        let pack_info = i18n::t_args(
+            "settings.language.pack_info",
+            &[
+                ("name", &active_meta.native_name),
+                ("locale", &active_meta.locale),
+                ("version", &active_meta.version),
+                ("source", &source_label),
+                ("dir", &pack_dir),
+            ],
+        );
+        label(scene, ids.language.pack_info, &pack_info);
+        update::<Select>(scene, ids.language.control, |select| {
+            let options = available_locales
+                .iter()
+                .map(|meta| SelectOption::new(meta.locale.clone(), meta.dropdown_label()))
+                .collect();
+            select.set_option_items(options);
+            select.set_value(Some(active_meta.locale.as_str()));
+        });
 
         let appearance_modified = self.preferences.appearance != defaults.appearance;
         total_modified += usize::from(appearance_modified);
@@ -639,12 +882,16 @@ impl GlobalSettingsState {
             visible(scene, row.restore_visibility, modified && available);
             update::<Switch>(scene, row.switch, |control| control.set_checked(checked));
             if let Some((id, mode)) = row.mode.zip(setting.mode) {
-                let mode = if available {
-                    mode[usize::from(checked)]
+                let mode_text = if available {
+                    if let Some(keys) = setting.preference.mode_keys() {
+                        i18n::t(keys[usize::from(checked)])
+                    } else {
+                        mode[usize::from(checked)].to_owned()
+                    }
                 } else {
-                    "不可用"
+                    i18n::t("settings.mode.unavailable")
                 };
-                label(scene, id, mode);
+                label(scene, id, &mode_text);
             }
         }
         let show_mcp_card = cfg!(all(unix, not(target_arch = "wasm32")))
@@ -682,10 +929,11 @@ impl GlobalSettingsState {
         }
         update::<Checkbox>(scene, ids.filter, |filter| {
             filter.set_checked(self.modified_only);
+            let count_str = total_modified.to_string();
             filter.set_label(if total_modified == 0 {
-                "仅已修改".into()
+                i18n::t("settings.filter.modified")
             } else {
-                format!("仅已修改（{total_modified}）")
+                i18n::t_args("settings.filter.modified_count", &[("count", &count_str)])
             });
         });
         update::<TreeView>(scene, ids.navigation, |tree| {
@@ -697,36 +945,36 @@ impl GlobalSettingsState {
             }
         });
         let heading = if !self.query.is_empty() {
-            "搜索结果"
+            i18n::t("settings.heading.search")
         } else if self.modified_only {
-            "已修改的设置"
+            i18n::t("settings.heading.modified")
         } else {
             self.category.title()
         };
-        label(scene, ids.heading, heading);
+        label(scene, ids.heading, &heading);
+        let visible_count_str = total_visible.to_string();
         let summary = if self.filtering() {
-            format!("{total_visible} 项设置")
+            i18n::t_args("settings.summary.count", &[("count", &visible_count_str)])
+        } else if self.category == Category::General {
+            i18n::t("settings.summary.general")
         } else if self.category == Category::Appearance {
-            "自定义编辑器的界面主题与视觉风格，更改立即生效。".into()
+            i18n::t("settings.summary.appearance")
         } else if self.category == Category::Render {
-            "控制此设备上编辑器的渲染方式。".into()
+            i18n::t("settings.summary.render")
         } else if self.category == Category::Mcp {
-            "配置本机 MCP 自动化服务、写入权限与 AI 客户端连接信息。".into()
+            i18n::t("settings.summary.mcp")
         } else {
-            "应用于此设备上的所有项目。".into()
+            i18n::t("settings.summary.default")
         };
         label(scene, ids.summary, &summary);
         visible(scene, ids.empty_visibility, total_visible == 0);
         if total_visible == 0 {
-            label(
-                scene,
-                ids.empty,
-                if self.query.is_empty() {
-                    "没有已修改的设置。"
-                } else {
-                    "未找到匹配的设置。"
-                },
-            );
+            let empty_text = if self.query.is_empty() {
+                i18n::t("settings.empty.modified")
+            } else {
+                i18n::t("settings.empty.search")
+            };
+            label(scene, ids.empty, &empty_text);
         }
         label(scene, ids.message, self.notice.as_str());
     }
@@ -787,7 +1035,9 @@ impl CellEditor {
     }
 
     pub(super) fn install_global_preferences(&mut self, preferences: GlobalPreferences) {
+        let resolved = i18n::set_locale(&preferences.language);
         self.global_settings.preferences = preferences;
+        self.global_settings.preferences.language = resolved;
         self.sync_blueprint_interaction_preferences();
     }
 
@@ -798,9 +1048,9 @@ impl CellEditor {
         state.modified_only = false;
         state.query.clear();
         state.notice = if state.restart_pending() {
-            "已保存 · 有更改将在重启后生效".into()
+            i18n::t("settings.notice.restart_pending")
         } else {
-            "更改自动保存".into()
+            i18n::t("settings.notice.autosave")
         };
 
         let ids = self.ids.global_settings;
@@ -842,6 +1092,17 @@ impl CellEditor {
             }
             (id, UiActionKind::ValueChanged, UiActionValue::Bool(checked)) if id == ids.filter => {
                 self.global_settings.modified_only = *checked;
+            }
+            (
+                id,
+                UiActionKind::SelectionChanged,
+                UiActionValue::Selection {
+                    key: Some(UiSelectionKey::Text(locale)),
+                    ..
+                },
+            ) if id == ids.language.control => {
+                self.change_global_language(locale, None);
+                return true;
             }
             (
                 id,
@@ -889,6 +1150,13 @@ impl CellEditor {
                             return true;
                         }
                     }
+                    if action.source == ids.language.restore {
+                        self.change_global_language(
+                            &GlobalPreferences::default().language,
+                            Some(ids.language.control),
+                        );
+                        return true;
+                    }
                     if action.source == ids.appearance.restore {
                         self.change_global_appearance(
                             GlobalPreferences::default().appearance,
@@ -927,6 +1195,50 @@ impl CellEditor {
         self.render_global_settings();
         self.reset_global_settings_scroll();
         true
+    }
+
+    fn change_global_language(&mut self, locale: &str, restored_control: Option<WidgetId>) {
+        let resolved = i18n::set_locale(locale);
+        let result = GlobalPreferences::load().and_then(|mut preferences| {
+            if preferences.language != resolved {
+                preferences.language = resolved.clone();
+                preferences.save()?;
+            }
+            Ok(preferences)
+        });
+        match result {
+            Ok(preferences) => {
+                self.install_global_preferences(preferences);
+                self.global_settings.notice = if self.global_settings.restart_pending() {
+                    i18n::t("settings.notice.restart_pending")
+                } else if restored_control.is_some() {
+                    i18n::t("settings.notice.restored")
+                } else {
+                    i18n::t("settings.notice.saved")
+                };
+                let focused_widget = if self.global_settings.modified_only
+                    && GlobalPreferences::default().language == resolved
+                {
+                    Some(self.ids.global_settings.filter)
+                } else {
+                    restored_control
+                };
+                if let Some(focused_widget) = focused_widget {
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .request_focus(focused_widget);
+                }
+            }
+            Err(error) => {
+                let err = error.to_string();
+                self.global_settings.notice =
+                    i18n::t_args("settings.notice.save_failed", &[("error", &err)]);
+            }
+        }
+        let ids = self.ids.global_settings;
+        ids.prepare_rows(self.declarative.runtime_mut().scene_mut());
+        self.render_global_settings();
     }
 
     fn apply_global_appearance_preference(&mut self, appearance: Appearance) {
@@ -1437,6 +1749,106 @@ mod tests {
                 appearance.theme().palette.canvas
             );
         }
+    }
+
+    #[test]
+    fn global_settings_general_category_sits_above_appearance_and_switches_language_live() {
+        let mut app = CellEditor::new();
+        app.present_global_settings(GlobalPreferences::default());
+        let ids = app.ids.global_settings;
+        app.runtime_mut().render(Vec2::new(1440.0, 900.0));
+
+        // 导航树中「常规」位于「外观」正上方
+        {
+            let scene = app.declarative.runtime().scene();
+            let root_keys: Vec<String> = scene
+                .with_widget(ids.navigation, |w| {
+                    w.as_any()
+                        .downcast_ref::<TreeView>()
+                        .unwrap()
+                        .roots()
+                        .iter()
+                        .map(|node| node.key.clone())
+                        .collect()
+                })
+                .unwrap();
+            let general_idx = root_keys.iter().position(|k| k == "general").unwrap();
+            let appearance_idx = root_keys.iter().position(|k| k == "appearance").unwrap();
+            assert_eq!(general_idx + 1, appearance_idx);
+
+            let selected_lang = scene
+                .with_widget(ids.language.control, |w| {
+                    w.as_any()
+                        .downcast_ref::<Select>()
+                        .unwrap()
+                        .value()
+                        .map(str::to_owned)
+                })
+                .unwrap();
+            assert_eq!(selected_lang.as_deref(), Some("zh-CN"));
+        }
+
+        // 切换到「常规」分类仅展示语言行，不展示外观行
+        assert!(app.handle_global_settings_action(
+            &UiAction::new(ids.navigation, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 1,
+                    key: Some(UiSelectionKey::Text("general".into())),
+                }
+            )
+        ));
+        assert_eq!(
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(ids.language.row, |w| w.visibility()),
+            Some(eui::WidgetVisibility::Visible)
+        );
+        assert_eq!(
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(ids.appearance.row, |w| w.visibility()),
+            Some(eui::WidgetVisibility::Collapsed)
+        );
+
+        // 切换到英文并验证界面词条立即切换
+        app.present_global_settings(GlobalPreferences {
+            language: "en-US".to_owned(),
+            ..GlobalPreferences::default()
+        });
+        assert!(app.handle_global_settings_action(
+            &UiAction::new(ids.navigation, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 1,
+                    key: Some(UiSelectionKey::Text("general".into())),
+                }
+            )
+        ));
+        assert_eq!(i18n::current_locale(), "en-US");
+        {
+            let scene = app.declarative.runtime().scene();
+            let heading = scene
+                .with_widget(ids.heading, |w| {
+                    w.as_any().downcast_ref::<Label>().unwrap().text().to_owned()
+                })
+                .unwrap();
+            let row_title = scene
+                .with_widget(ids.language.title, |w| {
+                    w.as_any().downcast_ref::<Label>().unwrap().text().to_owned()
+                })
+                .unwrap();
+            assert_eq!(heading, "General");
+            assert_eq!(row_title, "Language");
+            assert_eq!(
+                scene.with_widget(ids.language.restore_visibility, |w| w.visibility()),
+                Some(eui::WidgetVisibility::Visible)
+            );
+        }
+
+        // 恢复默认中文，避免影响其他单元测试
+        app.present_global_settings(GlobalPreferences::default());
+        assert_eq!(i18n::current_locale(), "zh-CN");
     }
 
     #[test]

@@ -163,6 +163,7 @@ impl RenderQuality {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub(crate) struct GlobalPreferences {
+    pub language: String,
     pub appearance: Appearance,
     pub native_accessibility: bool,
     pub show_status_fps: bool,
@@ -180,6 +181,7 @@ pub(crate) struct GlobalPreferences {
 impl Default for GlobalPreferences {
     fn default() -> Self {
         Self {
+            language: crate::i18n::DEFAULT_LOCALE.to_owned(),
             appearance: Appearance::Default,
             native_accessibility: true,
             show_status_fps: false,
@@ -493,6 +495,22 @@ mod tests {
         assert_ne!(default_theme.palette.canvas, light_theme.palette.canvas);
         assert_ne!(default_theme.palette.canvas, dark_theme.palette.canvas);
         assert_ne!(light_theme.palette.canvas, dark_theme.palette.canvas);
+    }
+
+    #[test]
+    fn language_defaults_to_zh_cn_and_round_trips() {
+        let store = cell_storage::MemoryStorage::default();
+        let fresh = GlobalPreferences::read(&store).unwrap();
+        assert_eq!(fresh.language, crate::i18n::DEFAULT_LOCALE);
+        assert_eq!(fresh.encode_overrides().unwrap(), "{}");
+
+        let english = GlobalPreferences {
+            language: crate::i18n::ENGLISH_LOCALE.to_owned(),
+            ..Default::default()
+        };
+        english.write(&store).unwrap();
+        let saved = GlobalPreferences::read(&store).unwrap();
+        assert_eq!(saved.language, "en-US");
     }
 
     #[test]

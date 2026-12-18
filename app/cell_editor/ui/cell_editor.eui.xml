@@ -263,6 +263,7 @@
             <Left size="166"><Frame class="ce-global-nav">
               <TreeView id="global-settings-navigation" class="ce-global-tree" compact="true">
                 <TreeNode key="all" label="常用设置" icon-ref="cell/navigation/list-view"/>
+                <TreeNode key="general" label="常规" icon-ref="cell/editor/settings"/>
                 <TreeNode key="appearance" label="外观" icon-ref="cell/widgets/color-picker"/>
                 <TreeNode key="editor" label="编辑器" expanded="true">
                   <TreeNode key="status" label="状态栏"/>
@@ -284,6 +285,33 @@
                     <VBox padding="0" spacing="10">
                       <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
                       <Label id="global-settings-empty" class="ce-global-caption"/>
+                    </VBox>
+                  </Visibility>
+                  <Visibility id="global-settings-language-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="14 8 14 0" spacing="10" slot-cross-align="stretch">
+                        <Visibility id="global-settings-language-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1" slot-cross-align="center">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-language-category-visible"><Label id="global-settings-language-category" class="ce-global-category" text="常规"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-language-title" class="ce-global-row-title" text="语言"/>
+                          </HBox>
+                          <Typography id="global-settings-language-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch" text="选择编辑器界面显示语言，支持通过外部语言包扩展更多语言，更改立即生效。"/>
+                          <Label id="global-settings-language-pack-info" class="ce-global-note" text=""/>
+                        </VBox>
+                        <HBox padding="0" spacing="7" slot-cross-align="center">
+                          <Visibility id="global-settings-language-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-language-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <Select slot-cross-align="center" id="global-settings-language" class="ce-global-select" value="zh-CN">
+                            <Option value="zh-CN" label="简体中文"/>
+                            <Option value="en-US" label="English"/>
+                          </Select>
+                        </HBox>
+                      </HBox>
                     </VBox>
                   </Visibility>
                   <Visibility id="global-settings-appearance-row" slot-cross-align="stretch">
@@ -418,10 +446,10 @@
                         </Visibility>
                         <VBox padding="0" spacing="4" slot-grow="1">
                           <HBox padding="0" spacing="8">
-                            <Visibility slot-cross-align="center" id="global-settings-render-quality-category-visible"><Label class="ce-global-category" text="渲染"/></Visibility>
-                            <Label slot-cross-align="center" class="ce-global-row-title" text="渲染质量"/>
+                            <Visibility slot-cross-align="center" id="global-settings-render-quality-category-visible"><Label id="global-settings-render-quality-category" class="ce-global-category" text="渲染"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-render-quality-title" class="ce-global-row-title" text="渲染质量"/>
                           </HBox>
-                          <Typography class="ce-global-description" variant="paragraph" slot-cross-align="stretch">控制此设备上编辑器视口与预览的整体渲染质量，默认为高。</Typography>
+                          <Typography id="global-settings-render-quality-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch">控制此设备上编辑器视口与预览的整体渲染质量，默认为高。</Typography>
                         </VBox>
                         <HBox padding="0" spacing="7">
                           <Visibility id="global-settings-render-quality-restore-visible" state="collapsed" slot-cross-align="center">

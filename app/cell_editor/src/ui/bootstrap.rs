@@ -118,6 +118,7 @@ impl CellEditor {
         let preferences = crate::global_preferences::GlobalPreferences::load()
             .inspect_err(|error| log::warn!("无法读取编辑器偏好：{error}"))
             .unwrap_or_default();
+        crate::i18n::set_locale(&preferences.language);
         let theme = preferences.appearance.theme();
         let shell_layout = if platform.kind == eui_winit::PlatformKind::Web {
             LAYOUT_XML.to_owned()

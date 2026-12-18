@@ -7,7 +7,6 @@ use eui::{
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use crate::theme::srgb;
 use crate::{ActivityBar, SideBarHost};
 
 pub struct WorkspacePane {
@@ -564,7 +563,7 @@ impl Widget for EditorWorkspaceShell {
                     self.bounds.min.y + self.style.menu_height,
                 ),
             ),
-            Some(srgb(21, 21, 21)),
+            Some(self.style.chrome_background),
             None,
         );
         if splitter_size > 0.0 {
@@ -578,9 +577,9 @@ impl Widget for EditorWorkspaceShell {
             renderer.draw_rect(self.side_splitter_bounds, Some(splitter_color), None);
             let center = (self.side_splitter_bounds.min + self.side_splitter_bounds.max) * 0.5;
             let handle_color = if self.sidebar_drag.is_some() || self.side_splitter_hovered {
-                Color32::from_rgba_unmultiplied(220, 235, 248, 210)
+                self.style.text.with_alpha(210)
             } else {
-                Color32::from_rgba_unmultiplied(140, 150, 172, 170)
+                self.style.muted_text.with_alpha(170)
             };
             for offset in [-4.5, 0.0, 4.5] {
                 renderer.draw_circle(

@@ -869,3 +869,32 @@ fn inline_editor_tracks_row_moves_on_expand_set_rows_and_scroll() {
         "scrolling must shift inline editor by -scroll_offset: {y_after_set_rows} -> {y_after_scroll}"
     );
 }
+
+#[test]
+fn color_only_theme_switch_is_paint_only_while_metric_change_triggers_layout() {
+    use crate::{Theme, Widget, WidgetInvalidation};
+    let (mut ui, mut input) = mount((1..=6).map(|n| member(n, "row")).collect());
+    update(&mut ui, &mut input);
+    assert_eq!(grid(&ui).invalidation(), WidgetInvalidation::Clean);
+
+    // 仅颜色变化（Dark -> Light，尺寸度量一致）只应触发 Paint，不得触发 Layout。
+    change_grid(&mut ui, |g| {
+        g.apply_theme(&Theme::light());
+    });
+    assert_eq!(grid(&ui).invalidation(), WidgetInvalidation::Paint);
+    update(&mut ui, &mut input);
+
+    // 重复应用同一主题不得产生任何失效。
+    change_grid(&mut ui, |g| {
+        g.apply_theme(&Theme::light());
+    });
+    assert_eq!(grid(&ui).invalidation(), WidgetInvalidation::Clean);
+
+    // 改变行高度量必须触发 Layout。
+    let mut taller = Theme::light();
+    taller.metrics.control_height_compact += 4.0;
+    change_grid(&mut ui, |g| {
+        g.apply_theme(&taller);
+    });
+    assert_eq!(grid(&ui).invalidation(), WidgetInvalidation::Layout);
+}

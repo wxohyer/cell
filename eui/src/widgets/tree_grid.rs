@@ -917,19 +917,35 @@ impl Widget for TreeGrid {
             self.request_paint();
         }
         if self.theme_managed {
-            let anchor = self.scroll_anchor();
-            self.style = TreeGridStyle::from_theme(theme).normalized();
-            self.hover = None;
-            self.hovered_divider = None;
-            self.press = None;
-            if let Some((id, inset)) = anchor
-                && let Some(position) = self.rows.position(id)
-            {
-                let row_height = self.style.row_height;
-                self.offset = position as f32 * row_height + inset.min(row_height - 1.0);
+            let next = TreeGridStyle::from_theme(theme).normalized();
+            if next == self.style {
+                return;
             }
-            self.set_scroll_offset(self.offset);
-            self.invalidation = WidgetInvalidation::Layout;
+            let layout_changed = next.row_height != self.style.row_height
+                || next.header_height != self.style.header_height
+                || next.indent != self.style.indent
+                || next.cell_padding != self.style.cell_padding
+                || next.font_size != self.style.font_size
+                || next.font_role != self.style.font_role
+                || next.header_weight != self.style.header_weight;
+            if layout_changed {
+                let anchor = self.scroll_anchor();
+                self.style = next;
+                self.hover = None;
+                self.hovered_divider = None;
+                self.press = None;
+                if let Some((id, inset)) = anchor
+                    && let Some(position) = self.rows.position(id)
+                {
+                    let row_height = self.style.row_height;
+                    self.offset = position as f32 * row_height + inset.min(row_height - 1.0);
+                }
+                self.set_scroll_offset(self.offset);
+                self.invalidation = WidgetInvalidation::Layout;
+            } else {
+                self.style = next;
+                self.request_paint();
+            }
         }
     }
 

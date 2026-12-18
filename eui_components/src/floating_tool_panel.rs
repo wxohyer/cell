@@ -159,6 +159,7 @@ pub struct FloatingToolPanel {
     background: Color32,
     edge: Option<Color32>,
     grip: Color32,
+    shadow: Color32,
 }
 impl FloatingToolPanel {
     pub fn new(body: WidgetRef) -> Self {
@@ -181,6 +182,7 @@ impl FloatingToolPanel {
             background: theme.palette.surface,
             edge: Some(theme.palette.border),
             grip: theme.palette.muted,
+            shadow: Color32::from_rgba_unmultiplied(0, 0, 0, 62),
         }
     }
     pub fn snapshot(&self) -> FloatingToolPanelState {
@@ -402,7 +404,7 @@ impl Widget for FloatingToolPanel {
                     offset: Vec2::new(0., 3.),
                     spread: 0.,
                     blur: 10.,
-                    color: Color32::from_rgba_unmultiplied(0, 0, 0, 62),
+                    color: self.shadow,
                 }),
             );
         } else {
@@ -456,10 +458,24 @@ impl Widget for FloatingToolPanel {
         }
     }
     fn apply_theme(&mut self, theme: &Theme) {
-        self.background = theme.palette.surface;
-        self.edge = (theme.mode == eui::ThemeMode::Dark).then_some(theme.palette.border);
-        self.grip = theme.palette.muted;
-        self.dirty = true;
+        let background = theme.palette.surface;
+        let edge = (theme.mode == eui::ThemeMode::Dark).then_some(theme.palette.border);
+        let grip = theme.palette.muted;
+        let shadow = match theme.mode {
+            eui::ThemeMode::Dark => Color32::from_rgba_unmultiplied(0, 0, 0, 62),
+            eui::ThemeMode::Light => Color32::from_rgba_unmultiplied(0, 0, 0, 28),
+        };
+        if self.background != background
+            || self.edge != edge
+            || self.grip != grip
+            || self.shadow != shadow
+        {
+            self.background = background;
+            self.edge = edge;
+            self.grip = grip;
+            self.shadow = shadow;
+            self.dirty = true;
+        }
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() != UiEventPhase::Target {

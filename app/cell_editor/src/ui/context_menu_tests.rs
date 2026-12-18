@@ -459,13 +459,13 @@ fn project_menu_imports_glb_through_unified_picker() {
 fn project_menu_requires_explicit_raw_fx_bindings_before_import() {
     use eui::{Select, UiAction};
     let (temp, mut editor, ui) = fixture(ProjectAssetTemplate::Ui);
-    let texture_path = temp.path().join("alias-source.png");
-    std::fs::write(
-        &texture_path,
-        include_bytes!("../../fixtures/import-checker.png"),
-    ).unwrap();
-    editor.package_picker.select_import_files_for_test(vec![texture_path]);
-    import_from_project_menu(&mut editor, ui);
+    // Loose PNGs are Image resources, which are not Effect Texture descriptors.
+    // Go through the real GLB import to create the correct resource kind.
+    let texture = editor.project_controller.scene_import_glb(
+        crate::ui::scene_tests::particle_acceptance_tests::checker_glb(),
+        "alias-source.glb".into(),
+    );
+    settle(&mut editor, Some(texture));
     let before = editor.project_controller.current_catalog_for_test().unwrap();
     assert!(before.assets.values().any(|a| a.kind == db::AssetKind::Texture));
 

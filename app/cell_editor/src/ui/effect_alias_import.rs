@@ -97,8 +97,13 @@ impl CellEditor {
             .find(|(_, required)| !options.iter().any(|(kind, _, _)| kind == required))
         {
             return crate::scene_ui::warning(format!(
-                "别名 {alias} 没有可绑定的{}。请先导入相应资源，或使用含依赖的 .cellpack。",
+                "别名 {alias} 没有可绑定的{}。{}，或使用含依赖的 .cellpack。",
                 kind_label(kind),
+                if *kind == db::AssetKind::Texture {
+                    "请先导入含贴图的 GLB（普通图片不是特效纹理）"
+                } else {
+                    "请先导入模型"
+                },
             ));
         }
         self.effect_alias_import = Some(EffectAliasImport {

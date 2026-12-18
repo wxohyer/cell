@@ -227,7 +227,7 @@ GPU 完成时间或稳定帧率。对比 0.1 补偿与 0.3 dilation 时保持模
    overlay 作为窄组合能力；正式模块不依赖 Arena。补多实例、非均匀变换和多视图回归。
 4. Scene 接入经 Domain Adapter 与 ProjectSession Command。GUI、Agent、CLI 共享
    导入/实例化能力；连续变换使用 Draft，确认一次事务，取消不改作品历史，并测冲突和保存重开。
-   具体边界遵守[输入与作品权威契约](../../../docs/architecture/constitution.md)。
+   具体边界遵守[输入与作品权威契约](../../../docs/architecture/architecture-contract.md)。
 5. 单独立项透明 Mesh / Gaussian 相交方案，比较共同分片排序、透明层、OIT 与沿光线
    积分的误差和成本；SH3、光照响应与阴影也各自给出数据前提和验收，不用现有不透明遮挡结论代替。
 

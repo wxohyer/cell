@@ -3,13 +3,13 @@ name: domain-memory-persistence
 trigger: model_decision
 description: >-
   项目内存权威、四态持久承诺（Draft/Accepted/RecoverySynced/Saved）、异步落盘队列、保存、关闭、
-  崩溃恢复与对象回收专项领域法。仅在修改 ProjectSession、db、保存/关闭流程、Undo/Redo 历史、
+  崩溃恢复与对象回收专项架构契约。仅在修改 ProjectSession、db、保存/关闭流程、Undo/Redo 历史、
   写后回显、冷重开恢复或段整理/GC 时读取。
 ---
 
-# 领域法：项目内存权威、异步持久化与可靠恢复
+# 专项架构契约：项目内存权威、异步持久化与可靠恢复
 
-> 上位法：[最高架构宪法](../../docs/architecture/constitution.md)（公理 4、公理 8） · 现行工程存储实现：[文档分区存储设计](../../docs/architecture/document-scoped-project-storage.md) 与 [格式基线](../../docs/architecture/format-baseline.md)。
+> 顶层契约：[Cell 顶层架构契约](../../docs/architecture/architecture-contract.md)（原则 4、原则 8） · 现行工程存储实现：[文档分区存储设计](../../docs/architecture/document-scoped-project-storage.md) 与 [格式基线](../../docs/architecture/format-baseline.md)。
 
 ## 1. 内存唯一权威与四态承诺
 

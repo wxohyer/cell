@@ -11,11 +11,11 @@
 
 对应决策见[ADR-0008：存储与资源语义分层](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0008-storage-resource-separation.md)。
 
-所有存储相关工作还必须遵守[存储与具体类型解耦契约](constitution.md)。
+所有存储相关工作还必须遵守[存储与具体类型解耦契约](architecture-contract.md)。
 约束覆盖 Adapter、增量、预算、历史、恢复、缓存索引与回收，不仅是本字节存储层；
 符合既有扩展协议的新节点不得要求修改这些机制，节点语义校验仍归所属领域。
 
-[项目内存权威、异步持久化与可靠恢复契约](constitution.md)进一步
+[项目内存权威、异步持久化与可靠恢复契约](architecture-contract.md)进一步
 约束运行链路：界面读取已接受内存状态，后台消费冻结版本；正常成功写入不默认完整
 回读。必须以后端可靠写入和原子发布保证替代相应检查，并验证故障行为；提交元数据、
 未知结果恢复与不可信对象读取按明确目的保留。回读不等于断电耐久保证。
@@ -70,7 +70,7 @@ IndexedDB 权威 stamp 与 OPFS stamp 一致时从 OPFS 做真实范围读取；
 
 ## 与其它模块的关系
 
-作品 I/O 必须遵守[Editor 权威契约](constitution.md)。编辑器经
+作品 I/O 必须遵守[Editor 权威契约](architecture-contract.md)。编辑器经
 ProjectStoreProvider / ProjectSessionPort 调用；Project/db 再使用 Storage / AsyncStorage。
 Host 可读取用户选择的外部导入源并提供有界 bytes / source handle，但不能因此直接改项目文件。
 个人偏好和可重建缓存走各自端口，禁止藏入作者正文、独立 Undo 或另一套恢复权威。

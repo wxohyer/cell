@@ -1,7 +1,7 @@
 # cell_storage
 
-存储实现及调用方遵守[存储与具体类型解耦契约](../docs/architecture/constitution.md)
-和[项目内存权威、异步持久化与可靠恢复契约](../docs/architecture/constitution.md)。
+存储实现及调用方遵守[存储与具体类型解耦契约](../docs/architecture/architecture-contract.md)
+和[项目内存权威、异步持久化与可靠恢复契约](../docs/architecture/architecture-contract.md)。
 后端须明确可靠写入、原子性及失败保证，正常新对象写入不以完整回读为默认确认；
 取消现有回读须先核对其职责和替代保证，并完成对应故障验收。
 

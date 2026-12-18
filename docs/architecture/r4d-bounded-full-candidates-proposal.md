@@ -24,7 +24,7 @@ Blueprint 节点、连线和受限属性仍走原增量 producer，不切换成�
 P4 生产页或容量、P5 实际删除、GUI/属性面板/渲染与 Preview 优化。
 `normal_project_ready` 不能因新增 effect 或 descriptor 改为 true。
 
-[输入与作品权威契约](constitution.md)继续适用：GUI/Agent/CLI
+[输入与作品权威契约](architecture-contract.md)继续适用：GUI/Agent/CLI
 共享 Command；连续交互仅更新 Draft，确认一次事务；Editor 不另建历史或持久化入口。
 [实施拆分](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/r4d-full-candidate-plan.md)明确可先行的只读工作和批准门。
 

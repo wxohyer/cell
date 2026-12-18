@@ -151,7 +151,7 @@ UI 字号/宽度仍可能使祖先和兄弟重新布局：< 1 ms 覆盖属性安
 
 ## 3. 保持不变的合同
 
-遵守[输入、命令与作品权威契约](constitution.md)：
+遵守[输入、命令与作品权威契约](architecture-contract.md)：
 
 1. 人机输入形成设备无关意图；GUI、Agent、CLI 最终调用同一 Project Command。
 2. Draft Update 不改作品 revision、dirty 或 History；确认一次事务，取消不写作品。

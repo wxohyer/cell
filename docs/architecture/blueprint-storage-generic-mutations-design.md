@@ -2,10 +2,10 @@
 
 状态：2026-11-01 G1a/G1b 已完成限定 Native 交付门，含真实未预置 SDK、通用公共字段、原预算回归、实际 GUI／guest 运行、保存及新 OS PID 冷开。证据见[阶段验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-g1-2026-11-01/README.md)。设计基线为`1160f2608e2222b73179ef1099caefb5ddb46eef` / file-storage加当时未提交Pin身份候选；历史专项收据保留。该结论不关闭后续结构局部化、S2、S3、S4或600／700长历史门。
 
-必须遵守当前AGENTS、[存储与具体类型解耦契约](constitution.md)及[输入、命令与作品权威契约](constitution.md)。r6b 的 allocator/正确性收据不证明该新契约合规；不能再把 Float/FormatText、54 个 Host、org.cell.plot 或某个函数名作为存储费用成立前提。
+必须遵守当前AGENTS、[存储与具体类型解耦契约](architecture-contract.md)及[输入、命令与作品权威契约](architecture-contract.md)。r6b 的 allocator/正确性收据不证明该新契约合规；不能再把 Float/FormatText、54 个 Host、org.cell.plot 或某个函数名作为存储费用成立前提。
 
 本文补充[700节点总体设计](blueprint-storage-700-design.md)，并遵守
-[内存权威与可靠恢复契约](constitution.md)。2026-11-01修订后的
+[内存权威与可靠恢复契约](architecture-contract.md)。2026-11-01修订后的
 [实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-implementation-plan.md)按输入门推进：
 G1b稳定后接续S2公共字段回显；G2–G4继续结构局部化；S3-P可提前审查和验证发布协议，
 S3-D在通用记录与提交合同稳定后实现页/恢复。实施证据进入[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-progress.md)。

@@ -135,7 +135,7 @@ cargo check --locked -p ui_editor_frontend --target wasm32-unknown-unknown
 
 作品能力修改需验证 GUI/无窗口命令等价、草稿确认/取消、冲突及保存重开；
 编译、单测和实际 Native/Web 验收分别记录。
-边界见[统一契约](../../docs/architecture/constitution.md)，
+边界见[统一契约](../../docs/architecture/architecture-contract.md)，
 字段/格式见[作者领域](../../editor/ui/README.md)，
 公式见[MathFormula](../../eui/docs/math-formula-implementation.md)，
 局部同步见[P1 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p1-progress.md)，

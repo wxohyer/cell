@@ -2,13 +2,13 @@
 name: domain-courseware
 trigger: model_decision
 description: >-
-  课件、交互演示作品与示例工程制作的强制专门法。凡是制作、修改、验收任何课件或演示工程，
+  课件、交互演示作品与示例工程制作的强制专项架构契约。凡是制作、修改、验收任何课件或演示工程，
   或评估课件所需的引擎/蓝图能力缺口时必须读取；纯底层基础设施日常维护无需读取。
 ---
 
-# 领域法：课件制作与引擎边界
+# 专项架构契约：课件制作与引擎边界
 
-> 上位法：[最高架构宪法](../../docs/architecture/constitution.md)（公理 6）。
+> 顶层契约：[Cell 顶层架构契约](../../docs/architecture/architecture-contract.md)（原则 6）。
 
 ## 1. 最高红线：零硬编码，严禁为课件改引擎
 

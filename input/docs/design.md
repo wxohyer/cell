@@ -8,7 +8,7 @@
 
 统一 Input 是职责边界，不是让 input crate 包含全部编辑器交互。EUI 路由与窄编辑器输入适配
 承接通用命中/捕获和复杂手势解释，再向上层提供设备无关意图；归一化键鼠事件不是该意图接口。
-输入适配不执行作品事务。完整合同见[Editor 输入、命令与作品权威](../../docs/architecture/constitution.md)。
+输入适配不执行作品事务。完整合同见[Editor 输入、命令与作品权威](../../docs/architecture/architecture-contract.md)。
 
 设计只借鉴 UE Enhanced Input 的四类概念：
 

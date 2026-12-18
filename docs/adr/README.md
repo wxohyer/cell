@@ -28,7 +28,7 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 
 ## 已采纳决策
 
-当前格式与强制开发契约从[架构导航](../architecture/README.md)和[最高架构宪法](../architecture/constitution.md)进入，不用旧 ADR 的版本号推断现行 codec。早期 `ADR-0001` 至 `ADR-0054` 原文已移出工作树归档（链接指向清理前固定快照 `cbc8b55fb8d1`）；后续涉及修改最高宪法的重大长期决策继续在此新增。
+当前格式与强制开发契约从[架构导航](../architecture/README.md)和[顶层架构契约](../architecture/architecture-contract.md)进入，不用旧 ADR 的版本号推断现行 codec。早期 `ADR-0001` 至 `ADR-0054` 原文已移出工作树归档（链接指向清理前固定快照 `cbc8b55fb8d1`）；后续涉及修订顶层架构契约的重大长期决策继续在此新增。
 
 - [ADR-0054：属性 Pin 的确认身份与同值求值](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0054-confirmed-property-pin-birth.md)
 

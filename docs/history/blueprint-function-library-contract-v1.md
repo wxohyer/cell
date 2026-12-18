@@ -1,6 +1,6 @@
 # 蓝图函数库 M0 契约 v1
 
-> **历史归档契约。** 本文已迁入历史归档供设计追溯与旧基线对照，不作为当前现行接口或工程格式依据。现行最高准则见[最高架构宪法](../architecture/constitution.md)及 `.agents/rules/` 下的按需领域法。
+> **历史归档契约。** 本文已迁入历史归档供设计追溯与旧基线对照，不作为当前现行接口或工程格式依据。现行核心约束见[顶层架构契约](../architecture/architecture-contract.md)及 `.agents/rules/` 下的专项架构契约。
 
 > 状态：M0 标量契约，2026-10-11；M1 已实现纯描述、SDK、标签宏与受控运行调用。
 > M2/M2A 已实现标量双宿主及项目闭环；M3A 数值、M3B Runtime 与 M3C buffer 双宿主已实现；Bytes App/GUI 继续 M3D。

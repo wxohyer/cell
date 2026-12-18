@@ -1,6 +1,6 @@
 # 大文档 P0 冻结合同
 
-> **历史归档契约。** 本文已迁入历史归档供设计追溯与旧基线对照，不作为当前现行接口或工程格式依据。现行最高准则见[最高架构宪法](../architecture/constitution.md)及 `.agents/rules/` 下的按需领域法。
+> **历史归档契约。** 本文已迁入历史归档供设计追溯与旧基线对照，不作为当前现行接口或工程格式依据。现行核心约束见[顶层架构契约](../architecture/architecture-contract.md)及 `.agents/rules/` 下的专项架构契约。
 
 > **历史阶段合同。** 保留用户授权与当时的 P0–P6 冻结边界，不用于判断当前工程的
 > 版本、历史上限或迁移支持。现行入口见[文档分区存储](../architecture/document-scoped-project-storage.md)和

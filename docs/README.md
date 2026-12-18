@@ -18,7 +18,7 @@
 ## 架构与实现
 
 - [架构导航](architecture/README.md)：分层、项目格式、输入、运行与渲染。
-- [最高架构宪法](architecture/constitution.md)定义跨模块恒久公理与海关豁免权；专项领域法位于 `.agents/rules/`（按需触发），各子系统局部规则位于对应目录 `AGENTS.md`。
+- [顶层架构契约](architecture/architecture-contract.md)定义跨模块核心原则与模块内局部隔离规范；跨模块专项契约位于 `.agents/rules/`（按需触发），各子系统边界规范位于对应目录 `AGENTS.md`。
 - [架构决策记录](adr/README.md)说明为什么做出决策；[历史索引](history/README.md)提供旧方案、阶段记录和证据的查找入口。
 
 | 模块 | 入口 |

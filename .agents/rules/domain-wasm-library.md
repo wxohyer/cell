@@ -2,14 +2,14 @@
 name: domain-wasm-library
 trigger: model_decision
 description: >-
-  蓝图外部函数库（.cellfn）、SDK 过程宏、精确实现绑定、受限 Core Wasm Profile 与有状态对象扩展专项领域法。
+  蓝图外部函数库（.cellfn）、SDK 过程宏、精确实现绑定、受限 Core Wasm Profile 与有状态对象扩展专项架构契约。
   仅在开发或修改 blueprint_function*、函数包导入/校验/打包、LibraryCall 编译、Player/Worker Wasm 执行器
   或跨语言节点扩展协议时读取。
 ---
 
-# 领域法：蓝图函数库与跨语言 Wasm 扩展
+# 专项架构契约：蓝图函数库与跨语言 Wasm 扩展
 
-> 上位法：[最高架构宪法](../../docs/architecture/constitution.md)（公理 5、公理 7） · 结构 Schema：[blueprint-function-library-v1.schema.json](../../docs/architecture/schemas/blueprint-function-library-v1.schema.json) · 详规与历史阶段向量：[标量与 Buffer 契约 v1](../../docs/history/blueprint-function-library-contract-v1.md) · [对象与跨语言 Wasm 提案](../../docs/history/blueprint-object-wasm-contract-proposal.md)。
+> 顶层契约：[Cell 顶层架构契约](../../docs/architecture/architecture-contract.md)（原则 5、原则 7） · 结构 Schema：[blueprint-function-library-v1.schema.json](../../docs/architecture/schemas/blueprint-function-library-v1.schema.json) · 详规与历史阶段向量：[标量与 Buffer 契约 v1](../../docs/history/blueprint-function-library-contract-v1.md) · [对象与跨语言 Wasm 提案](../../docs/history/blueprint-object-wasm-contract-proposal.md)。
 
 ## 1. 零执行静态发现与身份稳定
 

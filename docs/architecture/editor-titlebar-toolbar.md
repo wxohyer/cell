@@ -128,7 +128,7 @@ SceneRun owner
 
 ## 4. 能力门禁与属性编辑
 
-遵守[输入、Command 与作品权威契约](constitution.md)及
+遵守[输入、Command 与作品权威契约](architecture-contract.md)及
 [Scene Inspector 稳定性](../../app/cell_editor/docs/scene-inspector-stability.md)。
 
 | 状态 | 规则 |

@@ -1,7 +1,7 @@
 # 模块边界
 
 所有 Editor 的 Input、Command、Draft、Project/Document 和 Storage 边界以
-[强制契约](constitution.md)为准。以下模块职责不授予任何作品写入旁路。
+[强制契约](architecture-contract.md)为准。以下模块职责不授予任何作品写入旁路。
 
 ## 正式模块
 

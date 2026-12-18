@@ -110,7 +110,7 @@ bench 阶段又执行了一次。**这是 CPU allocator 回归的实际执行证
 ## 4. 未来 history 的最低生命周期合同
 
 本节为**未实现的设计约束**，不引入同名 Rust API，不要求 RT4 为采用该参考而新增 ReSTIR。
-延续[输入与作品权威契约](constitution.md)：Project Command 决定作品变更；
+延续[输入与作品权威契约](architecture-contract.md)：Project Command 决定作品变更；
 renderer 仅消费授权冻结快照。history 是可丢弃派生缓存，不保存作者正文、Undo 或第二份 Revision。
 
 ### 两个条件同时满足才能回收

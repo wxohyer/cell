@@ -110,4 +110,4 @@
 2. **首版优先效果级编排与可见结果**：全局参数、单发射器参数、发射控制、Timeline；寿命曲线保留在发射器模块，任意路径与逐粒子 VM 不进首版。
 3. **接受标准为编辑器 + 至少一个发布宿主真实可见**；Native/Web 都要明确支持边界。首个样例用点火，再推广到烟雾、气流，不按效果类别重复造节点。
 
-相关契约：[输入、Command 与作品权威](constitution.md) · [项目内存与持久化](constitution.md) · [Blueprint Timeline](blueprint-timeline.md) · [特效渲染边界](../../render/docs/courseware-effects.md)。
+相关契约：[输入、Command 与作品权威](architecture-contract.md) · [项目内存与持久化](architecture-contract.md) · [Blueprint Timeline](blueprint-timeline.md) · [特效渲染边界](../../render/docs/courseware-effects.md)。

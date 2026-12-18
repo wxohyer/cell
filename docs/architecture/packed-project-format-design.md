@@ -52,4 +52,4 @@
 | 整理与回收 | 存活根包含精确 Saved、最新已提交作者状态、历史两侧、命令结果、checkpoint、必要 WAL、未决发布和活跃读者。以新包及索引建立完整可读代，核实源代并原子换根。所有旧代读者释放后才删除旧包。需为复制期间的临时空间设上限，空间不足则延后整理。 |
 | 异常 | 提交点之前的孤立对象和未提交尾帧可在恢复确认后整理。已提交帧缺失、摘要不符、索引越界或写结果未知必须显式处理。只有能重建到同一最新已承诺状态才允许可写，不能靠退回旧发布掩盖数据损失。 |
 
-Project Core 持有权威状态，领域 Adapter 解释领域数据，Storage Port 处理字节与原子操作。独立运行的 `.cellapp` 继续只交付运行所需材料。相关约束见[作者状态与恢复](constitution.md)、[输入与作品命令](constitution.md)及[存储与具体类型解耦](constitution.md)。
+Project Core 持有权威状态，领域 Adapter 解释领域数据，Storage Port 处理字节与原子操作。独立运行的 `.cellapp` 继续只交付运行所需材料。相关约束见[作者状态与恢复](architecture-contract.md)、[输入与作品命令](architecture-contract.md)及[存储与具体类型解耦](architecture-contract.md)。

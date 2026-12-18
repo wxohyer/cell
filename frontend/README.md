@@ -29,7 +29,7 @@
 - **共享 UI**由 EUI 和 `eui_components` 提供；领域规则不下放到通用 Widget。
 
 四类 Inspector 的字段入口、行挂载和回显路径见[属性投影](../docs/architecture/editor-projection-invalidation.md)。
-强制约束见[输入、命令与作品权威契约](../docs/architecture/constitution.md)。
+强制约束见[输入、命令与作品权威契约](../docs/architecture/architecture-contract.md)。
 
 ## 目录内的直接依赖
 

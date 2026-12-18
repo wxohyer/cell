@@ -163,7 +163,7 @@ Scene 统一负责浮层次序、命中、关闭与焦点；应用消费 Action 
 - [`eui_winit`](../../eui_winit/README.md) 和应用 Host 接入窗口、输入、IME、剪贴板、
   辅助功能、GPU、刷新与外部资源；EUI 不持有平台窗口或 GPU 纹理。
 - 应用拥有领域模型、权限、ProjectSession、保存和历史；作品编辑遵守
-  [输入、命令与作品权威契约](../../docs/architecture/constitution.md)。
+  [输入、命令与作品权威契约](../../docs/architecture/architecture-contract.md)。
 - 自定义标签通过 WidgetFactoryRegistry 注册工厂、Descriptor，按需显式提供绑定、样式和
   布局适配；自定义容器经 WidgetBuildContext 构建子树，不绕开身份、绑定与命令索引。
 

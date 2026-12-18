@@ -2,7 +2,7 @@
 
 > **Reference 代历史方案。** 保留用户批准、设计理由和阶段证据；下文的 P2–P6 排程、容量
 > 与旧格式不是当前承诺。当前工程从[文档分区设计](document-scoped-project-storage.md)与
-> [格式基线](format-baseline.md)入手；长期作者/恢复边界见[强制契约](constitution.md)。
+> [格式基线](format-baseline.md)入手；长期作者/恢复边界见[强制契约](architecture-contract.md)。
 
 > 2026-10-30：用户认可当前新格式 600～700 节点 Blueprint 优先交付，接续以
 > [具体设计](blueprint-storage-700-design.md)和
@@ -24,7 +24,7 @@ P0/P1 与此前独立提交的事实保留。旧方案可从 Git 历史追溯。
 依据：[本次审查记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p6-design-review-2026-10-26.md)、
 [修订实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)、
 [单一格式决策](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0035-single-project-format-baseline.md)和
-[输入、Command 与作品权威契约](constitution.md)。
+[输入、Command 与作品权威契约](architecture-contract.md)。
 用户已取消旧项目格式兼容。批准的 canonical / Saved 合同见
 [ADR-0036](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0036-canonical-author-documents-and-staged-persistence.md)；实现状态仍由阶段证据决定。
 

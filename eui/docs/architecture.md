@@ -167,7 +167,7 @@ fallback、Cell 内置 fallback 的顺序解析。公开注册 API 返回 `FontL
 
 EUI 的通用 Inspector 不拥有领域对象或项目历史。作品宿主将连续编辑保留在临时 Draft，
 确认后执行正式 Project Command；UiAction 和 ViewModel 同步不构成作品提交。
-完整边界见[输入、命令与作品权威合同](../../docs/architecture/constitution.md)。
+完整边界见[输入、命令与作品权威合同](../../docs/architecture/architecture-contract.md)。
 
 文本命中、光标、选择和输入法位置的共享几何见 [文本编辑与排版几何](text-editing.md)。
 

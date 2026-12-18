@@ -318,7 +318,7 @@ operation mapper。新入口读取当前 accepted author document，保留调用
 - [渐进场景读取](docs/progressive-scene-loading.md)
 - [共享 CPU 资源](docs/shared-cpu-resources.md)
 - [轻量 Scene、Prefab 与 3D 资源架构](../../docs/architecture/scene-document-system.md)
-- [输入、命令与作品权威契约](../../docs/architecture/constitution.md)
+- [输入、命令与作品权威契约](../../docs/architecture/architecture-contract.md)
 
 ```bash
 cargo test --locked -p scene_editor

@@ -42,4 +42,4 @@ Model / Material 的 `ShadingSettings`、工作室灯组和 `StudioEnvironment` 
 可能改变贴图需求。两者都不推进动画、重置播放位置或建立独立作者状态。
 
 相关：[显示策略](../../../render/docs/view-policies.md)、[方向光阴影](../../../render/docs/directional-shadows.md)、
-[渐进场景显示](progressive-scene-display.md)和[输入与作品权威](../../../docs/architecture/constitution.md)。
+[渐进场景显示](progressive-scene-display.md)和[输入与作品权威](../../../docs/architecture/architecture-contract.md)。

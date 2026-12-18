@@ -13,7 +13,7 @@
 
 ## 已归档的早期契约与阶段合同
 
-以下原有契约原稿已由[最高架构宪法](../architecture/constitution.md)及 `.agents/rules/` 下的专项领域法提纯替代，封存于此供演进追溯、测试向量核对与旧代设计对照：
+以下原有契约原稿已由[顶层架构契约](../architecture/architecture-contract.md)及 `.agents/rules/` 下的跨模块专项契约提纯替代，归档于此供演进追溯、测试向量核对与旧代设计对照：
 
 - **原三大通用契约原稿**：[输入、命令与作品权威契约](editor-interaction-command-contract.md) · [项目内存权威、异步持久化与可靠恢复契约](project-memory-persistence-contract.md) · [存储与具体类型解耦契约](storage-type-independence-contract.md)
 - **函数库与跨语言 Wasm 详规及提案**：[蓝图函数库 M0–M3 契约 v1](blueprint-function-library-contract-v1.md) · [蓝图对象与跨语言 Wasm 契约提案](blueprint-object-wasm-contract-proposal.md)

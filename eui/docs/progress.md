@@ -136,7 +136,7 @@ Auto 保持普通；`P=0/S=30` 仍显示 30% 成功段。
 UI 作者、发布与运行通过 `cell_ui_eui` 共用 EUI 注册表与解析器，Progress 无需单独 DTO、
 作品 schema 或专用 Actor 写入协议。Actor/宿主可投影已接受的数值；修改作者 `value`、样式
 或配置仍须走现有 Project Command。Widget setter 和 ViewModel 同步不拥有持久写入、
-Undo/Redo、Revision 或恢复权威，遵守[输入、命令与作品权威契约](../../docs/architecture/constitution.md)。
+Undo/Redo、Revision 或恢复权威，遵守[输入、命令与作品权威契约](../../docs/architecture/architecture-contract.md)。
 使用新增配置的作品应配套使用包含本次 EUI 实现的 Editor 和运行器；旧版本对这些新增
 属性的解析与显示不在本轮兼容承诺内。既有范围值 API 和旧属性继续沿原入口使用。
 

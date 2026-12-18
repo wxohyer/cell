@@ -193,7 +193,7 @@ RGBE／EXR 解码为有预算的线性浮点输入；正式 HDR 环境与烘焙�
 
 新增材质参数、纹理绑定、渲染配方和烘焙应用的稳定语义操作。连续编辑走 Input 意图 → Draft →
 一次 Project Command／Transaction，取消不改作者状态；保留完整身份、读取基线、权限与迟到回执。
-具体合同见[输入与作品权威](constitution.md)。
+具体合同见[输入与作品权威](architecture-contract.md)。
 
 光栅保持中性材质原路径，逐项加入已验证的镜面／清漆等近似。每项不支持的 lobe 都关联材质
 AssetId／Revision 给出原因；不能静默丢参数。光追算法改进的画面变化与原有光栅回归分开验收。

@@ -53,7 +53,7 @@ Timeline 属于可挂起节点，不能在同步 Function 或同步生命周期�
 
 连续拖动更新 Draft，确认后通过统一 Project Command 提交一次属性及签名变化。取消丢弃 Draft。
 ProjectSession 负责接受结果、历史和持久化，已确认的修改与已保存版本分别记录。
-[输入与命令契约](constitution.md) · [项目内存与持久化契约](constitution.md)
+[输入与命令契约](architecture-contract.md) · [项目内存与持久化契约](architecture-contract.md)
 
 ## 验收范围
 

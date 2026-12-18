@@ -15,7 +15,7 @@
 项目级会话、单一 Explorer、跨领域命令和统一撤销历史的已批准编排架构见
 [项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)。该编排已由 cell_project
 在 db 之上实现，不改变 db 不拥有 UI、活动编辑器和应用生命周期的边界。作品修改同时遵守
-[Editor 输入、Command 与作品权威契约](constitution.md)。
+[Editor 输入、Command 与作品权威契约](architecture-contract.md)。
 
 ## 需求范围
 

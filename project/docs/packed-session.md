@@ -311,7 +311,7 @@ ProjectStoreProvider的可选最近项目端口属于用户导航状态。Deskto
 既有 source-aware reducer 默认行为保持，细节见[命令执行与审阅后应用](architecture.md#命令执行与审阅后应用)。
 
 所有 Editor / GUI / Agent / CLI 的作品修改遵守
-[Input、Command 与作品权威契约](../../docs/architecture/constitution.md)。
+[Input、Command 与作品权威契约](../../docs/architecture/architecture-contract.md)。
 ProjectWorkingCopy 是已接受修改的项目权威，不是交互中的临时 Draft；领域接入通过同一
 ProjectDomainAdapter / Command 路径，不另建历史、保存器或作者 Revision。
 

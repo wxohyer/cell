@@ -212,7 +212,7 @@ render::StaticSceneRenderer / EffectRenderer / GaussianRenderer
 | --- | --- | --- |
 | `cell_3d`（目录 `three_d`） | 作者格式、纯校验、资源内部数据、实例投影与动画/特效计算内核 | [document](../../three_d/src/document/mod.rs)、[projection](../../three_d/src/projection.rs)、[asset](../../three_d/src/asset/mod.rs) |
 | `scene_editor` | Project Adapter、语义操作、资源依赖验证、有预算的读取与编辑准备 | [editing.rs](../../editor/scene/src/editing.rs)、[project_adapter.rs](../../editor/scene/src/project_adapter.rs)、[prefab.rs](../../editor/scene/src/prefab.rs) |
-| `cell_project` / `db` | 会话、作品修改的权限和版本、事务、历史、发布与恢复 | [Project 文档](../../project/README.md)、[作品权威契约](constitution.md) |
+| `cell_project` / `db` | 会话、作品修改的权限和版本、事务、历史、发布与恢复 | [Project 文档](../../project/README.md)、[作品权威契约](architecture-contract.md) |
 | `app/cell_editor` | 工作区组合、活动文档/选择、Inspector、每文档视口与播放会话 | [project_controller.rs](../../app/cell_editor/src/project_controller.rs)、[editor_documents.rs](../../app/cell_editor/src/editor_documents.rs) |
 | `render` | GPU 资源、视图目标和绘制提交 | [scene.rs](../../render/src/three_d/scene.rs)、[静态场景绘制合同](../../render/docs/static-scene-preview.md) |
 
@@ -262,4 +262,4 @@ SceneControllerState 管理，切换 Scene 时会清空选择。场景中的 Cam
 - 旧的 [Scene 设计](scene-document-system.md)、[Prefab 设计](prefab-definition.md) 及
   [静态快照说明](../../editor/scene/docs/static-scene-snapshot.md) 存在版本和能力描述滞后。
   例如旧快照说明概括“SkinnedMeshRenderer 全部拒绝”，当前源码已对作者 Scene 直接组件做 rest-pose
-  归一化，但仍未同样覆盖 Prefab Definition。连续作品编辑应以当前 [Draft/Command 契约](constitution.md) 为准。
+  归一化，但仍未同样覆盖 Prefab Definition。连续作品编辑应以当前 [Draft/Command 契约](architecture-contract.md) 为准。

@@ -27,7 +27,7 @@ Cell 采用以下强制开发约束：
 6. **当前事实与目标演进分开。** 已实现能力写入权威架构文档；尚未完成的能力进入 Issue、里程碑、
    实施计划或明确标记的目标章节，不能被调用方当作现有 API。
 
-所有 Editor 另须遵守[输入、命令与作品权威强制契约](constitution.md)：
+所有 Editor 另须遵守[输入、命令与作品权威强制契约](architecture-contract.md)：
 人机输入由统一 Input 解释为设备无关意图；Project/Document 是唯一作品事实来源，Domain Adapter
 接入 Project Core，Storage Port 隔离平台。上述规则是开发约束；现有设备语义残留等缺口见
 [收敛记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-boundary-adoption.md)，不能视作已经全库验收。
@@ -259,7 +259,7 @@ Project Browser 的创建、重命名、移动、复制、删除、导入、撤�
 
 文档历史由会话托管，Undo/Redo 合计最多 100 步；最后一个编辑视图关闭后释放，冷重开不恢复该
 内存列表。精确 Saved 与已达到恢复边界的作者状态分别恢复。Browser 的导航、滚动与显示偏好
-不进入作品事务历史。见[内存与恢复契约](constitution.md)。
+不进入作品事务历史。见[内存与恢复契约](architecture-contract.md)。
 
 ## 工程容器与资源模型
 

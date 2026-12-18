@@ -57,4 +57,4 @@ Frame、Retainer、浮层和 MathFormula，并给出图标资源注册示例。
 - [应用组合控件](../../eui_components/README.md)、[平台 Host](../../eui_winit/README.md)、[Control 适配](../../eui_winit/src/control.rs)。
 - [Cell Icons](../../icons/README.md)、[图标 ADR-0025](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0025-icon-resources.md)。
 - [运行时 ADR-0011](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0011-eui-runtime-foundations.md)、
-  [输入与作品权威合同](../../docs/architecture/constitution.md)。
+  [输入与作品权威合同](../../docs/architecture/architecture-contract.md)。

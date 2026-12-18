@@ -2,14 +2,14 @@
 name: domain-input-command
 trigger: model_decision
 description: >-
-  输入分层、嵌套 UI 焦点租约、Interaction Draft 生命周期与统一 Project Command 专项领域法。
+  输入分层、嵌套 UI 焦点租约、Interaction Draft 生命周期与统一 Project Command 专项架构契约。
   仅在新增或修改编辑器交互输入、焦点/IME 路由、连续拖拽/调参草稿、语义操作 Command、
   前端/CLI/Agent 写入对等或跨异步生命周期命令时读取；纯渲染、纯算法或无交互局部展示无需读取。
 ---
 
-# 领域法：输入边界、草稿隔离与统一命令
+# 专项架构契约：输入边界、草稿隔离与统一命令
 
-> 上位法：[最高架构宪法](../../docs/architecture/constitution.md)（公理 2、公理 3）。
+> 顶层契约：[Cell 顶层架构契约](../../docs/architecture/architecture-contract.md)（原则 2、原则 3）。
 
 ## 1. 输入三层隔离（严禁混用）
 

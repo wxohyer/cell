@@ -17,7 +17,7 @@
 
 1. 选区、字段类型或分组展开状态变化时，领域先决定要挂载的行。共享面板在修改控件树之前完成新行构建与身份校验。保留下来的行沿用原控件、焦点与编辑状态。[InspectorPanel](../../eui_components/src/inspector.rs)
 2. 挂载成功后，领域用 `set_rows` 安装相应的依赖。普通字段变化使用 `InspectorChange::Fields`，同一批变化命中的每行只读取一次。控制器比较展示值后才通知领域写控件，因此应分别观察字段读取和实际写入。[InspectorController](../../frontend/shared/src/inspector.rs)
-3. 控件输入产生领域意图。前端持有未确认草稿，宿主通过原 Project Command 提交并按来源消费回执。投影缓存只保存界面比较所需的值。[输入与作品权威契约](constitution.md)
+3. 控件输入产生领域意图。前端持有未确认草稿，宿主通过原 Project Command 提交并按来源消费回执。投影缓存只保存界面比较所需的值。[输入与作品权威契约](architecture-contract.md)
 
 ## 2026-10-26 审计基线
 

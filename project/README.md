@@ -55,8 +55,8 @@ GUI、CLI、Agent 不另建作者状态或历史，不得绕过正式命令。
 `Accepted` 进入唯一内存作者状态；`flush_document_recovery` 成功后才可承诺相应的
 `RecoverySynced`；`Saved` 另指向保存选定的版本。正常写入从冻结材料可靠发布，不默认完整回读；
 失败不回滚已接受作者，Unknown 按原命令查询、不盲目重试。详见
-[作品权威](../docs/architecture/constitution.md)、[持久化与恢复](../docs/architecture/constitution.md)
-和[存储与类型解耦](../docs/architecture/constitution.md)三项强制契约。
+[作品权威](../docs/architecture/architecture-contract.md)、[持久化与恢复](../docs/architecture/architecture-contract.md)
+和[存储与类型解耦](../docs/architecture/architecture-contract.md)三项强制契约。
 
 ### Native 段维护
 

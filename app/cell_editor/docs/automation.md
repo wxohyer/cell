@@ -515,7 +515,7 @@ Undo、SaveAll、grant/Busy、切项目、IPC 重连与 stdio 协商有可执行
 
 参考：[MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、
 [MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、
-[Editor 权威契约](../../../docs/architecture/constitution.md)、
+[Editor 权威契约](../../../docs/architecture/architecture-contract.md)、
 [实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-authoring-ai-access-implementation-plan-2026-09-28.md)。
 
 ## 项目运行与运行界面（M6）

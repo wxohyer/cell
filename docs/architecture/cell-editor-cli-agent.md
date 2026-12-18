@@ -356,5 +356,5 @@ MCP 后续复用同一 DTO、有效能力和服务，只发布当前模式允许
 其标准版本与兼容性在实施时对照官方规范验证。无需为 CLI 首期另起 MCP daemon，
 不依据静态 tools 列表推导目标 Host 可写。原 raw 接口继续服务现有脚本与诊断。
 
-本设计服从[输入、命令与作品权威契约](constitution.md)。
+本设计服从[输入、命令与作品权威契约](architecture-contract.md)。
 Agent 的便利性来自共享服务和可发现的契约，不改变 Project/Document 的权威。

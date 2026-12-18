@@ -295,7 +295,7 @@ Rust 字符串和中立 UI 节点的 `text` 则保存原始 `&`。本轮按现�
 旧有效几何。绑定 capture 返回 None；同值检查避免重复复制和解析，超限输入只检查长度，
 同类错误不反复标记 dirty。默认缺失的 binding path 仍遵循通用绑定合同，不隐式改变公式。
 
-UI Editor 中公式输入遵守[输入、命令与作品权威契约](../../docs/architecture/constitution.md)：
+UI Editor 中公式输入遵守[输入、命令与作品权威契约](../../docs/architecture/architecture-contract.md)：
 
 ```text
 TextInput 输入 → 公式字段编辑 Draft → 本地预览与诊断

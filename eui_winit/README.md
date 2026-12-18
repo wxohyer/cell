@@ -27,7 +27,7 @@ macOS 的初始窗口保持隐藏，直到事件处理器已安装、AccessKit �
 `winit::WindowEvent` 不会穿过应用接口；应用专属快捷键和手势通过 `InputConfig`
 声明并从 `InputFrame` 查询。其 UI 子快照仍含归一化设备事件，只能供 Input / EUI 路由及窄
 输入适配内部消费；Editor 用例只接收解释后的设备无关意图，不能将整个 app 视为宿主豁免。
-参见[统一 Editor 边界契约](../docs/architecture/constitution.md)。
+参见[统一 Editor 边界契约](../docs/architecture/architecture-contract.md)。
 
 Web 画布把浏览器 `Ctrl+Wheel` 捏合事件转成统一的 `TouchpadPinch` 输入，并阻止同一事件
 再次作为像素滚动进入 winit；普通像素滚动继续平移，LineDelta 滚轮继续由应用绑定处理。

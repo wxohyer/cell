@@ -693,6 +693,6 @@ Native 离线在无 Rust 工具链、无全局缓存环境验收；Web 离线明
 Draft/Undo/Redo、精确依赖保存冷重开、缺包无损、真实 Native/Web 与发布闭包。
 编译、单元测试、运行、视觉和分发是不同证据层。当前设计文档没有代替这些实现验收。
 
-相关约束：[输入与作品权威](constitution.md)、
+相关约束：[输入与作品权威](architecture-contract.md)、
 [受控数据作者说明](../../editor/blueprint/docs/controlled-runtime-authoring.md)、
 [格式基线](format-baseline.md)、[验证矩阵](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/validation-matrix.md)。

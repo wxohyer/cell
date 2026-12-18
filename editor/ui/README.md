@@ -37,8 +37,8 @@ v3 文档工程的内嵌图通过 `blueprint.library_call_create` 创建外部�
 控件输入先形成 Draft。GUI、CLI 和 Agent 在确认时提交同一个 Project Command。接受后通过
 作者租约或返回的双向 Diff 回显。权限、作者修订、撤销／重做、恢复同步和保存发布由
 ProjectSession 管理。未保存的 Accepted 数据可供继续编辑或运行，RecoverySynced 与 Saved
-分别核对。见[输入与命令契约](../../docs/architecture/constitution.md)与
-[项目内存权威与可靠恢复契约](../../docs/architecture/constitution.md)。
+分别核对。见[输入与命令契约](../../docs/architecture/architecture-contract.md)与
+[项目内存权威与可靠恢复契约](../../docs/architecture/architecture-contract.md)。
 
 ## UI 历史格式
 
@@ -77,7 +77,7 @@ Checkpoint 和精确 Saved 的同作业复用有各自的来源与规则约束�
 权限和既有历史仍须通过 Project 校验。正式 Hot 预算为 Work 512 MiB、Stage／Resident 各
 64 MiB。Cold 预算为 Work 64 GiB、Stage 8 GiB、Resident 2 GiB。有界 typed 作者根的留存上限与
 Cold Resident 共用 2 GiB。存储层的通用职责见
-[存储与具体类型解耦契约](../../docs/architecture/constitution.md)。
+[存储与具体类型解耦契约](../../docs/architecture/architecture-contract.md)。
 
 新建课件已通过 Preserve Save、独立进程冷重开及实际 Native、Web 运行验收。原定
 600／700 控件与各 1000 次 Undo／Redo 的压力验收已取消。实际覆盖范围与课件交付收据见

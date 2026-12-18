@@ -2,14 +2,14 @@
 name: domain-storage-decoupling
 trigger: model_decision
 description: >-
-  存储、增量记录、预算计费、历史、缓存索引与对象回收对具体业务类型（节点/控件/函数库）解耦的专项领域法。
+  存储、增量记录、预算计费、历史、缓存索引与对象回收对具体业务类型（节点/控件/函数库）解耦的专项架构契约。
   仅在设计或修改存储格式、Domain Adapter 持久化逻辑、Delta/Diff 编码、费用预检（Budget）、
   索引缓存或新增节点/控件扩展协议时读取。
 ---
 
-# 领域法：存储与具体类型解耦
+# 专项架构契约：存储与具体业务类型解耦
 
-> 上位法：[最高架构宪法](../../docs/architecture/constitution.md)（公理 5） · 存储分层：[存储系统](../../docs/architecture/storage-system.md)。
+> 顶层契约：[Cell 顶层架构契约](../../docs/architecture/architecture-contract.md)（原则 5） · 存储分层：[存储系统](../../docs/architecture/storage-system.md)。
 
 ## 1. 核心铁律
 

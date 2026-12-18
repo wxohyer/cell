@@ -33,7 +33,7 @@ cargo run --locked -p widgets
 [WidgetsDemo](src/ui.rs) 调用 `DeclarativeUi` 构建页面，使用 `bind` 将 Widget 与 ViewModel 相连，
 按 `UiFrame` 中动作顺序消费 `on-click` 命令及控件事件，并投影状态、计数或消息。`on-click` 只是
 示例应用内的路由，不是作品 Project Command。窗口、输入和 GPU 由 [eui_winit](../../../eui_winit/README.md) 装配；
-正式作者接入遵守[输入、命令与作品权威契约](../../../docs/architecture/constitution.md)。
+正式作者接入遵守[输入、命令与作品权威契约](../../../docs/architecture/architecture-contract.md)。
 
 ## 验证
 

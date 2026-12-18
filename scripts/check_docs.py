@@ -95,24 +95,24 @@ def check_generated_design_assets(errors: list[str]) -> None:
 
 
 def check_governance_contracts(errors: list[str]) -> None:
-    """Enforce slim federal AGENTS.md files and on-demand domain rules (zero token bloat)."""
-    constitution = ROOT / "docs/architecture/constitution.md"
-    if not constitution.is_file():
-        errors.append("missing top-level constitution: docs/architecture/constitution.md")
+    """Enforce slim subsystem AGENTS.md files and on-demand domain contracts (zero token bloat)."""
+    top_contract = ROOT / "docs/architecture/architecture-contract.md"
+    if not top_contract.is_file():
+        errors.append("missing top-level architecture contract: docs/architecture/architecture-contract.md")
 
     root_agents = ROOT / "AGENTS.md"
     if not root_agents.is_file():
         errors.append("missing root AGENTS.md")
     elif root_agents.stat().st_size > 4500:
         errors.append(
-            f"root AGENTS.md exceeds 4500-byte constitutional budget ({root_agents.stat().st_size} bytes)"
+            f"root AGENTS.md exceeds 4500-byte context budget ({root_agents.stat().st_size} bytes)"
         )
 
-    for state_agents in sorted(ROOT.glob("*/AGENTS.md")):
-        if state_agents.stat().st_size > 3500:
-            rel = state_agents.relative_to(ROOT)
+    for sub_agents in sorted(ROOT.glob("*/AGENTS.md")):
+        if sub_agents.stat().st_size > 3500:
+            rel = sub_agents.relative_to(ROOT)
             errors.append(
-                f"state AGENTS.md exceeds 3500-byte local budget: {rel} ({state_agents.stat().st_size} bytes)"
+                f"subsystem AGENTS.md exceeds 3500-byte local budget: {rel} ({sub_agents.stat().st_size} bytes)"
             )
 
     rules_dir = ROOT / ".agents/rules"

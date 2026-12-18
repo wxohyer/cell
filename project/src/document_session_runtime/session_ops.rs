@@ -138,11 +138,23 @@ impl<S: AsyncStorage> Session<S> {
         Ok(self.snapshot(&views.opened, state.author.sequence, view))
     }
 
-    pub(super) async fn verify_image(&self, expected: BlobId, context: &OperationContext) -> PortResult<()> {
-        let (_, actual) = read_selected_head(self.publisher.storage(), context)
-            .await
-            .map_err(|error| port("verify document HEAD", error))?;
-        if actual != expected {
+    pub(super) async fn verify_image(
+        &self,
+        expected: BlobId,
+        context: &OperationContext,
+    ) -> PortResult<()> {
+        let storage = self.publisher.storage();
+        let actual = if self.recovery_head {
+            read_recovery_head(storage, context)
+                .await
+                .map(|found| found.map(|(_, hash)| hash))
+        } else {
+            read_selected_head(storage, context)
+                .await
+                .map(|(_, hash)| Some(hash))
+        }
+        .map_err(|error| port("verify document HEAD", error))?;
+        if actual != Some(expected) {
             return Err(conflict("the on-disk document HEAD changed"));
         }
         Ok(())
@@ -156,7 +168,10 @@ impl<S: AsyncStorage> Session<S> {
         // A Native read-only snapshot owns its original physical generation.
         // Adoption as a current Saved preview still uses recheck_saved_document.
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if self.mode == ProjectAccessMode::ReadOnly && self.maintenance.is_some() {
+        if self.mode == ProjectAccessMode::ReadOnly
+            && self.maintenance.is_some()
+            && !self.recovery_head
+        {
             return Ok(());
         }
         self.verify_image(expected, context).await

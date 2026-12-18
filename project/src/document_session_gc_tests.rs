@@ -774,3 +774,93 @@ fn replacing_head_under_live_writer_fences_the_actual_unlink() {
         );
     });
 }
+
+#[test]
+fn previous_document_point_is_explicit_read_only_after_head_damage() {
+    pollster::block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let (provider, path, locator, asset, _) = create_fixture(temp.path(), "PreviousHead").await;
+        assert!(
+            provider
+                .open_document_recovery(locator.clone())
+                .await
+                .is_err()
+        );
+        let writer = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let selected = writer.open_document(asset).await.unwrap();
+        writer
+            .execute_document_command(selected.baseline, edit(selected.baseline))
+            .await
+            .unwrap();
+        writer.flush_document_recovery().await.unwrap();
+        assert_eq!(
+            writer
+                .current_open_document(asset)
+                .unwrap()
+                .working
+                .encode(),
+            b"after"
+        );
+        writer.maintain_document_storage().await.unwrap();
+        drop(writer);
+
+        let head = path.join(crate::publication::PROJECT_HEAD_PATH);
+        std::fs::write(&head, b"damaged-current-head").unwrap();
+        assert!(
+            provider
+                .open_document_project(locator.clone(), ProjectAccessMode::ReadOnly)
+                .await
+                .is_err(),
+            "normal Saved must not silently select an older point"
+        );
+        let previous = provider
+            .open_document_recovery(locator.clone())
+            .await
+            .unwrap();
+        assert_eq!(previous.access_mode(), ProjectAccessMode::ReadOnly);
+        assert_eq!(
+            previous
+                .open_saved_document(asset)
+                .await
+                .unwrap()
+                .working
+                .encode(),
+            b"before"
+        );
+        assert!(previous.maintain_document_storage().await.is_err());
+        assert_eq!(std::fs::read(&head).unwrap(), b"damaged-current-head");
+        drop(previous);
+
+        // Requiring every referenced record also catches damaged data instead
+        // of certifying a recovery point merely because its HEAD parses.
+        let fs = mount(&path, ProjectAccessMode::ReadOnly).unwrap();
+        let (previous, _) =
+            crate::document_storage::control::read_recovery_head(&fs, &OperationContext::default())
+                .await
+                .unwrap()
+                .unwrap();
+        use crate::document_storage::{
+            DocumentDirectorySource, DocumentStorageReadBudget, DocumentStorageReader,
+        };
+        let context = OperationContext::default();
+        let reader = DocumentStorageReader::new(&fs, previous.project, &context);
+        let mut budget = DocumentStorageReadBudget::new(1 << 20, 32);
+        let entry = reader
+            .lookup(
+                DocumentDirectorySource::Saved(previous.saved_directory),
+                asset,
+                &mut budget,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let root = reader.read_document_root(entry, &mut budget).await.unwrap();
+        let object = path.join(segment_path(root.first_page.segment).unwrap().path());
+        std::fs::remove_file(object).unwrap();
+        assert!(provider.open_document_recovery(locator).await.is_err());
+        assert_eq!(std::fs::read(&head).unwrap(), b"damaged-current-head");
+    });
+}

@@ -131,7 +131,27 @@ pub(crate) async fn open(
     mode: ProjectAccessMode,
     domains: Vec<Arc<dyn ProjectDomainAdapter>>,
 ) -> std::result::Result<ProjectDocumentProjectHandle, ProjectStoreError> {
-    let operation = "open document project";
+    open_with_selection(root, mode, domains, false).await
+}
+
+pub(crate) async fn open_recovery(
+    root: PathBuf,
+    domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+) -> std::result::Result<ProjectDocumentProjectHandle, ProjectStoreError> {
+    open_with_selection(root, ProjectAccessMode::ReadOnly, domains, true).await
+}
+
+async fn open_with_selection(
+    root: PathBuf,
+    mode: ProjectAccessMode,
+    domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+    recovery: bool,
+) -> std::result::Result<ProjectDocumentProjectHandle, ProjectStoreError> {
+    let operation = if recovery {
+        "open previous document recovery point"
+    } else {
+        "open document project"
+    };
     // The writable storage builder can create mount directories. Discovery
     // first resolves an existing path so an open never creates its target.
     let root = std::fs::canonicalize(root).map_err(|error| {
@@ -158,9 +178,12 @@ pub(crate) async fn open(
         .map(|identity| runtime::gc_native::pin(&storage).map(|pin| (pin, identity)))
         .transpose()
         .map_err(|e| store_error(operation, e))?;
-    let selected = runtime::select_mount(&storage)
-        .await
-        .map_err(|e| store_error(operation, e))?;
+    let selected = if recovery {
+        runtime::select_recovery_mount(&storage).await
+    } else {
+        runtime::select_mount(&storage).await
+    }
+    .map_err(|e| store_error(operation, e))?;
     let writer = if mode == ProjectAccessMode::Writable {
         let lease = ProjectWriteLease::acquire(&layout, selected.project()).map_err(|error| {
             ProjectStoreError::provider_with_code(

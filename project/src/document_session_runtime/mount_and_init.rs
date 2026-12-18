@@ -5,6 +5,7 @@ use super::*;
 pub(in super::super) struct SelectedMount {
     head: DocumentStorageHead,
     image: BlobId,
+    recovery_head: bool,
     metadata: ProjectMetadata,
     saved_manifest: Arc<ProjectManifest>,
     settled_commands: BTreeSet<ProjectCommandId>,
@@ -107,7 +108,35 @@ pub(in super::super) async fn select_mount<S: AsyncStorage>(storage: &S) -> Resu
     let context = OperationContext::default();
     // The bounded decoder rejects unsupported projects before taking a writer lease.
     let (head, image) = read_selected_head(storage, &context).await?;
-    let reader = Reader::new(storage, head.project, &context);
+    select_head(storage, head, image, false, &context).await
+}
+
+pub(in super::super) async fn select_recovery_mount<S: AsyncStorage>(
+    storage: &S,
+) -> Result<SelectedMount> {
+    let context = OperationContext::default();
+    let (head, image) = read_recovery_head(storage, &context)
+        .await?
+        .ok_or_else(|| damaged("no previous document recovery point is retained"))?;
+    let selected = select_head(storage, head, image, true, &context).await?;
+    let reader = Reader::new(storage, selected.head.project, &context);
+    // A normal mount checks control pages; recovery must also authenticate
+    // every retained payload it will expose. Do not silently skip over bounds.
+    let mut budget = DocumentStorageReadBudget::new(512 << 20, 131_072);
+    gc_roots::RootCache::verifying()
+        .collect(&reader, &selected.head, &mut budget)
+        .await?;
+    Ok(selected)
+}
+
+async fn select_head<S: AsyncStorage>(
+    storage: &S,
+    head: DocumentStorageHead,
+    image: BlobId,
+    recovery_head: bool,
+    context: &OperationContext,
+) -> Result<SelectedMount> {
+    let reader = Reader::new(storage, head.project, context);
     let mut read_budget = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
     let committed_commands = verify_committed_tail(&reader, &head, &mut read_budget).await?;
     let bytes = reader
@@ -220,6 +249,7 @@ pub(in super::super) async fn select_mount<S: AsyncStorage>(storage: &S) -> Resu
         image,
         metadata,
         saved_manifest,
+        recovery_head,
         settled_commands: BTreeSet::new(),
         result_index: Arc::new(result_index),
         principal,
@@ -266,6 +296,7 @@ pub(in super::super) async fn open_session<S: AsyncStorage>(
         image,
         mut metadata,
         saved_manifest,
+        recovery_head,
         settled_commands,
         result_index,
         principal,
@@ -273,11 +304,18 @@ pub(in super::super) async fn open_session<S: AsyncStorage>(
     if (mode == ProjectAccessMode::Writable) != writer.is_some() {
         return Err(invalid("document access does not match its writer lease"));
     }
-    if read_selected_head(&storage, &OperationContext::default())
-        .await?
-        .1
-        != image
-    {
+    if recovery_head && mode != ProjectAccessMode::ReadOnly {
+        return Err(invalid("a previous document recovery point is read only"));
+    }
+    let context = OperationContext::default();
+    let current_image = if recovery_head {
+        read_recovery_head(&storage, &context)
+            .await?
+            .map(|(_, digest)| digest)
+    } else {
+        Some(read_selected_head(&storage, &context).await?.1)
+    };
+    if current_image != Some(image) {
         return Err(ProjectCommandError::new(
             ProjectErrorCode::RevisionConflict,
             "project HEAD changed during mount",
@@ -301,6 +339,7 @@ pub(in super::super) async fn open_session<S: AsyncStorage>(
         mode,
         metadata,
         principal,
+        recovery_head,
         domains,
         session: SystemIdGenerator.generate(),
         #[cfg(any(target_os = "macos", target_os = "linux"))]

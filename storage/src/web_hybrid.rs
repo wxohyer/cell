@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use js_sys::Uint8Array;
 use wasm_bindgen::JsCast;
@@ -13,7 +14,8 @@ use web_sys::{
 
 use crate::{
     AsyncStorage, ByteRange, OperationContext, StorageCapabilities, StorageError, StorageFuture,
-    StorageMetadata, StorageMutation, StorageScheme, VirtualPath, WebStorage,
+    StorageMetadata, StorageMutation, StorageRangeCandidate, StorageScheme, VirtualPath,
+    WebStorage,
 };
 
 const MAX_VERIFIED_MIRROR_CACHE: usize = 4096;
@@ -24,15 +26,15 @@ pub enum WebStorageTier {
     IndexedDbWithOpfsContent,
 }
 
-/// Keeps IndexedDB as the atomic authority and mirrors `project://Content/**` into OPFS.
-///
-/// An OPFS failure never exposes a partially committed project: reads fall back to IndexedDB and
-/// all multi-key publication remains one IndexedDB transaction. OPFS is a content acceleration
-/// tier, not a second metadata authority.
+/// Keeps IndexedDB as the atomic authority and mirrors legacy `project://Content/**` into OPFS.
+/// Existing V3 segment mirrors are only offered to authenticated range consumers; new V3
+/// segments are published to IndexedDB alone. No OPFS operation participates in a V3 commit.
 pub struct WebHybridStorage {
     indexed_db: WebStorage,
     opfs: Option<OpfsContentMirror>,
     verified_mirrors: Mutex<HashSet<VirtualPath>>,
+    immutable_mirror_quarantined: AtomicBool,
+    missing_immutable_mirrors: Mutex<HashSet<VirtualPath>>,
 }
 
 impl WebHybridStorage {
@@ -45,6 +47,8 @@ impl WebHybridStorage {
             indexed_db,
             opfs,
             verified_mirrors: Mutex::new(HashSet::new()),
+            immutable_mirror_quarantined: AtomicBool::new(false),
+            missing_immutable_mirrors: Mutex::new(HashSet::new()),
         })
     }
 
@@ -77,11 +81,27 @@ impl WebHybridStorage {
             .is_ok_and(|cache| cache.contains(path))
     }
 
+    fn immutable_mirror_missing(&self, path: &VirtualPath) -> bool {
+        self.missing_immutable_mirrors
+            .lock()
+            .is_ok_and(|cache| cache.contains(path))
+    }
+
+    fn mark_immutable_mirror_missing(&self, path: &VirtualPath) {
+        if let Ok(mut cache) = self.missing_immutable_mirrors.lock() {
+            if cache.len() >= MAX_VERIFIED_MIRROR_CACHE && !cache.contains(path) {
+                cache.clear();
+            }
+            cache.insert(path.clone());
+        }
+    }
+
     async fn mirror_write(&self, path: &VirtualPath, bytes: &[u8]) {
         if let Some(opfs) = &self.opfs {
-            if is_immutable_segment_path(path) {
-                let _ = opfs.write(path, bytes).await;
-            } else if is_content_path(path)
+            // V3 segments are already atomically persisted in IndexedDB.
+            // Do not consume quota for a second copy or await OPFS on the
+            // publication path. Existing V3 mirrors remain readable caches.
+            if is_content_path(path)
                 && let Ok(stamp_path) = mirror_stamp_path(path)
             {
                 let stamp = content_stamp(bytes);
@@ -141,13 +161,6 @@ impl WebHybridStorage {
         context: &OperationContext,
     ) -> Result<Vec<u8>, StorageError> {
         context.check(0)?;
-        if is_immutable_segment_path(path)
-            && let Some(opfs) = &self.opfs
-            && let Ok(bytes) = opfs.read(path, context).await
-        {
-            context.check(bytes.len() as u64)?;
-            return Ok(bytes);
-        }
         if is_content_path(path)
             && self.mirror_is_current(path).await
             && let Some(opfs) = &self.opfs
@@ -206,11 +219,8 @@ impl AsyncStorage for WebHybridStorage {
     ) -> StorageFuture<'a, Vec<u8>> {
         Box::pin(async move {
             context.check(range.length)?;
-            if is_immutable_segment_path(path)
-                && let Some(opfs) = &self.opfs
-                && let Ok(bytes) = opfs.read_range(path, range, context).await
-            {
-                return Ok(bytes);
+            if is_immutable_segment_path(path) {
+                return self.indexed_db.read_range_async(path, range, context).await;
             }
             if is_content_path(path)
                 && self.mirror_is_current(path).await
@@ -223,6 +233,60 @@ impl AsyncStorage for WebHybridStorage {
             }
             self.indexed_db.read_range_async(path, range, context).await
         })
+    }
+
+    fn read_range_candidate_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        range: ByteRange,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, StorageRangeCandidate> {
+        Box::pin(async move {
+            context.check(range.length)?;
+            if is_immutable_segment_path(path)
+                && !self.immutable_mirror_quarantined.load(Ordering::Relaxed)
+                && !self.immutable_mirror_missing(path)
+                && let Some(opfs) = &self.opfs
+            {
+                match opfs.read_range(path, range, context).await {
+                    Ok(bytes) => {
+                        // Even concurrently read mirrors go through digest
+                        // validation, and report actual byte traffic.
+                        return Ok(StorageRangeCandidate::Mirror(bytes));
+                    }
+                    Err(error) => {
+                        context.check(range.length)?;
+                        if matches!(error, StorageError::InvalidRange { .. }) {
+                            self.reject_range_mirror(path);
+                        } else {
+                            // New segments intentionally have no mirror.
+                            // Do not repeat the same OPFS probe per range.
+                            self.mark_immutable_mirror_missing(path);
+                        }
+                    }
+                }
+            }
+            self.indexed_db
+                .read_range_async(path, range, context)
+                .await
+                .map(StorageRangeCandidate::Authoritative)
+        })
+    }
+
+    fn reject_range_mirror(&self, path: &VirtualPath) {
+        if is_immutable_segment_path(path) {
+            self.immutable_mirror_quarantined
+                .store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn read_range_authoritative_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        range: ByteRange,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Vec<u8>> {
+        self.indexed_db.read_range_async(path, range, context)
     }
 
     fn write_atomic_async<'a>(
@@ -254,7 +318,11 @@ impl AsyncStorage for WebHybridStorage {
                     .write_atomic_async(path, bytes, context)
                     .await?;
             }
-            self.mirror_write(path, bytes).await;
+            if is_immutable_segment_path(path) {
+                self.mark_immutable_mirror_missing(path);
+            } else {
+                self.mirror_write(path, bytes).await;
+            }
             Ok(())
         })
     }

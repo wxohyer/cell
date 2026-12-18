@@ -12,7 +12,7 @@ mod web;
 #[cfg(target_arch = "wasm32")]
 mod web_hybrid;
 
-pub use async_storage::{AsyncStorage, StorageFuture};
+pub use async_storage::{AsyncStorage, StorageFuture, StorageRangeCandidate};
 #[cfg(not(target_arch = "wasm32"))]
 pub use desktop::{
     DesktopExclusiveMount, DesktopFsStorage, DesktopFsStorageBuilder, DesktopProjectMountIdentity,

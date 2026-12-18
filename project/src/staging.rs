@@ -530,6 +530,28 @@ impl<S: AsyncStorage + ?Sized> AsyncStorage for BorrowedStorage<'_, S> {
         self.0.read_range_async(path, range, context)
     }
 
+    fn read_range_candidate_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        range: ByteRange,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, cell_storage::StorageRangeCandidate> {
+        self.0.read_range_candidate_async(path, range, context)
+    }
+
+    fn reject_range_mirror(&self, path: &VirtualPath) {
+        self.0.reject_range_mirror(path);
+    }
+
+    fn read_range_authoritative_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        range: ByteRange,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Vec<u8>> {
+        self.0.read_range_authoritative_async(path, range, context)
+    }
+
     fn write_atomic_async<'a>(
         &'a self,
         path: &'a VirtualPath,

@@ -60,6 +60,67 @@ impl StatOverlayStyle {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StatOverlayStylePatch {
+    pub width: Option<f32>,
+    pub panel_gap: Option<f32>,
+    pub background: Option<Color32>,
+    pub border: Option<Color32>,
+    pub title: Option<Color32>,
+    pub label: Option<Color32>,
+    pub value: Option<Color32>,
+}
+
+impl StatOverlayStylePatch {
+    pub(crate) fn apply_to(self, style: &mut StatOverlayStyle) {
+        if let Some(value) = self.width {
+            style.width = value.max(120.0);
+        }
+        if let Some(value) = self.panel_gap {
+            style.panel_gap = value.max(0.0);
+        }
+        if let Some(value) = self.background {
+            style.background = value;
+        }
+        if let Some(value) = self.border {
+            style.border = value;
+        }
+        if let Some(value) = self.title {
+            style.title = value;
+        }
+        if let Some(value) = self.label {
+            style.label = value;
+        }
+        if let Some(value) = self.value {
+            style.value = value;
+        }
+    }
+
+    pub(crate) fn merge(&mut self, newer: Self) {
+        if newer.width.is_some() {
+            self.width = newer.width;
+        }
+        if newer.panel_gap.is_some() {
+            self.panel_gap = newer.panel_gap;
+        }
+        if newer.background.is_some() {
+            self.background = newer.background;
+        }
+        if newer.border.is_some() {
+            self.border = newer.border;
+        }
+        if newer.title.is_some() {
+            self.title = newer.title;
+        }
+        if newer.label.is_some() {
+            self.label = newer.label;
+        }
+        if newer.value.is_some() {
+            self.value = newer.value;
+        }
+    }
+}
+
 pub struct StatOverlay {
     id: WidgetId,
     bounds: Rect,
@@ -69,6 +130,7 @@ pub struct StatOverlay {
     // The intrinsic width consumed by layout can differ from constrained bounds.
     layout_intrinsic_width: f32,
     style: StatOverlayStyle,
+    style_patch: StatOverlayStylePatch,
     theme_managed: bool,
     dirty: bool,
 }
@@ -91,9 +153,21 @@ impl StatOverlay {
             rate_label: "FPS".to_owned(),
             layout_intrinsic_width: style.width,
             style,
+            style_patch: StatOverlayStylePatch::default(),
             theme_managed,
             dirty: true,
         }
+    }
+
+    pub(crate) fn declarative_patch_state(&self) -> (StatOverlayStylePatch, bool) {
+        (self.style_patch, !self.theme_managed)
+    }
+
+    pub fn apply_style_patch(&mut self, patch: StatOverlayStylePatch) {
+        self.style_patch.merge(patch);
+        patch.apply_to(&mut self.style);
+        self.layout_intrinsic_width = self.style.width;
+        self.dirty = true;
     }
 
     pub fn set_stats(&mut self, active: ActiveStatGroups, snapshot: StatSnapshot) {
@@ -275,6 +349,8 @@ impl Widget for StatOverlay {
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.style = StatOverlayStyle::from_theme(theme);
+            self.style_patch.apply_to(&mut self.style);
+            self.layout_intrinsic_width = self.style.width;
             self.dirty = true;
         }
     }

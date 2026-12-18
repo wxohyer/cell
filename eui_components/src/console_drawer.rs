@@ -344,11 +344,73 @@ impl eui::BoundedSemanticsWidget for ConsoleDrawerContent {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ConsoleDrawerStylePatch {
+    pub preferred_height: Option<f32>,
+    pub min_height: Option<f32>,
+    pub toolbar_height: Option<f32>,
+    pub command_height: Option<f32>,
+    pub background: Option<Color32>,
+    pub border: Option<Color32>,
+    pub accent: Option<Color32>,
+}
+
+impl ConsoleDrawerStylePatch {
+    pub(crate) fn apply_to(self, style: &mut ConsoleDrawerStyle) {
+        if let Some(value) = self.preferred_height {
+            style.preferred_height = value.max(120.0);
+        }
+        if let Some(value) = self.min_height {
+            style.min_height = value.max(80.0);
+        }
+        if let Some(value) = self.toolbar_height {
+            style.toolbar_height = value.max(24.0);
+        }
+        if let Some(value) = self.command_height {
+            style.command_height = value.max(24.0);
+        }
+        if let Some(value) = self.background {
+            style.background = value;
+        }
+        if let Some(value) = self.border {
+            style.border = value;
+        }
+        if let Some(value) = self.accent {
+            style.accent = value;
+        }
+    }
+
+    pub(crate) fn merge(&mut self, newer: Self) {
+        if newer.preferred_height.is_some() {
+            self.preferred_height = newer.preferred_height;
+        }
+        if newer.min_height.is_some() {
+            self.min_height = newer.min_height;
+        }
+        if newer.toolbar_height.is_some() {
+            self.toolbar_height = newer.toolbar_height;
+        }
+        if newer.command_height.is_some() {
+            self.command_height = newer.command_height;
+        }
+        if newer.background.is_some() {
+            self.background = newer.background;
+        }
+        if newer.border.is_some() {
+            self.border = newer.border;
+        }
+        if newer.accent.is_some() {
+            self.accent = newer.accent;
+        }
+    }
+}
+
 /// UE-style console surface that delegates overlay lifecycle and motion to
 /// EUI's production [`Drawer`].
 pub struct ConsoleDrawer {
     id: WidgetId,
     style: ConsoleDrawerStyle,
+    style_patch: ConsoleDrawerStylePatch,
     drawer: Drawer,
     theme_managed: bool,
     dirty: bool,
@@ -388,11 +450,34 @@ impl ConsoleDrawer {
         Self {
             id: Uuid::new_v4(),
             style,
+            style_patch: ConsoleDrawerStylePatch::default(),
             drawer,
             theme_managed: true,
             dirty: true,
             layout_dirty: true,
         }
+    }
+
+    pub(crate) fn declarative_patch_state(&self) -> (ConsoleDrawerStylePatch, bool) {
+        (self.style_patch, !self.theme_managed)
+    }
+
+    pub fn apply_style_patch(&mut self, patch: ConsoleDrawerStylePatch) {
+        self.style_patch.merge(patch);
+        patch.apply_to(&mut self.style);
+        self.sync_drawer_style();
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    fn sync_drawer_style(&mut self) {
+        let style = self.style;
+        let drawer_style = self.drawer.style_mut();
+        drawer_style.size = style.preferred_height;
+        drawer_style.min_size = style.min_height;
+        drawer_style.background = style.background;
+        drawer_style.border_color = style.border;
+        self.content_mut_untracked().style = style;
     }
 
     fn content(&self) -> &ConsoleDrawerContent {
@@ -583,6 +668,8 @@ impl Widget for ConsoleDrawer {
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.style = ConsoleDrawerStyle::from_theme(theme);
+            self.style_patch.apply_to(&mut self.style);
+            self.sync_drawer_style();
             self.layout_dirty = true;
             self.dirty = true;
         }

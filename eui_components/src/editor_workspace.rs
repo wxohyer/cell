@@ -136,10 +136,93 @@ struct SidebarDrag {
     original_width: Option<f32>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EditorWorkspaceShellStylePatch {
+    pub menu_height: Option<f32>,
+    pub shell_height: Option<f32>,
+    pub tab_height: Option<f32>,
+    pub status_height: Option<f32>,
+    pub left_width: Option<f32>,
+    pub right_width: Option<f32>,
+    pub splitter_size: Option<f32>,
+    pub background: Option<Color32>,
+    pub chrome_background: Option<Color32>,
+    pub border: Option<Color32>,
+}
+
+impl EditorWorkspaceShellStylePatch {
+    pub(crate) fn apply_to(self, style: &mut EditorWorkspaceShellStyle) {
+        if let Some(value) = self.menu_height {
+            style.menu_height = value.max(0.0);
+        }
+        if let Some(value) = self.shell_height {
+            style.shell_height = value.max(0.0);
+        }
+        if let Some(value) = self.tab_height {
+            style.tab_height = value.max(20.0);
+        }
+        if let Some(value) = self.status_height {
+            style.status_height = value.max(0.0);
+        }
+        if let Some(value) = self.left_width {
+            style.left_width = value.max(120.0);
+        }
+        if let Some(value) = self.right_width {
+            style.right_width = value.max(120.0);
+        }
+        if let Some(value) = self.splitter_size {
+            style.splitter_size = value.max(1.0);
+        }
+        if let Some(value) = self.background {
+            style.background = value;
+        }
+        if let Some(value) = self.chrome_background {
+            style.chrome_background = value;
+        }
+        if let Some(value) = self.border {
+            style.border = value;
+        }
+    }
+
+    pub(crate) fn merge(&mut self, newer: Self) {
+        if newer.menu_height.is_some() {
+            self.menu_height = newer.menu_height;
+        }
+        if newer.shell_height.is_some() {
+            self.shell_height = newer.shell_height;
+        }
+        if newer.tab_height.is_some() {
+            self.tab_height = newer.tab_height;
+        }
+        if newer.status_height.is_some() {
+            self.status_height = newer.status_height;
+        }
+        if newer.left_width.is_some() {
+            self.left_width = newer.left_width;
+        }
+        if newer.right_width.is_some() {
+            self.right_width = newer.right_width;
+        }
+        if newer.splitter_size.is_some() {
+            self.splitter_size = newer.splitter_size;
+        }
+        if newer.background.is_some() {
+            self.background = newer.background;
+        }
+        if newer.chrome_background.is_some() {
+            self.chrome_background = newer.chrome_background;
+        }
+        if newer.border.is_some() {
+            self.border = newer.border;
+        }
+    }
+}
+
 pub struct EditorWorkspaceShell {
     id: WidgetId,
     bounds: Rect,
     style: EditorWorkspaceShellStyle,
+    style_patch: EditorWorkspaceShellStylePatch,
     chrome: WorkspaceChrome,
     left: WorkspacePane,
     activity_bar: Option<WidgetRef>,
@@ -164,6 +247,7 @@ impl EditorWorkspaceShell {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             style: EditorWorkspaceShellStyle::default(),
+            style_patch: EditorWorkspaceShellStylePatch::default(),
             chrome: WorkspaceChrome::default(),
             left,
             activity_bar: None,
@@ -187,6 +271,17 @@ impl EditorWorkspaceShell {
         self.style = style;
         self.theme_managed = false;
         self
+    }
+
+    pub(crate) fn declarative_patch_state(&self) -> (EditorWorkspaceShellStylePatch, bool) {
+        (self.style_patch, !self.theme_managed)
+    }
+
+    pub fn apply_style_patch(&mut self, patch: EditorWorkspaceShellStylePatch) {
+        self.style_patch.merge(patch);
+        patch.apply_to(&mut self.style);
+        self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn with_chrome(mut self, chrome: WorkspaceChrome) -> Self {
@@ -787,6 +882,7 @@ impl Widget for EditorWorkspaceShell {
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.style = EditorWorkspaceShellStyle::from_theme(theme);
+            self.style_patch.apply_to(&mut self.style);
             self.dirty = true;
             self.layout_dirty = true;
         }

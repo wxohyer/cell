@@ -202,3 +202,69 @@ fn sidebar_field_patch_keeps_its_internal_tabs_theme_managed() {
             .unwrap();
     }
 }
+
+#[test]
+fn remaining_styled_composites_preserve_css_patches_across_theme_switches() {
+    let mut factories = WidgetFactoryRegistry::new();
+    eui_components::register_declarative_factories(&mut factories).unwrap();
+    let xml = r#"
+        <VBox>
+            <ConsoleDrawer id="console" preferred-height="360" background="token(color.surface)"/>
+            <StatOverlay id="stats" width="280" border="token(color.accent)"/>
+            <WorkbenchViewGrid id="grid" splitter-size="6" tab-bar-height="32">
+                <ViewGroup key="main"><View key="v1" title="One"><Label/></View></ViewGroup>
+            </WorkbenchViewGrid>
+            <EditorWorkspaceShell id="shell" left-width="240" chrome-background="token(color.elevated)">
+                <LeftPane title="Left"><Label/></LeftPane>
+                <CenterPane title="Center"><Label/></CenterPane>
+                <RightPane title="Right"><Label/></RightPane>
+            </EditorWorkspaceShell>
+        </VBox>
+    "#;
+    let mut ui = eui::DeclarativeUi::new_with_theme(
+        xml,
+        "",
+        &factories,
+        BTreeMap::new(),
+        Theme::default(),
+        FontAtlas::default(),
+    )
+    .unwrap();
+    let console_id = ui.output().id("console").unwrap();
+    let stats_id = ui.output().id("stats").unwrap();
+    let grid_id = ui.output().id("grid").unwrap();
+    let shell_id = ui.output().id("shell").unwrap();
+
+    for theme in [Theme::light(), Theme::default()] {
+        ui.set_theme(theme).unwrap();
+        let scene = ui.runtime().scene();
+        scene
+            .with_widget_as::<eui_components::ConsoleDrawer, _>(console_id, |c| {
+                assert_eq!(c.style().preferred_height, 360.0);
+                assert_eq!(c.style().background, theme.palette.surface);
+                assert_eq!(c.style().border, theme.palette.border);
+            })
+            .unwrap();
+        scene
+            .with_widget_as::<eui_components::StatOverlay, _>(stats_id, |s| {
+                assert_eq!(s.style().width, 280.0);
+                assert_eq!(s.style().border, theme.palette.accent);
+                assert_eq!(s.style().background, theme.palette.elevated);
+            })
+            .unwrap();
+        scene
+            .with_widget_as::<eui_components::WorkbenchViewGrid, _>(grid_id, |g| {
+                assert_eq!(g.style().splitter_size, 6.0);
+                assert_eq!(g.style().tabs.tab_bar_height, 32.0);
+                assert_eq!(g.style().background, theme.palette.canvas);
+            })
+            .unwrap();
+        scene
+            .with_widget_as::<eui_components::EditorWorkspaceShell, _>(shell_id, |w| {
+                assert_eq!(w.style().left_width, 240.0);
+                assert_eq!(w.style().chrome_background, theme.palette.elevated);
+                assert_eq!(w.style().border, theme.palette.border);
+            })
+            .unwrap();
+    }
+}

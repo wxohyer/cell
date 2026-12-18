@@ -4,9 +4,11 @@ use eui::{DeclarativeError, UiElement, Widget, WidgetFactoryRegistry};
 use math::Color32;
 
 use crate::{
-    ActivityBar, ActivityBarStylePatch, LogView, LogViewStylePatch, ProjectBrowser,
-    ProjectBrowserStylePatch, ProjectExplorer, ProjectExplorerStylePatch, SideBarHost, Workbench,
-    WorkbenchStylePatch,
+    ActivityBar, ActivityBarStylePatch, ConsoleDrawer, ConsoleDrawerStylePatch,
+    EditorWorkspaceShell, EditorWorkspaceShellStylePatch, LogView, LogViewStylePatch,
+    ProjectBrowser, ProjectBrowserStylePatch, ProjectExplorer, ProjectExplorerStylePatch,
+    SideBarHost, StatOverlay, StatOverlayStylePatch, Workbench, WorkbenchStylePatch,
+    WorkbenchViewGrid, WorkbenchViewGridStylePatch,
 };
 
 use super::helpers::{number, parse_color, property};
@@ -79,8 +81,53 @@ pub(super) fn register_style_adapters(
         "ActivityBar" => (ActivityBar, ActivityBarStylePatch, activity_patch),
         "Workbench" => (Workbench, WorkbenchStylePatch, workbench_patch),
         "LogView" => (LogView, LogViewStylePatch, log_patch),
+        "ConsoleDrawer" => (ConsoleDrawer, ConsoleDrawerStylePatch, console_drawer_patch),
+        "StatOverlay" => (StatOverlay, StatOverlayStylePatch, stat_overlay_patch),
+        "WorkbenchViewGrid" => (WorkbenchViewGrid, WorkbenchViewGridStylePatch, view_grid_patch),
+        "EditorWorkspaceShell" => (EditorWorkspaceShell, EditorWorkspaceShellStylePatch, editor_workspace_patch),
     )
 }
+
+define_style_patch_parser!(console_drawer_patch -> ConsoleDrawerStylePatch {
+    preferred_height: "preferred-height" => number_min(120.0),
+    min_height: "min-height" => number_min(80.0),
+    toolbar_height: "toolbar-height" => number_min(24.0),
+    command_height: "command-height" => number_min(24.0),
+    background: "background" => color,
+    border: "border" => color,
+    accent: "accent" => color,
+});
+
+define_style_patch_parser!(stat_overlay_patch -> StatOverlayStylePatch {
+    width: "width" => number_min(120.0),
+    panel_gap: "panel-gap" => number_min(0.0),
+    background: "background" => color,
+    border: "border" => color,
+    title: "title-color" => color,
+    label: "label-color" => color,
+    value: "value-color" => color,
+});
+
+define_style_patch_parser!(view_grid_patch -> WorkbenchViewGridStylePatch {
+    min_group_size: "min-group-size" => number_min(80.0),
+    splitter_size: "splitter-size" => number_min(1.0),
+    background: "background" => color,
+    border: "border" => color,
+    tab_bar_height: "tab-bar-height" => number_min(20.0),
+});
+
+define_style_patch_parser!(editor_workspace_patch -> EditorWorkspaceShellStylePatch {
+    menu_height: "menu-height" => number_min(0.0),
+    shell_height: "shell-height" => number_min(0.0),
+    tab_height: "tab-height" => number_min(20.0),
+    status_height: "status-height" => number_min(0.0),
+    left_width: "left-width" => number_min(120.0),
+    right_width: "right-width" => number_min(120.0),
+    splitter_size: "splitter-size" => number_min(1.0),
+    background: "background" => color,
+    chrome_background: "chrome-background" => color,
+    border: "border" => color,
+});
 
 define_style_patch_parser!(browser_patch -> ProjectBrowserStylePatch {
     header_height: "header-height" => number,
@@ -186,6 +233,10 @@ impl_patch_fields!(ProjectExplorerStylePatch; preferred_width, header_height);
 impl_patch_fields!(ActivityBarStylePatch; width, item_height, icon_size);
 impl_patch_fields!(WorkbenchStylePatch; preferred_size, title_bar_height, title_bar_leading_inset, activity_bar_width, status_bar_height, primary_min_size, primary_max_size, secondary_min_size, secondary_max_size, panel_min_size, panel_max_size, editor_min_width, editor_min_height, splitter_size, splitter_hit_extend, splitter_collapse_threshold, region_border_width, region_corner_radius, background, title_background, activity_background, side_bar_background, editor_background, panel_background, status_background, border, splitter_hover, splitter_active, text, muted_text, command_center_background, layout_control_hover_background, layout_control_icon, layout_control_width, layout_control_gap, layout_control_inset, layout_control_corner_radius);
 impl_patch_fields!(LogViewStylePatch; row_height, content_padding, message_offset, sequence_font_size, kind_font_size, message_font_size, border_color, selection_color, progress_track, progress_fill, empty_text, sequence_text, message_text, muted_message_text, row_hover, focus_border, divider_color, command_color, success_color, pending_color, error_color, info_color, error_background, message_font_role, meta_font_role);
+impl_patch_fields!(ConsoleDrawerStylePatch; preferred_height, min_height, toolbar_height, command_height, background, border, accent);
+impl_patch_fields!(StatOverlayStylePatch; width, panel_gap, background, border, title, label, value);
+impl_patch_fields!(WorkbenchViewGridStylePatch; min_group_size, splitter_size, background, border, tab_bar_height);
+impl_patch_fields!(EditorWorkspaceShellStylePatch; menu_height, shell_height, tab_height, status_height, left_width, right_width, splitter_size, background, chrome_background, border);
 fn patch_adapter<W: Widget + PatchOwner<P>, P: PatchFields + Clone + 'static>(
     tag: &'static str,
     parse: fn(&UiElement, &eui::ResolvedStyle) -> Result<P, DeclarativeError>,
@@ -286,4 +337,8 @@ impl_patch_owner!(ProjectExplorer => ProjectExplorerStylePatch);
 impl_patch_owner!(ActivityBar => ActivityBarStylePatch);
 impl_patch_owner!(Workbench => WorkbenchStylePatch, tag = "Workbench", validate = validate_declarative_patch);
 impl_patch_owner!(LogView => LogViewStylePatch);
+impl_patch_owner!(ConsoleDrawer => ConsoleDrawerStylePatch);
+impl_patch_owner!(StatOverlay => StatOverlayStylePatch);
+impl_patch_owner!(WorkbenchViewGrid => WorkbenchViewGridStylePatch);
+impl_patch_owner!(EditorWorkspaceShell => EditorWorkspaceShellStylePatch);
 

@@ -41,11 +41,14 @@ pub use activity_bar::{
 };
 pub use anchor_preset_picker::{AnchorPresetPicker, AnchorPresetPickerWidget};
 pub use command_input::{CommandInput, CommandSuggestion};
-pub use console_drawer::{ConsoleDrawer, ConsoleDrawerIds, ConsoleDrawerStyle};
+pub use console_drawer::{
+    ConsoleDrawer, ConsoleDrawerIds, ConsoleDrawerStyle, ConsoleDrawerStylePatch,
+};
 pub use declarative::register_declarative_factories;
 pub use edit_toolbar::{EditToolbar, edit_toolbar_button, edit_toolbar_button_with_icon_ref};
 pub use editor_workspace::{
-    EditorWorkspaceShell, EditorWorkspaceShellStyle, WorkspaceChrome, WorkspacePane,
+    EditorWorkspaceShell, EditorWorkspaceShellStyle, EditorWorkspaceShellStylePatch,
+    WorkspaceChrome, WorkspacePane,
 };
 pub use floating_tool_panel::{
     FloatingToolCorner, FloatingToolDirection, FloatingToolPanel, FloatingToolPanelAction,
@@ -83,7 +86,9 @@ pub use side_bar_host::{
     SideBarHost, SideBarHostStyle, SideBarHostStylePatch, SideBarPage, SideBarPageInfo,
     SideBarView, SideBarViewAxis, SideBarViewPlacement,
 };
-pub use stat_overlay::{ActiveStatGroups, StatOverlay, StatOverlayStyle, StatSnapshot};
+pub use stat_overlay::{
+    ActiveStatGroups, StatOverlay, StatOverlayStyle, StatOverlayStylePatch, StatSnapshot,
+};
 pub use variable_inspector::{
     VariableInspector, VariableInspectorAction, VariableInspectorChildren,
     VariableInspectorContext, VariableInspectorContextKind, VariableInspectorModelError,
@@ -94,7 +99,7 @@ pub use view_grid::{
     ViewDropDirection, ViewGridRestoreError, ViewGroupState, ViewLayoutState, ViewSplitAxis,
     ViewSplitState, ViewTransferKind, ViewTransferRequest, WorkbenchSplitView,
     WorkbenchSplitViewStyle, WorkbenchView, WorkbenchViewGrid, WorkbenchViewGridState,
-    WorkbenchViewGridStyle,
+    WorkbenchViewGridStyle, WorkbenchViewGridStylePatch,
 };
 pub use view_navigation::{
     NavigationAxis, ViewNavigation, ViewNavigationAction, ViewNavigationModel,

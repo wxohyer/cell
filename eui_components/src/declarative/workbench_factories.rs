@@ -13,12 +13,27 @@ use crate::{
 use super::helpers::{
     boolean, build_error, number, optional_icon_ref, reject_item_binding, required,
 };
-use super::patches::workbench_patch;
+use super::patches::{editor_workspace_patch, view_grid_patch, workbench_patch};
 
 pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), DeclarativeError> {
     let mut workspace_descriptor = WidgetDescriptor::custom("EditorWorkspaceShell");
+    workspace_descriptor.style_properties = [
+        "menu-height",
+        "shell-height",
+        "tab-height",
+        "status-height",
+        "left-width",
+        "right-width",
+        "splitter-size",
+        "background",
+        "chrome-background",
+        "border",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
     workspace_descriptor.child_policy = WidgetChildPolicy::KeyedMultiple;
-    registry.register_composite_descriptor(workspace_descriptor, |context, element, _style| {
+    registry.register_composite_descriptor(workspace_descriptor, |context, element, style| {
         if element.children.len() != 3 {
             return Err(build_error(
                 element,
@@ -42,7 +57,9 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         let right = panes.pop().unwrap();
         let center = panes.pop().unwrap();
         let left = panes.pop().unwrap();
-        Ok(Box::new(EditorWorkspaceShell::new(left, center, right)))
+        let mut shell = EditorWorkspaceShell::new(left, center, right);
+        shell.apply_style_patch(editor_workspace_patch(element, style)?);
+        Ok(Box::new(shell))
     })?;
 
     let mut workbench_descriptor = WidgetDescriptor::custom("Workbench");
@@ -365,10 +382,21 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
     })?;
 
     let mut view_grid_descriptor = WidgetDescriptor::custom("WorkbenchViewGrid");
+    view_grid_descriptor.style_properties = [
+        "min-group-size",
+        "splitter-size",
+        "background",
+        "border",
+        "tab-bar-height",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
     view_grid_descriptor.actions = [UiActionKind::Moved, UiActionKind::Resized].to_vec();
     view_grid_descriptor.child_policy = WidgetChildPolicy::KeyedMultiple;
-    registry.register_composite_descriptor(view_grid_descriptor, |context, element, _style| {
+    registry.register_composite_descriptor(view_grid_descriptor, |context, element, style| {
         let mut grid = WorkbenchViewGrid::new();
+        grid.apply_style_patch(view_grid_patch(element, style)?);
         for (group_index, group) in element.children.iter().enumerate() {
             if group.tag != "ViewGroup" {
                 return Err(build_error(

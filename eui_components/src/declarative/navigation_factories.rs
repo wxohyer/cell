@@ -17,7 +17,10 @@ use super::helpers::{
     apply_command_binding, boolean, build_error, capture_command_binding, explorer_state, integer,
     optional_activity_icon, required,
 };
-use super::patches::{activity_patch, browser_patch, explorer_patch, log_patch};
+use super::patches::{
+    activity_patch, browser_patch, console_drawer_patch, explorer_patch, log_patch,
+    stat_overlay_patch,
+};
 
 pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), DeclarativeError> {
     let mut browser_descriptor = WidgetDescriptor::custom("ProjectBrowser");
@@ -375,9 +378,22 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
 
     let mut console_descriptor = WidgetDescriptor::custom("ConsoleDrawer");
     console_descriptor.properties = ["open"].into_iter().map(str::to_owned).collect();
+    console_descriptor.style_properties = [
+        "preferred-height",
+        "min-height",
+        "toolbar-height",
+        "command-height",
+        "background",
+        "border",
+        "accent",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
     console_descriptor.actions = [UiActionKind::Opened, UiActionKind::Closed].to_vec();
-    registry.register_descriptor(console_descriptor, |element, _style| {
+    registry.register_descriptor(console_descriptor, |element, style| {
         let mut console = ConsoleDrawer::new();
+        console.apply_style_patch(console_drawer_patch(element, style)?);
         console.set_open(boolean(element.attribute("open"), false, element, "open")?);
         Ok(Box::new(console))
     })?;
@@ -387,8 +403,21 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         .into_iter()
         .map(str::to_owned)
         .collect();
-    registry.register_descriptor(stat_descriptor, |element, _style| {
+    stat_descriptor.style_properties = [
+        "width",
+        "panel-gap",
+        "background",
+        "border",
+        "title-color",
+        "label-color",
+        "value-color",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    registry.register_descriptor(stat_descriptor, |element, style| {
         let mut overlay = StatOverlay::new();
+        overlay.apply_style_patch(stat_overlay_patch(element, style)?);
         overlay.set_stats(
             ActiveStatGroups {
                 fps: boolean(element.attribute("fps"), false, element, "fps")?,

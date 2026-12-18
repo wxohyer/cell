@@ -102,11 +102,59 @@ impl Default for WorkbenchViewGridStyle {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WorkbenchViewGridStylePatch {
+    pub min_group_size: Option<f32>,
+    pub splitter_size: Option<f32>,
+    pub background: Option<Color32>,
+    pub border: Option<Color32>,
+    pub tab_bar_height: Option<f32>,
+}
+
+impl WorkbenchViewGridStylePatch {
+    pub(crate) fn apply_to(self, style: &mut WorkbenchViewGridStyle) {
+        if let Some(value) = self.min_group_size {
+            style.min_group_size = value.max(80.0);
+        }
+        if let Some(value) = self.splitter_size {
+            style.splitter_size = value.max(1.0);
+        }
+        if let Some(value) = self.background {
+            style.background = value;
+        }
+        if let Some(value) = self.border {
+            style.border = value;
+        }
+        if let Some(value) = self.tab_bar_height {
+            style.tabs.tab_bar_height = value.max(20.0);
+        }
+    }
+
+    pub(crate) fn merge(&mut self, newer: Self) {
+        if newer.min_group_size.is_some() {
+            self.min_group_size = newer.min_group_size;
+        }
+        if newer.splitter_size.is_some() {
+            self.splitter_size = newer.splitter_size;
+        }
+        if newer.background.is_some() {
+            self.background = newer.background;
+        }
+        if newer.border.is_some() {
+            self.border = newer.border;
+        }
+        if newer.tab_bar_height.is_some() {
+            self.tab_bar_height = newer.tab_bar_height;
+        }
+    }
+}
+
 pub struct WorkbenchViewGrid {
     id: WidgetId,
     model: ViewGridModel,
     geometry: ViewGridGeometry,
     style: WorkbenchViewGridStyle,
+    style_patch: WorkbenchViewGridStylePatch,
     theme: Theme,
     gesture: ViewGridGestureState,
     hovered_splitter: Option<u64>,
@@ -130,6 +178,7 @@ impl WorkbenchViewGrid {
             model: ViewGridModel::new(),
             geometry: ViewGridGeometry::new(),
             style,
+            style_patch: WorkbenchViewGridStylePatch::default(),
             theme: Theme::default(),
             gesture: ViewGridGestureState::Idle,
             hovered_splitter: None,
@@ -148,6 +197,19 @@ impl WorkbenchViewGrid {
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
+    }
+
+    pub(crate) fn declarative_patch_state(&self) -> (WorkbenchViewGridStylePatch, bool) {
+        (self.style_patch, !self.theme_managed)
+    }
+
+    pub fn apply_style_patch(&mut self, patch: WorkbenchViewGridStylePatch) {
+        self.style_patch.merge(patch);
+        patch.apply_to(&mut self.style);
+        for group in &mut self.model.groups {
+            *group.tabs.style_mut() = self.style.tabs;
+        }
+        self.invalidate_layout();
     }
 
     pub fn add_group(&mut self, key: impl Into<String>) -> bool {
@@ -811,6 +873,7 @@ impl Widget for WorkbenchViewGrid {
         self.theme = *theme;
         if self.theme_managed {
             self.style = WorkbenchViewGridStyle::from_theme(theme);
+            self.style_patch.apply_to(&mut self.style);
             for group in &mut self.model.groups {
                 *group.tabs.style_mut() = self.style.tabs;
             }

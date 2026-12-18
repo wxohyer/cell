@@ -35,7 +35,8 @@ pub(crate) use text_measure::{
     with_font_measurement_context, with_font_measurement_service_context,
 };
 pub use text_measure::{
-    estimate_text_size, estimate_text_size_with_font, estimate_text_size_with_options,
+    ellipsize_to_width, estimate_text_size, estimate_text_size_with_font,
+    estimate_text_size_with_options,
 };
 pub use ui_event::{
     UiCommand, UiCommandEvent, UiEvent, UiEventKind, UiFocusEvent, UiFocusEventKind, UiImeEvent,

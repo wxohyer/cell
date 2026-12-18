@@ -1840,28 +1840,9 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 fn ellipsize_text(text: &str, font_size: f32, max_width: f32) -> String {
-    if max_width <= 0.0 {
-        return String::new();
-    }
-    if estimate_text_size(text, font_size).x <= max_width {
-        return text.to_owned();
-    }
-    let ellipsis = "…";
-    if estimate_text_size(ellipsis, font_size).x > max_width {
-        return String::new();
-    }
-    let mut output = String::new();
-    for character in text.chars() {
-        let mut candidate = output.clone();
-        candidate.push(character);
-        candidate.push('…');
-        if estimate_text_size(&candidate, font_size).x > max_width {
-            break;
-        }
-        output.push(character);
-    }
-    output.push('…');
-    output
+    crate::widgets::widget::ellipsize_to_width(text, "…", max_width, |candidate| {
+        estimate_text_size(candidate, font_size).x
+    })
 }
 
 impl TreeView {

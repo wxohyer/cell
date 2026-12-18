@@ -266,6 +266,9 @@ impl Widget for ViewportTools {
     fn render(&self, renderer: &mut Renderer) {
         self.overlay.render(renderer);
     }
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.overlay.apply_theme(theme);
+    }
     fn invalidation(&self) -> WidgetInvalidation {
         self.overlay.invalidation()
     }
@@ -312,6 +315,12 @@ impl eui::WidgetSurface for ViewportTools {
     }
     fn hit_test_children_clip(&self) -> Option<Rect> {
         Some(self.overlay.content_rect())
+    }
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.overlay.visit_all_children(visitor);
+    }
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.overlay.visit_all_children_mut(visitor);
     }
 }
 

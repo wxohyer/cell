@@ -616,38 +616,12 @@ pub(super) fn fit_asset_label(
     size: f32,
     width: f32,
 ) -> String {
-    if width <= 0.0 {
-        return String::new();
-    }
-    let measure = |renderer: &mut Renderer, value: &str| {
+    eui::widgets::widget::ellipsize_to_width(text, "...", width, |value| {
         renderer
             .layout_text(value, size, Vec2::ZERO, None)
             .bounds
             .width()
-    };
-    if measure(renderer, text) <= width {
-        return text.to_owned();
-    }
-    if measure(renderer, "...") > width {
-        return String::new();
-    }
-    let boundaries = text
-        .char_indices()
-        .map(|(index, _)| index)
-        .chain(std::iter::once(text.len()))
-        .collect::<Vec<_>>();
-    let mut low = 0;
-    let mut high = boundaries.len() - 1;
-    while low < high {
-        let mid = low + (high - low).div_ceil(2);
-        let candidate = format!("{}...", &text[..boundaries[mid]]);
-        if measure(renderer, &candidate) <= width {
-            low = mid;
-        } else {
-            high = mid - 1;
-        }
-    }
-    format!("{}...", &text[..boundaries[low]])
+    })
 }
 
 fn rect_intersects(a: Rect, b: Rect) -> bool {

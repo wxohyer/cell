@@ -4,7 +4,6 @@
 
 use crate::widgets::widget::WidgetSurface;
 use math::{Color32, CornerRadii, Rect, Vec2};
-use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
 use crate::{
@@ -339,29 +338,9 @@ impl TabStyle {
 
 // 与布局共用字体测量上下文，并保留完整页面标题。
 fn ellipsize_tab_title(title: &str, font_size: f32, width: f32) -> String {
-    if estimate_text_size(title, font_size).x <= width {
-        return title.to_owned();
-    }
-    if estimate_text_size("…", font_size).x > width {
-        return String::new();
-    }
-    let boundaries = title
-        .grapheme_indices(true)
-        .map(|(index, _)| index)
-        .chain([title.len()])
-        .collect::<Vec<_>>();
-    let mut low = 0;
-    let mut high = boundaries.len() - 1;
-    while low < high {
-        let middle = (low + high).div_ceil(2);
-        let candidate = format!("{}…", &title[..boundaries[middle]]);
-        if estimate_text_size(&candidate, font_size).x <= width {
-            low = middle;
-        } else {
-            high = middle - 1;
-        }
-    }
-    format!("{}…", &title[..boundaries[low]])
+    crate::widgets::widget::ellipsize_to_width(title, "…", width, |candidate| {
+        estimate_text_size(candidate, font_size).x
+    })
 }
 
 /// 单个页签的派生栏内几何与文字位置，用于绘制和命中。

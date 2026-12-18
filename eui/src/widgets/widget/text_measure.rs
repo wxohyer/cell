@@ -105,6 +105,48 @@ pub fn estimate_text_size(text: &str, font_size: f32) -> Vec2 {
     estimate_text_size_with_font(text, font_size, FontRole::Ui, None)
 }
 
+/// 按字素边界与二分查找将文本截断到 `max_width` 以内并附加 `ellipsis`。
+pub fn ellipsize_to_width(
+    text: &str,
+    ellipsis: &str,
+    max_width: f32,
+    mut measure_width: impl FnMut(&str) -> f32,
+) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    if !max_width.is_finite() || max_width <= 0.0 {
+        return String::new();
+    }
+    if measure_width(text) <= max_width {
+        return text.to_owned();
+    }
+    if measure_width(ellipsis) > max_width {
+        return String::new();
+    }
+    let boundaries = text
+        .grapheme_indices(true)
+        .map(|(index, _)| index)
+        .chain(std::iter::once(text.len()))
+        .collect::<Vec<_>>();
+    let mut low = 0;
+    let mut high = boundaries.len() - 1;
+    let mut candidate = String::with_capacity(text.len() + ellipsis.len());
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        candidate.clear();
+        candidate.push_str(&text[..boundaries[mid]]);
+        candidate.push_str(ellipsis);
+        if measure_width(&candidate) <= max_width {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    candidate.clear();
+    candidate.push_str(&text[..boundaries[low]]);
+    candidate.push_str(ellipsis);
+    candidate
+}
+
 pub fn estimate_text_size_with_font(
     text: &str,
     font_size: f32,

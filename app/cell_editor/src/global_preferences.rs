@@ -189,7 +189,7 @@ impl Default for GlobalPreferences {
             ui_realtime_rendering: false,
             scene_realtime_rendering: false,
             ui_offscreen_rendering: true,
-            model_preview_ray_tracing: false,
+            model_preview_ray_tracing: true,
             mcp_enabled: true,
             mcp_allow_write: false,
         }
@@ -493,6 +493,22 @@ mod tests {
         assert_ne!(default_theme.palette.canvas, light_theme.palette.canvas);
         assert_ne!(default_theme.palette.canvas, dark_theme.palette.canvas);
         assert_ne!(light_theme.palette.canvas, dark_theme.palette.canvas);
+    }
+
+    #[test]
+    fn model_preview_ray_tracing_defaults_to_enabled() {
+        let store = cell_storage::MemoryStorage::default();
+        let fresh = GlobalPreferences::read(&store).unwrap();
+        assert!(fresh.model_preview_ray_tracing);
+        assert_eq!(fresh.encode_overrides().unwrap(), "{}");
+
+        let disabled = GlobalPreferences {
+            model_preview_ray_tracing: false,
+            ..Default::default()
+        };
+        disabled.write(&store).unwrap();
+        let saved = GlobalPreferences::read(&store).unwrap();
+        assert!(!saved.model_preview_ray_tracing);
     }
 
     #[test]

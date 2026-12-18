@@ -822,7 +822,9 @@ impl ProjectController {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use super::super::tests::{controller_fixture, drain_scene_tasks};
+    use super::super::tests::{
+        controller_fixture, drain_scene_tasks, retire_controller_for_reopen,
+    };
     use super::*;
     use cell_3d::asset::{AssetData, AssetDocument};
     use cell_3d::effects::ops::ParticlePreset;
@@ -912,7 +914,7 @@ mod tests {
 
     #[test]
     fn queued_effect_survives_leaving_tab_and_blocks_save_and_second_apply() {
-        let (_dir, mut controller) = controller_fixture("queued-effect-write");
+        let (dir, mut controller) = controller_fixture("queued-effect-write");
         let project = controller.current_project_id().unwrap();
         let original = ParticlePreset::Fountain.build("Queued effect");
         let bytes = AssetDocument::new(AssetData::Effect(original.clone()))
@@ -1021,22 +1023,43 @@ mod tests {
             receipts.iter().all(|r| r.error_code.is_none()),
             "{receipts:?}"
         );
-        let revision = session.current_project_revision().unwrap();
-        let meta =
-            pollster::block_on(session.read_asset_metadata(project, asset, revision)).unwrap();
-        let file = pollster::block_on(session.read_resource_blob(
-            cell_project::ProjectResourceBlobRequest {
-                project,
-                asset,
-                revision: meta.saved_revision.unwrap(),
-                role: "content".into(),
-                max_bytes: cell_3d::asset::MAX_DESCRIPTOR_BYTES as u64,
-                expected_project_revision: Some(revision),
-            },
-            cell_storage::OperationContext::default(),
-        ))
-        .unwrap();
-        let AssetData::Effect(saved) = AssetDocument::decode(&file.bytes).unwrap().data else {
+        assert!(
+            receipts.iter().any(|r| r.project_save_completed),
+            "{receipts:?}"
+        );
+        let closed = controller.close_project();
+        let receipts = drain_scene_tasks(&mut controller, closed);
+        assert!(
+            receipts.iter().all(|r| r.error_code.is_none()),
+            "{receipts:?}"
+        );
+        retire_controller_for_reopen(controller, session);
+
+        let mut reopened = ProjectController::new();
+        let opened = reopened.open_project(crate::command::ProjectSelection::NativePath(
+            dir.path()
+                .join("queued-effect-write.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+        let receipts = drain_scene_tasks(&mut reopened, opened);
+        assert!(
+            receipts.iter().all(|r| r.error_code.is_none()),
+            "{receipts:?}"
+        );
+        let opened = reopened.open_document(project, asset);
+        let receipts = drain_scene_tasks(&mut reopened, opened);
+        assert!(
+            receipts.iter().all(|r| r.error_code.is_none()),
+            "{receipts:?}"
+        );
+        reopened.request_effect_author(Some(asset), lease);
+        drain_scene_tasks(&mut reopened, outcome("read cold-reopened author"));
+        let snapshot = reopened.cached_effect_author(asset).unwrap();
+        let AssetData::Effect(saved) = AssetDocument::decode(&snapshot.document.bytes)
+            .unwrap()
+            .data
+        else {
             panic!("the saved descriptor must still be an Effect");
         };
         assert_eq!(saved.name, "Confirmed queued edit");

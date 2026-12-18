@@ -282,6 +282,12 @@ impl ProjectController {
             }
             return Some(result);
         }
+        if let Some(result) = self.start_queued_effect_author() {
+            return Some(result);
+        }
+        if self.effect_author_queued() {
+            return self.browser_state_warnings.pop_front();
+        }
         #[cfg(feature = "memory-authoring-test")]
         if self.scene.authoring_error.is_some() {
             // Receipts above still drain. A capability latch is not another
@@ -292,9 +298,6 @@ impl ProjectController {
             return Some(result);
         }
         if let Some(result) = self.start_queued_blueprint_edit() {
-            return Some(result);
-        }
-        if let Some(result) = self.start_queued_effect_author() {
             return Some(result);
         }
         if self.start_effect_author_read_if_requested() {

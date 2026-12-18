@@ -5,7 +5,8 @@ use cell_3d::{
     effects::EffectAsset,
 };
 use cell_project::{
-    ProjectAuthorDocument, ProjectRevision, ProjectSessionErrorCode, ProjectSessionPortError,
+    ProjectAuthorDocument, ProjectCommandId, ProjectRevision, ProjectSessionErrorCode,
+    ProjectSessionPortError,
 };
 use cell_semantics::{SemanticActionRequest, SemanticRequestId, SemanticValue};
 use db::{AssetId, ProjectId};
@@ -37,7 +38,7 @@ pub struct EffectAuthorFrame<'a> {
     pub author: Option<&'a ProjectAuthorDocument>,
     pub writable: bool,
     pub pending: bool,
-    pub unknown: bool,
+    pub unknown: Option<ProjectCommandId>,
     pub error: Option<&'a str>,
 }
 
@@ -79,13 +80,24 @@ pub enum EffectSubmissionResult {
     Applied,
     NoChange,
     Rejected(String),
-    Unknown(String),
+    Unknown {
+        command: ProjectCommandId,
+        error: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EffectVerifyTarget {
+    pub project: ProjectId,
+    pub asset: AssetId,
+    pub lease: EffectViewLease,
+    pub command: ProjectCommandId,
 }
 
 pub enum EffectAuthorDecision {
     Updated,
     Retry,
-    Verify,
+    Verify(EffectVerifyTarget),
     Apply(Box<EffectApplyRequest>),
 }
 

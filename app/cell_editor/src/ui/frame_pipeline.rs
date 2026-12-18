@@ -824,6 +824,10 @@ impl CellEditor {
         changed |= self.process_variable_declaration_navigation();
         let mut ui_inspector_changed = false;
         for action in &frame.actions {
+            if self.handle_effect_alias_import_action(action) {
+                changed = true;
+                continue;
+            }
             if self.handle_graph_trial_layout_control(action) {
                 changed = true;
                 continue;

@@ -48,7 +48,10 @@ pub trait PreviewProjectPort {
     fn retry_effect_author(&mut self, _asset: AssetId) -> Result<(), String> {
         Err("当前 Host 未提供 Effect 作者读取".into())
     }
-    fn verify_effect_write(&mut self) -> Result<(), String> {
+    fn verify_effect_write(
+        &mut self,
+        _target: crate::effect_author_inspector::EffectVerifyTarget,
+    ) -> Result<(), String> {
         Err("当前 Host 未提供命令结果核实".into())
     }
     fn request_effect_author(

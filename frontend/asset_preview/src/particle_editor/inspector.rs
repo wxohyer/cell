@@ -18,7 +18,7 @@ use super::hierarchy::ParticleSelection;
 use super::ui_helpers::{set_btn_enabled, set_label, set_select, set_vis};
 use crate::effect_author_inspector::{
     EffectApplyRequest, EffectAuthorDecision, EffectAuthorFrame, EffectAuthorVersion,
-    EffectSubmissionResult, EffectViewLease,
+    EffectSubmissionResult, EffectVerifyTarget, EffectViewLease,
 };
 use cell_3d::{
     asset::{AssetData, AssetDocument},
@@ -185,7 +185,7 @@ pub struct ParticleInspector {
     pending: bool,
     submitted: bool,
     submitted_pose: Option<Box<EffectAsset>>,
-    unknown: bool,
+    unknown: Option<EffectVerifyTarget>,
     dirty: bool,
     message: Option<String>,
     blueprint_override_note: Option<String>,
@@ -962,7 +962,7 @@ impl ParticleInspector {
                 pending: false,
                 submitted: false,
                 submitted_pose: None,
-                unknown: false,
+                unknown: None,
                 dirty: false,
                 message: None,
                 blueprint_override_note: None,
@@ -984,7 +984,7 @@ impl ParticleInspector {
     }
 
     pub fn is_writable(&self) -> bool {
-        self.writable && !self.pending && !self.submitted && !self.unknown
+        self.writable && !self.pending && !self.submitted && self.unknown.is_none()
     }
 
     pub fn can_apply(&self) -> bool {
@@ -1573,29 +1573,29 @@ impl ParticleInspector {
 
     pub fn suspend_tab(&mut self, ui: &mut DeclarativeUi) -> Option<Box<ParticleTabState>> {
         self.cancel_active_numeric_edit();
-        let state = if self.submitted || self.unknown {
-            None
-        } else {
-            self.baseline
-                .take()
-                .zip(self.draft.take())
-                .zip(self.history.take())
-                .map(|((baseline, draft), history)| {
-                    Box::new(ParticleTabState {
-                        baseline,
-                        draft,
-                        history,
-                        selected: self.selected.clone(),
-                        indices: [
-                            self.burst_index,
-                            self.size_key_index,
-                            self.color_key_index,
-                            self.path_seg_index,
-                            self.vol_color_index,
-                        ],
-                    })
+        // Park the definition, not the submission. A returned view can recover
+        // the draft only if its original author revision and hash still match.
+        let submitted_pose = self.submitted_pose.take();
+        let state = self.baseline.take().zip(self.draft.take()).zip(self.history.take())
+            .map(|((baseline, mut draft), mut history)| {
+                if let Some(candidate) = submitted_pose {
+                    draft = *candidate;
+                    history.record_snapshot("确认特效空间编辑", draft.clone());
+                }
+                Box::new(ParticleTabState {
+                    baseline,
+                    draft,
+                    history,
+                    selected: self.selected.clone(),
+                    indices: [
+                        self.burst_index,
+                        self.size_key_index,
+                        self.color_key_index,
+                        self.path_seg_index,
+                        self.vol_color_index,
+                    ],
                 })
-        };
+            });
         self.retire(ui);
         state
     }
@@ -1611,6 +1611,8 @@ impl ParticleInspector {
         self.dirty = false;
         self.submitted_pose = None;
         self.submitted = false;
+        self.unknown = None;
+        self.pending = false;
         self.writable = false;
         self.message = None;
         self.retire_inputs(ui);
@@ -1633,7 +1635,7 @@ impl ParticleInspector {
     }
 
     pub fn cancel_unconfirmed_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
-        if self.submitted || self.pending || self.unknown || !self.has_unconfirmed_draft() {
+        if self.submitted || self.pending || self.unknown.is_some() || !self.has_unconfirmed_draft() {
             return false;
         }
         self.cancel_draft(ui);
@@ -1728,11 +1730,16 @@ impl ParticleInspector {
         let prev_preview_authorized = self.preview_authorized;
         let prev_dirty = self.dirty;
         let mut content_changed = false;
-        if !frame.writable && !frame.pending && !frame.unknown && self.dirty {
+        if !frame.writable && !frame.pending && frame.unknown.is_none() && self.dirty {
             self.cancel_draft(ui);
             content_changed = true;
         }
-        self.unknown = frame.unknown;
+        self.unknown = frame.unknown.map(|command| EffectVerifyTarget {
+            project: frame.project,
+            asset: frame.asset,
+            lease: frame.lease,
+            command,
+        });
         if !visual
             || self.baseline.as_ref().is_some_and(|base| {
                 base.version.project != frame.project
@@ -1780,7 +1787,7 @@ impl ParticleInspector {
                     ] = state.indices;
                     self.mark_dirty_preview_only();
                     content_changed = true;
-                    if !frame.writable && !frame.pending && !frame.unknown && self.dirty {
+                    if !frame.writable && !frame.pending && frame.unknown.is_none() && self.dirty {
                         self.cancel_draft(ui);
                     }
                 }
@@ -1832,7 +1839,6 @@ impl ParticleInspector {
                         self.dirty = false;
                         self.submitted_pose = None;
                         self.submitted = false;
-                        self.unknown = frame.unknown;
                         self.message = None;
                     }
                     Ok(_) => {
@@ -1903,26 +1909,31 @@ impl ParticleInspector {
         }
         match result {
             EffectSubmissionResult::Applied => {
-                self.unknown = false;
+                self.unknown = None;
                 self.submitted = true;
                 self.message = Some("已确认；等待新作者状态，保存将发布项目".into());
             }
             EffectSubmissionResult::NoChange => {
-                self.unknown = false;
+                self.unknown = None;
                 self.submitted_pose = None;
                 self.submitted = false;
                 self.dirty = false;
                 self.message = Some("参数没有变化".into());
             }
             EffectSubmissionResult::Rejected(error) => {
-                self.unknown = false;
+                self.unknown = None;
                 self.submitted_pose = None;
                 self.submitted = false;
                 self.message = Some(error);
             }
-            EffectSubmissionResult::Unknown(error) => {
+            EffectSubmissionResult::Unknown { command, error } => {
                 self.submitted = true;
-                self.unknown = true;
+                self.unknown = Some(EffectVerifyTarget {
+                    project: version.project,
+                    asset: version.asset,
+                    lease,
+                    command,
+                });
                 self.message = Some(format!("结果尚未确定，保留原命令，未重试：{error}"));
             }
         }
@@ -2006,11 +2017,11 @@ impl ParticleInspector {
         }
 
         if action.kind == UiActionKind::Activated && !self.pending {
-            if action.source == self.retry && !self.unknown {
+            if action.source == self.retry && self.unknown.is_none() {
                 return Some(EffectAuthorDecision::Retry);
             }
-            if action.source == self.verify && self.unknown {
-                return Some(EffectAuthorDecision::Verify);
+            if action.source == self.verify && let Some(target) = self.unknown {
+                return Some(EffectAuthorDecision::Verify(target));
             }
         }
         if action.kind == UiActionKind::EditCancelled && !self.submitted {
@@ -2452,7 +2463,7 @@ impl ParticleInspector {
     }
 
     pub fn preview_candidate(&self) -> Option<(EffectAuthorVersion, u64, &EffectAsset)> {
-        if !self.preview_authorized || self.unknown {
+        if !self.preview_authorized || self.unknown.is_some() {
             return None;
         }
         Some((
@@ -3160,10 +3171,10 @@ impl ParticleInspector {
         set_vis(
             scene,
             self.recovery_section,
-            self.source_error.is_some() || self.unknown,
+            self.source_error.is_some() || self.unknown.is_some(),
         );
-        set_btn_enabled(scene, self.retry, !self.pending && !self.unknown);
-        set_btn_enabled(scene, self.verify, !self.pending && self.unknown);
+        set_btn_enabled(scene, self.retry, !self.pending && self.unknown.is_none());
+        set_btn_enabled(scene, self.verify, !self.pending && self.unknown.is_some());
         self.refresh_status(scene);
     }
 

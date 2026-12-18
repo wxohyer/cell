@@ -453,3 +453,54 @@ fn project_menu_imports_glb_through_unified_picker() {
     assert!(sibling(db::AssetKind::Model));
     assert!(sibling(db::AssetKind::Prefab));
 }
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[test]
+fn project_menu_requires_explicit_raw_fx_bindings_before_import() {
+    use eui::{Select, UiAction};
+    let (temp, mut editor, ui) = fixture(ProjectAssetTemplate::Ui);
+    // Loose PNGs are Image resources, which are not Effect Texture descriptors.
+    // Go through the real GLB import to create the correct resource kind.
+    let texture = editor.project_controller.scene_import_glb(
+        crate::ui::scene_tests::particle_acceptance_tests::checker_glb(),
+        "alias-source.glb".into(),
+    );
+    settle(&mut editor, Some(texture));
+    let before = editor.project_controller.current_catalog_for_test().unwrap();
+    assert!(before.assets.values().any(|a| a.kind == db::AssetKind::Texture));
+
+    let path = temp.path().join("Aliased Effect.fx");
+    std::fs::write(
+        &path,
+        include_bytes!("../../../../three_d/src/effects/fixtures/engine.fx"),
+    ).unwrap();
+    editor.package_picker.select_import_files_for_test(vec![path.clone()]);
+    import_from_project_menu(&mut editor, ui);
+    assert!(editor.effect_alias_import.is_some());
+    let next = editor.ids.effect_alias_next;
+    let choice = editor.ids.effect_alias_choice;
+    assert!(editor.handle_effect_alias_import_action(&UiAction::new(next, UiActionKind::Activated)));
+    assert!(!editor.project_controller.has_pending_operation());
+    assert_eq!(editor.project_controller.current_catalog_for_test().unwrap().assets.len(), before.assets.len());
+    let cancel = editor.ids.effect_alias_cancel;
+    assert!(editor.handle_effect_alias_import_action(&UiAction::new(cancel, UiActionKind::Activated)));
+    assert!(editor.effect_alias_import.is_none());
+    assert_eq!(editor.project_controller.current_catalog_for_test().unwrap().assets.len(), before.assets.len());
+
+    editor.package_picker.select_import_files_for_test(vec![path]);
+    import_from_project_menu(&mut editor, ui);
+    for _ in 0..3 {
+        editor.declarative.runtime_mut().scene_mut().with_widget_mut(choice, |w| {
+            let select = w.as_any_mut().downcast_mut::<Select>().unwrap();
+            assert_eq!(select.selected(), None);
+            assert_eq!(select.options().len(), 1);
+            select.set_selected(Some(0));
+        }).unwrap();
+        assert!(editor.handle_effect_alias_import_action(&UiAction::new(next, UiActionKind::Activated)));
+    }
+    assert!(editor.effect_alias_import.is_none());
+    settle(&mut editor, None);
+    let after = editor.project_controller.current_catalog_for_test().unwrap();
+    assert_eq!(after.assets.len(), before.assets.len() + 1);
+    assert!(after.assets.values().any(|a| a.path.as_str() == "Aliased Effect.fx"));
+}

@@ -720,7 +720,7 @@ impl CellEditor {
             let panel = &self.particle_workbench.inspector;
             let scope = self
                 .project_controller
-                .audio_asset_version(sound.clip.asset);
+                .audio_reference_version(sound.clip);
             let auditioning = self.audio_preview.auditioning_effect()
                 && self
                     .effect_audio
@@ -1860,9 +1860,9 @@ impl CellEditor {
                         .report_error(&mut self.declarative, error);
                 }
             }
-            EffectAuthorDecision::Verify => {
+            EffectAuthorDecision::Verify(target) => {
                 if let Err(error) =
-                    PreviewProjectPort::verify_effect_write(&mut self.project_controller)
+                    PreviewProjectPort::verify_effect_write(&mut self.project_controller, target)
                 {
                     self.particle_workbench
                         .inspector
@@ -2358,7 +2358,7 @@ impl CellEditor {
             .ok_or("声音对象已不存在")?;
         let scope = self
             .project_controller
-            .audio_asset_version(sound.clip.asset)
+            .audio_reference_version(sound.clip)
             .ok_or("特效音轨来源已变化")?;
         let (_, Some(clip)) = self.effect_audio.effect_track(Some(scope)) else {
             return Err("声音尚未就绪".into());

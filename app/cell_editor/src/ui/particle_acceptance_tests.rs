@@ -165,7 +165,7 @@ pub(in crate::ui) fn fresh_effect_project_with_prefab() -> (
 
 // Generate a distinctive new checker image, embedded on a triangle so the normal
 // importer creates a Texture dependency (a loose PNG would create an Image).
-fn checker_glb() -> Vec<u8> {
+pub(in crate::ui) fn checker_glb() -> Vec<u8> {
     let checker = image::RgbaImage::from_fn(64, 64, |x, y| {
         image::Rgba(if ((x / 8) ^ (y / 8)) & 1 == 0 {
             [18, 190, 230, 255]

@@ -49,6 +49,7 @@ impl ProjectController {
         self.tasks.is_pending()
             || self.author_read_requested()
             || self.scene.queued_edit.is_some()
+            || self.effect_author_queued()
             || self.material_author_queued()
             || self.render_recipe_author_queued()
     }

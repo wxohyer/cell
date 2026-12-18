@@ -1,5 +1,6 @@
 //! Authorized audio choices and validated raw imports; publication remains one Project Command.
 use super::*;
+use cell_3d::asset::AssetRef;
 use scene_editor_frontend::inspector_audio::AudioClipOption;
 impl ProjectController {
     pub(crate) fn effect_sound_label(&self, asset: AssetId) -> Option<&str> {
@@ -15,9 +16,20 @@ impl ProjectController {
         &self,
         asset: AssetId,
     ) -> Option<crate::audio_preview::AssetVersion> {
+        self.audio_reference_version(AssetRef {
+            asset,
+            revision: None,
+        })
+    }
+
+    pub(crate) fn audio_reference_version(
+        &self,
+        reference: AssetRef,
+    ) -> Option<crate::audio_preview::AssetVersion> {
         Some(crate::audio_preview::AssetVersion {
             project: self.current_project_id()?,
-            asset,
+            asset: reference.asset,
+            pinned: reference.revision,
             revision: self.document_revision?,
             binding: self.session_binding_generation,
         })
@@ -27,9 +39,12 @@ impl ProjectController {
         &self,
         version: crate::audio_preview::AssetVersion,
     ) -> Option<ProjectSessionHandle> {
-        (self.audio_asset_version(version.asset) == Some(version))
-            .then(|| self.session.clone())
-            .flatten()
+        (self.audio_reference_version(AssetRef {
+            asset: version.asset,
+            revision: version.pinned,
+        }) == Some(version))
+        .then(|| self.session.clone())
+        .flatten()
     }
 
     pub(crate) fn authorize_audio_preview(

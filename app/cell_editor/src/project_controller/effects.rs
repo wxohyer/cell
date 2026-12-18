@@ -66,6 +66,56 @@ impl ProjectController {
         result.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
         Ok(result)
     }
+    /// Exact project revision and view permission precede exposing asset paths in the chooser.
+    pub(crate) fn effect_alias_options(
+        &self,
+        project: ProjectId,
+        revision: ProjectRevision,
+        kinds: &[db::AssetKind],
+    ) -> Result<Vec<(db::AssetKind, db::AssetId, String)>, String> {
+        self.validate_effect_alias_origin(project, revision)?;
+        let session = self.session.as_ref().ok_or("未打开项目")?;
+        let catalog = self.current_catalog()?;
+        if catalog.project_id != project {
+            return Err("特效别名不属于当前项目".into());
+        }
+        let mut options = Vec::new();
+        for asset in catalog.assets.values().filter(|a| kinds.contains(&a.kind)) {
+            match session.authorize_asset_views(project, &[asset.id], revision) {
+                Ok(()) => {}
+                Err(error) if error.code() == ProjectSessionErrorCode::PermissionDenied => continue,
+                Err(error) => return Err(error.to_string()),
+            }
+            if options.len() >= 2048 {
+                return Err("可绑定资源超过 2048 个，请改用含依赖的 .cellpack 资源包".into());
+            }
+            options.push((asset.kind.clone(), asset.id, asset.path.as_str().to_owned()));
+        }
+        self.validate_effect_alias_origin(project, revision)?;
+        options.sort_by(|a, b| a.2.cmp(&b.2).then(a.1.cmp(&b.1)));
+        Ok(options)
+    }
+
+    pub(crate) fn validate_effect_alias_origin(
+        &self,
+        project: ProjectId,
+        revision: ProjectRevision,
+    ) -> Result<(), String> {
+        let session = self.session.as_ref().ok_or("未打开项目")?;
+        if session.document_session().is_none() || !self.can_modify_project() {
+            return Err("请在可写的文档工程中导入特效".into());
+        }
+        if session.manifest().project_id != project
+            || session
+                .current_project_revision()
+                .map_err(|e| e.to_string())?
+                != revision
+        {
+            return Err("项目已改变，请重新选择要导入的特效".into());
+        }
+        Ok(())
+    }
+
     /// The caller supplies authorized bytes and explicit resource aliases, never inferred disk paths.
     pub fn import_effect_descriptor(
         &mut self,
@@ -74,6 +124,18 @@ impl ProjectController {
         name: String,
         bytes: Vec<u8>,
         aliases: BTreeMap<String, ImportAssetTarget>,
+    ) -> ProjectControllerOutcome {
+        self.import_effect_descriptor_at(project, destination, name, bytes, aliases, None)
+    }
+
+    pub(crate) fn import_effect_descriptor_at(
+        &mut self,
+        project: ProjectId,
+        destination: ProjectEntryRef,
+        name: String,
+        bytes: Vec<u8>,
+        aliases: BTreeMap<String, ImportAssetTarget>,
+        expected: Option<ProjectRevision>,
     ) -> ProjectControllerOutcome {
         #[cfg(feature = "memory-authoring-test")]
         if let Err(error) = self.ensure_bound_authoring() {
@@ -146,6 +208,29 @@ impl ProjectController {
             Err(error) => return scene_port_outcome(error),
         };
         let revision = ProjectRevision::new(current.generation);
+        if let Some(expected) = expected {
+            if expected != revision {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "项目已改变，请重新选择要导入的特效",
+                );
+            }
+            let mut assets = Vec::with_capacity(aliases.len());
+            for target in aliases.values() {
+                let ImportAssetTarget::Existing(identity) = target else {
+                    return scene_controller_error(
+                        ProjectSessionErrorCode::InvalidRequest,
+                        "特效别名必须绑定当前项目中的资源",
+                    );
+                };
+                assets.push(identity.asset);
+            }
+            assets.sort_unstable();
+            assets.dedup();
+            if let Err(error) = session.authorize_asset_views(project, &assets, revision) {
+                return scene_port_outcome(error);
+            }
+        }
         let candidate = match db::AssetPath::new(&name)
             .map_err(|e| e.to_string())
             .and_then(|path| {

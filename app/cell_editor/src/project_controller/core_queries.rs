@@ -446,6 +446,9 @@ impl ProjectController {
         Factory: FnOnce() -> F + Send + 'static,
         F: std::future::Future<Output = ProjectTaskEvent> + 'static,
     {
+        if let Some(outcome) = self.queued_effect_save_denial() {
+            return outcome;
+        }
         match self.session_saves.dispatch(factory) {
             Ok(ProjectTaskDispatch::Pending) => outcome(status),
             Ok(ProjectTaskDispatch::Busy) => outcome("保存正在进行；后续修改仍可编辑"),
@@ -462,6 +465,9 @@ impl ProjectController {
         Factory: FnOnce() -> F + 'static,
         F: std::future::Future<Output = ProjectTaskEvent> + 'static,
     {
+        if let Some(outcome) = self.queued_effect_save_denial() {
+            return outcome;
+        }
         match self.session_saves.dispatch(factory) {
             Ok(ProjectTaskDispatch::Pending) => outcome(status),
             Ok(ProjectTaskDispatch::Busy) => outcome("保存正在进行；后续修改仍可编辑"),
@@ -473,12 +479,17 @@ impl ProjectController {
         if self.scene.authoring_error.is_some() || self.scene.deferred_snapshot.is_some() {
             return true;
         }
+        self.project_transaction_pending() || self.local_pending_operation()
+    }
+
+    /// Active transaction gates shared by public commands and admitted writes.
+    /// Queues and disposable author reads must not block their own dispatch.
+    pub(super) fn project_transaction_pending(&self) -> bool {
         self.pending_document_history.is_some()
             || self.external_command_pending
             || self.recovery_pending
             || self.package_import_cleanup.is_some()
             || self.import_unknown.is_some()
-            || self.local_pending_operation()
     }
 
     /// Only the explicitly tagged Scene residency read is disposable here. Every other root

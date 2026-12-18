@@ -15,10 +15,11 @@ pub(crate) type SceneVersion = (
     SceneComponentId,
 );
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct AssetVersion {
     pub project: db::ProjectId,
     pub asset: db::AssetId,
+    pub pinned: Option<db::AssetRevisionId>,
     pub revision: cell_project::ProjectRevision,
     pub binding: u64,
 }

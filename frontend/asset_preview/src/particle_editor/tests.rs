@@ -142,7 +142,7 @@ fn particle_viewport_transform_emits_one_command_on_current_baseline() {
             author: Some(&author),
             writable: true,
             pending: false,
-            unknown: false,
+            unknown: None,
             error: None,
         }),
     );
@@ -211,7 +211,7 @@ fn particle_inspector_edits_emitter_rate_cone_bursts_and_applies_once() {
             author: Some(&author),
             writable: true,
             pending: false,
-            unknown: false,
+            unknown: None,
             error: None,
         }),
     );
@@ -287,7 +287,7 @@ fn effect_inspector_accepts_fire_assets_and_cancel_restores_emitter() {
             author: Some(&author),
             writable: true,
             pending: false,
-            unknown: false,
+            unknown: None,
             error: None,
         }),
     );
@@ -327,7 +327,7 @@ fn effect_inspector_accepts_fire_assets_and_cancel_restores_emitter() {
             author: Some(&author),
             writable: true,
             pending: false,
-            unknown: false,
+            unknown: None,
             error: None,
         }),
     );
@@ -463,7 +463,7 @@ fn particle_tab_resumes_local_history_only_for_unchanged_author() {
                 author: Some(source),
                 writable: true,
                 pending: false,
-                unknown: false,
+                unknown: None,
                 error: None,
             }
         }
@@ -513,7 +513,7 @@ fn emitter_add_duplicate_delete_and_empty_system() {
             author: Some(&author),
             writable: true,
             pending: false,
-            unknown: false,
+            unknown: None,
             error: None,
         }),
     );
@@ -557,7 +557,7 @@ fn path_add_append_c0_bezier_edit_and_reference_delete_guard() {
             author: Some(&author),
             writable: true,
             pending: false,
-            unknown: false,
+            unknown: None,
             error: None,
         }),
     );
@@ -648,7 +648,7 @@ fn curve_keyframes_add_edit_u_and_endpoint_protection() {
             author: Some(&author),
             writable: true,
             pending: false,
-            unknown: false,
+            unknown: None,
             error: None,
         }),
     );
@@ -771,7 +771,7 @@ fn anchor_add_and_delete_guards() {
             author: Some(&author),
             writable: true,
             pending: false,
-            unknown: false,
+            unknown: None,
             error: None,
         }),
     );
@@ -815,7 +815,7 @@ fn curve_preview_widgets_sync_and_select_keyframes() {
             author: Some(&author),
             writable: true,
             pending: false,
-            unknown: false,
+            unknown: None,
             error: None,
         }),
     );
@@ -940,7 +940,7 @@ fn particle_inspector_local_undo_redo_and_diff_summary() {
             author: Some(&author),
             writable: true,
             pending: false,
-            unknown: false,
+            unknown: None,
             error: None,
         }),
     );
@@ -992,7 +992,7 @@ fn numeric_drag_updates_preview_without_undo_spam_and_cancels_only_active_gestur
             author: Some(&author),
             writable: true,
             pending: false,
-            unknown: false,
+            unknown: None,
             error: None,
         }),
     );

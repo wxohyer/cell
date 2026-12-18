@@ -617,7 +617,7 @@ impl EffectDocument {
                         || f.asset != v.asset
                         || f.lease != lease
                         || f.error.is_some()
-                        || f.unknown
+                        || f.unknown.is_some()
                 })
         }) {
             self.transform_handoff = None;
@@ -1063,7 +1063,7 @@ mod tests {
                 author: self.author_error.is_none().then_some(&self.author),
                 writable: true,
                 pending: false,
-                unknown: false,
+                unknown: None,
                 error: self.author_error,
             })
         }
@@ -1539,6 +1539,70 @@ mod tests {
         );
         assert!(doc.error.is_none());
         assert_eq!(doc.particle_status_summary(), "正在加载…");
+    }
+
+    #[test]
+    fn same_document_author_switches_through_both_preview_sources_and_preserves_clock() {
+        use cell_3d::asset::{AssetData, AssetDocument};
+        use cell_3d::effects::ops::ParticlePreset;
+        let external = crate::effect_preview::tests::fixture();
+        let asset = external.root.asset;
+        let mut builtin = ParticlePreset::Fountain.build("Effect transition");
+        builtin.duration_ticks = external.effects[&external.root].duration_ticks;
+        let encode = |effect: &EffectAsset| {
+            AssetDocument::new(AssetData::Effect(effect.clone()))
+                .encode()
+                .unwrap()
+        };
+        let (mut port, mut ui) = unsaved_effect(encode(&builtin));
+        let (_, mut doc) = EffectDocument::new();
+        port.author.asset = asset;
+        port.author.project = external.project;
+        port.author.project_revision = ProjectRevision::new(2);
+        port.preview_error = None;
+        doc.sync(&mut ui, &mut port, asset, true);
+        assert!(doc.preview.builtin_author.is_some());
+        doc.seek_particle_phase(0.25);
+        let clock = doc.clock.as_mut().unwrap();
+        clock.speed = 0.5;
+        clock.looping = false;
+        let expected_seconds = clock.phase_seconds();
+
+        // The author changes first; the external snapshot may arrive a frame later.
+        port.author.saved_revision = Some(external.root.revision);
+        port.author.project_revision = external.project_revision;
+        port.author.document.revision += 1;
+        port.author.document.bytes = Arc::new(encode(&external.effects[&external.root])).into();
+        doc.sync(&mut ui, &mut port, asset, true);
+        assert!(!doc.particle_toolbar_state().ready);
+        port.preview = Some(Arc::new(ModelPreviewData::Effect(external.clone())));
+        doc.sync(&mut ui, &mut port, asset, true);
+        assert!(doc.preview.has_source(&external));
+        let assert_clock = |doc: &EffectDocument| {
+            let clock = doc.clock.as_ref().unwrap();
+            assert!(!clock.playing);
+            assert!(!clock.looping);
+            assert_eq!(clock.speed, 0.5);
+            assert_eq!(clock.phase_seconds(), expected_seconds);
+        };
+        assert_clock(&doc);
+
+        // Deleting the final external slot, then undoing it, must not restart.
+        port.author.project_revision = ProjectRevision::new(4);
+        port.author.document.revision += 1;
+        port.author.document.bytes = Arc::new(encode(&builtin)).into();
+        doc.sync(&mut ui, &mut port, asset, true);
+        assert!(doc.preview.builtin_author.is_some());
+        assert_clock(&doc);
+        port.author.project_revision = ProjectRevision::new(5);
+        port.author.document.revision += 1;
+        port.author.document.bytes = Arc::new(encode(&external.effects[&external.root])).into();
+        let mut restored = external.clone();
+        Arc::make_mut(&mut restored).project_revision = port.author.project_revision;
+        port.preview = Some(Arc::new(ModelPreviewData::Effect(restored.clone())));
+        doc.sync(&mut ui, &mut port, asset, true);
+        assert!(doc.preview.has_source(&restored));
+        assert_clock(&doc);
     }
 
     #[test]
